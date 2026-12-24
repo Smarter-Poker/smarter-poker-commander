@@ -5,146 +5,84 @@ import { CLUB_CHANGED, useConfirmationClub } from '../../src/lib/commander/clubC
  *
  * Operations:
  * - Scan / Search Player Card (QR wedge + camera) with persistent Selected Player strip
- * - Live Daily Cage Drawer Reconciliation summary bar (lazy-loaded)
+ * - Live Daily Cage Drawer Reconciliation summary bar (zero-CLS shell + manager Opening Bank save)
  * - Cash Game Buy-In, Cash-Out, Table Chip Fill, Table Chip Credit
  * - Add Time (with rate-unavailable guard & fresh balance read)
  * - Update Membership (with pricing-unavailable guard)
- * - Tournament Registration shortcut
+ * - Tournament Registration shortcut & Tournament Cash-Out
  * - Type-aware 80mm Thermal Receipt preview & print
  * - Print New Member Card (strictly encodes qr_code || member_number, never UUID)
- * - Atomic PIN-gated Void / Refund via ConfirmDialog
+ * - Atomic PIN-gated Void / Refund via ConfirmDialog & walk-away PIN auto-lock
  */
-import { cashierSnapshotKey } from '../../src/lib/commander/cashierMirror';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
-import {
-  QrCode, Loader2, CheckCircle2, AlertTriangle,
-  Receipt, Users, Printer, Clock, Crown,
-  Trophy, ListOrdered, ArrowUpRight, ArrowDownLeft, Layers, History, X,
-  ShieldAlert, Coins, Nfc, Vault, Armchair,
-} from 'lucide-react';
-import { HARDWARE_SCAN_EVENT, isHardwareWedgeBurstActive } from '../../src/lib/commander/hardwareWedgeState';
+import { Loader2 } from 'lucide-react';
+import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
+import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedgeState';
 import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
+const LoadError = dynamic(() => import('../../src/components/commander/shared/LoadError'), { ssr: false });
+import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
-import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
-import useDebounce from '../../src/hooks/useDebounce';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { hasRole, CASHIER_ROLES, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
+import CobaltCashierActions, { CashierMoreTools } from '../../src/components/commander/cashier/CobaltCashierActions';
+import CashierStationShell from '../../src/components/commander/cashier/CashierStationShell';
+import CageDrawerLoadingShell from '../../src/components/commander/cashier/CageDrawerLoadingShell';
+import cashierStyles from '../../src/components/commander/cashier/CobaltCashier.module.css';
+const noImageHeader = () => null;
+import { extractErrorMessage, practiceOn, formatCurrency, loadCashierUtils } from '../../src/components/commander/cashier/cashierPageBasics';
+import { useCashierPricing } from '../../src/components/commander/cashier/useCashierPricing';
+import { useCashierLedger } from '../../src/components/commander/cashier/useCashierLedger';
+import { useCashierPlayerSearch } from '../../src/components/commander/cashier/useCashierPlayerSearch';
+import { usePlayerHistory } from '../../src/components/commander/cashier/usePlayerHistory';
+import { useCashierMoneyAttempts } from '../../src/components/commander/cashier/useCashierMoneyAttempts';
+import { cashierSnapshotKey } from '../../src/lib/commander/cashierMirror';
+const loadChipActions = () => import('../../src/components/commander/cashier/cashierChipActions');
+const loadMemberSales = () => import('../../src/components/commander/cashier/cashierMemberSales');
+const CashierMessages = dynamic(() => import('../../src/components/commander/cashier/CashierMessages'), { ssr: false });
+const CashierCameraView = dynamic(() => import('../../src/components/commander/cashier/CashierCameraView'), { ssr: false });
+const CashierRuntimeEffects = dynamic(() => import('../../src/components/commander/cashier/CashierRuntimeEffects'), { ssr: false, loading: () => null });
+const CashierTransactionLogPanel = dynamic(() => import('../../src/components/commander/cashier/CashierTransactionLogPanel'), { ssr: false });
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
+import { usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
+import useCashierIdExpiredStop from '../../src/components/commander/cashier/useCashierIdExpiredStop';
+import { apiData, readJson } from '../../src/lib/commander/apiShape';
+import { looksLikeTicket, ticketSummary } from '../../src/lib/commander/ticketScan';
+import { dismissCashierMessage, normalizeScanMode, pushCashierMessage, unpromptedScanFlow } from '../../src/lib/commander/cashierFlow';
+import { expectedDrawerCashFromSummary } from '../../src/lib/commander/expectedDrawerCash';
+import { pairedStationName } from '../../src/lib/commander/cashier/stationName';
 
-const loadResilientWrite = () => import('../../src/lib/commander/resilientWrite');
-
-const loadCashierUtils = () => import('../../src/components/commander/cashier/cashierUtils');
+const loadVoidAction = () => import('../../src/components/commander/cashier/cashierVoidAction');
 const loadCashierDeviceActions = () => import('../../src/components/commander/cashier/cashierDeviceActions');
-const playCommanderSuccess = () => {
-  import('../../src/lib/commander/soundEngine')
-    .then((m) => m.playSuccess?.())
-    .catch(() => {});
-};
+const playCommanderSuccess = () => { import('../../src/lib/commander/soundEngine').then((m) => m.playSuccess?.()).catch(() => {}); };
 
-function extractErrorMessage(payload, fallback = 'Transaction Failed') {
-  return typeof payload === 'string' ? payload.trim() || fallback : apiMessage(payload, fallback);
-}
-
-function generateCashierUuid() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-  }
-  return '00000000-0000-4000-8000-000000000000'.replace(/[0]/g, () => Math.floor(Math.random() * 16).toString(16));
-}
-
-function formatCurrency(amount) {
-  const num = Number(amount);
-  const n = Number.isFinite(num) ? Math.round((num + Number.EPSILON) * 100) / 100 : 0;
-  const abs = Math.abs(n);
-  const formatted = abs.toLocaleString(undefined, {
-    minimumFractionDigits: Number.isInteger(abs) ? 0 : 2,
-    maximumFractionDigits: 2,
-  });
-  return n < 0 ? `-$${formatted}` : `$${formatted}`;
-}
-
-// Heavy P1 modals & reconciliation bar lazy-loaded to keep /commander/cashier well under 203.7 kB
-const CageReconciliationBar = dynamic(
-  () => import('../../src/components/commander/cashier/CageReconciliationBar'),
-  { ssr: false }
-);
-const CageOperationModal = dynamic(
-  () => import('../../src/components/commander/cashier/CageOperationModal'),
-  { ssr: false }
-);
-const ThermalReceiptModal = dynamic(
-  () => import('../../src/components/commander/cashier/ThermalReceiptModal'),
-  { ssr: false }
-);
-const PrintMemberCardModal = dynamic(
-  () => import('../../src/components/commander/cashier/PrintMemberCardModal'),
-  { ssr: false }
-);
-const CashierSeatAndTournamentModal = dynamic(
-  () => import('../../src/components/commander/cashier/CashierSeatAndTournamentModal'),
-  { ssr: false }
-);
-const PlayerHistoryModal = dynamic(
-  () => import('../../src/components/commander/cashier/PlayerHistoryModal'),
-  { ssr: false }
-);
-const CashierSecondaryModals = dynamic(
-  () => import('../../src/components/commander/cashier/CashierSecondaryModals'),
-  { ssr: false }
-);
-const ChipPreorderQueuePanel = dynamic(
-  () => import('../../src/components/commander/cashier/ChipPreorderQueuePanel'),
-  { ssr: false }
-);
-const CageComplianceDrawer = dynamic(
-  () => import('../../src/components/commander/cashier/CageComplianceDrawer'),
-  { ssr: false }
-);
-const ChipFillRunnerDrawer = dynamic(
-  () => import('../../src/components/commander/cashier/ChipFillRunnerDrawer'),
-  { ssr: false }
-);
-const CageVaultMarkersDrawer = dynamic(
-  () => import('../../src/components/commander/cashier/CageVaultMarkersDrawer'),
-  { ssr: false }
-);
-const PrinterHealthBanner = dynamic(
-  () => import('../../src/components/commander/print/PrinterHealthBanner'),
-  { ssr: false }
-);
+// Heavy P1 modals & reconciliation bar lazy-loaded to keep /commander/cashier well under 164.85 kB
+const CageReconciliationBar = dynamic(() => import('../../src/components/commander/cashier/CageReconciliationBar'), { ssr: false, loading: () => <CageDrawerLoadingShell /> });
+const CageOperationModal = dynamic(() => import('../../src/components/commander/cashier/CageOperationModal'), { ssr: false });
+const ThermalReceiptModal = dynamic(() => import('../../src/components/commander/cashier/ThermalReceiptModal'), { ssr: false });
+const PrintMemberCardModal = dynamic(() => import('../../src/components/commander/cashier/PrintMemberCardModal'), { ssr: false });
+const CashierSeatAndTournamentModal = dynamic(() => import('../../src/components/commander/cashier/CashierSeatAndTournamentModal'), { ssr: false });
+const CashierTournamentCashOutModal = dynamic(() => import('../../src/components/commander/cashier/CashierTournamentCashOutModal'), { ssr: false });
+const CashierDrawersModal = dynamic(() => import('../../src/components/commander/cashier/CashierDrawersModal'), { ssr: false, loading: () => null });
+const CashierToolsPanel = dynamic(() => import('../../src/components/commander/cashier/CashierToolsPanel'), { ssr: false, loading: () => null });
+const CashierPlayerEntries = dynamic(() => import('../../src/components/commander/cashier/CashierPlayerEntries'), { ssr: false, loading: () => null });
+const CashierUnconfirmed = dynamic(() => import('../../src/components/commander/cashier/CashierUnconfirmed'), { ssr: false, loading: () => null });
+const CashierVoidReasonDialog = dynamic(() => import('../../src/components/commander/cashier/CashierVoidReasonDialog'), { ssr: false });
+const CashierCancelRegistrationModal = dynamic(() => import('../../src/components/commander/cashier/CashierCancelRegistrationModal'), { ssr: false });
+const PlayerHistoryModal = dynamic(() => import('../../src/components/commander/cashier/PlayerHistoryModal'), { ssr: false });
+const CashierSecondaryModals = dynamic(() => import('../../src/components/commander/cashier/CashierSecondaryModals'), { ssr: false });
+const CageComplianceDrawer = dynamic(() => import('../../src/components/commander/cashier/CageComplianceDrawer'), { ssr: false });
+const ChipFillRunnerDrawer = dynamic(() => import('../../src/components/commander/cashier/ChipFillRunnerDrawer'), { ssr: false });
+const CageVaultMarkersDrawer = dynamic(() => import('../../src/components/commander/cashier/CageVaultMarkersDrawer'), { ssr: false });
+const CashierPreorderPickupBanner = dynamic(() => import('../../src/components/commander/cashier/CashierPreorderPickupBanner'), { ssr: false });
+const CashierSelectedPlayerCard = dynamic(() => import('../../src/components/commander/cashier/CashierSelectedPlayerCard'), { ssr: false });
+const CashierOperationalAlerts = dynamic(() => import('../../src/components/commander/cashier/CashierOperationalAlerts'), { ssr: false, loading: () => null });
+const PrinterHealthBanner = dynamic(() => import('../../src/components/commander/print/PrinterHealthBanner'), { ssr: false });
 
 const QUICK_AMOUNTS = [50, 100, 200, 300, 500, 1000];
-const DEFAULT_TIME_DURATIONS = [
-  { label: '1 Hour', minutes: 60 },
-  { label: '2 Hours', minutes: 120 },
-  { label: '3 Hours', minutes: 180 },
-  { label: '4 Hours', minutes: 240 },
-  { label: '5 Hr Pack', minutes: 300 },
-  { label: '20 Hr Pack', minutes: 1200 },
-];
-function buildStaffOverrideHeaders(staff) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (staff && typeof staff === 'object' && staff.sig) {
-    headers['x-staff-override'] = JSON.stringify(staff);
-  }
-  return headers;
-}
 
 export default function Cashier() {
   const club = useConfirmationClub();
@@ -153,110 +91,142 @@ export default function Cashier() {
 
   useEffect(() => { busEmit.sessionStart('commander-cashier'); }, []);
 
-  const [transactions, setTransactions] = useState([]);
-  const [summary, setSummary] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState(null);
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
-  const [receiptBrand, setReceiptBrand] = useState(null);
-  const receiptOptions = receiptBrand?.venueId === venueId ? receiptBrand : { venueName };
-  const [businessDate, setBusinessDate] = useState('');
-  const [message, setMessage] = useState(null);
-  const [actionLoading, setActionLoading] = useState(false);
-  const [voidDraft, setVoidDraft] = useState(null);
-  const [voidReason, setVoidReason] = useState('');
-  const [showLog, setShowLog] = useState(false);
-  const [successOverlay, setSuccessOverlay] = useState(null);
-  const [showRecentTime, setShowRecentTime] = useState(false);
-  const [showRecentMembership, setShowRecentMembership] = useState(false);
+  const [stationName, setStationName] = useState('Station 01');
+  const {
+    venueConfiguration, venueMode, showClubFeatures, receiptOptions, dualCustodyThreshold, payoutDualCustodyThreshold,
+    timePricingUnavailable, membershipPricingUnavailable, pricingLoading, loadPricing, TIME_OPTIONS,
+    MEMBERSHIP_TIERS,
+  } = useCashierPricing({ venueId, venueName });
 
-  // Scanner
-  const [scanning, setScanning] = useState(false);
-  const videoRef = useRef(null);
-  const streamRef = useRef(null);
-  const successTimerRef = useRef(null);
-  const mirrorRtRef = useRef(null);
-  const mirrorBcRef = useRef(null);
+  // Cashier messages, newest first. Errors and warnings stay until dismissed.
+  const [messages, setMessages] = useState([]);
+  const messageSeqRef = useRef(0);
+  const setMessage = useCallback((next) => {
+    if (!next) return;
+    messageSeqRef.current += 1;
+    const id = `m${messageSeqRef.current}`;
+    setMessages((stack) => pushCashierMessage(stack, next, { id, now: Date.now() }));
+  }, []);
+  const dismissMessage = (id) => setMessages((stack) => dismissCashierMessage(stack, id));
 
-  // Selected player (persistent strip)
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const selectedPlayerIdRef = useRef(null);
   useEffect(() => {
     selectedPlayerIdRef.current = selectedPlayer?.id || null;
   }, [selectedPlayer?.id]);
 
-  // Player Search
-  const [showPlayerSearch, setShowPlayerSearch] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState([]);
-  const [searchLoading, setSearchLoading] = useState(false);
-  const [searchLoadedOnce, setSearchLoadedOnce] = useState(false);
-  const debouncedSearchQuery = useDebounce(searchQuery, 300);
-  const pendingModalRef = useRef(null);
+  const {
+    transactions, transactionTotal, loadingMoreTransactions, summary, businessDate, dayClosed, roomOpen,
+    loading, setLoading, refreshing, loadError, setLoadError, title31AlertCount, setTitle31AlertCount,
+    preorderCount, runnerFillCount, drawerOverview, activePlayerSession, fetchData, loadMoreTransactions,
+  } = useCashierLedger({ venueId, loadPricing, selectedPlayer, selectedPlayerIdRef, setSelectedPlayer, setMessage });
 
-  // Modals
+  const [actionLoading, setActionLoading] = useState(false);
+  const [savingOpeningBank, setSavingOpeningBank] = useState(false);
+  const pendingBankClearRef = useRef(null);
+  const [voidDraft, setVoidDraft] = useState(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [showLog, setShowLog] = useState(false);
+  const [showMoreTools, setShowMoreTools] = useState(false);
+  const [successOverlay, setSuccessOverlay] = useState(null);
+  const [showRecentTime, setShowRecentTime] = useState(false);
+  const [showRecentMembership, setShowRecentMembership] = useState(false);
+
+  // Scanner & live USB/HID wedge feedback
+  const [scanning, setScanning] = useState(false);
+  const [scanFeedback, setScanFeedback] = useState(null);
+  const scanFeedbackTimerRef = useRef(null);
+  const announceScanFeedback = useCallback((tone, text) => {
+    setScanFeedback(text ? { tone, text } : null);
+    if (scanFeedbackTimerRef.current) clearTimeout(scanFeedbackTimerRef.current);
+    if (text && tone !== 'scanning') {
+      scanFeedbackTimerRef.current = setTimeout(() => setScanFeedback(null), 4200);
+    }
+  }, []);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const successTimerRef = useRef(null);
+
+  // Modals & Drawers
   const [showBuyIn, setShowBuyIn] = useState(false);
-  const [cageOpMode, setCageOpMode] = useState(null); // 'cash_out' | 'chip_fill' | 'table_credit' | null
+  const [cageOpMode, setCageOpMode] = useState(null);
   const [showAddTime, setShowAddTime] = useState(false);
   const [showMembership, setShowMembership] = useState(false);
-  const [showPlayerHistory, setShowPlayerHistory] = useState(false);
+  const [seatOrTournMode, setSeatOrTournMode] = useState(null);
+  const [scanOpenedDialog, setScanOpenedDialog] = useState(false);
+  useEffect(() => { if (!seatOrTournMode) setScanOpenedDialog(false); }, [seatOrTournMode]);
+  const [showTournamentCashOut, setShowTournamentCashOut] = useState(false);
+  const [showCancelRegistration, setShowCancelRegistration] = useState(false);
+  const [showDrawers, setShowDrawers] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const openCancelRegistration = (target) => { setCancelTarget(target); setShowCancelRegistration(true); };
+  const [toolsOpened, setToolsOpened] = useState(false);
+  const {
+    showPlayerHistory, setShowPlayerHistory, playerHistory, playerHistoryLoading, loadPlayerHistory,
+  } = usePlayerHistory({ venueId, setMessage, selectedPlayer });
   const [showPrintCard, setShowPrintCard] = useState(false);
   const [showComplianceDrawer, setShowComplianceDrawer] = useState(false);
   const [showChipFillsDrawer, setShowChipFillsDrawer] = useState(false);
   const [showVaultMarkersDrawer, setShowVaultMarkersDrawer] = useState(false);
+  const [showLeagueEscrowPanel, setShowLeagueEscrowPanel] = useState(false);
   const [nfcListening, setNfcListening] = useState(false);
-  const [thermalConnected, setThermalConnected] = useState(false);
   const stopNfcRef = useRef(null);
 
-  useEffect(() => {
-    let active = true;
-    let unsub = null;
-    import('../../src/lib/commander/escposPrinter').then((mod) => {
-      if (!active) return;
-      if (mod.isThermalPrinterConnected()) setThermalConnected(true);
-      unsub = mod.subscribeThermalPrinter((info) => {
-        if (active) setThermalConnected(Boolean(info?.connected));
-      });
-      mod.tryReconnectThermalPrinter().then((res) => {
-        if (active && res?.connected) setThermalConnected(true);
-      }).catch(() => {});
-    }).catch(() => {});
-    return () => {
-      active = false;
-      if (unsub) unsub();
-    };
+  const [thermalConnected, setThermalConnectedState] = useState(false);
+  const thermalSetterRef = useRef(null);
+  const handleThermalConnectedChange = useCallback((connected, setter) => {
+    setThermalConnectedState(Boolean(connected));
+    thermalSetterRef.current = setter || null;
   }, []);
-  const [title31AlertCount, setTitle31AlertCount] = useState(0);
-  const [dualCustodyThreshold, setDualCustodyThreshold] = useState(500);
+  const setThermalConnected = useCallback((next) => {
+    setThermalConnectedState(Boolean(next));
+    thermalSetterRef.current?.(Boolean(next));
+  }, []);
+  const [isOffline, setIsOffline] = useState(false);
+  const [failedPrintTx, setFailedPrintTx] = useState(null);
+  const [reprintingLastReceipt, setReprintingLastReceipt] = useState(false);
   const [dualCustodyRequired, setDualCustodyRequired] = useState(false);
   const [printCardInitialPlayer, setPrintCardInitialPlayer] = useState(null);
   const [receiptPreviewTx, setReceiptPreviewTx] = useState(null);
-  const [playerHistory, setPlayerHistory] = useState([]);
-  const [playerHistoryLoading, setPlayerHistoryLoading] = useState(false);
-
-  // Buy-In form
   const [buyInAmount, setBuyInAmount] = useState('');
   const [payMethod, setPayMethod] = useState('cash');
-
-  // Add Time form
+  const [splitTender, setSplitTender] = useState(null);
   const [selectedTime, setSelectedTime] = useState(null);
   const [timePayMethod, setTimePayMethod] = useState('cash');
-
-  // Membership form
   const [selectedTier, setSelectedTier] = useState(null);
   const [memberPayMethod, setMemberPayMethod] = useState('cash');
+  const [pendingVoucherToken, setPendingVoucherToken] = useState('');
+  const [quoteSnapshot, setQuoteSnapshot] = useState({
+    membershipPromoInput: '',
+    membershipPromo: '',
+    membershipQuote: null,
+    membershipQuoteError: '',
+    membershipQuoteLoading: false,
+  });
+  const quoteControllersRef = useRef({});
+  const handleMembershipQuoteState = useCallback((st) => {
+    quoteControllersRef.current = st;
+    setQuoteSnapshot({
+      membershipPromoInput: st.membershipPromoInput,
+      membershipPromo: st.membershipPromo,
+      membershipQuote: st.membershipQuote,
+      membershipQuoteError: st.membershipQuoteError,
+      membershipQuoteLoading: st.membershipQuoteLoading,
+    });
+  }, []);
 
-  // Dynamic pricing from Time Billing settings & Membership Plans
-  const [timeBillingRate, setTimeBillingRate] = useState(0);
-  const [bulkTimePackages, setBulkTimePackages] = useState([]);
-  const [membershipPlans, setMembershipPlans] = useState([]);
-  const [timePricingUnavailable, setTimePricingUnavailable] = useState(false);
-  const [membershipPricingUnavailable, setMembershipPricingUnavailable] = useState(false);
-  const [pricingLoading, setPricingLoading] = useState(false);
+  const {
+    showPlayerSearch, setShowPlayerSearch, searchQuery, setSearchQuery, searchResults, setSearchResults,
+    searchError, setSearchError, searchLoading, searchLoadedOnce, debouncedSearchQuery, pendingModalRef,
+    openCashierFlow, settlePendingLookup, lookupPending, resumePendingFlow, openPlayerSearch, closePlayerSearch, executeSearch,
+  } = useCashierPlayerSearch({
+    venueId, showClubFeatures, setShowBuyIn, setCageOpMode, setShowAddTime, setSelectedTier, setShowMembership,
+    setSeatOrTournMode,
+  });
 
-  // PIN verification
+  // PIN verification & walk-away auto-lock custody
   const [pinStep, setPinStep] = useState(false);
   const [pinDigits, setPinDigits] = useState('');
   const pinDigitsRef = useRef('');
@@ -267,101 +237,32 @@ export default function Cashier() {
   const [pinCacheExpiry, setPinCacheExpiry] = useState(0);
   const [pendingAction, setPendingAction] = useState(null);
 
+  const lockPin = useCallback(() => { setVerifiedStaff(null); setPinCacheExpiry(0); }, []);
+  const idStop = useCashierIdExpiredStop({ requestPinFor: (a) => requestPinFor(a), setPinError, setSelectedPlayer, pinStep });
   const isPinCached = () => Boolean(verifiedStaff && Date.now() < pinCacheExpiry);
-  const lockPin = () => { setVerifiedStaff(null); setPinCacheExpiry(0); };
+  const pinCachedNow = isPinCached();
+  const syncStationName = useCallback(() => setStationName(pairedStationName()), []);
 
-  // Dual-layer customer display mirror: same-browser BroadcastChannel/localStorage + cross-device Supabase Realtime
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    let bc = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      try { bc = new BroadcastChannel('commander_cashier_customer_display'); } catch { bc = null; }
-    }
-    mirrorBcRef.current = bc;
-    let rt = null;
-    let supabase = null;
-    let alive = true;
-    // The Supabase client (~50 kB gzip) loads after first paint, not in the
-    // cashier's first load (2026-12-14). Same-browser mirroring above works at once.
-    if (venueId) {
-      import('../../src/lib/supabase')
-        .then((mod) => {
-          if (!alive || !mod?.supabase) return;
-          try {
-            supabase = mod.supabase;
-            rt = supabase.channel(`commander-cashier-mirror-${venueId}`);
-            rt.subscribe();
-            mirrorRtRef.current = rt;
-          } catch { rt = null; }
-        })
-        .catch(() => { /* cross-device mirror is optional */ });
-    }
-    mirrorRtRef.current = null;
-    return () => {
-      alive = false;
-      if (bc) { try { bc.close(); } catch { /* ignore */ } }
-      mirrorBcRef.current = null;
-      if (rt && supabase) { try { supabase.removeChannel(rt); } catch { /* ignore */ } }
-      mirrorRtRef.current = null;
-    };
-  }, [venueId]);
-
+  const mirrorEmitRef = useRef(null);
   const emitCustomerDisplay = useCallback((snapshot) => {
-    if (typeof window === 'undefined' || !venueId) return;
-    const venueKey = String(venueId);
-    const payload = snapshot?.clear
-      ? { clear: true, status: 'idle', venueId: venueKey }
-      : { venueName, ...snapshot, venueId: venueKey };
+    if (mirrorEmitRef.current) { mirrorEmitRef.current(snapshot); return; }
+    if (typeof window === 'undefined' || !venueId || practiceOn()) return;
     try {
-      const storageKey = cashierSnapshotKey(venueKey);
-      if (payload.clear) window.localStorage.removeItem(storageKey);
-      else window.localStorage.setItem(storageKey, JSON.stringify(payload));
-    } catch { /* ignore storage errors */ }
-    try { mirrorBcRef.current?.postMessage(payload); } catch { /* ignore */ }
-    try {
-      mirrorRtRef.current?.send({ type: 'broadcast', event: 'cashier_snapshot', payload });
-    } catch { /* ignore */ }
-  }, [venueName, venueId]);
+      const storageKey = cashierSnapshotKey(String(venueId));
+      if (snapshot?.clear) window.localStorage.removeItem(storageKey);
+      else window.localStorage.setItem(storageKey, JSON.stringify({ venueName, ...snapshot, venueId: String(venueId) }));
+    } catch { /* ignore fallback storage errors */ }
+  }, [venueId, venueName]);
 
-  useEffect(() => {
-    if (!showBuyIn) return undefined;
-    const amt = parseFloat(buyInAmount);
-    emitCustomerDisplay({
-      title: 'Buy-In Preview',
-      playerName: selectedPlayer?.player_name || 'Walk-Up',
-      compBalance: selectedPlayer?.comp_balance,
-      timeRemainingMinutes: selectedPlayer?.time_balance_minutes ?? null,
-      items: Number.isFinite(amt) && amt > 0 ? [{ label: 'Chip Buy-In', amount: amt }] : [],
-      total: Number.isFinite(amt) && amt > 0 ? amt : '',
-      status: 'pending',
-    });
-    return () => {
-      emitCustomerDisplay({ clear: true });
-    };
-  }, [showBuyIn, buyInAmount, selectedPlayer, emitCustomerDisplay]);
-
-  useEffect(() => {
-    if (!receiptPreviewTx) return undefined;
-    let cancelled = false;
-    loadCashierUtils().then(({ getTxDisplayMeta }) => {
-      if (cancelled) return;
-      const meta = getTxDisplayMeta(receiptPreviewTx);
-      emitCustomerDisplay({
-        title: 'Receipt Preview',
-        playerName: receiptPreviewTx.player_name || 'Player',
-        items: [{ label: meta.label, amount: receiptPreviewTx.amount }],
-        total: receiptPreviewTx.amount,
-        status: receiptPreviewTx.voided_at ? 'voided' : 'completed',
-      });
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [receiptPreviewTx, emitCustomerDisplay]);
+  const seatOrTournModeRef = useRef(null);
+  seatOrTournModeRef.current = seatOrTournMode;
 
   // Auth & venue bootstrap (C-P0-6: never spin forever when unauthenticated)
   useEffect(() => {
     try {
       const session = getStaffSession();
-      const s = getStaffData();
+      // The practice cashier never works under this station's real venue id.
+      const s = practiceOn() ? { venue_id: 'practice', venue_name: 'Practice Room' } : getStaffData();
       if (s?.venue_id) {
         setVenueId(s.venue_id);
         setVenueName(s.venue_name || '');
@@ -377,303 +278,13 @@ export default function Cashier() {
       setLoading(false);
       router.replace('/commander/login?redirect=/commander/cashier');
     }
-  }, [router]);
+  }, [router, setLoading, setLoadError]);
 
-  // Keyboard-first cage shortcuts: Esc closes modals; B=Buy-In, O=Cash-Out, T=Add Time, /=Find Player
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === 'Escape') {
-        if (pinStep) {
-          if (!pinVerifying) { setPinStep(false); setDualCustodyRequired(false); }
-          return;
-        }
-        if (showComplianceDrawer) { setShowComplianceDrawer(false); return; }
-        if (receiptPreviewTx) { setReceiptPreviewTx(null); return; }
-        if (showPrintCard) { setShowPrintCard(false); return; }
-        if (showPlayerHistory) { setShowPlayerHistory(false); return; }
-        if (showPlayerSearch) { setShowPlayerSearch(false); return; }
-        if (cageOpMode) { setCageOpMode(null); return; }
-        if (showBuyIn) { setShowBuyIn(false); return; }
-        if (showAddTime) { setShowAddTime(false); return; }
-        if (showMembership) { setShowMembership(false); return; }
-        return;
-      }
-      const tag = String(e.target?.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      const anyOpen = pinStep || showComplianceDrawer || receiptPreviewTx || showPrintCard || showPlayerHistory || showPlayerSearch || cageOpMode || showBuyIn || showAddTime || showMembership;
-      if (anyOpen || isHardwareWedgeBurstActive()) return;
-      const k = String(e.key || '').toLowerCase();
-      if (k === '/') {
-        e.preventDefault();
-        setShowPlayerSearch(true);
-      } else if (e.shiftKey || (e.key.length === 1 && e.key !== e.key.toLowerCase())) {
-        return;
-      } else if (k === 'b') {
-        e.preventDefault();
-        setBuyInAmount('');
-        setPayMethod('cash');
-        setShowBuyIn(true);
-      } else if (k === 'o') {
-        e.preventDefault();
-        setCageOpMode('cash_out');
-      } else if (k === 't') {
-        e.preventDefault();
-        setShowAddTime(true);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pinStep, pinVerifying, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership]);
-
-  const fetchData = useCallback(async () => {
-    if (!venueId) return;
-    setRefreshing(true);
-    try {
-      const txRes = await commanderFetch(
-        `/api/commander/cashier?venue_id=${venueId}&date=today&limit=200`,
-        {}
-      );
-      const txJson = await readJson(txRes);
-      if (apiFailed(txRes, txJson)) {
-        setLoadError(apiError(txRes, txJson, 'Cashier'));
-        return;
-      }
-
-      const today = txJson.business_date;
-      setBusinessDate(today || '');
-      setLoadError(null);
-      setTransactions(asArray(txJson?.data));
-      setSummary(asObject(txJson?.summary));
-
-      // Non-blocking Title 31 active alert badge count
-      try {
-        const t31Res = await commanderFetch(
-          `/api/commander/cashier/title31?venue_id=${venueId}&date=${today}`,
-          {}
-        );
-        const t31Json = await readJson(t31Res);
-        if (t31Res.ok && t31Json?.success) {
-          const t31Data = apiData(t31Json);
-          setTitle31AlertCount((Number(t31Data.ctr_count) || 0) + (Number(t31Data.mtl_count) || 0));
-        }
-      } catch {
-        /* ignore background Title 31 badge refresh failure */
-      }
-
-      // Refresh selectedPlayer with latest server balances (outside React state updater)
-      const activePlayerId = selectedPlayerIdRef.current;
-      if (activePlayerId && !String(activePlayerId).startsWith('wl-')) {
-        try {
-          const mRes = await commanderFetch(
-            `/api/commander/members/${encodeURIComponent(activePlayerId)}?venue_id=${venueId}`,
-            {}
-          );
-          const mJson = await readJson(mRes);
-          if (mRes.ok && mJson?.success) {
-            const payload = apiData(mJson);
-            const m = payload.member || payload;
-            if (m?.id) {
-              setSelectedPlayer(p => p?.id === m.id ? {
-                ...p,
-                qr_code: m.qr_code || p.qr_code || null,
-                member_number: m.member_number || p.member_number || null,
-                time_balance_minutes: m.time_balance_minutes || 0,
-                comp_balance: m.comp_balance || 0,
-                comp_lifetime_earned: m.comp_lifetime_earned || 0,
-                membership_tier: m.membership_tier,
-                membership_status: m.membership_status,
-                membership_expires: m.membership_expires,
-              } : p);
-            }
-          }
-        } catch {
-          /* ignore background refresh failure */
-        }
-      }
-    } catch (err) {
-      console.warn('[Cashier] Fetch error:', err);
-      setLoadError('Could Not Load Cashier Transactions');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [venueId]);
-
-  // Independent pricing loader with retry (C-P0-4: never silently default time rate to $0 / Free)
-  const loadPricing = useCallback(async () => {
-    if (!venueId) return;
-    setPricingLoading(true);
-    try {
-      const [settingsOutcome, plansOutcome] = await Promise.allSettled([
-        commanderFetch('/api/commander/settings', {}),
-        commanderFetch(`/api/commander/membership-plans?venue_id=${venueId}`, {}),
-      ]);
-
-      // 1. Time billing settings
-      if (settingsOutcome.status === 'fulfilled') {
-        const sRes = settingsOutcome.value;
-        const sJson = await readJson(sRes);
-        if (!apiFailed(sRes, sJson)) {
-          const sData = apiData(sJson);
-          setReceiptBrand({ venueId, venueLogoUrl: sData.club_logo_url, venueName: sData.venue_profile?.name || venueName });
-          const rate = Number(sData.time_billing_rate) || 0;
-          const pkgs = asArray(sData.bulk_time_packages).filter(p => (Number(p?.hours) || 0) > 0 && (Number(p?.price) || 0) > 0);
-          setTimeBillingRate(rate);
-          setBulkTimePackages(pkgs);
-          setTimePricingUnavailable(rate <= 0 && pkgs.length === 0);
-          const dcThreshold = Number(sData.dual_custody_threshold);
-          if (Number.isFinite(dcThreshold) && dcThreshold >= 0) {
-            setDualCustodyThreshold(dcThreshold);
-          }
-        } else {
-          setTimeBillingRate(0);
-          setBulkTimePackages([]);
-          setTimePricingUnavailable(true);
-        }
-      } else {
-        setTimeBillingRate(0);
-        setBulkTimePackages([]);
-        setTimePricingUnavailable(true);
-      }
-
-      // 2. Membership plans
-      if (plansOutcome.status === 'fulfilled') {
-        const pRes = plansOutcome.value;
-        const pJson = await readJson(pRes);
-        if (!apiFailed(pRes, pJson)) {
-          const pData = apiData(pJson);
-          const plans = asArray(pData.plans).filter(p => p.is_active !== false);
-          try {
-            const { pricedMembershipTiers } = await loadCashierUtils();
-            setMembershipPlans(pricedMembershipTiers(plans));
-            setMembershipPricingUnavailable(plans.length === 0);
-          } catch {
-            setMembershipPlans([]);
-            setMembershipPricingUnavailable(true);
-          }
-        } else {
-          setMembershipPricingUnavailable(true);
-        }
-      } else {
-        setMembershipPricingUnavailable(true);
-      }
-    } finally {
-      setPricingLoading(false);
-    }
-  }, [venueId]);
-
-  useEffect(() => { fetchData(); }, [fetchData]);
-  useEffect(() => { loadPricing(); }, [loadPricing]);
-
-  // Commander Data Bus - C-P0-8: wrapped callback + includes 'settings' for live price sync
-  useCommanderSync(
-    venueId,
-    () => {
-      fetchData();
-      loadPricing();
-    },
-    { entities: ['members', 'tables', 'games', 'settings'] }
-  );
-
-  // URL param handler (?action=addtime|buy_time|membership|cashout|register_tournament&member=...&member_id=UUID)
-  useEffect(() => {
-    if (!router.isReady || !venueId) return;
-    const { action, member, member_id, memberId } = router.query;
-    const resolvedAction = Array.isArray(action) ? action[0] : action;
-    const resolvedMember = Array.isArray(member) ? member[0] : member;
-    const resolvedMemberId = Array.isArray(member_id)
-      ? member_id[0]
-      : (member_id || (Array.isArray(memberId) ? memberId[0] : memberId));
-    if (!resolvedAction || !resolvedMemberId) return;
-
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        const res = await commanderFetch(
-          `/api/commander/members/${encodeURIComponent(resolvedMemberId)}?venue_id=${venueId}`,
-          {}
-        );
-        const json = await readJson(res);
-        if (!cancelled && !apiFailed(res, json)) {
-          const payload = apiData(json);
-          const m = payload.member || payload;
-          if (m?.id) {
-            const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || resolvedMember;
-            setSelectedPlayer({
-              id: m.id,
-              member_id: m.id,
-              player_name: name,
-              user_id: m.user_id || null,
-              qr_code: m.qr_code || null,
-              membership_tier: m.membership_tier,
-              membership_status: m.membership_status,
-              membership_expires: m.membership_expires,
-              time_balance_minutes: m.time_balance_minutes || 0,
-              comp_balance: m.comp_balance || 0,
-              comp_lifetime_earned: m.comp_lifetime_earned || 0,
-              member_number: m.member_number,
-              phone: m.phone,
-            });
-            if (resolvedAction === 'addtime' || resolvedAction === 'buy_time') {
-              setShowAddTime(true);
-            } else if (resolvedAction === 'membership') {
-              setSelectedTier(null);
-              setShowMembership(true);
-            } else if (resolvedAction === 'cashout') {
-              setCageOpMode('cash_out');
-            } else if (resolvedAction === 'register_tournament') {
-              setSeatOrTournMode('register_tournament');
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('[Cashier] Auto-load member error:', err);
-      }
-      if (!cancelled) {
-        router.replace('/commander/cashier', undefined, { shallow: true });
-      }
-    }, 250);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [router.isReady, venueId, router.query.action, router.query.member_id, router.query.memberId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Build dynamic time options with unique keys — NEVER emit $0 / Free packages when rate is unavailable (C-P0-4)
-  const TIME_OPTIONS = (() => {
-    if (timePricingUnavailable) return [];
-    const hourlyOpt = timeBillingRate > 0
-      ? [{ key: 'hourly-60', label: '1 Hour', minutes: 60, price: Math.round(timeBillingRate * 100) / 100 }]
-      : [];
-    if (bulkTimePackages.length > 0) {
-      const pkgOpts = bulkTimePackages.map((pkg, idx) => {
-        const mins = Math.round((Number(pkg.hours) || 0) * 60);
-        return {
-          key: `pkg-${idx}-${mins}`,
-          label: pkg.name || `${pkg.hours} Hr Pack`,
-          minutes: mins,
-          price: Number(pkg.price) || 0,
-        };
-      });
-      return [...hourlyOpt, ...pkgOpts];
-    }
-    if (timeBillingRate > 0) {
-      return [
-        ...hourlyOpt,
-        ...DEFAULT_TIME_DURATIONS.slice(1).map(opt => ({
-          ...opt,
-          key: `default-${opt.minutes}`,
-          price: Math.round(timeBillingRate * (opt.minutes / 60) * 100) / 100,
-        })),
-      ];
-    }
-    return [];
-  })();
-
-  // Build dynamic membership tiers without mutating React state (C-P0-8) — supports custom tiers cleanly
-  const MEMBERSHIP_TIERS = membershipPricingUnavailable ? [] : membershipPlans;
+  const openPlayerSearchRef = useRef(null);
+  openPlayerSearchRef.current = openPlayerSearch;
+  const closePlayerSearchRef = useRef(null);
+  closePlayerSearchRef.current = closePlayerSearch;
+  const cancelScanRef = useRef(null);
 
   // QR Scanner
   const startScan = async () => {
@@ -688,7 +299,7 @@ export default function Cashier() {
     } catch (err) {
       console.warn('Camera Error:', err);
       setMessage({ type: 'error', text: 'Camera Access Denied Or Unavailable' });
-      stopScan();
+      cancelScan();
     }
   };
 
@@ -703,58 +314,106 @@ export default function Cashier() {
     setScanning(false);
   };
 
+  const cancelScan = () => {
+    stopScan();
+    resumePendingFlow();
+  };
+  cancelScanRef.current = cancelScan;
+
   const handleScanResult = async (qrData) => {
     stopScan();
+    announceScanFeedback('scanning', 'Reading Card...');
+    let devices = null;
+    const signal = (outcome) => { try { devices?.signalCashierScan?.(outcome); } catch { /* feedback only */ } };
     try {
-      const { extractQrCodeValue } = await loadCashierDeviceActions();
-      const code = extractQrCodeValue(qrData);
-      if (!code) return;
+      devices = await loadCashierDeviceActions();
+      const code = devices.extractQrCodeValue(qrData);
+      if (!code) {
+        announceScanFeedback(null, '');
+        resumePendingFlow();
+        return;
+      }
+      if (/^SAT1\./i.test(code) || /^SAT-[A-Z0-9-]{4,}$/i.test(code)) {
+        signal('success');
+        announceScanFeedback('success', 'Voucher Verified');
+        setShowPlayerSearch(false);
+        setPendingVoucherToken(code);
+        openCashierFlow(settlePendingLookup('voucher'));
+        return;
+      }
       const scanRes = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
+        body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false, accept_ticket: (looksLikeTicket(code) && !anyFlowOpen && !lookupPending()) || undefined }),
       });
       const scanJson = await readJson(scanRes);
       if (scanRes.status === 403) {
-        // Terminal compliance refusal (banned / suspended / self-excluded) — NEVER fall through to search!
+        // Terminal compliance refusal (banned / suspended / self-excluded) - NEVER fall through to search!
+        signal('failure');
+        announceScanFeedback('error', 'Card Refused');
         setMessage({
           type: 'error',
           text: extractErrorMessage(scanJson, 'Member Is Banned, Suspended, Or Self-Excluded'),
         });
+        setShowPlayerSearch(false);
+        resumePendingFlow('failed');
         return;
       }
       if (scanRes.ok) {
-        const scannedMember = apiData(scanJson).member;
-        if (scanJson?.success && scannedMember) {
-          selectMember(scannedMember, { fromQrScan: true });
+        const { member: scannedMember, ticket } = apiData(scanJson);
+        if (scanJson?.success && (scannedMember || ticket)) {
+          signal('success');
+          announceScanFeedback('success', 'Card Verified');
+          if (!ticket) { selectMember(scannedMember, { fromQrScan: true }); return; }
+          if (scannedMember) { selectMember(scannedMember); openCashierFlow('register_tournament'); }
+          setMessage({ type: 'success', text: ticketSummary(ticket) });
           return;
         }
       }
+      signal('failure');
       if (scanRes.status !== 404) {
+        announceScanFeedback('error', 'Verification Error');
         setMessage({
           type: 'error',
           text: extractErrorMessage(scanJson, 'Unable To Verify Member Card'),
         });
+        setShowPlayerSearch(false);
+        resumePendingFlow('failed');
         return;
       }
+      announceScanFeedback('error', 'Card Not Found');
+      settlePendingLookup('card_not_found');
       setMessage({ type: 'error', text: 'Card Not Found At This Club. Select The Member By Card Number.' });
       setShowPlayerSearch(true);
     } catch {
+      signal('failure');
+      announceScanFeedback('error', 'Scanner Lookup Failed');
       setMessage({ type: 'error', text: 'Error Looking Up Player' });
+      setShowPlayerSearch(false);
+      resumePendingFlow('failed');
     }
   };
 
   const handleScanResultRef = useRef(null);
   handleScanResultRef.current = handleScanResult;
-  const [seatOrTournMode, setSeatOrTournMode] = useState(null); // null | 'seat_cash' | 'register_tournament'
 
   // Scan-anywhere hardware wedge listener on Cashier Cage
   useEffect(() => {
     if (!venueId) return undefined;
     const onHardwareScan = (event) => {
       if (event?.defaultPrevented) return;
+      if (seatOrTournModeRef.current) return;
       const parsed = event?.detail;
-      if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
+      if (!parsed) return;
+      const rawVoucher = String(parsed.token || parsed.code || parsed.raw || '').trim();
+      if (parsed.kind === 'satellite_voucher' || /^SAT1\./i.test(rawVoucher) || /^SAT-[A-Z0-9-]{4,}$/i.test(rawVoucher)) {
+        event.preventDefault();
+        announceScanFeedback('success', 'Voucher Scanned');
+        setPendingVoucherToken(rawVoucher);
+        setSeatOrTournMode('register_tournament');
+        return;
+      }
+      if (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id') return;
       const code = parsed.code || parsed.raw;
       if (!code || /^STAFF-/i.test(code)) return;
       event.preventDefault();
@@ -762,9 +421,10 @@ export default function Cashier() {
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [venueId]);
+  }, [venueId, announceScanFeedback]);
 
   // Select a member from search results or scan
+  const anyFlowOpen = Boolean(showBuyIn || showAddTime || showMembership || cageOpMode || seatOrTournMode || showTournamentCashOut || showCancelRegistration || showDrawers);
   const selectMember = (member, { fromQrScan = false } = {}) => {
     if (!member) {
       setSelectedPlayer(null);
@@ -792,7 +452,9 @@ export default function Cashier() {
       phone: member.phone,
       photo_url: member.photo_url || null,
       avatar_url: member.avatar_url || null,
+      digital_pass_url: member.digital_pass_url || null,
       id_expiry: member.id_expiry || null,
+      ...(typeof member.id_expired === 'boolean' ? { id_expired: member.id_expired } : {}),
       is_banned: Boolean(member.is_banned),
       self_excluded: Boolean(member.self_excluded || member.is_self_excluded),
     });
@@ -800,160 +462,49 @@ export default function Cashier() {
       title: 'Player Account Ready',
       playerName: name,
       compBalance: member.comp_balance || 0,
-      timeRemainingMinutes: member.time_balance_minutes || 0,
+      timeRemainingMinutes: showClubFeatures ? member.time_balance_minutes || 0 : null,
+      ...(member.digital_pass_url ? { digitalPassUrl: member.digital_pass_url } : {}),
       items: [],
       status: 'active',
     });
     setShowPlayerSearch(false);
     setSearchQuery('');
     setSearchResults([]);
+    setSearchError(false);
 
-    if (pendingModalRef.current === 'buyin') setShowBuyIn(true);
-    else if (pendingModalRef.current === 'cash_out') setCageOpMode('cash_out');
-    else if (pendingModalRef.current === 'addtime') setShowAddTime(true);
-    else if (pendingModalRef.current === 'membership') {
-      setSelectedTier(null);
-      setShowMembership(true);
-    } else if (
-      fromQrScan
-      && !showBuyIn
-      && !showAddTime
-      && !showMembership
-      && !cageOpMode
-      && !seatOrTournMode
-    ) {
-      // QR scan on Cashier routes according to per-station default scan action (defaults to Tournament Registration)
-      if (defaultScanMode === 'seat_cash') setSeatOrTournMode('seat_cash');
-      else if (defaultScanMode === 'buy_in') setShowBuyIn(true);
-      else if (defaultScanMode === 'cash_out') setCageOpMode('cash_out');
-      else if (defaultScanMode === 'profile_only') { /* keep player account focused on cage strip */ }
-      else setSeatOrTournMode('register_tournament');
+    const resumed = resumePendingFlow('selected');
+    const scanFlow = unpromptedScanFlow({
+      fromQrScan,
+      resumed,
+      anyFlowOpen,
+      defaultScanMode,
+    });
+    if (scanFlow) {
+      setScanOpenedDialog(scanFlow === 'register_tournament');
+      openCashierFlow(scanFlow);
     }
-    pendingModalRef.current = null;
   };
 
   const [defaultScanMode, setDefaultScanMode] = useState(() => {
-    if (typeof window === 'undefined') return 'register_tournament';
+    if (typeof window === 'undefined') return normalizeScanMode(null);
     try {
-      const saved = window.localStorage.getItem('commander_cashier_scan_mode_v1');
-      if (['register_tournament', 'seat_cash', 'buy_in', 'cash_out', 'profile_only'].includes(saved)) return saved;
+      return normalizeScanMode(window.localStorage.getItem('commander_cashier_scan_mode_v1'));
     } catch { /* ignore */ }
-    return 'register_tournament';
+    return normalizeScanMode(null);
   });
-  const [matchedPreorder, setMatchedPreorder] = useState(null);
-  const [dispensingPreorder, setDispensingPreorder] = useState(false);
 
   const handleChangeScanMode = (nextMode) => {
     setDefaultScanMode(nextMode);
     try { window.localStorage.setItem('commander_cashier_scan_mode_v1', nextMode); } catch { /* ignore */ }
   };
 
-  useEffect(() => {
-    if (!venueId || !selectedPlayer?.player_name) {
-      setMatchedPreorder(null);
-      return undefined;
-    }
-    let active = true;
-    const norm = String(selectedPlayer.player_name || '').trim().toLowerCase();
-    commanderFetch(`/api/commander/cashier/chip-preorder?venue_id=${encodeURIComponent(venueId)}`)
-      .then((res) => readJson(res).then((json) => ({ res, json })))
-      .then(({ res, json }) => {
-        if (!active || !res.ok || !json?.success) return;
-        const orders = asArray(apiData(json).orders);
-        const match = orders.find((o) =>
-          ['requested', 'racked'].includes(String(o?.stage || '').toLowerCase()) &&
-          String(o?.player_name || '').trim().toLowerCase() === norm,
-        );
-        setMatchedPreorder(match || null);
-      })
-      .catch(() => { if (active) setMatchedPreorder(null); });
-    return () => { active = false; };
-  }, [venueId, selectedPlayer?.player_name]);
-
-  const handleDispensePreorder = async () => {
-    if (!matchedPreorder || dispensingPreorder || !venueId) return;
-    setDispensingPreorder(true);
-    try {
-      const res = await commanderFetch('/api/commander/cashier/chip-preorder', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          id: matchedPreorder.id,
-          stage: 'delivered',
-          resolution: `Dispensed Via Cashier QR Scan (${selectedPlayer?.player_name || matchedPreorder.player_name})`,
-        }),
-      });
-      const json = await readJson(res);
-      if (!res.ok || !json?.success) {
-        setMessage({ type: 'error', text: extractErrorMessage(json, 'Could Not Dispense Pre-Order') });
-        return;
-      }
-      const orderAmt = Number(matchedPreorder.total_amount || 0);
-      setMatchedPreorder(null);
-      setMessage({ type: 'success', text: `Dispensed $${orderAmt.toLocaleString()} Chip Pre-Order For ${selectedPlayer?.player_name || matchedPreorder.player_name}` });
-      broadcastChange('floor_calls');
-      broadcastChange('cashier');
-      import('../../src/lib/commander/scanFeedback').then(({ recordScanTelemetry }) => {
-        recordScanTelemetry({
-          venueId,
-          eventType: 'cashier_preorder_qr_dispense',
-          message: `Dispensed $${orderAmt} Chip Pre-Order: ${selectedPlayer?.player_name || matchedPreorder.player_name}`,
-          memberId: selectedPlayer?.member_id || null,
-        });
-      }).catch(() => {});
-      import('../../src/lib/commander/receiptTemplates').then(async ({ buildActionReceiptsHtml, buildThermalReceiptsForJob, autoPrintReceipt }) => {
-        const receipt = {
-          action_type: 'chip_preorder',
-          venue_name: venueName || 'Club Commander',
-          player_name: selectedPlayer?.player_name || matchedPreorder.player_name,
-          amount: orderAmt,
-          table_number: matchedPreorder.table_number || null,
-          seat_number: matchedPreorder.seat_number || null,
-          timestamp: new Date().toISOString(),
-        };
-        const thermal = buildThermalReceiptsForJob({ job_type: 'custom', payload: { receipts: [receipt] } });
-        await autoPrintReceipt({
-          html: buildActionReceiptsHtml([receipt]),
-          thermalReceipts: thermal,
-          title: `Chip Pre-Order - ${receipt.player_name}`,
-        });
-      }).catch(() => {});
-    } catch {
-      setMessage({ type: 'error', text: 'Could Not Dispense Pre-Order' });
-    } finally {
-      setDispensingPreorder(false);
-    }
-  };
-
-  // Manual player search
-  const executeSearch = useCallback(async (query) => {
-    if (!venueId) return;
-    setSearchLoading(true);
-    try {
-      const params = query ? `q=${encodeURIComponent(query)}&` : '';
-      const res = await commanderFetch(`/api/commander/members/search?${params}venue_id=${venueId}&limit=15`, {});
-      const json = await readJson(res);
-      setSearchResults(asArray(json?.data));
-    } catch {
-      setSearchResults([]);
-    } finally {
-      setSearchLoading(false);
-      setSearchLoadedOnce(true);
-    }
-  }, [venueId]);
-
-  useEffect(() => {
-    if (showPlayerSearch && venueId) {
-      executeSearch(debouncedSearchQuery);
-    }
-  }, [debouncedSearchQuery, showPlayerSearch, venueId, executeSearch]);
-
   // === Dual-Custody Manager Co-Sign Guard ===
   const isManagerOrOwner = (staff) => hasRole(staff, MANAGER_ROLES);
 
   const requiresManagerDualCustody = (action) => {
+    if (action?.type === 'set_opening_bank' || action?.type === 'id_override') return true;
     const threshold = Number.isFinite(Number(dualCustodyThreshold)) ? Number(dualCustodyThreshold) : 500;
+    const payoutThreshold = Number.isFinite(Number(payoutDualCustodyThreshold)) ? Number(payoutDualCustodyThreshold) : 5000;
     if (action?.type === 'void') {
       return (Number(action.details?.amount) || 0) > threshold;
     }
@@ -961,6 +512,9 @@ export default function Cashier() {
       const opType = action.payload?.type;
       if (opType === 'chip_fill' || opType === 'table_credit') {
         return (Number(action.payload?.amount) || 0) > threshold;
+      }
+      if (opType === 'cash_out') {
+        return (Number(action.payload?.amount) || 0) >= payoutThreshold;
       }
     }
     return false;
@@ -971,7 +525,12 @@ export default function Cashier() {
     if (!club.current()) return setMessage({ type: 'error', text: CLUB_CHANGED });
     const needsManager = requiresManagerDualCustody(action);
     if (isPinCached() && (!needsManager || isManagerOrOwner(verifiedStaff))) {
-      await executeAction(action, verifiedStaff);
+      try {
+        await executeAction(action, verifiedStaff);
+      } catch (actionErr) {
+        console.warn('Action execution error:', actionErr);
+        setMessage({ type: 'error', text: 'Transaction Failed, Please Try Again' });
+      }
       return;
     }
     if (needsManager && isPinCached() && !isManagerOrOwner(verifiedStaff)) {
@@ -980,7 +539,15 @@ export default function Cashier() {
     setDualCustodyRequired(needsManager);
     setPendingAction(action);
     setPinDigits('');
-    setPinError(needsManager ? `Manager Or Owner PIN Required Over ${formatCurrency(dualCustodyThreshold)}` : '');
+    setPinError(
+      action?.type === 'set_opening_bank'
+        ? 'Manager Or Owner PIN Required To Save Opening Bank'
+        : needsManager && action?.type === 'cage_op' && action.payload?.type === 'cash_out'
+          ? `Manager Or Owner PIN Required For Cash-Out From ${formatCurrency(payoutDualCustodyThreshold)}`
+          : needsManager
+            ? `Manager Or Owner PIN Required Over ${formatCurrency(dualCustodyThreshold)}`
+            : ''
+    );
     setPinStep(true);
   };
 
@@ -1071,218 +638,65 @@ export default function Cashier() {
     setPinVerifying(false);
   };
 
-  useEffect(() => {
-    if (!pinStep) return undefined;
-    const onPinKeyDown = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (pinVerifying) return;
-      if (/^[0-9]$/.test(e.key)) {
-        e.preventDefault();
-        if (pinDigitsRef.current.length < 4) {
-          const next = pinDigitsRef.current + e.key;
-          pinDigitsRef.current = next;
-          setPinDigits(next);
-          setPinError('');
-        }
-      } else if (e.key === 'Backspace') {
-        e.preventDefault();
-        const next = pinDigitsRef.current.slice(0, -1);
-        pinDigitsRef.current = next;
-        setPinDigits(next);
-        setPinError('');
-      } else if (e.key === 'Delete') {
-        e.preventDefault();
-        pinDigitsRef.current = '';
-        setPinDigits('');
-        setPinError('');
-      } else if (e.key === 'Enter' && pinDigitsRef.current.length === 4) {
-        e.preventDefault();
-        verifyPinAndExecute(pinDigitsRef.current);
-      }
-    };
-    window.addEventListener('keydown', onPinKeyDown);
-    return () => window.removeEventListener('keydown', onPinKeyDown);
-  }, [pinStep, pinVerifying, pinDigits]);
+  usePinPadKeys({
+    active: pinStep,
+    busy: pinVerifying,
+    digits: pinDigits,
+    onDigits: (next) => { pinDigitsRef.current = next; setPinDigits(next); setPinError(''); },
+    onSubmit: verifyPinAndExecute,
+  });
 
   // === Execute Actions ===
-  const executeAction = async (action, staff) => {
+  const executeAction = async (action, staff, idOverride = null) => {
     if (!club.current()) return setMessage({ type: 'error', text: CLUB_CHANGED });
-    if (action === 'buyin') await doBuyIn(staff);
-    else if (action === 'addtime') await doAddTime(staff);
-    else if (action === 'membership') await doUpdateMembership(staff);
-    else if (action?.type === 'cage_op') await doCageOperation(action.payload, staff);
+    if (action?.type === 'id_override') return idStop.runOverride(action, staff, executeAction);
+    if (['addtime', 'membership'].includes(action) && !showClubFeatures) return;
+    if (action === 'buyin') await doBuyIn(staff, idOverride);
+    else if (action === 'addtime') await doAddTime(staff, idOverride);
+    else if (action === 'membership') await doUpdateMembership(staff, idOverride);
+    else if (action?.type === 'cage_op') await doCageOperation(action.payload, staff, idOverride);
     else if (action?.type === 'void') {
       await executeVoid(action.txId, action.voidType, action.details, action.actionLabel, staff, action.reason);
     } else if (action?.type === 'open_drawer_no_sale') {
       await doOpenDrawerNoSale(staff);
+    } else if (action?.type === 'set_opening_bank') {
+      await doSetOpeningBank(action.amount, staff);
     }
   };
 
-  const doOpenDrawerNoSale = async (staff) => {
-    if (actionLoading) return;
-    setActionLoading(true);
-    try {
-      const { kickLanCashDrawer, recordServerPrintAudit } = await import('../../src/lib/commander/escposPrinter');
-      const res = await kickLanCashDrawer();
-      await recordServerPrintAudit({
-        actionType: 'drawer_kick',
-        kind: 'no_sale_drawer',
-        title: 'No-Sale Cash Drawer Open',
-        reason: 'PIN-Authorized No-Sale Cash Drawer Open',
-        staffName: staff?.display_name || staff?.name || 'Staff',
-        ok: Boolean(res?.kicked || res?.ok),
-      }).catch(() => {});
-      if (res?.kicked || res?.ok) {
-        setMessage({ type: 'success', text: `Cash Drawer Opened (No Sale) By ${staff?.display_name || staff?.name || 'Staff'}` });
-      } else {
-        setMessage({ type: 'warning', text: res?.error || 'Could Not Pulse Cash Drawer - Check Star LAN Printer In Print Station' });
-      }
-    } catch {
-      setMessage({ type: 'error', text: 'Cash Drawer Open Failed - Check Print Station Connection' });
-    } finally {
-      setActionLoading(false);
-    }
+  const doOpenDrawerNoSale = async (staff) => (await loadChipActions()).openDrawerNoSale(staff, { setMessage, actionLoading, setActionLoading });
+
+  const doSetOpeningBank = async (amount, staff) => (await loadChipActions()).saveOpeningBank(amount, staff, {
+    venueId, savingOpeningBank, setSavingOpeningBank, pendingBankClearRef, setMessage, fetchData,
+  });
+
+  const handleRequestSaveOpeningBank = async (amount, clearDraft) => {
+    pendingBankClearRef.current = clearDraft || null;
+    await requestPinFor({ type: 'set_opening_bank', amount });
   };
 
-  // Buy-In Receipt (C-P0-2: safe error extraction & readJson)
-  const doBuyIn = async (staff) => {
-    if (actionLoading) return;
-    const amt = parseFloat(buyInAmount);
-    if (!Number.isFinite(amt) || amt <= 0) {
-      setMessage({ type: 'error', text: 'Enter A Valid Amount' });
-      return;
-    }
-    setActionLoading(true);
-    try {
-      const playerName = selectedPlayer?.player_name || 'Walk-Up';
-      const { resilientWrite } = await loadResilientWrite();
-      const wr = await resilientWrite(
-        '/api/commander/cashier',
-        {
-          method: 'POST',
-          headers: buildStaffOverrideHeaders(staff),
-          body: {
-            venue_id: venueId,
-            player_name: playerName,
-            type: 'buy_in',
-            amount: amt,
-            payment_method: payMethod,
-            override_staff_session: staff?.sig ? staff : undefined,
-          },
-        },
-        {
-          actionType: 'cashier_tx',
-          label: `Buy-In ${formatCurrency(amt)} (${playerName})`,
-        }
-      );
-      if (wr.queuedOffline) {
-        setShowBuyIn(false);
-        setMessage({ type: 'warning', text: `Offline - Buy-In (${formatCurrency(amt)}, ${playerName}) Queued For Auto-Sync` });
-        return;
-      }
-      const res = wr.res;
-      const json = wr.data;
-      if (wr.ok && json?.success) {
-        const saved = apiData(json);
-        const { autoPrintThermalReceipt } = await loadCashierUtils();
-        setMessage({ type: 'success', text: `Buy-In Recorded, ${formatCurrency(amt)}, ${playerName}` });
-        setShowBuyIn(false);
-        const printed = await autoPrintThermalReceipt({
-          ...saved,
-          type: 'buy_in',
-        }, receiptOptions);
-        if (!printed) {
-          setMessage({ type: 'warning', text: 'Buy-In Recorded, Check Print Station Before Reprinting' });
-        }
-        playSuccessSound();
-        busEmit.celebration('confetti');
-        showSuccessPopup({ title: 'Buy-In Recorded', amount: formatCurrency(amt), detail: playerName });
-        emitCustomerDisplay({
-          title: 'Buy-In Complete',
-          playerName,
-          compBalance: selectedPlayer?.comp_balance,
-          timeRemainingMinutes: selectedPlayer?.time_balance_minutes ?? null,
-          items: [{ label: 'Chip Buy-In', amount: amt }],
-          total: amt,
-          status: 'completed',
-        });
-        setBuyInAmount('');
-        fetchData();
-        broadcastChange('members');
-      } else {
-        setMessage({ type: 'error', text: extractErrorMessage(json, 'Transaction Failed') });
-      }
-    } catch (err) {
-      console.warn('Buy-in error:', err);
-      setMessage({ type: 'error', text: 'Buy-In Failed, Please Try Again' });
-    } finally {
-      setActionLoading(false);
-    }
-  };
+  const {
+    unconfirmed, moneyAttemptsRef, clearAttempt, trackAttempt, attemptRecorded,
+    networkRetryAttempt, retryingNetworkAttempt, offerNetworkRetry, dismissNetworkRetry, retryNetworkAttempt,
+  } = useCashierMoneyAttempts({
+    venueId, setMessage, setShowBuyIn, setCageOpMode, setShowAddTime, setShowMembership, setSelectedPlayer,
+    receiptOptions, onPrintFailed: setFailedPrintTx, fetchData,
+  });
 
-  // Cash-Out, Table Chip Fill, Table Credit (P1 Cage Operations)
-  const doCageOperation = async (payload, staff) => {
-    if (actionLoading) return;
-    const amt = parseFloat(payload?.amount);
-    if (!Number.isFinite(amt) || amt <= 0) {
-      setMessage({ type: 'error', text: 'Enter A Valid Amount' });
-      return;
-    }
-    setActionLoading(true);
-    try {
-      const { createIdempotencyKey } = await loadResilientWrite();
-      const res = await commanderFetch('/api/commander/cashier', {
-        method: 'POST',
-        // One key per submitted operation: a retry of this request is one row.
-        headers: { ...buildStaffOverrideHeaders(staff), 'X-Idempotency-Key': createIdempotencyKey('cashier_cage') },
-        body: JSON.stringify({
-          venue_id: venueId,
-          player_name: payload.player_name,
-          table_number: payload.table_number || null,
-          type: payload.type,
-          amount: amt,
-          payment_method: payload.payment_method || 'cash',
-          notes: payload.notes || null,
-          override_staff_session: staff?.sig ? staff : undefined,
-        }),
-      });
-      const json = await readJson(res);
-      if (res.ok && json?.success) {
-        const saved = apiData(json);
-        const { getTxDisplayMeta, autoPrintThermalReceipt } = await loadCashierUtils();
-        const meta = getTxDisplayMeta({ type: payload.type });
-        setMessage({ type: 'success', text: `${meta.label} Recorded, ${formatCurrency(amt)}, ${payload.player_name}` });
-        setCageOpMode(null);
-        const printed = await autoPrintThermalReceipt({
-          ...saved,
-          type: payload.type,
-        }, receiptOptions);
-        if (!printed) {
-          setMessage({ type: 'warning', text: `${meta.label} Recorded, Check Print Station Before Reprinting` });
-        }
-        playSuccessSound();
-        showSuccessPopup({ title: `${meta.label} Recorded`, amount: formatCurrency(amt), detail: payload.player_name });
-        emitCustomerDisplay({
-          title: `${meta.label} Complete`,
-          playerName: payload.player_name,
-          items: [{ label: meta.label, amount: amt }],
-          total: amt,
-          status: 'completed',
-        });
-        fetchData();
-        broadcastChange('members');
-      } else {
-        setMessage({ type: 'error', text: extractErrorMessage(json, 'Cage Operation Failed') });
-      }
-    } catch (err) {
-      console.warn('Cage operation error:', err);
-      setMessage({ type: 'error', text: 'Cage Operation Failed, Please Try Again' });
-    } finally {
-      setActionLoading(false);
-    }
-  };
+  const doBuyIn = async (staff, idOverride = null) => (await loadChipActions()).recordBuyIn(staff, {
+    ...idStop.opts('buyin', idOverride), venueId, showClubFeatures, receiptOptions, setMessage, actionLoading, setActionLoading, selectedPlayer,
+    setShowBuyIn, buyInAmount, setBuyInAmount, payMethod, splitTender, setSplitTender,
+    activeSession: activePlayerSession, emitCustomerDisplay, fetchData, moneyAttemptsRef,
+    trackAttempt, playSuccessSound, showSuccessPopup, onPrintFailed: setFailedPrintTx,
+    onNetworkRetryAvailable: offerNetworkRetry,
+  });
 
-  // Resolve selected time option by unique key (prevents duplicate-duration collisions)
+  const doCageOperation = async (payload, staff, idOverride = null) => (await loadChipActions()).recordCageOperation(payload, staff, {
+    ...idStop.opts({ type: 'cage_op', payload }, idOverride), venueId, receiptOptions, setMessage, actionLoading, setActionLoading, setCageOpMode, emitCustomerDisplay,
+    fetchData, moneyAttemptsRef, trackAttempt, playSuccessSound, showSuccessPopup,
+    onPrintFailed: setFailedPrintTx, onNetworkRetryAvailable: offerNetworkRetry,
+  });
+
   const getSelectedTimeOption = () => {
     if (!selectedTime) return null;
     return TIME_OPTIONS.find(o => o.key === selectedTime)
@@ -1290,217 +704,43 @@ export default function Cashier() {
       || null;
   };
 
-  // Add Time to Player (atomic time_balance_delta — no client-side RMW race; C-P0-4 rate guard)
-  const doAddTime = async (staff) => {
-    if (actionLoading) return;
-    if (timePricingUnavailable) {
-      setMessage({ type: 'error', text: 'Time Rate Unavailable, Retry Pricing Or Configure Time Billing' });
-      return;
-    }
-    const timeOpt = getSelectedTimeOption();
-    const mins = timeOpt?.minutes || 0;
-    if (mins <= 0) { setMessage({ type: 'error', text: 'Select A Time Package' }); return; }
-    if (!selectedPlayer?.id) { setMessage({ type: 'error', text: 'Select A Player First' }); return; }
-    if (String(selectedPlayer.id).startsWith('wl-')) {
-      setMessage({ type: 'error', text: 'Waitlist Player Only, Register Them As A Member First' });
-      return;
-    }
-    const price = timeOpt?.price || 0;
-    if (price <= 0) {
-      setMessage({ type: 'error', text: 'Time Package Price Unavailable, Refresh Pricing First' });
-      return;
-    }
-    const timeLabelPkg = timeOpt?.label || `${mins} Min`;
+  const doAddTime = async (staff, idOverride = null) => (await loadMemberSales()).sellTime(staff, {
+    ...idStop.opts('addtime', idOverride), venueId, receiptOptions, timePricingUnavailable, setMessage, actionLoading, setActionLoading,
+    selectedPlayer, setSelectedPlayer, setShowAddTime, setSelectedTime, timePayMethod, emitCustomerDisplay,
+    fetchData, getSelectedTimeOption, playSuccessSound, showSuccessPopup,
+    onPrintFailed: setFailedPrintTx, onNetworkRetryAvailable: offerNetworkRetry,
+  });
 
-    // Keep a pending intent across a lost response or reload. Store only the
-    // operation ID; a completed purchase releases this slot for a new sale.
-    const purchaseSlot = `commander.prepaid.${JSON.stringify([venueId, selectedPlayer.id, mins, price, timePayMethod, staff?.id])}`;
-    let operation;
+  const {
+    membershipPromoInput, membershipPromo, membershipQuote, membershipQuoteError, membershipQuoteLoading,
+  } = quoteSnapshot;
+  const setMembershipQuoteAttempt = (fn) => quoteControllersRef.current.setMembershipQuoteAttempt?.(fn);
+  const setMembershipPromoInput = (val) => quoteControllersRef.current.setMembershipPromoInput?.(val);
+  const setMembershipPromo = (val) => quoteControllersRef.current.setMembershipPromo?.(val);
+
+  const doUpdateMembership = async (staff, idOverride = null) => (await loadMemberSales()).sellMembership(staff, {
+    ...idStop.opts('membership', idOverride), club, venueId, receiptOptions, membershipPricingUnavailable, MEMBERSHIP_TIERS, setMessage, actionLoading,
+    setActionLoading, selectedPlayer, setSelectedPlayer, setShowMembership, selectedTier, memberPayMethod,
+    emitCustomerDisplay, fetchData, membershipPromo, membershipQuote, membershipQuoteError, playSuccessSound,
+    showSuccessPopup, onPrintFailed: setFailedPrintTx, onNetworkRetryAvailable: offerNetworkRetry,
+  });
+
+  const handleReprintFailedReceipt = async () => {
+    if (!failedPrintTx || reprintingLastReceipt) return;
+    setReprintingLastReceipt(true);
     try {
-      operation = sessionStorage.getItem(purchaseSlot) || generateCashierUuid();
-      sessionStorage.setItem(purchaseSlot,operation);
-    } catch {
-      setMessage({ type: 'error', text: 'The Cashier Cannot Save A Purchase Receipt Key On This Device' });
-      return;
-    }
-    setActionLoading(true);
-    try {
-      const headers = buildStaffOverrideHeaders(staff);
-
-      const res = await commanderFetch('/api/commander/cashier/prepaid', {
-        method: 'POST',
-        headers: { ...headers, 'X-Idempotency-Key': `prepaid_${operation}` },
-        body: JSON.stringify({
-          venue_id: venueId, player_name: selectedPlayer.player_name, type: 'time_purchase',
-          amount: price, payment_method: timePayMethod,
-          prepaid_card: { member_id: selectedPlayer.id, minutes: mins, operation_id: operation },
-          override_staff_session: staff?.sig ? staff : undefined,
-        }),
-      });
-      const json = await readJson(res);
-      if (!res.ok || !json?.prepaid_settled) {
-        setMessage({ type: 'error', text: extractErrorMessage(json, 'Prepaid Purchase Unconfirmed. Check The Cashier Receipt.') });
-        return;
-      }
-      if (apiData(json).voided_at) {
-        sessionStorage.removeItem(purchaseSlot);
-        setMessage({ type: 'warning', text: 'This Purchase Was Already Voided. Review Its Cashier Receipt.' });
-        fetchData();
-        return;
-      }
-      const wasReplayed = Boolean(json?.replayed || apiData(json)?.replayed);
-      const newBalance = json.prepaid_balance;
-      const transaction = apiData(json);
-      const hours = Math.floor(mins / 60);
-      const remainMins = mins % 60;
-      const timeLabel = hours > 0 ? `${hours}h ${remainMins > 0 ? `${remainMins}m` : ''}`.trim() : `${mins}m`;
-      setSelectedPlayer(prev => prev ? { ...prev, time_balance_minutes: newBalance } : prev);
-      setShowAddTime(false);
-      sessionStorage.removeItem(purchaseSlot);
-      if (wasReplayed) {
-        setMessage({ type: 'success', text: 'Purchase Already Recorded - Balance Confirmed' });
-        fetchData();
-        broadcastChange('members');
-        return;
-      }
-      playSuccessSound();
-      busEmit.celebration('confetti');
-      const newHrs = Math.floor(newBalance / 60);
-      const newRm = newBalance % 60;
-      showSuccessPopup({
-        title: 'Time Added',
-        amount: formatCurrency(price),
-        detail: `${timeLabel} - ${selectedPlayer.player_name}`,
-        balance: `New Balance: ${newHrs}h ${newRm > 0 ? `${newRm}m` : ''}`.trim(),
-      });
-      emitCustomerDisplay({
-        title: 'Table Time Purchase',
-        playerName: selectedPlayer.player_name,
-        compBalance: selectedPlayer?.comp_balance,
-        timeRemainingMinutes: newBalance,
-        items: [{ label: `Table Time (${timeLabelPkg})`, amount: price }],
-        total: price,
-        status: 'completed',
-      });
-      setMessage({ type: 'success', text: `Added ${timeLabel}, ${formatCurrency(price)}, ${selectedPlayer.player_name}` });
-      fetchData();
-      broadcastChange('members');
-
       const { autoPrintThermalReceipt } = await loadCashierUtils();
-      await autoPrintThermalReceipt({
-        ...transaction,
-        type: 'time_purchase',
-        timeLabel,
-        new_balance_minutes: newBalance,
-      }, receiptOptions);
-    } catch (err) {
-      console.warn('Add time error:', err);
-      setMessage({ type: 'error', text: 'Add Time Failed, Please Try Again' });
-    } finally {
-      setActionLoading(false);
-    }
+      const ok = await autoPrintThermalReceipt(failedPrintTx, { ...receiptOptions, isReprint: true, dedupeKey: '' });
+      if (ok) { setFailedPrintTx(null); setMessage({ type: 'success', text: 'Receipt Reprinted Successfully' }); }
+      else setMessage({ type: 'warning', text: 'Printer Still Unavailable - Check Print Station Connection' });
+    } catch { setMessage({ type: 'error', text: 'Receipt Reprint Failed' }); }
+    finally { setReprintingLastReceipt(false); }
   };
 
-  // Update Membership (C-P0-2 & C-P0-3)
-  const doUpdateMembership = async (staff) => {
-    if (actionLoading) return;
-    if (membershipPricingUnavailable) {
-      setMessage({ type: 'error', text: 'Pricing Unavailable, Manager Sign-In Required' });
-      return;
-    }
-    if (!selectedTier) { setMessage({ type: 'error', text: 'Select A Membership Tier' }); return; }
-    if (!selectedPlayer?.id) { setMessage({ type: 'error', text: 'Select A Player First' }); return; }
-    if (String(selectedPlayer.id).startsWith('wl-')) {
-      setMessage({ type: 'error', text: 'Waitlist Player Only, Register Them As A Member First' });
-      return;
-    }
-    const tierInfo = MEMBERSHIP_TIERS.find(t => t.planId === selectedTier);
-    if (!tierInfo?.planId) {
-      setMessage({ type: 'error', text: 'Select An Available Membership Plan' });
-      return;
-    }
+  const handleRetryNetworkAttempt = () => { if (!isOffline && club.current()) retryNetworkAttempt(); };
 
-    const memberId = selectedPlayer.id;
-    const slot = `commander.membership.${JSON.stringify([venueId, memberId])}`;
-    const intent = JSON.stringify([tierInfo.planId, memberPayMethod, staff?.id]);
-    let operation;
-    let priceAtConfirmation;
-    try {
-      const pending = JSON.parse(sessionStorage.getItem(slot));
-      if (pending && pending.intent !== intent) {
-        setMessage({ type: 'error', text: 'A Membership Receipt Is Unconfirmed. Retry With The Original Plan, Payment Method, And Staff PIN.' });
-        return;
-      }
-      operation = pending?.operation || generateCashierUuid();
-      priceAtConfirmation = pending?.price ?? tierInfo.price;
-      sessionStorage.setItem(slot, JSON.stringify({ intent, operation, price: priceAtConfirmation }));
-    } catch {
-      setMessage({ type: 'error', text: 'The Cashier Cannot Save A Membership Receipt Key On This Device' });
-      return;
-    }
-
-    setActionLoading(true);
-    try {
-      const headers = buildStaffOverrideHeaders(staff);
-      const res = await commanderFetch('/api/commander/cashier/membership', {
-        method: 'POST',
-        headers: { ...headers, 'X-Idempotency-Key': `membership_${operation}` },
-        body: JSON.stringify({
-          venue_id: venueId, player_name: selectedPlayer.player_name, type: 'membership',
-          member_id: memberId, plan_id: tierInfo.planId, operation_id: operation,
-          amount: priceAtConfirmation, payment_method: memberPayMethod,
-          override_staff_session: staff?.sig ? staff : undefined,
-        }),
-      });
-      const json = await readJson(res);
-      if (!res.ok || !json?.membership_settled) {
-        // Only an explicit database refusal proves this operation made no write.
-        if (json?.code === 'MEMBERSHIP_NOT_POSTED') sessionStorage.removeItem(slot);
-        setMessage({ type: 'error', text: extractErrorMessage(json, 'Membership Receipt Unconfirmed. Retry The Same Request.') });
-        return;
-      }
-      const transaction = apiData(json);
-      sessionStorage.removeItem(slot);
-      if (!club.current()) return;
-      const membership = json.membership;
-      setSelectedPlayer(prev => prev?.id === memberId ? { ...prev, ...membership } : prev);
-      fetchData();
-      broadcastChange('members');
-      if (transaction.voided_at) {
-        setMessage({ type: 'warning', text: 'This Membership Receipt Was Already Voided.' });
-        return;
-      }
-
-      const price = Number(transaction.amount);
-      const name = transaction.player_name;
-      const planName = json.membership_plan_name || tierInfo.label;
-      const expires = new Date(json.membership_expires_at).toLocaleDateString();
-      setShowMembership(false);
-      playSuccessSound();
-      busEmit.celebration('confetti');
-      showSuccessPopup({
-        title: 'Membership Updated', amount: formatCurrency(price),
-        detail: `${planName} Membership - ${name}`, balance: `Expires: ${expires}`,
-      });
-      emitCustomerDisplay({
-        title: 'Membership Updated', playerName: name,
-        items: [{ label: `${planName} Membership`, amount: price }], total: price, status: 'completed',
-      });
-      setMessage({ type: 'success', text: `${planName} Membership, ${formatCurrency(price)}, ${name}` });
-      const { autoPrintThermalReceipt } = await loadCashierUtils();
-      await autoPrintThermalReceipt({
-        ...transaction, tier: planName, expires,
-      }, receiptOptions);
-    } catch (err) {
-      console.warn('Membership settlement error:', err);
-      setMessage({ type: 'error', text: 'Check The Cashier Receipt. If Unconfirmed, Retry The Same Membership Request.' });
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  // Void or Refund a transaction
   const voidTransaction = (txId, type, details) => {
+    loadVoidAction().catch(() => {});
     setVoidDraft({ txId, type, details });
     setVoidReason('');
   };
@@ -1532,195 +772,30 @@ export default function Cashier() {
     await executeVoid(txId, type, details, actionLabel, verifiedStaff, reason);
   };
 
-  // Prepaid and membership refunds post both receipts and the card change in one request.
   const executeVoid = async (txId, type, details, actionLabel, staff, reason) => {
-    if (actionLoading) return;
-    const taggedMember = String(details.notes || '').match(/\[MEMBER:([^\]]+)\]/);
-    const memberId = details.member_id || taggedMember?.[1];
-    const cardVoid = type === 'time' && !details.session_id && (details.prepaid_receipt_id || /^Time Purchase:/i.test(details.notes || ''));
-    if (cardVoid && !details.prepaid_receipt_id && !memberId) {
-      setMessage({ type: 'error', text: 'The Original Receipt Has No Member ID. Verify The Card Before Reversing This Transaction.' });
+    let reverseTransaction;
+    try {
+      ({ reverseTransaction } = await loadVoidAction());
+    } catch {
+      setMessage({ type: 'error', text: 'Transaction Failed, Please Try Again' });
       return;
     }
-    await requestConfirm(
-      `${actionLabel} This Transaction At ${club.name} For ${formatCurrency(details.amount || 0)}?`,
-      async () => {
-        if (!club.current()) return setMessage({ type: 'error', text: CLUB_CHANGED });
-        setActionLoading(true);
-        let originalVoided = false;
-        try {
-          const headers = buildStaffOverrideHeaders(staff);
-          const voidAmount = parseFloat(details.amount) || 0;
-
-          // 1. Mark the ORIGINAL transaction as voided FIRST (atomic double-void guard on server)
-          const voidPath = type === 'membership' ? '/api/commander/cashier/membership'
-            : cardVoid ? '/api/commander/cashier/prepaid' : '/api/commander/cashier';
-          const patchRes = await commanderFetch(voidPath, {
-            method: 'PATCH',
-            headers,
-            body: JSON.stringify({
-              transaction_id: txId, prepaid_void: Boolean(cardVoid),
-              void_reason: reason,
-              override_staff_session: staff?.sig ? staff : undefined,
-            }),
-          });
-          const patchJson = await readJson(patchRes);
-          if (!patchRes.ok || !patchJson?.success) {
-            setMessage({
-              type: 'error',
-              text: extractErrorMessage(patchJson, 'Transaction Already Voided, Cannot Void Again'),
-            });
-            fetchData();
-            return;
-          }
-
-          originalVoided = true;
-
-          const original = apiData(patchJson);
-          let reversalNumber = original.void_transaction_id;
-          let auditConfirmed = true;
-          if (patchJson.membership_settled) {
-            setSelectedPlayer(prev => prev?.id === patchJson.membership_member_id ? { ...prev, ...patchJson.membership } : prev);
-          } else if (patchJson.prepaid_settled) {
-            if (selectedPlayer?.id === patchJson.prepaid_member_id) {
-              setSelectedPlayer(prev => prev?.id === patchJson.prepaid_member_id ? { ...prev, time_balance_minutes: patchJson.prepaid_balance } : prev);
-            }
-          } else {
-            // 2. ONLY AFTER PATCH succeeded: write the void audit record
-            const voidRes = await commanderFetch('/api/commander/cashier', {
-              method: 'POST',
-              // One void audit row per voided transaction, however often this runs.
-              headers: { ...headers, 'X-Idempotency-Key': `void_audit_${txId}` },
-              body: JSON.stringify({
-                venue_id: venueId,
-                player_name: details.player_name || 'Unknown',
-                type: 'void',
-                amount: voidAmount,
-                payment_method: details.payment_method || 'cash',
-                notes: `${actionLabel.toUpperCase()} - TX #${txId}`,
-                override_staff_session: staff?.sig ? staff : undefined,
-              }),
-            });
-            const voidJson = await readJson(voidRes);
-            auditConfirmed = voidRes.ok && voidJson?.success;
-            reversalNumber = apiData(voidJson)?.id;
-            if (!voidRes.ok || !voidJson?.success) {
-              console.warn('Void audit record warning:', extractErrorMessage(voidJson, 'Audit Entry Warning'));
-            }
-
-          }
-
-          if (!auditConfirmed || !reversalNumber) throw new Error('Void Audit Receipt Unconfirmed');
-          // Auto-print paired *** VOIDED *** audit receipt (non-blocking; never rolls back committed void)
-          try {
-            const {
-              buildVoidReceiptHtml,
-              buildVoidThermalPayload,
-              autoPrintReceipt,
-            } = await import('../../src/lib/commander/receiptTemplates');
-            const voidReceiptData = {
-              venueName: receiptOptions.venueName || venueName || 'Club Commander',
-              venueLogoUrl: receiptOptions.venueLogoUrl || '',
-              originalReceiptNumber: txId,
-              transactionNumber: reversalNumber,
-              txId,
-              amount: voidAmount,
-              playerName: details.player_name || 'Player',
-              transactionType: type || 'Transaction',
-              reason: original.void_reason || reason,
-              staffName: original.staff_name || original.authorized_by,
-              authorizerName: original.authorized_by,
-              supervisorName: original.authorized_by,
-              timestamp: original.voided_at,
-            };
-            await autoPrintReceipt({
-              html: buildVoidReceiptHtml(voidReceiptData),
-              thermalReceipts: [buildVoidThermalPayload(voidReceiptData)],
-              title: `${actionLabel} Receipt #${voidReceiptData.originalReceiptNumber}`,
-              role: 'cage',
-              receiptKind: 'void_slip',
-              auditActionType: 'void_slip',
-              openDrawer: false,
-              playerName: voidReceiptData.playerName,
-              dedupeKey: `void-slip:${txId}`,
-            });
-          } catch { /* non-blocking thermal void slip */ }
-          setMessage({ type: 'success', text: `${actionLabel} Processed, ${formatCurrency(voidAmount)}` });
-          playSuccessSound();
-          showSuccessPopup({
-            title: `${actionLabel} Processed`,
-            amount: formatCurrency(voidAmount),
-            detail: details.player_name || 'Unknown',
-          });
-          emitCustomerDisplay({
-            title: `${actionLabel} Processed`,
-            playerName: details.player_name || 'Player',
-            items: [{ label: `${actionLabel} Adjustment`, amount: voidAmount }],
-            total: voidAmount,
-            status: 'voided',
-          });
-          fetchData();
-          broadcastChange('members');
-        } catch (err) {
-          console.warn('Void error:', err);
-          setMessage({ type: 'error', text: originalVoided
-            ? `Original Transaction Voided. Check The Cashier And Member Receipts. ${err.message}`
-            : `${actionLabel} Unconfirmed. Check The Original Transaction Before Retrying.` });
-          fetchData();
-        } finally {
-          setActionLoading(false);
-        }
-      },
-      {
-        confirmLabel: `Confirm ${actionLabel}`,
-        variant: 'danger',
-      }
-    );
+    await reverseTransaction(txId, type, details, actionLabel, staff, reason, {
+      club, requestConfirm, venueId, venueName, receiptOptions, setMessage, actionLoading, setActionLoading,
+      selectedPlayer, setSelectedPlayer, emitCustomerDisplay, fetchData, playSuccessSound, showSuccessPopup,
+    });
   };
 
-  // Cash register sound via shared leak-free soundEngine
-  const playSuccessSound = () => {
-    playCommanderSuccess();
-  };
+  const playSuccessSound = () => { playCommanderSuccess(); };
 
   const showSuccessPopup = ({ title, amount, detail, balance }) => {
     setSuccessOverlay({ title, amount, detail, balance });
     if (successTimerRef.current) clearTimeout(successTimerRef.current);
-    successTimerRef.current = setTimeout(() => {
-      setSuccessOverlay(null);
-    }, 3200);
+    successTimerRef.current = setTimeout(() => { setSuccessOverlay(null); }, 3200);
   };
 
-  // Load player transaction history
-  const loadPlayerHistory = async () => {
-    if (!selectedPlayer?.player_name) return;
-    setPlayerHistoryLoading(true);
-    setShowPlayerHistory(true);
-    try {
-      const res = await commanderFetch(
-        `/api/commander/cashier?venue_id=${venueId}&player_name=${encodeURIComponent(selectedPlayer.player_name)}&limit=100`,
-        {}
-      );
-      const json = await readJson(res);
-      setPlayerHistory(res.ok && json?.success ? asArray(json?.data) : []);
-    } catch {
-      setPlayerHistory([]);
-    } finally {
-      setPlayerHistoryLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!message) return;
-    const t = setTimeout(() => setMessage(null), 5000);
-    return () => clearTimeout(t);
-  }, [message]);
-
-  // 1-Tap Hardware Toolbar: Web NFC / RFID Tap & Direct ESC/POS Thermal Print
-  // NFC and thermal-printer actions load on first use (device hardware most
-  // cages never touch), keeping them out of the page's first load.
   const handleNfcTap = () => loadCashierDeviceActions()
-    .then((m) => m.toggleNfcTap({ nfcListening, stopNfcRef, setNfcListening, setMessage, setShowPlayerSearch, handleScanResult }))
+    .then((m) => m.toggleNfcTap({ nfcListening, stopNfcRef, setNfcListening, setMessage, setShowPlayerSearch, handleScanResult: (value) => handleScanResultRef.current?.(value) }))
     .catch(() => setMessage({ type: 'error', text: 'Unable To Start NFC Reader' }));
 
   const handleThermalToolbarPrint = () => loadCashierDeviceActions()
@@ -1730,6 +805,7 @@ export default function Cashier() {
   useEffect(() => () => {
     if (streamRef.current) streamRef.current.getTracks().forEach(t => t.stop());
     if (successTimerRef.current) clearTimeout(successTimerRef.current);
+    if (scanFeedbackTimerRef.current) clearTimeout(scanFeedbackTimerRef.current);
     if (stopNfcRef.current) {
       stopNfcRef.current();
       stopNfcRef.current = null;
@@ -1741,45 +817,81 @@ export default function Cashier() {
     setShowPrintCard(true);
   };
 
-  // Compute selected player membership status badge
-  const selectedMembershipInfo = (() => {
-    if (!selectedPlayer) return null;
-    const tier = selectedPlayer.membership_tier
-      ? selectedPlayer.membership_tier.charAt(0).toUpperCase() + selectedPlayer.membership_tier.slice(1)
-      : 'None';
-    const expDate = selectedPlayer.membership_expires ? new Date(selectedPlayer.membership_expires) : null;
-    const isExpired = selectedPlayer.membership_status === 'expired' || (expDate && expDate.getTime() < Date.now());
-    const isSuspended = selectedPlayer.membership_status === 'suspended' || selectedPlayer.membership_status === 'banned';
-    return { tier, expDate, isExpired, isSuspended };
-  })();
+  const openPriorityAction = (action) => {
+    if (action === 'addtime' && showClubFeatures) { setSelectedTime(null); setShowAddTime(true); }
+    else if (action === 'register_tournament') setSeatOrTournMode('register_tournament');
+    else if (action === 'membership' && showClubFeatures) {
+      setSelectedTier(MEMBERSHIP_TIERS.find(plan => plan.tier === selectedPlayer?.membership_tier)?.planId || null);
+      setShowMembership(true);
+    } else if (action === 'buyin') { setBuyInAmount(''); setPayMethod('cash'); setSplitTender(null); setShowBuyIn(true); }
+    else if (action === 'cash_out') setCageOpMode('cash_out');
+    else if (action === 'tournament_cash_out') setShowTournamentCashOut(true);
+  };
 
-  const toastClasses =
-    message?.type === 'success'
-      ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
-      : message?.type === 'warning'
-        ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
-        : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30';
+  const activeStaffId = verifiedStaff?.id || getStaffData()?.id || null;
+  const openDrawers = Array.isArray(drawerOverview?.drawers) ? drawerOverview.drawers : [];
+  const myOpenDrawer = openDrawers.find(
+    (d) => d.mine || (activeStaffId && String(d.staff_id) === String(activeStaffId))
+  ) || null;
+  const practiceMode = practiceOn();
+  const shiftLabel = practiceMode
+    ? 'Practice Shift'
+    : dayClosed
+      ? 'Day Closed'
+      : !roomOpen
+        ? 'Room Closed'
+        : 'Shift Active';
+  const shiftTone = practiceMode ? 'practice' : (dayClosed || !roomOpen) ? 'closed' : 'active';
+  const heroDrawerLabel = myOpenDrawer
+    ? 'My Drawer'
+    : openDrawers.length > 0
+      ? `${openDrawers.length} ${openDrawers.length === 1 ? 'Drawer Open' : 'Drawers Open'}`
+      : '';
 
   return (
+    <PageHeaderSlotContext.Provider value={noImageHeader}>
     <CommanderLayout title="Cashier" backHref="/commander/dashboard">
       <SEOHead title="Commander - Cashier" description="Club Commander Poker Room Management Tool." noindex={true} />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+        <CashierRuntimeEffects
+          messages={messages} setMessages={setMessages} verifiedStaff={verifiedStaff} pinCacheExpiry={pinCacheExpiry}
+          onSyncStationName={syncStationName} router={router} venueId={venueId} venueName={venueName}
+          venueConfiguration={venueConfiguration} pricingLoading={pricingLoading} showClubFeatures={showClubFeatures}
+          pendingAction={pendingAction} setPendingAction={setPendingAction} setPinStep={setPinStep}
+          setShowAddTime={setShowAddTime} setShowMembership={setShowMembership} setSelectedTime={setSelectedTime}
+          setSelectedTier={setSelectedTier} pendingModalRef={pendingModalRef} setSelectedPlayer={setSelectedPlayer}
+          openCashierFlow={openCashierFlow} setMessage={setMessage} setPendingVoucherToken={setPendingVoucherToken}
+          setSeatOrTournMode={setSeatOrTournMode} voidDraft={voidDraft} scanning={scanning}
+          showPlayerSearch={showPlayerSearch} showBuyIn={showBuyIn} setShowBuyIn={setShowBuyIn}
+          cageOpMode={cageOpMode} setCageOpMode={setCageOpMode} showAddTime={showAddTime} showMembership={showMembership}
+          seatOrTournMode={seatOrTournMode} showTournamentCashOut={showTournamentCashOut}
+          setShowTournamentCashOut={setShowTournamentCashOut} showCancelRegistration={showCancelRegistration}
+          showDrawers={showDrawers} showPlayerHistory={showPlayerHistory} setShowPlayerHistory={setShowPlayerHistory}
+          showPrintCard={showPrintCard} setShowPrintCard={setShowPrintCard} showComplianceDrawer={showComplianceDrawer}
+          setShowComplianceDrawer={setShowComplianceDrawer} showChipFillsDrawer={showChipFillsDrawer}
+          showVaultMarkersDrawer={showVaultMarkersDrawer} setDualCustodyRequired={setDualCustodyRequired}
+          receiptPreviewTx={receiptPreviewTx} setReceiptPreviewTx={setReceiptPreviewTx} buyInAmount={buyInAmount}
+          setBuyInAmount={setBuyInAmount} splitTender={splitTender} setPayMethod={setPayMethod}
+          selectedTime={selectedTime} timeOptions={TIME_OPTIONS} selectedTier={selectedTier}
+          membershipTiers={MEMBERSHIP_TIERS} pinStep={pinStep} pinVerifying={pinVerifying} pinCached={pinCachedNow}
+          onLockPin={lockPin} openPlayerSearchRef={openPlayerSearchRef} closePlayerSearchRef={closePlayerSearchRef}
+          cancelScanRef={cancelScanRef} selectedPlayer={selectedPlayer} mirrorEmitRef={mirrorEmitRef}
+          onThermalConnectedChange={handleThermalConnectedChange} onMembershipQuoteState={handleMembershipQuoteState}
+          onOfflineChange={setIsOffline}
+        />
 
-        <InlineStyle css={`
-          @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-          @keyframes scaleIn { from { transform: scale(0.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
-        `} />
+        {messages.length > 0 && <CashierMessages messages={messages} dismissMessage={dismissMessage} />}
 
-        {/* Message Toast (C-P0-2: guaranteed string) */}
-        {message && (
-          <div className={`mx-4 mt-3 px-4 py-3 rounded-xl flex items-center gap-2 text-sm font-medium ${toastClasses}`} role="status">
-            {message.type === 'success'
-              ? <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              : <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />}
-            <span>{typeof message.text === 'string' ? message.text : 'An Error Occurred'}</span>
-          </div>
-        )}
-
+        <CashierStationShell
+          practice={practiceMode} stationName={stationName} shiftLabel={shiftLabel} shiftTone={shiftTone}
+          drawerLabel={heroDrawerLabel} pinCached={pinCachedNow} verifiedStaff={verifiedStaff} onLockPin={lockPin}
+          thermalConnected={thermalConnected} isOffline={isOffline} failedPrintTx={failedPrintTx}
+          reprintingLastReceipt={reprintingLastReceipt} onReprintLastReceipt={handleReprintFailedReceipt}
+          onDismissFailedPrint={() => setFailedPrintTx(null)} networkRetryAttempt={networkRetryAttempt}
+          retryingNetworkAttempt={retryingNetworkAttempt} onRetryNetworkAttempt={handleRetryNetworkAttempt}
+          onDismissNetworkRetry={dismissNetworkRetry}
+          onClose={() => router.push('/commander/dashboard?card=staff')}
+        >
         {loading ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" aria-hidden="true" />
@@ -1787,555 +899,236 @@ export default function Cashier() {
         ) : loadError ? (
           <LoadError message={loadError} onRetry={fetchData} />
         ) : (
-          <div className="px-2 py-2">
-
-            {/* === LIVE THERMAL PRINTER HEALTH ALERT BANNER (Lazy-Loaded) === */}
-            <PrinterHealthBanner className="mx-2 mb-2" />
-
-            {/* === LIVE DAILY CAGE DRAWER RECONCILIATION BAR (Lazy-Loaded) === */}
-            <CageReconciliationBar
-              transactions={transactions}
-              summary={summary}
-              venueId={venueId}
-              businessDate={businessDate}
-              onRefresh={fetchData}
-              refreshing={refreshing}
-              onNavigateCloseDay={() => router.push('/commander/close-day')}
-            />
-
-            {/* === PER-STATION DEFAULT QR SCAN ACTION + PRE-ORDER PICKUP === */}
-            <div className="mx-2 mb-2 flex flex-wrap items-center justify-between gap-2 bg-[#0A1829] border border-[#2A4560] rounded-xl px-3 py-2">
-              <label htmlFor="cashier-station-scan-mode" className="text-xs font-semibold text-[#BDD0E2]">
-                Station QR Scan Default
-              </label>
-              <select
-                id="cashier-station-scan-mode"
-                data-testid="cashier-station-scan-mode"
-                value={defaultScanMode}
-                onChange={(e) => handleChangeScanMode(e.target.value)}
-                className="bg-[#132A42] border border-[#445E77] rounded-lg px-2.5 py-1 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1054AE]"
-              >
-                <option value="register_tournament">Tournament Registration</option>
-                <option value="seat_cash">Cash Game Seating</option>
-                <option value="buy_in">Cash Game Buy-In</option>
-                <option value="cash_out">Chip Cash-Out</option>
-                <option value="profile_only">Pull Account Only</option>
-              </select>
-            </div>
-
-            {matchedPreorder && (
-              <div
-                data-testid="cashier-preorder-pickup-banner"
-                role="status"
-                className="mx-2 mb-2 p-3 rounded-xl bg-[#1054AE]/20 border border-[#1054AE] flex flex-wrap items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <p className="text-xs font-extrabold text-[#F2F7FF]">
-                    Pending Chip Pre-Order: ${Number(matchedPreorder.total_amount || 0).toLocaleString()}
-                  </p>
-                  <p className="text-[11px] text-[#BDD0E2]">
-                    {matchedPreorder.player_name}
-                    {matchedPreorder.table_number ? ` · Table ${matchedPreorder.table_number}` : ''}
-                    {matchedPreorder.seat_number ? ` Seat ${matchedPreorder.seat_number}` : ''}
-                  </p>
-                </div>
-                <SatinButton
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  disabled={dispensingPreorder}
-                  onClick={handleDispensePreorder}
-                  className="text-xs font-bold"
-                >
-                  {dispensingPreorder ? 'Dispensing...' : 'Dispense Pre-Order & Print Receipt'}
-                </SatinButton>
-              </div>
+          <div className={cashierStyles.workspace}>
+            {unconfirmed && (
+              <CashierUnconfirmed key={unconfirmed.key} venueId={venueId} attempt={unconfirmed} onRecorded={attemptRecorded}
+                onDismiss={() => clearAttempt(unconfirmed.key)} onOpenLog={() => { setToolsOpened(true); setShowMoreTools(true); setShowLog(true); }} />
             )}
-
-            {/* === PRE-ORDER CHIPS / DIGITAL REBUY QUEUE (Lazy-Loaded) === */}
-            <div className="mx-2 mb-2">
-              <ChipPreorderQueuePanel />
-            </div>
-
-            {/* === PERSISTENT SELECTED PLAYER STRIP === */}
-            <section
-              className="mx-2 mb-2 bg-[#0A1829] border border-[#445E77] rounded-xl px-3 py-2.5"
-              aria-label="Selected Player Status"
+            <CobaltCashierActions
+              showClubFeatures={showClubFeatures} scanning={scanning}
+              onScan={() => { if (scanning) cancelScan(); else openPlayerSearch(); }}
+              onAction={openPriorityAction}
+              preorderBanner={selectedPlayer && venueId && (
+                <CashierPreorderPickupBanner venueId={venueId} venueName={venueName} selectedPlayer={selectedPlayer} onNotify={setMessage} />
+              )}
+              scanCamera={scanning && <CashierCameraView videoRef={videoRef} cancelScan={cancelScan} />}
             >
               {selectedPlayer ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-full bg-[#0C55C0]/25 border border-[#1054AE]/40 flex items-center justify-center shrink-0">
-                      <span className="text-sm font-bold text-[#F2F7FF]">
-                        {(selectedPlayer.player_name?.[0] || '?').toUpperCase()}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="text-sm font-bold text-[#F2F7FF] truncate">{selectedPlayer.player_name}</p>
-                        {selectedPlayer.member_number && (
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#132A42] text-[#F2F7FF]">
-                            #{selectedPlayer.member_number}
-                          </span>
-                        )}
-                        {selectedMembershipInfo && (
-                          <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase ${
-                              selectedMembershipInfo.isSuspended || selectedMembershipInfo.isExpired
-                                ? 'bg-[#EF4444]/15 text-[#EF4444]'
-                                : 'bg-[#1054AE]/15 text-[#F2F7FF]'
-                            }`}
-                          >
-                            {selectedMembershipInfo.isSuspended
-                              ? 'Restricted'
-                              : selectedMembershipInfo.isExpired
-                                ? `${selectedMembershipInfo.tier} Expired`
-                                : selectedMembershipInfo.tier}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#BDD0E2] mt-0.5">
-                        <span>
-                          Time: <strong className="text-[#F2F7FF]">
-                            {Math.floor((selectedPlayer.time_balance_minutes || 0) / 60)}h {(selectedPlayer.time_balance_minutes || 0) % 60}m
-                          </strong>
-                        </span>
-                        <span>
-                          Comps: <strong className="text-[#F2F7FF]">
-                            {formatCurrency(selectedPlayer.comp_balance || 0)}
-                          </strong>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <SatinButton
-                      variant="secondary"
-                      size="sm"
-                      onClick={loadPlayerHistory}
-                      className="px-2.5 py-1.5 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
-                    >
-                      <History className="w-3.5 h-3.5" aria-hidden="true" /> History
-                    </SatinButton>
-                    <SatinButton
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => openPrintCardFor(selectedPlayer)}
-                      className="px-2.5 py-1.5 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
-                    >
-                      <Printer className="w-3.5 h-3.5" aria-hidden="true" /> Print Card
-                    </SatinButton>
-                    <SatinButton
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setShowPlayerSearch(true)}
-                      className="px-2.5 py-1.5 text-xs font-semibold"
-                    >
-                      Switch
-                    </SatinButton>
-                    <SatinButton
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => { setSelectedPlayer(null); emitCustomerDisplay({ clear: true }); }}
-                      aria-label="Clear Selected Player"
-                      className="p-1.5 min-w-[36px]"
-                    >
-                      <X className="w-3.5 h-3.5" aria-hidden="true" />
-                    </SatinButton>
-                  </div>
-                </div>
+                <CashierSelectedPlayerCard
+                  selectedPlayer={selectedPlayer} activeSession={activePlayerSession}
+                  showClubFeatures={showClubFeatures} scanFeedback={scanFeedback}
+                  onLoadHistory={loadPlayerHistory} onPrintCard={() => openPrintCardFor(selectedPlayer)}
+                  onSwitchPlayer={() => openPlayerSearch()}
+                  onClearPlayer={() => { setSelectedPlayer(null); emitCustomerDisplay({ clear: true }); }}
+                  entriesSlot={(
+                    <CashierPlayerEntries venueId={venueId} player={selectedPlayer}
+                      refreshKey={`${transactionTotal}:${transactions.filter(tx => tx.voided_at).length}:${showCancelRegistration}:${seatOrTournMode || ''}`}
+                      onCancel={openCancelRegistration} />
+                  )}
+                />
               ) : (
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs text-[#BDD0E2]">
-                    <Users className="w-4 h-4 text-[#7F97B0]" aria-hidden="true" />
-                    <span>No Player Selected - Walk-Up Mode Active</span>
+                <SatinPanel as="section" depth="inset" className={cashierStyles.player} aria-label="Selected Player Status">
+                  <div className={cashierStyles.playerEmpty}>
+                    <span className={cashierStyles.walkupDot} data-scan-tone={scanFeedback?.tone || undefined} aria-hidden="true" />
+                    <span>
+                      <strong className={cashierStyles.walkupMode}>Walk-Up Mode</strong>
+                      {' · '}
+                      {scanFeedback?.text ? <span data-testid="cashier-scan-feedback">{scanFeedback.text}</span> : 'No Player Selected'}
+                    </span>
                   </div>
-                  <SatinButton
-                    variant="primary"
-                    size="sm"
-                    onClick={() => setShowPlayerSearch(true)}
-                    className="px-3 py-1.5 text-xs font-bold flex items-center gap-1.5"
-                  >
-                    <QrCode className="w-3.5 h-3.5" aria-hidden="true" /> Scan Or Find Player
-                  </SatinButton>
-                </div>
+                </SatinPanel>
               )}
-            </section>
+            </CobaltCashierActions>
 
-            {/* Camera view when scanning */}
-            {scanning && (
-              <div className="mx-2 mb-2 rounded-2xl overflow-hidden border-2 border-[#445E77] bg-black relative">
-                <video ref={videoRef} className="w-full aspect-[4/3] object-cover" playsInline muted />
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="w-48 h-48 border-2 border-white/30 rounded-2xl" />
-                </div>
-                <SatinButton
-                  variant="danger"
-                  size="sm"
-                  onClick={stopScan}
-                  className="absolute top-3 right-3 px-4 py-2 text-sm font-bold z-10"
-                >
-                  Stop Scanning
-                </SatinButton>
-              </div>
-            )}
+            {!venueMode.known && <div className={cashierStyles.configurationNotice} role="status">
+              <span>{pricingLoading ? 'Loading Venue Preferences...' : 'Venue Preferences Are Unavailable.'}</span>
+              {!pricingLoading && <SatinButton className="px-3 py-1.5" size="sm" onClick={loadPricing}>Retry Venue Preferences</SatinButton>}
+            </div>}
 
-            {/* === COMPACT HARDWARE TOOLBAR (NFC Tap + Direct ESC/POS Thermal Print) === */}
-            <div className="mx-2 mb-2 flex items-center justify-end gap-2 flex-wrap">
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                pressed={nfcListening}
-                onClick={handleNfcTap}
-                className={`px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 ${
-                  nfcListening ? 'text-[#F2F7FF] animate-pulse' : 'text-[#F2F7FF]'
-                }`}
-              >
-                <Nfc className="w-3.5 h-3.5" aria-hidden="true" />
-                {nfcListening ? 'Listening NFC...' : 'NFC Tap'}
-              </SatinButton>
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                pressed={thermalConnected}
-                onClick={handleThermalToolbarPrint}
-                className={`px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 ${
-                  thermalConnected ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'
-                }`}
-              >
-                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                {thermalConnected ? 'Thermal Print Ready' : 'Thermal Print'}
-              </SatinButton>
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                data-testid="cashier-open-drawer-no-sale-btn"
-                disabled={actionLoading}
-                onClick={() => requestPinFor({ type: 'open_drawer_no_sale' })}
-                className="px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 text-[#F2F7FF]"
-              >
-                <Vault className="w-3.5 h-3.5" aria-hidden="true" />
-                Open Drawer (No Sale)
-              </SatinButton>
+            <div className={cashierStyles.drawer}>
+              <CageReconciliationBar
+                transactions={transactions} summary={summary} venueId={venueId} businessDate={businessDate}
+                showClubFeatures={showClubFeatures} onRefresh={fetchData} refreshing={refreshing}
+                drawerOverview={drawerOverview} activeStaffId={activeStaffId} onOpenDrawers={() => setShowDrawers(true)}
+                onSaveOpeningBank={handleRequestSaveOpeningBank} savingOpeningBank={savingOpeningBank}
+                onNavigateShiftHandoff={() => router.push('/commander/shift-handoff')}
+                onNavigateCloseDay={() => router.push('/commander/close-day')}
+              />
             </div>
+            <PrinterHealthBanner className="mt-3" />
 
-            {/* === CASHIER ACTIONS (#SMARTERDESIGN) === */}
-            <section className="sd-panel cmd-cashier-actions" aria-label="Cashier Actions">
-              {[
-                {
-                  label: scanning ? 'Stop Scanning' : 'Scan Player Card',
-                  Icon: QrCode,
-                  onClick: () => { if (scanning) stopScan(); else setShowPlayerSearch(true); },
-                },
-                {
-                  label: 'Cash Game Buy-In Receipt',
-                  Icon: Receipt,
-                  onClick: () => { setBuyInAmount(''); setPayMethod('cash'); setShowBuyIn(true); },
-                },
-                {
-                  label: 'Cash-Out Chips',
-                  Icon: ArrowUpRight,
-                  onClick: () => setCageOpMode('cash_out'),
-                },
-                {
-                  label: 'Table Chip Fill',
-                  Icon: Layers,
-                  onClick: () => setCageOpMode('chip_fill'),
-                },
-                {
-                  label: 'Table Chip Credit',
-                  Icon: ArrowDownLeft,
-                  onClick: () => setCageOpMode('table_credit'),
-                },
-                {
-                  label: "Add Time To Player's Balance",
-                  Icon: Clock,
-                  onClick: () => { setSelectedTime(null); setShowAddTime(true); },
-                },
-                {
-                  label: 'Update Membership',
-                  Icon: Crown,
-                  onClick: () => { setSelectedTier(MEMBERSHIP_TIERS.find(plan => plan.tier === selectedPlayer?.membership_tier)?.planId || null); setShowMembership(true); },
-                },
-                {
-                  label: 'Seat In Cash Game',
-                  Icon: Armchair,
-                  onClick: () => setSeatOrTournMode('seat_cash'),
-                },
-                {
-                  label: 'Tournament Registration',
-                  Icon: Trophy,
-                  onClick: () => setSeatOrTournMode('register_tournament'),
-                },
-                {
-                  label: showLog ? 'Hide Transaction Log' : 'Transaction Log',
-                  Icon: ListOrdered,
-                  onClick: () => setShowLog(!showLog),
-                  pressed: showLog,
-                },
-                {
-                  label: 'Chip Fills',
-                  Icon: Coins,
-                  onClick: () => setShowChipFillsDrawer(true),
-                  pressed: showChipFillsDrawer,
-                },
-                {
-                  label: 'Vault & Markers',
-                  Icon: Vault,
-                  onClick: () => setShowVaultMarkersDrawer(true),
-                  pressed: showVaultMarkersDrawer,
-                },
-                {
-                  label: 'Cage Tools & Title 31',
-                  Icon: ShieldAlert,
-                  onClick: () => setShowComplianceDrawer(true),
-                  pressed: showComplianceDrawer,
-                  badge: title31AlertCount,
-                },
-              ].map(({ label, Icon, onClick, pressed, badge }) => (
-                <button
-                  key={label}
-                  type="button"
-                  className="sd-button cmd-cashier-action"
-                  onClick={onClick}
-                  aria-pressed={pressed === undefined ? undefined : pressed}
-                >
-                  <span className="cmd-cashier-action__icon" aria-hidden="true"><Icon size={22} /></span>
-                  <span className="cmd-cashier-action__label flex items-center gap-1.5">
-                    <span>{label}</span>
-                    {badge > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-[#EF4444] text-[#F2F7FF] text-xs font-extrabold">
-                        {badge}
-                      </span>
-                    )}
-                  </span>
-                </button>
-              ))}
-            </section>
-
-            {/* === TRANSACTION LOG (Lazy-Loaded) === */}
-            {showLog && (
-              <CashierSecondaryModals
-                section="log"
-                transactions={transactions}
-                formatCurrency={formatCurrency}
-                onPreviewReceipt={setReceiptPreviewTx}
-                onVoidTransaction={voidTransaction}
+            {!showMoreTools && (preorderCount > 0 || runnerFillCount > 0 || title31AlertCount > 0) && (
+              <CashierOperationalAlerts
+                visible={!showMoreTools} preorderCount={preorderCount} runnerFillCount={runnerFillCount}
+                title31AlertCount={title31AlertCount}
+                onOpenPreorders={() => { setToolsOpened(true); setShowMoreTools(true); }}
+                onOpenRunnerFills={() => setShowChipFillsDrawer(true)}
+                onOpenTitle31={() => setShowComplianceDrawer(true)}
               />
             )}
+
+            <CashierMoreTools expanded={showMoreTools} onToggle={() => { setToolsOpened(true); setShowMoreTools(value => !value); }} alertCount={title31AlertCount}>
+              {toolsOpened && (
+                <CashierToolsPanel
+                  venueId={venueId} venueName={venueName} emitCustomerDisplay={emitCustomerDisplay}
+                  selectedPlayer={selectedPlayer} nfcListening={nfcListening} onNfcTap={handleNfcTap}
+                  thermalConnected={thermalConnected} onThermalPrint={handleThermalToolbarPrint}
+                  onOpenDrawer={() => requestPinFor({ type: 'open_drawer_no_sale' })} actionLoading={actionLoading}
+                  scanMode={defaultScanMode} onScanMode={handleChangeScanMode} alertCount={title31AlertCount}
+                  open={{ log: showLog, drawers: showDrawers, fills: showChipFillsDrawer, vault: showVaultMarkersDrawer, compliance: showComplianceDrawer, leagues: showLeagueEscrowPanel }}
+                  on={{
+                    chipFill: () => setCageOpMode('chip_fill'), tableCredit: () => setCageOpMode('table_credit'),
+                    fills: () => setShowChipFillsDrawer(true), cancelRegistration: () => openCancelRegistration(null),
+                    leagues: () => setShowLeagueEscrowPanel((prev) => !prev), log: () => setShowLog((prev) => !prev),
+                    drawers: () => setShowDrawers(true), vault: () => setShowVaultMarkersDrawer(true),
+                    compliance: () => setShowComplianceDrawer(true), printCard: () => openPrintCardFor(selectedPlayer),
+                    seatCash: () => setSeatOrTournMode('seat_cash'),
+                  }}
+                />
+              )}
+              {showLog && (
+                <CashierTransactionLogPanel
+                  venueId={venueId} businessDate={businessDate} transactions={transactions} totalCount={transactionTotal}
+                  onLoadMore={loadMoreTransactions} loadingMore={loadingMoreTransactions} formatCurrency={formatCurrency}
+                  onPreviewReceipt={setReceiptPreviewTx} onVoidTransaction={voidTransaction}
+                />
+              )}
+            </CashierMoreTools>
+          </div>
+        )}
+        </CashierStationShell>
+
+        {cageOpMode && (
+          <div hidden={scanning || undefined}>
+          <CageOperationModal
+            mode={cageOpMode} venueId={venueId} businessDate={businessDate}
+            selectedPlayer={selectedPlayer} activeSession={activePlayerSession}
+            payoutDualCustodyThreshold={payoutDualCustodyThreshold}
+            onFindPlayer={() => openPlayerSearch(cageOpMode)} onClose={() => setCageOpMode(null)}
+            onSubmit={payload => requestPinFor({ type: 'cage_op', payload })} actionLoading={actionLoading}
+            isPinCached={pinCachedNow} verifiedStaff={verifiedStaff} onLockPin={lockPin}
+          />
           </div>
         )}
 
-        {/* === CASH-OUT / CHIP FILL / TABLE CREDIT MODAL (Lazy-Loaded) === */}
-        {cageOpMode && (
-          <CageOperationModal
-            mode={cageOpMode}
-            venueId={venueId}
-            selectedPlayer={selectedPlayer}
-            onFindPlayer={() => {
-              pendingModalRef.current = cageOpMode;
-              setCageOpMode(null);
-              setShowPlayerSearch(true);
-            }}
-            onClose={() => setCageOpMode(null)}
-            onSubmit={payload => requestPinFor({ type: 'cage_op', payload })}
-            actionLoading={actionLoading}
-            isPinCached={isPinCached()}
-            verifiedStaff={verifiedStaff}
-            onLockPin={lockPin}
-          />
-        )}
-
-        {/* === LAZY-LOADED SECONDARY MODALS (Success, Search, Buy-In, Add Time, Membership & PIN Keypad) === */}
         {(successOverlay || showPlayerSearch || showBuyIn || showAddTime || showMembership || pinStep) && (
           <CashierSecondaryModals
-            successOverlay={successOverlay}
-            transactions={transactions}
-            showPlayerSearch={showPlayerSearch}
-            searchQuery={searchQuery}
-            setSearchQuery={setSearchQuery}
-            searchResults={searchResults}
-            searchLoading={searchLoading}
-            searchLoadedOnce={searchLoadedOnce}
-            onClosePlayerSearch={() => { setShowPlayerSearch(false); setSearchQuery(''); setSearchResults([]); }}
-            onStartScan={() => { setShowPlayerSearch(false); startScan(); }}
-            onScanResult={handleScanResult}
-            onSelectMember={selectMember}
-            showBuyIn={showBuyIn}
-            selectedPlayer={selectedPlayer}
+            venueId={venueId} businessDate={businessDate}
+            showClubFeatures={showClubFeatures} successOverlay={successOverlay} transactions={transactions}
+            showPlayerSearch={showPlayerSearch} searchQuery={searchQuery} setSearchQuery={setSearchQuery}
+            searchResults={searchResults} searchLoading={searchLoading} searchLoadedOnce={searchLoadedOnce}
+            searchError={searchError} onRetrySearch={() => executeSearch(debouncedSearchQuery)}
+            onClosePlayerSearch={closePlayerSearch} onStartScan={() => { setShowPlayerSearch(false); startScan(); }}
+            onScanResult={handleScanResult} onSelectMember={selectMember}
+            showBuyIn={showBuyIn} selectedPlayer={selectedPlayer} activeSession={activePlayerSession}
             quickAmounts={QUICK_AMOUNTS}
-            buyInAmount={buyInAmount}
-            setBuyInAmount={setBuyInAmount}
-            payMethod={payMethod}
-            setPayMethod={setPayMethod}
-            formatCurrency={formatCurrency}
-            onCloseBuyIn={() => setShowBuyIn(false)}
-            onFindPlayerForBuyIn={() => { setShowBuyIn(false); pendingModalRef.current = 'buyin'; setShowPlayerSearch(true); }}
-            showAddTime={showAddTime}
-            timeOptions={TIME_OPTIONS}
-            selectedTime={selectedTime}
-            setSelectedTime={setSelectedTime}
-            timePayMethod={timePayMethod}
-            setTimePayMethod={setTimePayMethod}
-            timePricingUnavailable={timePricingUnavailable}
-            showRecentTime={showRecentTime}
-            setShowRecentTime={setShowRecentTime}
+            buyInAmount={buyInAmount} setBuyInAmount={setBuyInAmount} payMethod={payMethod} setPayMethod={setPayMethod}
+            onSplitTenderChange={setSplitTender}
+            formatCurrency={formatCurrency} onCloseBuyIn={() => { setShowBuyIn(false); setSplitTender(null); }}
+            onFindPlayerForBuyIn={() => { setShowBuyIn(false); openPlayerSearch('buyin'); }}
+            showAddTime={showClubFeatures && showAddTime} timeOptions={TIME_OPTIONS}
+            selectedTime={selectedTime} setSelectedTime={setSelectedTime}
+            timePayMethod={timePayMethod} setTimePayMethod={setTimePayMethod}
+            timePricingUnavailable={timePricingUnavailable} showRecentTime={showRecentTime} setShowRecentTime={setShowRecentTime}
             onCloseAddTime={() => setShowAddTime(false)}
-            onFindPlayerForAddTime={() => { setShowAddTime(false); pendingModalRef.current = 'addtime'; setShowPlayerSearch(true); }}
-            timeRateUnavailableLabel="Time Rate Unavailable"
-            retryPricingLabel="Retry Pricing"
-            showMembership={showMembership}
-            membershipTiers={MEMBERSHIP_TIERS}
-            selectedTier={selectedTier}
-            setSelectedTier={setSelectedTier}
-            memberPayMethod={memberPayMethod}
-            setMemberPayMethod={setMemberPayMethod}
-            membershipPricingUnavailable={membershipPricingUnavailable}
-            pricingLoading={pricingLoading}
-            showRecentMembership={showRecentMembership}
-            setShowRecentMembership={setShowRecentMembership}
+            onFindPlayerForAddTime={() => { setShowAddTime(false); openPlayerSearch('addtime'); }}
+            timeRateUnavailableLabel="Time Rate Unavailable" retryPricingLabel="Retry Pricing"
+            showMembership={showClubFeatures && showMembership} membershipTiers={MEMBERSHIP_TIERS}
+            selectedTier={selectedTier} setSelectedTier={setSelectedTier}
+            memberPayMethod={memberPayMethod} setMemberPayMethod={setMemberPayMethod}
+            membershipQuote={membershipQuote} membershipQuoteError={membershipQuoteError}
+            membershipQuoteLoading={membershipQuoteLoading}
+            onRetryMembershipQuote={() => setMembershipQuoteAttempt((n) => n + 1)}
+            membershipPromoInput={membershipPromoInput} setMembershipPromoInput={setMembershipPromoInput}
+            membershipPromo={membershipPromo}
+            onApplyMembershipPromo={() => setMembershipPromo(membershipPromoInput.trim().toUpperCase())}
+            onClearMembershipPromo={() => { setMembershipPromo(''); setMembershipPromoInput(''); }}
+            membershipPricingUnavailable={membershipPricingUnavailable} pricingLoading={pricingLoading}
+            showRecentMembership={showRecentMembership} setShowRecentMembership={setShowRecentMembership}
             onCloseMembership={() => setShowMembership(false)}
-            onFindPlayerForMembership={() => { setShowMembership(false); pendingModalRef.current = 'membership'; setShowPlayerSearch(true); }}
-            onLoadHistory={loadPlayerHistory}
-            onRetryPricing={loadPricing}
-            onVoidTransaction={voidTransaction}
+            onFindPlayerForMembership={() => { setShowMembership(false); openPlayerSearch('membership'); }}
+            onLoadHistory={loadPlayerHistory} onRetryPricing={loadPricing} onVoidTransaction={voidTransaction}
             onPrintNewCardFromMembership={() => { setShowMembership(false); openPrintCardFor(selectedPlayer); }}
-            pinCached={isPinCached()}
-            verifiedStaff={verifiedStaff}
-            actionLoading={actionLoading}
-            onLockPin={lockPin}
-            onRequestPin={requestPinFor}
-            pinStep={pinStep}
-            pinDigits={pinDigits}
-            pinError={pinError}
-            pinVerifying={pinVerifying}
-            onPinDigit={handlePinDigit}
-            onPinDelete={() => { setPinDigits(pinDigits.slice(0, -1)); setPinError(''); }}
+            pinCached={pinCachedNow} verifiedStaff={verifiedStaff} actionLoading={actionLoading}
+            onLockPin={lockPin} onRequestPin={requestPinFor}
+            pinStep={pinStep} pinDigits={pinDigits} pinError={pinError} pinVerifying={pinVerifying}
+            onPinDigit={handlePinDigit} onPinDelete={() => { setPinDigits(pinDigits.slice(0, -1)); setPinError(''); }}
             onPinSubmit={() => verifyPinAndExecute(pinDigits)}
             onClosePin={() => { if (!pinVerifying) { setPinStep(false); setDualCustodyRequired(false); } }}
           />
         )}
 
-        {/* === CHIP FILL / CREDIT & CHIP RUNNER DISPATCH DRAWER (Lazy-Loaded) === */}
         {showChipFillsDrawer && (
-          <ChipFillRunnerDrawer
-            venueId={venueId}
-            venueName={venueName}
-            selectedPlayer={selectedPlayer}
-            onClose={() => setShowChipFillsDrawer(false)}
-            onNotify={setMessage}
-          />
+          <ChipFillRunnerDrawer venueId={venueId} venueName={venueName} selectedPlayer={selectedPlayer}
+            onClose={() => setShowChipFillsDrawer(false)} onNotify={setMessage} />
         )}
 
-        {/* === CAGE VAULT, DROP RECONCILIATION & VIP PLAYER MARKERS DRAWER (Lazy-Loaded) === */}
         {showVaultMarkersDrawer && (
-          <CageVaultMarkersDrawer
-            venueId={venueId}
-            venueName={venueName}
-            selectedPlayer={selectedPlayer}
-            onClose={() => setShowVaultMarkersDrawer(false)}
-            onNotify={setMessage}
-          />
+          <CageVaultMarkersDrawer venueId={venueId} venueName={venueName} selectedPlayer={selectedPlayer}
+            onClose={() => setShowVaultMarkersDrawer(false)} onNotify={setMessage} />
         )}
 
-        {/* === CAGE COMPLIANCE, DENOMINATION COUNTER & PLAYER CHIP VAULT DRAWER (Lazy-Loaded) === */}
         {showComplianceDrawer && (
-          <CageComplianceDrawer
-            venueId={venueId}
-            venueName={venueName}
-            businessDate={businessDate}
-            expectedBank={summary?.expected_cash_drawer || 0}
-            selectedPlayer={selectedPlayer}
+          <CageComplianceDrawer venueId={venueId} venueName={venueName} businessDate={businessDate}
+            expectedBank={expectedDrawerCashFromSummary(summary)} selectedPlayer={selectedPlayer}
             onClose={() => setShowComplianceDrawer(false)}
-            onTitle31Summary={({ ctrCount = 0, mtlCount = 0 }) => {
-              setTitle31AlertCount(ctrCount + mtlCount);
-            }}
-          />
+            onTitle31Summary={({ ctrCount = 0, mtlCount = 0 }) => { setTitle31AlertCount(ctrCount + mtlCount); }} />
         )}
 
-        {/* === PLAYER TRANSACTION HISTORY MODAL (Lazy-Loaded) === */}
         {showPlayerHistory && (
-          <PlayerHistoryModal
-            player={selectedPlayer}
-            transactions={playerHistory}
-            loading={playerHistoryLoading}
-            onClose={() => setShowPlayerHistory(false)}
-            onPreviewReceipt={tx => setReceiptPreviewTx(tx)}
-          />
+          <PlayerHistoryModal player={selectedPlayer} transactions={playerHistory} loading={playerHistoryLoading}
+            onClose={() => setShowPlayerHistory(false)} onPreviewReceipt={tx => setReceiptPreviewTx(tx)} />
         )}
 
-        {/* === THERMAL RECEIPT PREVIEW MODAL (Lazy-Loaded) === */}
         {receiptPreviewTx && (
-          <ThermalReceiptModal
-            transaction={receiptPreviewTx}
-            venueLogoUrl={receiptOptions.venueLogoUrl}
+          <ThermalReceiptModal transaction={receiptPreviewTx} venueLogoUrl={receiptOptions.venueLogoUrl}
             onClose={() => setReceiptPreviewTx(null)}
-            onPrintBlocked={() => setMessage({ type: 'error', text: 'Check Print Station Before Reprinting' })}
-          />
+            onPrintBlocked={() => setMessage({ type: 'error', text: 'Check Print Station Before Reprinting' })} />
         )}
 
-        {/* === PRINT NEW CARD BUTTON === */}
-        <div className="cmd-print-card-row">
-          <button
-            type="button"
-            className="sd-button cmd-print-card"
-            onClick={() => openPrintCardFor(selectedPlayer)}
-          >
-            <Printer size={20} aria-hidden="true" /> Print New Card
-          </button>
-        </div>
-
-        {/* === PRINT CARD MODAL (Lazy-Loaded, C-P0-1 Fixed) === */}
         {showPrintCard && (
-          <PrintMemberCardModal
-            venueId={venueId}
-            venueName={venueName}
-            initialPlayer={printCardInitialPlayer}
-            onClose={() => setShowPrintCard(false)}
-            onNotify={setMessage}
-          />
+          <PrintMemberCardModal showClubFeatures={showClubFeatures} venueId={venueId} venueName={venueName}
+            initialPlayer={printCardInitialPlayer} onClose={() => setShowPrintCard(false)} onNotify={setMessage} />
         )}
 
-        {/* === SEAT IN CASH GAME / TOURNAMENT QR REGISTRATION MODAL (Lazy-Loaded) === */}
         {seatOrTournMode && (
           <CashierSeatAndTournamentModal
-            mode={seatOrTournMode}
-            onChangeMode={setSeatOrTournMode}
-            venueId={venueId}
-            businessDate={businessDate}
-            selectedPlayer={selectedPlayer}
-            onSelectPlayer={selectMember}
-            onClearPlayer={() => setSelectedPlayer(null)}
-            onMirrorDisplay={emitCustomerDisplay}
-            onRequestScan={() => {
-              setSeatOrTournMode(null);
-              startScan();
-            }}
-            onNotify={setMessage}
-            onClose={() => setSeatOrTournMode(null)}
+            showClubFeatures={showClubFeatures} mode={seatOrTournMode} onChangeMode={setSeatOrTournMode}
+            venueId={venueId} businessDate={businessDate} selectedPlayer={selectedPlayer}
+            initialVoucherToken={pendingVoucherToken} onClearVoucher={() => setPendingVoucherToken('')}
+            onSelectPlayer={selectMember} onClearPlayer={() => setSelectedPlayer(null)}
+            onMirrorDisplay={emitCustomerDisplay} onNotify={setMessage}
+            openedByUnpromptedScan={scanOpenedDialog && seatOrTournMode === 'register_tournament'}
+            onNoOpenTournaments={() => { setSeatOrTournMode(null); setMessage({ type: 'success', text: 'No Open Tournaments - Player Pulled Up' }); }}
+            onClose={() => { setPendingVoucherToken(''); setSeatOrTournMode(null); }} {...idStop.seatProps}
           />
+        )}
+        {idStop.dialog}
+
+        {showTournamentCashOut && (
+          <CashierTournamentCashOutModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer}
+            onClose={() => setShowTournamentCashOut(false)} onNotify={setMessage} onPaid={fetchData}
+            onMirrorDisplay={emitCustomerDisplay} onOpenTaxConsole={() => router.push('/commander/reports/tax-compliance')} />
+        )}
+
+        {showCancelRegistration && (
+          <CashierCancelRegistrationModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer} initial={cancelTarget}
+            onClose={() => setShowCancelRegistration(false)} onNotify={setMessage} onCancelled={fetchData} />
+        )}
+
+        {showDrawers && (
+          <CashierDrawersModal key={`drawers-${venueId}`} venueId={venueId} onClose={() => { setShowDrawers(false); setStationName(pairedStationName()); }} onNotify={setMessage} onChanged={fetchData} />
         )}
 
         {voidDraft && (
-          <SatinDialog id="cashier-void-reason" open onDismiss={() => setVoidDraft(null)} tone="danger"
-            labelledBy="cashier-void-reason-title" sheetClassName="max-w-sm p-5"
-          >
-            <form className="space-y-3" onSubmit={authorizeVoid}>
-              <h2 id="cashier-void-reason-title" className="text-lg font-bold">Reason For Void Or Refund</h2>
-              <label className="block text-sm" htmlFor="cashier-void-reason-input">Reason</label>
-              <textarea id="cashier-void-reason-input" value={voidReason} onChange={event => setVoidReason(event.target.value)}
-                required maxLength={500} rows={3} className="w-full rounded-lg p-2"
-              />
-              <div className="flex gap-2">
-                <SatinButton type="button" onClick={() => setVoidDraft(null)}>Cancel</SatinButton>
-                <SatinButton type="submit" variant="danger" disabled={!voidReason.trim()}>Continue</SatinButton>
-              </div>
-            </form>
-          </SatinDialog>
+          <CashierVoidReasonDialog
+            setVoidDraft={setVoidDraft} voidReason={voidReason} setVoidReason={setVoidReason}
+            authorizeVoid={authorizeVoid}
+          />
         )}
         <ConfirmDialog />
       </div>
     </CommanderLayout>
+    </PageHeaderSlotContext.Provider>
   );
 }

@@ -255,16 +255,81 @@ export async function settle(page: Page) {
   const pathname = new URL(page.url()).pathname;
   const readySelector = /^\/commander\/(kiosk|tablet\/)/.test(pathname)
     ? 'main, h1, button, [data-cobalt-page-header]'
-    : '.cmd-sd-header, .cmd-pin-gate-overlay, main[data-admin-pin-gate], [data-cobalt-page-header]';
+    : '.cmd-sd-header, .cmd-pin-gate-overlay, main[data-admin-pin-gate], [data-cobalt-page-header], [data-cashier-station]';
   await page.locator(readySelector)
     .first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
   // Fonts and the scene image change the geometry; wait for both.
   await page.evaluate(async () => {
     await document.fonts?.ready;
-    const scene = document.querySelector('.cmd-sd-header__scene') as HTMLImageElement | null;
+    const scene = document.querySelector('.cmd-sd-header__scene, [data-cashier-part="hero"] img') as HTMLImageElement | null;
     if (scene && !scene.complete) await new Promise((r) => { scene.addEventListener('load', r, { once: true }); scene.addEventListener('error', r, { once: true }); setTimeout(r, 5000); });
   });
   await page.waitForTimeout(300);
+}
+
+/**
+ * The Cashier Station replaces the legacy scene masthead with its own framed
+ * cage hero, close control and six tool cards. Verify the real hero artwork,
+ * heading and viewport fit directly so device checks never skip it.
+ */
+export async function expectCashierStation(page: Page) {
+  const station = page.locator('[data-cashier-station]');
+  await expect(station).toHaveCount(1);
+  await expect(station).toBeVisible();
+  await expect(page.locator('.cmd-sd-header')).toHaveCount(0);
+  await expect(station.getByRole('heading', { level: 1, name: 'Cashier Station' })).toBeVisible();
+  await expect(station.getByRole('button', { name: 'Close Cashier Station', exact: true })).toBeVisible();
+  const hero = station.locator('[data-cashier-part="hero"]');
+  const scene = hero.locator('img').first();
+  await expect.poll(() => scene.evaluate((image: HTMLImageElement) => {
+    const r = image.getBoundingClientRect();
+    const h = image.closest('[data-cashier-part="hero"]')!.getBoundingClientRect();
+    return image.complete && image.naturalWidth > 0 && r.width > 8 && r.height > 8
+      && r.left >= h.left - 1 && r.right <= h.right + 1
+      && r.top >= h.top - 1 && r.bottom <= h.bottom + 1
+      && h.left >= -1 && h.right <= document.documentElement.clientWidth + 1
+      && getComputedStyle(image).objectFit === 'cover';
+  }), { message: 'Cashier Station hero scene fits its frame and viewport' }).toBe(true);
+}
+
+/**
+ * The approved landing console deliberately replaces the legacy scene masthead.
+ * Verify the real independent header and the six framed room artworks instead,
+ * not a placeholder or a generic "page rendered" marker.
+ */
+export async function expectCobaltLanding(page: Page) {
+  const header = page.locator('[data-commander-header="landing"]');
+  await expect(header).toHaveCount(1);
+  await expect(header).toBeVisible();
+  await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toBeVisible();
+  await expect(header.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible();
+  await expect(page.locator('.cmd-sd-header')).toHaveCount(0);
+  await expect(page.locator('[data-cobalt-page-header] h1')).toBeVisible();
+  await expect(page.locator('[data-dashboard-help] [data-page-help]')).toBeVisible();
+  const cards = page.locator('[data-room-card]');
+  await expect(cards).toHaveCount(6);
+  for (const id of ['waitlist', 'tournaments', 'floor', 'staff', 'displays', 'reports']) {
+    const card = cards.and(page.locator(`[data-room-card="${id}"]`));
+    await card.scrollIntoViewIfNeeded();
+    const art = card.locator('img').first();
+    await expect.poll(() => art.evaluate((image: HTMLImageElement) => {
+      const r = image.getBoundingClientRect();
+      const c = image.closest('[data-room-card]')!.getBoundingClientRect();
+      return image.complete && image.naturalWidth > 0 && r.width > 8 && r.height > 8
+        && r.left >= c.left - 1 && r.right <= c.right + 1
+        && r.top >= c.top - 1 && r.bottom <= c.bottom + 1
+        && c.left >= -1 && c.right <= document.documentElement.clientWidth + 1
+        && getComputedStyle(image).objectFit === 'contain';
+    }), { message: `${id}: loaded artwork fits its Cobalt frame and viewport` }).toBe(true);
+    await expect(card.getByRole('button', { name: /^All .* Tools$/ })).toBeVisible();
+  }
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(() => header.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height >= 44 && r.left >= -1
+      && r.right <= document.documentElement.clientWidth + 1
+      && el.scrollWidth <= el.clientWidth + 1;
+  }), { message: 'independent Commander header fits the viewport' }).toBe(true);
 }
 
 /**
@@ -289,4 +354,31 @@ export async function unlockIfGated(page: Page) {
   }
   await expect(adminGate, 'Admin PIN gate must be gone before auditing').toHaveCount(0);
   await expect(pinOverlay, 'Staff PIN gate overlay must be gone before auditing').toHaveCount(0);
+}
+
+/**
+ * Satin keys that keep under 6px at their sides on purpose: equal cells whose
+ * width, not the key's padding, spaces a centred label. Page stylesheets and
+ * px-1 set these. Add a line only with its reason.
+ */
+const CLOSE_SET_KEYS: { route: RegExp; keys: RegExp; why: string }[] = [
+  { route: /^\/commander\/tablet\//, keys: /./, why: 'the felt tray: equal cells on a fixed tablet screen' },
+  { route: /^\/commander\/td\/[^/]+\/clock$/, keys: /^(Pause|Start|Resume)$/, why: 'a 96px square key' },
+  { route: /^\/commander\/tournament-settings$/, keys: /^\d+$/, why: 'one-digit step keys 52px wide' },
+];
+
+/**
+ * Visible satin keys whose words sit against their own edge. Tailwind's button
+ * reset took the primitive's padding from about 1,300 keys until 2026-12-18.
+ */
+export async function flushSatinKeys(page: Page): Promise<string[]> {
+  const path = new URL(page.url()).pathname;
+  const keys = await page.locator('button.cmd-satin-btn:visible, button.cmd-satin-chip:visible').evaluateAll((nodes) => nodes
+    .filter((node) => node.textContent?.trim() && node.getAttribute('data-variant') !== 'card')
+    .map((node) => {
+      const s = getComputedStyle(node);
+      return { name: node.textContent!.trim().replace(/\s+/g, ' ').slice(0, 40), side: Math.min(parseFloat(s.paddingLeft), parseFloat(s.paddingRight)) };
+    })
+    .filter((key) => key.side < 6));
+  return keys.filter((key) => !CLOSE_SET_KEYS.some((c) => c.route.test(path) && c.keys.test(key.name))).map((key) => `${key.name} (${key.side}px)`);
 }

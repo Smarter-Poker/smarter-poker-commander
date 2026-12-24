@@ -6,18 +6,29 @@
  * Copy URL, and @media print 8.5x11" branded lobby standee poster.
  */
 import { useState, useEffect, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { QrCode, Download, Maximize2, Copy, CheckCircle2, Printer, Users, Monitor, UserCheck, Code2, ExternalLink } from 'lucide-react';
+import { QrCode, Download, Maximize2, Copy, CheckCircle2, Printer, Users, Monitor, UserCheck, Code2, ExternalLink, Armchair, Wrench, Globe, Calendar } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
+import {
+  buildPnmVenueUrl,
+  buildPnmWaitlistUrl,
+  buildPnmCalendarFeedUrl,
+} from '../../src/lib/commander/publicEmbedUrls';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
+
+const VenueCalibrationSheetPanel = dynamic(
+  () => import('../../src/components/commander/qr/VenueCalibrationSheetPanel'),
+  { ssr: false }
+);
 
 const QR_STEPS = [
   {
@@ -48,7 +59,7 @@ const QR_MODES = [
     headline: 'Scan To Check In',
     subtitle: 'Instant Player Check-In And Time Balance',
     icon: UserCheck,
-    buildUrl: (vid) => `https://smarter.poker/hub/commander/check-in/${vid}`,
+    buildUrl: (vid) => (vid ? `https://smarter.poker/hub/commander/check-in/${encodeURIComponent(String(vid))}?ref=qr_${encodeURIComponent(String(vid))}` : ''),
     fileSuffix: 'checkin-qr',
   },
   {
@@ -57,7 +68,7 @@ const QR_MODES = [
     headline: 'Scan To Join Waitlist',
     subtitle: 'Add Your Name To Live Cash Games From Your Phone',
     icon: Users,
-    buildUrl: (vid) => `https://smarter.poker/hub/commander/waitlist/${vid}`,
+    buildUrl: (vid) => (vid ? (buildPnmWaitlistUrl(vid, { ref: `qr_${vid}` }) || '') : ''),
     fileSuffix: 'waitlist-qr',
   },
   {
@@ -66,8 +77,53 @@ const QR_MODES = [
     headline: 'Scan For Live Games',
     subtitle: 'View Running Tables, Open Seats, And Tournament Clocks',
     icon: Monitor,
-    buildUrl: (vid) => `https://smarter.poker/hub/commander/lobby/${vid}`,
+    buildUrl: (vid) => (vid ? `https://smarter.poker/hub/commander/lobby/${encodeURIComponent(String(vid))}?ref=qr_${encodeURIComponent(String(vid))}` : ''),
     fileSuffix: 'lobby-qr',
+  },
+  {
+    id: 'table_seat',
+    label: 'Seat Plaques',
+    headline: 'Scan For Seat Concierge',
+    subtitle: 'Order Food, Drinks, Chips, Or Floor Service Directly From Your Seat',
+    icon: Armchair,
+    buildUrl: (vid, opts = {}) => {
+      const t = Math.max(1, parseInt(opts.tableNumber || '1', 10) || 1);
+      const s = Math.max(1, Math.min(10, parseInt(opts.seatNumber || '1', 10) || 1));
+      const vPart = vid ? `venue=${encodeURIComponent(String(vid))}&` : '';
+      return `https://commander.smarter.poker/commander/player/${t}?${vPart}seat=${s}`;
+    },
+    fileSuffix: 'seat-plaque-qr',
+  },
+  {
+    id: 'pnm_listing',
+    label: 'Poker Near Me',
+    headline: 'Scan For Room Profile',
+    subtitle: 'View Hours, Reviews, Live Games And Tournaments On Poker Near Me',
+    icon: Globe,
+    buildUrl: (vid) => (vid ? (buildPnmVenueUrl(vid, { ref: `qr_${vid}` }) || '') : ''),
+    fileSuffix: 'poker-near-me-qr',
+  },
+  {
+    id: 'calendar_feed',
+    label: 'Calendar Feed',
+    headline: 'Subscribe To Schedule',
+    subtitle: 'Sync Live Daily Tournaments Directly To Apple, Google Or Outlook Calendar',
+    icon: Calendar,
+    buildUrl: (vid) => {
+      if (!vid) return '';
+      const base = buildPnmCalendarFeedUrl(vid);
+      return base ? `${base}&ref=qr_${encodeURIComponent(String(vid))}` : '';
+    },
+    fileSuffix: 'calendar-feed-qr',
+  },
+  {
+    id: 'calibration_sheet',
+    label: 'Calibration & Emergency',
+    headline: 'Venue Emergency & Scanner Calibration Sheet',
+    subtitle: 'Socket Mobile S740 Command Barcodes, Test QRs, And Offline Fallback Kit',
+    icon: Wrench,
+    buildUrl: (vid) => `https://commander.smarter.poker/commander/kiosk?mode=lobby_checkin&lock=1&venue=${encodeURIComponent(String(vid || '1'))}`,
+    fileSuffix: 'calibration-emergency-sheet',
   },
 ];
 
@@ -103,6 +159,17 @@ export default function VenueQRCodePage() {
   const [venue, setVenue] = useState(null);
   const [venueId, setVenueId] = useState(null);
   const [modeId, setModeId] = useState('checkin');
+
+  // Honor deep links such as /commander/qr-code?mode=waitlist or ?mode=pnm_listing
+  useEffect(() => {
+    if (!router.isReady) return;
+    const rawMode = Array.isArray(router.query?.mode) ? router.query.mode[0] : router.query?.mode;
+    if (rawMode && QR_MODES.some((m) => m.id === rawMode)) {
+      setModeId(rawMode);
+    }
+  }, [router.isReady, router.query?.mode]);
+  const [plaqueTableNum, setPlaqueTableNum] = useState('1');
+  const [plaqueSeatNum, setPlaqueSeatNum] = useState('1');
   const [fullscreen, setFullscreen] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -145,8 +212,11 @@ export default function VenueQRCodePage() {
 
   const qrUrl = useMemo(() => {
     if (!venueId) return '';
-    return activeMode.buildUrl(venueId);
-  }, [venueId, activeMode]);
+    return activeMode.buildUrl(venueId, {
+      tableNumber: plaqueTableNum,
+      seatNumber: plaqueSeatNum,
+    });
+  }, [venueId, activeMode, plaqueTableNum, plaqueSeatNum]);
 
   const qrImage = useMemo(() => qrImageUrl(qrUrl), [qrUrl]);
   const displayName = clubName || venue?.name || 'Poker Room';
@@ -312,6 +382,27 @@ export default function VenueQRCodePage() {
   }
 
   // High-Contrast #SMARTERDESIGN Dark Fullscreen + Crisp White QR Card
+  function handlePrintFullTablePlaques() {
+    if (typeof window === 'undefined') return;
+    const tNum = Math.max(1, parseInt(plaqueTableNum || '1', 10) || 1);
+    const cards = Array.from({ length: 9 }, (_, idx) => {
+      const seat = idx + 1;
+      const vPart = venueId ? `venue=${encodeURIComponent(String(venueId))}&` : '';
+      const url = `https://commander.smarter.poker/commander/player/${tNum}?${vPart}seat=${seat}`;
+      const imgSrc = qrImageUrl(url, { quietZone: 2 });
+      return `<div class="plaque"><div class="club">${escapeXml(displayName)}</div><div class="seat">TABLE ${tNum} · SEAT ${seat}</div><img src="${escapeXml(imgSrc)}" alt="Table ${tNum} Seat ${seat} QR" /><div class="hint">Scan For Food, Chips &amp; Floor</div></div>`;
+    }).join('');
+    const win = window.open('', '_blank', 'width=900,height=960');
+    if (!win) {
+      setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Seat Plaque Sheet.' });
+      return;
+    }
+    win.document.write(`<!DOCTYPE html><html><head><title>Table ${tNum} Seat Plaques</title><style>@page{size:letter portrait;margin:0.35in}body{font-family:Arial,sans-serif;background:#fff;color:#040D18;margin:0}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.plaque{border:2px dashed #040D18;border-radius:10px;padding:12px;text-align:center;page-break-inside:avoid}.club{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px}.seat{font-size:15px;font-weight:900;margin:4px 0 8px}.plaque img{width:140px;height:140px;display:block;margin:0 auto 6px}.hint{font-size:10px;color:#334155}</style></head><body><div class="grid">${cards}</div></body></html>`);
+    win.document.close();
+    win.focus();
+    win.print();
+  }
+
   if (fullscreen) {
     return (
       <div
@@ -401,7 +492,7 @@ export default function VenueQRCodePage() {
             )}
 
             {/* Multi-Mode Selector */}
-            <div className="grid grid-cols-3 gap-2" data-tour="qr-modes">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" data-tour="qr-modes">
               {QR_MODES.map(m => {
                 const Icon = m.icon;
                 const active = m.id === activeMode.id;
@@ -422,7 +513,52 @@ export default function VenueQRCodePage() {
               })}
             </div>
 
-            {/* QR Code Display Card */}
+            {activeMode.id === 'table_seat' && (
+              <div
+                data-testid="qr-seat-plaque-controls"
+                className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 flex flex-wrap items-end justify-between gap-3"
+              >
+                <div className="flex flex-wrap items-end gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Table Number</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="99"
+                      value={plaqueTableNum}
+                      onChange={(e) => setPlaqueTableNum(e.target.value)}
+                      className="w-24 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-[#F2F7FF]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Seat Number</label>
+                    <select
+                      value={plaqueSeatNum}
+                      onChange={(e) => setPlaqueSeatNum(e.target.value)}
+                      className="w-28 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-[#F2F7FF]"
+                    >
+                      {Array.from({ length: 10 }, (_, idx) => String(idx + 1)).map((s) => (
+                        <option key={s} value={s}>Seat {s}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <SatinButton
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={handlePrintFullTablePlaques}
+                  data-testid="qr-print-seat-plaques-btn"
+                  className="inline-flex items-center gap-1.5"
+                >
+                  <Printer className="w-4 h-4" /> Print Full Table Sheet (Seats 1-9)
+                </SatinButton>
+              </div>
+            )}
+
+            {activeMode.id === 'calibration_sheet' ? (
+              <VenueCalibrationSheetPanel venueId={venueId} venueName={displayName} />
+            ) : (
             <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-6 sm:p-8 text-center">
               <div className="w-16 h-16 bg-[#0C55C0]/20 border border-[#1054AE]/40 rounded-2xl flex items-center justify-center mx-auto mb-3">
                 <QrCode className="w-8 h-8 text-[#F2F7FF]" />
@@ -492,6 +628,7 @@ export default function VenueQRCodePage() {
                 </SatinButton>
               </div>
             </div>
+            )}
 
             {/* Live Website Embed Generator Card */}
             <section
@@ -614,7 +751,7 @@ export default function VenueQRCodePage() {
             <div style={{ border: '4px solid #040D18', borderRadius: 20, padding: 20, background: '#FFFFFF', marginBottom: 24 }}>
               {qrUrl && <img src={qrImage} alt={`${activeMode.label} Poster QR`} style={{ width: 380, height: 380, display: 'block' }} />}
             </div>
-            <p style={{ fontSize: 14, fontFamily: 'monospace', color: '#334155', margin: '0 0 12px', textAlign: 'center' }}>
+            <p style={{ fontSize: 14, fontFamily: 'monospace', color: '#334155', margin: '0 0 12px', textAlign: 'center', wordBreak: 'break-all', maxWidth: '100%' }}>
               {qrUrl}
             </p>
             <p style={{ fontSize: 12, fontWeight: 700, color: '#475569', letterSpacing: 2, textTransform: 'uppercase', margin: 0 }}>

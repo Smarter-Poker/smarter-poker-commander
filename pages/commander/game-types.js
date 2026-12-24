@@ -573,7 +573,7 @@ export default function GameTypesPage() {
                         key={opt.v}
                         type="button"
                         onClick={() => setForm(p => ({ ...p, rake_type: opt.v }))}
-                        className={`flex-1 py-2.5 rounded-xl text-sm font-medium border transition-colors flex items-center justify-center gap-2 ${
+                        className={`flex-1 px-1.5 py-2.5 rounded-xl text-sm font-medium border transition-colors flex items-center justify-center gap-2 ${
                           form.rake_type === opt.v
                             ? 'border-[#1054AE] text-[#F2F7FF]'
                             : 'border-[#445E77] text-[#BDD0E2] hover:bg-[#132A42]'

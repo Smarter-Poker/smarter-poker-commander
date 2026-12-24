@@ -13,6 +13,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
 import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
 import { isTournamentTableRow } from '../../../src/lib/commander/tableTabletAuth';
+import { carryBreakTableMark } from '../../../src/lib/commander/dealerBreakTable';
 
 let _supabase = null;
 function getSupabase() {
@@ -163,7 +164,7 @@ async function handlePatch(req, res, tableId) {
     // Verify table exists
     const { data: existing, error: fetchError } = await getSupabase()
       .from('commander_tables')
-      .select('id, status, current_game_id, venue_id, table_number')
+      .select('id, status, current_game_id, venue_id, table_number, features')
       .eq('id', tableId)
       .maybeSingle();
 
@@ -185,7 +186,8 @@ async function handlePatch(req, res, tableId) {
 
     if (table_name !== undefined) updates.table_name = table_name;
     if (max_seats !== undefined) updates.max_seats = max_seats;
-    if (features !== undefined) updates.features = features;
+    // A screen saving its own copy of `features` keeps the break table mark.
+    if (features !== undefined) updates.features = carryBreakTableMark(features, existing.features);
     if (position_x !== undefined) updates.position_x = position_x;
     if (position_y !== undefined) updates.position_y = position_y;
     if (rotation !== undefined) updates.rotation = rotation;

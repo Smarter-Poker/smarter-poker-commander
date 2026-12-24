@@ -25,6 +25,8 @@ import { downloadCsv, openPrintReport } from '../../src/lib/commander/reportExpo
 import { useBusinessToday } from '../../src/hooks/useVenueTimeZone';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { calculateDynamicPoyPoints } from '../../src/lib/commander/tournamentOperationsWave3';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
 const POY_FORMULA_OPTIONS = [
     { id: 'wsop_gpi', label: 'WSOP / GPI Weighted', desc: 'Log(Buy-In) × √(Entries) ÷ √(Finish)' },
@@ -209,6 +211,83 @@ export default function TournamentLeaderboards() {
             fetchBoardDetail(boardId);
         }
     };
+
+    // Scan Player QR Card to Spotlight Their Season Points Rank & Expand Event Breakdown
+    useEffect(() => {
+        if (!staff?.venue_id) return undefined;
+        const onHardwareScan = async (event) => {
+            if (event?.defaultPrevented) return;
+            const parsed = event?.detail;
+            if (!isMemberCardScan(parsed)) return;
+            const code = parsed.code || parsed.raw;
+            if (!code) return;
+            event.preventDefault();
+            try {
+                const res = await commanderFetch('/api/commander/members/scan', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ qr_code: code, venue_id: staff.venue_id, record_visit: false }),
+                });
+                const json = await readJson(res);
+                const member = apiData(json).member;
+                if (!res.ok || !json?.success || !member?.id) {
+                    playScanTone('error');
+                    setToast({ type: 'error', text: extractError(json, 'Member Card Not Recognized') });
+                    return;
+                }
+                const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+                const normName = fullName.toLowerCase();
+                const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
+                const targetBoard = boards.find((b) => b.id === expandedId)
+                    || boards.find((b) => b.is_active)
+                    || boards[0];
+                if (!targetBoard) {
+                    playScanTone('alert');
+                    setToast({ type: 'error', text: 'No Season Leaderboards Found' });
+                    return;
+                }
+                let standings = detailByBoard[targetBoard.id] || asArray(targetBoard.standings);
+                if (!detailByBoard[targetBoard.id]) {
+                    try {
+                        const dRes = await commanderFetch(`/api/commander/tournaments/leaderboards/${targetBoard.id}`);
+                        const dJson = await readJson(dRes);
+                        if (!apiFailed(dRes, dJson)) {
+                            standings = asArray(apiData(dJson).standings);
+                            setDetailByBoard((prev) => ({ ...prev, [targetBoard.id]: standings }));
+                        }
+                    } catch { /* fallback to existing standings */ }
+                }
+                setActiveTab('seasons');
+                setExpandedId(targetBoard.id);
+                const match = standings.find((r) => (
+                    (r.player_id && targetIds.has(String(r.player_id))) ||
+                    (normName && String(r.player_name || '').trim().toLowerCase() === normName)
+                ));
+                if (match) {
+                    playScanTone('success');
+                    setExpandedPlayerKey(`${targetBoard.id}-${match.player_id || match.player_name}`);
+                    recordScanTelemetry({
+                        venueId: staff.venue_id,
+                        eventType: 'league_qr_scan',
+                        message: `Leaderboard QR Lookup: ${fullName} (#${match.rank || '-'})`,
+                        memberId: member.id,
+                    });
+                    setToast({
+                        type: 'success',
+                        text: `${fullName}: Rank #${match.rank || '-'} · ${Number(match.total_points || match.points || 0).toLocaleString()} Pts (${targetBoard.name})`,
+                    });
+                } else {
+                    playScanTone('alert');
+                    setToast({ type: 'error', text: `${fullName} Has No Recorded Points On ${targetBoard.name} Yet` });
+                }
+            } catch {
+                playScanTone('error');
+                setToast({ type: 'error', text: 'Could Not Look Up Leaderboard Standing' });
+            }
+        };
+        window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    }, [staff?.venue_id, boards, expandedId, detailByBoard]);
 
     // ── Structure editing ─────────────────────────────────────────────────
     const setStructurePoints = (index, value) => {

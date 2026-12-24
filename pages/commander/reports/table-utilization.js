@@ -13,6 +13,7 @@ import {
   Loader2, RefreshCw, Download, Printer, LayoutGrid,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
@@ -289,6 +290,7 @@ export default function TableUtilization() {
 
   return (
     <CommanderLayout title="Table Utilization" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Table Utilization"
         description="Club Commander Table Utilization And 7x24 Venue Heatmap."
@@ -335,7 +337,8 @@ export default function TableUtilization() {
         </PageBar>
 
         {/* Range & Mode Controls */}
-        <div className="px-4 py-3 space-y-2">
+        <CobaltSection title="Reporting Period & Table Mode" className="mx-4 my-3" data-report-filters="">
+          <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex gap-2 overflow-x-auto pb-1">
               {RANGES.map((r) => (
@@ -398,6 +401,7 @@ export default function TableUtilization() {
             boardPacketParams={{ range, start: customStart, end: customEnd, disabled: invalidCustomRange }}
           />
         </div>
+        </CobaltSection>
 
         {groupState.scope === 'group' ? (
           <div className="px-4 pb-8">
@@ -605,6 +609,7 @@ export default function TableUtilization() {
           />
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

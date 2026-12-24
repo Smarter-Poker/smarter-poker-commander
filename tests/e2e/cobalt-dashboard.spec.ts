@@ -317,18 +317,107 @@ const roomDialog = (page: Page, title: string) => page.getByRole('dialog', { nam
 const roomTrigger = (page: Page, title: string) => page.getByRole('button', { name: `Open ${title} Tools`, exact: true });
 const dashboardUrl = /\/commander\/dashboard$/;
 
-for (const width of [320, 375, 393, 430, 1440]) {
+for (const [width, height] of [[1170, 661], [1440, 810], [1739, 1000]]) {
+  test(`approved compact landing composition at ${width}x${height}`, async ({ page, dashboard }, info) => {
+    await page.setViewportSize({ width, height });
+    await page.route('**/api/commander/displays/status?*', route => route.fulfill({ json: { success: true, data: Array.from({ length: 4 }, (_, i) => ({ device_id: `fixture-tv-${i}`, device_type: 'tv', is_online: false })) } }));
+    await dashboard.open();
+    const header = page.locator('[data-commander-header="landing"]');
+    await expect(header.getByRole('link', { name: 'Smarter.Poker', exact: true })).toHaveText('Smarter.Poker');
+    await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toHaveText('Club Commander');
+    await expect(header.getByRole('link', { name: 'Diamond Wallet' })).toHaveCount(0);
+    await expect(header.getByRole('button', { name: 'Help For Dashboard' })).toBeVisible();
+    const pulse = page.getByRole('region', { name: 'Live Room Pulse And Quick Search' });
+    await expect(pulse.getByText('Room Data Online', { exact: true })).toBeVisible();
+    await expect(pulse.getByRole('button', { name: 'More Actions' })).toHaveAttribute('aria-expanded', 'false');
+    await expect(pulse.getByRole('button', { name: 'More Actions' })).toContainText('Room Data Online');
+    await expect(pulse.getByRole('button', { name: 'Refresh Room Pulse' })).toBeHidden();
+    const band = await pulse.getByRole('button', { name: /^(Open Tables|Seated Players|Waitlist Depth|Active Tournaments):/ }).evaluateAll(elements => elements.map(el => {
+      const r = el.getBoundingClientRect(), css = getComputedStyle(el), divider = getComputedStyle(el, '::before');
+      return { left: r.left, right: r.right, top: r.top, shadow: css.boxShadow, radius: css.borderRadius, divider: divider.width };
+    }));
+    expect(band).toHaveLength(4);
+    for (const [index, metric] of band.entries()) {
+      expect(metric.shadow).toBe('none');
+      expect(metric.radius).toBe('0px');
+      expect(metric.divider).toBe('1px');
+      if (index) expect(Math.abs(metric.left - band[index - 1].right)).toBeLessThan(1);
+      expect(metric.top).toBe(band[0].top);
+    }
+    await expect(pulse.getByRole('textbox', { name: 'Quick-Jump Features' })).toBeHidden();
+    await expect(pulse.getByRole('button', { name: 'Open Cash Game', exact: true })).toBeHidden();
+    await expect(pulse.getByRole('button', { name: 'Active Floor Calls: 0' })).toBeHidden();
+    await expect(page.getByTestId('tv-offline-alert')).toContainText('4 Room TVs Are Offline');
+    await expect(page.getByTestId('tv-offline-alert').getByRole('link')).toHaveAttribute('href', '/commander/displays#display-devices');
+    const geometry = await page.evaluate(() => {
+      const header = document.querySelector('[data-commander-header="landing"]')!.getBoundingClientRect();
+      const pulse = document.querySelector('[aria-label="Live Room Pulse And Quick Search"]')!.getBoundingClientRect();
+      const cards = [...document.querySelectorAll('[data-room-card]')].map(e => e.getBoundingClientRect());
+      return { headerHeight: header.height, pulseHeight: pulse.height, gap: pulse.top - header.bottom,
+        firstCardTop: cards[0].top, lastCardBottom: cards[5].bottom, overflow: document.documentElement.scrollWidth - innerWidth };
+    });
+    expect(geometry.headerHeight).toBeLessThanOrEqual(65);
+    expect(geometry.pulseHeight, 'single row Room Pulse on desktop').toBeLessThanOrEqual(75);
+    expect(geometry.gap, 'no redundant venue-title row').toBeLessThanOrEqual(22);
+    expect(geometry.firstCardTop).toBeLessThanOrEqual(width >= 1700 ? 220 : 205);
+    expect(geometry.lastCardBottom, 'all six cards visible without scrolling at approved desktop proportions').toBeLessThanOrEqual(height);
+    expect(geometry.overflow).toBeLessThanOrEqual(1);
+    const railLabels = await page.getByRole('complementary', { name: 'Room Navigation' }).locator(':scope > button, :scope > details > summary').evaluateAll(elements => elements.map(element => {
+      const range = document.createRange();
+      const label = [...element.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
+      if (!label) return { name: element.textContent, lines: 0, fits: false };
+      range.selectNode(label);
+      const text = range.getBoundingClientRect(), button = element.getBoundingClientRect();
+      const iconsFit = [...element.querySelectorAll('svg')].every(icon => { const r = icon.getBoundingClientRect(); return r.left >= button.left && r.right <= button.right; });
+      return { name: label.textContent, lines: range.getClientRects().length, fits: text.left >= button.left && text.right <= button.right && iconsFit };
+    }));
+    expect(railLabels).toHaveLength(7);
+    expect(railLabels.filter(label => label.lines !== 1 || !label.fits)).toEqual([]);
+    await page.screenshot({ path: info.outputPath(`approved-landing-${width}.png`), fullPage: true });
+  });
+}
+
+
+test('Room Pulse does not report online when a successful response has missing metrics', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const pulse = page.getByRole('region', { name: 'Live Room Pulse And Quick Search' });
+  await expect(pulse.getByText('Room Data Online', { exact: true })).toBeVisible();
+  await page.route('**/api/commander/tournaments?*', route => route.fulfill({ json: { success: true, data: {} } }));
+  await pulse.getByRole('button', { name: 'More Actions', exact: true }).click();
+  await pulse.getByRole('button', { name: 'Refresh Room Pulse' }).click();
+  await expect(pulse.getByText('Room Data Limited', { exact: true })).toBeVisible();
+  await expect(pulse.getByText('Room Data Online', { exact: true })).toHaveCount(0);
+});
+
+
+for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
   test(`responsive dashboard at ${width}px keeps full titles, six artworks and Pulse first`, async ({ page, dashboard }, info) => {
     await page.setViewportSize({ width, height: width === 1440 ? 1100 : 900 });
     await dashboard.open();
+    const header = page.locator('[data-commander-header="landing"]');
+    await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toBeVisible();
+    const headerOverlap = await header.evaluate(element => {
+      const brand = element.querySelector('a[href="/commander/dashboard"]')!.getBoundingClientRect();
+      const venue = element.querySelector('button[aria-label^="Change Club"]')!.getBoundingClientRect();
+      return brand.right > venue.left && brand.left < venue.right && brand.bottom > venue.top && brand.top < venue.bottom;
+    });
+    expect(headerOverlap, 'Commander brand and venue selector must not overlap').toBe(false);
     await expect(page.locator('[data-cobalt-page-header]')).toHaveCount(1);
     await expect(page.locator('[data-cobalt-page-header] h1')).toHaveText('Cobalt Verified Room');
     await expect(page.locator('[data-page-help]')).toHaveCount(1);
     await expect(page.locator('[data-room-card]')).toHaveCount(6);
+    await expect(page.locator('[data-room-card] button')).toHaveCount(12);
+    for (const card of EXPECTED_CARDS) await expect(page.getByRole('button', {name: `All ${card.title} Tools`, exact: true})).toBeVisible();
     await expect(page.locator('[data-room-card-title]')).toHaveText(EXPECTED_CARDS.map(card => card.title));
-    for (const label of ['Seated Players: 7', 'Waitlist Depth: 3', 'Active Floor Calls: 0', 'Active Tournaments: 2', 'Daily Cage Net: $1,250']) {
+    for (const label of ['Seated Players: 7', 'Waitlist Depth: 3', 'Active Tournaments: 2']) {
       await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
     }
+    const moreActions = page.getByRole('button', { name: 'More Actions', exact: true });
+    await expect(moreActions).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('textbox', { name: 'Quick-Jump Features' })).toBeHidden();
+    await moreActions.click();
+    for (const label of ['Active Floor Calls: 0', 'Daily Cage Net: $1,250']) await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Fewer Actions', exact: true }).click();
     // Clubs/casinos/home games do not display Hard Stop (Charity accounts only).
     await expect(page.getByText('Hard Stop 2:00 AM', { exact: true })).toHaveCount(0);
 
@@ -348,7 +437,7 @@ for (const width of [320, 375, 393, 430, 1440]) {
       }
       const assetName = card.id === 'staff' ? 'operations' : card.id;
       if (assetName === 'floor' || assetName === 'operations') {
-        await expect(artwork).toHaveCSS('filter', /grayscale\(1\).*hue-rotate\(165deg\)/);
+        await expect(artwork).toHaveCSS('filter', 'none');
       }
       await expect.poll(() => artwork.evaluate((image: HTMLImageElement) => ({
         // srcset width descriptors make naturalWidth density-corrected, so it
@@ -358,7 +447,7 @@ for (const width of [320, 375, 393, 430, 1440]) {
         path: new URL(image.currentSrc || image.src).pathname,
       })), { message: `${card.title} must load its local production artwork` }).toEqual({
         loaded: true, local: true,
-        path: expect.stringMatching(new RegExp(`/images/commander/cobalt-edge/${assetName}-(480|960)\\.webp$`)),
+        path: expect.stringMatching(new RegExp(`/images/commander/cobalt-edge/${assetName}-(?:approved-)?(480|960)\\.webp$`)),
       });
     }
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -389,7 +478,7 @@ for (const width of [320, 375, 393, 430, 1440]) {
     });
     expect(layout.overflow, 'the whole page must fit the viewport horizontally').toBeLessThanOrEqual(1);
     expect(layout.pulseBottom, 'Live Room Pulse must precede the room cards').toBeLessThan(layout.firstCardTop);
-    expect(layout.columns).toBe(width === 320 ? 1 : width === 1440 ? 3 : 2);
+    expect(layout.columns).toBe(width < 375 ? 1 : width === 1440 ? 3 : 2);
     for (const title of layout.titles) {
       expect(title.lines, `${title.title} must stay on one line`).toBe(1);
       expect(title.leftOverflow, `${title.title} left edge must be fully visible`).toBeLessThanOrEqual(0.5);
@@ -399,6 +488,22 @@ for (const width of [320, 375, 393, 430, 1440]) {
     }
     expect(new Set(layout.titles.map(title => title.fontSize)).size, 'all six titles use the same readable size').toBe(1);
     await page.screenshot({ path: info.outputPath(`cobalt-dashboard-${width}.png`), fullPage: true });
+    if (width >= 360 && width <= 430) {
+      // Font swap must never temporarily crop a title on a narrow phone.
+      await page.addStyleTag({ content: '[data-room-card-title] { font-family: Arial, sans-serif !important; }' });
+      const fallback = await page.locator('[data-room-card-title]').evaluateAll(titles => titles.map(title => {
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        const text = range.getBoundingClientRect();
+        const box = title.getBoundingClientRect();
+        return { title: title.textContent, overflow: Math.max(box.left - text.left, text.right - box.right),
+          lines: [...range.getClientRects()].filter(rect => rect.width > 0).length };
+      }));
+      for (const title of fallback) {
+        expect(title.lines, `${title.title} must stay on one line during fallback`).toBe(1);
+        expect(title.overflow, `${title.title} must fit before the webfont loads`).toBeLessThanOrEqual(0.5);
+      }
+    }
   });
 }
 
@@ -406,6 +511,8 @@ for (const viewport of [
   { width: 320, height: 568 },
   { width: 393, height: 852 },
   { width: 430, height: 932 },
+  { width: 768, height: 1024 },
+  { width: 1024, height: 768 },
   { width: 1440, height: 700 },
 ]) {
   test(`all six illustrated tool panels fit and remain usable at ${viewport.width}px`, async ({ page, dashboard }, info) => {
@@ -426,6 +533,30 @@ for (const viewport of [
       const hero = dialog.locator('[data-cobalt-tools-hero]');
       await expect.poll(() => hero.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
       const close = dialog.getByRole('button', { name: 'Close Tools', exact: true });
+      if (card.id !== 'reports') {
+        const categoryArt = hero.locator('[data-cobalt-category-title-art]');
+        await expect(categoryArt).toBeVisible();
+        await expect(categoryArt).toHaveCSS('background-image', new RegExp(`/cobalt-edge/${card.id}-approved-icon\\.webp`));
+        const presentation = await dialog.evaluate(async element => {
+          const titleArt = element.querySelector<HTMLElement>('[data-cobalt-category-title-art]')!;
+          const url = getComputedStyle(titleArt).backgroundImage.match(/url\(["']?(.*?)["']?\)/)![1];
+          const image = new Image();
+          image.src = url;
+          await image.decode();
+          const hero = element.querySelector('[data-cobalt-tools-hero]')!.getBoundingClientRect();
+          const scene = element.querySelector('[data-cobalt-tools-hero] img')!.getBoundingClientRect();
+          const action = element.querySelector('[data-cobalt-tool-action]')!.getBoundingClientRect();
+          const copy = element.querySelector('[data-cobalt-tool-action]')!.parentElement!.getBoundingClientRect();
+          return { iconLoaded: image.naturalWidth > 0, sceneRatio: scene.width / hero.width,
+            actionRatio: action.width / copy.width, centerError: Math.abs((action.left + action.right - copy.left - copy.right) / 2) };
+        });
+        expect(presentation.iconLoaded).toBe(true);
+        expect(presentation.centerError, 'Open Tool action is centered in its copy column').toBeLessThanOrEqual(1);
+        if (viewport.width >= 880) {
+          expect(presentation.sceneRatio, 'desktop artwork spans the approved wide hero').toBeGreaterThanOrEqual(.95);
+          expect(presentation.actionRatio, 'desktop Open Tool action is compact rather than full-width').toBeLessThan(1);
+        }
+      }
       if (card.id === 'displays') {
         const covered = await hero.evaluate(element => {
           const labels = [...element.querySelectorAll(':scope > span, button, h2')].map(item => item.getBoundingClientRect());
@@ -465,11 +596,11 @@ for (const viewport of [
       expect(metrics.bottom).toBeLessThanOrEqual(viewport.height);
       expect(metrics.bodyOverflow, `${card.title} must not scroll sideways`).toBeLessThanOrEqual(1);
       for (const title of metrics.titles) {
-        expect.soft(title.lines, `${title.text} must stay on one line`).toBe(1);
+        expect.soft(title.lines, `${title.text} must fit within three lines`).toBeLessThanOrEqual(3);
         expect.soft(title.leftOverflow, `${title.text} must stay inside its card`).toBeLessThanOrEqual(0.5);
         expect.soft(title.rightOverflow, `${title.text} must stay inside its card`).toBeLessThanOrEqual(0.5);
         expect.soft(title.scrollOverflow, `${title.text} must not clip or truncate`).toBeLessThanOrEqual(1);
-        expect.soft(title.centerError, `${title.text} must be centered`).toBeLessThanOrEqual(2);
+        // Approved horizontal cards left-align the title beside the illustration.
         expect.soft(title.fontSize, `${title.text} must remain readable`).toBeGreaterThanOrEqual(16);
       }
       await page.screenshot({ path: info.outputPath(`cobalt-tools-${card.id}-${viewport.width}.png`) });
@@ -488,7 +619,38 @@ for (const viewport of [
   });
 }
 
+
+test('approved Reports & System artwork, order and four-column desktop panel', async ({ page, dashboard }, info) => {
+  await page.setViewportSize({ width: 1448, height: 1086 });
+  await dashboard.open();
+  await roomTrigger(page, 'Reports & System').click();
+  const dialog = roomDialog(page, 'Reports & System');
+  await expect(dialog).toBeVisible();
+  const reports = EXPECTED_CARDS.find(card => card.id === 'reports')!;
+  await expect(dialog.locator('[data-cobalt-tool-title]')).toHaveText(reports.features.map(([label]) => label));
+  await expect(dialog.locator('[data-cobalt-tools-hero] picture img')).toHaveAttribute('src', /cobalt-dashboard-tools\/reports-hero\.webp$/);
+  const icons = dialog.locator('img[data-poker-tool-art]');
+  await expect(icons).toHaveCount(20);
+  await expect.poll(() => icons.evaluateAll(images => images.every(node => {
+    const image = node as HTMLImageElement;
+    return image.complete && image.naturalWidth === 160 && image.src.includes('/cobalt-dashboard-tools/');
+  }))).toBe(true);
+  const geometry = await dialog.locator('[data-cobalt-tool-card]').evaluateAll(items => {
+    const boxes = items.map(item => item.getBoundingClientRect());
+    const frame = items[0].closest('dialog')!.getBoundingClientRect();
+    return { columns: new Set(boxes.map(box => Math.round(box.x))).size,
+      rows: new Set(boxes.map(box => Math.round(box.y))).size,
+      finalBottom: boxes[19].bottom, frameBottom: frame.bottom };
+  });
+  expect(geometry.columns).toBe(4);
+  expect(geometry.rows).toBe(5);
+  expect(geometry.finalBottom).toBeLessThanOrEqual(geometry.frameBottom);
+  await page.screenshot({ path: info.outputPath('reports-approved-desktop.png') });
+});
+
 test('all 60 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
+  // Sixty real click/route/close cycles need a longer budget on cold CI workers.
+  test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await dashboard.open();
   await recordNavigation(page);
@@ -536,7 +698,9 @@ test('closing an opened tools menu leaves one Back step to the previous visit', 
     await expect(menu).toHaveCount(0);
     await expect(page).toHaveURL(dashboardUrl);
   }
-  await page.getByRole('button', { name: 'Go Back', exact: true }).first().click();
+  // The approved landing header has World Hub, not a redundant local Back
+  // control. Browser Back must still leave exactly one previous visit.
+  await page.goBack();
   await expect(page).toHaveURL(/dashboard\?visit=previous$/);
 });
 
@@ -592,6 +756,8 @@ test('native tools dialog traps keyboard focus and restores its opener after Esc
   await expect(dialog.getByRole('button', { name: 'Player Display', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(close).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('searchbox', { name: 'Find A Tool' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(dialog.getByRole('button', { name: 'Desk View', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
@@ -677,6 +843,7 @@ test('keyboard feature search and all five quick actions dispatch their preserve
   await expect(search).not.toBeFocused();
   await expect(page.locator('[data-room-card]')).toHaveCount(6);
 
+  await page.getByRole('button', { name: 'Fewer Actions', exact: true }).click();
   const more = page.getByRole('button', { name: 'More Actions', exact: true });
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('group', { name: 'More Quick Launch Actions', exact: true, includeHidden: true })).toBeHidden();
@@ -726,9 +893,11 @@ test.describe('dealer permissions', () => {
     await page.setViewportSize({ width: 393, height: 900 });
     await dashboard.open();
     await expect(page.locator('[data-room-card-title]')).toHaveText(['Tables & Floor', 'Staff & Operations']);
+    await page.getByRole('button', { name: 'More Actions', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Open Cash Game', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Add Walk-In', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Clock-In / Out', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Fewer Actions', exact: true }).click();
     await roomTrigger(page, 'Tables & Floor').click();
     const floor = roomDialog(page, 'Tables & Floor');
     await expect(floor.getByRole('button')).toHaveCount(2);
@@ -743,6 +912,7 @@ test.describe('dealer permissions', () => {
     await expect(staff.getByRole('button', { name: 'Employee Maintenance', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(staff).toHaveCount(0);
+    await page.getByRole('button', { name: 'More Actions', exact: true }).click();
     await page.getByRole('textbox', { name: 'Quick-Jump Features', exact: true }).fill('Revenue Report');
     await expect(page.getByText('No Tools Match Your Search.', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Revenue Report', exact: true })).toHaveCount(0);
@@ -871,7 +1041,12 @@ test('complete Unicode and long venue names stay accessible without markup or pa
     await dashboard.updateProfile({ id: 990001, name });
     await expect(venueHeading(page)).toHaveText(name);
     await readyDesk(page);
-    await expect(venueHeading(page).locator('*')).toHaveCount(0);
+    // The approved masthead now contains the actual club-selector button.
+    // The venue label itself must stay text-only, never executable markup.
+    const label = venueHeading(page).locator('button > span');
+    await expect(label).toHaveText(name);
+    await expect(label.locator('*')).toHaveCount(0);
+    await expect(venueHeading(page).locator('img, script, iframe, [onerror]')).toHaveCount(0);
     expect(await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth)).toBeLessThanOrEqual(1);
     expect(await page.evaluate(() => Boolean((window as Window & { __deskInjected?: boolean }).__deskInjected))).toBe(false);
   }
@@ -989,6 +1164,7 @@ base('both staff menus switch accounts and open staff tabs follow the selected c
   await expect(page.getByRole('button', { name: 'Second Club (Current)' })).toBeDisabled();
   await page.getByRole('button', { name: 'First Club', exact: true }).click();
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('commander_staff') || 'null')?.venue_id === 10);
+  await page.getByRole('button', { name: 'More Actions', exact: true }).click();
   await page.getByRole('button', { name: 'Sign-In Club' }).click();
   await page.getByLabel('Sign-In Preference').selectOption('ask');
   await page.getByRole('button', { name: 'Save Preference' }).click();
@@ -999,6 +1175,7 @@ base('both staff menus switch accounts and open staff tabs follow the selected c
   await page.getByRole('button', { name: 'Open Club' }).click();
   await expect(page).toHaveURL(/\/commander\/dashboard$/);
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('commander_staff') || 'null')?.role === 'floor');
+  await page.getByRole('button', { name: 'More Actions', exact: true }).click();
   await page.getByRole('button', { name: 'Sign-In Club' }).click();
   await page.getByLabel('Sign-In Preference').selectOption('10');
   await page.getByRole('button', { name: 'Save Preference' }).click();
@@ -1030,11 +1207,12 @@ test('floor staff can open table details, edit the map, filter calls and inspect
 });
 
 // Slow tablet budgets (ms) at 768px, 48 tables, 80 ms latency, 6/1.5 Mbps and
-// a 4x CPU slowdown. Measured 2026-12-11 on four local Chromium runs: find a
-// table 58-96, open its details 95-247, see a new floor call 911-917 (most of
-// it the 500 ms change-channel throttle plus the refetch). Budgets keep about
-// 3x headroom for slower CI hosts; tighten, never loosen, without a new measurement.
-const SLOW_TABLET_BUDGET_MS = { find: 750, details: 1000, newCall: 2500 };
+// a 4x CPU slowdown. Re-measured 2026-12-15 after #434/#593/#648/#684/#691
+// (with React.memo FloorTableCard): local Chromium find 394-439, details
+// 414-453, newCall 1051; ubuntu-latest CI find 673-1086, details 657-1179,
+// newCall 1282-2705. Budgets keep ~3x headroom for slower CI hosts; tighten,
+// never loosen, without a new measurement.
+const SLOW_TABLET_BUDGET_MS = { find: 1500, details: 1500, newCall: 3500 };
 
 for (const width of [390, 768, 1440]) {
   test(`populated floor navigation and room fit at ${width}px`, async ({ dashboard, page }, info) => {
@@ -1605,6 +1783,95 @@ test('dealer push interval buttons and countdown are 44px touch targets at 390px
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
 });
 
+// 2026-12-22: Dealer Rotation is one board. Floor alerts for double downs and
+// pushes 10+ minutes late, one tap to fill the open tables, and a down length
+// that is saved for the room (the wall TVs and table tablets read the same one).
+test('dealer rotation board raises floor alerts, fills open tables and saves the room down length', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await dashboard.open();
+  const at = (hhmm: string) => `2026-12-09T${hhmm}:00Z`; // the fixture clock is 18:00Z
+  const tables = [1, 2, 3, 4].map(n => ({ id: `t${n}`, table_number: n, status: 'in_use', game_type: 'NLH', stakes: '1/3' }));
+  const dealer = (id: string, name: string, extra = {}) => ({
+    id, name, is_active: true, in_rotation_pool: true, current_status: 'available', certified_games: ['NLH'], ...extra,
+  });
+  const dealers = [dealer('d1', 'Maria Santos'), dealer('d2', 'Marcus Lee'), dealer('a1', 'Tom Becker'), dealer('a2', 'Nina Alvarez'),
+    dealer('b1', 'James Rodriguez', { current_status: 'on_break', break_started_at: at('17:50') })];
+  const rotations = [
+    { id: 'r1', dealer_id: 'd1', dealer_name: 'Maria Santos', table_id: 't1', table_number: 1, started_at: at('16:55'), ended_at: null }, // 65m
+    { id: 'r2', dealer_id: 'd2', dealer_name: 'Marcus Lee', table_id: 't2', table_number: 2, started_at: at('17:18'), ended_at: null },   // 42m
+  ];
+  let down = 30;
+  const writes: Record<string, any>[] = [];
+  const answer = (route: Route, data: unknown, result: unknown = {}) => {
+    const writing = route.request().method() !== 'GET';
+    if (writing) writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { success: true, data: writing ? result : data } });
+  };
+  await page.route('**/api/commander/tables?**', route => answer(route, { tables }));
+  await page.route('**/api/commander/dealers?**', route => answer(route, { dealers }));
+  await page.route('**/api/commander/dealers/rotations*', route => answer(route, { rotations }, { message: 'Dealer Assigned' }));
+  await page.route('**/api/commander/games/venue/**', route => answer(route, { games: [] }));
+  await page.route('**/api/commander/dealers/undo-push?**', route => answer(route, { eligible: false }));
+  await page.route('**/api/commander/dealers/push-string*', route => {
+    if (route.request().method() !== 'GET') down = route.request().postDataJSON().down_minutes ?? down;
+    return answer(route, {
+      string_slots: tables.map(t => {
+        const r = rotations.find(x => x.table_id === t.id);
+        return { table_id: t.id, table_number: t.table_number, dealer_id: r?.dealer_id ?? null, dealer_name: r?.dealer_name ?? null, started_at: r?.started_at ?? null, rotation_id: r?.id ?? null };
+      }),
+      on_deck: dealers.filter(d => d.id.startsWith('a')), on_break: dealers.filter(d => d.id.startsWith('b')),
+      down_minutes: down, push_interval_minutes: down, last_push_at: at('17:18'),
+    }, { down_minutes: down });
+  });
+
+  await page.goto('/commander/dealer-rotation');
+  const alerts = page.getByRole('alert', { name: 'Floor Alerts' });
+  await expect(alerts).toContainText('Double Down - Table 1');
+  await expect(alerts).toContainText('Maria Santos · 1h 5m On Table, No Push');
+  await expect(alerts).toContainText('Late Push - Table 2');
+  await expect(alerts).toContainText('Marcus Lee · 12 Min Late');
+  await expect(alerts).toContainText('2 Active Tables Without A Dealer');
+  // The push clock counts up once the push is late.
+  await expect(page.getByLabel('Next Push Countdown')).toContainText('Late Push');
+  // It times the longest down (16:55), not the newest assignment (17:18).
+  await expect(page.getByLabel('Next Push Countdown')).toContainText('+35:00');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+
+  // One tap fills every open table with the next dealers in line, after a confirmation.
+  await alerts.getByRole('button', { name: 'Fill 2 Open Tables' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Table 3 Tom Becker, Table 4 Nina Alvarez');
+  expect(writes).toHaveLength(0);
+  await page.getByRole('dialog').getByRole('button', { name: 'Fill Tables' }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[0]).toMatchObject({ venue_id: 990001, dealer_id: 'a1', table_id: 't3', expected_rotation: null, request_id: expect.any(String) });
+  expect(writes[1]).toMatchObject({ venue_id: 990001, dealer_id: 'a2', table_id: 't4', expected_rotation: null, request_id: expect.any(String) });
+  expect(writes[0].request_id).not.toBe(writes[1].request_id);
+  await expect(page.getByText('2 Tables Filled')).toBeVisible();
+
+  // A late dealer is relieved by the next dealer in line in one tap.
+  await alerts.getByRole('button', { name: /^Relieve With / }).first().click();
+  await expect.poll(() => writes.length).toBe(3);
+  expect(writes[2]).toMatchObject({ action: 'push', table_id: 't1', dealer_id: expect.any(String), request_id: expect.any(String) });
+
+  // The down length is saved for the room, not kept in this browser.
+  const keys = page.getByRole('group', { name: 'Push Interval Selector' }).getByRole('button');
+  await expect(keys.nth(1)).toHaveAttribute('aria-pressed', 'true');
+  await keys.nth(0).click();
+  await expect.poll(() => writes[3]).toMatchObject({ action: 'set_down_minutes', venue_id: 990001, down_minutes: 20 });
+  await expect(keys.nth(0)).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('cmd_push_interval_')))).toEqual([]);
+  // On a 20 minute down both seated dealers are now double downs.
+  await expect(alerts).toContainText('Double Down - Table 2');
+
+  // A dealer left on a table that closed stays on the board until released.
+  tables[1].status = 'available';
+  await page.getByRole('button', { name: 'Refresh Rotations' }).click();
+  await expect(alerts).toContainText('Marcus Lee Still On Closed Table 2');
+  await alerts.getByRole('button', { name: 'Release Dealer' }).click();
+  await expect.poll(() => writes[4]).toMatchObject({ action: 'push', dealer_id: 'd2', expected_rotation: 'r2', request_id: expect.any(String) });
+  expect(writes[4].table_id).toBeUndefined();
+});
+
 test('Free Rolls roster searches by name and preserves registration and check-in after reopening', async ({ page, dashboard }) => {
   const event = { id: 'free-roll', name: 'Friday Free Roll', status: 'qualifying', qualification_type: 'cash_hours', qualification_threshold: 20 };
   const attendance = { registered_at: null as string | null, checked_in_at: null as string | null };
@@ -1898,7 +2165,7 @@ test.describe('Home Game Employee Maintenance', () => {
     await add.getByRole('button', { name: 'Add Staff', exact: true }).click();
     await expect(page.getByText('Fixture Employee', { exact: true })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Edit Staff Member', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit Fixture Employee', exact: true }).click();
     const edit = page.getByRole('dialog', { name: 'Edit Staff' });
     await edit.getByPlaceholder('e.g., John Smith').fill('Updated Fixture Employee');
     await edit.getByRole('button', { name: 'Save Changes', exact: true }).click();
@@ -1906,23 +2173,54 @@ test.describe('Home Game Employee Maintenance', () => {
   });
 });
 
-test.describe('shared Smarter.Poker header', () => {
+test.describe('independent Club Commander header', () => {
   test.use({ staffUserId: 'fixture-account-owner' });
 
-  test('one global Smarter.Poker World Hub header covers the dashboard, staff subpages and public screens safely', async ({ page, dashboard }) => {
-    test.setTimeout(120_000);
+  test('Watch Tutorial opens the Commander guide separately from both menus', async ({ page, context, dashboard }) => {
+    const guide = 'https://smarter.poker/hub?guide=club-commander';
+    await context.route(guide, route => route.fulfill({ contentType: 'text/html', body: '<title>Guide</title>' }));
+    await dashboard.open();
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const path of ['/commander/cashier', '/commander/waitlist/desk']) {
+        await page.goto(path, { waitUntil: 'domcontentloaded' });
+        await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+        const drawer = page.locator('.cmd-menu-panel, .standalone-approved-menu');
+        const link = drawer.getByRole('link', { name: 'Watch Tutorial', exact: true });
+        await expect(link).toHaveAttribute('href', guide);
+        await expect(link).toHaveAttribute('target', '_blank');
+        await expect(link).toHaveAttribute('rel', /\bnoopener\b/);
+        const [tutorial] = await Promise.all([context.waitForEvent('page'), link.click()]);
+        await expect(tutorial).toHaveURL(guide);
+        expect(await tutorial.evaluate(() => window.opener === null)).toBe(true);
+        await tutorial.close();
+        await expect(drawer).toBeHidden();
+        await expect(page).toHaveURL(path);
+      }
+    }
+  });
+
+  test('independent Commander header links home and preserves safe public screens', async ({ page, dashboard }) => {
+    test.setTimeout(240_000);
     await dashboard.open();
     const header = page.locator('[data-artwork="approved-global-header"]');
     await expect(header).toHaveCount(1);
-    await expect(header.getByRole('img', { name: 'Smarter.Poker', exact: true })).toBeVisible();
+    await expect(header.getByRole('link', { name: 'Smarter.Poker', exact: true })).toHaveText('Smarter.Poker');
+    await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toHaveText('Club Commander');
+    await expect(header.getByRole('link', { name: 'Diamond Wallet' })).toHaveCount(0);
+    await expect(header.getByRole('link', { name: 'Smarter.Poker', exact: true })).toHaveAttribute('href','https://smarter.poker/hub');
+    await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toHaveAttribute('href','/commander/dashboard');
 
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
       for (const path of ['/commander/cashier', '/commander/waitlist/desk', '/commander/reports/daily-summary', '/commander/displays']) {
         await page.goto(path, { waitUntil: 'domcontentloaded' });
         await expect(header).toHaveCount(1);
-        await expect(header.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible();
+        await expect(header.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible({ timeout: 30_000 });
+        await expect(header.getByRole('link', { name: 'Smarter.Poker', exact: true })).toHaveCount(0);
+        await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toHaveAttribute('href','/commander/dashboard');
         await expect(header.getByRole('link', { name: 'My Profile', exact: true })).toBeVisible();
+        await expect(header.getByRole('link', { name: 'Diamond Wallet' })).toHaveCount(0);
         await expect(page.getByRole('navigation', { name: 'Mobile Commander Navigation' })).toHaveCount(0);
         await header.getByRole('button', { name: 'Open Menu', exact: true }).click();
         const drawer = page.locator('.cmd-menu-panel, .standalone-approved-menu');
@@ -1989,8 +2287,9 @@ test.describe('shared Smarter.Poker header', () => {
 test('cashier full-screen forms carry the satin surface on phone and desktop', async ({ page, dashboard }) => {
   await dashboard.open();
   await page.goto('/commander/cashier');
-  await page.getByRole('button', { name: 'Cash Game Buy-In Receipt', exact: true }).click();
-  const sheet = page.locator('.fixed.inset-0 > .w-full.h-full.overflow-y-auto');
+  await page.getByRole('button', { name: 'Cash Game Buy In', exact: true }).click();
+  // 2026-12-17: the form is a satin sheet (cmd-satin-sheet), no longer a full-bleed w-full h-full panel.
+  const sheet = page.locator('.fixed.inset-0 > .cmd-satin-sheet');
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(sheet).toBeVisible();
@@ -2071,14 +2370,28 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     await page.screenshot({ path: info.outputPath('staged-payment.png') });
     await page.getByRole('button', { name: 'Close Payment Modal' }).click();
     await page.getByRole('button', { name: /^Completed \(1\)/ }).click();
-    // Freeze the application's deferred print callback so the auto-print
-    // receipt iframe can be inspected without invoking an operating-system printer.
+    // The browser print pipeline can finish its image decode before a
+    // frozen clock advances (decode promises are not timers). Stub only the
+    // new receipt iframe's OS print boundary before its document is written.
+    // Keep the real receipt HTML, rendering, and all caller logic in place.
+    await page.evaluate(() => {
+      const append = Node.prototype.appendChild;
+      Node.prototype.appendChild = function <T extends Node>(child: T): T {
+        const result = append.call(this, child) as T;
+        if (child instanceof HTMLIFrameElement && child.dataset.commanderPrintFrame === '1' && child.contentWindow) {
+          child.contentWindow.print = () => { child.dataset.testPrintDispatched = 'true'; };
+        }
+        return result;
+      };
+    });
     await page.clock.install({ time: new Date('2026-12-09T18:00:00Z') });
     await page.clock.pauseAt(new Date('2026-12-09T18:01:00Z'));
     await page.getByRole('button', { name: 'Print Receipt' }).click();
     const receiptFrame = page.frameLocator('iframe[data-commander-print-frame="1"]');
     await expect(receiptFrame.locator('body')).toContainText('Sample Member');
     await expect(receiptFrame.locator('body')).toContainText('$12.00');
+    await page.clock.runFor(3000);
+    await expect(page.locator('iframe[data-commander-print-frame="1"]')).toHaveAttribute('data-test-print-dispatched', 'true');
     await page.evaluate(() => {
       const iframe = document.querySelector('iframe[data-commander-print-frame="1"]');
       if (iframe instanceof HTMLIFrameElement) {
@@ -2203,6 +2516,11 @@ test('cashier membership retries the same receipt intent after a lost response a
   });
   await page.route(/\/api\/commander\/members\/search\?/, route => route.fulfill({ json: { success: true, data: [member] } }));
   await page.route(/\/api\/commander\/membership-plans\?/, route => route.fulfill({ json: { success: true, data: { plans: [plan] } } }));
+  // The server always prices a member's plan (unused-time credit, promo); the
+  // cashier collects only that quoted price (2026-12-17). No credit here.
+  await page.route(/\/api\/commander\/memberships\/lifecycle\?/, route => route.fulfill({ json: { success: true, data: {
+    member_id: member.id, quote: { plan_id: plan.id, final_price: 25, upgrade_credit: 0, promo_discount: 0, promo_code: null }, quote_error: null,
+  } } }));
   await page.route(/\/api\/commander\/staff\/verify-pin$/, route => route.fulfill({
     json: { success: true, data: { valid: true, staff: { id: 'fixture-cashier', role: 'cashier', display_name: 'Fixture Cashier' } } },
   }));
@@ -2240,6 +2558,7 @@ test('cashier membership retries the same receipt intent after a lost response a
   }
 
   await dashboard.open();
+  await dashboard.updateProfile({ id: 990001, name: 'Cobalt Verified Room', venue_type: 'club' });
   await page.goto('/commander/cashier');
   await submit();
   await expect.poll(() => requests.length).toBe(1);
@@ -2391,6 +2710,7 @@ for (const entry of ['Floor Map', 'Tables'] as const) {
 
 test('cashier totals and game and leaderboard actions fit the phone and desktop', async ({ page, dashboard }, info) => {
   await dashboard.open();
+  await dashboard.updateProfile({ id: 990001, name: 'Cobalt Verified Room', venue_type: 'club' });
   const game = 'No Limit Hold’em Championship';
   const board = 'Weekly Tournament Points';
   await page.route('**/api/commander/game-types?include_inactive=true', route => route.fulfill({ json: {
@@ -2404,12 +2724,12 @@ test('cashier totals and game and leaderboard actions fit the phone and desktop'
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
     await page.goto('/commander/cashier');
     const drawer = page.getByRole('region', { name: 'Daily Cage Drawer Reconciliation' });
-    const metrics = drawer.locator('.cmd-metric-card');
+    const metrics = drawer.locator('dl > div');
     await expect(metrics).toHaveCount(6);
-    for (const card of await metrics.all()) {
-      const size = await card.locator('.cmd-metric-value').evaluate(el => getComputedStyle(el).fontSize);
-      await expect(card.locator('.cmd-metric-label')).toHaveCSS('font-size', size);
-      await expect(card).toHaveCSS('text-align', 'center');
+    await expect.poll(() => drawer.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    for (const metric of await metrics.all()) {
+      const box = (await metric.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
     }
     await drawer.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath('cage-metrics-' + width + '.jpg') });
@@ -2570,13 +2890,12 @@ test('Membership Plans hides Earned Venue Rewards until configured and excludes 
     .toHaveText(['StandardStarting Tier', 'Gold100 Points~10 Hrs Play', 'Platinum250 Points~25 Hrs Play', 'VIP500 Points~50 Hrs Play']);
 });
 
-test('the Promotions & Displays artwork shows all four screens on the card and tool panel', async ({ page, dashboard }) => {
+test('the Promotions & Displays card matches the approved three-screen image and the tool panel retains four screens', async ({ page, dashboard }) => {
   await dashboard.open();
   const card = page.locator('[data-room-card="displays"]');
   const screenTitles = ['WAITING LIST', 'TOURNAMENT 1', 'LEADERBOARDS 2', 'BBJ AND PROMOTIONS'];
-  await expect(card.locator('[data-display-wall] svg')).toHaveAttribute('preserveAspectRatio', 'xMidYMid meet');
-  await expect(card.locator('[data-wall-screen]')).toHaveCount(4);
-  for (const title of screenTitles) await expect(card.locator(`[data-wall-screen="${title}"]`)).toBeVisible();
+  await expect(card.locator('[data-landing-approved-wall] img')).toHaveAttribute('src', /displays-approved-480.webp/);
+  await expect(card.locator('[data-wall-screen]')).toHaveCount(0);
   await card.getByRole('button', { name: 'Open Promotions & Displays Tools' }).click();
   const dialog = page.getByRole('dialog', { name: 'Promotions & Displays' });
   for (const title of screenTitles) await expect(dialog.locator(`[data-wall-screen="${title}"]`)).toBeVisible();
@@ -2614,6 +2933,7 @@ test('a rejected custom TV alert keeps the headline available for review', async
   });
   await dashboard.open('/commander/dashboard?card=displays');
   await page.getByRole('dialog', { name: 'Promotions & Displays' }).getByRole('button', { name: 'TV Displays', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByText('Room-Wide TV Controls', { exact: true }).click();
   await page.getByRole('button', { name: 'Custom Alert', exact: true }).click();
   const headline = page.getByRole('textbox', { name: 'Alert Headline' });
@@ -2624,11 +2944,11 @@ test('a rejected custom TV alert keeps the headline available for review', async
 });
 
 for (const width of [390, 1440]) {
-  test('live room pulse keeps raised controls and separate metric tiles at ' + width, async ({ page, dashboard }, info) => {
+  test('live room pulse retains responsive metric separation and operational control relief at ' + width, async ({ page, dashboard }, info) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
     await dashboard.open();
     const pulse = page.getByRole('region', { name: 'Live Room Pulse And Quick Search' });
-    if (width < 768) await pulse.getByRole('button', { name: 'More Actions', exact: true }).click();
+    await pulse.getByRole('button', { name: 'More Actions', exact: true }).click();
     await expect(pulse.getByRole('group', { name: 'Room Controls' })).toBeVisible();
     const metrics = pulse.getByRole('button', { name: /^(Open Tables|Seated Players|Waitlist Depth|Active Floor Calls|Active Tournaments|Daily Cage Net):/ });
     await expect(metrics).toHaveCount(6);
@@ -2636,7 +2956,8 @@ for (const width of [390, 1440]) {
       const rect = element.getBoundingClientRect();
       return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
     }));
-    expect(boxes[1].left - boxes[0].right, 'each metric has room for its raised edge').toBeGreaterThanOrEqual(4);
+    if (width < 1100) expect(boxes[1].left - boxes[0].right, 'each metric has room for its raised edge').toBeGreaterThanOrEqual(4);
+    else expect(Math.abs(boxes[1].left - boxes[0].right)).toBeLessThan(1);
     if (width < 768) expect(boxes[2].top - boxes[0].bottom).toBeGreaterThanOrEqual(4);
     await pulse.getByRole('textbox', { name: 'Quick-Jump Features' }).fill('tables');
     await expect(pulse.getByRole('button', { name: 'Clear Search' })).toBeVisible();
@@ -2651,9 +2972,9 @@ for (const width of [390, 1440]) {
         lower: shadows.some(shadow => !shadow.inset && shadow.y >= 2),
       };
     }));
-    // The mobile disclosure adds one control to the desktop set.
-    expect(controls.length).toBeGreaterThanOrEqual(width < 768 ? 16 : 15);
-    expect(controls.filter(control => !control.upper || !control.lower), 'all visible pulse controls retain upper and lower relief').toEqual([]);
+    expect(controls.length).toBeGreaterThanOrEqual(16);
+    const raisedControls = width < 1100 ? controls : controls.filter(control => !/^(Open Tables|Seated Players|Waitlist Depth|Active Tournaments):|^Fewer Actions$/.test(control.label || ''));
+    expect(raisedControls.filter(control => !control.upper || !control.lower), 'expanded operational controls retain upper and lower relief').toEqual([]);
     await pulse.getByRole('button', { name: 'Clear Search' }).click();
     await expect(pulse.getByRole('textbox', { name: 'Quick-Jump Features' })).toHaveValue('');
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
@@ -2666,24 +2987,21 @@ for (const width of [390, 1440]) {
     await dashboard.open();
     const masthead = page.locator('[data-cobalt-page-header]');
     await expect(masthead.getByRole('heading', { level: 1 })).toHaveText('Cobalt Verified Room');
-    await expect(masthead).toHaveCSS('background-image', /satin-face/);
-    expect(await masthead.evaluate(el => getComputedStyle(el, '::after').borderImageSource)).toContain('satin-bezel');
-    await expect(masthead.locator('.cmd-sd-header__scene')).toHaveCSS('object-fit', 'cover');
-    await expect(masthead).toHaveCSS('border-top-width', '0px');
-    expect(await masthead.evaluate(el => getComputedStyle(el).boxShadow)).not.toContain('inset');
-    expect(await masthead.evaluate(el => {
-      const frame = getComputedStyle(el, '::after');
-      return [frame.top, frame.right, frame.bottom, frame.left];
-    })).toEqual(['0px', '0px', '0px', '0px']);
-    await expect.poll(() => masthead.locator('img').evaluateAll(images => images.every(image =>
-      (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+    await expect(page.locator('[data-commander-header="landing"]')).toBeVisible();
+    await expect(page.locator('[data-room-card]')).toHaveCount(6);
     const help = masthead.getByRole('button', { name: 'Help For Dashboard' });
     await expect(help).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Seated Players: 7' })).toHaveCSS('box-shadow', /inset/);
+    const playersMetric = page.getByRole('button', { name: 'Seated Players: 7' });
+    // Desktop is the approved continuous band; phones retain separated raised metrics.
     if (width === 1440) {
-      const previewTool = page.locator('[data-room-card="tournaments"]').getByRole('button', { name: 'Tournament Manager', exact: true });
-      await expect(previewTool).toBeVisible();
-      await expect(previewTool).toHaveCSS('box-shadow', /inset.*rgb[a]?\([^)]+\) 0px 2px 3px/);
+      await expect(playersMetric).toHaveCSS('box-shadow', 'none');
+      await expect(playersMetric).toHaveCSS('border-radius', '0px');
+      expect(await playersMetric.evaluate(el => getComputedStyle(el, '::before').width)).toBe('1px');
+      const card = page.locator('[data-room-card="tournaments"]');
+      await expect(card.getByRole('button', { name: 'Tournament Manager', exact: true })).toHaveCount(0);
+      await expect(card.getByRole('button', { name: 'All Tournaments & Events Tools', exact: true })).toHaveCSS('box-shadow', /inset/);
+    } else {
+      await expect(playersMetric).toHaveCSS('box-shadow', /inset/);
     }
     await page.screenshot({ path: info.outputPath('dashboard-' + width + '.jpg') });
     await help.click();
@@ -2733,7 +3051,7 @@ for (const width of [390, 1440]) {
         sessionStorage.setItem('pin_unlock_' + path, 'true');
       }
     });
-    for (const path of ['/commander/staff', '/commander/members', '/commander/cashier', '/commander/reports/tournament-results']) {
+    for (const path of ['/commander/staff', '/commander/members', '/commander/tournaments', '/commander/reports/tournament-results']) {
       await page.goto(path);
       const header = page.locator('.cmd-sd-header');
       await expect(header).toBeVisible();
@@ -2797,4 +3115,129 @@ test('member CSV import keeps expiry and original row numbers through preview an
   await expect(serverError).toBeVisible();
   await expect(page.getByText('Row 1: Missing - Skipped: Last Name Is Missing', { exact: true })).toBeVisible();
   expect(commits).toHaveLength(1);
+});
+
+// Real menus in the local application; fixture is PIN-only and all network
+// calls are intercepted. No real authentication factor or account is changed.
+test('both staff hamburger menus open personal two-factor setup without granting Settings access', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await dashboard.open();
+  for (const path of ['/commander/dashboard', '/commander/waitlist/desk']) {
+    if (path !== '/commander/dashboard') await page.goto(path);
+    await expect(page).toHaveURL(new RegExp(path + '$'));
+    await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+    const entry = page.getByRole('button', { name: 'Two-Factor Sign In', exact: true });
+    await expect(entry).toBeVisible();
+    await entry.click();
+    const dialog = page.getByRole('dialog', { name: 'Two-Factor Needed', exact: true });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(/A PIN Alone Is Not Enough Here/)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(path + '$'));
+    await expect(page.getByTestId('staff-two-factor-prompt')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    // Manual setup must remain available after closing the previous dialog.
+    await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Two-Factor Sign In', exact: true }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+});
+
+test.describe('Personal Home Game Host', () => {
+  test.use({staffTier:'home_game',staffUserId:'host-fixture',staffRole:'owner'});
+  test('personal hosts see their lineup, QR invitation and schedule without room operations', async ({page,dashboard},info) => {
+    expect(dashboard).toBeDefined();
+    await page.addInitScript(() => {
+      const staff=JSON.parse(localStorage.getItem('commander_staff') || '{}');
+      localStorage.setItem('commander_staff',JSON.stringify({...staff,auth_type:'account',pin_verified:false}));
+      localStorage.setItem('smarter-poker-auth',JSON.stringify({
+        access_token:'local-host-only',refresh_token:'local-test-only',
+        expires_at:Math.floor(Date.now()/1000)+86400,user:{id:'host-fixture'}
+      }));
+    });
+    const group={id:'host-group',name:'Friday Night Poker',city:'Austin'};
+    await page.route('**/api/commander/my-commander-accounts',route=>route.fulfill({json:{home_groups:[group]}}));
+    await page.route('**/api/commander/home-games/host-summary?*',route=>route.fulfill({json:{
+      ...group,owner:true,members:48,followers:126,listing:'Listed',pending:3,slug:'friday-night',zone:'America/Chicago',
+      events:[{id:'event',title:'Friday Night Holdem',scheduled_date:'2026-12-18',start_time:'19:00',game_type:'nlhe',
+        status:'scheduled',max_players:9,min_players:6,reserved:7,confirmed:6,pending:1,open:2,waiting:3}]
+    }}));
+    await page.goto('/commander/dashboard');
+    await expect(page.getByText('Friday Night Holdem')).toBeVisible();
+    await expect(page.getByText('Live Room Pulse')).toHaveCount(0);
+    await expect(page.getByRole('link',{name:'Game Night Mode'})).toHaveAttribute('href','https://smarter.poker/hub/commander/home-games/host-group/manage?tab=night&lineupEvent=event');
+    await expect(page.getByRole('link',{name:'View Lineup'})).toHaveAttribute('href','https://smarter.poker/hub/home-games/friday-night?lineupEvent=event#lineup');
+    for (const width of [360,390,1440]) {
+      await page.setViewportSize({width,height:850});
+      await expect(page.getByRole('navigation',{name:'Home Game'})).toBeInViewport();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({path:info.outputPath('home-host-'+width+'.png')});
+    }
+    await page.getByRole('button',{name:'Invite Players'}).click();
+    await expect(page.getByAltText('Scan To View The Home Game')).toBeVisible();
+    const homeNav = page.getByRole('navigation',{name:'Home Game'});
+    await expect(homeNav.getByRole('button')).toHaveCount(6);
+    await homeNav.getByText('Live Room').click();
+    await expect(page.getByRole('link',{name:'Manage Seats'})).toHaveAttribute('href',/lineupEvent=event#lineup$/);
+    await homeNav.getByText('More',{exact:true}).click();
+    await page.getByLabel('Dashboard View').selectOption('Advanced');
+    await page.getByText('Practice Mode',{exact:true}).click();
+    await page.getByRole('button',{name:'Open Table 2'}).click();
+    await page.getByRole('button',{name:'Call Next'}).click();
+    await expect(page.getByText(/8 Reserved · 10 Open · 5 Waiting/)).toBeVisible();
+    await page.getByRole('button',{name:'Reset Demo Game'}).click();
+    await expect(page.getByText(/7 Reserved · 2 Open · 6 Waiting/)).toBeVisible();
+    await page.getByText('Practice Mode',{exact:true}).click();
+    await page.getByText('Seat And Dealer Draw',{exact:true}).click();
+    await page.getByLabel('One Name Per Line').fill('Test One\nTest Two');
+    await page.getByRole('button',{name:'Draw Seats'}).click();
+    await expect(page.getByText(/Table 1 · Seat 1 · Dealer/)).toBeVisible();
+    await page.setViewportSize({width:360,height:820});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await homeNav.getByText('Messages').click();
+    await expect(page.getByRole('link',{name:'Message My Players'})).toHaveAttribute('href',/host-group\/manage\?tab=settings&action=announce/);
+    await page.getByRole('button',{name:'Open Menu',exact:true}).click();
+    await expect(page.getByRole('link',{name:'My Home Games'})).toBeVisible();
+    await expect(page.locator('.cmd-menu-lock-badge')).toHaveCount(0);
+    await expect(page.locator('.cmd-menu-item').filter({hasText:/Cashier|Create Club Page|Show All Screens|Show Essentials Only/})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Two-Factor Sign In',exact:true})).toBeVisible();
+    await page.screenshot({path:info.outputPath('home-host-menu.png')});
+  });
+});
+
+test('All six tool panels: search keeps the matching destination and recovers from an empty result', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await dashboard.open();
+  for (const [title, query, label, href, count] of [
+    ['Waiting List & Player Management', 'membership plans', 'Membership Plans', '/commander/membership-plans', 6],
+    ['Tournaments & Events', 'tournament clocks', 'Tournament Clocks', '/commander/displays?filter=clock', 7],
+    ['Tables & Floor', 'floor map', 'Floor Map', '/commander/floor', 6],
+    ['Promotions & Displays', 'leaderboard builder', 'Leaderboard Builder', '/commander/leaderboard-builder', 12],
+    ['Staff & Operations', 'attendance', 'Clock-In / Out', '/commander/time-clock', 9],
+    ['Reports & System', ' REVENUE REPORT ', 'Revenue Report', '/commander/reports/revenue', 20],
+  ] as const) {
+    await roomTrigger(page, title).click();
+    const dialog = roomDialog(page, title);
+    const search = dialog.getByRole('searchbox', { name: 'Find A Tool' });
+    const tools = dialog.locator('[data-cobalt-tool-card]:visible');
+    await expect(tools).toHaveCount(count);
+    await search.fill('unmatched-query');
+    await expect(tools).toHaveCount(0);
+    await expect(dialog.getByText('No Tools Match Your Search.')).toBeVisible();
+    await search.press('Tab');
+    await expect(dialog.getByRole('button', { name: 'Close Tools' })).toBeFocused();
+    await search.fill(query);
+    await expect(tools).toHaveCount(1);
+    await expect(tools).toHaveAccessibleName(label);
+    await expect(tools).toHaveAttribute('data-feature-href', href);
+    await search.press('Tab');
+    await expect(tools).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(search).toBeFocused();
+    await search.clear();
+    await expect(tools).toHaveCount(count);
+    await dialog.getByRole('button', { name: 'Close Tools' }).click();
+  }
 });

@@ -7,6 +7,7 @@ import { createClient } from '../../src/lib/supabaseServerClient';
 import { randomUUID } from 'node:crypto';
 import { guardStaff, guardWriteStaff } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { isForgottenShift } from '../../src/lib/commander/staffShift';
 import { logAction } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -22,7 +23,7 @@ const OPEN_ROOM_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'admin'];
 const OPEN_DAY_MONEY_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'admin', 'cashier'];
 const DEVICE_ONLINE_WINDOW_MS = 2 * 60 * 1000;
 const MAX_OPENING_BANK = 10000000;
-const OPENING_ROLLBACK_CODES = new Set(['23502', '23503', '23505', '23514', '22023', '42501', '40001', '40P01', '57014']);
+const OPENING_ROLLBACK_CODES = new Set(['23502', '23503', '23505', '23514', '22023', '42501', '40001', 'PT409', '40P01', '57014']);
 
 let _supabase = null;
 function getSupabase() {
@@ -486,7 +487,7 @@ async function handleGet(req, res, staff) {
       : null;
 
   // Clocked-in staff with names
-  const openClocks = clockRes.error ? [] : (clockRes.data || []);
+  const openClocks = clockRes.error ? [] : (clockRes.data || []).filter((c) => !isForgottenShift(c));
   let staffMap = {};
   if (openClocks.length > 0) {
     const staffIds = [...new Set(openClocks.map((c) => c.staff_id).filter(Boolean))];

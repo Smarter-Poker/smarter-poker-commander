@@ -17,7 +17,7 @@ import {
   classifyTitle31Flags,
   ctrDueDate,
 } from '../../src/lib/commander/complianceGuard.js';
-import { classifyTitle31Tier } from '../../src/components/commander/cashier/CageComplianceDrawer.jsx';
+import { classifyTitle31Tier } from '../../src/components/commander/cashier/cageComplianceRules.js';
 import {
   readTitle31Day,
   readCtrFilings,

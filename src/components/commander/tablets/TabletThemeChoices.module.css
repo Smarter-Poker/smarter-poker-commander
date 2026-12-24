@@ -1,0 +1,46 @@
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  min-width: 0;
+  height: 100%;
+  padding: 10px;
+  text-align: left;
+  white-space: normal;
+}
+
+.name {
+  color: var(--sd-text, #F2F7FF);
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: 800;
+}
+
+.description {
+  color: var(--sd-silver, #BDD0E2);
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 500;
+}
+
+.state {
+  margin-top: auto;
+  padding-top: 3px;
+  color: var(--sd-text, #F2F7FF);
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 700;
+}
+
+@media (max-width: 420px) {
+  .choices { grid-template-columns: 1fr; }
+  .preview { aspect-ratio: 2.5; }
+}

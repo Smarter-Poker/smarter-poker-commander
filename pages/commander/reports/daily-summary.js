@@ -14,11 +14,14 @@ import {
   ChevronLeft, ChevronRight, Download, RefreshCw, Gift, Trophy, LayoutGrid,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinPanel } from '../../../src/components/commander/shared/Satin';
+import { SatinInput } from '../../../src/components/commander/shared/SatinForms';
 import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
 import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
+import RestrictedLeagueEscrowCard from '../../../src/components/commander/reports/RestrictedLeagueEscrowCard';
 
 const CurrencyReportsPanel = dynamic(
   () => import('../../../src/components/commander/reports/CurrencyReportsPanel'),
@@ -30,6 +33,10 @@ const KpiDrillDownDialog = dynamic(
 );
 const CardTimeAdjustmentsSection = dynamic(
   () => import('../../../src/components/commander/reports/CardTimeAdjustmentsSection'),
+  { ssr: false }
+);
+const CageExceptionsSection = dynamic(
+  () => import('../../../src/components/commander/reports/CageExceptionsSection'),
   { ssr: false }
 );
 import { busEmit } from '../../../src/engine/EventBus';
@@ -458,6 +465,7 @@ export default function DailySummaryReport() {
 
   return (
     <CommanderLayout title="Daily Summary" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead title="Commander - Daily Summary" description="Shift Z-Report With Cashier Reconciliation And Floor Operations." noindex={true} />
       <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
@@ -477,7 +485,7 @@ export default function DailySummaryReport() {
               >
                 <ChevronLeft className="w-4 h-4 text-white" aria-hidden="true" />
               </SatinButton>
-              <input
+              <SatinInput
                 type="date"
                 value={date}
                 max={today || undefined}
@@ -490,7 +498,7 @@ export default function DailySummaryReport() {
                   setDate(next === today ? 'today' : next);
                 }}
                 aria-label="Report Date"
-                className="min-h-[44px] bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F7FF]"
+                className="min-h-[44px] px-2.5 py-1.5 text-xs"
               />
               <SatinButton
                 variant="secondary"
@@ -551,7 +559,8 @@ export default function DailySummaryReport() {
         </div>
 
         {/* Shift Filter Strip */}
-        <div className="px-4 py-3 flex gap-2 overflow-x-auto">
+        <CobaltSection title="Shift Summary" className="mx-4 my-3" data-report-filters="">
+          <div className="flex gap-2 overflow-x-auto" role="group" aria-label="Report Shift">
           {SHIFTS.map((s) => (
             <SatinChip
               key={s.value}
@@ -563,6 +572,7 @@ export default function DailySummaryReport() {
             </SatinChip>
           ))}
         </div>
+        </CobaltSection>
 
         {partialWarning && (
           <div className="mx-4 mb-3 px-3 py-2 rounded-lg bg-[#1054AE]/10 border border-[#1054AE]/30 text-xs text-[#F2F7FF] flex items-center gap-2">
@@ -608,7 +618,7 @@ export default function DailySummaryReport() {
             </div>
 
             {/* Payment Breakdown */}
-            <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
+            <SatinPanel depth="raised" className="rounded-xl p-4">
               <h2 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-3">Payment Breakdown</h2>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <CommanderMetricCard
@@ -629,7 +639,7 @@ export default function DailySummaryReport() {
                   value={money(cashier.otherTotal)}
                 />
               </div>
-            </div>
+            </SatinPanel>
 
             {/* Category Breakdown + Floor Operations */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -709,6 +719,12 @@ export default function DailySummaryReport() {
               </div>
             </div>
 
+            {/* Segregated Non-House Custodial League Escrow Liability */}
+            <RestrictedLeagueEscrowCard
+              escrow={dailyReport?.league_escrow}
+              periodLabel={date || 'Today'}
+            />
+
             {/* Title 31 currency reports for this business day (manager read). */}
             {venueId && <CurrencyReportsPanel venueId={venueId} date={requestedDate} variant="section" refreshKey={currencyRefresh} />}
 
@@ -720,6 +736,11 @@ export default function DailySummaryReport() {
                 refreshKey={currencyRefresh}
                 shiftLabel={shift !== 'all' ? shiftLabel : ''}
               />
+            )}
+
+            {/* Per-cashier voids, refunds and manual payouts against their own baseline (manager read). */}
+            {venueId && hasRole(staff, MANAGER_ROLES) && (
+              <CageExceptionsSection venueId={venueId} date={requestedDate} refreshKey={currencyRefresh} />
             )}
 
             {/* Full Transaction Ledger */}
@@ -790,6 +811,7 @@ export default function DailySummaryReport() {
           />
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

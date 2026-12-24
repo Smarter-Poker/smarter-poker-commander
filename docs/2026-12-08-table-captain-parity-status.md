@@ -39,7 +39,7 @@ Status words:
 | Staff IDs, PINs and roles | Built | Checked role by role, including the manager PIN override. |
 | Audit log | Built | Since 2026-12-08, saves that change nothing are no longer logged. |
 | Table tablets, dealer buttons, kiosk, TV boards | Built, unproven | Every screen opens and works in a browser; none has been tried on real hardware. |
-| Text messages (seat ready, replies) | Built, unproven | No Twilio number is configured; verification codes use Prelude. |
+| Text messages (seat ready, replies) | Built, unproven | Since 2026-12-19 every Commander text, verification codes included, goes through the platform Twilio account via the World Hub relay. |
 | Time billing (seat rental) | Built, better | Table Captain has nothing public here. |
 
 ## Player side (smarter.poker, where PokerAtlas is strongest)
@@ -58,7 +58,7 @@ Status words:
 
 ## Left, and what each one needs
 
-1. **Text messages**: verification codes go through Prelude (configured in production). Seat-ready and reply texts still need a Twilio number or a Prelude transactional template; web push alerts work without either.
+1. **Text messages**: since 2026-12-19 verification codes, seat-ready and reply texts go through the platform Twilio account via the World Hub relay; a seat-ready text still needs to be received on a real phone. Web push alerts work without it.
 2. **Real $1 first-month payment**: one real card checkout.
 3. **Promo Codes "Load 25 Pre-Made"**: an owner account signed in on a real room (the route is wired: `/api/promo/*` rewrites to the World Hub and answers 401 without one).
 4. **Hardware and phone push**: a person with a printer, a card reader, a tablet and a phone (`docs/runbooks/`).

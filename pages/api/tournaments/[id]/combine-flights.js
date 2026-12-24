@@ -15,6 +15,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import { isLiveEntryIdentityConflict } from '../../../../src/lib/commander/liveEntryIdentity';
 
 let _supabase = null;
 function getSupabase() {
@@ -175,6 +176,10 @@ export default async function handler(req, res) {
     if (toInsert.length > 0) {
       const { error: insErr } = await sb.from('commander_tournament_entries').insert(toInsert);
       if (insErr) {
+        // The insert is one statement: nothing was seeded.
+        if (isLiveEntryIdentityConflict(insErr)) {
+          return res.status(409).json({ success: false, error: { code: 'DUPLICATE_PLAYER', message: 'A Player Would Hold Two Day 2 Entries. Use Best Stack Forward, Or Review The Player Roster, Then Combine Again.' } });
+        }
         return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Seed Day 2 Entries' } });
       }
     }

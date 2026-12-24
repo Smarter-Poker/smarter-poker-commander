@@ -2,37 +2,33 @@
  * Security lane X1 (2026-12-11): SMS pumping on the anonymous staff
  * registration code route, POST /api/commander/verify-sms {action:'send'}.
  * Before: any E.164 number (a Jamaican +1, a US premium-rate 900 number) got a
- * paid code, there was no daily or platform-wide ceiling, and without Prelude
- * the route fell back to Twilio. Now: allowed countries and line types, daily
- * caps, the platform-wide ceiling shared with the World Hub, Prelude only,
- * with the caller's address and user agent passed as anti-fraud signals.
- * Real handler; Prelude's endpoint and the database limiters are emulated.
+ * paid code and there was no daily or platform-wide ceiling. Now: allowed
+ * countries and line types, daily caps and the platform-wide ceiling shared
+ * with the World Hub. Since 2026-12-19 codes are texted through Twilio via the
+ * World Hub commander-sms relay, and nothing is sent without that transport.
+ * Real handler; the relay endpoint and the database limiters are emulated.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, installPinLimiter } from './helpers/w2cHarness';
 import { checkSmsDestination, SMS_ALLOWED_COUNTRIES, SMS_GLOBAL_LIMITS } from '../../src/lib/commander/smsSendGuard';
 
-const sent = [];
-const bodies = [];
-vi.stubGlobal('fetch', vi.fn(async (url, init) => {
-  const body = JSON.parse(init.body);
-  bodies.push(body);
-  sent.push(body.target.value);
-  return { ok: true, status: 200, json: async () => ({ id: 'vf_1', status: 'success' }) };
-}));
+import { createRelayStub, useRelayEnv } from './helpers/smsRelayStub';
+
+const relay = createRelayStub();
+const sent = relay.texts;
+vi.stubGlobal('fetch', vi.fn(relay.fetch));
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { auth: {}, read: {}, write: {} } }));
 
-process.env.PRELUDE_API_KEY = 'prelude-test-key';
+useRelayEnv();
 process.env.COMMANDER_SMS_HMAC_SECRET = 'sms-test-secret';
 
-const { default: handler } = await import('../../pages/api/commander/verify-sms.js');
+const { default: handler } = await import('../../pages/api/verify-sms.js');
 
 let limiter;
 beforeEach(() => {
-  sent.length = 0;
-  bodies.length = 0;
+  relay.reset();
   harness.reset({});
   limiter = installPinLimiter(harness.db);
 });
@@ -82,25 +78,26 @@ describe('restricted', () => {
     expect(refused).toBe(5);
   });
 
-  it('without Prelude nothing is sent (no Twilio fallback)', async () => {
-    const saved = process.env.PRELUDE_API_KEY;
-    process.env.PRELUDE_API_KEY = '';
+  it('without an SMS transport nothing is sent', async () => {
+    const saved = process.env.SUPABASE_JWT_SECRET;
+    process.env.SUPABASE_JWT_SECRET = '';
     try {
       const res = await send('+15125550100');
       expect(res.statusCode).toBe(503);
       expect(sent).toEqual([]);
     } finally {
-      process.env.PRELUDE_API_KEY = saved;
+      process.env.SUPABASE_JWT_SECRET = saved;
     }
   });
 });
 
 describe('legitimate', () => {
-  it('a US staff phone gets its code through Prelude with anti-fraud signals', async () => {
+  it('a US staff phone gets a 6-digit code texted through the relay', async () => {
     const res = await send('+15125550100', { 'x-real-ip': '198.51.100.7', 'user-agent': 'UA/staff' });
     expect(res.statusCode).toBe(200);
-    expect(bodies[0].signals).toEqual({ ip: '198.51.100.7', user_agent: 'UA/staff' });
-    expect(bodies[0].options.code_size).toBe(6);
+    expect(sent.map((t) => t.to)).toEqual(['+15125550100']);
+    expect(relay.lastCode('+15125550100')).toMatch(/^\d{6}$/);
+    expect(relay.others).toEqual([]);
   });
 
   it('the allowlist keeps US and Canada and reads +1 by region', () => {

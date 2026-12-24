@@ -29,6 +29,10 @@
  * their own staff and venue checks.
  */
 
+import { invalidateDeviceRevocationCache } from './deviceRevocationCache';
+import { clearVenueSettingsCache } from './venueSettingsCache';
+import { clearVenueRolloverCache } from './venueTimeZone';
+
 export const DESK_VERSION_COLUMNS = 'desk_customization, updated_at';
 
 export const DESK_CONFLICT_BODY = {
@@ -63,7 +67,20 @@ async function callPatch(supabase, { venueId, path, value, expectedUpdatedAt, up
     p_updated_by: typeof updatedBy === 'string' && UUID_RE.test(updatedBy) ? updatedBy : null,
   });
   if (error) return { error };
-  if (data && data.ok === true) return { ok: true, updated_at: data.updated_at || null };
+  if (data && data.ok === true) {
+    invalidateDeviceRevocationCache(venueId);
+    try {
+      clearVenueRolloverCache(venueId);
+    } catch {
+      // Tolerates partial vi.mock('./venueTimeZone') in unit tests that omit clearVenueRolloverCache.
+    }
+    try {
+      clearVenueSettingsCache(venueId);
+    } catch {
+      // Tolerates partial vi.mock('./venueSettingsCache') in unit tests.
+    }
+    return { ok: true, updated_at: data.updated_at || null };
+  }
   if (data && data.reason === 'desk_changed') return { conflict: true };
   return { error: { message: `fn_commander_desk_patch refused: ${data && data.reason ? data.reason : 'no answer'}` } };
 }

@@ -1,3 +1,4 @@
+import CobaltWorkspace, { CobaltMetrics, CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 /**
  * Staff Schedule - Weekly Shift Planner
  * /commander/schedule
@@ -581,15 +582,19 @@ export default function StaffSchedule() {
   if (!currentStaff) {
     return (
       <CommanderLayout title="Staff Schedule" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
         <div className="cmd-page flex items-center justify-center min-h-[60vh]">
           <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
-      </CommanderLayout>
+
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
   return (
     <CommanderLayout title="Staff Schedule" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
       <SEOHead title="Commander - Staff Schedule" description="Weekly Staff Scheduling For Club Commander." noindex={true} />
 
       <div className="cmd-page schedule-print-root">
@@ -599,7 +604,7 @@ export default function StaffSchedule() {
             title="Staff Schedule"
             summary="The Week's Shifts For Every Staff Member. Use The Arrows To Change Week, Today To Jump Back, Tap Any Day Or Shift Card To Add Or Edit A Shift, Copy Previous Week, Review Daily Coverage Gaps, Print Wall Schedules, Or Send Schedule Notifications."
             status={currentStaff.venue_name || 'Venue'}
-            className="max-w-6xl mx-auto px-4 py-1.5"
+            className="max-w-7xl mx-auto px-4 py-1.5"
           >
             <div className="flex flex-wrap items-center gap-2 ml-auto">
               <SatinButton variant="primary"
@@ -661,7 +666,7 @@ export default function StaffSchedule() {
           <p>{weekLabel} ({totalShifts} Shifts, {totalHours.toFixed(1)} Hours)</p>
         </div>
 
-        <main className="max-w-6xl mx-auto px-4 py-4 space-y-4">
+        <main className="max-w-7xl mx-auto px-4 py-4 space-y-4">
           {!isManager && (
             <div className="no-print p-3 rounded-xl bg-[#1054AE]/10 border border-[#1054AE]/30 text-xs text-[#F2F7FF] flex items-center gap-2">
               <AlertCircle className="w-4 h-4 flex-shrink-0" />
@@ -684,7 +689,7 @@ export default function StaffSchedule() {
               <button
                 type="button"
                 onClick={goToday}
-                className="mt-1 px-3 py-1 text-xs font-semibold text-[#F2F7FF] border border-[#1054AE]/40 rounded-md hover:bg-[#0C55C0]/20"
+                className="min-h-11 mt-1 px-3 py-1 text-xs font-semibold text-[#F2F7FF] border border-[#1054AE]/40 rounded-md hover:bg-[#0C55C0]/20"
               >
                 Jump To Today
               </button>
@@ -700,29 +705,15 @@ export default function StaffSchedule() {
           </div>
 
           {/* Stats Bar */}
-          <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {[
-              { value: totalShifts, label: 'Shifts', color: '#F2F7FF' },
-              { value: `${totalHours.toFixed(1)}h`, label: 'Scheduled Hours', color: '#F2F7FF' },
-              { value: staffWithShifts, label: 'Staff Scheduled', color: '#F2F7FF' },
-              {
-                value: totalGapCount > 0 ? `${totalGapCount} Gaps` : `${allStaff.length} Active`,
-                label: totalGapCount > 0 ? 'Coverage Alerts' : 'Active Staff',
-                color: totalGapCount > 0 ? '#EF4444' : '#F2F7FF',
-              },
-            ].map((stat, i) => (
-              <div
-                key={i}
-                className="cmd-panel p-3 text-center"
-              >
-                <p className="text-xl font-extrabold" style={{ color: stat.color }}>{stat.value}</p>
-                <p className="text-xs text-[#BDD0E2] mt-0.5">{stat.label}</p>
-              </div>
-            ))}
-          </div>
+          <CobaltMetrics className="no-print" items={[
+            { value: totalShifts, label: 'Shifts', icon: Clock },
+            { value: `${totalHours.toFixed(1)}h`, label: 'Scheduled Hours', icon: Clock },
+            { value: staffWithShifts, label: 'Staff Scheduled', icon: Users },
+            { value: totalGapCount > 0 ? `${totalGapCount} Gaps` : `${allStaff.length} Active`, label: totalGapCount > 0 ? 'Coverage Alerts' : 'Active Staff', icon: AlertCircle, tone: totalGapCount > 0 ? 'danger' : undefined },
+          ]} />
 
           {/* Search + Role Filter Pills + Coverage Target Config */}
-          <div className="no-print space-y-2.5">
+          <CobaltSection title="Find Staff & Coverage" icon={Search} className="no-print" data-cobalt-schedule-filters="">
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative flex-1 min-w-[200px]">
                 <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -791,7 +782,7 @@ export default function StaffSchedule() {
                 );
               })}
             </div>
-          </div>
+          </CobaltSection>
 
           {/* Schedule Grid / LoadError / Empty State */}
           {loading ? (
@@ -1122,6 +1113,8 @@ export default function StaffSchedule() {
           .schedule-table { width: 100% !important; min-width: 0 !important; font-size: 11px !important; }
         }
       `} />
+
+      </CobaltWorkspace>
     </CommanderLayout>
   );
 }

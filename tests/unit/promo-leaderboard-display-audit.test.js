@@ -191,7 +191,7 @@ describe('Display Management hub', () => {
   });
 
   it('confirms before removing a paired device and clears the takeover label at expiry', () => {
-    const hub = read('pages/commander/displays/index.js');
+    const hub = `${read('pages/commander/displays/index.js')}\n${read('src/components/commander/displays/TvDeviceCard.jsx')}`;
     expect(hub).toContain("title: 'Remove TV Device'");
     expect(hub).toContain('takeoverMsLeft(activeTakeover)');
     expect(hub).toContain('displayModeOptions(dev.display_mode)');

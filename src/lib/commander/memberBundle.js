@@ -7,10 +7,10 @@
  * tournament buy-in, and commander_purchase_membership re-checks the plan.
  */
 
-export const BUNDLE_KINDS = Object.freeze(['seat_time', 'tournament']);
+import { registrationRefusal } from './registrationWindow';
+import { isIdExpired } from './memberIdExpiry';
 
-// The same statuses the cashier's Tournament tab offers for cage registration.
-export const BUNDLE_OPEN_TOURNAMENT_STATUSES = Object.freeze(['scheduled', 'registration', 'registering', 'running']);
+export const BUNDLE_KINDS = Object.freeze(['seat_time', 'tournament']);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MONEY_MAX = 1000000;
@@ -64,11 +64,10 @@ export function tournamentBuyInTotal(tournament) {
   return roundMoney((Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0));
 }
 
-/** Tournaments a bundle can enter: open for registration and with a paid buy-in. */
+/** Tournaments a bundle can enter: open for a buy-in (registrationWindow.js) with a price. */
 export function bundleOpenTournaments(list) {
   return (Array.isArray(list) ? list : []).filter((t) => t && t.id
-    && BUNDLE_OPEN_TOURNAMENT_STATUSES.includes(String(t.status || '').toLowerCase())
-    && !(String(t.status || '').toLowerCase() === 'running' && t.late_reg_open === false)
+    && !registrationRefusal(t)
     && tournamentBuyInTotal(t) > 0);
 }
 
@@ -98,10 +97,6 @@ export function bundleAmountDue(planPrice, addon) {
   return roundMoney(roundMoney(planPrice) + (addon ? roundMoney(addon.price) : 0));
 }
 
-function isoDateInPast(isoDate, todayKey) {
-  return typeof isoDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(isoDate) && isoDate.slice(0, 10) < todayKey;
-}
-
 /**
  * Quick Renew compliance: an ID re-scan is needed only when the ID on file has
  * expired, or the club's current waiver version (desk_customization.id_security
@@ -109,7 +104,7 @@ function isoDateInPast(isoDate, todayKey) {
  * (commander_members.waiver_version) while the club requires a waiver.
  */
 export function quickRenewCompliance({ member, idSecurity, todayKey }) {
-  const idExpired = Boolean(member?.id_expiry) && isoDateInPast(String(member.id_expiry), todayKey);
+  const idExpired = isIdExpired(member?.id_expiry, todayKey);
   const waiverRequired = idSecurity?.require_waiver_on_enroll !== false;
   const clubVersion = String(idSecurity?.waiver_version || 'v1').trim() || 'v1';
   const signedVersion = member?.waiver_version ? String(member.waiver_version).trim() : '';

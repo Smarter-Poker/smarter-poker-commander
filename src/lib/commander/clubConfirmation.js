@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 export const CLUB_CHANGED = 'Your Active Club Or Staff Account Changed. Reload Before Confirming.';
 
 export function readConfirmationClub() {
+  if (typeof window !== 'undefined' && window.__cashierPractice) return { key: 'practice', name: 'Practice Room' };
   try {
     const staff = JSON.parse(localStorage.getItem('commander_staff'));
     if (!staff?.venue_id || !(staff.id || staff.user_id)) return null;

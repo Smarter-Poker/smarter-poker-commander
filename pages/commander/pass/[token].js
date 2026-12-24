@@ -10,7 +10,7 @@
  */
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
-import { ShieldCheck, AlertTriangle, RefreshCw, Smartphone, Wallet } from 'lucide-react';
+import { ShieldCheck, AlertTriangle, RefreshCw, Smartphone, Wallet, Trophy } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
@@ -275,6 +275,52 @@ export default function DigitalMemberPassPage() {
             </div>
           ) : null}
 
+          {passData?.valid && (Number(passData.champion_titles) > 0 || (Array.isArray(passData.league_standings) && passData.league_standings.length > 0)) && (
+            <section
+              data-testid="digital-member-pass-league-strip"
+              aria-label="League Standing And Champion Titles"
+              className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-3.5 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                  <Trophy className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                  League Standing
+                </span>
+                {Number(passData.champion_titles) > 0 && (
+                  <span
+                    data-testid="digital-member-pass-champion-badge"
+                    className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-[#1054AE] text-white inline-flex items-center gap-1"
+                  >
+                    <Trophy className="w-3 h-3" aria-hidden="true" />
+                    {Number(passData.champion_titles)}x League Champion
+                  </span>
+                )}
+              </div>
+
+              {Array.isArray(passData.league_standings) && passData.league_standings.length > 0 && (
+                <div className="space-y-1.5">
+                  {passData.league_standings.map((ls) => (
+                    <div
+                      key={ls.league_id || ls.league_name}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#040D18] border border-[#445E77]/60 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-white truncate">{ls.league_name}</p>
+                        <p className="text-[11px] text-[#BDD0E2]">
+                          Rank #{ls.rank}{ls.total_players ? ` Of ${ls.total_players}` : ''}
+                          {ls.clinched ? ' · Clinched Final' : ls.qualified ? ' · Qualified' : ''}
+                        </p>
+                      </div>
+                      <strong className="font-mono text-sm font-black text-[#F2F7FF] shrink-0">
+                        {Number(ls.points || 0).toLocaleString()} Pts
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
           {(showAppleWallet || showGoogleWallet) && (
             <div data-testid="digital-member-pass-wallet-buttons" className="flex flex-col gap-2">
               {showAppleWallet && (
@@ -298,6 +344,18 @@ export default function DigitalMemberPassPage() {
                   <span>Save To Google Wallet</span>
                 </a>
               )}
+            </div>
+          )}
+
+          {passData?.valid && qrDataUrl && !showAppleWallet && !showGoogleWallet && (
+            <div
+              data-testid="digital-member-pass-homescreen-guide"
+              className="rounded-xl border border-[#2A4560] bg-[#0D1E31] px-4 py-3 text-center text-xs text-[#BDD0E2]"
+            >
+              <p className="font-bold text-[#F2F7FF]">Save Pass For 1-Tap Check-In</p>
+              <p className="mt-1 text-[#9FB3C8]">
+                Tap Share &rarr; Add To Home Screen (iOS) Or Menu &rarr; Add To Home Screen (Android) To Keep This Pass Ready On Your Lock Screen.
+              </p>
             </div>
           )}
 

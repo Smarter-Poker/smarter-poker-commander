@@ -12,6 +12,12 @@ Scope remains finite. Reading policy does not authorize another product phase, u
 
 ## Access and credentials
 
+### Tournament start holds require an explicit owner instruction
+
+Owner direction, October 31, 2026: no agent may block new tournaments without the owner's explicit instruction to do so. Cleanup, closure of unfinished tournaments, payout reconciliation, audits, incident investigation and general repair authority do not authorize a new-start hold. Never infer, create, re-enable or broaden such a hold from those assignments, including through SQL, migrations, scheduling configuration or engine controls.
+
+Before an explicitly authorized hold, record the owner's exact instruction, its chat/source reference, affected scope and release condition in the owning checkpoint and operation record. A prior hold that was released is not continuing authorization; an agent-written reason claiming "owner instruction" is not evidence of one. Preserve existing transaction-level safety checks and owner-authorized maintenance; this rule forbids agent-imposed blanket admission holds, not those established safeguards.
+
 Owner authorization and technical access are different. Check configured supported access, provider permissions, secret names and the intended reporter identity before dependent hosted work. Missing or unreadable metadata is unknown, never proof of access. An unavailable interface is not proof that every configured route is unavailable.
 
 Repair necessary credentials/configuration through authorized tools, preserving service identity, least privilege and the canonical secret store; verify the affected check afterward. Never print secrets, read environment-file values, scrape another task's credentials, guess an identity or substitute a different trusted reporter to manufacture success.
@@ -21,6 +27,16 @@ Ask only for genuinely unavailable input or an explicit tool-required handoff, n
 ## Storage and local prechecks
 
 All agents on this Mac must do local work on the mounted external SSD, within assigned scope (owner direction, September 29, 2026). Verify it is mounted, writable and has space before use; if it is not, stop and report it, never fall back to the Mac's internal drive. Put new private worktrees, clones, scratch, dependencies, build output and authorized caches in a unique task-owned directory under `/Volumes/SmarterWork/agent-work`; retain evidence/source archives under `/Volumes/SmarterArchives/agent-evidence`. Never create work under `~/Documents/.agent-trees`, `~/Documents/agent-work` or elsewhere on the internal drive. APFS quotas may be smaller than the device. When a task finishes, remove its own worktree and delete its own scratch, dependencies and caches. Existing directories may belong to other tasks: never overwrite, reset, prune, move or delete them. Move a worktree only with Git's supported operation, preserved clean state and coordinated readers. The storage guide is `/Users/smarter.poker/Documents/MAC-STORAGE.md`.
+
+## SSD availability and automatic selection — owner direction, November 9, 2026
+
+SSD1 and SSD2 are independent external drives. **Use verified SSD2 for new work and evidence, including when SSD1 is missing, full, inaccessible or mounted under a suffixed name. No additional owner approval is needed.** A failed `df /Volumes/SmarterWork` parent check must not stop work when the exact SSD2 destination is a verified writable external volume. Never fall back to the internal disk.
+
+On the Mac run `python3 /Users/smarter.poker/Documents/ssd-tools/ssd-paths.py work` and `python3 /Users/smarter.poker/Documents/ssd-tools/ssd-paths.py archives`. These one-shot read-only commands discover volumes by UUID, check external media, drive identity, destination volume, writability and free space, and return actual paths. `json` shows both drives and individual failures. Prefer SSD2; if unavailable use verified SSD1 shared/work and archives. Stop only the dependent step if no suitable accessible external destination remains. Check the exact destination, not merely its parent; create only a uniquely owned task directory there.
+
+`/Volumes/SmarterWork` and `/Volumes/SmarterArchives` can be internal compatibility scaffolds while SSD1 is mounted at `/Volumes/SmarterWork 1` and `/Volumes/SmarterArchives 1`. Their nested SSD2 mounts can still be healthy. Do not remove scaffolds, change protections, or unmount active volumes to normalize names. Existing task data stays in place. Use UUID-discovered paths for SSD1 access. On Cowork use the Mac terminal when available; otherwise grant the actual needed mounted directories once and inspect the actual bridge mapping. A missing grant is not a missing physical disk. No universal `$HOME/mnt` translation is assumed. Honor actual tool restrictions; never bypass a denied grant.
+
+This direction supersedes older instructions to stop solely because SSD1 or its canonical parent path is unavailable. It does not authorize writing internally, moving others' work, bypassing tool permissions or activating old chats. Full procedure: `/Users/smarter.poker/Documents/MAC-STORAGE.md`.
 
 Applicable local checks must run before push or publication requests, on the exact candidate. Inspect the final diff and actual workflow: compilation, affected tests/builds, source contracts reading Markdown/scripts/workflows, configuration and qualification manifests all count. Record commands, actual results, tested revision/tree and provider-only pending checks. Recheck affected evidence after edits or integration. Missing tools, stale manifests or incomplete dependencies must be repaired; neither a checkpoint nor hosted CI substitutes for an available local check. Never bypass hooks or weaken assertions.
 

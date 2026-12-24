@@ -41,6 +41,8 @@ import { CENSUS_ROUTES, HEADLESS_STAFF_ROUTES } from '../../src/components/comma
 import nextConfig from '../../next.config.js';
 import { assertProbeSecrets } from './probeSession';
 import { tournamentTools } from './tournamentToolDestinations';
+import { expectSettledStaffMenu } from './staffMenuGeometry';
+import { expectCobaltLanding } from './staffDeviceFixtures';
 
 const ROOT = join(__dirname, '..', '..');
 // On the canonical repository a missing secret fails the run (probeSession.ts).
@@ -370,7 +372,9 @@ test.describe('signed-in staff pages', () => {
       if (!path) { info.annotations.push({ type: 'skipped', description: `${route}: no id available for the probe venue` }); continue; }
       const header = route === '/commander/dashboard'
         ? page.locator('[data-cobalt-page-header]')
-        : page.locator('[data-page-image-header]');
+        : route === '/commander/cashier'
+          ? page.locator('[data-cashier-part="hero"]')
+          : page.locator('[data-page-image-header]');
 
       if (headless) {
         // A staff page with no page image header (registry HEADLESS_STAFF_ROUTES).
@@ -394,11 +398,18 @@ test.describe('signed-in staff pages', () => {
           await page.goto(path, { waitUntil: 'domcontentloaded' });
           await expect.soft(header, `${path}: approved header`).toHaveCount(1, { timeout: 15_000 });
           await expect.soft(header.first(), `${path}: approved header visible`).toBeVisible({ timeout: 5_000 });
-          await expect.soft(page.locator('[data-page-help]'), `${path}: exactly one painted "?"`).toHaveCount(1, { timeout: 5_000 });
+          if (route === '/commander/cashier') {
+            await expect.soft(page.getByRole('button', { name: 'Close Cashier Station', exact: true }), `${path}: station close control`).toBeVisible({ timeout: 5_000 });
+            await expect.soft(page.locator('[data-page-help]'), `${path}: exactly one station "?"`).toHaveCount(1, { timeout: 5_000 });
+          } else {
+            await expect.soft(page.locator('[data-page-help]'), `${path}: exactly one painted "?"`).toHaveCount(1, { timeout: 5_000 });
+          }
           await expect.soft(page.getByText(/Application error/i), `${path}: Next.js application error`).toHaveCount(0);
           if (!FAKE) await expect.soft(page.getByText(/your session is not valid/i), `${path}: session banner`).toHaveCount(0);
           expect.soft(errors, `${path}: uncaught page errors`).toEqual([]);
-          await expectRaisedEdge(page.locator('.cmd-sd-header'), path + ': page masthead bevel and lower shadow');
+          if (route === '/commander/dashboard') await expectCobaltLanding(page);
+          else if (route === '/commander/cashier') await expectRaisedEdge(page.locator('[data-cashier-station]'), path + ': cashier station bevel and lower shadow');
+          else await expectRaisedEdge(page.locator('.cmd-sd-header'), path + ': page masthead bevel and lower shadow');
           await waitForContent(page, path, info);
           await page.screenshot({ path: shotFile(path), fullPage: true });
           unlockedVisited += 1;
@@ -434,7 +445,13 @@ test.describe('signed-in staff pages', () => {
           } else {
             await expect.soft(header, `${path}: unlocked image header`).toHaveCount(1, { timeout: 15_000 });
             await expect.soft(header.first(), `${path}: unlocked image header visible`).toBeVisible({ timeout: 5_000 });
-            await expect.soft(page.locator('[data-page-help]'), `${path}: unlocked route has exactly one painted "?"`).toHaveCount(1, { timeout: 5_000 });
+            if (route === '/commander/cashier') {
+              await expect.soft(page.getByRole('button', { name: 'Close Cashier Station', exact: true }), `${path}: station close control`).toBeVisible({ timeout: 5_000 });
+              await expect.soft(page.locator('[data-page-help]'), `${path}: unlocked cashier station has exactly one "?"`).toHaveCount(1, { timeout: 5_000 });
+              await expectRaisedEdge(page.locator('[data-cashier-station]'), path + ': cashier station bevel and lower shadow');
+            } else {
+              await expect.soft(page.locator('[data-page-help]'), `${path}: unlocked route has exactly one painted "?"`).toHaveCount(1, { timeout: 5_000 });
+            }
             gatedUnlockedCount += 1;
             info.annotations.push({ type: 'gated', description: `${path}: unlocked #SmarterDesign header` });
           }
@@ -515,6 +532,7 @@ test.describe('signed-in staff pages', () => {
             await network.send('Network.setCacheDisabled', { cacheDisabled: false });
             await network.detach();
           }
+          await expectSettledStaffMenu(drawer, path + ': menu at ' + width);
           await page.screenshot({ path: shotFile(path + '-menu-' + width) });
           await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
           await expect(drawer).toBeHidden();
@@ -548,6 +566,7 @@ test.describe('signed-in staff pages', () => {
             const firstItem = drawer.locator('.cmd-menu-item:visible, .standalone-approved-menu__item:visible').first();
             await expect(firstItem).toBeVisible();
             await expectRaisedEdge(firstItem, path + ': menu item depth at ' + width);
+            await expectSettledStaffMenu(drawer, path + ': menu at ' + width);
             await page.screenshot({ path: shotFile(path + '-menu-' + width) });
             await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
             await expect(drawer).toBeHidden();

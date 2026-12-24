@@ -1,0 +1,29 @@
+.desk { padding: 14px; display: grid; gap: 10px; }
+.head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.head svg { width: 20px; height: 20px; }
+.head h2 { flex: 1; min-width: 180px; margin: 0; font-size: 1.15rem; font-weight: 750; }
+.head small { color: var(--sd-silver, #bdd0e2); font-size: .9rem; }
+.list { list-style: none; margin: 0; padding: 2px; display: grid; gap: 8px; max-height: min(52vh, 460px); overflow-y: auto; overscroll-behavior: contain; }
+.row {
+  display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 60px;
+  padding: 8px 10px; border-radius: 11px; background: var(--sd-navy, #0a1829); box-shadow: var(--sd-row-depth, 0 2px 5px #01050d);
+}
+.row[data-next] { outline: 2px solid var(--sd-blue, #1054ae); outline-offset: -2px; }
+.place { font-size: 1.35rem; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
+.who { min-width: 0; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.who:disabled { cursor: default; opacity: 1; }
+.who strong { display: block; font-size: 1.02rem; overflow-wrap: anywhere; }
+.who small, .note { color: var(--sd-silver, #bdd0e2); font-size: .87rem; }
+.row .seat { min-height: 44px; min-width: 92px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 14px; font-weight: 700; }
+.seat svg, .actions svg { width: 17px; height: 17px; }
+.unpaid { max-width: 130px; font-size: .82rem; font-weight: 700; text-align: right; color: #fca5a5; }
+.title { margin: 0 0 6px; font-size: 1.2rem; font-weight: 750; overflow-wrap: anywhere; }
+.note { margin: 0 0 12px; }
+.table { border: 0; margin: 0 0 14px; padding: 0; min-width: 0; }
+.table legend { padding: 0 0 7px; font-weight: 700; }
+.seats { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.seats button { min-height: 48px; font-weight: 700; }
+.problem { margin: 0 0 12px; color: #fca5a5; font-weight: 700; }
+.actions { position: sticky; bottom: 0; display: flex; gap: 10px; padding-top: 8px; background: #0a1829; }
+.actions button { flex: 1; min-height: 50px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-weight: 700; }
+.actions button:last-child { flex: 1.9; }

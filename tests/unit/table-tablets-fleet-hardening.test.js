@@ -240,11 +240,13 @@ describe('2. TabletFleetPanels Hardening (Shot Clock, Revoke Visibility, Safe Er
     expect(html).toContain('Copy Kiosk URL');
   });
 
-  it('FullscreenTableChrome tracks shot clock 1500ms timeout in a ref, clears on Stop/Reset/unmount, and uses apiError', () => {
+  it('FullscreenTableChrome uses the scoped deadline clock, explicit reset/stop, and safe API errors', () => {
     const src = read('src/components/commander/tablets/TabletFleetPanels.jsx');
-    expect(src).toContain('const shotClockResetTimeoutRef = useRef(null);');
-    expect(src).toContain('clearShotClockResetTimeout();');
-    expect(src).toContain('shotClockResetTimeoutRef.current = setTimeout(');
+    expect(src).toContain('useTabletCountdown(JSON.stringify([venueId, fullscreenTableNum, fullscreenTable?.tournament_id]))');
+    expect(src).toContain('shotClock.clear();');
+    expect(src).toContain('shotClock.start(scDuration);');
+    expect(src).not.toContain('shotClockResetTimeoutRef');
+    expect(src).toContain('Next Player ({scDuration}s)');
     expect(src).toContain("apiError(j, 'Floor Call Failed')");
     expect(src).toContain("apiError(j, 'Cancel Failed')");
     expect(src).not.toMatch(/text:\s*j\.error\b/);
@@ -270,10 +272,10 @@ describe('3. TableTabletModals Hardening (Cross-Table Move, Verify Active, 0-Chi
         },
       }))
     );
-    expect(pendingHtml).toContain('Verify Player Active');
+    expect(pendingHtml).toContain('Receipt Or ID Checked');
     expect(pendingHtml).toContain('Pending Verify');
     expect(pendingHtml).toContain('25,000 Chips');
-    expect(pendingHtml.indexOf('Verify Player Active')).toBeLessThan(pendingHtml.indexOf('Move Player (This Table)'));
+    expect(pendingHtml.indexOf('Receipt Or ID Checked')).toBeLessThan(pendingHtml.indexOf('Move Player (This Table)'));
 
     const verifiedHtml = renderToStaticMarkup(
       React.createElement(TableTabletModals, baseModalProps({
@@ -292,7 +294,7 @@ describe('3. TableTabletModals Hardening (Cross-Table Move, Verify Active, 0-Chi
         },
       }))
     );
-    expect(verifiedHtml).not.toContain('Verify Player Active');
+    expect(verifiedHtml).not.toContain('Receipt Or ID Checked');
     expect(verifiedHtml).not.toContain('Pending Verify');
     expect(verifiedHtml).toContain('25,000 Chips');
   });
@@ -344,10 +346,10 @@ describe('3. TableTabletModals Hardening (Cross-Table Move, Verify Active, 0-Chi
         seatCameraFacing: 'environment',
       }))
     );
-    expect(tournScanHtml).toContain('Scan Player QR - Register, Seat &amp; Verify');
+    expect(tournScanHtml).toContain('Verify Player');
     expect(tournScanHtml).toContain('Rear Camera (Switch To Front)');
-    expect(tournScanHtml).toContain('Hardware Wedge Ready');
-    expect(tournScanHtml).toContain('Seat &amp; Verify');
+    expect(tournScanHtml).toContain('Plugged-In Scanner Ready');
+    expect(tournScanHtml).not.toContain('Seat &amp; Verify');
 
     const cashScanHtml = renderToStaticMarkup(
       React.createElement(TableTabletModals, baseModalProps({

@@ -21,7 +21,7 @@ import { resetCmdg } from './helpers/cmdgHarness';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
-vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {}, auth: {} } }));
+vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, rateLimit: () => ({ ok: true }), provenCallerKey: () => null, LIMITS: { read: {}, write: {}, auth: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 vi.mock('../../src/lib/commander/rateLimit', () => ({ checkMemoryRateLimit: () => ({ allowed: true }) }));
 vi.mock('@supabase/auth-helpers-nextjs', () => ({
@@ -234,11 +234,32 @@ describe('Zero-Typing /api/displays/pair, Device-Credential Config GET & /api/di
       commander_table_displays: [],
       commander_venue_settings: [{ venue_id: 42, desk_customization: { tc_config: { device_credential_version: 2 } } }],
       commander_tournaments: [
-        { id: '11111111-1111-4111-8111-111111111111', venue_id: 42, name: '7PM Deepstack', status: 'scheduled', scheduled_start: '2026-12-13T01:00:00Z', buyin_amount: 100, buyin_fee: 20 },
+        { id: '11111111-1111-4111-8111-111111111111', venue_id: 42, name: '7PM Deepstack', status: 'scheduled', scheduled_start: new Date(Date.now() + 3600000).toISOString(), buyin_amount: 100, buyin_fee: 20 },
         { id: '22222222-2222-4222-8222-222222222222', venue_id: 42, name: '4PM Bounty', status: 'running', scheduled_start: '2026-12-12T22:00:00Z', buyin_amount: 150, buyin_fee: 25 },
       ],
       poker_venues: [{ id: 42, name: 'Ace High Card Club' }],
     });
+  });
+
+  it('routes a pinned event to its clock and drops the old event when a replacement follows the room', async () => {
+    const event = '22222222-2222-4222-8222-222222222222';
+    const headers = await staffHeader(floorStaff);
+    const pinned = await call(pairHandler, {
+      method: 'POST', headers,
+      body: { code: 'K7P4MX', display_mode: 'clock', clock_tournament_id: event },
+    });
+    expect(pinned.statusCode).toBe(201);
+    expect(buildPairedTargetUrl(pinned.body.data.display)).toContain(`/tournaments/${event}/clock-display?`);
+    const previous = harness.db.tables.commander_table_displays.find(tv => tv.device_id === pinned.body.data.device_id);
+    Object.assign(previous, { is_online: false, last_heartbeat: new Date(Date.now() - 3600000).toISOString() });
+    const replaced = await call(pairHandler, {
+      method: 'POST', headers,
+      body: { code: 'ZXCVBN', display_mode: 'live_clock', replace_device_id: previous.device_id,
+        inherit_replaced_settings: true, override_replaced_mode: true },
+    });
+    expect(replaced.statusCode).toBe(201);
+    expect(replaced.body.data.display).toMatchObject({ display_mode: 'live_clock', clock_tournament_id: null });
+    expect(buildPairedTargetUrl(replaced.body.data.display)).toContain('/displays/live-clock?');
   });
 
   it('claims a 6-char code as floor staff, issues a single-use kiosk credential, burns code on claim, and authorizes config GET', async () => {
@@ -322,6 +343,45 @@ describe('Zero-Typing /api/displays/pair, Device-Credential Config GET & /api/di
     expect(PAIR_CODE_TTL_MS).toBe(15 * 60 * 1000);
     expect(buildPairedTargetUrl({ device_id: 'tv-1', venue_id: 42, display_mode: 'waitlist' }))
       .toBe('/commander/displays/waitlist?device_id=tv-1&venue_id=42');
+  });
+
+  it('only follows clocks available to public wall screens and never returns settings', async () => {
+    const rows = harness.db.tables.commander_tournaments;
+    for (const status of ['final_table', 'scheduled']) {
+      for (const props of [{ settings: { test_batch: 'qa' } }, { settings: { is_test_data: true } }, { broadcast_to_smarter: false }]) {
+        rows.unshift({ id: 'hidden', name: 'Private', venue_id: 42, status,
+          scheduled_start: new Date(Date.now() + 60000).toISOString(), ...props });
+      }
+    }
+    const event = rows.find(t => t.status === 'running');
+    event.settings = { internal: 'private notes' };
+    const resolve = () => call(liveClockHandler, { method: 'GET', query: { venue_id: '42' } });
+    const first = await resolve();
+    expect(first.body.data.active_tournament.name).toBe('4PM Bounty');
+    expect(first.body.data.active_tournament).not.toHaveProperty('settings');
+    expect(first.body.data.upcoming_tournaments.map(t => t.name)).toEqual(['7PM Deepstack']);
+    event.settings.test_batch = 'practice';
+    expect((await resolve()).body.data.active_tournament).toBeNull();
+    harness.db.tables.poker_venues[0].is_suppressed = true;
+    const hidden = await resolve();
+    expect(hidden.statusCode).toBe(404);
+    expect(hidden.headers['cache-control']).toBe('private, no-store');
+  });
+
+  it('resolves a live event even behind a backlog of obsolete schedules and never follows a finished event', async () => {
+    const rows = harness.db.tables.commander_tournaments;
+    rows.unshift(...Array.from({length: 25}, (_, i) => ({
+      id: 'obsolete-' + i, status: 'scheduled', venue_id: 42, scheduled_start: '2021-01-01T00:00:00Z',
+    })));
+    rows.push({id:'other-room', status:'final_table', venue_id: 99});
+    const resolve = async () => (await call(liveClockHandler, {method:'GET', query:{venue_id:'42'}})).body.data;
+    const first = await resolve();
+    expect(first.active_tournament?.name).toBe('4PM Bounty');
+    expect(first.upcoming_tournaments.map(t => t.name)).toEqual(['7PM Deepstack']);
+    rows.find(t => t.status === 'running').status = 'completed';
+    expect((await resolve()).active_tournament).toBeNull();
+    rows.find(t => t.name === '7PM Deepstack').status = 'registration';
+    expect((await resolve()).active_tournament?.name).toBe('7PM Deepstack');
   });
 
   it('resolves active live tournament in priority order (final_table > running > paused > registration)', async () => {

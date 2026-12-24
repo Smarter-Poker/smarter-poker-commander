@@ -62,7 +62,8 @@ describe('POST /api/promotions payout_jackpot', () => {
     expect(first.statusCode).toBe(200);
     const second = await payOut({ payout_amount: 2000 });
     expect(second.statusCode).toBe(400);
-    expect(payouts).toHaveLength(1);
+    // One payout: one cage row per recipient (loser, winner, table share), none more.
+    expect(payouts.map((p) => p.sourceKey.split(':').pop())).toEqual(['loser', 'winner', 'table']);
   });
 
   it('restricted: a payout that raced another one (the pool moved after it was read) pays nothing', async () => {
@@ -91,14 +92,16 @@ describe('POST /api/promotions payout_jackpot', () => {
   it('allowed: the screen pays the whole pool and the jackpot resets to its seed', async () => {
     const res = await payOut({ payout_amount: 2000, loser_name: 'Pat Player', table_number: 4 });
     expect(res.statusCode).toBe(200);
-    expect(payouts).toHaveLength(1);
-    expect(payouts[0].amount).toBe(2000);
+    // One cage row per recipient, together the whole payout.
+    expect(payouts.map((p) => p.sourceKey.split(':').pop())).toEqual(['loser', 'winner', 'table']);
+    expect(payouts.reduce((t, p) => t + p.amount, 0)).toBe(2000);
+    expect(payouts[0].playerName).toBe('Pat Player');
     expect(jackpot().current_amount).toBe(500);
   });
 
   it('allowed: a partial payout below the pool still works', async () => {
     const res = await payOut({ payout_amount: 1500, reset_amount: 500 });
     expect(res.statusCode).toBe(200);
-    expect(payouts[0].amount).toBe(1500);
+    expect(payouts.reduce((t, p) => t + p.amount, 0)).toBe(1500);
   });
 });

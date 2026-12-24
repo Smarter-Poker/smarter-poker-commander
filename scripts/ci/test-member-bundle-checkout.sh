@@ -6,6 +6,8 @@
 #   - a retry with the same operation replays both parts and adds nothing;
 #   - two concurrent submits of the same sale produce exactly one charge;
 #   - the drawer rows equal the rows of the two separate purchases;
+#   - the cage's later rules hold inside the function: late registration, waiting
+#     alternates, expired ID, self-exclusion, member tag, drawer, one live entry;
 #   - service-role only, SECURITY DEFINER, explicit search_path, @live-proof.
 set -euo pipefail
 : "${TMPDIR:?Use task-owned scratch}"
@@ -30,7 +32,8 @@ else
   psql=("$pg/psql" -XAtq -v ON_ERROR_STOP=1 -U postgres -h 127.0.0.1 -p "$port")
 fi
 
-bundle_migration='supabase/migrations/20261214040354_commander_enroll_member_bundle_checkout.sql'
+first_migration='supabase/migrations/20261214040354_commander_enroll_member_bundle_checkout.sql'
+bundle_migration='supabase/migrations/20261224143000_commander_member_bundle_obeys_the_cage.sql'
 
 "${psql[@]}" -c 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;'
 "${psql[@]}" \
@@ -44,7 +47,13 @@ bundle_migration='supabase/migrations/20261214040354_commander_enroll_member_bun
   -f supabase/migrations/20261213031334_commander_enrollment_hardening_v2.sql \
   -f supabase/migrations/20261213160000_commander_adjust_card_minutes_replayed_and_user_id.sql \
   -f supabase/migrations/20261213162825_commander_member_id_security_waiver_and_prefill.sql \
-  -f supabase/migrations/20261213210450_commander_enroll_compliance_atomic_and_prefill_hardening.sql >/dev/null
+  -f supabase/migrations/20261213210450_commander_enroll_compliance_atomic_and_prefill_hardening.sql \
+  -f "$first_migration" \
+  -f supabase/migrations/20261218023535_commander_tournament_entry_live_identity.sql \
+  -f supabase/migrations/20261218024235_commander_cash_rows_carry_member.sql \
+  -f supabase/migrations/20261218191243_commander_cashier_drawers.sql \
+  -f supabase/migrations/20261224033945_commander_member_can_be_self_excluded.sql \
+  -f supabase/migrations/20261224102033_commander_late_registration_follows_the_level.sql >/dev/null
 
 proof=$(sed -n '1s/^-- @live-proof: //p' "$bundle_migration")
 [[ -n "$proof" ]] || { echo "Missing @live-proof header in $bundle_migration" >&2; exit 1; }
@@ -77,6 +86,6 @@ concurrent() {
   }
 }
 concurrent raceseat b0000000-0000-4000-8000-000000000001 '{"kind":"seat_time","minutes":180,"price":30}'
-concurrent raceevent b0000000-0000-4000-8000-000000000002 '{"kind":"tournament","tournament_id":"30000000-0000-4000-8000-000000000001","price":120}'
+concurrent raceevent b0000000-0000-4000-8000-000000000002 '{"kind":"tournament","tournament_id":"30000000-0000-4000-8000-000000000001","price":120,"judged":{"status":"registration","current_level":0,"late_registration_levels":6,"late_reg_open":null}}'
 
 printf '%s\n' 'Passed member bundle checkout: atomic membership + seat time / tournament entry, rollback, replay, concurrent double submit, drawer parity, grants and @live-proof.'

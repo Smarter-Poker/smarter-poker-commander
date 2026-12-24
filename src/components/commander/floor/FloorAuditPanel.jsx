@@ -13,6 +13,7 @@ import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 
 const ACTION_OPTIONS = [
   { key: 'all', label: 'All Floor Actions' },
+  { key: 'dealer_scan', label: 'Dealer Badge Scan' },
   { key: 'dealer_swap', label: 'Dealer Swap' },
   { key: 'dealer_undo_push', label: 'Dealer Undo Push' },
   { key: 'dealer_push_string', label: 'Dealer Push String' },

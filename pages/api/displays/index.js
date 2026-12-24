@@ -7,8 +7,17 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
-import { denyUnlessRole, DISPLAY_ROLES } from '../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, DISPLAY_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { cleanDeviceType, cleanDisplayMode, cleanRotationScreens, cleanDeviceName } from '../../../src/lib/commander/displayRegistration';
+import {
+  extractPairingId,
+  revokeSingleDeviceCredential,
+} from '../../../src/lib/commander/deviceCredential';
+import { logAction } from '../../../src/lib/commander/audit';
+import {
+  pickRestorableTvConfig,
+  pruneRemovedDevicesFromFleetSnapshot,
+} from '../../../src/lib/commander/tvFleetCleanup';
 import {
   TV_ROTATIONS,
   TV_TEXT_SCALE_PCTS,
@@ -16,10 +25,12 @@ import {
   normalizeTvRotation,
   normalizeTvTextScale,
 } from '../../../src/lib/commander/tvViewportFit';
+import { withoutReconnect } from '../../../src/lib/commander/tvReconnect';
 import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
+const TWO_MINUTES = 2 * 60 * 1000;
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -47,6 +58,8 @@ export default async function handler(req, res) {
       return handleGet(req, res, _staff);
     } else if (req.method === 'POST') {
       return handlePost(req, res, _staff);
+    } else if (req.method === 'DELETE') {
+      return handleBulkDelete(req, res, _staff);
     }
 
     return res.status(405).json({
@@ -80,7 +93,7 @@ async function handleGet(req, res, staff) {
       .from('commander_table_displays')
       .select(`
         *,
-        assigned_event:commander_tournaments!commander_table_displays_clock_tournament_id_fkey(name),
+        assigned_event:commander_tournaments!commander_table_displays_clock_tournament_id_fkey(name,status),
         reported_event:commander_tournaments!commander_table_displays_reported_tournament_id_fkey(name),
         commander_tables (
           id,
@@ -94,11 +107,12 @@ async function handleGet(req, res, staff) {
 
     if (error) throw error;
 
-    const TWO_MINUTES = 2 * 60 * 1000;
+
     const enriched = (displays || [])
       .filter((d) => !isInternalPairingRow(d))
       .map(d => ({
         ...d,
+        config: withoutReconnect(d.config),
         is_online: Boolean(
           d.is_online && d.last_heartbeat && (Date.now() - new Date(d.last_heartbeat).getTime()) < TWO_MINUTES
         )
@@ -297,7 +311,8 @@ async function handlePost(req, res, staff) {
       });
     }
 
-    const initialConfig = {};
+    const restoredCfg = pickRestorableTvConfig(body.restore_config);
+    const initialConfig = { ...restoredCfg };
     if (safeRotationDeg !== undefined) {
       initialConfig.rotation_deg = safeRotationDeg;
       if (safeRotationDeg === 90 || safeRotationDeg === 270) initialConfig.orientation = 'portrait';
@@ -352,6 +367,164 @@ async function handlePost(req, res, staff) {
     return res.status(500).json({
       success: false,
       error: { code: 'SERVER_ERROR', message: 'Failed To Register Display' }
+    });
+  }
+}
+
+async function handleBulkDelete(req, res, staff) {
+  if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Bulk Removing Displays')) return;
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const staffVenueId = staff && staff !== true ? staff.venue_id : null;
+  const venue_id = body.venue_id || req.query?.venue_id || staffVenueId;
+  if (!venue_id) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'MISSING_VENUE', message: 'Venue ID Is Required' }
+    });
+  }
+  if (denyCrossVenue(res, staff, { venue_id }, 'Displays')) return;
+
+  const rawIds = Array.isArray(body.device_ids) ? body.device_ids : [];
+  const deviceIds = Array.from(new Set(
+    rawIds
+      .map((id) => (typeof id === 'string' ? id.trim().slice(0, 128) : ''))
+      .filter((id) => id && !isInternalPairingRow({ device_id: id }))
+  ));
+
+  if (deviceIds.length === 0) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Select At Least One Device To Remove' }
+    });
+  }
+  if (deviceIds.length > 50) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'At Most 50 Devices Can Be Removed At Once' }
+    });
+  }
+
+  try {
+    const supabase = getSupabase();
+    const { data: targets, error: loadErr } = await supabase
+      .from('commander_table_displays')
+      .select('id, venue_id, device_id, device_name, device_type, config')
+      .eq('venue_id', venue_id)
+      .in('device_id', deviceIds);
+
+    if (loadErr) throw loadErr;
+
+    const validTargets = (Array.isArray(targets) ? targets : []).filter((row) => !isInternalPairingRow(row));
+    if (validTargets.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'No Matching Displays Found' }
+      });
+    }
+
+    const targetIds = validTargets.map((row) => row.device_id);
+    const { data: deletedRows, error: delErr } = await supabase
+      .from('commander_table_displays')
+      .delete()
+      .eq('venue_id', venue_id)
+      .in('device_id', targetIds)
+      .in('id', validTargets.map(row => row.id))
+      // Recheck at DELETE time. A TV can reconnect while staff review the list.
+      .or(`last_heartbeat.is.null,last_heartbeat.lte.${new Date(Date.now() - TWO_MINUTES).toISOString()}`)
+      .select('id, device_id');
+
+    if (delErr) throw delErr;
+    const removedIds = (Array.isArray(deletedRows) ? deletedRows : []).map((r) => r.device_id);
+    if (removedIds.length === 0) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'DISPLAY_STATUS_CHANGED', message: 'Device Status Changed Or Recently Active. Refresh And Review Offline Devices.' }
+      });
+    }
+
+    const removedSet = new Set(removedIds);
+    const deletedTargets = validTargets.filter((row) => removedSet.has(row.device_id));
+
+    let deletedPrimaryAudio = false;
+    for (const row of deletedTargets) {
+      const cfgObj = row.config && typeof row.config === 'object' ? row.config : null;
+      if (cfgObj?.primary_audio === true) deletedPrimaryAudio = true;
+      const idsToRevoke = Array.from(new Set(
+        [cfgObj?.pairing_id, String(row.device_id || '')].filter((id) => id && extractPairingId(String(id)))
+      ));
+      for (const pid of idsToRevoke) {
+        try {
+          const revoked = await revokeSingleDeviceCredential(supabase, venue_id, String(pid), {
+            updatedBy: staff?.id || null,
+          });
+          if (revoked?.error) {
+            console.warn('[displays/index] Bulk delete revoke warning:', revoked.error?.message || revoked.error);
+          }
+        } catch (revErr) {
+          console.warn('[displays/index] Bulk delete revoke exception:', revErr?.message || revErr);
+        }
+      }
+    }
+
+    if (deletedPrimaryAudio) {
+      try {
+        const { data: siblings, error: sibErr } = await supabase
+          .from('commander_table_displays')
+          .select('id, config')
+          .eq('venue_id', venue_id);
+        if (!sibErr && Array.isArray(siblings) && !siblings.some((s) => s?.config?.primary_audio === true)) {
+          for (const sib of siblings) {
+            const sCfg = sib?.config && typeof sib.config === 'object' ? { ...sib.config } : null;
+            if (!sCfg || sCfg.primary_audio_only !== true) continue;
+            delete sCfg.primary_audio_only;
+            const { error: sibUpdErr } = await supabase
+              .from('commander_table_displays')
+              .update({ config: sCfg })
+              .eq('id', sib.id);
+            if (sibUpdErr) {
+              console.warn('[displays/index] Bulk delete clear sibling primary_audio_only warning:', sibUpdErr.message || sibUpdErr);
+            }
+          }
+        }
+      } catch (relErr) {
+        console.warn('[displays/index] Bulk delete release primary_audio_only warning:', relErr?.message || relErr);
+      }
+    }
+
+    await pruneRemovedDevicesFromFleetSnapshot(supabase, venue_id, removedIds, {
+      updatedBy: staff?.id || null,
+    });
+
+    try {
+      await logAction(
+        { action: 'tv_bulk_deleted', category: 'settings' },
+        {
+          venueId: venue_id,
+          staffId: staff?.id || null,
+          targetType: 'commander_device',
+          targetId: removedIds[0],
+          targetName: `${removedIds.length} Displays`,
+          metadata: { removed_ids: removedIds, count: removedIds.length },
+          req,
+        }
+      );
+    } catch { /* non-fatal audit warning */ }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        message: `${removedIds.length} ${removedIds.length === 1 ? 'Display' : 'Displays'} Removed`,
+        removed_ids: removedIds,
+        removed_count: removedIds.length,
+      }
+    });
+  } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('Bulk delete displays error:', error);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'SERVER_ERROR', message: 'Failed To Remove Displays' }
     });
   }
 }

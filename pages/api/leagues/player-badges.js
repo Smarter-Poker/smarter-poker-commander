@@ -14,7 +14,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { memberKey, profileKey, nameKey } from '../../../src/lib/commander/playerIdentity';
 import { parseLeagueConfig, resolvePlayerAlias } from '../../../src/lib/commander/leagueConfig';
-import { readHallOfFame, titleCounts, rankBoard } from '../../../src/lib/commander/leagueBoard';
+import { readHallOfFame, titleCounts, loadLeagueBoard } from '../../../src/lib/commander/leagueBoard';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
@@ -47,11 +47,26 @@ export default async function handler(req, res) {
     const uid = String(req.query.user_id || '');
     if (UUID_RE.test(mid)) keys.add(memberKey(mid));
     if (UUID_RE.test(uid)) keys.add(profileKey(uid));
-    const nk = nameKey(typeof req.query.name === 'string' ? req.query.name.slice(0, 120) : '');
+    const sb = getSupabase();
+    // Walk-in league standings are keyed by name. For a member, that name is
+    // read from the member record at this venue (2026-12-17), so callers send
+    // the id only and no name travels in the address. A typed name is still
+    // accepted for a player with no member record.
+    let nameSource = '';
+    if (UUID_RE.test(mid)) {
+      const { data: memberRow, error: memberErr } = await sb.from('commander_members')
+        .select('id, venue_id, first_name, last_name')
+        .eq('id', mid)
+        .eq('venue_id', venueId)
+        .maybeSingle();
+      if (memberErr) throw memberErr;
+      if (memberRow) nameSource = `${memberRow.first_name || ''} ${memberRow.last_name || ''}`.trim();
+    }
+    if (!nameSource && typeof req.query.name === 'string') nameSource = req.query.name.slice(0, 120);
+    const nk = nameKey(nameSource);
     if (nk) keys.add(nk);
     if (!keys.size) return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Player Required' } });
 
-    const sb = getSupabase();
     const { data: leagues, error } = await sb.from('commander_leagues')
       .select('id, name, season, status, venue_id, venues, scoring_system')
       .or(`venue_id.eq.${Number(venueId)},venues.cs.[${Number(venueId)}]`)
@@ -66,11 +81,16 @@ export default async function handler(req, res) {
       const { rows } = await readAllPages(() => sb.from('commander_league_standings')
         .select('id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, earnings, knockouts, final_tables, previous_rank, best_finish')
         .eq('league_id', lg.id), { maxRows: 20000 });
+      if (cfg.practice) continue;
       const live = rows.filter(r => (Number(r.events_played) || 0) > 0 || (Number(r.points) || 0) !== 0);
       if (!live.some(r => mine.has(r.player_key))) continue;
-      const ranked = rankBoard(live, cfg, {});
-      const me = ranked.find(r => mine.has(r.player_key));
-      out.push({ league_id: lg.id, league_name: lg.name, season: lg.season || '', rank: me.rank, of: ranked.length, points: me.points, qualified: me.qualified, clinched: me.clinched });
+      // The SAME board the console, TV and player page show (events left,
+      // points per event, roster and dues, exclusions and moves). A second,
+      // simplified ranking here is what called everyone "Clinched".
+      const board = await loadLeagueBoard(sb, lg.id, { sync: false, limit: 5000, includeIntegrity: false });
+      const me = board?.standings.find(r => mine.has(r.player_key));
+      if (!me) continue;
+      out.push({ league_id: lg.id, league_name: lg.name, season: lg.season || '', rank: me.rank, of: board.summary.total_players, points: me.points, qualified: me.qualified, clinched: me.clinched });
     }
     const titles = titleCounts(await readHallOfFame(sb, [venueId]));
     let count = 0;

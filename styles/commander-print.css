@@ -70,5 +70,50 @@
     [data-page-help] {
       display: none !important;
     }
+
+    /* Cashier Station print cleanup: hide 3D WebP photos/icons, hero ornament
+       SVG, practice/toast chrome, action tiles and pagination controls; collapse
+       hero height and 3D art grid columns; normalize borders; and unclip
+       scrollboxes so multi-page Transaction Logs print cleanly black on white. */
+    [data-cashier-station] picture,
+    img[src*="/images/commander/cashier-station/"],
+    [data-cashier-station] :has(> img[src*="/images/commander/cashier-station/"]),
+    [data-cashier-part="hero"] svg,
+    [data-cashier-part="hero"]::before,
+    [data-cashier-part="hero"]::after,
+    [data-testid="practice-bar"],
+    [data-testid="cashier-toast"],
+    [aria-label="Close Cashier Station"],
+    [data-cashier-part="tool-heading"],
+    [data-cashier-action],
+    [data-testid="cashier-log-load-more"] {
+      display: none !important;
+    }
+
+    [class*="divide-y"] > *,
+    [data-cashier-station],
+    [data-cashier-station] * {
+      border-color: #999 !important;
+    }
+
+    [data-cashier-part="hero"] {
+      min-height: 0 !important;
+      padding: 12px 16px !important;
+    }
+
+    [data-cashier-station] :has(> :has(> img[src*="/images/commander/cashier-station/"])) {
+      grid-template-columns: minmax(0, 1fr) !important;
+    }
+
+    [data-cashier-station],
+    [data-cashier-station] [class*="max-h-"],
+    [data-cashier-station] [class*="overflow-"],
+    [data-cashier-part="transaction-log"],
+    [data-cashier-part="transaction-log"] [class*="max-h-"],
+    [data-cashier-part="transaction-log"] [class*="overflow-"] {
+      max-height: none !important;
+      height: auto !important;
+      overflow: visible !important;
+    }
   }
 }

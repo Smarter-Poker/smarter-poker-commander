@@ -24,7 +24,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
-import { evaluateSystemHealthOps, MONITORED_CRON_JOBS } from '../../../src/lib/commander/systemHealthOps';
+import { evaluateSystemHealthOps, readMonitoredCronLogs } from '../../../src/lib/commander/systemHealthOps';
 
 export const OPS_PAGED_MAX_ROWS = 5000;
 
@@ -98,12 +98,7 @@ export default async function handler(req, res) {
         .eq('venue_key', venueId)
         .order('anchored_at', { ascending: false })
         .limit(30),
-      supabase
-        .from('cron_execution_log')
-        .select('id, job_name, status, started_at, completed_at, duration_ms, result, error')
-        .in('job_name', MONITORED_CRON_JOBS)
-        .order('started_at', { ascending: false })
-        .limit(200),
+      readMonitoredCronLogs(supabase, 200),
       safePaged(() =>
         supabase
           .from('commander_ctr_filings')

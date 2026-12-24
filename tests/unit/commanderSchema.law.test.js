@@ -145,7 +145,10 @@ describe('Commander full PostgreSQL schema contract law', () => {
     }
 
     const manifestVenueCols = Object.keys(TABLES.poker_venues).sort();
-    expect(manifestVenueCols).toEqual([...POKER_VENUES_COLUMNS].sort());
+    // Live columns the shared contract does not name yet. commander-shared is
+    // changed upstream first (CLAUDE.md 3.5); drop an entry once it lands there.
+    const notInSharedContract = ['is_sandbox'];
+    expect(manifestVenueCols).toEqual([...POKER_VENUES_COLUMNS, ...notInSharedContract].sort());
   });
 
   it('every .from(table) select, filter, order, .or(), embedded join, and literal write uses only installed columns', () => {

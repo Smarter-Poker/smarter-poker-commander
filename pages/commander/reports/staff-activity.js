@@ -11,7 +11,7 @@
  *     day or shift. Opened directly with ?tab=floor (Reports hub card).
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -32,7 +32,22 @@ const KpiDrillDownDialog = dynamic(
   () => import('../../../src/components/commander/reports/KpiDrillDownDialog'),
   { ssr: false }
 );
+const ComplianceScanAuditFleetPanel = dynamic(
+  () => import('../../../src/components/commander/settings/ComplianceScanAuditFleetPanel'),
+  { ssr: false }
+);
+const SignedScanReconciliationPanel = dynamic(
+  () => import('../../../src/components/commander/reports/SignedScanReconciliationPanel'),
+  { ssr: false }
+);
+import {
+  HARDWARE_SCAN_EVENT,
+  isMemberCardScan,
+  isStaffBadgeScan,
+} from '../../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../src/lib/commander/scanFeedback';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
@@ -141,6 +156,80 @@ export default function StaffActivity() {
   const [auditPage, setAuditPage] = useState(1);
   const [auditHasMore, setAuditHasMore] = useState(false);
   const [auditFilters, setAuditFilters] = useState({ category: '', search: '', dateFrom: '', dateTo: '' });
+  const auditFiltersRef = useRef(auditFilters);
+  auditFiltersRef.current = auditFilters;
+  const fetchAuditLogsRef = useRef(null);
+
+  // Scan Member QR or STAFF- Badge -> Instant In-Place Staff Activity / Audit Filter
+  useEffect(() => {
+    const vid = getStaffData()?.venue_id || null;
+    if (!vid) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!parsed) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      if (isStaffBadgeScan(parsed)) {
+        event.preventDefault();
+        let searchTerm = code;
+        try {
+          const vRes = await commanderFetch('/api/commander/staff/verify-pin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ venue_id: vid, qr_code: code, purpose: 'override' }),
+          });
+          const vJson = await readJson(vRes);
+          const resolvedName = apiData(vJson)?.staff?.display_name || apiData(vJson)?.staff?.name;
+          if (vRes.ok && vJson?.success && resolvedName) searchTerm = resolvedName;
+        } catch { /* fallback to badge code */ }
+        playScanTone('success');
+        const nextFilters = { ...auditFiltersRef.current, search: searchTerm };
+        setActiveTab('audit');
+        setAuditFilters(nextFilters);
+        fetchAuditLogsRef.current?.(nextFilters, 1, false);
+        recordScanTelemetry({
+          venueId: vid,
+          eventType: 'report_qr_filter',
+          message: `Staff Activity Badge Filter: ${searchTerm}`,
+        });
+        return;
+      }
+      if (!isMemberCardScan(parsed)) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        if (fullName) {
+          playScanTone('success');
+          const nextFilters = { ...auditFiltersRef.current, search: fullName };
+          setActiveTab('audit');
+          setAuditFilters(nextFilters);
+          fetchAuditLogsRef.current?.(nextFilters, 1, false);
+          recordScanTelemetry({
+            venueId: vid,
+            eventType: 'report_qr_filter',
+            message: `Staff Activity QR Filter: ${fullName}`,
+            memberId: member.id,
+          });
+        }
+      } catch {
+        playScanTone('error');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, []);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState('');
   const [auditLoaded, setAuditLoaded] = useState(false);
@@ -334,6 +423,7 @@ export default function StaffActivity() {
       fetchAuditLogs(auditFilters, 1, false);
     }
   }, [activeTab, venueId, auditLoaded, auditFilters, fetchAuditLogs]);
+  fetchAuditLogsRef.current = fetchAuditLogs;
 
   useEffect(() => {
     if (activeTab !== 'shifts' || !venueId) return;
@@ -567,6 +657,7 @@ export default function StaffActivity() {
 
   return (
     <CommanderLayout title="Staff Activity" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Staff Activity"
         description="Club Commander Staff Operations, Venue Audit Trail, And Shift Accountability."
@@ -663,7 +754,8 @@ export default function StaffActivity() {
           {activeTab === 'incidents' && (
             <div className="space-y-3">
               {/* Filter Bar */}
-              <div className="flex flex-wrap items-center gap-2 justify-between">
+              <CobaltSection title="Incident Filters" data-report-filters="">
+          <div className="flex flex-wrap items-center gap-3">
                 <div className="flex gap-1.5">
                   {['all', 'open', 'resolved'].map((st) => (
                     <SatinChip
@@ -687,6 +779,7 @@ export default function StaffActivity() {
                   />
                 </div>
               </div>
+        </CobaltSection>
 
               {incidentsLoading ? (
                 <div className="py-12 text-center"><Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin mx-auto" /></div>
@@ -1029,6 +1122,8 @@ export default function StaffActivity() {
               )}
             </div>
           </section>
+          <SignedScanReconciliationPanel venueId={getStaffData()?.venue_id || null} />
+          <ComplianceScanAuditFleetPanel venueId={getStaffData()?.venue_id || null} />
         </div>
         {drillDown && (
           <KpiDrillDownDialog
@@ -1042,6 +1137,7 @@ export default function StaffActivity() {
           />
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

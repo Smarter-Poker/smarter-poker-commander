@@ -23,6 +23,9 @@ import { getStaffSession, getToken } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
+import CobaltWorkspace, { CobaltMetrics } from '../../src/components/commander/shared/CobaltWorkspace';
+import DisplayWorkflowTabs from '../../src/components/commander/displays/DisplayWorkflowTabs';
+import cobaltStyles from '../../src/components/commander/displays/CobaltDisplayControls.module.css';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
@@ -113,6 +116,7 @@ const MilestoneRewardsPanel = dynamic(
 import {
   isPromoActive, formatHandRankLabel, extractError, sanitizeDuplicatedPromoSettings,
 } from '../../src/components/commander/promotions/tabs/promotionsShared';
+import usePromoIdExpiredStop, { idOverridePayload } from '../../src/components/commander/promotions/usePromoIdExpiredStop';
 
 export { isPromoActive, formatHandRankLabel, sanitizeDuplicatedPromoSettings };
 
@@ -218,7 +222,9 @@ export default function PromotionsPage() {
   const [payoutJackpot, setPayoutJackpot] = useState(null);
   const [payoutForm, setPayoutForm] = useState({
     loser_name: '',
+    loser_member_id: '',
     winner_name: '',
+    winner_member_id: '',
     table_number: '',
     table_seats: '6',
     loser_pct: '50',
@@ -233,6 +239,7 @@ export default function PromotionsPage() {
   const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
   const [dualCustodyError, setDualCustodyError] = useState('');
   const [dualCustodyBusy, setDualCustodyBusy] = useState(false);
+  const idStop = usePromoIdExpiredStop();
   // A second tap before the busy state renders must not send a second drop.
   const dropInFlight = useRef(false);
 
@@ -755,6 +762,7 @@ export default function PromotionsPage() {
     setPromoAwards([]);
     setAwardsError(null);
     setNewAwardForm({
+      member_id: null,
       player_name: '',
       prize_value: promo.prize_value ? String(promo.prize_value) : '',
       prize_description: `${promo.name} Winner`,
@@ -776,6 +784,7 @@ export default function PromotionsPage() {
           'Idempotency-Key': makeIdempotencyKey(),
         },
         body: JSON.stringify({
+          ...(newAwardForm.member_id ? { member_id: newAwardForm.member_id } : {}),
           player_name: newAwardForm.player_name.trim(),
           prize_value: Number(newAwardForm.prize_value),
           prize_description: newAwardForm.prize_description.trim() || `${selectedPromoForAwards.name} Winner`,
@@ -792,6 +801,7 @@ export default function PromotionsPage() {
       setToast({ type: 'success', text: 'Promotion Award Recorded!' });
       setShowNewAwardForm(false);
       setNewAwardForm({
+        member_id: null,
         player_name: '',
         prize_value: selectedPromoForAwards.prize_value ? String(selectedPromoForAwards.prize_value) : '',
         prize_description: `${selectedPromoForAwards.name} Winner`,
@@ -808,7 +818,7 @@ export default function PromotionsPage() {
     }
   }
 
-  async function executeAwardAction(award, action, { idempotencyKey, approverPin } = {}) {
+  async function executeAwardAction(award, action, { idempotencyKey, approverPin, idOverride } = {}) {
     if (!selectedPromoForAwards) return;
     const key = idempotencyKey || makeIdempotencyKey();
     const awardWho = award.player_name || award.profiles?.display_name || 'Player';
@@ -818,6 +828,7 @@ export default function PromotionsPage() {
     try {
       const payload = { action };
       if (approverPin) payload.approver_pin = approverPin;
+      Object.assign(payload, idOverridePayload(idOverride));
       const res = await commanderFetch(`/api/commander/promotions/${selectedPromoForAwards.id}/awards/${award.id}`, {
         method: 'PUT',
         headers: {
@@ -827,13 +838,14 @@ export default function PromotionsPage() {
         body: JSON.stringify(payload),
       });
       const json = await readJson(res);
+      if (idStop.ask(json, { detail: `Pay $${Number(award.prize_value || 0).toLocaleString()} To ${awardWho}`, retry: (ov) => executeAwardAction(award, action, { idempotencyKey: key, approverPin, idOverride: ov }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           title: 'Approve Promotion Award Payout',
           detail: `Pay $${Number(award.prize_value || 0).toLocaleString()} To ${awardWho}`,
           amount: Number(award.prize_value || 0),
           threshold: extractDualCustodyThreshold(json),
-          onApprove: (pin) => executeAwardAction(award, action, { idempotencyKey: key, approverPin: pin }),
+          onApprove: (pin) => executeAwardAction(award, action, { idempotencyKey: key, approverPin: pin, idOverride }),
         });
         return;
       }
@@ -843,10 +855,15 @@ export default function PromotionsPage() {
           setDualCustodyError(msg);
           return;
         }
+        if (idOverride) {
+          idStop.fail(msg);
+          return;
+        }
         setToast({ type: 'error', text: msg });
         return;
       }
       setDualCustodyChallenge(null);
+      idStop.close();
       setDualCustodyError('');
       setToast({ type: 'success', text: json?.message || 'Award Updated' });
       await loadPromoAwards(selectedPromoForAwards.id);
@@ -1013,7 +1030,7 @@ export default function PromotionsPage() {
     }
   }
 
-  async function executeJackpotPayout({ idempotencyKey, approverPin } = {}) {
+  async function executeJackpotPayout({ idempotencyKey, approverPin, idOverride } = {}) {
     if (!payoutJackpot || jackpotBusy) return;
     const plan = jackpotPayoutPlan(payoutForm, payoutJackpot.current_amount);
     if (plan.error) {
@@ -1033,7 +1050,9 @@ export default function PromotionsPage() {
         promotion_id: activeBadBeatPromo?.id || null,
         payout_amount: plan.total,
         loser_name: payoutForm.loser_name,
+        loser_member_id: payoutForm.loser_member_id || undefined,
         winner_name: payoutForm.winner_name,
+        winner_member_id: payoutForm.winner_member_id || undefined,
         table_number: payoutForm.table_number,
         table_seats: plan.seats,
         loser_pct: plan.loserPct,
@@ -1042,6 +1061,7 @@ export default function PromotionsPage() {
         photo_data_url: payoutForm.photo_data_url?.trim() || undefined,
       };
       if (approverPin) bodyPayload.approver_pin = approverPin;
+      Object.assign(bodyPayload, idOverridePayload(idOverride));
       const res = await commanderFetch('/api/commander/promotions', {
         method: 'POST',
         headers: {
@@ -1051,13 +1071,14 @@ export default function PromotionsPage() {
         body: JSON.stringify(bodyPayload),
       });
       const json = await readJson(res);
+      if (idStop.ask(json, { detail: `${payoutJackpot.name} - $${plan.total.toLocaleString()}`, retry: (ov) => executeJackpotPayout({ idempotencyKey: key, approverPin, idOverride: ov }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           title: 'Approve Bad Beat Jackpot Payout',
           detail: `${payoutJackpot.name} - $${plan.total.toLocaleString()}`,
           amount: plan.total,
           threshold: extractDualCustodyThreshold(json),
-          onApprove: (pin) => executeJackpotPayout({ idempotencyKey: key, approverPin: pin }),
+          onApprove: (pin) => executeJackpotPayout({ idempotencyKey: key, approverPin: pin, idOverride }),
         });
         return;
       }
@@ -1067,15 +1088,21 @@ export default function PromotionsPage() {
           setDualCustodyError(msg);
           return;
         }
+        if (idOverride) {
+          idStop.fail(msg);
+          return;
+        }
         setToast({ type: 'error', text: msg });
         return;
       }
       setDualCustodyChallenge(null);
+      idStop.close();
       setDualCustodyError('');
       jackpotResultToast(json, json?.message || 'Jackpot Paid Out And Reset!');
       busEmit.celebration('confetti');
       setPayoutJackpot(null);
-      setPayoutForm((f) => ({ ...f, photo_data_url: '' }));
+      // The next jackpot starts with no people: names and member links never carry over.
+      setPayoutForm((f) => ({ ...f, photo_data_url: '', loser_name: '', loser_member_id: '', winner_name: '', winner_member_id: '' }));
       fetchJackpots();
       fetchPromotions();
     } catch (err) {
@@ -1091,7 +1118,7 @@ export default function PromotionsPage() {
   }
 
   // ── Splash Pot Quick-Trigger (PR-P1-3) ──
-  async function executeSplashPot({ idempotencyKey, approverPin } = {}) {
+  async function executeSplashPot({ idempotencyKey, approverPin, idOverride } = {}) {
     if (!splashPromo) return;
     const amt = Number(splashForm.amount || splashPromo.prize_value || 0);
     if (!Number.isFinite(amt) || amt <= 0) {
@@ -1110,6 +1137,7 @@ export default function PromotionsPage() {
         mark_paid: true,
       };
       if (approverPin) payload.approver_pin = approverPin;
+      Object.assign(payload, idOverridePayload(idOverride));
       const res = await commanderFetch(`/api/commander/promotions/${splashPromo.id}/awards`, {
         method: 'POST',
         headers: {
@@ -1119,13 +1147,14 @@ export default function PromotionsPage() {
         body: JSON.stringify(payload),
       });
       const json = await readJson(res);
+      if (idStop.ask(json, { detail: `$${amt.toLocaleString()} Splash Pot${splashForm.table_number ? ` At Table ${splashForm.table_number}` : ''}`, retry: (ov) => executeSplashPot({ idempotencyKey: key, approverPin, idOverride: ov }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           title: 'Approve Splash Pot Payout',
           detail: `$${amt.toLocaleString()} Splash Pot${splashForm.table_number ? ` At Table ${splashForm.table_number}` : ''}`,
           amount: amt,
           threshold: extractDualCustodyThreshold(json),
-          onApprove: (pin) => executeSplashPot({ idempotencyKey: key, approverPin: pin }),
+          onApprove: (pin) => executeSplashPot({ idempotencyKey: key, approverPin: pin, idOverride }),
         });
         return;
       }
@@ -1135,10 +1164,15 @@ export default function PromotionsPage() {
           setDualCustodyError(msg);
           return;
         }
+        if (idOverride) {
+          idStop.fail(msg);
+          return;
+        }
         setToast({ type: 'error', text: msg });
         return;
       }
       setDualCustodyChallenge(null);
+      idStop.close();
       setDualCustodyError('');
       // Best-effort TV announcement flash
       try {
@@ -1199,7 +1233,7 @@ export default function PromotionsPage() {
     }
   }
 
-  async function executePayHighHand(highHand, { idempotencyKey, approverPin } = {}) {
+  async function executePayHighHand(highHand, { idempotencyKey, approverPin, idOverride } = {}) {
     const key = idempotencyKey || makeIdempotencyKey();
     setHighHandBusyId(highHand.id);
     if (approverPin) setDualCustodyBusy(true);
@@ -1207,6 +1241,7 @@ export default function PromotionsPage() {
     try {
       const payload = { action: 'pay', promotion_id: highHandPromo?.id || null };
       if (approverPin) payload.approver_pin = approverPin;
+      Object.assign(payload, idOverridePayload(idOverride));
       const res = await commanderFetch(`/api/commander/high-hands/${highHand.id}`, {
         method: 'PUT',
         headers: {
@@ -1216,13 +1251,14 @@ export default function PromotionsPage() {
         body: JSON.stringify(payload),
       });
       const json = await readJson(res);
+      if (idStop.ask(json, { detail: `Pay ${highHand.player_name || 'Player'} ($${Number(highHand.prize_amount || 0).toLocaleString()})`, retry: (ov) => executePayHighHand(highHand, { idempotencyKey: key, approverPin, idOverride: ov }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           title: 'Approve High Hand Payout',
           detail: `Pay ${highHand.player_name || 'Player'} ($${Number(highHand.prize_amount || 0).toLocaleString()})`,
           amount: Number(highHand.prize_amount || 0),
           threshold: extractDualCustodyThreshold(json),
-          onApprove: (pin) => executePayHighHand(highHand, { idempotencyKey: key, approverPin: pin }),
+          onApprove: (pin) => executePayHighHand(highHand, { idempotencyKey: key, approverPin: pin, idOverride }),
         });
         return;
       }
@@ -1232,10 +1268,15 @@ export default function PromotionsPage() {
           setDualCustodyError(msg);
           return;
         }
+        if (idOverride) {
+          idStop.fail(msg);
+          return;
+        }
         setToast({ type: 'error', text: msg });
         return;
       }
       setDualCustodyChallenge(null);
+      idStop.close();
       setDualCustodyError('');
       setToast({ type: 'success', text: 'High Hand Marked Paid!' });
       fetchHighHands();
@@ -1505,16 +1546,10 @@ export default function PromotionsPage() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div style={{ minHeight: '100vh', background: '#040D18', fontFamily: 'Inter, sans-serif' }}>
+      <CobaltWorkspace section="displays" className={cobaltStyles.workspace}>
         {/* Header */}
-        <header style={{
-          position: 'sticky', top: 0, zIndex: 40,
-          background: '#0A1829', borderBottom: '1px solid #2A4560',
-        }}>
-          <div style={{
-            maxWidth: 960, margin: '0 auto', padding: '6px 20px',
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap',
-          }}>
+        <header className={cobaltStyles.promotionHeader}>
+          <div className={cobaltStyles.promotionActions}>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, minHeight: 44 }}>
               <span role="status" style={{ fontSize: 13, color: '#9FB3C8', fontWeight: 600 }}>
                 {headerStatusText}
@@ -1638,47 +1673,32 @@ export default function PromotionsPage() {
             />
           </div>
 
-          {/* Tab Bar */}
-          <div data-tour="promo-tabs" style={{
-            maxWidth: 960, margin: '0 auto', padding: '0 20px',
-            display: 'flex', gap: 0, borderTop: '1px solid #2A4560', overflowX: 'auto',
-          }}>
-            {[
-              { key: 'promotions', label: 'Promotions', icon: Gift, color: '#F2F7FF' },
-              { key: 'high-hands', label: 'High Hands', icon: Trophy, color: '#F2F7FF' },
-              { key: 'promo-codes', label: 'Promo Codes', icon: Target, color: '#F2F7FF' },
-              { key: 'drawings', label: 'Drawings', icon: Shuffle, color: '#F2F7FF' },
-              { key: 'calendar', label: 'Calendar', icon: Calendar, color: '#F2F7FF' },
-              { key: 'milestones', label: 'Milestones', icon: Award, color: '#F2F7FF' },
-              { key: 'ledger', label: 'Ledger', icon: DollarSign, color: '#F2F7FF' },
-              { key: 'analytics', label: 'Analytics', icon: BarChart3, color: '#F2F7FF' },
-            ].map(tab => {
-              const isActive = activeTab === tab.key;
-              const TabIcon = tab.icon;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setActiveTab(tab.key)}
-                  style={{
-                    padding: '12px 18px', border: 'none', cursor: 'pointer',
-                    background: 'transparent', whiteSpace: 'nowrap',
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    fontSize: 13, fontWeight: isActive ? 700 : 500,
-                    color: isActive ? tab.color : '#9FB3C8',
-                    borderBottom: `2px solid ${isActive ? tab.color : 'transparent'}`,
-                  }}
-                >
-                  <TabIcon size={15} />
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
+          <DisplayWorkflowTabs
+            label="Promotion Workflows"
+            tour="promo-tabs"
+            activeKey={activeTab}
+            onSelect={setActiveTab}
+            items={[
+              { key: 'promotions', label: 'Promotions', icon: Gift, description: 'Create, Schedule & Manage Offers' },
+              { key: 'high-hands', label: 'High Hands', icon: Trophy, description: 'Record, Verify & Pay Winners' },
+              { key: 'promo-codes', label: 'Promo Codes', icon: Target, description: 'Create & Manage Redemption Codes' },
+              { key: 'drawings', label: 'Drawings', icon: Shuffle, description: 'Manage Entries & Draw Winners' },
+              { key: 'calendar', label: 'Calendar', icon: Calendar, description: 'Plan The Weekly Schedule' },
+              { key: 'milestones', label: 'Milestones', icon: Award, description: 'Configure Player Rewards' },
+              { key: 'ledger', label: 'Ledger', icon: DollarSign, description: 'Review Awards, Payouts & Reserves' },
+              { key: 'analytics', label: 'Analytics', icon: BarChart3, description: 'Review Promotion Performance' },
+            ]}
+          />
         </header>
 
         {/* Main Content */}
-        <main style={{ maxWidth: 960, margin: '0 auto', padding: '20px 20px 40px' }}>
+        <main className={cobaltStyles.promotionMain}>
+          <CobaltMetrics items={[
+            { label: 'Active Promotions', value: loading ? 'Loading...' : loadError ? 'Unavailable' : (analytics?.activeCount ?? 0), icon: Gift },
+            { label: 'Drafts', value: loading ? 'Loading...' : loadError ? 'Unavailable' : (analytics?.draftCount ?? 0), icon: Calendar },
+            { label: 'High Hands Today', value: loading ? 'Loading...' : highHandsError ? 'Unavailable' : todayHighHandsCount, icon: Trophy },
+            { label: 'Awards Recorded', value: loading ? 'Loading...' : loadError ? 'Unavailable' : (analytics?.totalAwarded ?? 0), icon: Award },
+          ]} />
           {showRoomEconomics && venueId && (
             <div style={{ marginBottom: 20 }}>
               <RoomEconomicsWinBackPanel
@@ -1747,7 +1767,7 @@ export default function PromotionsPage() {
             </>
           )}
         </main>
-      </div>
+      </CobaltWorkspace>
 
       {/* BBJ Payout Split Calculator Modal (Lazy-Loaded) */}
       {payoutJackpot && payoutPreview && (
@@ -1841,6 +1861,7 @@ export default function PromotionsPage() {
       )}
 
       {/* Dual-Custody Second Staff PIN Modal (Lazy-Loaded) */}
+      {idStop.modal}
       {dualCustodyChallenge && (
         <PromoDualCustodyModal
           open={Boolean(dualCustodyChallenge)}

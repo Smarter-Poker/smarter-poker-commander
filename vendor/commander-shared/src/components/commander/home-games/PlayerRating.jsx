@@ -3,10 +3,17 @@
  * Reference: SCOPE_LOCK.md - Phase 4 Components
  * UI: Dark industrial sci-fi gaming theme, no emojis, Inter font
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Star, Send, User } from 'lucide-react';
 
-function StarRating({ value, onChange, size = 24, readonly = false }) {
+// The three optional stars, named as commander_home_game_reviews stores them.
+export const REVIEW_CATEGORIES = Object.freeze([
+  Object.freeze({ key: 'game_quality', label: 'Game Quality' }),
+  Object.freeze({ key: 'host_rating', label: 'Host' }),
+  Object.freeze({ key: 'location_rating', label: 'Location' }),
+]);
+
+function StarRating({ value, onChange, size = 24, readonly = false, label = 'Overall' }) {
   const [hovered, setHovered] = useState(0);
 
   return (
@@ -15,6 +22,8 @@ function StarRating({ value, onChange, size = 24, readonly = false }) {
         <button
           key={star}
           type="button"
+          aria-label={`${label} ${star} ${star === 1 ? 'Star' : 'Stars'}`}
+          aria-pressed={value === star}
           disabled={readonly}
           onClick={() => !readonly && onChange?.(star)}
           onMouseEnter={() => !readonly && setHovered(star)}
@@ -34,6 +43,14 @@ function StarRating({ value, onChange, size = 24, readonly = false }) {
 
 /**
  * PlayerRating - Submit a review form for a home game
+ *
+ * `onSubmit(review)` saves the review. Thanks is shown only after it settles
+ * without refusing: a rejected promise or a `false` result keeps the form,
+ * and what the player wrote, with an error. Before 2026-12-22 any settled
+ * call read as saved, so a refused review still said thank you.
+ *
+ * The category stars are optional. Until 2026-12-22 no column held them and
+ * they were thrown away; ask for nothing here that the table cannot store.
  */
 export default function PlayerRating({
   event,
@@ -42,23 +59,28 @@ export default function PlayerRating({
   existingReview = null
 }) {
   const [rating, setRating] = useState(existingReview?.rating || 0);
-  const [gameQuality, setGameQuality] = useState(existingReview?.game_quality || 0);
-  const [hostRating, setHostRating] = useState(existingReview?.host_rating || 0);
-  const [locationRating, setLocationRating] = useState(existingReview?.location_rating || 0);
+  const [categories, setCategories] = useState(() => Object.fromEntries(REVIEW_CATEGORIES.map(({ key }) => [key, existingReview?.[key] || 0])));
   const [reviewText, setReviewText] = useState(existingReview?.review_text || '');
   const [submitted, setSubmitted] = useState(!!existingReview);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const savingRef = useRef(false);
 
   const handleSubmit = async () => {
-    if (rating === 0) return;
-    const review = {
-      rating,
-      game_quality: gameQuality || undefined,
-      host_rating: hostRating || undefined,
-      location_rating: locationRating || undefined,
-      review_text: reviewText.trim() || undefined
-    };
-    await onSubmit?.(review);
-    setSubmitted(true);
+    if (rating === 0 || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setError('');
+    try {
+      const saved = await onSubmit?.({ rating, ...Object.fromEntries(Object.entries(categories).filter(([, stars]) => stars > 0)), review_text: reviewText.trim() || undefined });
+      if (saved === false) throw new Error();
+      setSubmitted(true);
+    } catch (failure) {
+      setError(failure?.message || 'Your Review Was Not Saved. Try Again.');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   if (submitted && !existingReview) {
@@ -95,42 +117,23 @@ export default function PlayerRating({
         />
       </div>
 
-      {/* Sub-ratings */}
-      <div className="grid grid-cols-3 gap-4">
-        <div>
-          <label className="block text-xs font-medium text-[#9FB3C8] mb-1.5">
-            Game Quality
-          </label>
-          <StarRating
-            value={gameQuality}
-            onChange={existingReview ? undefined : setGameQuality}
-            size={20}
-            readonly={!!existingReview}
-          />
+      {(!existingReview || REVIEW_CATEGORIES.some(({ key }) => categories[key] > 0)) && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {REVIEW_CATEGORIES.map(({ key, label }) => (
+            <div key={key} role="group" aria-label={label}>
+              <p className="text-xs font-medium text-[#9FB3C8] mb-1.5">{label} (Optional)</p>
+              <StarRating
+                label={label}
+                value={categories[key]}
+                // Pressing the same star again takes an optional rating back.
+                onChange={existingReview ? undefined : (star) => setCategories((old) => ({ ...old, [key]: old[key] === star ? 0 : star }))}
+                size={24}
+                readonly={!!existingReview}
+              />
+            </div>
+          ))}
         </div>
-        <div>
-          <label className="block text-xs font-medium text-[#9FB3C8] mb-1.5">
-            Host
-          </label>
-          <StarRating
-            value={hostRating}
-            onChange={existingReview ? undefined : setHostRating}
-            size={20}
-            readonly={!!existingReview}
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-[#9FB3C8] mb-1.5">
-            Location
-          </label>
-          <StarRating
-            value={locationRating}
-            onChange={existingReview ? undefined : setLocationRating}
-            size={20}
-            readonly={!!existingReview}
-          />
-        </div>
-      </div>
+      )}
 
       {/* Review Text */}
       <div>
@@ -153,15 +156,18 @@ export default function PlayerRating({
         )}
       </div>
 
+      {error && <p role="alert" className="text-sm text-[#EF4444]">{error}</p>}
+
       {/* Submit */}
       {!existingReview && (
         <button
+          type="button"
           onClick={handleSubmit}
-          disabled={rating === 0 || isLoading}
+          disabled={rating === 0 || isLoading || saving}
           className="w-full cmd-btn cmd-btn-primary h-11 rounded-lg font-medium flex items-center justify-center gap-2 disabled:opacity-50"
         >
           <Send size={16} />
-          {isLoading ? 'Submitting...' : 'Submit Review'}
+          {isLoading || saving ? 'Submitting...' : 'Submit Review'}
         </button>
       )}
     </div>
@@ -202,13 +208,6 @@ export function ReviewCard({ review }) {
           </div>
           {review.review_text && (
             <p className="text-sm text-[#A9BDD1] mt-2">{review.review_text}</p>
-          )}
-          {(review.game_quality || review.host_rating || review.location_rating) && (
-            <div className="flex gap-4 mt-2 text-xs text-[#9FB3C8]">
-              {review.game_quality && <span>Game: {review.game_quality}/5</span>}
-              {review.host_rating && <span>Host: {review.host_rating}/5</span>}
-              {review.location_rating && <span>Location: {review.location_rating}/5</span>}
-            </div>
           )}
         </div>
       </div>

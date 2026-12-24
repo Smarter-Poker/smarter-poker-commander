@@ -78,6 +78,7 @@ function makeQuery(table) {
       return chain;
     },
     eq() { return chain; },
+    neq() { return chain; },
     in() { return chain; },
     order() { return chain; },
     limit() { return chain; },
@@ -224,6 +225,21 @@ beforeEach(async () => {
 });
 
 describe('/api/commander/settings (pages/api/settings.js)', () => {
+  it.each(['club', 'charity', 'casino', 'home_game'])('GET exposes canonical %s venue type to the cashier without manager settings', async (venueType) => {
+    mockState.staff.role = 'cashier';
+    mockState.venueRow.venue_type = venueType;
+    mockState.settingsRow.venue_type = 'club';
+    mockState.settingsRow.desk_customization.tc_config = { kiosk_exit_pin: '1234', vault_balance: 9000 };
+    const res = mockRes();
+
+    await settingsHandler({ method: 'GET', headers: {} }, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(mockState.lastVenueSelect.split(',').map((column) => column.trim())).toContain('venue_type');
+    expect(res.body.data.venue_profile.venue_type).toBe(venueType);
+    expect(res.body.data.desk_customization.tc_config).toBeUndefined();
+  });
+
   it('GET succeeds with 200 against strict live manifest, redacts kiosk_exit_pin, and hydrates hours', async () => {
     const res = mockRes();
     await settingsHandler({ method: 'GET', headers: {} }, res);

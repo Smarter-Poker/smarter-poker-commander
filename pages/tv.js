@@ -22,17 +22,22 @@ import {
   tvCredentialHeaders,
   getDeviceCredential,
   getTvCredential,
+  reconnectTvCredential,
   setTvCredential,
   storeDeviceCredential,
 } from '../src/lib/commander/deviceCredentialClient';
-import { detectTvBrandFromUA, tvPairChannelName } from '../src/lib/commander/tvPairing';
+import { detectTvBrandFromUA, tvPairChannelName, TV_PAIR_TTL_MS } from '../src/lib/commander/tvPairing';
 import { supabase } from '../src/lib/supabase';
 import { buildScreenUrl } from '../src/hooks/useDisplayHeartbeat';
 import { apiData } from '../src/lib/commander/apiShape';
 import useWakeLock from '../src/hooks/useWakeLock';
+import { TV_PAIR_POLL_MS } from '../src/lib/requestPace/publicRoomBudget.mjs';
 
 const PAIRED_TV_STORAGE_KEY = 'commander_paired_tv_v1';
 const PENDING_CODE_STORAGE_KEY = 'commander_pending_pair_code_v1';
+const PENDING_TIME_KEY = PENDING_CODE_STORAGE_KEY + '_issued';
+const AUTO_RETRY_FIRST_MS = 5000;
+const AUTO_RETRY_MAX_MS = 60000;
 const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 function generatePairingCode() {
@@ -54,11 +59,15 @@ function readOrCreatePendingCode(forceFresh = false) {
   if (!forceFresh) {
     try {
       const existing = sessionStorage.getItem(PENDING_CODE_STORAGE_KEY) || '';
-      if (/^[2-9A-HJ-NP-Z]{6}$/.test(existing)) return existing;
+      const age = Date.now() - Number(sessionStorage.getItem(PENDING_TIME_KEY));
+      if (age >= 0 && age < TV_PAIR_TTL_MS && /^[2-9A-HJ-NP-Z]{6}$/.test(existing)) return existing;
     } catch { /* ignore */ }
   }
   const fresh = generatePairingCode();
-  try { sessionStorage.setItem(PENDING_CODE_STORAGE_KEY, fresh); } catch { /* ignore */ }
+  try {
+    sessionStorage.setItem(PENDING_CODE_STORAGE_KEY, fresh);
+    sessionStorage.setItem(PENDING_TIME_KEY, String(Date.now()));
+  } catch { /* session storage unavailable */ }
   return fresh;
 }
 
@@ -67,15 +76,48 @@ export default function TvPairingPage() {
   useWakeLock();
   const [pairCode, setPairCode] = useState('');
   const [origin, setOrigin] = useState('');
-  const [status, setStatus] = useState('checking'); // checking | waiting | paired | resuming
-  const [pairedInfo, setPairedInfo] = useState(null);
+  const [status, setStatus] = useState('checking');
   const launchedRef = useRef(false);
+  const [resumeAttempt, setResumeAttempt] = useState(0);
+  const autoRetriesRef = useRef(0);
+  const renewedAtRef = useRef(0);
+  const retryResume = useCallback(() => {
+    launchedRef.current = false;
+    setStatus('checking');
+    setResumeAttempt(value => value + 1);
+  }, []);
+  useEffect(() => {
+    if (status !== 'interrupted') return undefined;
+    window.addEventListener('online', retryResume);
+    return () => window.removeEventListener('online', retryResume);
+  }, [status, retryResume]);
+  const [pairedInfo, setPairedInfo] = useState(null);
   const announcedCodeRef = useRef('');
   const pollClaimRef = useRef(null);
 
   const rawVenueParam = router.query.v ?? router.query.venue ?? router.query.venue_id;
   const venueParamStr = Array.isArray(rawVenueParam) ? String(rawVenueParam[0] || '').trim() : String(rawVenueParam || '').trim();
   const requestedVenueId = /^\d+$/.test(venueParamStr) && Number(venueParamStr) > 0 ? Number(venueParamStr) : null;
+
+  // Set when a display screen sent this TV here because its pairing could not be recovered.
+  const rawLost = router.query.device_id;
+  const lostDeviceId = router.query.lost === '1' && typeof rawLost === 'string' && /^[a-zA-Z0-9._:-]{2,128}$/.test(rawLost.trim()) ? rawLost.trim() : '';
+  const lostPairing = router.query.lost === '1';
+
+  // Nobody stands at a wall TV with a remote. A connection that failed (a stick starting before the
+  // Wi-Fi does, a server hiccup) is tried again by itself, soon at first and then once a minute.
+  useEffect(() => {
+    if (status !== 'interrupted' && status !== 'unavailable') return undefined;
+    const wait = Math.min(AUTO_RETRY_MAX_MS, AUTO_RETRY_FIRST_MS * 2 ** Math.min(autoRetriesRef.current, 6));
+    const timer = setTimeout(() => {
+      autoRetriesRef.current += 1;
+      if (status === 'interrupted') { retryResume(); return; }
+      // The code on screen was never registered: announce the same code again.
+      announcedCodeRef.current = '';
+      setStatus('waiting');
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [status, retryResume]);
 
   const resetPairing = useCallback(() => {
     launchedRef.current = false;
@@ -93,17 +135,25 @@ export default function TvPairingPage() {
     setOrigin(window.location.origin);
 
     const forceReset = router.query.reset === '1' || router.query.reset === 'true';
-    if (forceReset) {
+    if (forceReset && !resumeAttempt) {
       resetPairing();
       return undefined;
     }
 
     let cancelled = false;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
     const attemptResume = async (retryFreshCredential = true) => {
       try {
-        const raw = localStorage.getItem(PAIRED_TV_STORAGE_KEY);
-        const saved = raw ? JSON.parse(raw) : null;
-        const tvCred = getTvCredential(null);
+        let saved;
+        try { saved = JSON.parse(localStorage.getItem(PAIRED_TV_STORAGE_KEY) || 'null'); } catch { /* Prefer the canonical credential. */ }
+        let tvCred = getTvCredential(null);
+        // Nothing usable in browser storage: the saved pairing may still stand (tvReconnect.js).
+        if (!tvCred && !(saved?.device_id && saved?.venue_id && getDeviceCredential(saved.venue_id, null))) {
+          const recovered = await reconnectTvCredential({ deviceId: lostDeviceId || null, force: true });
+          if (cancelled) return;
+          if (recovered.ok) tvCred = getTvCredential(null);
+        }
         if (!tvCred && saved?.device_id && saved?.venue_id) {
           const legacyToken = getDeviceCredential(saved.venue_id, null);
           if (legacyToken) {
@@ -113,11 +163,12 @@ export default function TvPairingPage() {
         const resumeDeviceId = tvCred?.device_id || saved?.device_id || '';
         const resumeVenueId = tvCred?.venue_id || saved?.venue_id || '';
         const resumeHeaders = tvCredentialHeaders(resumeDeviceId, resumeVenueId);
-        if (resumeDeviceId && resumeVenueId) {
+        if (resumeDeviceId && resumeVenueId && resumeHeaders[DEVICE_CREDENTIAL_HEADER]) {
           setStatus('resuming');
           const res = await fetch(
             `/api/commander/displays/${encodeURIComponent(resumeDeviceId)}/config`,
             {
+              signal: controller.signal,
               headers: resumeHeaders,
               cache: 'no-store',
             }
@@ -126,7 +177,8 @@ export default function TvPairingPage() {
           if (res.ok) {
             const json = await res.json().catch(() => null);
             const display = apiData(json)?.display || null;
-            if (display) {
+            if (cancelled) return;
+            if (display && display.device_id === resumeDeviceId && String(display.venue_id) === String(resumeVenueId)) {
               const mode = String(display.display_mode || 'waitlist').toLowerCase();
               const screen = mode === 'rotation'
                 ? (Array.isArray(display.rotation_screens) && display.rotation_screens[0] ? display.rotation_screens[0] : 'waitlist')
@@ -139,21 +191,28 @@ export default function TvPairingPage() {
                 display.config?.stream_overlay || null
               ) || `/commander/displays/waitlist?device_id=${encodeURIComponent(display.device_id)}&venue_id=${encodeURIComponent(display.venue_id)}`;
               launchedRef.current = true;
-              router.replace(target).catch(() => {});
+              const navigated = await router.replace(target);
+              if (!navigated && !cancelled) setStatus('interrupted');
               return;
             }
-          } else if (res.status === 401 || res.status === 404) {
-            clearTvCredentialIfCurrent(resumeDeviceId, resumeVenueId, resumeHeaders[DEVICE_CREDENTIAL_HEADER]);
-            if (retryFreshCredential) {
-              const current = getTvCredential(null);
-              const latest = tvCredentialHeaders(current?.device_id || resumeDeviceId, current?.venue_id || resumeVenueId);
-              if (latest[DEVICE_CREDENTIAL_HEADER] && latest[DEVICE_CREDENTIAL_HEADER] !== resumeHeaders[DEVICE_CREDENTIAL_HEADER]) {
-                return attemptResume(false);
-              }
+          }
+          if (res.status !== 401 && res.status !== 404) {
+            setStatus('interrupted');
+            return;
+          }
+          clearTvCredentialIfCurrent(resumeDeviceId, resumeVenueId, resumeHeaders[DEVICE_CREDENTIAL_HEADER]);
+          if (retryFreshCredential) {
+            const current = getTvCredential(null);
+            const latest = tvCredentialHeaders(current?.device_id || resumeDeviceId, current?.venue_id || resumeVenueId);
+            if (latest[DEVICE_CREDENTIAL_HEADER] && latest[DEVICE_CREDENTIAL_HEADER] !== resumeHeaders[DEVICE_CREDENTIAL_HEADER]) {
+              return attemptResume(false);
             }
           }
         }
-      } catch { /* fall through to pairing screen */ }
+      } catch {
+        if (!cancelled) setStatus('interrupted');
+        return;
+      }
 
       if (!cancelled) {
         setPairCode(readOrCreatePendingCode(false));
@@ -161,9 +220,9 @@ export default function TvPairingPage() {
       }
     };
 
-    attemptResume();
-    return () => { cancelled = true; };
-  }, [router.isReady, router.query.reset, router, resetPairing]);
+    attemptResume().finally(() => clearTimeout(timeout));
+    return () => { cancelled = true; clearTimeout(timeout); controller.abort(); };
+  }, [router.isReady, router.query.reset, router, resetPairing, resumeAttempt, lostDeviceId]);
 
   // 2. Poll GET /api/commander/displays/pair every 3s while awaiting staff claim.
   useEffect(() => {
@@ -171,6 +230,15 @@ export default function TvPairingPage() {
     const deviceId = `tv-${pairCode.toLowerCase()}`;
     let cancelled = false;
     let inFlight = false;
+    let issuedAt;
+    try { issuedAt = Number(sessionStorage.getItem(PENDING_TIME_KEY)); } catch { /* session-only code */ }
+    const expires = setTimeout(() => {
+      if (cancelled || launchedRef.current) return;
+      // A fresh code replaces an expired one on screen. Saved pairings are not touched.
+      announcedCodeRef.current = '';
+      renewedAtRef.current = Date.now();
+      setPairCode(readOrCreatePendingCode(true));
+    }, Math.max(0, (Math.max(issuedAt || 0, renewedAtRef.current) || Date.now()) + TV_PAIR_TTL_MS - Date.now()));
 
     const pollClaim = async () => {
       if (cancelled || inFlight || launchedRef.current) return;
@@ -183,10 +251,11 @@ export default function TvPairingPage() {
         );
         if (!res.ok || cancelled) return;
         const json = await res.json().catch(() => null);
+        if (cancelled) return;
         const data = apiData(json);
         if (data?.paired && data.device_credential && data.venue_id && data.device_id) {
           launchedRef.current = true;
-          setTvCredential({
+          const stored = setTvCredential({
             token: data.device_credential,
             source: 'tv_short',
             device_id: data.device_id,
@@ -194,6 +263,11 @@ export default function TvPairingPage() {
             device_name: data.device_name || '',
             expires_at: data.expires_at || null,
           });
+          if (!stored) {
+            launchedRef.current = false;
+            setStatus('storage');
+            return;
+          }
           storeDeviceCredential(data.venue_id, data.device_credential, data.expires_at || null, null);
           try {
             localStorage.setItem(PAIRED_TV_STORAGE_KEY, JSON.stringify({
@@ -214,7 +288,7 @@ export default function TvPairingPage() {
           announcedCodeRef.current = pairCode;
           const w = Math.round(window.innerWidth || window.screen?.width || 0);
           const h = Math.round(window.innerHeight || window.screen?.height || 0);
-          fetch('/api/commander/displays/pair', {
+          const announced = await fetch('/api/commander/displays/pair', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -227,7 +301,9 @@ export default function TvPairingPage() {
               orientation: h > w ? 'portrait' : 'landscape',
               tv_label: detectTvBrandFromUA(typeof navigator !== 'undefined' ? navigator.userAgent : ''),
             }),
-          }).catch(() => {});
+          }).catch(() => null);
+          if (!cancelled && !announced?.ok) setStatus('unavailable');
+          else if (!cancelled) autoRetriesRef.current = 0;
         }
       } catch { /* retry next tick */ } finally {
         inFlight = false;
@@ -236,11 +312,12 @@ export default function TvPairingPage() {
 
     pollClaimRef.current = pollClaim;
     pollClaim();
-    const timer = setInterval(pollClaim, 3000);
+    const timer = setInterval(pollClaim, TV_PAIR_POLL_MS);
     return () => {
       cancelled = true;
       pollClaimRef.current = null;
       clearInterval(timer);
+      clearTimeout(expires);
     };
   }, [status, pairCode, requestedVenueId]);
 
@@ -272,7 +349,9 @@ export default function TvPairingPage() {
   useEffect(() => {
     if (status !== 'paired' || !pairedInfo?.target_url) return undefined;
     const t = setTimeout(() => {
-      router.replace(pairedInfo.target_url).catch(() => {});
+      router.replace(pairedInfo.target_url).then(ok => {
+        if (!ok) setStatus('interrupted');
+      }).catch(() => setStatus('interrupted'));
     }, 800);
     return () => clearTimeout(t);
   }, [status, pairedInfo, router]);
@@ -292,12 +371,12 @@ export default function TvPairingPage() {
         noindex={true}
       />
       <main
-        className="h-screen w-screen overflow-hidden flex flex-col justify-between select-none"
+        className="cmd-pair-board h-screen w-screen overflow-hidden flex flex-col justify-between select-none"
         data-tv-pairing-screen="1"
         style={{
           background: '#040D18',
           color: '#F2F7FF',
-          padding: '44px 64px 36px',
+          padding: '3vh 3vw',
         }}
       >
         {/* Top Bar */}
@@ -319,7 +398,7 @@ export default function TvPairingPage() {
               <div style={{ fontSize: 15, fontWeight: 800, letterSpacing: 3, textTransform: 'uppercase', color: '#BDD0E2' }}>
                 Smarter.Poker Club Commander
               </div>
-              <h1 style={{ fontSize: 36, fontWeight: 900, color: '#FFFFFF', lineHeight: 1.1, margin: 0 }}>
+              <h1 style={{ fontSize: 'clamp(22px, 3.5vw, 36px)', fontWeight: 900, color: '#FFFFFF', lineHeight: 1.1, margin: 0 }}>
                 Wall TV Quick Pairing
               </h1>
             </div>
@@ -357,7 +436,18 @@ export default function TvPairingPage() {
         </header>
 
         {/* Center Pairing Workspace */}
-        {status === 'paired' ? (
+        {['interrupted', 'storage', 'unavailable'].includes(status) ? (
+          <section role="alert" style={{ textAlign: 'center', fontSize: 26 }}>
+            <p>{status === 'interrupted'
+              ? 'Reconnecting By Itself. Check Wi-Fi If This Stays On Screen.'
+              : status === 'storage' ? 'Allow Site Storage Before Pairing This TV.'
+              : 'Getting A Code. Check Wi-Fi If This Stays On Screen.'}</p>
+            <button type="button" autoFocus className="cmd-satin-btn" style={{ marginTop: 20, padding: 18 }}
+              onClick={status === 'interrupted' ? retryResume : resetPairing}>
+              {status === 'interrupted' ? 'Retry Connection' : 'New Code'}
+            </button>
+          </section>
+        ) : status === 'paired' ? (
           <section style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: 18 }}>
             <CheckCircle2 size={84} color="#1054AE" aria-hidden="true" />
             <div style={{ fontSize: 48, fontWeight: 900, color: '#FFFFFF' }}>
@@ -375,9 +465,9 @@ export default function TvPairingPage() {
             </div>
           </section>
         ) : (
-          <section style={{ flex: 1, display: 'grid', gridTemplateColumns: '1.25fr 0.75fr', gap: 48, alignItems: 'center', minHeight: 0, padding: '24px 0' }}>
+          <section className="cmd-pair-steps" style={{ flex: 1, display: 'grid', gridTemplateColumns: 'var(--pair-columns, minmax(0, 1.25fr) minmax(0, 0.75fr))', gap: '3vw', alignItems: 'center', minHeight: 0, padding: '2vh 0' }}>
             {/* Left: Pairing Code + Instructions */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 26 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '2vh' }}>
               <div>
                 <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', color: '#BDD0E2', marginBottom: 12 }}>
                   Pairing Code
@@ -386,13 +476,13 @@ export default function TvPairingPage() {
                   data-tv-pair-code={pairCode}
                   style={{
                     display: 'inline-block',
-                    padding: '22px 44px',
+                    padding: '2vh 3vw',
                     borderRadius: 20,
                     background: '#0A1829',
                     border: '3px solid #1054AE',
-                    fontSize: 92,
+                    fontSize: 'min(7vw, 11vh)',
                     fontWeight: 900,
-                    letterSpacing: 10,
+                    letterSpacing: '0.5vw', whiteSpace: 'nowrap',
                     color: '#FFFFFF',
                     fontFamily: 'monospace',
                     lineHeight: 1,
@@ -403,18 +493,20 @@ export default function TvPairingPage() {
                 </div>
               </div>
 
-              <ol style={{ display: 'flex', flexDirection: 'column', gap: 14, listStyle: 'none', margin: 0, padding: 0, fontSize: 24, lineHeight: 1.35, color: '#F2F7FF' }}>
+              <ol style={{ display: 'flex', flexDirection: 'column', gap: '1.5vh', listStyle: 'none', margin: 0, padding: 0, fontSize: 'clamp(15px, min(4.8vw, 2.7vh), 28px)', lineHeight: 1.35, color: '#F2F7FF' }}>
                 <li style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <span style={{ width: 38, height: 38, borderRadius: 999, background: '#1054AE', color: '#FFFFFF', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>1</span>
-                  <span>Scan The QR Code With Any Staff Phone Or Open <strong>Displays</strong> In Club Commander.</span>
+                  <span>{lostPairing
+                    ? <>This Screen Lost Its Pairing. Open <strong>Displays</strong> In Club Commander And Press <strong>Reconnect</strong> On This TV.</>
+                    : <>Scan With A Staff Phone Or Open <strong>Displays</strong> In Club Commander.</>}</span>
                 </li>
                 <li style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <span style={{ width: 38, height: 38, borderRadius: 999, background: '#1054AE', color: '#FFFFFF', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>2</span>
-                  <span>Enter The 6-Character Code Above And Choose Waitlist, Live Clock, Or Auto-Rotate.</span>
+                  <span>{lostPairing ? 'Enter This Code. Its Name, Screen And Settings Are Kept.' : 'Enter This Code And Choose A Screen.'}</span>
                 </li>
                 <li style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <span style={{ width: 38, height: 38, borderRadius: 999, background: '#1054AE', color: '#FFFFFF', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>3</span>
-                  <span>This TV Stays Awake And Remembers Its Pairing. Open Commander TV After Restarting The Fire Stick.</span>
+                  <span>Open Commander TV After Restarting The Fire Stick.</span>
                 </li>
               </ol>
 
@@ -451,12 +543,12 @@ export default function TvPairingPage() {
               background: '#0A1829',
               border: '2px solid #445E77',
               borderRadius: 24,
-              padding: 32,
+              padding: '2vh',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: 18,
+              gap: '2vh',
               textAlign: 'center',
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 22, fontWeight: 800, color: '#FFFFFF' }}>
@@ -467,10 +559,10 @@ export default function TvPairingPage() {
                 <img
                   src={qrUrl}
                   alt="Scan To Pair Wall TV"
-                  style={{ width: 320, height: 320, borderRadius: 16, background: '#FFFFFF', padding: 14 }}
+                  style={{ width: 'min(26vw, 44vh)', height: 'min(26vw, 44vh)', borderRadius: 16, background: '#FFFFFF', padding: 14 }}
                 />
               ) : (
-                <div style={{ width: 320, height: 320, borderRadius: 16, background: '#040D18', border: '1px solid #354D66', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#BDD0E2', fontSize: 18 }}>
+                <div style={{ width: 'min(26vw, 44vh)', height: 'min(26vw, 44vh)', borderRadius: 16, background: '#040D18', border: '1px solid #354D66', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#BDD0E2', fontSize: 18 }}>
                   Generating QR...
                 </div>
               )}
@@ -487,8 +579,8 @@ export default function TvPairingPage() {
           alignItems: 'center',
           justifyContent: 'space-between',
           borderTop: '1px solid #354D66',
-          paddingTop: 16,
-          fontSize: 18,
+          paddingTop: '1.5vh',
+          fontSize: 'clamp(13px, 1.5vw, 18px)',
           color: '#BDD0E2',
         }}>
           <span>Press OK On Fire TV Remote For Fullscreen · Press Menu For Diagnostics</span>

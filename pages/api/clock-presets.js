@@ -16,6 +16,14 @@ import { normalizeSdColors, CLOCK_THEME_KEYS } from '../../src/lib/commander/sdP
 import { normalizeClockDisplayOptions } from '../../src/lib/commander/clockLayout';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
+// Locking and usage (2026-12-13): server-owned keys inside display_options.
+// Scheduled Layouts (2026-12-13): day and time windows stored on each preset.
+import { CLOCK_SCHEDULE_MAX_WINDOWS, normalizeClockSchedule } from '../../src/lib/commander/clockPresetSchedule';
+import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import {
+    CLOCK_PRESET_LOCKED_MESSAGE, isClockPresetLocked, lockedDisplayOptions, mayManageClockPresetLocks,
+    nextClockPresetUsage, withServerKeys, withoutServerKeys,
+} from '../../src/lib/commander/clockPresetSharing';
 
 let _supabase = null;
 function getSupabase() {
@@ -79,7 +87,9 @@ export default async function handler(req, res) {
 
               if (error) throw error;
 
-              return res.status(200).json({ success: true, data: data || [] });
+              // The venue's time zone lets the editor show which preset the schedule picks now.
+              const timeZone = await fetchVenueTimeZone(getSupabase(), resolvedVenueId);
+              return res.status(200).json({ success: true, data: data || [], time_zone: timeZone });
           } catch (err) {
               try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
               console.error('[clock-presets] GET error:', err);
@@ -91,7 +101,9 @@ export default async function handler(req, res) {
           try {
               if (!venueId) return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Auth Required' } });
 
-              const { name, theme, display_options, is_default } = req.body || {};
+              const { name, theme, display_options: rawOptions, is_default } = req.body || {};
+              // Lock and usage are server-owned: never taken from a request body.
+              const display_options = withoutServerKeys(rawOptions);
               if (!name || !String(name).trim()) return res.status(400).json({ success: false, error: { code: 'VALIDATION', message: 'Name Is Required' } });
 
               // If setting as default, unset other defaults for this venue
@@ -110,7 +122,11 @@ export default async function handler(req, res) {
                       venue_id: venueId,
                       name: String(name).trim(),
                       theme: { ...DEFAULT_CLOCK_THEME, ...normalizeSdColors(theme || {}, CLOCK_THEME_KEYS) },
-                      display_options: { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...normalizeClockDisplayOptions(display_options || {}) },
+                      display_options: {
+                          ...DEFAULT_CLOCK_DISPLAY_OPTIONS,
+                          ...normalizeClockDisplayOptions(display_options || {}),
+                          usage: nextClockPresetUsage({}, 'save'),
+                      },
                       is_default: Boolean(is_default),
                   })
                   .select()
@@ -132,17 +148,27 @@ export default async function handler(req, res) {
               const presetId = req.query.id || req.body?.id;
               if (!presetId) return res.status(400).json({ success: false, error: { code: 'VALIDATION', message: 'Preset ID Required' } });
 
-              const { name, theme, display_options, is_default } = req.body || {};
+              const { name, theme, display_options: rawOptions, is_default, locked, schedule } = req.body || {};
+              const display_options = withoutServerKeys(rawOptions);
+              // A schedule is a list of windows (or { windows }); null or an empty list clears it.
+              const scheduleWindows = schedule === undefined || schedule === null ? [] : Array.isArray(schedule) ? schedule : schedule?.windows;
+              if (schedule !== undefined && (!Array.isArray(scheduleWindows) || scheduleWindows.length > CLOCK_SCHEDULE_MAX_WINDOWS
+                  || (scheduleWindows.length > 0 && (normalizeClockSchedule(scheduleWindows)?.windows.length || 0) !== scheduleWindows.length))) {
+                  return res.status(400).json({ success: false, error: { code: 'VALIDATION', message: 'Each Schedule Window Needs Days, A Start And An End' } });
+              }
 
               if (name !== undefined && !String(name).trim()) {
                   return res.status(400).json({ success: false, error: { code: 'VALIDATION', message: 'Name Is Required' } });
+              }
+              if (locked !== undefined && typeof locked !== 'boolean') {
+                  return res.status(400).json({ success: false, error: { code: 'VALIDATION', message: 'Locked Must Be True Or False' } });
               }
 
               // Verify target preset exists and belongs to this venue BEFORE clearing
               // is_default on other presets so a 404 can never wipe the venue's default.
               const { data: existingPreset, error: lookupErr } = await getSupabase()
                   .from('commander_clock_presets')
-                  .select('id')
+                  .select('id, display_options, updated_at')
                   .eq('id', presetId)
                   .eq('venue_id', venueId)
                   .maybeSingle();
@@ -152,7 +178,58 @@ export default async function handler(req, res) {
                   return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Clock Preset Not Found' } });
               }
 
-              // If setting as default, unset other defaults for this venue
+              // 2026-12-13 preset locking. Choosing a locked preset (default) stays
+              // open to every supervisor; its content, name, layout and the lock
+              // itself belong to owner and manager.
+              const changesContent = name !== undefined || theme !== undefined || display_options !== undefined;
+              if (locked !== undefined && !mayManageClockPresetLocks(staff)) {
+                  return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Locking Presets Is Not Available For Your Role' } });
+              }
+              if (changesContent && isClockPresetLocked(existingPreset) && !mayManageClockPresetLocks(staff)) {
+                  return res.status(403).json({ success: false, error: { code: 'PRESET_LOCKED', message: CLOCK_PRESET_LOCKED_MESSAGE } });
+              }
+
+              const stored = existingPreset.display_options && typeof existingPreset.display_options === 'object' ? existingPreset.display_options : {};
+              const updates = { updated_at: new Date().toISOString() };
+              if (name !== undefined) updates.name = String(name).trim();
+              // #SMARTERDESIGN: presets are stored in approved colours only.
+              if (theme !== undefined) updates.theme = normalizeSdColors(theme, CLOCK_THEME_KEYS);
+              let nextOptions = null;
+              if (display_options !== undefined) {
+                  nextOptions = withServerKeys(normalizeClockDisplayOptions(display_options), stored);
+              }
+              if (changesContent) {
+                  nextOptions = nextOptions || { ...stored };
+                  nextOptions.usage = nextClockPresetUsage(stored, 'save', updates.updated_at);
+              }
+              // Choosing when a preset runs is like choosing the default: open to
+              // every supervisor, even on a locked preset, and not a content save.
+              if (schedule !== undefined) {
+                  const clean = normalizeClockSchedule(scheduleWindows);
+                  nextOptions = { ...(nextOptions || stored) };
+                  if (clean) nextOptions.schedule = clean; else delete nextOptions.schedule;
+              }
+              if (locked !== undefined) {
+                  nextOptions = lockedDisplayOptions(nextOptions || stored, locked, String(staff.role || '').toLowerCase(), updates.updated_at);
+              }
+              if (nextOptions) updates.display_options = nextOptions;
+              if (is_default !== undefined) updates.is_default = Boolean(is_default);
+
+              // Write only over the version that was checked: a lock, save or
+              // delete in between makes this a conflict instead of undoing it.
+              let write = getSupabase()
+                  .from('commander_clock_presets')
+                  .update(updates)
+                  .eq('id', presetId)
+                  .eq('venue_id', venueId);
+              write = existingPreset.updated_at ? write.eq('updated_at', existingPreset.updated_at) : write.is('updated_at', null);
+              const { data, error } = await write.select().maybeSingle();
+
+              if (error) throw error;
+              if (!data) {
+                  return res.status(409).json({ success: false, error: { code: 'CONFLICT', message: 'This Preset Changed. Reload And Try Again' } });
+              }
+              // Unset the room's other default only once this one is written.
               if (is_default) {
                   const { error: clearErr } = await getSupabase()
                       .from('commander_clock_presets')
@@ -161,26 +238,6 @@ export default async function handler(req, res) {
                       .eq('is_default', true)
                       .neq('id', presetId);
                   if (clearErr) throw clearErr;
-              }
-
-              const updates = { updated_at: new Date().toISOString() };
-              if (name !== undefined) updates.name = String(name).trim();
-              // #SMARTERDESIGN: presets are stored in approved colours only.
-              if (theme !== undefined) updates.theme = normalizeSdColors(theme, CLOCK_THEME_KEYS);
-              if (display_options !== undefined) updates.display_options = normalizeClockDisplayOptions(display_options);
-              if (is_default !== undefined) updates.is_default = Boolean(is_default);
-
-              const { data, error } = await getSupabase()
-                  .from('commander_clock_presets')
-                  .update(updates)
-                  .eq('id', presetId)
-                  .eq('venue_id', venueId)
-                  .select()
-                  .maybeSingle();
-
-              if (error) throw error;
-              if (!data) {
-                  return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Clock Preset Not Found' } });
               }
               return res.status(200).json({ success: true, data });
           } catch (err) {
@@ -196,6 +253,20 @@ export default async function handler(req, res) {
 
               const presetId = req.query.id || req.body?.id;
               if (!presetId) return res.status(400).json({ success: false, error: { code: 'VALIDATION', message: 'Preset ID Required' } });
+
+              const { data: target, error: targetErr } = await getSupabase()
+                  .from('commander_clock_presets')
+                  .select('id, display_options')
+                  .eq('id', presetId)
+                  .eq('venue_id', venueId)
+                  .maybeSingle();
+              if (targetErr) throw targetErr;
+              if (!target) {
+                  return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Clock Preset Not Found' } });
+              }
+              if (isClockPresetLocked(target) && !mayManageClockPresetLocks(staff)) {
+                  return res.status(403).json({ success: false, error: { code: 'PRESET_LOCKED', message: CLOCK_PRESET_LOCKED_MESSAGE } });
+              }
 
               const { data, error } = await getSupabase()
                   .from('commander_clock_presets')

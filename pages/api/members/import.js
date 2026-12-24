@@ -34,6 +34,18 @@ function getSupabase() {
 
 const MAX_BATCH_SIZE = 250;
 const VALID_STATUSES = new Set(['active', 'suspended', 'expired', 'banned']);
+// Competitor exports (PokerAtlas, Bravo, TableCaptain) word statuses their own
+// way; the common words map onto ours, anything else is still refused below.
+const STATUS_ALIASES = new Map([
+  ['current', 'active'], ['good standing', 'active'], ['member', 'active'], ['enabled', 'active'], ['open', 'active'],
+  ['inactive', 'expired'], ['lapsed', 'expired'], ['past due', 'expired'], ['cancelled', 'expired'], ['canceled', 'expired'], ['closed', 'expired'],
+  ['on hold', 'suspended'], ['hold', 'suspended'], ['paused', 'suspended'], ['frozen', 'suspended'], ['disabled', 'suspended'],
+  ['barred', 'banned'], ['trespassed', 'banned'], ['86d', 'banned'],
+]);
+export function normalizeImportStatus(raw) {
+  const st = String(raw ?? '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+  return STATUS_ALIASES.get(st) || st.replace(/ /g, '_');
+}
 
 /**
  * Normalize YYYY-MM-DD or MM/DD/YYYY into YYYY-MM-DD, or null when empty.
@@ -286,7 +298,7 @@ export default async function handler(req, res) {
       // Validate status
       let membershipStatus = 'active';
       if (raw.membership_status !== undefined && raw.membership_status !== null && String(raw.membership_status).trim() !== '') {
-        const st = String(raw.membership_status).trim().toLowerCase();
+        const st = normalizeImportStatus(raw.membership_status);
         if (!VALID_STATUSES.has(st)) {
           errors.push({ row: rowNum, name: displayName, reason: `Invalid Status "${raw.membership_status}"`, raw });
           continue;

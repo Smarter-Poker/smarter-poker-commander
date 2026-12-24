@@ -21,7 +21,10 @@ import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { computeSessionBillableDuration } from '../../../../src/lib/commander/compRateEarning';
+import { planSessionSettlement, returnUnusedPrepaidMinutes } from '../../../../src/lib/commander/sessionSettlement';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
+import { closeDepartedPlayerSessions } from '../../../../src/lib/commander/playerSessionClose';
 import { releaseTableSeatsForGameSeats } from '../../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import {
@@ -198,10 +201,18 @@ export default async function handler(req, res) {
           .eq('venue_id', game.venue_id)
           .eq('table_number', tableRow.table_number)
           .eq('seat_number', declined.seat_number)
-          .in('status', ['active', 'paused', 'meal_break']);
+          .in('status', ['active', 'paused', 'meal_break'])
+          .select('*');
         noteWrite(sessUpd, 'games/[id]/must-move-decline:commander_table_sessions.update');
         if (sessUpd?.error) throw sessUpd.error;
+        // The rows this request ended: their unused prepaid minutes go back to the card.
+        for (const ended of Array.isArray(sessUpd?.data) ? sessUpd.data : []) {
+          const plan = await planSessionSettlement(supabase, ended, computeSessionBillableDuration(ended, new Date(nowIso)));
+          if (plan.error) throw plan.error;
+          await returnUnusedPrepaidMinutes(supabase, { session: ended, plan, route: 'games/must-move-decline' });
+        }
       }
+      await closeDepartedPlayerSessions(supabase, { venueId: game.venue_id, playerIds: [declined.player_id], nowIso });
       const nextCount = Math.max(0, (seats || []).length - 1);
       const countUpd = await supabase
         .from('commander_games')

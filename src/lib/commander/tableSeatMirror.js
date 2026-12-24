@@ -12,6 +12,8 @@
  * These helpers are the one place that release lives.
  */
 
+import { closeDepartedPlayerSessions } from './playerSessionClose';
+
 const EMPTY_TABLE_SEAT = { status: 'empty', player_name: null, member_id: null, seated_at: null };
 
 /** Release every table seat of a venue (the room is closed for the day). */
@@ -90,6 +92,9 @@ export function seatOnlyPlayers(sessionPlayers, heldSeats, tableNum) {
     .map((seat) => ({
       session_id: `seat-${tableNum}-${seat.seat_number}`,
       member_id: seat.member_id || null,
+      occupancy_id: seat.occupancy_id || null,
+      current_chips: seat.current_chips ?? null,
+      last_chip_count_at: seat.last_chip_count_at || null,
       player_name: seat.player_name || 'Seated Player',
       table_number: tableNum,
       seat_number: seat.seat_number,
@@ -118,7 +123,7 @@ export async function fetchSeatOnlyPlayers(supabase, { venueId, tableNumber, ses
   if (venueId == null || tableNumber == null) return { players: [], error: null };
   const { data, error } = await supabase
     .from('commander_table_seats')
-    .select('seat_number, player_name, member_id, seated_at, away_status, away_since, missed_blinds')
+    .select('seat_number, player_name, member_id, seated_at, away_status, away_since, missed_blinds, occupancy_id, current_chips, last_chip_count_at')
     .eq('venue_id', venueId)
     .eq('table_number', tableNumber)
     .eq('status', 'occupied')
@@ -132,8 +137,24 @@ export async function fetchSeatOnlyPlayers(supabase, { venueId, tableNumber, ses
  * The other direction: a table seat was emptied (dealer tablet, floor drawer),
  * so empty the seat of the game running on that table and recount the game.
  * Without this the floor still showed the player and the seat stayed taken.
+ *
+ * It also ends the player's visit (playerSessionClose.js), so call it after
+ * the table seat is empty. memberId names a player who sat with no game seat.
+ * A caller that is about to seat the same player elsewhere passes moving.
  */
-export async function releaseGameSeatForTableSeat(supabase, { venueId, tableNumber, seatNumber }) {
+export async function releaseGameSeatForTableSeat(supabase, { memberId = null, moving = false, ...seat }) {
+  const released = await emptyGameSeat(supabase, seat);
+  if (!moving) {
+    await closeDepartedPlayerSessions(supabase, {
+      venueId: seat.venueId,
+      playerIds: (released.previous || []).map((p) => p.player_id),
+      memberIds: [memberId],
+    });
+  }
+  return released;
+}
+
+async function emptyGameSeat(supabase, { venueId, tableNumber, seatNumber }) {
   if (venueId == null || tableNumber == null || seatNumber == null) return { released: 0, error: null };
 
   const { data: tables, error: tableErr } = await supabase
@@ -160,7 +181,7 @@ export async function releaseGameSeatForTableSeat(supabase, { venueId, tableNumb
   for (const game of games || []) {
     const { data: held, error: heldErr } = await supabase
       .from('commander_seats')
-      .select('id, player_id, player_name, buyin_amount')
+      .select('id, game_id, player_id, player_name, buyin_amount, seated_at')
       .eq('game_id', game.id)
       .eq('seat_number', seatNumber)
       .in('status', ['occupied', 'away'])
@@ -222,8 +243,12 @@ async function recountGamePlayers(supabase, gameId) {
  * A player moved to another table seat: seat them in the game running there,
  * if its seat is empty. Used after releaseGameSeatForTableSeat on a move so
  * the floor follows the player instead of losing them.
+ *
+ * seatedAt: the time the player keeps on the new seat (movedSeatTime in
+ * feederOrderServer decides it from the room's feeder order). Without it the
+ * seat starts a new time, which is right for a player who has just sat down.
  */
-export async function occupyGameSeatForTableSeat(supabase, { venueId, tableNumber, seatNumber, player }) {
+export async function occupyGameSeatForTableSeat(supabase, { venueId, tableNumber, seatNumber, player, seatedAt }) {
   if (venueId == null || tableNumber == null || seatNumber == null || !player) return { occupied: 0, error: null };
   const { game, error } = await findRunningGameForTable(supabase, venueId, tableNumber);
   if (error) return { occupied: 0, error };
@@ -236,7 +261,7 @@ export async function occupyGameSeatForTableSeat(supabase, { venueId, tableNumbe
       player_id: player.player_id || null,
       player_name: player.player_name || null,
       buyin_amount: player.buyin_amount ?? null,
-      seated_at: new Date().toISOString(),
+      seated_at: seatedAt || new Date().toISOString(),
     })
     .eq('game_id', game.id)
     .eq('seat_number', seatNumber)

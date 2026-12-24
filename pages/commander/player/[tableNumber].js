@@ -9,6 +9,8 @@
  * - PIN-gated switch to Dealer Mode (/commander/dealer/[tableNumber]) — never exposes unguarded staff write actions or triggers 401 login redirects
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
+import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -44,6 +46,11 @@ import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard
 import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabletLang } from '../../../src/components/commander/tablets/TabletStatusStrip';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
+
+const PlayerTableLeaguesDrawer = dynamic(
+  () => import('../../../src/components/commander/player/PlayerTableLeaguesDrawer'),
+  { ssr: false }
+);
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined) return '--:--';
@@ -108,7 +115,20 @@ function extractErr(json, fallback) {
   return e.message || fallback;
 }
 
+// Public session IDs identify seats, so also check the displayed name.
+function sameOccupant(a, b) {
+  return a === b || Boolean(a && b && Number(a.seat_number) === Number(b.seat_number)
+    && a.session_id === b.session_id && a.entry_id === b.entry_id && a.player_name === b.player_name);
+}
+
 export default function PlayerTableDisplay() {
+  const { query } = useRouter();
+  // Next reuses this page across table links. Never render the previous
+  // roster (or its drafts) while loading another room/table.
+  return <PlayerTable key={JSON.stringify([query.venue || query.venue_id, query.tableNumber])} />;
+}
+
+function PlayerTable() {
   // Clear any short-TTL staff session created by a kiosk PIN handoff as soon
   // as the browser returns to the player-facing table display.
   useEffect(() => {
@@ -158,8 +178,17 @@ export default function PlayerTableDisplay() {
   // Read-only Player Info modal (shows timer + quick service request for that seat)
   const [selectedPlayer, setSelectedPlayer] = useState(null);
 
+  const rawPlaqueSeat = router.query?.seat;
+  const parsedPlaqueSeat = parseInt(Array.isArray(rawPlaqueSeat) ? rawPlaqueSeat[0] : rawPlaqueSeat, 10);
+  const queryPlaqueSeat = Number.isInteger(parsedPlaqueSeat) && parsedPlaqueSeat >= 1 && parsedPlaqueSeat <= 10
+    ? String(parsedPlaqueSeat)
+    : '';
+  const [plaqueSeatUnlocked, setPlaqueSeatUnlocked] = useState(false);
+  const lockedPlaqueSeat = queryPlaqueSeat && !plaqueSeatUnlocked ? queryPlaqueSeat : '';
+
   // Table-Side Service & Runner Order Quick Drawer
   const [serviceModalOpen, setServiceModalOpen] = useState(false);
+  const [leaguesDrawerOpen, setLeaguesDrawerOpen] = useState(false);
   const [serviceSeat, setServiceSeat] = useState('');
   const [serviceType, setServiceType] = useState('food');
   const [payWithComps, setPayWithComps] = useState(false);
@@ -176,12 +205,42 @@ export default function PlayerTableDisplay() {
   const [conciergeRequests, setConciergeRequests] = useState([]);
   const [conciergePendingCount, setConciergePendingCount] = useState(0);
 
+  // Lock & pre-select player seat when launched from a Per-Seat Table QR Plaque (?seat=N)
+  useEffect(() => {
+    if (!lockedPlaqueSeat) return;
+    setServiceSeat(lockedPlaqueSeat);
+    setConciergeSeat(lockedPlaqueSeat);
+  }, [lockedPlaqueSeat]);
+
+  // A draft for one occupant must not follow a chair to another occupant.
+  const priorRoster = useRef(players);
+  useEffect(() => {
+    const prior = priorRoster.current;
+    priorRoster.current = players;
+    const changed = seat => seat && !sameOccupant(
+      prior.find(p => Number(p.seat_number) === Number(seat)),
+      players.find(p => Number(p.seat_number) === Number(seat))
+    );
+    if (changed(serviceSeat)) {
+      setServiceModalOpen(false);
+      setServiceSeat(lockedPlaqueSeat || '');
+      setServiceNotes('');
+      setPayWithComps(false);
+    }
+    if (changed(conciergeSeat)) {
+      setConciergeSeat(lockedPlaqueSeat || '');
+      setConciergeNote('');
+      setConciergeAmount('');
+    }
+  }, [players, serviceSeat, conciergeSeat, lockedPlaqueSeat]);
+
   // PIN-Gated Switch To Dealer Mode Or In-Place Tablet Pairing
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [pinPurpose, setPinPurpose] = useState('dealer'); // 'dealer' | 'pair'
   // Escape closes the topmost dialog (QA wave 2 A18).
   useEscapeToClose([
     [pinModalOpen, () => setPinModalOpen(false)],
+    [leaguesDrawerOpen, () => setLeaguesDrawerOpen(false)],
     [serviceModalOpen, () => setServiceModalOpen(false)],
     [selectedPlayer, () => setSelectedPlayer(null)],
   ]);
@@ -213,9 +272,35 @@ export default function PlayerTableDisplay() {
   // its zero-PII lockout overlay or re-hydrates table data on public 200 polls.
   const isRevokedRef = useRef(false);
 
+  // An outstanding device response cannot undo a later remote wipe.
+  // Order table and concierge snapshots independently within a pairing.
+  const pairingEpoch = useRef(0);
+  const tableRead = useRef(0);
+  const queueRead = useRef(0);
+  const currentEpoch = useCallback(epoch => mountedRef.current && epoch === pairingEpoch.current, []);
+
   // Shared Zero-PII wipe invoked by BOTH Realtime device_revoked AND HTTP 401/403 revocation responses.
   const wipeLocalPlayerState = useCallback(({ reason = '' } = {}) => {
     isRevokedRef.current = true;
+    pairingEpoch.current++;
+    setLoading(false);
+    setLastSyncedAtMs(0);
+    lastFetchAtRef.current = 0;
+    setFetchError(null);
+    setVenueName('');
+    setNextTournament(null);
+    setTabletOps(null);
+    setStatusToast(null);
+    setServiceSeat('');
+    setServiceNotes('');
+    setPayWithComps(false);
+    setConciergeSeat('');
+    setConciergeNote('');
+    setConciergeAmount('');
+    setServiceSending(false);
+    setConciergeSending(false);
+    setPinBusy(false);
+    setPinError('');
     const activeVid = venueIdRef.current || lastKnownVenueIdRef.current || queryVenue || '';
     if (activeVid) lastKnownVenueIdRef.current = activeVid;
     clearDeviceCredential(activeVid, tableNumber);
@@ -257,6 +342,7 @@ export default function PlayerTableDisplay() {
     setConciergePendingCount(0);
     setSelectedPlayer(null);
     setServiceModalOpen(false);
+    setLeaguesDrawerOpen(false);
     setPinModalOpen(false);
     setPinValue('');
     setRemoteRevoked({
@@ -281,6 +367,11 @@ export default function PlayerTableDisplay() {
       setLoading(false);
       return;
     }
+    const epoch = pairingEpoch.current;
+    const request = ++tableRead.current;
+    const token = getDeviceCredential(vid, tableNumber);
+    const isCurrent = () => currentEpoch(epoch) && !signal?.aborted && request === tableRead.current
+      && token === getDeviceCredential(vid, tableNumber);
     try {
       const venueParam = vid ? `&venue_id=${encodeURIComponent(vid)}` : '';
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
@@ -290,12 +381,11 @@ export default function PlayerTableDisplay() {
       const telemetryHeaders = liveTelemetry ? buildTelemetryHeaders(liveTelemetry) : {};
       // A paired tablet proves its room and table with its device credential;
       // an unpaired one gets the minimized view.
-      let revocationTriggered = false;
       const guardedFetch = createGuardedTabletFetch({
         venueId: vid,
         tableNumber,
         onRevoked: (_status, revJson) => {
-          revocationTriggered = true;
+          if (!currentEpoch(epoch)) return;
           wipeLocalPlayerStateRef.current?.({
             reason: extractErr(revJson, 'Tablet Unpaired - Scan Or Enter Manager PIN'),
           });
@@ -303,11 +393,8 @@ export default function PlayerTableDisplay() {
       });
       const res = await guardedFetch(url, { ...fetchOpts, headers: telemetryHeaders });
       const json = await res.json().catch(() => ({}));
+      if (!isCurrent()) return;
       if (!res.ok || !json.success) {
-        if (revocationTriggered) {
-          setLoading(false);
-          return;
-        }
         const parsedRev = parseRevocationResponse(res.status, json);
         if (parsedRev.isRevoked) {
           wipeLocalPlayerStateRef.current?.({ reason: parsedRev.reason });
@@ -323,12 +410,20 @@ export default function PlayerTableDisplay() {
         setLoading(false);
         return;
       }
+      if (!d.table || Number(d.table.table_number) !== Number(tableNumber)
+          || (vid && d.table.venue_id != null && String(vid) !== String(d.table.venue_id))
+          || !Array.isArray(d.players)) {
+        setFetchError('Connection Issue - Retrying...');
+        return;
+      }
       if (d.table?.venue_id) lastKnownVenueIdRef.current = d.table.venue_id;
       if (d.access === 'device' || d.access === 'staff') {
         isRevokedRef.current = false;
         setRemoteRevoked(null);
       }
-      setPlayers(asArray(d.players));
+      const roster = d.players.filter(p => p && Number.isInteger(Number(p.seat_number)) && Number(p.seat_number) > 0);
+      setPlayers(roster);
+      setSelectedPlayer(previous => previous && (roster.find(p => sameOccupant(p, previous)) || null));
       setTable(d.table || null);
       setDealer(d.dealer || null);
       if (d.venue_name) setVenueName(d.venue_name);
@@ -344,14 +439,14 @@ export default function PlayerTableDisplay() {
       setNowMs(syncedNow);
       setFetchError(null);
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (isCurrent() && err?.name !== 'AbortError') {
         console.warn('[player/[tableNumber]]', err);
         setFetchError('Connection Lost - Retrying...');
       }
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [router.isReady, tableNumber, queryVenue]);
+  }, [router.isReady, tableNumber, queryVenue, currentEpoch]);
   fetchDataRef.current = fetchData;
 
   // Redeem short-lived ?pair= code on mount and strip immediately from browser URL bar
@@ -371,6 +466,7 @@ export default function PlayerTableDisplay() {
       } catch { /* ignore */ }
     }
 
+    const epoch = pairingEpoch.current;
     let resolvedVenueForUrl = queryVenue || '';
     (async () => {
       try {
@@ -385,13 +481,14 @@ export default function PlayerTableDisplay() {
           }),
         });
         const json = await res.json().catch(() => ({}));
-        if (!mountedRef.current) return;
+        if (!currentEpoch(epoch)) return;
         const payload = apiData(json);
         const mintedToken = String(payload?.device_token || payload?.token || payload?.credential || '').trim();
         const targetVenue = payload?.venue_id || queryVenue || venueIdRef.current || lastKnownVenueIdRef.current || '';
         const targetTable = payload?.table_number ?? Number(tableNumber);
-        if (targetVenue && !resolvedVenueForUrl) resolvedVenueForUrl = String(targetVenue);
-        if (res.ok && json?.success && mintedToken && targetVenue) {
+        if (res.ok && json?.success && mintedToken && targetVenue && Number(targetTable) === Number(tableNumber)
+            && (!queryVenue || String(queryVenue) === String(targetVenue))) {
+          if (!resolvedVenueForUrl) resolvedVenueForUrl = String(targetVenue);
           const stored = storeDeviceCredential(targetVenue, mintedToken, payload?.expires_at || null, targetTable);
           if (stored) {
             isRevokedRef.current = false;
@@ -410,11 +507,11 @@ export default function PlayerTableDisplay() {
           });
         }
       } catch {
-        if (mountedRef.current) {
+        if (currentEpoch(epoch)) {
           setStatusToast({ type: 'error', text: 'Pairing Code Expired Or Invalid - Regenerate Sheet' });
         }
       } finally {
-        if (mountedRef.current) {
+        if (currentEpoch(epoch)) {
           const nextQuery = { tableNumber: String(tableNumber) };
           if (resolvedVenueForUrl) nextQuery.venue = String(resolvedVenueForUrl);
           router.replace(
@@ -425,21 +522,22 @@ export default function PlayerTableDisplay() {
         }
       }
     })();
-  }, [router, router.isReady, tableNumber, rawPairCode, queryVenue]);
+  }, [router, router.isReady, tableNumber, rawPairCode, queryVenue, currentEpoch]);
 
   // Pair this tablet silently when the browser already holds a staff session for this room.
   // Never override an explicit `?pair=` redemption flow (valid or failed).
   useEffect(() => {
     if (!router.isReady || !tableNumber || !effectiveVenueId || rawPairCode || pairAttemptedRef.current) return undefined;
-    if (getDeviceCredential(effectiveVenueId, tableNumber)) return undefined;
+    if (isRevokedRef.current || getDeviceCredential(effectiveVenueId, tableNumber)) return undefined;
+    const epoch = pairingEpoch.current;
     const staffSess = getStaffSession();
     if (!staffSess) return undefined;
     let cancelled = false;
     pairDevice({ venueId: effectiveVenueId, tableNumber: Number(tableNumber), staffSession: staffSess, bearer: getToken() })
-      .then((ok) => { if (ok && !cancelled) fetchData(); })
+      .then((ok) => { if (ok && !cancelled && currentEpoch(epoch)) fetchData(); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [router.isReady, tableNumber, effectiveVenueId, fetchData, rawPairCode]);
+  }, [router.isReady, tableNumber, effectiveVenueId, fetchData, rawPairCode, currentEpoch]);
 
   useEffect(() => {
     if (!router.isReady || !tableNumber) return;
@@ -703,7 +801,9 @@ export default function PlayerTableDisplay() {
   const fetchConciergeQueue = useCallback(async (signal) => {
     const vid = queryVenue || venueIdRef.current || '';
     if (!router.isReady || !tableNumber || !vid) return;
-    if (isRevokedRef.current && !getDeviceCredential(vid, tableNumber)) return;
+    if (isRevokedRef.current) return;
+    const epoch = pairingEpoch.current;
+    const request = ++queueRead.current;
     try {
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
       const res = await fetch(
@@ -711,7 +811,7 @@ export default function PlayerTableDisplay() {
         fetchOpts
       );
       const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) return;
+      if (!currentEpoch(epoch) || signal?.aborted || request !== queueRead.current || !res.ok || !json.success) return;
       const d = apiData(json);
       setConciergeRequests(asArray(d.requests));
       setConciergePendingCount(Number(d.venue_pending_count) || 0);
@@ -720,7 +820,7 @@ export default function PlayerTableDisplay() {
         console.warn('[player/[tableNumber]] concierge queue fetch error:', err);
       }
     }
-  }, [router.isReady, tableNumber, queryVenue]);
+  }, [router.isReady, tableNumber, queryVenue, currentEpoch]);
 
   useEffect(() => {
     if (!router.isReady || !tableNumber || !effectiveVenueId) return;
@@ -738,6 +838,8 @@ export default function PlayerTableDisplay() {
 
   // Submit Table-Side QR Concierge Request
   const submitConciergeRequest = async () => {
+    const epoch = pairingEpoch.current;
+    if (isRevokedRef.current) return;
     if (!effectiveVenueId || !tableNumber) {
       setStatusToast({ type: 'error', text: 'Table Venue Not Loaded Yet.' });
       return;
@@ -761,6 +863,7 @@ export default function PlayerTableDisplay() {
         }),
       });
       const json = await res.json().catch(() => ({}));
+      if (!currentEpoch(epoch)) return;
       if (!res.ok || !json.success) {
         setStatusToast({ type: 'error', text: extractErr(json, 'Concierge Request Failed') });
         return;
@@ -768,6 +871,7 @@ export default function PlayerTableDisplay() {
       const d = apiData(json);
       const created = d.request || null;
       const etaMin = d.eta_minutes ?? created?.eta_minutes ?? estimateConciergeEtaMinutes(conciergeType, conciergePendingCount);
+      queueRead.current++;
       setConciergeRequests(asArray(d.requests));
       setConciergePendingCount(Number(d.venue_pending_count) || 0);
       setConciergeNote('');
@@ -780,14 +884,16 @@ export default function PlayerTableDisplay() {
           : `${typeLabel} Sent · Est. Arrival: ${etaMin} Min`,
       });
     } catch {
-      setStatusToast({ type: 'error', text: 'Network Error. Please Try Again.' });
+      if (currentEpoch(epoch)) setStatusToast({ type: 'error', text: 'Network Error. Please Try Again.' });
     } finally {
-      setConciergeSending(false);
+      if (currentEpoch(epoch)) setConciergeSending(false);
     }
   };
 
   // Submit Table-Side Service & Runner Order Request
   const submitServiceRequest = async () => {
+    const epoch = pairingEpoch.current;
+    if (isRevokedRef.current) return;
     if (!effectiveVenueId || !tableNumber) {
       setStatusToast({ type: 'error', text: 'Table Venue Not Loaded Yet.' });
       return;
@@ -810,6 +916,7 @@ export default function PlayerTableDisplay() {
         venueId: effectiveVenueId,
         tableNumber,
         onRevoked: (_status, revJson) => {
+          if (!currentEpoch(epoch)) return;
           wipeLocalPlayerStateRef.current?.({
             reason: extractErr(revJson, 'Tablet Unpaired - Scan Or Enter Manager PIN'),
           });
@@ -828,6 +935,7 @@ export default function PlayerTableDisplay() {
         })
       });
       const json = await res.json().catch(() => ({}));
+      if (!currentEpoch(epoch)) return;
       if (!res.ok || !json.success) {
         setStatusToast({ type: 'error', text: extractErr(json, 'Service Request Failed') });
         return;
@@ -841,14 +949,15 @@ export default function PlayerTableDisplay() {
       setServiceNotes('');
       setPayWithComps(false);
     } catch {
-      setStatusToast({ type: 'error', text: 'Network Error. Please Try Again.' });
+      if (currentEpoch(epoch)) setStatusToast({ type: 'error', text: 'Network Error. Please Try Again.' });
     } finally {
-      setServiceSending(false);
+      if (currentEpoch(epoch)) setServiceSending(false);
     }
   };
 
   // PIN-Gated Switch To Dealer Mode Or In-Place Tablet Pairing Recovery
   const handleVerifyDealerPin = async () => {
+    const epoch = pairingEpoch.current;
     const cleanPin = String(pinValue || '').replace(/\D/g, '');
     if (cleanPin.length !== STAFF_PIN_ENTRY_MAX) {
       setPinError('Enter A 4-Digit Staff PIN');
@@ -867,11 +976,13 @@ export default function PlayerTableDisplay() {
           purpose: 'override',
         })
       });
+      if (!currentEpoch(epoch)) return;
       if (res.status >= 500) {
         setPinError('Server Error Checking PIN. Try Again.');
         return;
       }
       const json = await res.json().catch(() => ({}));
+      if (!currentEpoch(epoch)) return;
       const payload = apiData(json);
       const staffObj = payload.staff || payload.session || null;
       if (res.ok && json.success && payload.valid !== false && staffObj?.id) {
@@ -879,6 +990,7 @@ export default function PlayerTableDisplay() {
         if (pairVenueId) lastKnownVenueIdRef.current = pairVenueId;
         // Any staff PIN entered on this tablet pairs it with its table.
         const paired = await pairDevice({ venueId: pairVenueId, tableNumber: Number(tableNumber), staffSession: staffObj });
+        if (!currentEpoch(epoch)) return;
         if (pinPurpose === 'pair') {
           setPinModalOpen(false);
           setPinValue('');
@@ -917,9 +1029,9 @@ export default function PlayerTableDisplay() {
         setPinError(extractErr(json, 'Invalid Staff PIN'));
       }
     } catch {
-      setPinError('Network Error - Try Again');
+      if (currentEpoch(epoch)) setPinError('Network Error - Try Again');
     } finally {
-      setPinBusy(false);
+      if (currentEpoch(epoch)) setPinBusy(false);
     }
   };
 
@@ -957,6 +1069,8 @@ export default function PlayerTableDisplay() {
 
   return (
     <>
+      {table && <MysteryChestOverlay role="display" released={!table.tournament_id} venueId={effectiveVenueId} tableNumber={tableNumber}
+        tournamentId={table.tournament_type === 'mystery_bounty' ? table.tournament_id : null} />}
       <SEOHead
         title={`Table ${tableNumber || ''} - Player Display | Club Commander`}
         description="Read-Only Player Table Display With Live Timers, High Hand, And Service Requests."
@@ -982,8 +1096,9 @@ export default function PlayerTableDisplay() {
           }
         }}
         style={kioskRootStyle}
-        className="relative h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none overflow-hidden flex flex-col">
+        className="relative h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none overflow-y-auto lg:overflow-hidden flex flex-col">
 
+        {!remoteRevoked && <>
         <div onClick={(e) => e.stopPropagation()} className="flex-shrink-0">
           <TabletStatusStrip
             syncStatus={syncStatus}
@@ -1000,11 +1115,11 @@ export default function PlayerTableDisplay() {
         </div>
 
         {/* Header */}
-        <div className="bg-[#0C55C0] px-6 py-3 flex items-center justify-between flex-shrink-0">
+        <div className="cmd-device-band bg-[#0C55C0] px-3 lg:px-6 py-3 flex flex-col lg:flex-row lg:items-center gap-2 justify-between flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <h1 className="text-2xl font-bold text-white">Table {tableNumber}</h1>
+            <h1 className="text-xl lg:text-2xl font-bold text-white shrink-0">Table {tableNumber}</h1>
             <span className="text-sm text-white/85 truncate">
-              {venueName ? `${venueName} · ` : ''}{String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || ''} · {players.length}/{maxSeats}
+              {venueName ? `${venueName} · ` : ''}{table?.game_title || `${String(table?.game_type || 'NLH').toUpperCase()} ${table?.stakes || ''}`} · {players.length}/{maxSeats}
             </span>
             {!isTexas && (
               <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full uppercase tracking-wider font-semibold">
@@ -1017,8 +1132,8 @@ export default function PlayerTableDisplay() {
               </span>
             )}
           </div>
-          <div className="flex items-center gap-3">
-            <p className="text-2xl font-mono font-bold tabular-nums text-white">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xl lg:text-2xl font-mono font-bold tabular-nums text-white">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
             </p>
             <SatinButton variant="secondary"
@@ -1034,7 +1149,7 @@ export default function PlayerTableDisplay() {
         </div>
 
         {/* Dealer + High Hand + Player Service Bar */}
-        <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77] px-5 py-2.5 flex items-center justify-between gap-4 flex-shrink-0">
+        <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77] px-3 lg:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
           <div className="flex items-center gap-4 min-w-0">
             <div className="flex items-center gap-2.5">
               <div className={`w-9 h-9 rounded-full flex items-center justify-center border-2 ${dealer ? 'bg-[#1054AE]/20 border-[#1054AE]/60 text-[#F2F7FF]' : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'} font-bold text-sm`}>
@@ -1060,24 +1175,43 @@ export default function PlayerTableDisplay() {
             )}
           </div>
 
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap w-full lg:w-auto items-stretch gap-2">
+            {lockedPlaqueSeat && (
+              <SatinButton variant="secondary"
+                type="button"
+                data-testid="player-plaque-seat-lock"
+                onClick={(e) => { e.stopPropagation(); setPlaqueSeatUnlocked(true); }}
+                className="px-3 py-2 rounded-lg border border-[#1054AE] text-xs font-bold text-[#F2F7FF]"
+              >
+                Seat {lockedPlaqueSeat} Locked
+              </SatinButton>
+            )}
             <SatinButton variant="secondary"
               type="button"
-              onClick={(e) => { e.stopPropagation(); setServiceType('food'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
+              data-testid="player-tablet-leagues-btn"
+              onClick={(e) => { e.stopPropagation(); setLeaguesDrawerOpen(true); }}
+              className="px-3.5 py-2 rounded-lg border border-[#1054AE]/60 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
+            >
+              <Trophy className="w-4 h-4 text-[#F2F7FF]" />
+              {tabletLang === 'es' ? 'Ligas De Póker' : 'Poker Leagues'}
+            </SatinButton>
+            <SatinButton variant="secondary"
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setServiceType('food'); setServiceSeat(lockedPlaqueSeat || ''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
               <UtensilsCrossed className="w-4 h-4 text-[#F2F7FF]" /> {copy.foodAndDrink}
             </SatinButton>
             <SatinButton variant="primary"
               type="button"
-              onClick={(e) => { e.stopPropagation(); setServiceType('chips'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
+              onClick={(e) => { e.stopPropagation(); setServiceType('chips'); setServiceSeat(lockedPlaqueSeat || ''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg text-xs font-semibold text-white flex items-center gap-1.5 active:bg-[#0A4AA8]"
             >
               <Coins className="w-4 h-4" /> {copy.chipRunner}
             </SatinButton>
             <SatinButton variant="primary"
               type="button"
-              onClick={(e) => { e.stopPropagation(); setServiceType('floor'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
+              onClick={(e) => { e.stopPropagation(); setServiceType('floor'); setServiceSeat(lockedPlaqueSeat || ''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg border border-[#1054AE]/50 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
               <Gavel className="w-4 h-4" /> {copy.tableService}
@@ -1107,9 +1241,9 @@ export default function PlayerTableDisplay() {
         )}
 
         {/* Main: Read-Only Seat Map + Table-Side QR Concierge Card */}
-        <div className="flex-1 flex flex-col lg:flex-row items-center justify-center gap-4 px-5 py-3 overflow-y-auto lg:overflow-hidden">
+        <div className="shrink-0 lg:flex-1 flex flex-col lg:flex-row items-center justify-center gap-4 px-3 lg:px-5 py-3 lg:overflow-hidden">
           <div className="flex-1 w-full flex items-center justify-center min-w-0">
-          <div className="relative w-full max-w-2xl" style={{ aspectRatio: '16/10' }}>
+          <div className="cmd-player-map relative w-full max-w-2xl" style={{ aspectRatio: '16/10' }}>
             {/* Table felt */}
             <div className="absolute inset-[10%] rounded-[50%] bg-[var(--cmd-surface-2)] border-2 border-[#1054AE]/40" />
 
@@ -1117,13 +1251,13 @@ export default function PlayerTableDisplay() {
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center">
               <p className="text-base font-bold text-white/75 uppercase tracking-[0.25em]">Table {tableNumber}</p>
               <p className="text-xs text-[#F2F7FF]/70 font-semibold mt-1">
-                {String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || ''}
+                {table?.game_title || `${String(table?.game_type || 'NLH').toUpperCase()} ${table?.stakes || ''}`}
               </p>
             </div>
 
             {/* Seats */}
             {seatPositions.map(pos => {
-              const player = players.find(p => p.seat_number === pos.seat);
+              const player = players.find(p => Number(p.seat_number) === pos.seat);
               const t = getLiveRemaining(player);
               const isTournPlayer = isTournamentSeat(player);
               const isPendingVerify = isPendingVerificationSeat(player);
@@ -1138,7 +1272,7 @@ export default function PlayerTableDisplay() {
               const missedBlinds = Number(player?.missed_blinds) || 0;
 
               return (
-                <div key={pos.seat} className="absolute flex flex-col items-center"
+                <div key={pos.seat} className="cmd-player-seat absolute flex flex-col items-center"
                   style={{ left: `${pos.x}%`, top: `${pos.y}%`, transform: 'translate(-50%, -50%)' }}>
                   {!player ? (
                     <div className="w-16 h-16 rounded-full bg-white/5 border border-[#445E77]/60 flex flex-col items-center justify-center" aria-label={`Seat ${pos.seat} Open`}>
@@ -1269,7 +1403,8 @@ export default function PlayerTableDisplay() {
               <div className="flex flex-wrap gap-1">
                 <SatinButton variant={conciergeSeat === '' ? 'primary' : 'secondary'}
                   type="button"
-                  onClick={() => setConciergeSeat('')}
+                  disabled={Boolean(lockedPlaqueSeat)}
+                  onClick={() => { if (!lockedPlaqueSeat) setConciergeSeat(''); }}
                   className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
                     conciergeSeat === ''
                       ? 'border-[#1054AE] text-white'
@@ -1282,7 +1417,8 @@ export default function PlayerTableDisplay() {
                   <SatinButton variant={conciergeSeat === s ? 'primary' : 'secondary'}
                     key={s}
                     type="button"
-                    onClick={() => setConciergeSeat(conciergeSeat === s ? '' : s)}
+                    disabled={Boolean(lockedPlaqueSeat) && String(lockedPlaqueSeat) !== s}
+                    onClick={() => { if (!lockedPlaqueSeat) setConciergeSeat(conciergeSeat === s ? '' : s); }}
                     className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
                       conciergeSeat === s
                         ? 'border-[#1054AE] text-white'
@@ -1314,7 +1450,7 @@ export default function PlayerTableDisplay() {
               maxLength={140}
               value={conciergeNote}
               onChange={(e) => setConciergeNote(e.target.value)}
-              placeholder="Quick Note (Drink, Chips, Or Seat Request)..."
+              placeholder="Drink, Chips Or Seat Request"
               aria-label="Concierge Quick Note"
               className="w-full px-3 py-2 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-xs placeholder-[#BDD0E2]/55 focus:outline-none focus:border-[#1054AE]"
             />
@@ -1411,6 +1547,7 @@ export default function PlayerTableDisplay() {
           </div>
         )}
 
+        </>}
         {/* Instant Remote Revoke Wipe Recovery Screen (Zero PII) */}
         {remoteRevoked && (
           <div
@@ -1614,8 +1751,9 @@ export default function PlayerTableDisplay() {
                   <SatinButton variant={serviceSeat === s ? 'primary' : 'secondary'}
                     key={s}
                     type="button"
-                    onClick={() => setServiceSeat(serviceSeat === s ? '' : s)}
-                    className={`py-2 rounded-lg text-sm font-bold border ${serviceSeat === s
+                    disabled={Boolean(lockedPlaqueSeat) && String(lockedPlaqueSeat) !== s}
+                    onClick={() => { if (!lockedPlaqueSeat) setServiceSeat(serviceSeat === s ? '' : s); }}
+                    className={`px-1.5 py-2 rounded-lg text-sm font-bold border ${serviceSeat === s
                       ? 'border-[#1054AE] text-white'
                       : 'border-[#445E77] text-[#BDD0E2]'
                       }`}
@@ -1757,6 +1895,14 @@ export default function PlayerTableDisplay() {
             </div>
           </div>
         </div>
+      )}
+
+      {!remoteRevoked && leaguesDrawerOpen && (
+        <PlayerTableLeaguesDrawer
+          venueId={effectiveVenueId}
+          lang={tabletLang}
+          onClose={() => setLeaguesDrawerOpen(false)}
+        />
       )}
     </>
   );

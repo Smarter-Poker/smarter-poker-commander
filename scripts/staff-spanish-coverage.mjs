@@ -24,14 +24,34 @@
  *   node scripts/staff-spanish-coverage.mjs --json     the same, as JSON
  *   node scripts/staff-spanish-coverage.mjs [files...] other files
  */
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, astUnits, looksLikeCode, wordCount } from './title-case-scan.mjs';
 import { translateString, splitCore } from '../src/lib/commander/staffTranslate.js';
 
+/**
+ * Whole folders, so a new window cannot be left off a list (2026-12-18: the
+ * list below missed Cashier Drawers and seven older cashier windows).
+ */
+const everyFileIn = (dir) => readdirSync(join(ROOT, dir), { recursive: true }).map((name) => `${dir}/${name}`.replaceAll('\\', '/'))
+  .filter((file) => /\.jsx?$/.test(file)).sort();
+
 /** The screens (and the components only they render) whose every visible string must have Spanish. */
 export const SPANISH_COVERED_FILES = [
+  'pages/commander/cashier.js',
+  ...everyFileIn('pages/commander/cashier'),
+  ...everyFileIn('src/components/commander/cashier'),
+  'src/lib/commander/stationCheck.js',
+  'src/components/commander/displays/DisplayWorkflowTabs.jsx',
+  'src/components/commander/displays/CobaltDisplayPreviewTools.jsx',
+  'src/components/commander/shared/CobaltWorkspace.jsx',
+  'src/components/commander/shared/CobaltToolPalette.jsx',
+  'src/components/commander/shared/CobaltToolLink.jsx',
+  'src/lib/commander/cobaltWorkspaceNavigation.js',
+  'src/lib/commander/cobaltWorkspaceTools.js',
+  'src/components/commander/reports/ReportToolCatalog.jsx',
+  'src/components/commander/reports/reportTools.js',
   'pages/commander/settings.js',
   'pages/commander/exports.js',
   'pages/commander/downloads.js',
@@ -43,6 +63,7 @@ export const SPANISH_COVERED_FILES = [
   'pages/commander/reports/staff-activity.js',
   'pages/commander/reports/player-activity.js',
   'pages/commander/analytics.js',
+  'src/components/commander/analytics/AnalyticsVisuals.jsx',
   'pages/commander/reports/table-utilization.js',
   'pages/commander/reports/waitlist-metrics.js',
   'pages/commander/reports/tax-compliance.js',
@@ -53,14 +74,18 @@ export const SPANISH_COVERED_FILES = [
   'pages/commander/responsible-gaming.js',
   'pages/commander/marketplace.js',
   'src/components/commander/settings/PlanBillingPanel.jsx',
+  'src/components/commander/settings/SettingsSecondarySections.jsx',
+  'src/components/commander/settings/RetainedSettingsPanel.jsx',
   'src/components/commander/settings/DeskStationsPanel.jsx',
   'src/components/commander/members/VenueRewards.jsx',
   'src/components/commander/members/RewardProgramCustomizer.jsx',
   'src/components/commander/members/QuickRenewPanel.jsx',
   'src/components/commander/members/MemberBundleAddon.jsx',
+  'src/components/commander/members/DuplicateMembersPanel.jsx',
   'src/components/commander/security/StaffTwoFactorPanel.jsx',
   'src/components/commander/system/SystemHealthOpsPanel.jsx',
   'src/components/commander/system/SystemDiagnosticsPanels.jsx',
+  'src/components/commander/system/SystemInfoDetails.jsx',
   'src/components/commander/reports/ReportFreshnessBar.jsx',
   'src/components/commander/reports/KpiDrillDownDialog.jsx',
   'src/components/commander/reports/ReportPresetsBar.jsx',
@@ -74,7 +99,7 @@ export const SPANISH_COVERED_FILES = [
   'pages/commander/staff.js',
   'pages/commander/announcements.js',
   'pages/commander/shift-handoff.js',
-  'pages/commander/cashier.js',
+  ...everyFileIn('src/components/commander/shift-handoff'),
   'pages/commander/comps.js',
   'pages/commander/waitlist/desk.js',
   'pages/commander/promotions.js',
@@ -84,6 +109,8 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/settings/ScheduledReportsPanel.jsx',
   'src/components/commander/exports/AccountingConnections.jsx',
   'src/components/commander/reports/CurrencyReportsPanel.jsx',
+  // Cage Exceptions (2026-12-22): manager section inside Daily Summary.
+  'src/components/commander/reports/CageExceptionsSection.jsx',
   // Round 6 (R6-5): 35 operational signed-in staff pages
   'pages/commander/docs/index.js',
   'pages/commander/table-vibes.js',
@@ -113,6 +140,9 @@ export const SPANISH_COVERED_FILES = [
   'pages/commander/notifications.js',
   'pages/commander/time-billing.js',
   'pages/commander/dealers.js',
+  'pages/commander/dealer-rotation.js',
+  'src/components/commander/dealers/PushStringPanel.jsx',
+  'src/components/commander/dealers/DealerRotationModals.jsx',
   'pages/commander/streaming.js',
   'pages/commander/room-presets.js',
   'pages/commander/leaderboard-builder.js',
@@ -120,6 +150,7 @@ export const SPANISH_COVERED_FILES = [
   'pages/commander/tournaments/[id]/settings.js',
   'pages/commander/table-tablets.js',
   'pages/commander/displays/index.js',
+  'src/components/commander/displays/LiveTvHome.jsx',
   // Round 6 (R6-5): child panels rendered inside covered staff screens
   'src/components/commander/tablets/FloorReadinessDiagnosticModal.jsx',
   'src/components/commander/promotions/PromotionsLedgerTab.jsx',
@@ -143,6 +174,18 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/settings/SettingsBillingPanel.jsx',
   'src/components/commander/settings/SettingsMorePanel.jsx',
   'src/components/commander/displays/FireTvProControls.jsx',
+  'src/components/commander/displays/ClockDisplayThemes.jsx',
+  'src/components/commander/displays/ClockPresetTools.jsx',
+  'src/components/commander/displays/ClockRehearsal.jsx',
+  'src/components/commander/displays/ClockSchedulePanel.jsx',
+  'src/components/commander/displays/ClockScreensStrip.jsx',
+  // Clock Builder Phase 6: Build It For Me, accessibility and the builder itself.
+  'src/components/commander/displays/ClockBuildForMe.jsx',
+  'src/components/commander/displays/ClockAccessibilityFields.jsx',
+  'src/components/commander/displays/ClockElementsBuilder.jsx',
+  // Moment animations and per-TV clock layouts (2026-12-14).
+  'src/components/commander/displays/ClockMomentsFields.jsx',
+  'src/components/commander/displays/TvClockLayoutEditor.jsx',
   'vendor/commander-shared/src/components/commander/members/IdCaptureModal.jsx',
 ];
 
@@ -156,6 +199,11 @@ export const SPANISH_COVERED_WHEN_PRESENT = [
   'src/components/commander/exports/AccountingConnections.jsx',
   'src/components/commander/reports/CurrencyReportsPanel.jsx',
   'src/components/commander/members/DeskDisplayPairControl.jsx',
+  // Tournament Clock Builder Phase 5 (2026-12-13): the clock tiles overlay link builder.
+  'src/components/commander/streaming/ClockOverlayLinkPanel.jsx',
+  // Tournament Clock Builder Phase 5 (2026-12-13): sponsor scheduling and the Sponsor Report.
+  'src/components/commander/displays/TvSponsorManagerPanel.jsx',
+  'src/components/commander/displays/SponsorReportPanel.jsx',
 ];
 
 /**
@@ -164,6 +212,8 @@ export const SPANISH_COVERED_WHEN_PRESENT = [
  * belongs here.
  */
 export const SAME_IN_SPANISH = new Set([
+  // Device and browser names on a station's saved check.
+  'Mac', 'Edge', 'Chrome', 'Firefox', 'Safari',
   'Club Commander', 'Smarter.Poker', 'Club Arena', 'commander.smarter.poker/tv', 'CSV', 'JSON', 'PDF', 'QuickBooks', 'QuickBooks Online', 'Xero',
   'Hendon Mob', 'macOS', 'Windows', 'Linux', 'iPad', 'iPhone', 'Android', 'Twilio', 'Stripe',
   'NLH', 'PLO', 'PIN', 'SMS', 'URL', 'ID', 'OK', 'Email', 'Logo', 'Online', 'Total', 'Plan', 'Error',

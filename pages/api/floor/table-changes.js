@@ -381,7 +381,9 @@ export async function resolveTableChangeTransferPreview(
       source_game_id: sourceGame?.id || null,
       source_seat_number: sourceSeat?.seat_number != null ? Number(sourceSeat.seat_number) : null,
       seat_id: sourceSeat?.id || null,
-      source_player_id: sourceSeat?.player_id || queueItem.member_id || null,
+      // The seat's own account only. A request's member_id is a club member id,
+      // and the move refused every player whose seat has no linked account.
+      source_player_id: sourceSeat?.player_id || null,
       source_player_name: sourceSeat?.player_name || queueItem.player_name,
       source_seated_at: sourceSeat?.seated_at || null,
       target_game_id: targetGame?.id || null,

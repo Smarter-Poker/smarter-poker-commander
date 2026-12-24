@@ -158,7 +158,7 @@ test.describe('Commander PIN gate — zero flash when Security Gate is off', () 
       '/commander/close-day',
     ]) {
       await page.goto(route, { waitUntil: 'domcontentloaded' });
-      await expect(page.locator('.cmd-sd-header').first(), `${route}: page rendered`).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator(route === '/commander/dashboard' ? '[data-cobalt-page-header]' : '.cmd-sd-header').first(), `${route}: page rendered`).toBeVisible({ timeout: 15_000 });
       await expect(page.locator('.cmd-pin-gate-overlay'), `${route}: no overlay visible`).toHaveCount(0);
       const flashes = await page.evaluate(() => (window as unknown as { __pinGateFlashCount: number }).__pinGateFlashCount);
       expect(flashes, `${route}: PIN gate overlay must NEVER flash in DOM when Security Gate is off`).toBe(0);
@@ -171,7 +171,7 @@ test.describe('Commander PIN gate — zero flash when Security Gate is off', () 
         if (w.next?.router?.push) await w.next.router.push(dest);
       }, spaRoute);
       await page.waitForURL((u) => u.pathname === spaRoute, { timeout: 10_000 });
-      await expect(page.locator('.cmd-sd-header').first(), `SPA ${spaRoute}: page rendered`).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator(spaRoute === '/commander/dashboard' ? '[data-cobalt-page-header]' : '.cmd-sd-header').first(), `SPA ${spaRoute}: page rendered`).toBeVisible({ timeout: 15_000 });
       await expect(page.locator('.cmd-pin-gate-overlay'), `SPA ${spaRoute}: no overlay`).toHaveCount(0);
     }
     const spaFlashes = await page.evaluate(() => (window as unknown as { __pinGateFlashCount: number }).__pinGateFlashCount);

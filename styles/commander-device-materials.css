@@ -116,8 +116,8 @@
   ) .cmd-sd-header__scene,
   .cmd-sd img:is(
     [src$="/poker-tools/activity.webp"], [src$="/headers/pnm-venues-seal.webp"],
-    [src*="/entry/glass-bridge-scene-"], [src*="/cobalt-edge/operations-"],
-    [src*="/cobalt-edge/floor-"], [src$="/icons/tn-director.webp"]
+    [src*="/entry/glass-bridge-scene-"], [src*="/cobalt-edge/operations-"]:not([src*="-approved-"]),
+    [src*="/cobalt-edge/floor-"]:not([src*="-approved-"]), [src$="/icons/tn-director.webp"]
   ) {
     filter: grayscale(1) sepia(.8) saturate(2.4) hue-rotate(165deg);
   }
@@ -567,3 +567,137 @@
 .tt-backgrounds footer { display: flex; justify-content: flex-end; gap: 10px; }
 .tt-backgrounds footer button { min-height: 44px; }
 @media (max-width: 860px) { .tt-swatches { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+
+/* Entry, pairing and public controls keep their venue colours. Leave output
+   canvases (including chroma) and paper outside the interactive treatment. */
+@media screen {
+  [data-standalone-material] :is(h1,h2,h3) { text-wrap: balance; }
+  [data-standalone-material] :is(.cmd-device-sheet,form,[role="alert"]) { overflow-wrap: anywhere; }
+  [data-standalone-material] :is(.cmd-device-band,.cmd-device-sheet,.cmd-tv-row,.cmd-tv-panel) {
+    font-variant-numeric: tabular-nums;
+  }
+  [data-standalone-material] :is(a,button,input,select,textarea,summary):focus-visible {
+    outline: 3px solid var(--sd-ice);
+    outline-offset: 2px;
+  }
+  [data-standalone-material] .cmd-device-band { border-color: var(--sd-line); }
+  .cmd-pair-board :is([data-tv-pair-code],.cmd-pair-steps > div:last-child) {
+    background-image: var(--sd-navy);
+    box-shadow: var(--sd-panel-depth);
+  }
+  .cmd-sd .wl-desk .wl-topbar { background-image: var(--sd-key-light); box-shadow: var(--sd-row-depth); }
+}
+@media screen and (max-width: 767px) {
+  [data-standalone-material] :is(form, .cmd-device-sheet, main, [role="dialog"]) :is(input:not([type="radio"],[type="checkbox"],[type="range"],[type="hidden"]),select,textarea) {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    font-size: max(1rem,16px);
+  }
+  [data-standalone-material] :is(.cmd-device-key,.cmd-device-close,.cmd-satin-btn,.cmd-satin-chip):not(:where(
+    [data-tv-stage-canvas="scaled"] *, [data-artwork="approved-global-header"] *,
+    .ca-seat *, .tt-premium *, [data-variant="card"], .rounded-full
+  )) {
+    min-height: 44px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  [data-standalone-material] .cmd-device-sheet {
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 12px;
+  }
+  [data-standalone-material] .cmd-device-band :is(button,a[href]) { flex-shrink: 0; }
+  /* Dock the switch beside the centered public logo, clear of passes and balances. */
+  .commander-public-screen--with-header .cmd-public-theme-pill {
+    top: calc(var(--approved-header-safe-top, 0px) + 7px);
+    bottom: auto;
+    z-index: 51;
+    min-height: 44px;
+    padding-inline: 9px;
+  }
+  [data-commander-route="/commander/lobby"] .cmd-device-band:has(.ticker) { padding-right: 94px; }
+  [data-commander-route="/commander/lobby"] .cmd-public-theme-pill { bottom: max(2px,env(safe-area-inset-bottom)); }
+
+  /* Native previews can be narrower than the actual TV. Never change the
+     arrangement inside a scaled desktop broadcast. */
+  [data-tv-stage-canvas="native"] .cmd-pair-board {
+    --pair-columns: minmax(0,1fr);
+    overflow-y: auto;
+    gap: 14px;
+  }
+  .cmd-pair-board :is(header,footer), .cmd-pair-steps ol + div {
+    flex-wrap: wrap;
+    gap: 10px;
+    overflow-wrap: anywhere;
+  }
+  [data-tv-stage-canvas="native"] .cmd-pair-board > section { flex: none !important; }
+  [data-tv-stage-canvas="native"] .cmd-pair-steps img { width: min(56vw,220px) !important; height: auto !important; }
+  [data-tv-stage-canvas="native"] .cmd-table-status,
+  [data-tv-stage-canvas="native"] .cmd-table-status > .flex,
+  [data-tv-stage-canvas="native"] .cmd-table-status .flex.gap-4 {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  [data-tv-stage-canvas="native"] .cmd-table-status { padding: 12px; }
+  [data-tv-stage-canvas="native"] .cmd-table-status :is(p,h1) { font-size: 1.25rem; }
+  [data-tv-stage-canvas="native"] .cmd-table-status span { font-size: .92rem; }
+  [data-tv-stage-canvas="native"] [data-tv-live-clock-board] {
+    --clock-pad: 12px;
+    --clock-title: clamp(21px,6vw,32px);
+    overflow-y: auto;
+  }
+  [data-tv-stage-canvas="native"] [data-tv-live-clock-board] > header,
+  [data-tv-stage-canvas="native"] [data-tv-live-clock-board] > header > div:first-child { flex-wrap: wrap; gap: 10px; }
+  [data-tv-stage-canvas="native"] [data-tv-live-clock-board] > main { flex: 1 0 auto !important; }
+  [data-commander-route$="/structure-display"] [data-tv-stage-canvas="native"] .cmd-device-band,
+  [data-commander-route$="/seating-display"] [data-tv-stage-canvas="native"] .cmd-device-band {
+    flex-wrap: wrap; gap: 8px; padding-inline: 10px;
+  }
+  [data-commander-route$="/seating-display"] [data-tv-stage-canvas="native"] .cmd-device-band h1 { white-space: normal; font-size: 1.15rem; }
+  [data-tv-stage-canvas="native"]:has(.cmd-tv-stale-note) [data-tv-live-clock-board] > header { padding-top: 74px !important; }
+  [data-tv-stage-canvas="native"] .cmd-tv-stale-note {
+    top: 6px;
+    right: 8px;
+    max-width: calc(100% - 16px);
+    font-size: .875rem;
+  }
+  [data-lbar-preview] { overflow-y: auto; }
+  [data-lbar-preview] > div, [data-lbar-preview] > footer {
+    flex-direction: column;
+    flex: none;
+    height: auto !important;
+    align-items: stretch !important;
+  }
+  [data-lbar-preview] > div > :first-child { width: 100% !important; height: 320px !important; text-align: center; }
+  [data-lbar-preview] [data-tv-lbar-rail] { width: 100% !important; height: auto !important; }
+  [data-lbar-preview] footer .truncate { white-space: normal; font-size: 1rem; }
+}
+
+@media screen and (max-width: 599px) {
+  /* Leave the seat numbers visible even when all ten places have players. */
+  .cmd-player-map {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    gap: 8px;
+    aspect-ratio: auto !important;
+  }
+  .cmd-player-map > :first-child { inset: 0; border-radius: 18px; }
+  .cmd-player-map > :nth-child(2) {
+    grid-column: 1 / -1;
+    position: relative;
+    top: auto;
+    left: auto;
+    transform: none;
+    padding-top: 10px;
+  }
+  .cmd-player-map .cmd-player-seat {
+    position: relative;
+    inset: auto !important;
+    transform: none !important;
+    padding-bottom: 6px;
+    min-width: 0;
+  }
+  .cmd-player-map .cmd-player-seat > span { max-width: 100%; }
+}

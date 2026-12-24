@@ -1,3 +1,5 @@
+import { respondToTrustDbError } from './trustDbError';
+
 const RESPONSES = {
   UNAUTHORIZED: [401, 'Your Session Is Not Authorized For This Membership Change'],
   INVALID_ACTION: [400, 'That membership action is not supported'],
@@ -53,6 +55,8 @@ export function mapMembershipRpcError(error) {
 }
 
 export function respondToMembershipRpcError(res, error, { includeSuccess = true } = {}) {
+  // Trust refusals (age confirmation, daily limit) read the same on every route.
+  if (respondToTrustDbError(res, error)) return true;
   const mapped = mapMembershipRpcError(error);
   if (!mapped) return false;
 

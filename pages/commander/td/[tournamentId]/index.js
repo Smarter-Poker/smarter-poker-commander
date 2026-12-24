@@ -1,5 +1,6 @@
 import styles from '../../../../styles/Director.module.css';
 import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
+import { useToolShown } from '../../../../src/hooks/useToolShown';
 import { DirectorNav, PhotoKey } from '../../../../src/components/commander/td/DirectorUI';
 /**
  * Tournament Director - Control Center
@@ -12,6 +13,7 @@ import { DirectorNav, PhotoKey } from '../../../../src/components/commander/td/D
 import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -29,6 +31,8 @@ import {
   Bell, Coffee, Hand, Megaphone, Send, CheckCircle2, TrendingUp
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
+import { useDirectorTables } from '../../../../src/hooks/useDirectorTables';
+import AlternatesDesk from '../../../../src/components/commander/td/AlternatesDesk';
 import { resilientWrite } from '../../../../src/lib/commander/resilientWrite';
 import PageHelp from '../../../../src/components/commander/shared/PageHelp';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
@@ -241,6 +245,9 @@ export default function TDControlCenter() {
   const { tournamentId } = router.query;
   const [floor, setFloor] = useState(null);
   const toolSwitches = useTournamentToolSwitches();
+  // Tool usage for Tournament Settings (once per device per day while the tool is on).
+  useToolShown('exception_radar', toolSwitches.isOn('exception_radar'));
+  const seatRoom = useDirectorTables(tournamentId, floor);
   const [floorConfirmedAt, setFloorConfirmedAt] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -991,6 +998,23 @@ export default function TDControlCenter() {
   );
   const h4hRoundNumber = Math.max(1, Number(h4hState?.round_number) || 1);
 
+  const bossBountyConfig =
+    tournament?.metadata?.freeroll_boss_bounty ||
+    tournament?.settings?.boss_bounty ||
+    tournament?.settings?.freeroll_boss_bounty ||
+    null;
+  const bossBountyTargets = Array.isArray(bossBountyConfig?.targets)
+    ? bossBountyConfig.targets.map((x) => String(x || '').trim()).filter(Boolean)
+    : typeof bossBountyConfig?.target_names === 'string'
+      ? bossBountyConfig.target_names.split(',').map((x) => x.trim()).filter(Boolean)
+      : [];
+  const bossBountyAmount = Math.max(0, Number(bossBountyConfig?.bounty_amount ?? tournament?.bounty_amount ?? 0) || 0);
+  const bossMysteryEnvelopes = Boolean(bossBountyConfig?.mystery_envelopes);
+  const showBossBountyBanner = Boolean(
+    (bossBountyConfig && bossBountyConfig.enabled !== false && (bossBountyTargets.length > 0 || bossBountyAmount > 0 || bossMysteryEnvelopes)) ||
+    Number(tournament?.bounty_amount || 0) > 0
+  );
+
   const handleAnnounceBlinds = () => {
     const msg = buildBlindsAnnouncement(currentBlindRow, displayLevel);
     const voiceId = hasSavedLocalAnnouncerVoice()
@@ -1009,6 +1033,7 @@ export default function TDControlCenter() {
 
   return (
     <CommanderLayout title="Commander - Control Center" backHref="/commander/tournament-controls">
+      {floor?.tournament?.tournament_type === 'mystery_bounty' && <MysteryChestOverlay tournamentId={tournamentId} role="director" request={commanderFetch} />}
       <SEOHead
         title="Commander - Control Center"
         description="Club Commander Poker Room Management Tool."
@@ -1095,6 +1120,40 @@ export default function TDControlCenter() {
                 className="min-h-[36px] px-3 rounded-lg border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1E3A5F] flex-shrink-0">
                 Update
               </SatinButton>
+            </div>
+          </div>
+        )}
+
+        {showBossBountyBanner && (
+          <div className="min-w-0" data-testid="td-boss-bounty-banner">
+            <div className="bg-[#0D192E] border border-[#1054AE]/60 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Trophy className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#F2F7FF]">
+                    Free Roll Boss / Mystery Bounty Target
+                  </p>
+                  <p className="text-xs text-[#BDD0E2] mt-0.5 truncate">
+                    {bossBountyTargets.length > 0
+                      ? `Targets: ${bossBountyTargets.join(', ')}`
+                      : bossMysteryEnvelopes
+                        ? 'Mystery Bounty Envelopes Active For Eliminations'
+                        : 'Bounty Active For Table Eliminations'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                {bossBountyAmount > 0 && (
+                  <span className="rounded-full bg-[#1054AE] px-2.5 py-0.5 text-xs font-extrabold text-[#FFFFFF]">
+                    {`${formatMoney(bossBountyAmount)} Bounty`}
+                  </span>
+                )}
+                {bossMysteryEnvelopes && (
+                  <span className="rounded-full bg-[#132240] border border-[#445E77] px-2.5 py-0.5 text-xs font-bold text-[#F2F7FF]">
+                    Mystery Envelopes
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -1408,26 +1467,14 @@ export default function TDControlCenter() {
           </div>
         )}
 
-        {/* ===== ALTERNATES WAITING ===== */}
-        {stats.players_alternate > 0 && (
-          <div className="min-w-0">
-            <SatinButton variant="primary" onClick={() => router.push(`/commander/td/${tournamentId}/players?tab=alternate`)}
-              className="w-full flex items-center gap-3 px-4 py-3 border border-[#1054AE]/30 rounded-xl active:bg-[#1054AE]/20">
-              <UserPlus className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
-              <div className="flex-1 min-w-0 text-left">
-                <span className="block text-[#F2F7FF] text-sm font-medium">
-                  {stats.players_alternate} Alternate{stats.players_alternate !== 1 ? 's' : ''} Waiting
-                </span>
-                {alternates?.[0] && (
-                  <span className="block text-[#BDD0E2] text-xs truncate">
-                    Next Up: {alternates[0].player_name}
-                  </span>
-                )}
-              </div>
-              <ChevronRight className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-            </SatinButton>
-          </div>
-        )}
+        <AlternatesDesk
+          tournament={tournament}
+          alternates={alternates}
+          room={seatRoom}
+          write={commanderFetch}
+          onToast={setToast}
+          onSeated={() => fetchFloor()}
+        />
 
         {/* ===== SYNCHRONIZED HAND-FOR-HAND TABLE TRACKER ===== */}
         {h4hActive && (

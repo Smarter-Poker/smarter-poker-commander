@@ -34,6 +34,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../src/lib/commander/audit';
 import { patchDeskKeyIfUnchanged, setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import {
+  DEVICE_CREDENTIAL_HEADER,
   DEVICE_CREDENTIAL_TTL_MS,
   PAIRING_CODE_TTL_SECONDS,
   PAIRING_CODE_TTL_MS,
@@ -55,13 +56,16 @@ import {
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { reconcileDealerDownsAndShifts } from '../../../src/lib/commander/dealerReconciliation';
 
 const MAX_PAIRED_DEVICES_TRACKED = 200;
 const PING_TTL_MS = 24 * 60 * 60 * 1000;
 const FLEET_PAIRING_SHEET_MAX_TABLES = 50;
+const FLEET_POWER_MAX_TABLES = 200;
+const POWER_BROADCAST_BATCH_SIZE = 64; // broadcastTableSync caps a single table_numbers payload at 64.
 const FLEET_PAIRING_SHEET_TTL_MS = PAIRING_CODE_TTL_MS;
 const ONLINE_HEARTBEAT_TTL_MS = 2 * 60 * 1000;
-const VALID_CAMERA_PERMISSIONS = new Set(['granted', 'denied', 'prompt', 'unknown']);
+const VALID_CAMERA_PERMISSIONS = new Set(['granted', 'denied', 'prompt', 'unavailable', 'unknown']);
 const VALID_SYNC_MODES = new Set(['live', 'polling', 'offline']);
 const VALID_POWER_MODES = new Set(['dim', 'wake']);
 const REASSIGN_BROADCAST_TIMEOUT_MS = 2000;
@@ -76,6 +80,8 @@ function broadcastReassignedDeviceRevoke({
   fromTable = null,
   toTable,
   deviceId = null,
+  reason = 'device_revoked',
+  reloadIdle = false,
 } = {}) {
   try {
     if (venueId === undefined || venueId === null || venueId === '') return;
@@ -103,10 +109,11 @@ function broadcastReassignedDeviceRevoke({
       venue_id: parsedVenueId,
       tournament_id: null,
       table_number: Number.isFinite(parsedFromTable) ? parsedFromTable : null,
-      reason: 'device_revoked',
-      event_type: 'device_revoked',
+      reason: String(reason || 'device_revoked'),
+      event_type: String(reason || 'device_revoked'),
       ts: Date.now(),
       scope: safeDeviceId ? 'device' : 'table',
+      ...(reloadIdle ? { reload_idle: true } : {}),
     };
     if (safeDeviceId) payload.device_id = safeDeviceId;
     if (Number.isFinite(parsedToTable)) {
@@ -157,6 +164,7 @@ function getSupabase() {
 
 function parseTableNumber(raw) {
   if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'number' && (typeof raw !== 'string' || !/^\d+$/.test(raw.trim()))) return NaN;
   const n = Number(raw);
   return Number.isInteger(n) && n >= 1 && n <= 9999 ? n : NaN;
 }
@@ -202,7 +210,7 @@ export function validateDeviceTelemetry(raw, nowIso = new Date().toISOString()) 
   if (raw.camera_permission !== undefined && raw.camera_permission !== null && raw.camera_permission !== '') {
     const cam = String(raw.camera_permission).trim().toLowerCase();
     if (!VALID_CAMERA_PERMISSIONS.has(cam)) {
-      return { ok: false, error: 'Camera Permission Must Be Granted, Denied, Prompt, Or Unknown' };
+      return { ok: false, error: 'Camera Permission Must Be Granted, Denied, Prompt, Unavailable, Or Unknown' };
     }
     cameraPermission = cam;
   }
@@ -228,6 +236,30 @@ export function validateDeviceTelemetry(raw, nowIso = new Date().toISOString()) 
     appVersion = cleaned || null;
   }
 
+  let cameraMetrics = null;
+  if (raw.camera_metrics && typeof raw.camera_metrics === 'object' && !Array.isArray(raw.camera_metrics)) {
+    const cm = raw.camera_metrics;
+    const engine = cm.engine === 'native' || cm.engine === 'zxing-wasm' ? cm.engine : null;
+    const clampInt = (v, max = 100000) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? Math.min(max, Math.round(n)) : 0;
+    };
+    const avgMs = cm.avg_decode_ms !== null && cm.avg_decode_ms !== undefined && Number.isFinite(Number(cm.avg_decode_ms))
+      ? Math.min(60000, Math.max(0, Math.round(Number(cm.avg_decode_ms))))
+      : null;
+    const lastMs = cm.last_decode_ms !== null && cm.last_decode_ms !== undefined && Number.isFinite(Number(cm.last_decode_ms))
+      ? Math.min(60000, Math.max(0, Math.round(Number(cm.last_decode_ms))))
+      : null;
+    cameraMetrics = {
+      engine,
+      native_decodes: clampInt(cm.native_decodes),
+      wasm_decodes: clampInt(cm.wasm_decodes),
+      avg_decode_ms: avgMs,
+      last_decode_ms: lastMs,
+      error_count: clampInt(cm.error_count),
+    };
+  }
+
   return {
     ok: true,
     telemetry: {
@@ -235,6 +267,7 @@ export function validateDeviceTelemetry(raw, nowIso = new Date().toISOString()) 
       battery_charging: batteryCharging,
       wake_lock: wakeLock,
       camera_permission: cameraPermission,
+      ...(cameraMetrics ? { camera_metrics: cameraMetrics } : {}),
       sync_mode: syncMode,
       app_version: appVersion,
       telemetry_at: nowIso,
@@ -277,11 +310,16 @@ export function extractTelemetryFromConfig(config) {
   );
   if (!hasAnySignal) return null;
 
+  const rawCamMetrics = nested?.camera_metrics && typeof nested.camera_metrics === 'object' && !Array.isArray(nested.camera_metrics)
+    ? nested.camera_metrics
+    : null;
+
   return {
     battery_pct: batteryPct,
     battery_charging: batteryCharging,
     wake_lock: wakeLock,
     camera_permission: cameraPermission,
+    ...(rawCamMetrics ? { camera_metrics: rawCamMetrics } : {}),
     sync_mode: syncMode,
     app_version: appVersion,
     telemetry_at: telemetryAt,
@@ -314,7 +352,7 @@ async function audit(action, staff, metadata, req) {
       : metadata.device_id
         ? `Tablet ${String(metadata.device_id).slice(-8).toUpperCase()}`
         : 'Floor Devices';
-    await logAction(
+    return await logAction(
       { action, category: 'settings' },
       {
         venueId: staff.venue_id,
@@ -331,8 +369,11 @@ async function audit(action, staff, metadata, req) {
   }
 }
 
-function entryMatchesTarget(entry, key, { tableNumber = null, pairingId = null, rawDeviceId = null }) {
+function entryMatchesTarget(entry, key, { tableNumber = null, pairingId = null, rawDeviceId = null, cutoff = null }) {
   if (tableNumber !== null) {
+    // A manager may pair another tablet between the committed cutoff and cleanup.
+    const issuedAt = parseHeartbeatDeviceId(entry?.device_id)?.issued_at ?? Date.parse(entry?.issued_at);
+    if (cutoff !== null && issuedAt > cutoff) return false;
     if (key !== null && Number(key) === tableNumber) return true;
     if (entry && typeof entry === 'object') {
       if (Number(entry.table_number) === tableNumber) return true;
@@ -409,24 +450,30 @@ async function syncRevokedRegistries(supabase, venueId, target, updatedBy) {
  */
 async function recordPairedDeviceBestEffort(supabase, venueId, record, updatedBy) {
   try {
-    const current = await readDeviceRevocationState(supabase, venueId);
-    if (current.error) return;
-    const tc = current.row?.desk_customization?.tc_config;
-    const existing = Array.isArray(tc?.paired_devices) ? tc.paired_devices : [];
-    const next = [
-      record,
-      ...existing.filter((d) => d && d.pairing_id !== record.pairing_id),
-    ].slice(0, MAX_PAIRED_DEVICES_TRACKED);
-    const saved = await patchDeskKeyIfUnchanged(supabase, {
-      venueId,
-      readRow: current.row,
-      path: ['tc_config', 'paired_devices'],
-      value: next,
-      updatedBy,
-    });
-    if (saved.error) {
-      console.warn('[dealer/device-token] paired_devices record warning:', saved.error?.message || saved.error);
+    const hb = parseHeartbeatDeviceId(record.device_id);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const current = await readDeviceRevocationState(supabase, venueId);
+      if (current.error) throw current.error;
+      // Rebuild against the winner's state only after a confirmed write conflict.
+      if (hb && isDeviceCredentialRevoked({ ...hb, kind: 'tablet', venue_id: venueId }, current).revoked) return;
+      const tc = current.row?.desk_customization?.tc_config;
+      const existing = Array.isArray(tc?.paired_devices) ? tc.paired_devices : [];
+      const next = [
+        record,
+        ...existing.filter((d) => d && d.pairing_id !== record.pairing_id),
+      ].slice(0, MAX_PAIRED_DEVICES_TRACKED);
+      const saved = await patchDeskKeyIfUnchanged(supabase, {
+        venueId,
+        readRow: current.row,
+        path: ['tc_config', 'paired_devices'],
+        value: next,
+        updatedBy,
+      });
+      if (saved.conflict) continue;
+      if (saved.error) throw saved.error;
+      return;
     }
+    console.warn('[dealer/device-token] paired_devices registration conflicted');
   } catch (err) {
     console.warn('[dealer/device-token] paired_devices record warning:', err?.message || err);
   }
@@ -506,9 +553,9 @@ async function resolveDeviceTableNumber(supabase, venueId, { pairingId = null, r
  * Best-effort removal of revoked tablet heartbeat row(s) from commander_table_displays
  * so Fleet Status, Needs Attention, and Closeout Checklist update immediately.
  */
-async function cleanupDisplayRows(supabase, venueId, { tableNumber = null, pairingId = null }) {
+async function cleanupDisplayRows(supabase, venueId, { tableNumber = null, pairingId = null, cutoff = null, all = false }) {
   try {
-    if (!pairingId && tableNumber === null) return;
+    if (!all && !pairingId && tableNumber === null) return;
     // Fetch bounded venue tablet rows and match exact pairing_id or table_number in JS
     // so SQL LIKE metacharacters (`_`, `%`) in a pairingId can never wildcard-delete other tablets.
     const { data: rows, error: listErr } = await supabase
@@ -523,6 +570,7 @@ async function cleanupDisplayRows(supabase, venueId, { tableNumber = null, pairi
     }
     const matchedIds = (Array.isArray(rows) ? rows : [])
       .filter((row) => {
+        if (all) return Boolean(row?.id);
         const devId = String(row?.device_id || '');
         if (!devId) return false;
         if (pairingId) {
@@ -530,7 +578,8 @@ async function cleanupDisplayRows(supabase, venueId, { tableNumber = null, pairi
           return parsedPid === pairingId || devId === pairingId;
         }
         const parsed = parseHeartbeatDeviceId(devId);
-        return parsed !== null && Number(parsed.table_number) === Number(tableNumber);
+        return parsed !== null && Number(parsed.table_number) === Number(tableNumber)
+          && (cutoff === null || parsed.issued_at <= cutoff);
       })
       .map((row) => row.id)
       .filter(Boolean);
@@ -561,6 +610,79 @@ async function handleGet(req, res) {
   const sb = getSupabase();
   const now = Date.now();
 
+  const getAction = String(req.query?.action || '').trim().toLowerCase();
+  if (getAction === 'audit_log') {
+    if (denyUnlessRole(res, staff, ['owner', 'manager', 'admin'], 'Tablet Activity Log')) return;
+    const { data: logs, error: logErr } = await sb
+      .from('commander_audit_logs')
+      .select('id, action, actor_name, metadata, created_at')
+      .eq('venue_id', venueId)
+      .in('action', [
+        'tablet_claimed',
+        'tablet_offline_takeover',
+        'tablet_active_replaced',
+        'tablet_fleet_resynced',
+        'tablet_asset_tag_updated',
+        'tablet_dim_schedule_updated',
+        'tablet_fleet_sleep',
+        'tablet_fleet_wake',
+        'tablet_qr_rotated',
+        'tablet_health_digest',
+        'device_credentials_revoked',
+        'device_credential_revoked',
+        'device_paired_via_qr',
+      ])
+      .order('created_at', { ascending: false })
+      .limit(20);
+    if (logErr) {
+      console.warn('[dealer/device-token] GET audit_log error:', logErr.message || logErr);
+      return res.status(200).json({ success: true, data: { events: [] } });
+    }
+    return res.status(200).json({ success: true, data: { events: Array.isArray(logs) ? logs : [] } });
+  }
+
+  if (getAction === 'reconcile_downs') {
+    if (denyUnlessRole(res, staff, ['owner', 'manager', 'admin'], 'Dealer Down Reconciliation')) return;
+    const sinceIso = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+    const [shiftsRes, rotsRes, staffRes] = await Promise.all([
+      sb
+        .from('commander_time_clock')
+        .select('id, staff_id, clock_in, clock_out')
+        .eq('venue_id', venueId)
+        .gte('clock_in', sinceIso)
+        .limit(200),
+      sb
+        .from('commander_dealer_rotations')
+        .select('id, dealer_id, dealer_name, table_number, started_at, ended_at')
+        .eq('venue_id', venueId)
+        .gte('started_at', sinceIso)
+        .limit(500),
+      sb
+        .from('commander_staff')
+        .select('id, display_name, role')
+        .eq('venue_id', venueId)
+        .eq('is_active', true)
+        .limit(300),
+    ]);
+    const staffMap = new Map(
+      (Array.isArray(staffRes.data) ? staffRes.data : []).map((s) => [String(s.id), s])
+    );
+    const dealerShifts = (Array.isArray(shiftsRes.data) ? shiftsRes.data : [])
+      .map((sh) => {
+        const st = staffMap.get(String(sh.staff_id));
+        const role = String(st?.role || '').toLowerCase();
+        if (st && !['dealer', 'dualrate'].includes(role)) return null;
+        return { ...sh, staff_name: st?.display_name || 'Dealer' };
+      })
+      .filter(Boolean);
+    const result = reconcileDealerDownsAndShifts({
+      shifts: dealerShifts,
+      rotations: Array.isArray(rotsRes.data) ? rotsRes.data : [],
+      nowMs: now,
+    });
+    return res.status(200).json({ success: true, data: result });
+  }
+
   const [revocationState, displaysRes] = await Promise.all([
     readDeviceRevocationState(sb, venueId, now),
     sb
@@ -568,7 +690,7 @@ async function handleGet(req, res) {
       .select('device_id, device_name, device_type, is_online, last_heartbeat, config')
       .eq('venue_id', venueId)
       .eq('device_type', 'tablet')
-      .order('last_heartbeat', { ascending: false })
+      .order('last_heartbeat', { ascending: false, nullsFirst: false })
       .limit(500),
   ]);
 
@@ -685,6 +807,8 @@ async function handleGet(req, res) {
       venue_id: venueId,
       devices,
       fleet_power_mode: tcConfig.fleet_power_mode || null,
+      asset_tags: tcConfig.tablet_asset_tags && typeof tcConfig.tablet_asset_tags === 'object' ? tcConfig.tablet_asset_tags : {},
+      dim_schedule: tcConfig.tablet_dim_schedule && typeof tcConfig.tablet_dim_schedule === 'object' ? tcConfig.tablet_dim_schedule : null,
     },
   });
 }
@@ -749,15 +873,22 @@ async function handleHeartbeat(req, res) {
     ? existingDisplay.config
     : {};
   const telemetry = validated.telemetry;
+  const resolvedCameraPermission = telemetry?.camera_permission && telemetry.camera_permission !== 'unknown'
+    ? telemetry.camera_permission
+    : (baseConfig.camera_permission || baseConfig.telemetry?.camera_permission || telemetry?.camera_permission || 'unknown');
   const mergedConfig = telemetry
     ? {
         ...baseConfig,
-        telemetry,
+        telemetry: {
+          ...(baseConfig.telemetry && typeof baseConfig.telemetry === 'object' && !Array.isArray(baseConfig.telemetry) ? baseConfig.telemetry : {}),
+          ...telemetry,
+          camera_permission: resolvedCameraPermission,
+        },
         ...(telemetry.battery_pct !== null ? { battery_pct: telemetry.battery_pct, battery_level: telemetry.battery_pct } : {}),
         ...(telemetry.battery_charging !== null ? { battery_charging: telemetry.battery_charging, is_charging: telemetry.battery_charging } : {}),
         battery_reported_at: nowIso,
         wake_lock: telemetry.wake_lock,
-        camera_permission: telemetry.camera_permission,
+        camera_permission: resolvedCameraPermission,
         sync_mode: telemetry.sync_mode,
         app_version: telemetry.app_version,
         telemetry_at: nowIso,
@@ -1160,6 +1291,32 @@ async function handleRedeemPairingCode(req, res) {
     });
   }
 
+  if (body.exclusive === true) {
+    const callerPairingId = resolveVerifiedCallerTablePairingId(req, venueId, codeTableNumber, current, nowMs);
+    const activeCheck = await findActivePairedTableDevices(sb, venueId, codeTableNumber, current, nowMs, {
+      excludePairingId: callerPairingId,
+      excludeDeviceId: resolvedDeviceId,
+    });
+    if (activeCheck.error) {
+      return res.status(503).json({
+        success: false,
+        error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Verify Table Availability - Try Again' },
+      });
+    }
+    if (activeCheck.devices.length > 0) {
+      const holder = activeCheck.devices[0];
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'TABLE_ALREADY_TAKEN',
+          message: `Table ${codeTableNumber} Is Already Assigned To Another Tablet`,
+          table_number: codeTableNumber,
+          pairing_label: holder.pairing_label || null,
+        },
+      });
+    }
+  }
+
   const nextCfg = {
     ...baseCfg,
     pairing_pending: false,
@@ -1250,6 +1407,14 @@ async function handleRedeemPairingCode(req, res) {
     pairing_nonce: codeNonce,
   }, req);
 
+  broadcastTableSync({
+    venueId,
+    tableNumber: codeTableNumber,
+    reason: 'tablet_paired',
+    event_type: 'tablet_paired',
+    device_id: finalDeviceId,
+  });
+
   return res.status(200).json({
     success: true,
     data: {
@@ -1258,12 +1423,437 @@ async function handleRedeemPairingCode(req, res) {
       credential: token,
       device_id: finalDeviceId,
       pairing_id: pairingId,
+      pairing_label: pairingId ? String(pairingId).slice(-8).toUpperCase() : null,
       venue_id: venueId,
       table_number: codeTableNumber,
       kind: 'tablet',
       expires_at: expiresAtIso,
     },
   });
+}
+
+function resolveVerifiedCallerTablePairingId(req, venueId, tableNumber, revocationState, nowMs = Date.now()) {
+  const rawHeader = req?.headers?.[DEVICE_CREDENTIAL_HEADER];
+  const token = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+  if (typeof token !== 'string' || !token.trim()) return null;
+  const parsed = parseDeviceCredential(token.trim(), nowMs);
+  if (parsed.error || !parsed.credential) return null;
+  const cred = parsed.credential;
+  if (cred.kind !== 'tablet') return null;
+  if (String(cred.venue_id) !== String(venueId)) return null;
+  if (Number(cred.table_number) !== Number(tableNumber)) return null;
+  if (isDeviceCredentialRevoked(cred, revocationState, nowMs).revoked) return null;
+  return cred.pairing_id || null;
+}
+
+/**
+ * If the physical tablet switching tables presents a cryptographically valid,
+ * non-revoked credential for a DIFFERENT table in the same venue, return its
+ * pairing_id and table_number so the server can release the old table position
+ * cleanly upon claiming/redeeming the new table.
+ */
+function resolveVerifiedPreviousTableDevice(req, body, venueId, nextTableNumber, revocationState, nowMs = Date.now()) {
+  const rawHeader = req?.headers?.['x-previous-device-credential'] ?? body?.previous_device_credential;
+  const token = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+  if (typeof token !== 'string' || !token.trim()) return null;
+  const parsed = parseDeviceCredential(token.trim(), nowMs);
+  if (parsed.error || !parsed.credential) return null;
+  const cred = parsed.credential;
+  if (cred.kind !== 'tablet') return null;
+  if (String(cred.venue_id) !== String(venueId)) return null;
+  if (Number(cred.table_number) === Number(nextTableNumber)) return null;
+  if (isDeviceCredentialRevoked(cred, revocationState, nowMs).revoked) return null;
+  return cred.pairing_id ? { pairing_id: cred.pairing_id, table_number: Number(cred.table_number) } : null;
+}
+
+async function findActivePairedTableDevices(
+  sb,
+  venueId,
+  tableNumber,
+  revocationState,
+  nowMs = Date.now(),
+  { excludePairingId = null, excludeDeviceId = null } = {}
+) {
+  const { data: displayRows, error: dispErr } = await sb
+    .from('commander_table_displays')
+    .select('device_id, device_name, is_online, last_heartbeat, config')
+    .eq('venue_id', venueId)
+    .eq('device_type', 'tablet')
+    .limit(500);
+
+  if (dispErr) {
+    console.warn('[dealer/device-token] active table check display error:', dispErr.message || dispErr);
+    return { error: dispErr, devices: [] };
+  }
+
+  const byPairingId = new Map();
+
+  for (const row of Array.isArray(displayRows) ? displayRows : []) {
+    const devId = String(row?.device_id || '');
+    if (!devId || (excludeDeviceId && devId === excludeDeviceId)) continue;
+    const cfg = row?.config && typeof row.config === 'object' && !Array.isArray(row.config) ? row.config : {};
+    if (cfg.pairing_pending === true || cfg.pairing_revoked === true || cfg.revoked === true) continue;
+    const hb = parseHeartbeatDeviceId(devId);
+    if (!hb || Number(hb.table_number) !== Number(tableNumber)) continue;
+    if (hb.issued_at <= 0 || nowMs - hb.issued_at > DEVICE_CREDENTIAL_TTL_MS) continue;
+    if (excludePairingId && hb.pairing_id === excludePairingId) continue;
+    const credLike = {
+      kind: 'tablet',
+      venue_id: String(venueId),
+      table_number: hb.table_number,
+      version: hb.version,
+      issued_at: hb.issued_at,
+      pairing_id: hb.pairing_id,
+    };
+    if (isDeviceCredentialRevoked(credLike, revocationState, nowMs).revoked) continue;
+    byPairingId.set(hb.pairing_id, {
+      device_id: devId,
+      pairing_id: hb.pairing_id,
+      pairing_label: hb.pairing_id.slice(-8).toUpperCase(),
+      table_number: hb.table_number,
+    });
+  }
+
+  const tcConfig = revocationState?.row?.desk_customization?.tc_config && typeof revocationState.row.desk_customization.tc_config === 'object'
+    ? revocationState.row.desk_customization.tc_config
+    : {};
+  const pairedRecords = Array.isArray(tcConfig.paired_devices) ? tcConfig.paired_devices : [];
+  for (const rec of pairedRecords) {
+    if (!rec || typeof rec !== 'object' || rec.status === 'revoked') continue;
+    const pid = rec.pairing_id || extractPairingId(rec.device_id);
+    if (!pid || byPairingId.has(pid)) continue;
+    if (excludePairingId && pid === excludePairingId) continue;
+    if (excludeDeviceId && rec.device_id === excludeDeviceId) continue;
+    const hb = parseHeartbeatDeviceId(rec.device_id);
+    const recTable = Number(rec.table_number ?? hb?.table_number);
+    if (recTable !== Number(tableNumber)) continue;
+    const issuedMs = hb?.issued_at || (rec.issued_at ? Date.parse(rec.issued_at) : nowMs);
+    if (!Number.isFinite(issuedMs) || nowMs - issuedMs > DEVICE_CREDENTIAL_TTL_MS) continue;
+    const credLike = {
+      kind: rec.kind || 'tablet',
+      venue_id: String(venueId),
+      table_number: recTable,
+      version: hb?.version ?? revocationState.version,
+      issued_at: issuedMs,
+      pairing_id: pid,
+    };
+    if (isDeviceCredentialRevoked(credLike, revocationState, nowMs).revoked) continue;
+    byPairingId.set(pid, {
+      device_id: rec.device_id || pid,
+      pairing_id: pid,
+      pairing_label: pid.slice(-8).toUpperCase(),
+      table_number: recTable,
+    });
+  }
+
+  return { error: null, devices: [...byPairingId.values()] };
+}
+
+async function handleClaimTable(req, res) {
+  const staff = await guardStaff(req, res);
+  if (!staff) return;
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  if (body.venue_id !== undefined && body.venue_id !== null && String(body.venue_id).trim() !== '') {
+    if (denyCrossVenue(res, staff, { venue_id: body.venue_id }, 'Claim Table Tablet')) return;
+  }
+
+  const tableNumber = parseTableNumber(body.table_number);
+  if (!Number.isInteger(tableNumber) || tableNumber < 1 || tableNumber > 9999) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Is Required To Claim A Table' },
+    });
+  }
+
+  const sb = getSupabase();
+  const nowMs = Date.now();
+  const [{ data: tableRow, error: tableErr }, current] = await Promise.all([
+    sb
+      .from('commander_tables')
+      .select('id, table_number, table_name')
+      .eq('venue_id', staff.venue_id)
+      .eq('table_number', tableNumber)
+      .maybeSingle(),
+    readDeviceRevocationState(sb, staff.venue_id, nowMs),
+  ]);
+
+  if (tableErr) {
+    console.warn('[dealer/device-token] claim_table table lookup error:', tableErr.message || tableErr);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DB_ERROR', message: 'Could Not Verify Venue Table' },
+    });
+  }
+  if (!tableRow) {
+    return res.status(404).json({
+      success: false,
+      error: { code: 'NOT_FOUND', message: `Table ${tableNumber} Was Not Found In This Venue` },
+    });
+  }
+  if (current.error) {
+    console.warn('[dealer/device-token] claim_table revocation read error:', current.error?.message || current.error);
+    return res.status(503).json({
+      success: false,
+      error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Verify Table Availability - Try Again' },
+    });
+  }
+
+  const callerPairingId = resolveVerifiedCallerTablePairingId(req, staff.venue_id, tableNumber, current, nowMs);
+  const previousTableDevice = resolveVerifiedPreviousTableDevice(req, body, staff.venue_id, tableNumber, current, nowMs);
+  const activeCheck = await findActivePairedTableDevices(sb, staff.venue_id, tableNumber, current, nowMs, {
+    excludePairingId: callerPairingId,
+  });
+  if (activeCheck.error) {
+    return res.status(503).json({
+      success: false,
+      error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Verify Table Availability - Try Again' },
+    });
+  }
+  if (activeCheck.devices.length > 0) {
+    const holder = activeCheck.devices[0];
+    return res.status(409).json({
+      success: false,
+      error: {
+        code: 'TABLE_ALREADY_TAKEN',
+        message: `Table ${tableNumber} Is Already Assigned To Another Tablet`,
+        table_number: tableNumber,
+        pairing_label: holder.pairing_label || null,
+      },
+    });
+  }
+
+  if (callerPairingId) {
+    await cleanupDisplayRows(sb, staff.venue_id, { pairingId: callerPairingId });
+  }
+
+  const tableCutoff = Number(current.revoked_table_versions[String(tableNumber)]) || 0;
+  const issuedAt = Math.max(nowMs, tableCutoff + 1);
+  const nowIso = new Date(issuedAt).toISOString();
+
+  let token;
+  try {
+    token = signDeviceCredential({
+      kind: 'tablet',
+      venue_id: staff.venue_id,
+      table_number: tableNumber,
+      version: current.version,
+      issued_at: issuedAt,
+      ...(callerPairingId ? { pairing_id: callerPairingId } : {}),
+    });
+  } catch (signErr) {
+    console.warn('[dealer/device-token] claim_table signing failed:', signErr?.message || signErr);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'SIGNING_UNAVAILABLE', message: 'Could Not Pair This Tablet' },
+    });
+  }
+
+  const parsed = parseDeviceCredential(token, issuedAt);
+  const pairingId = parsed.credential?.pairing_id || callerPairingId || crypto.randomBytes(8).toString('hex');
+  const expiresAtIso = new Date(issuedAt + DEVICE_CREDENTIAL_TTL_MS).toISOString();
+  const finalDeviceId = `paired-${staff.venue_id}-table-${tableNumber}-v${current.version}-${pairingId}-${issuedAt}`;
+
+  const { error: upsertErr } = await sb
+    .from('commander_table_displays')
+    .upsert({
+      device_id: finalDeviceId,
+      venue_id: staff.venue_id,
+      device_name: tableRow.table_name ? `${tableRow.table_name} Tablet` : `Table ${tableNumber} Tablet`,
+      device_type: 'tablet',
+      is_online: true,
+      last_heartbeat: nowIso,
+      config: {
+        table_number: tableNumber,
+        paired_at: nowIso,
+        claimed_via: 'quick_claim',
+      },
+    }, {
+      onConflict: 'device_id',
+      ignoreDuplicates: false,
+    });
+
+  if (upsertErr) {
+    console.warn('[dealer/device-token] claim_table display upsert error:', upsertErr.message || upsertErr);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DB_ERROR', message: 'Could Not Register Table Tablet Assignment' },
+    });
+  }
+
+  // Post-upsert TOCTOU race guard: re-verify no concurrent tablet also claimed
+  // this table during the read-then-write window. Deterministic tie-breaker:
+  // earlier issued_at (or lexicographically smaller device_id) wins; loser rolls back.
+  const postRaceCheck = await findActivePairedTableDevices(sb, staff.venue_id, tableNumber, current, nowMs, {
+    excludePairingId: pairingId,
+    excludeDeviceId: finalDeviceId,
+  });
+  if (!postRaceCheck.error && postRaceCheck.devices.length > 0) {
+    const rival = postRaceCheck.devices.find((d) => {
+      const rivalIssued = Number(d.issued_at || 0);
+      if (rivalIssued > 0 && rivalIssued !== issuedAt) return rivalIssued < issuedAt;
+      return String(d.device_id || '') < String(finalDeviceId);
+    });
+    if (rival) {
+      await cleanupDisplayRows(sb, staff.venue_id, { pairingId });
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'TABLE_ALREADY_TAKEN',
+          message: `Table ${tableNumber} Was Just Claimed By Another Tablet`,
+          table_number: tableNumber,
+          pairing_label: rival.pairing_label || null,
+        },
+      });
+    }
+  }
+
+  // If this physical tablet switched from another table, release its old table back to Open.
+  if (previousTableDevice?.pairing_id) {
+    try {
+      const updatedBy = staff.linked_user_id || staff.user_id || null;
+      await revokeSingleDeviceCredential(sb, staff.venue_id, previousTableDevice.pairing_id, { updatedBy });
+      await syncRevokedRegistries(sb, staff.venue_id, { pairingId: previousTableDevice.pairing_id }, updatedBy);
+      await cleanupDisplayRows(sb, staff.venue_id, { pairingId: previousTableDevice.pairing_id });
+      broadcastTableSync({
+        venueId: staff.venue_id,
+        tableNumber: previousTableDevice.table_number,
+        reason: 'device_revoked',
+        event_type: 'device_revoked',
+      });
+    } catch (prevErr) {
+      console.warn('[dealer/device-token] previous table release warning:', prevErr?.message || prevErr);
+    }
+  }
+
+  await recordPairedDeviceBestEffort(sb, staff.venue_id, {
+    pairing_id: pairingId,
+    device_id: finalDeviceId,
+    table_number: tableNumber,
+    kind: 'tablet',
+    issued_at: nowIso,
+    expires_at: expiresAtIso,
+    status: 'active',
+  }, staff.linked_user_id || staff.user_id || null);
+
+  await audit('tablet_table_claimed', staff, {
+    kind: 'tablet',
+    table_number: tableNumber,
+    device_id: finalDeviceId,
+    pairing_id: pairingId,
+  }, req);
+
+  broadcastTableSync({
+    venueId: staff.venue_id,
+    tableNumber,
+    reason: 'tablet_paired',
+    event_type: 'tablet_paired',
+    device_id: finalDeviceId,
+  });
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      token,
+      device_token: token,
+      credential: token,
+      pairing_id: pairingId,
+      pairing_label: String(pairingId).slice(-8).toUpperCase(),
+      device_id: finalDeviceId,
+      kind: 'tablet',
+      venue_id: staff.venue_id,
+      table_number: tableNumber,
+      expires_at: expiresAtIso,
+    },
+  });
+}
+
+const OFFLINE_TAKEOVER_STALE_MS = 5 * 60 * 1000;
+
+async function handleTakeoverOfflineTable(req, res, { allowActiveReplace = false } = {}) {
+  const manager = await guardManager(req, res);
+  if (!manager) return;
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  if (body.venue_id !== undefined && body.venue_id !== null && String(body.venue_id).trim() !== '') {
+    if (denyCrossVenue(res, manager, { venue_id: body.venue_id }, allowActiveReplace ? 'Replace Active Tablet' : 'Take Over Offline Tablet')) return;
+  }
+
+  const tableNumber = parseTableNumber(body.table_number);
+  if (!Number.isInteger(tableNumber)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Is Required' },
+    });
+  }
+
+  const sb = getSupabase();
+  const nowMs = Date.now();
+  const { data: displayRows, error: dispErr } = await sb
+    .from('commander_table_displays')
+    .select('id, device_id, is_online, last_heartbeat, config')
+    .eq('venue_id', manager.venue_id)
+    .eq('device_type', 'tablet')
+    .limit(500);
+
+  if (dispErr) {
+    console.warn('[dealer/device-token] takeover_offline display check error:', dispErr.message || dispErr);
+    return res.status(503).json({
+      success: false,
+      error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Verify Tablet Status - Try Again' },
+    });
+  }
+
+  const matchingRows = (Array.isArray(displayRows) ? displayRows : []).filter((row) => {
+    const cfgTable = Number(row?.config?.table_number);
+    const parsed = parseHeartbeatDeviceId(row?.device_id);
+    const tNum = Number.isInteger(cfgTable) && cfgTable > 0 ? cfgTable : parsed?.table_number;
+    return Number(tNum) === tableNumber;
+  });
+
+  const recentlyOnline = matchingRows.find((row) => {
+    if (row?.is_online === false) return false;
+    const hbMs = row?.last_heartbeat ? new Date(row.last_heartbeat).getTime() : NaN;
+    return Number.isFinite(hbMs) && (nowMs - hbMs) < OFFLINE_TAKEOVER_STALE_MS;
+  });
+
+  if (recentlyOnline && body.force !== true && !allowActiveReplace) {
+    return res.status(409).json({
+      success: false,
+      error: {
+        code: 'TABLE_ONLINE_ACTIVE',
+        message: `Table ${tableNumber} Tablet Is Still Online - Unlock Or Unpair It First`,
+        table_number: tableNumber,
+      },
+    });
+  }
+
+  const updatedBy = manager.linked_user_id || manager.user_id || null;
+  const revoked = await revokeTableDeviceCredentials(sb, manager.venue_id, tableNumber, { updatedBy });
+  if (revoked.error) {
+    console.warn('[dealer/device-token] takeover_offline revoke failed:', revoked.error?.message || revoked.error);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DB_ERROR', message: 'Could Not Release Existing Tablet - Try Again' },
+    });
+  }
+  await syncRevokedRegistries(sb, manager.venue_id, { tableNumber, cutoff: revoked.revoked_before_ms }, updatedBy);
+  await cleanupDisplayRows(sb, manager.venue_id, { tableNumber, cutoff: revoked.revoked_before_ms });
+  broadcastTableSync({
+    venueId: manager.venue_id,
+    tableNumber,
+    reason: 'device_revoked',
+    event_type: 'device_revoked',
+    scope: 'table',
+  });
+  await audit(
+    allowActiveReplace ? 'tablet_active_replaced' : 'tablet_offline_takeover',
+    manager,
+    { table_number: tableNumber, active_replace: allowActiveReplace },
+    req
+  );
+
+  return await handleClaimTable(req, res);
 }
 
 async function handleFleetPowerMode(req, res) {
@@ -1287,37 +1877,39 @@ async function handleFleetPowerMode(req, res) {
   }
 
   let tableNumbers = null;
-  if (body.table_numbers !== undefined && body.table_numbers !== null) {
+  if (body.table_numbers !== undefined) {
     if (!Array.isArray(body.table_numbers)) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Table Numbers Must Be A List' },
       });
     }
-    if (body.table_numbers.length > 0) {
-      const seen = new Set();
-      const parsed = [];
-      for (const rawNum of body.table_numbers) {
-        const n = parseTableNumber(rawNum);
-        if (!Number.isInteger(n)) {
-          return res.status(400).json({
-            success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'All Table Numbers Must Be Valid Integers' },
-          });
-        }
-        if (!seen.has(n)) {
-          seen.add(n);
-          parsed.push(n);
-        }
-      }
-      if (parsed.length > FLEET_PAIRING_SHEET_MAX_TABLES) {
+    if (body.table_numbers.length === 0) {
+      // An explicitly empty target list never means the entire venue.
+      return res.status(200).json({ success: true, data: {mode, count: 0, table_numbers: []} });
+    }
+    const seen = new Set();
+    const parsed = [];
+    for (const rawNum of body.table_numbers) {
+      const n = parseTableNumber(rawNum);
+      if (!Number.isInteger(n)) {
         return res.status(400).json({
           success: false,
-          error: { code: 'VALIDATION_ERROR', message: `At Most ${FLEET_PAIRING_SHEET_MAX_TABLES} Tables Allowed` },
+          error: { code: 'VALIDATION_ERROR', message: 'All Table Numbers Must Be Valid Integers' },
         });
       }
-      tableNumbers = parsed.sort((a, b) => a - b);
+      if (!seen.has(n)) {
+        seen.add(n);
+        parsed.push(n);
+      }
     }
+    if (parsed.length > FLEET_POWER_MAX_TABLES) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: `At Most ${FLEET_POWER_MAX_TABLES} Tables Allowed` },
+      });
+    }
+    tableNumbers = parsed.sort((a, b) => a - b);
   }
 
   const nowIso = new Date().toISOString();
@@ -1326,24 +1918,24 @@ async function handleFleetPowerMode(req, res) {
   let count = tableNumbers ? tableNumbers.length : 0;
   let shouldBroadcast = true;
 
-  if (!tableNumbers) {
+  if (!tableNumbers || (mode === 'dim' && body.idle_only === true)) {
     if (mode === 'dim') {
-      // Global dim MUST target ONLY idle tables (never status='in_use' and no active game)
-      // so dimming the fleet never blacks out live occupied poker tables.
+      // The floor list can be stale. Narrow it to tables that are still idle.
+      const requested = tableNumbers && new Set(tableNumbers);
       const [tablesResp, gamesResp] = await Promise.all([
         sb
           .from('commander_tables')
           .select('id, table_number, status')
           .eq('venue_id', staff.venue_id)
-          .limit(200),
+          .limit(FLEET_POWER_MAX_TABLES),
         sb
           .from('commander_games')
           .select('table_id, status')
           .eq('venue_id', staff.venue_id)
           .in('status', ['waiting', 'running', 'breaking'])
-          .limit(200),
+          .limit(FLEET_POWER_MAX_TABLES + 1),
       ]);
-      if (tablesResp.error || gamesResp.error) {
+      if (tablesResp.error || gamesResp.error || !Array.isArray(tablesResp.data) || !Array.isArray(gamesResp.data) || gamesResp.data.length > FLEET_POWER_MAX_TABLES) {
         console.warn('[dealer/device-token] fleet_power_mode idle lookup error:', {
           tablesErr: tablesResp.error?.message || null,
           gamesErr: gamesResp.error?.message || null,
@@ -1364,7 +1956,7 @@ async function handleFleetPowerMode(req, res) {
           if (st === 'in_use') return false;
           if (t?.id != null && activeGameTableIds.has(String(t.id))) return false;
           const num = Number(t?.table_number);
-          return Number.isInteger(num) && num > 0;
+          return Number.isInteger(num) && num > 0 && (!requested || requested.has(num));
         })
         .map((t) => Number(t.table_number))
         .sort((a, b) => a - b);
@@ -1399,18 +1991,29 @@ async function handleFleetPowerMode(req, res) {
     updatedBy,
   });
   if (saved.error) {
-    console.warn('[dealer/device-token] fleet_power_mode save warning:', saved.error?.message || saved.error);
+    console.warn('[dealer/device-token] fleet_power_mode save error:', saved.error?.message || saved.error);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DB_ERROR', message: 'Could Not Save Tablet Power Mode' },
+    });
   }
 
   if (shouldBroadcast) {
-    broadcastTableSync({
+    const broadcastPower = (batch) => broadcastTableSync({
       venueId: staff.venue_id,
-      tableNumber: tableNumbers && tableNumbers.length === 1 ? tableNumbers[0] : null,
+      tableNumber: batch?.length === 1 ? batch[0] : null,
       reason: `fleet_power_mode:${mode}`,
       event_type: 'fleet_power_mode',
       mode,
-      table_numbers: tableNumbers,
+      table_numbers: batch,
     });
+    if (!tableNumbers) {
+      broadcastPower(null);
+    } else {
+      for (let i = 0; i < tableNumbers.length; i += POWER_BROADCAST_BATCH_SIZE) {
+        broadcastPower(tableNumbers.slice(i, i + POWER_BROADCAST_BATCH_SIZE));
+      }
+    }
   }
 
   await audit('fleet_power_mode', staff, {
@@ -1437,22 +2040,47 @@ async function handleDelete(req, res) {
 
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const query = req.query && typeof req.query === 'object' ? req.query : {};
+  // A targetless DELETE means every device in this room. Never downgrade a
+  // malformed or contradictory single-device request to a broader scope.
+  const hasDevice = Object.hasOwn(body, 'device_id') || Object.hasOwn(query, 'device_id');
+  const hasTable = Object.hasOwn(body, 'table_number') || Object.hasOwn(query, 'table_number');
   const rawDeviceId = body.device_id ?? query.device_id ?? null;
   const rawTableNumber = body.table_number ?? query.table_number ?? null;
+  const invalidBody = req.body !== undefined && req.body !== ''
+    && (!req.body || typeof req.body !== 'object' || Array.isArray(req.body));
+  const allDevices = body.unpair_all === true && Object.hasOwn(body, 'venue_id')
+    && !hasDevice && !hasTable && !Object.keys(query).length;
+  const invalidTarget = [body, query].some((source) =>
+    (Object.hasOwn(source, 'device_id') && !extractPairingId(source.device_id))
+    || (Object.hasOwn(source, 'table_number') && !Number.isInteger(parseTableNumber(source.table_number)))
+    || Object.keys(source).some(k => !['device_id', 'table_number', 'venue_id'].includes(k) && !(allDevices && k === 'unpair_all'))
+  );
+  if (invalidBody || invalidTarget
+      || (body.device_id && query.device_id && body.device_id !== query.device_id)
+      || (body.table_number && query.table_number && Number(body.table_number) !== Number(query.table_number))
+      || (!hasDevice && !hasTable && !allDevices && (Object.keys(body).length || Object.keys(query).length))) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Invalid Or Conflicting Unpair Target' },
+    });
+  }
+  for (const source of [body, query]) {
+    if (Object.hasOwn(source, 'venue_id') && denyCrossVenue(res, manager, source, 'Paired Devices')) return;
+  }
   const updatedBy = manager.linked_user_id || manager.user_id || null;
   const sb = getSupabase();
 
   // 1. Single-tablet revocation by pairing ID / display device_id
-  if (rawDeviceId !== null && rawDeviceId !== undefined && String(rawDeviceId).trim() !== '') {
-    const pairingId = extractPairingId(String(rawDeviceId));
-    if (!pairingId) {
+  if (hasDevice) {
+    const pairingId = extractPairingId(rawDeviceId);
+    const hb = parseHeartbeatDeviceId(rawDeviceId);
+    const optionalTable = parseTableNumber(rawTableNumber);
+    if (hb && hasTable && hb.table_number !== optionalTable) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Valid Device ID Is Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Device Table Does Not Match Source Table' },
       });
     }
-    const hb = parseHeartbeatDeviceId(String(rawDeviceId));
-    const optionalTable = parseTableNumber(rawTableNumber);
     let resolvedTable = Number.isInteger(optionalTable) ? optionalTable : (hb?.table_number ?? null);
     if (resolvedTable === null) {
       resolvedTable = await resolveDeviceTableNumber(sb, manager.venue_id, {
@@ -1500,14 +2128,8 @@ async function handleDelete(req, res) {
   }
 
   // 2. Per-table revocation (only that table's tablets; other tables stay paired)
-  if (rawTableNumber !== null && rawTableNumber !== undefined && String(rawTableNumber).trim() !== '') {
+  if (hasTable) {
     const tableNum = parseTableNumber(rawTableNumber);
-    if (!Number.isInteger(tableNum)) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Is Required' },
-      });
-    }
     const revoked = await revokeTableDeviceCredentials(sb, manager.venue_id, tableNum, { updatedBy });
     if (revoked.error) {
       console.warn('[dealer/device-token] table revoke failed:', revoked.error?.message || revoked.error);
@@ -1516,8 +2138,9 @@ async function handleDelete(req, res) {
         error: { code: 'DB_ERROR', message: 'Could Not Revoke Table Tablets - Nothing Was Changed, Try Again' },
       });
     }
-    await syncRevokedRegistries(sb, manager.venue_id, { tableNumber: tableNum }, updatedBy);
-    await cleanupDisplayRows(sb, manager.venue_id, { tableNumber: tableNum });
+    const target = { tableNumber: tableNum, cutoff: revoked.revoked_before_ms };
+    await syncRevokedRegistries(sb, manager.venue_id, target, updatedBy);
+    await cleanupDisplayRows(sb, manager.venue_id, target);
     broadcastTableSync({
       venueId: manager.venue_id,
       tableNumber: tableNum,
@@ -1541,7 +2164,7 @@ async function handleDelete(req, res) {
     });
   }
 
-  // 3. Room-wide revocation (unchanged behavior)
+  // 3. Room-wide revocation (unchanged behavior + clean up stale display rows)
   const raised = await raiseDeviceCredentialVersion(sb, manager.venue_id);
   if (raised.error) {
     console.warn('[dealer/device-token] unpair failed:', raised.error?.message || raised.error);
@@ -1550,6 +2173,7 @@ async function handleDelete(req, res) {
       error: { code: 'DB_ERROR', message: 'Could Not Unpair Devices - Nothing Was Changed, Try Again' },
     });
   }
+  await cleanupDisplayRows(sb, manager.venue_id, { all: true });
   broadcastTableSync({
     venueId: manager.venue_id,
     tableNumber: null,
@@ -1573,9 +2197,116 @@ async function handlePatch(req, res) {
   const staff = await guardStaff(req, res);
   if (!staff) return;
   if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Tablet Fleet Actions')) return;
+  if (Object.hasOwn(body, 'venue_id') && denyCrossVenue(res, staff, body, 'Tablet Fleet Actions')) return;
 
   const updatedBy = staff.linked_user_id || staff.user_id || null;
   const sb = getSupabase();
+
+  if (action === 'resync_fleet') {
+    const rawTable = body.table_number;
+    const optTable = (rawTable !== undefined && rawTable !== null && String(rawTable).trim() !== '')
+      ? parseTableNumber(rawTable)
+      : null;
+    if (optTable !== null && !Number.isInteger(optTable)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Is Required' },
+      });
+    }
+    const reloadIdle = body.reload_idle === true;
+    broadcastTableSync({
+      venueId: staff.venue_id,
+      tableNumber: optTable,
+      reason: 'fleet_resync',
+      reloadIdle,
+    });
+    await audit('tablet_fleet_resynced', staff, { table_number: optTable, reload_idle: reloadIdle }, req);
+    return res.status(200).json({
+      success: true,
+      data: { resynced: true, table_number: optTable, reload_idle: reloadIdle, timestamp: new Date().toISOString() },
+    });
+  }
+
+  if (action === 'set_asset_tag') {
+    const tableNum = parseTableNumber(body.table_number);
+    if (!Number.isInteger(tableNum)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Is Required For Asset Tag' },
+      });
+    }
+    const cleanTag = String(body.asset_tag || '').trim().slice(0, 40);
+    const current = await readDeviceRevocationState(sb, staff.venue_id);
+    const existingTags = (current.row?.desk_customization?.tc_config?.tablet_asset_tags && typeof current.row.desk_customization.tc_config.tablet_asset_tags === 'object')
+      ? { ...current.row.desk_customization.tc_config.tablet_asset_tags }
+      : {};
+    if (cleanTag) {
+      existingTags[String(tableNum)] = cleanTag;
+    } else {
+      delete existingTags[String(tableNum)];
+    }
+    await setDeskKey(sb, {
+      venueId: staff.venue_id,
+      path: ['tc_config', 'tablet_asset_tags'],
+      value: existingTags,
+      updatedBy,
+    });
+    await audit('tablet_asset_tag_updated', staff, { table_number: tableNum, asset_tag: cleanTag || null }, req);
+    return res.status(200).json({
+      success: true,
+      data: { table_number: tableNum, asset_tag: cleanTag || null, asset_tags: existingTags },
+    });
+  }
+
+  if (action === 'set_dim_schedule') {
+    const rawSched = body.schedule && typeof body.schedule === 'object' ? body.schedule : {};
+    const clampLvl = (v, fb) => (Number(v) === 50 || Number(v) === 75 || Number(v) === 100 ? Number(v) : fb);
+    const clampHr = (v, fb) => (Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 23 ? Number(v) : fb);
+    const schedule = {
+      enabled: rawSched.enabled === true,
+      dayStartHour: clampHr(rawSched.dayStartHour, 8),
+      eveningStartHour: clampHr(rawSched.eveningStartHour, 19),
+      overnightStartHour: clampHr(rawSched.overnightStartHour, 0),
+      dayLevel: clampLvl(rawSched.dayLevel, 100),
+      eveningLevel: clampLvl(rawSched.eveningLevel, 75),
+      overnightLevel: clampLvl(rawSched.overnightLevel, 50),
+      updated_at: new Date().toISOString(),
+    };
+    await setDeskKey(sb, {
+      venueId: staff.venue_id,
+      path: ['tc_config', 'tablet_dim_schedule'],
+      value: schedule,
+      updatedBy,
+    });
+    broadcastTableSync({
+      venueId: staff.venue_id,
+      tableNumber: null,
+      reason: 'dim_schedule_updated',
+    });
+    await audit('tablet_dim_schedule_updated', staff, { schedule }, req);
+    return res.status(200).json({ success: true, data: { schedule } });
+  }
+
+  if (action === 'sleep_fleet' || action === 'wake_fleet') {
+    const isSleep = action === 'sleep_fleet';
+    const mode = isSleep ? 'dim' : 'wake';
+    await setDeskKey(sb, {
+      venueId: staff.venue_id,
+      path: ['tc_config', 'fleet_power_mode'],
+      value: { mode, updated_at: new Date().toISOString(), by: staff.display_name || staff.id || null },
+      updatedBy,
+    });
+    broadcastTableSync({
+      venueId: staff.venue_id,
+      tableNumber: null,
+      reason: isSleep ? 'fleet_sleep' : 'fleet_wake',
+    });
+    await audit(isSleep ? 'tablet_fleet_sleep' : 'tablet_fleet_wake', staff, { mode }, req);
+    return res.status(200).json({
+      success: true,
+      data: { mode, action, timestamp: new Date().toISOString() },
+    });
+  }
 
   if (action === 'ping') {
     const tableNum = parseTableNumber(body.table_number);
@@ -1585,7 +2316,13 @@ async function handlePatch(req, res) {
         error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Is Required To Ping A Tablet' },
       });
     }
-    const pairingId = body.device_id ? extractPairingId(String(body.device_id)) : null;
+    const pairingId = extractPairingId(body.device_id);
+    if (Object.hasOwn(body, 'device_id') && !pairingId) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Device ID Is Required' },
+      });
+    }
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
 
@@ -1684,9 +2421,9 @@ async function handlePatch(req, res) {
         error: { code: 'VALIDATION_ERROR', message: 'Valid Source Table Number Is Required' },
       });
     }
-    const rawDeviceId = body.device_id ? String(body.device_id).trim() : '';
-    const pairingId = rawDeviceId ? extractPairingId(rawDeviceId) : null;
-    if (rawDeviceId && !pairingId) {
+    const rawDeviceId = typeof body.device_id === 'string' ? body.device_id.trim() : '';
+    const pairingId = extractPairingId(rawDeviceId);
+    if (Object.hasOwn(body, 'device_id') && !pairingId) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Valid Device ID Is Required' },
@@ -1785,8 +2522,9 @@ async function handlePatch(req, res) {
           error: { code: 'DB_ERROR', message: 'Could Not Revoke Prior Table Pairing - Nothing Was Reassigned' },
         });
       }
-      await syncRevokedRegistries(sb, staff.venue_id, { tableNumber: fromTable }, updatedBy);
-      await cleanupDisplayRows(sb, staff.venue_id, { tableNumber: fromTable });
+      const target = { tableNumber: fromTable, cutoff: revoked.revoked_before_ms };
+      await syncRevokedRegistries(sb, staff.venue_id, target, updatedBy);
+      await cleanupDisplayRows(sb, staff.venue_id, target);
     }
 
     // 3. Read fresh revocation state & mint a 15-minute single-use pairing_code + pairing_url for to_table
@@ -1925,10 +2663,89 @@ export default async function handler(req, res) {
     if (postAction === 'fleet_pairing_sheet') return await handleFleetPairingSheet(req, res);
     if (postAction === 'redeem_pairing_code') return await handleRedeemPairingCode(req, res);
     if (postAction === 'fleet_power_mode') return await handleFleetPowerMode(req, res);
+    if (postAction === 'claim_table') return await handleClaimTable(req, res);
+    if (postAction === 'takeover_offline') return await handleTakeoverOfflineTable(req, res);
+    if (postAction === 'replace_active') return await handleTakeoverOfflineTable(req, res, { allowActiveReplace: true });
+    if (postAction === 'rotate_table_qr') {
+      const manager = await guardManager(req, res);
+      if (!manager) return;
+      if (Object.hasOwn(body, 'venue_id') && denyCrossVenue(res, manager, body, 'Rotate Table QR')) return;
+      const tableNum = parseTableNumber(body.table_number);
+      if (!Number.isInteger(tableNum)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Is Required To Rotate QR' },
+        });
+      }
+      const sb = getSupabase();
+      const updatedBy = manager.linked_user_id || manager.user_id || null;
+      const nowMs = Date.now();
+      const revState = await readDeviceRevocationState(sb, manager.venue_id, nowMs);
+      if (revState.error) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Verify Device Registry - Try Again' },
+        });
+      }
+      const revokeRes = await revokeTableDeviceCredentials(sb, manager.venue_id, tableNum, updatedBy);
+      if (revokeRes?.error) {
+        return res.status(500).json({
+          success: false,
+          error: { code: 'REVOKE_FAILED', message: 'Could Not Revoke Prior Table QR' },
+        });
+      }
+      const rotatedDeviceId = `tablet-${manager.venue_id}-table-${tableNum}-${crypto.randomBytes(4).toString('hex')}`;
+      const pairingCode = signPairingCode({
+        device_id: rotatedDeviceId,
+        venue_id: manager.venue_id,
+        table_number: tableNum,
+        version: Number(revState.version) || 0,
+        now: nowMs,
+      });
+      const expiresAt = new Date(nowMs + PAIRING_CODE_TTL_MS).toISOString();
+      await audit('tablet_qr_rotated', manager, { table_number: tableNum, device_id: rotatedDeviceId }, req);
+      return res.status(200).json({
+        success: true,
+        data: {
+          table_number: tableNum,
+          device_id: rotatedDeviceId,
+          pairing_code: pairingCode,
+          pairing_url: `/commander/tablet/${tableNum}?venue=${encodeURIComponent(String(manager.venue_id))}&pair=${encodeURIComponent(pairingCode)}`,
+          expires_at: expiresAt,
+          rotated: true,
+        },
+      });
+    }
+    if (postAction === 'send_health_digest') {
+      const manager = await guardManager(req, res);
+      if (!manager) return;
+      if (Object.hasOwn(body, 'venue_id') && denyCrossVenue(res, manager, body, 'Fleet Health Digest')) return;
+      const summary = String(body.summary || '').trim().slice(0, 1500);
+      const counts = body.counts && typeof body.counts === 'object' ? body.counts : {};
+      // This action's only durable effect is the audit entry. A missing
+      // receipt cannot be treated as an optional audit failure here.
+      const receipt = await audit('tablet_health_digest', manager, { summary, counts }, req);
+      if (!receipt) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'DIGEST_UNCONFIRMED', message: 'Could Not Confirm The Health Digest In The Log' },
+        });
+      }
+      return res.status(200).json({
+        success: true,
+        data: { recorded: true, timestamp: new Date().toISOString(), counts },
+      });
+    }
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
 
+    if (Object.hasOwn(body, 'action') && postAction !== 'pair') {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Unknown Device Action' },
+      });
+    }
     const kind = typeof body.kind === 'string' && body.kind ? body.kind.trim().toLowerCase() : 'tablet';
     if (!['tablet', 'kiosk'].includes(kind)) {
       return res.status(400).json({
@@ -1938,7 +2755,7 @@ export default async function handler(req, res) {
     }
     let tableNumber = null;
     if (kind === 'tablet') {
-      tableNumber = Number(body.table_number);
+      tableNumber = parseTableNumber(body.table_number);
       if (!Number.isInteger(tableNumber) || tableNumber < 1 || tableNumber > 9999) {
         return res.status(400).json({
           success: false,

@@ -112,7 +112,10 @@ function clientWithLikeSupport() {
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => clientWithLikeSupport() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => clientWithLikeSupport() }));
-vi.mock('../../src/lib/apiRateLimit', () => ({
+// 2026-12-20: src/lib/commander/rateLimit.js counts on this limiter now (it ran the
+// vendored one through a re-export shim), so the mock keeps the real counter.
+vi.mock('../../src/lib/apiRateLimit', async (orig) => ({
+  rateLimit: (await orig()).rateLimit,
   applyRateLimit: () => true,
   LIMITS: { read: {}, write: {}, auth: {}, financial: {} },
 }));

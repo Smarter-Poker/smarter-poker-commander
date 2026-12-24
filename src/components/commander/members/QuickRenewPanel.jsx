@@ -8,13 +8,20 @@
  * version changed since the member signed (the server decides; it is
  * /api/commander/members/quick-renew, which posts through the Cashier's
  * commander_purchase_membership).
+ *
+ * The price is the Cashier's own quote (early renewal days, unused-term
+ * credit). A renewal whose answer was lost keeps its key, plan, method and
+ * price on this device until the server settles it, so pressing again can
+ * never sell a second membership. Promo codes and an expired-ID override are
+ * the Cashier's; Open In Cashier takes the member there.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { CreditCard, Lock, Loader2, Printer, ScanLine, ShieldCheck, X, Check, AlertCircle } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, extractErrorMessage } from '../../../lib/commander/apiShape';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { pricedMembershipTiers, autoPrintThermalReceipt } from '../cashier/cashierUtils';
+import { useMembershipQuote } from '../cashier/useMembershipQuote';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 
 const PIN_RE = /^\d{4,6}$/;
@@ -35,13 +42,25 @@ function newOperationId() {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-export default function QuickRenewPanel({ venueId, member, scan, venueLogoUrl, onClose, onRenewed }) {
+const slotFor = (venueId, memberId) => `commander.quickRenew.${JSON.stringify([String(venueId), String(memberId)])}`;
+
+/** The unconfirmed renewal kept on this device, or null. */
+function readPending(slot) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(slot));
+    return saved?.operation && saved.planId && saved.method && Number.isFinite(saved.price) ? saved : null;
+  } catch { return null; }
+}
+
+export default function QuickRenewPanel({ venueId, member, scan, venueLogoUrl, onClose, onRenewed, onOpenCashier }) {
+  const slot = slotFor(venueId, member?.id);
+  const [pending, setPending] = useState(() => readPending(slot));
   const [check, setCheck] = useState(null);
   const [checkError, setCheckError] = useState('');
   const [plans, setPlans] = useState([]);
   const [plansError, setPlansError] = useState('');
-  const [planId, setPlanId] = useState('');
-  const [method, setMethod] = useState('cash');
+  const [planId, setPlanId] = useState(pending?.planId || '');
+  const [method, setMethod] = useState(pending?.method || 'cash');
   const [collected, setCollected] = useState('');
   const [pin, setPin] = useState('');
   const [waiverAccepted, setWaiverAccepted] = useState(false);
@@ -49,7 +68,6 @@ export default function QuickRenewPanel({ venueId, member, scan, venueLogoUrl, o
   const [error, setError] = useState('');
   const [done, setDone] = useState(null);
   const [reprinting, setReprinting] = useState(false);
-  const operation = useRef({ id: null, fingerprint: '' });
   const fullName = `${member?.first_name || ''} ${member?.last_name || ''}`.trim();
 
   useEffect(() => {
@@ -73,24 +91,32 @@ export default function QuickRenewPanel({ venueId, member, scan, venueLogoUrl, o
       const priced = pricedMembershipTiers(raw).filter((t) => t.price > 0 && t.planId);
       setPlans(priced);
       const sameTier = priced.find((p) => String(p.tier || '').toLowerCase() === String(member.membership_tier || '').toLowerCase());
-      if (sameTier) setPlanId(String(sameTier.planId));
+      if (sameTier) setPlanId((current) => current || String(sameTier.planId));
       if (priced.length === 0) setPlansError('No Active Paid Membership Plans Are Configured For This Club.');
     }).catch(() => { if (active) setPlansError('Could Not Reach The Server'); });
     return () => { active = false; };
   }, [venueId, member?.id, member?.membership_tier]);
 
   const plan = plans.find((p) => String(p.planId) === String(planId)) || null;
+  const { membershipQuote, membershipQuoteError, membershipQuoteLoading, setMembershipQuoteAttempt } = useMembershipQuote({
+    venueId, selectedPlayer: member, showMembership: !pending && !done, selectedTier: planId,
+  });
+  const quote = !membershipQuoteLoading && membershipQuote && String(membershipQuote.plan_id) === String(planId)
+    && Number.isFinite(Number(membershipQuote.final_price)) ? membershipQuote : null;
+  const price = pending ? pending.price : (quote ? Number(quote.final_price) : null);
   useEffect(() => {
-    if (plan) setCollected(plan.price.toFixed(2));
-  }, [plan?.planId, plan?.price, method]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (price !== null) setCollected(price.toFixed(2));
+  }, [price, method]);
 
   const parsedCollected = Number(collected);
-  const collectedOk = Boolean(plan) && Number.isFinite(parsedCollected) && parsedCollected >= plan.price && parsedCollected <= 1000000;
-  const changeDue = plan && collectedOk && method === 'cash' ? Math.round((parsedCollected - plan.price) * 100) / 100 : 0;
-  const needsRescan = Boolean(check?.needs_rescan);
+  const collectedOk = Boolean(plan) && price !== null && collected !== '' && Number.isFinite(parsedCollected) && parsedCollected >= price && parsedCollected <= 1000000;
+  const changeDue = collectedOk && method === 'cash' ? Math.round((parsedCollected - price) * 100) / 100 : 0;
+  // The first send already passed these checks; a retry only asks for its answer.
+  const needsRescan = Boolean(check?.needs_rescan) && !pending;
+  const waiverDue = Boolean(check?.waiver_outdated) && !pending;
   const scanReady = Boolean(scan?.id_number && String(scan.id_number).trim().length >= 4 && scan?.id_expiry);
   const ready = Boolean(check) && Boolean(plan) && collectedOk && PIN_RE.test(pin)
-    && (!needsRescan || scanReady) && (!check?.waiver_outdated || waiverAccepted);
+    && (!needsRescan || scanReady) && (!waiverDue || waiverAccepted);
 
   const printReceipt = useCallback(async (receiptTx, isReprint = false) => {
     try {
@@ -102,33 +128,50 @@ export default function QuickRenewPanel({ venueId, member, scan, venueLogoUrl, o
 
   const submit = async () => {
     if (!ready || submitting) return;
+    const sale = pending || { operation: newOperationId(), planId: String(plan.planId), method, price };
+    try {
+      sessionStorage.setItem(slot, JSON.stringify(sale));
+    } catch {
+      setError('This Device Cannot Save A Receipt Key. Renew At The Cashier.');
+      return;
+    }
+    const release = () => { sessionStorage.removeItem(slot); setPending(null); };
     setSubmitting(true);
     setError('');
-    const fingerprint = [member.id, plan.planId, plan.price, method, pin].join('|');
-    if (!operation.current.id || operation.current.fingerprint !== fingerprint) {
-      operation.current = { id: newOperationId(), fingerprint };
-    }
     try {
       const res = await commanderFetch('/api/commander/members/quick-renew', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': `membership_${operation.current.id}` },
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': `membership_${sale.operation}` },
         body: JSON.stringify({
           venue_id: venueId,
           member_id: member.id,
           action: 'renew',
-          plan_id: plan.planId,
-          price: plan.price,
-          payment_method: method,
+          plan_id: sale.planId,
+          price: sale.price,
+          payment_method: sale.method,
           amount_collected: parsedCollected,
           staff_pin: pin,
-          operation_id: operation.current.id,
+          operation_id: sale.operation,
           ...(needsRescan ? { rescan: { id_number: scan?.id_number || '', id_state: scan?.id_state || '', id_expiry: scan?.id_expiry || '' } } : {}),
-          ...(check?.waiver_outdated ? { waiver_accepted: waiverAccepted, waiver_signer_name: fullName } : {}),
+          ...(waiverDue ? { waiver_accepted: waiverAccepted, waiver_signer_name: fullName } : {}),
         }),
       });
       const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) throw new Error(extractErrorMessage(json, 'Renewal Was Not Posted'));
+      if (!res.ok || !json?.success) {
+        // Only the server can say this key is not on the ledger. On a first
+        // send any other 4xx is a refusal too; everything else is unconfirmed.
+        const refused = res.status >= 400 && res.status < 500 && json && json.code !== 'RECEIPT_KEY_CONFLICT';
+        if (json?.not_posted === true || (refused && !pending)) release();
+        else setPending(sale);
+        setError(extractErrorMessage(json, 'Renewal Unconfirmed. Confirm Again To Check It.'));
+        return;
+      }
       const d = apiData(json);
+      release();
+      if (d.voided) {
+        setError('This Membership Receipt Was Already Voided.');
+        return;
+      }
       const expires = d.expires_at
         ? new Date(d.expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
         : '';
@@ -149,8 +192,9 @@ export default function QuickRenewPanel({ venueId, member, scan, venueLogoUrl, o
       setPin('');
       setDone({ receiptTx, printed, planName: d.plan_name || plan.label, expires, changeDue: d.change_due, replayed: Boolean(json.replayed) });
       onRenewed?.({ ...member, ...(d.membership || {}), membership_status: 'active' });
-    } catch (err) {
-      setError(err?.message || 'Renewal Was Not Posted');
+    } catch {
+      setPending(readPending(slot));
+      setError('Renewal Unconfirmed. Confirm Again To Check It.');
     } finally {
       setSubmitting(false);
     }
@@ -220,15 +264,30 @@ export default function QuickRenewPanel({ venueId, member, scan, venueLogoUrl, o
             <ScanLine className="w-3.5 h-3.5" /> ID Re-Scan Required
           </p>
           {check.id_expired && <p className="text-[11px] text-[#BDD0E2]">The ID On File Has Expired. Scan The Player&apos;s Current ID Above.</p>}
-          {check.waiver_outdated && <p className="text-[11px] text-[#BDD0E2]">The Club Waiver Changed Since This Member Signed. Scan Their ID Above.</p>}
+          {waiverDue && <p className="text-[11px] text-[#BDD0E2]">The Club Waiver Changed Since This Member Signed. Scan Their ID Above.</p>}
           <p className="text-[11px] text-[#F2F7FF]">{scanReady ? 'Current ID Scanned.' : 'Waiting For An ID Scan.'}</p>
-          {check.waiver_outdated && (
+          {waiverDue && (
             <label className="flex items-start gap-2 text-[11px] text-[#F2F7FF]">
               <input type="checkbox" checked={waiverAccepted} onChange={(e) => setWaiverAccepted(e.target.checked)} className="mt-0.5" />
               <span>The Player Read And Accepted The Current Club Waiver</span>
             </label>
           )}
         </div>
+      )}
+
+      {pending && (
+        <p className="p-2.5 rounded-lg border border-[#2D53D3] bg-[#2D53D3]/10 text-xs text-[#F2F7FF]" data-testid="quick-renew-pending">
+          The Last Renewal Was Not Confirmed. Confirm Again With The Same PIN To Check It. It Is Never Charged Twice.
+        </p>
+      )}
+      {!pending && planId && membershipQuoteError && (
+        <div className="flex items-center justify-between gap-2" role="alert">
+          <p className="text-[11px] text-[#FCA5A5]">{membershipQuoteError}</p>
+          <SatinButton type="button" size="sm" variant="secondary" onClick={() => setMembershipQuoteAttempt((n) => n + 1)} className="px-2 py-1 text-[11px]">Retry</SatinButton>
+        </div>
+      )}
+      {Number(quote?.upgrade_credit) > 0 && (
+        <p className="text-[11px] text-[#BDD0E2]">Unused Time Credit: {money(quote.upgrade_credit)}</p>
       )}
 
       {plansError && <p className="text-[11px] text-[#FCA5A5]">{plansError}</p>}
@@ -241,7 +300,7 @@ export default function QuickRenewPanel({ venueId, member, scan, venueLogoUrl, o
                 key={p.planId} type="button" size="sm"
                 variant={String(planId) === String(p.planId) ? 'primary' : 'secondary'}
                 onClick={() => { setPlanId(String(p.planId)); setError(''); }}
-                disabled={submitting}
+                disabled={submitting || Boolean(pending)}
                 className="py-2 text-[11px] justify-between"
               >
                 <span className="truncate">{p.label}</span><span className="font-bold">{money(p.price)}</span>
@@ -257,7 +316,7 @@ export default function QuickRenewPanel({ venueId, member, scan, venueLogoUrl, o
             key={m.value} type="button" size="sm"
             variant={method === m.value ? 'primary' : 'secondary'}
             onClick={() => { setMethod(m.value); setError(''); }}
-            disabled={submitting}
+            disabled={submitting || Boolean(pending)}
             className="py-2 text-[11px] justify-center"
           >
             {m.label}
@@ -269,7 +328,7 @@ export default function QuickRenewPanel({ venueId, member, scan, venueLogoUrl, o
         <div>
           <label className="block text-[11px] text-[#BDD0E2] mb-1">Payment Amount Collected</label>
           <input
-            type="number" inputMode="decimal" step="0.01" min={plan?.price || 0}
+            type="number" inputMode="decimal" step="0.01" min={price || 0}
             value={collected} onChange={(e) => { setCollected(e.target.value); setError(''); }}
             aria-label="Payment Amount Collected"
             className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm font-semibold focus:border-[#2D53D3] focus:outline-none"
@@ -297,8 +356,13 @@ export default function QuickRenewPanel({ venueId, member, scan, venueLogoUrl, o
         className="w-full min-h-[44px] justify-center text-sm font-semibold"
       >
         {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />}
-        {plan ? `Confirm PIN, Take ${money(plan.price)} And Print Receipt` : 'Select A Plan'}
+        {plan && price !== null ? `Confirm PIN, Take ${money(price)} And Print Receipt` : (plan ? 'Checking Price' : 'Select A Plan')}
       </SatinButton>
+      {onOpenCashier && !pending && (
+        <SatinButton type="button" size="sm" variant="secondary" disabled={submitting} onClick={onOpenCashier} data-testid="quick-renew-open-cashier" className="w-full justify-center text-xs">
+          Open In Cashier (Promo Code Or Manager Override)
+        </SatinButton>
+      )}
     </SatinPanel>
   );
 }

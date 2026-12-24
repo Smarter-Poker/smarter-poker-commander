@@ -1,0 +1,106 @@
+.header:global(.approved-global-header) { --approved-header-surface-height: 64px; position: sticky; line-height: 1.2; overflow: visible; background: #051323; color: #fff; border-bottom: 1px solid #78b7e1; box-shadow: 0 2px 10px #0b5596; }
+.frame { min-height: 64px; display: flex; align-items: center; gap: 10px; padding: 5px clamp(7px,1vw,18px); background: radial-gradient(ellipse at 46% 100%,#1678b6 0%,transparent 38%),linear-gradient(125deg,#0a304d,#030e1b 58%,#112b44 75%,#061422); box-shadow: inset 0 -2px 5px #1054AE; }
+.icon,.profile,.extras summary { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 38px; width: 38px; height: 38px; border: 1px solid #8ab9d7; border-radius: 50%; color: #f7fbff; background: linear-gradient(#183d5c,#071625 52%,#05111d); box-shadow: inset 0 1px 2px #99c3db,0 2px 4px #0008; padding: 0; cursor: pointer; text-decoration: none; }
+/* Keep the approved marks at their drawn size. The row's vertical
+   padding and half of each inter-key gap also accept the same action. */
+@media (max-width: 900px) {
+  .frame :is(.icon,.profile,.extras summary) { position: relative; }
+  .frame :is(.icon,.profile,.extras summary)::after { content: ""; position: absolute; inset: -6px -2px; }
+}
+.profile img { display: block; object-fit: cover; width: 30px; height: 30px; border-radius: 50%; }
+.hub { display: flex; align-items: center; gap: 7px; color: #fff; white-space: nowrap; font-weight: 750; font-size: clamp(14px,2vw,28px); text-shadow: 0 2px 2px #000; text-decoration: none; border-right: 2px solid #1054AE; padding-inline: 8px 22px; }
+.hub svg { color: #1054AE; flex-shrink: 0; }
+.brand { flex: 1; min-width: 0; color: #f3f6ff; text-decoration: none; font-weight: 800; font-size: clamp(18px,3vw,40px); letter-spacing: -.035em; white-space: nowrap; text-shadow: 0 2px 2px #000,0 -1px 0 #c2dae8; }
+.brand sup { font-size: .4em; vertical-align: super; }
+.venue { display: flex; align-items: center; gap: 9px; padding: 7px 12px; border: 1px solid #F2F7FF; border-radius: 10px; min-height: 40px; min-width: 0; color: #fff; background: #051321; font-weight: 700; cursor: pointer; }
+.venue span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 20vw; }
+.venue svg { flex-shrink: 0; }
+.extras { position: relative; }
+.extras summary { list-style: none; }
+.extras summary::-webkit-details-marker { display: none; }
+.extras > div { position: absolute; top: calc(100% + 8px); right: 0; width: max-content; padding: 7px; background: #061b2b; border: 1px solid #82b3d5; border-radius: 10px; box-shadow: 0 6px 20px #000a; }
+.extras a { display: flex; align-items: center; gap: 8px; color: #fff; padding: 9px; text-decoration: none; }
+.frame :is(a,button,summary):focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+@media(max-width:900px) { .frame { min-height: 58px; gap: 5px; flex-wrap: wrap; }.brand { font-size: clamp(16px,4vw,24px); }.hub { border: 0; padding: 0; }.hub span { font-size: 11px; }.hub svg { width: 20px; }.venue { order: 5; flex: 1; min-height: 34px; }.venue span { max-width: none; }.icon,.profile,.extras summary { flex-basis: 34px; width: 34px; height: 34px; } }
+@media(max-width:420px) { .header[data-commander-header="landing"] .brand { order: 4; flex-basis: 100%; text-align: center; }.frame .hub { flex: 1; }.venue { flex-basis: 100%; } }
+@media(min-width:421px) and (max-width:900px) {
+  .header[data-commander-header="landing"] .venue { flex-basis: 100%; }
+  .header[data-commander-header="landing"] .brand { min-width: max-content; }
+}
+.header[data-commander-header="popup"] .brand { display: flex; align-items: center; gap: 6px; }
+.header[data-commander-header="popup"] .brand svg { color: #1054AE; flex-shrink: 0; }
+.header[data-commander-header="popup"] .brand sup { align-self: flex-start; margin-top: 6px; }
+@media(min-width:901px) {
+  .header[data-commander-header="popup"] .frame > button:first-child { order: 9; }
+}
+
+/* Approved landing masthead: a single metallic band, plain wordmarks and
+   the selected club, help, notifications and profile. No wallet shortcut. */
+.header[data-commander-header="landing"] { --approved-header-surface-height: 54px; }
+.header[data-commander-header="landing"] .frame { min-height: 54px; padding: 3px 10px; gap: 8px; background: radial-gradient(ellipse at 48% 100%,#105089,transparent 50%),linear-gradient(#071b2e,#04101e); }
+.header[data-commander-header="landing"] .hub { border: 0; padding: 0 9px 0 0; font-size: clamp(17px,2.15vw,28px); }
+.header[data-commander-header="landing"] .brand { font-size: clamp(22px,2.85vw,38px); }
+.venueGroup { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.venueGroup h1 { margin: 0; font-size: inherit; min-width: 0; line-height: 1.2; }
+.venue { min-height: 36px; border-color: #72aed7; border-radius: 8px; background: linear-gradient(#102b45,#041221); box-shadow: inset 0 1px 3px #61b8e667; }
+.venueGroup .help { position: relative; display: block; width: 44px; height: 44px; flex: 0 0 44px; }
+.venueGroup .help :global(.sd-header-help) { position: relative; top: 0; right: 0; --sd-help-icon: 34px; }
+@media (min-width: 901px) {
+  .header[data-commander-header="landing"] .hub { flex: 0 0 auto; }
+  .header[data-commander-header="landing"] .venue { min-width: 170px; }
+}
+@media (max-width:900px) {
+  .header[data-commander-header="landing"] .frame { background: linear-gradient(135deg,#0c2b46,#061321 65%,#092d4c); }
+  .header[data-commander-header="landing"] .hub { font-size: 14px; }
+  .header[data-commander-header="landing"] .hub span { font-size: inherit; }
+  .header[data-commander-header="landing"] .brand { font-size: clamp(18px,4vw,26px); }
+  .venueGroup { order: 5; flex: 1 1 100%; }
+  .venueGroup h1 { flex: 1; }
+  .venueGroup .venue { width: 100%; }
+  .venueGroup .venue span { flex: 1; text-align: left; }
+}
+@media(max-width:420px) { .header[data-commander-header="landing"] .brand { order: 4; flex: 1 1 100%; } }
+
+/* The reference's angled chrome is tied to the masthead segments rather
+   than a global gradient crossing the wordmarks when the viewport changes. */
+@media(min-width:1100px) {
+  .header[data-commander-header="landing"] { --approved-header-surface-height: clamp(50px,3.45vw,60px); }
+  .header[data-commander-header="landing"] .frame {
+    position: relative; isolation: isolate; min-height: var(--approved-header-surface-height);
+    display: grid; grid-template-columns: 34px minmax(0,calc(22.5% - 45px)) minmax(0,1fr) auto 34px;
+    gap: 8px; padding: 2px clamp(8px,1vw,18px);
+    background: radial-gradient(ellipse 26% 30% at 42% 100%,#F2F7FF 0%,#F2F7FF 3%,#1054AE 32%,transparent 100%),
+      radial-gradient(ellipse at 42% 100%,#134e86,transparent 50%),
+      linear-gradient(180deg,#071524,#061424 65%,#123452);
+    box-shadow: inset 0 1px #bcdefb55,inset 0 -1px #F2F7FF,0 2px 9px #128fe488;
+  }
+  .header[data-commander-header="landing"] .frame::before,
+  .header[data-commander-header="landing"] .frame::after {
+    content: ''; position: absolute; top: 0; bottom: 0; pointer-events: none; z-index: -1; transform: skewX(-37deg);
+  }
+  .header[data-commander-header="landing"] .frame::before {
+    left: 21.2%; width: 2px; background: linear-gradient(#14518b,#F2F7FF,#F2F7FF);
+    box-shadow: -4px 0 12px #1054AE,0 0 4px #1054AE;
+  }
+  .header[data-commander-header="landing"] .frame::after {
+    left: 58.2%; width: clamp(78px,6.67vw,95px); transform: none; background: var(--commander-masthead-chrome) center/100% 100% no-repeat; mix-blend-mode: screen;
+  }
+  .header[data-commander-header="landing"] .hub { grid-column: 2; justify-content: flex-start; font-family: Arial,system-ui,sans-serif; font-size: clamp(17px,1.77vw,27px); padding: 0; letter-spacing: -.025em; }
+  .header[data-commander-header="landing"] .brand { grid-column: 3; justify-self: start; font-size: clamp(30px,2.78vw,40px); text-shadow: 0 2px 3px #000,0 -1px #dcf0ff; }
+  .header[data-commander-header="landing"] .venueGroup { grid-column: 4; gap: 8px; }
+  .header[data-commander-header="landing"] .venueGroup > a { margin-left: 20px; }
+  .header[data-commander-header="landing"] .venue { width: clamp(184px,19vw,300px); min-height: 36px; justify-content: flex-start; border-radius: 8px; border-color: #8ab9d7; background: linear-gradient(#102b43,#030d18 65%,#0a2238); box-shadow: inset 0 1px 2px #a5d0f288,0 0 4px #36a2f044; }
+  .header[data-commander-header="landing"] .venue span { flex: 1; text-align: left; font-size: clamp(13px,1.12vw,17px); }
+  .header[data-commander-header="landing"] .icon,
+  .header[data-commander-header="landing"] .profile { width: 34px; height: 34px; flex-basis: 34px; }
+  .header[data-commander-header="landing"] .venueGroup > a { border: 0; background: transparent; box-shadow: none; filter: drop-shadow(0 2px 2px #000); }
+  .header[data-commander-header="landing"] .profile { grid-column: 5; }
+}
+
+/* Let the name use two lines before it reaches the adjacent menu key. */
+@media screen and (max-width: 359px) {
+  .header[data-commander-header="subpage"] .brand {
+    white-space: normal;
+    line-height: 1.1;
+  }
+}

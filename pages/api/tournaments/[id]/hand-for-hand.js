@@ -11,6 +11,8 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { isStaleWrite } from '../../../../src/lib/commander/dbErrors';
+import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import {
   resolveTableTabletCaller,
@@ -82,6 +84,89 @@ export function computeHandForHandProgress(activeTables, completedTables) {
   };
 }
 
+const asObject = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
+
+/**
+ * The hand-for-hand record after one action, from the record that is stored now.
+ * Pure. Throws H4H_NOT_ACTIVE when a table reports to a round that was stopped.
+ */
+export function nextHandForHandState(action, {
+  fresh, clockState, readRound = 1, activeTables = [], tableNum = null, bustRecord = null, nowIso
+}) {
+  const now = asObject(fresh);
+  const clock = asObject(clockState);
+  const active = now.active !== undefined ? Boolean(now.active) : Boolean(clock.hand_for_hand);
+  const round = Math.max(1, Number(now.round_number) || 1);
+  const completed = Array.isArray(now.completed_tables) ? now.completed_tables : [];
+  const busts = Array.isArray(now.simultaneous_busts) ? now.simultaneous_busts : [];
+  const startedAt = now.started_at || clock.hand_for_hand_started_at || null;
+
+  if (action === 'start' || action === 'enable') {
+    return { active: true, round_number: 1, completed_tables: [], active_tables: activeTables, simultaneous_busts: [], started_at: nowIso, updated_at: nowIso };
+  }
+  if (action === 'stop' || action === 'disable') {
+    return { active: false, round_number: 0, completed_tables: [], active_tables: activeTables, simultaneous_busts: [], started_at: null, updated_at: nowIso };
+  }
+  if (action === 'clear_h4h_busts') {
+    return { active, round_number: active ? round : 0, completed_tables: active ? completed : [], active_tables: activeTables, simultaneous_busts: [], started_at: startedAt, updated_at: nowIso };
+  }
+  if (action === 'next_hand' || action === 'advance' || action === 'reset_round') {
+    // Two directors pressing together call one new hand, not two.
+    const advanced = round > readRound;
+    return {
+      active: true,
+      round_number: advanced ? round : round + 1,
+      completed_tables: advanced ? completed : [],
+      active_tables: activeTables,
+      simultaneous_busts: advanced ? busts : [],
+      started_at: startedAt || nowIso,
+      updated_at: nowIso
+    };
+  }
+  if (!active) {
+    const err = new Error('Hand-For-Hand Is Not Active');
+    err.code = 'H4H_NOT_ACTIVE';
+    throw err;
+  }
+  const base = { active: true, round_number: round, started_at: startedAt || nowIso, updated_at: nowIso };
+  if (action === 'record_h4h_bust') {
+    const others = bustRecord.entry_id ? busts.filter((b) => String(b?.entry_id || '') !== bustRecord.entry_id) : busts;
+    return { ...base, completed_tables: completed, active_tables: activeTables, simultaneous_busts: [...others, bustRecord].slice(-50) };
+  }
+  const progress = computeHandForHandProgress(
+    activeTables,
+    action === 'table_complete' ? [...completed, tableNum] : completed.filter((t) => Number(t) !== tableNum)
+  );
+  return { ...base, completed_tables: progress.completed_tables, active_tables: progress.active_tables, simultaneous_busts: busts };
+}
+
+/** Change hand-for-hand fields on the live clock, re-reading if it moved. */
+async function writeHandForHandClock(supabase, { tournament, caller, action, apply }) {
+  let row = tournament;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const clock = row.settings?.clock_state ?? null;
+    const { error } = await supabase.rpc('commander_record_clock_correction', {
+      p_tournament_id: tournament.id,
+      p_clock_state: apply(asObject(clock)),
+      p_updates: {},
+      p_expected: { clock_state: clock, status: row.status, current_level: row.current_level ?? null },
+      p_actor_id: caller.staffId || caller.staff?.id || null,
+      p_actor_name: caller.label || null,
+      p_action: `hand_for_hand_${action}`,
+    });
+    if (!error) return { ok: true };
+    if (!isStaleWrite(error)) return { error };
+    const { data: again, error: readErr } = await supabase
+      .from('commander_tournaments')
+      .select('id, status, current_level, settings')
+      .eq('id', tournament.id)
+      .maybeSingle();
+    if (readErr || !again) return { error: readErr || new Error('Tournament Not Found') };
+    row = again;
+  }
+  return { conflict: true };
+}
+
 async function fetchActiveTables(supabase, tournamentId) {
   let rows;
   try {
@@ -112,14 +197,16 @@ async function fetchActiveTables(supabase, tournamentId) {
 
 async function logHandForHandAudit(supabase, { tournament, staff, caller, action, h4hState, progress }) {
   try {
-    const actorType = caller?.access === 'device' ? 'device' : 'staff';
+    // The audit log accepts user, staff, system and api. A tablet is 'system',
+    // and metadata says it was the tablet.
+    const fromDevice = caller?.access === 'device';
     const actorName = caller?.label || staff?.display_name || staff?.name || null;
     const { error: auditErr } = await supabase
       .from('commander_audit_logs')
       .insert({
         venue_id: tournament.venue_id,
         staff_id: caller?.staffId || staff?.id || null,
-        actor_type: actorType,
+        actor_type: fromDevice ? 'system' : 'staff',
         actor_name: actorName,
         action: `hand_for_hand_${action}`,
         action_category: 'tournament',
@@ -129,6 +216,7 @@ async function logHandForHandAudit(supabase, { tournament, staff, caller, action
         status: 'success',
         metadata: {
           tournament_id: tournament.id,
+          ...(fromDevice ? { access: 'device' } : {}),
           active: h4hState.active,
           round_number: h4hState.round_number,
           active_tables: progress.active_tables,
@@ -228,7 +316,7 @@ export default async function handler(req, res) {
     try {
       const { data: tournament, error: tErr } = await supabase
         .from('commander_tournaments')
-        .select('id, venue_id, name, settings')
+        .select('id, venue_id, name, status, current_level, settings')
         .eq('id', tournamentId)
         .maybeSingle();
 
@@ -287,227 +375,162 @@ export default async function handler(req, res) {
       }
 
       const nowIso = new Date().toISOString();
-      let nextH4HState;
-      let updatedClockState = { ...clockState };
-      let nextCurrentMessage = null;
-      let shouldAudit = false;
+      const starting = action === 'start' || action === 'enable';
+      const stopping = action === 'stop' || action === 'disable';
+      const nextHand = action === 'next_hand' || action === 'advance' || action === 'reset_round';
       let actionTableNum = null;
+      let bustRecord = null;
 
-      if (action === 'start' || action === 'enable') {
-        nextH4HState = {
-          active: true,
-          round_number: 1,
-          completed_tables: [],
-          active_tables: activeTables,
-          simultaneous_busts: [],
-          started_at: nowIso,
-          updated_at: nowIso
-        };
-        updatedClockState = {
-          ...clockState,
-          hand_for_hand: true,
-          hand_for_hand_started_at: nowIso
-        };
-        shouldAudit = true;
-      } else if (action === 'stop' || action === 'disable') {
-        nextH4HState = {
-          active: false,
-          round_number: 0,
-          completed_tables: [],
-          active_tables: activeTables,
-          simultaneous_busts: [],
-          started_at: null,
-          updated_at: nowIso
-        };
-        updatedClockState = {
-          ...clockState,
-          hand_for_hand: false,
-          hand_for_hand_started_at: null
-        };
-        shouldAudit = true;
-      } else if (action === 'record_h4h_bust') {
+      if (TABLE_SCOPED_ACTIONS.has(action)) {
         if (!currentActive) {
           return res.status(409).json({
             success: false,
             error: { code: 'H4H_NOT_ACTIVE', message: 'Hand-For-Hand Is Not Active' },
-          });
-        }
-        const bustEntryId = body.entry_id ? String(body.entry_id).trim() : null;
-        const bustPlayerName = typeof body.player_name === 'string' ? body.player_name.trim().slice(0, 120) : '';
-        if (!bustEntryId && !bustPlayerName) {
-          return res.status(400).json({
-            success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'entry_id Or player_name Is Required To Record An H4H Bust' },
           });
         }
         const rawTable = body.table_number !== undefined && body.table_number !== null && body.table_number !== ''
           ? body.table_number
           : (caller.access === 'device' ? caller.tableNumber : null);
         const tableNum = rawTable !== null ? Number(rawTable) : null;
-        if (caller.access === 'device') {
-          if (!Number.isInteger(tableNum) || tableNum <= 0) {
+        const validTable = Number.isInteger(tableNum) && tableNum > 0;
+
+        if (action === 'record_h4h_bust') {
+          const bustEntryId = body.entry_id ? String(body.entry_id).trim() : null;
+          const bustPlayerName = typeof body.player_name === 'string' ? body.player_name.trim().slice(0, 120) : '';
+          if (!bustEntryId && !bustPlayerName) {
             return res.status(400).json({
               success: false,
-              error: { code: 'VALIDATION_ERROR', message: 'Valid Positive Table Number Required' },
+              error: { code: 'VALIDATION_ERROR', message: 'entry_id Or player_name Is Required To Record An H4H Bust' },
+            });
+          }
+          if (caller.access === 'device') {
+            if (!validTable) {
+              return res.status(400).json({
+                success: false,
+                error: { code: 'VALIDATION_ERROR', message: 'Valid Positive Table Number Required' },
+              });
+            }
+            if (denyWrongDeviceTable(res, caller, tableNum)) return;
+          }
+          actionTableNum = validTable ? tableNum : null;
+          bustRecord = {
+            entry_id: bustEntryId,
+            player_name: bustPlayerName || 'Player',
+            table_number: actionTableNum,
+            seat_number: Number.isInteger(Number(body.seat_number)) && Number(body.seat_number) > 0
+              ? Number(body.seat_number)
+              : null,
+            pre_hand_chips: Math.max(0, Math.round(Number(body.pre_hand_chips ?? body.starting_chips ?? 0) || 0)),
+            recorded_at: nowIso,
+          };
+        } else {
+          if (!validTable) {
+            return res.status(400).json({
+              success: false,
+              error: { code: 'VALIDATION_ERROR', message: 'Valid Positive Table Number Required' }
             });
           }
           if (denyWrongDeviceTable(res, caller, tableNum)) return;
-        }
-        actionTableNum = Number.isInteger(tableNum) && tableNum > 0 ? tableNum : null;
 
-        const prevBusts = Array.isArray(existingH4H.simultaneous_busts) ? existingH4H.simultaneous_busts : [];
-        const filteredPrev = bustEntryId
-          ? prevBusts.filter((b) => String(b?.entry_id || '') !== bustEntryId)
-          : prevBusts;
-        const bustRecord = {
-          entry_id: bustEntryId,
-          player_name: bustPlayerName || 'Player',
-          table_number: actionTableNum,
-          seat_number: Number.isInteger(Number(body.seat_number)) && Number(body.seat_number) > 0
-            ? Number(body.seat_number)
-            : null,
-          pre_hand_chips: Math.max(0, Math.round(Number(body.pre_hand_chips ?? body.starting_chips ?? 0) || 0)),
-          recorded_at: nowIso,
-        };
-        nextH4HState = {
-          active: true,
-          round_number: Math.max(1, Number(existingH4H.round_number) || 1),
-          completed_tables: Array.isArray(existingH4H.completed_tables) ? existingH4H.completed_tables : [],
-          active_tables: activeTables,
-          simultaneous_busts: [...filteredPrev, bustRecord].slice(-50),
-          started_at: existingH4H.started_at || clockState.hand_for_hand_started_at || nowIso,
-          updated_at: nowIso
-        };
-        shouldAudit = true;
-      } else if (action === 'clear_h4h_busts') {
-        nextH4HState = {
-          active: currentActive,
-          round_number: currentActive ? Math.max(1, Number(existingH4H.round_number) || 1) : 0,
-          completed_tables: currentActive && Array.isArray(existingH4H.completed_tables) ? existingH4H.completed_tables : [],
-          active_tables: activeTables,
-          simultaneous_busts: [],
-          started_at: existingH4H.started_at || clockState.hand_for_hand_started_at || null,
-          updated_at: nowIso
-        };
-        shouldAudit = true;
-      } else if (action === 'table_complete' || action === 'table_in_progress' || action === 'table_reset') {
-        if (!currentActive) {
-          return res.status(409).json({
-            success: false,
-            error: { code: 'H4H_NOT_ACTIVE', message: 'Hand-For-Hand Is Not Active' },
-          });
-        }
-
-        const rawTable = body.table_number !== undefined && body.table_number !== null && body.table_number !== ''
-          ? body.table_number
-          : (caller.access === 'device' ? caller.tableNumber : null);
-        const tableNum = Number(rawTable);
-        if (!Number.isInteger(tableNum) || tableNum <= 0) {
-          return res.status(400).json({
-            success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Valid Positive Table Number Required' }
-          });
-        }
-        if (denyWrongDeviceTable(res, caller, tableNum)) return;
-
-        let tableAssignedToTournament = activeTables.includes(tableNum);
-        if (!tableAssignedToTournament) {
-          const { data: assignedTbl, error: assignedTblErr } = await supabase
-            .from('commander_tables')
-            .select('id')
-            .eq('venue_id', tournament.venue_id)
-            .eq('tournament_id', tournamentId)
-            .eq('table_number', tableNum)
-            .maybeSingle();
-          if (assignedTblErr) {
-            console.error('[tournaments/hand-for-hand] table assignment lookup failed', {
-              tournamentId, tableNum, code: assignedTblErr.code, message: assignedTblErr.message,
-            });
-            return res.status(500).json({
+          let tableAssignedToTournament = activeTables.includes(tableNum);
+          if (!tableAssignedToTournament) {
+            const { data: assignedTbl, error: assignedTblErr } = await supabase
+              .from('commander_tables')
+              .select('id')
+              .eq('venue_id', tournament.venue_id)
+              .eq('tournament_id', tournamentId)
+              .eq('table_number', tableNum)
+              .maybeSingle();
+            if (assignedTblErr) {
+              console.error('[tournaments/hand-for-hand] table assignment lookup failed', {
+                tournamentId, tableNum, code: assignedTblErr.code, message: assignedTblErr.message,
+              });
+              return res.status(500).json({
+                success: false,
+                error: { code: 'DB_ERROR', message: 'Failed To Verify Tournament Table Assignment' },
+              });
+            }
+            tableAssignedToTournament = Boolean(assignedTbl);
+          }
+          if (!tableAssignedToTournament) {
+            return res.status(403).json({
               success: false,
-              error: { code: 'DB_ERROR', message: 'Failed To Verify Tournament Table Assignment' },
+              error: { code: 'TABLE_NOT_IN_TOURNAMENT', message: 'Table Is Not Assigned To This Tournament' },
             });
           }
-          tableAssignedToTournament = Boolean(assignedTbl);
+          actionTableNum = tableNum;
         }
-        if (!tableAssignedToTournament) {
-          return res.status(403).json({
-            success: false,
-            error: { code: 'TABLE_NOT_IN_TOURNAMENT', message: 'Table Is Not Assigned To This Tournament' },
-          });
-        }
-
-        actionTableNum = tableNum;
-
-        const prevCompleted = Array.isArray(existingH4H.completed_tables)
-          ? existingH4H.completed_tables.map((t) => Number(t)).filter((n) => Number.isInteger(n) && n > 0)
-          : [];
-
-        const nextCompletedRaw = action === 'table_complete'
-          ? [...new Set([...prevCompleted, tableNum])].sort((a, b) => a - b)
-          : prevCompleted.filter((t) => t !== tableNum);
-
-        const progressPreview = computeHandForHandProgress(activeTables, nextCompletedRaw);
-
-        nextH4HState = {
-          active: true,
-          round_number: Math.max(1, Number(existingH4H.round_number) || 1),
-          completed_tables: progressPreview.completed_tables,
-          active_tables: progressPreview.active_tables,
-          simultaneous_busts: Array.isArray(existingH4H.simultaneous_busts) ? existingH4H.simultaneous_busts : [],
-          started_at: existingH4H.started_at || clockState.hand_for_hand_started_at || nowIso,
-          updated_at: nowIso
-        };
-        shouldAudit = true;
-      } else if (action === 'next_hand' || action === 'advance' || action === 'reset_round') {
-        const currentRound = Math.max(1, Number(existingH4H.round_number) || 1);
-        nextH4HState = {
-          active: true,
-          round_number: currentRound + 1,
-          completed_tables: [],
-          active_tables: activeTables,
-          simultaneous_busts: [],
-          started_at: existingH4H.started_at || clockState.hand_for_hand_started_at || nowIso,
-          updated_at: nowIso
-        };
-        if (action === 'next_hand' && body.broadcast_message !== false) {
-          const msgText = (typeof body.message === 'string' && body.message.trim())
-            ? body.message.trim().slice(0, 300)
-            : 'All tables complete — dealers, deal the next hand!';
-          nextCurrentMessage = {
-            id: `h4h_next_${Date.now()}`,
-            type: 'announcement',
-            text: msgText,
-            message: msgText,
-            updated_at: nowIso,
-            created_at: nowIso,
-            expires_at: new Date(Date.now() + 60 * 1000).toISOString(),
-          };
-        }
-        updatedClockState = {
-          ...clockState,
-          hand_for_hand: true,
-          hand_for_hand_started_at: nextH4HState.started_at,
-          ...(nextCurrentMessage ? { current_message: nextCurrentMessage } : {})
-        };
-        shouldAudit = true;
       }
 
-      const nextSettings = {
-        ...settings,
-        clock_state: updatedClockState,
-        hand_for_hand_state: nextH4HState,
-        ...(nextCurrentMessage ? { current_message: nextCurrentMessage } : {})
-      };
+      let nextCurrentMessage = null;
+      if (action === 'next_hand' && body.broadcast_message !== false) {
+        const msgText = (typeof body.message === 'string' && body.message.trim())
+          ? body.message.trim().slice(0, 300)
+          : 'All Tables Complete. Dealers, Deal The Next Hand!';
+        nextCurrentMessage = {
+          id: `h4h_next_${Date.now()}`,
+          type: 'announcement',
+          text: msgText,
+          message: msgText,
+          updated_at: nowIso,
+          created_at: nowIso,
+          expires_at: new Date(Date.now() + 60 * 1000).toISOString(),
+        };
+      }
 
-      const { error: uErr } = await supabase
-        .from('commander_tournaments')
-        .update({ settings: nextSettings })
-        .eq('id', tournamentId);
+      // The clock is written first and only its own fields change: a Pause or a
+      // level change made since this request read the event is kept, not undone.
+      if (starting || stopping || nextHand) {
+        const clockWrite = await writeHandForHandClock(supabase, {
+          tournament,
+          caller,
+          action,
+          apply: (clock) => ({
+            ...clock,
+            hand_for_hand: !stopping,
+            hand_for_hand_started_at: stopping
+              ? null
+              : (starting ? nowIso : (existingH4H.started_at || clock.hand_for_hand_started_at || nowIso)),
+            ...(nextCurrentMessage ? { current_message: nextCurrentMessage } : {}),
+          }),
+        });
+        if (clockWrite.conflict) {
+          return res.status(409).json({ success: false, error: { code: 'CLOCK_CONFLICT', message: 'Clock Changed On Another Device. Review The Current Clock Before Retrying.' } });
+        }
+        if (clockWrite.error) {
+          console.error('[tournaments/hand-for-hand] clock write failed', { tournamentId, action, code: clockWrite.error.code, message: clockWrite.error.message });
+          return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Update Hand-For-Hand State' } });
+        }
+      }
 
-      if (uErr) {
+      // Then the hand-for-hand record, worked out from the row it is written to,
+      // so two tables finishing at the same moment are both counted.
+      let nextH4HState = null;
+      const patched = await applyTournamentSettingsPatch(supabase, {
+        tournamentId,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          nextH4HState = nextHandForHandState(action, {
+            fresh: fresh.hand_for_hand_state,
+            clockState: fresh.clock_state,
+            readRound: Math.max(1, Number(existingH4H.round_number) || 1),
+            activeTables, tableNum: actionTableNum, bustRecord, nowIso,
+          });
+          return {
+            hand_for_hand_state: nextH4HState,
+            ...(nextCurrentMessage ? { current_message: nextCurrentMessage } : {}),
+          };
+        },
+      });
+      if (patched.error?.code === 'H4H_NOT_ACTIVE') {
+        return res.status(409).json({ success: false, error: { code: 'H4H_NOT_ACTIVE', message: 'Hand-For-Hand Is Not Active' } });
+      }
+      if (patched.conflict) {
+        return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      }
+      if (!patched.ok) {
         console.error('[tournaments/hand-for-hand] settings update failed', {
-          tournamentId, action, code: uErr.code, message: uErr.message, details: uErr.details
+          tournamentId, action, code: patched.error?.code, message: patched.error?.message
         });
         return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Update Hand-For-Hand State' } });
       }
@@ -515,16 +538,14 @@ export default async function handler(req, res) {
       const finalActiveTables = nextH4HState.active_tables?.length > 0 ? nextH4HState.active_tables : activeTables;
       const responseData = buildResponseData(nextH4HState, finalActiveTables);
 
-      if (shouldAudit) {
-        await logHandForHandAudit(supabase, {
-          tournament,
-          staff: caller.staff,
-          caller,
-          action,
-          h4hState: nextH4HState,
-          progress: responseData
-        });
-      }
+      await logHandForHandAudit(supabase, {
+        tournament,
+        staff: caller.staff,
+        caller,
+        action,
+        h4hState: nextH4HState,
+        progress: responseData
+      });
 
       broadcastTableSync({
         venueId: tournament.venue_id,

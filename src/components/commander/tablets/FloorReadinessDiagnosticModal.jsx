@@ -418,6 +418,7 @@ export default function FloorReadinessDiagnosticModal({
       const online = Number(tablets.online || 0);
       const offline = Number(tablets.offline || 0);
       const lowBat = Number(tablets.low_battery || 0);
+      const cameraDenied = Number(tablets.camera_denied || 0);
       const details = asArray(tablets.details);
 
       let tStatus = 'ready';
@@ -428,17 +429,18 @@ export default function FloorReadinessDiagnosticModal({
       } else if (online === 0) {
         tStatus = 'error';
         tDetail = `All ${total} Paired Tablets Are Offline (> 5 Min)`;
-      } else if (offline > 0 || lowBat > 0) {
+      } else if (offline > 0 || lowBat > 0 || cameraDenied > 0) {
         tStatus = 'warn';
         const parts = [`${online}/${total} Online`];
         if (offline > 0) parts.push(`${offline} Offline (> 5 Min)`);
         if (lowBat > 0) parts.push(`${lowBat} Low Battery (< 15%)`);
+        if (cameraDenied > 0) parts.push(`${cameraDenied} Camera Blocked`);
         tDetail = parts.join(' · ');
       }
       setTabletsProbe({
         status: tStatus,
         detail: tDetail,
-        tablets: { total_paired: total, online, offline, low_battery: lowBat, details },
+        tablets: { total_paired: total, online, offline, low_battery: lowBat, camera_denied: cameraDenied, details },
       });
     }
 
@@ -636,6 +638,48 @@ export default function FloorReadinessDiagnosticModal({
                         {t.is_online ? <Wifi size={12} aria-hidden="true" /> : <WifiOff size={12} aria-hidden="true" />}
                         {t.is_online ? 'Online' : 'Offline'}
                       </span>
+
+                      {/* Camera Permission Blocked Badge */}
+                      {t.camera_denied && (
+                        <span
+                          title="Allow Camera Access In Browser Settings On This Tablet"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            padding: '3px 8px',
+                            borderRadius: 999,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            background: 'rgba(239, 68, 68, 0.2)',
+                            border: '1px solid rgba(248, 113, 113, 0.65)',
+                            color: '#FCA5A5',
+                          }}
+                        >
+                          Camera Blocked
+                        </span>
+                      )}
+
+                      {/* Slow / Failing Camera Telemetry Badge */}
+                      {!t.camera_denied && t.slow_camera && (
+                        <span
+                          title={`Avg Decode ${t.camera_metrics?.avg_decode_ms ?? '?'}ms · Errors ${t.camera_metrics?.error_count ?? 0}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            padding: '3px 8px',
+                            borderRadius: 999,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            background: 'rgba(16, 84, 174, 0.2)',
+                            border: '1px solid rgba(16, 84, 174, 0.65)',
+                            color: '#F2F7FF',
+                          }}
+                        >
+                          {t.camera_metrics?.avg_decode_ms ? `Slow Camera · ${t.camera_metrics.avg_decode_ms}ms` : 'Slow Camera'}
+                        </span>
+                      )}
 
                       {/* Battery Badge (Icon + Text, Never Color-Only) */}
                       {t.low_battery ? (

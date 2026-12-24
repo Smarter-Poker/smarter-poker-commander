@@ -72,7 +72,7 @@ jobs:
         run: npm install --legacy-peer-deps
       - name: Install Chromium
         if: steps.config.outputs.configured == 'true'
-        run: npx playwright install --with-deps chromium
+        run: bash scripts/ci/install-playwright-browsers.sh chromium
       - name: Playwright - the floor workflow in the production sandbox (signed in)
         id: floor
         if: steps.config.outputs.configured == 'true'

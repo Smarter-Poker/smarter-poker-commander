@@ -10,6 +10,7 @@ import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
+import { respondToHomeGamesDbError } from '../../../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -53,6 +54,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -82,6 +84,7 @@ async function listAnnouncements(req, res, groupId) {
 
     if (membershipErr) {
       console.error('[home-games/announcements] membership check error:', membershipErr.message || membershipErr);
+      if (respondToHomeGamesDbError(res, membershipErr)) return;
       return res.status(500).json({ error: 'Failed To Verify Group Membership' });
     }
 
@@ -118,6 +121,7 @@ async function listAnnouncements(req, res, groupId) {
     return res.status(200).json({ announcements: data });
   } catch (error) {
     console.warn('List announcements error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }
@@ -148,6 +152,7 @@ async function createAnnouncement(req, res, groupId) {
 
     if (membershipErr) {
       console.error('[home-games/announcements] admin check error:', membershipErr.message || membershipErr);
+      if (respondToHomeGamesDbError(res, membershipErr)) return;
       return res.status(500).json({ error: 'Failed To Verify Group Membership' });
     }
 
@@ -205,6 +210,7 @@ async function createAnnouncement(req, res, groupId) {
     return res.status(201).json({ announcement });
   } catch (error) {
     console.warn('Create announcement error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }

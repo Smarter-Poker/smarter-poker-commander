@@ -42,6 +42,7 @@ import { emitBlockedScanSecurityAlert } from '../../src/lib/commander/blockedSca
 import { isCameraStreamLive, releaseCameraStream } from '../../src/lib/commander/cameraLifecycle';
 import { normalizeReceiptKind } from '../../src/lib/commander/receiptVerification';
 import { encodeCode128B, buildCode128Svg } from '../../src/lib/commander/code128Svg';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const ROOT = process.cwd();
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -224,7 +225,7 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
   it('Members page handles QR snap-open, S740 AAMVA PDF417 direct scan, and ?add_from_id=1 handoff', () => {
     const src = read('pages/commander/members.js');
     expect(src).toContain('HARDWARE_SCAN_EVENT');
-    expect(src).toContain('consumePendingAamvaMember');
+    expect(src).toContain('consumePendingIdScan');
     expect(src).toContain('isDriverLicenseScan');
     expect(src).toContain('setShowScanModal(false)');
     expect(src).toContain('/commander/members/${encodeURIComponent(scanned.id)}');
@@ -242,7 +243,8 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
     expect(cashier).toContain("setSeatOrTournMode('register_tournament')");
     expect(cashier).toContain('businessDate={businessDate}');
 
-    const modal = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
+    // The window and the pieces it renders (split 2026-12-18).
+    const modal = readCashierWindow('registration');
     expect(modal).toContain('cashier-title31-scan-alert');
     expect(modal).toContain('/api/commander/cashier/title31');
     expect(modal).toContain('Confirm Re-Entry');
@@ -305,7 +307,7 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
     // A. Single-key shortcuts on Waitlist Desk, Cashier, Tables, and PowerHost guard against S740 hardware bursts
     expect(read('pages/commander/waitlist/desk.js')).toContain('__commanderWedgeBurstUntil');
     expect(read('pages/commander/tables.js')).toContain('__commanderWedgeBurstUntil');
-    expect(read('pages/commander/cashier.js')).toContain('isHardwareWedgeBurstActive');
+    expect(read('src/components/commander/cashier/useCashierShortcuts.js')).toContain('isHardwareWedgeBurstActive');
     expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toContain('isHardwareWedgeBurstActive');
     // B. Budget-tight pages (tables, waitlist/desk) must NOT statically import hardwareWedge.js
     expect(read('pages/commander/tables.js')).not.toContain('lib/commander/hardwareWedge');
@@ -556,6 +558,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     vi.doUnmock('../../src/lib/commander/serviceRoleKey');
     vi.doUnmock('../../src/lib/supabaseServerClient');
     vi.doUnmock('../../src/lib/commander/tableSeatMirror');
+    vi.doUnmock('../../src/lib/commander/audit');
   });
 
   it('mints and verifies rotating CMDV2 mobile pass tokens and fails closed on tampering, wrong venue, or expired screenshots', async () => {
@@ -625,6 +628,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     try {
       const updatedPayloads = [];
       const activityInserts = [];
+      const auditLog = vi.fn().mockResolvedValue(null);
       const memberUuid = '11111111-2222-4333-8444-555555555555';
       const oldQr = 'CMD-1996-OLD12345';
       let liveMember = {
@@ -702,6 +706,9 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
       vi.doMock('../../src/lib/supabaseServerClient', () => ({
         createClient: () => ({ from: makeChain }),
       }));
+      // The shared audit writer has its own client; assert the call without
+      // making an external request from this QR-rotation unit test.
+      vi.doMock('../../src/lib/commander/audit', () => ({ logAudit: auditLog }));
       vi.doMock('../../src/lib/commander/auth', async (importOriginal) => {
         const actual = await importOriginal();
         return {
@@ -757,6 +764,18 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
       expect(res.body?.data?.new_qr).toMatch(/^CMD-1996-[a-f0-9]{8}$/);
       expect(updatedPayloads[0]?.notes).toContain(`[REVOKED_QR:${oldQr}]`);
       expect(activityInserts[0]?.event_type).toBe('qr_card_revoked');
+      expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({
+        venueId: 1996,
+        actorType: 'staff',
+        action: 'member_card_rotated',
+        targetType: 'member',
+        targetId: memberUuid,
+        changes: expect.objectContaining({
+          previous_qr_code: oldQr,
+          new_qr_code: res.body.data.new_qr,
+          reason: 'Lost Card',
+        }),
+      }));
 
       // 1. Old static QR is immediately rejected with 403 CARD_REVOKED
       const staticLookupRes = await lookupVenueMemberByScan({ from: makeChain }, { venueId: 1996, rawInput: oldQr });
@@ -900,7 +919,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     expect(powerHostSrc).toContain('isReceiptVerifyScan');
     expect(powerHostSrc).toContain('isStaffBadgeScan');
     expect(powerHostSrc).toContain('commander-scanner-armed-pill');
-    expect(powerHostSrc).toContain('bottom-3 right-3');
+    expect(powerHostSrc).toContain('data-scanner-status-row');
     expect(powerHostSrc).toContain('pointer-events-none');
     expect(powerHostSrc).toContain('CARD_REVOKED');
     expect(read('src/components/commander/settings/ScannerHardwarePanel.jsx')).toContain('scanner-health-telemetry');
@@ -921,7 +940,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     expect(read('pages/commander/td/[tournamentId]/chips.js')).toContain('chips-print-bag-tags-btn');
     expect(read('pages/commander/td/[tournamentId]/chips.js')).toContain('isBagTagScan');
     expect(read('pages/api/time-clock.js')).toContain('lookupVenueMemberByScan');
-    expect(read('pages/commander/time-clock.js')).toContain('isHardwareWedgeBurstActive');
+    expect(read('pages/commander/time-clock.js')).toContain('usePinPadKeys');
     expect(read('pages/commander/dealers.js')).toContain('enrichedDealersRef');
     expect(read('pages/api/staff/verify-pin.js')).toContain('STAFF_SESSION_REQUIRED');
     expect(read('src/components/commander/comps/tabs/CompsModals.jsx')).toContain('data-wedge-allow-badge="true"');
@@ -1187,9 +1206,11 @@ describe('9. Wave 5 Full QR Ecosystem (LRU Cache, Seat Transfer QR, Security Flo
     expect(read('pages/commander/floor-calls.js')).toContain('runner_qr_deliver');
 
     // Cashier, Player Boxes, Verify-Receipt, TD Chips/Payouts, Promos/High-Hands, Incidents, Kiosk, Displays, Wallet, Members, Shift Handoff
-    expect(read('pages/commander/cashier.js')).toContain('cashier-station-scan-mode');
-    expect(read('pages/commander/cashier.js')).toContain('cashier-preorder-pickup-banner');
-    expect(read('src/components/commander/cashier/CageComplianceDrawer.jsx')).toContain('player-box-dual-custody-strip');
+    expect(read('src/components/commander/cashier/CashierToolsPanel.jsx')).toContain('cashier-station-scan-mode');
+    expect(read('pages/commander/cashier.js')).toContain('<CashierToolsPanel');
+    expect(read('pages/commander/cashier.js')).toContain('<CashierPreorderPickupBanner');
+    expect(read('src/components/commander/cashier/CashierPreorderPickupBanner.jsx')).toContain('cashier-preorder-pickup-banner');
+    expect(read('src/components/commander/cashier/CagePlayerChipVaultTab.jsx')).toContain('player-box-dual-custody-strip');
     expect(read('pages/commander/verify-receipt.js')).toContain('verify-receipt-supervisor-actions');
     expect(read('pages/commander/td/[tournamentId]/chips.js')).toContain('chips-bag-unbag-toggle');
     expect(read('pages/commander/td/[tournamentId]/payouts.js')).toContain('payout_qr_scan');

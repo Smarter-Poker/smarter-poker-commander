@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 152" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="trim" x2="1" y2="0">
+      <stop offset="0.000" stop-color="#865226"/>
+      <stop offset="0.125" stop-color="#e2b572"/>
+      <stop offset="0.250" stop-color="#fff5cd"/>
+      <stop offset="0.375" stop-color="#c7975e"/>
+      <stop offset="0.500" stop-color="#825327"/>
+      <stop offset="0.625" stop-color="#f8d897"/>
+      <stop offset="0.750" stop-color="#fff6d9"/>
+      <stop offset="0.875" stop-color="#cc9a53"/>
+      <stop offset="1.000" stop-color="#653c1b"/>
+    </linearGradient>
+    <linearGradient id="light" x2="0" y2="1">
+      <stop offset="0.000" stop-color="#fff5db"/>
+      <stop offset="0.333" stop-color="#c19a6b"/>
+      <stop offset="0.667" stop-color="#695435"/>
+      <stop offset="1.000" stop-color="#ffeabc"/>
+    </linearGradient>
+    <linearGradient id="face" x2="0" y2="1">
+      <stop offset="0.000" stop-color="#284568"/>
+      <stop offset="0.333" stop-color="#112540"/>
+      <stop offset="0.667" stop-color="#0a192d"/>
+      <stop offset="1.000" stop-color="#071220"/>
+    </linearGradient>
+    <path id="plate" d="M42 6H342Q364 6 369 28L382 117Q385 138 361 138H23Q-1 138 3 117L17 29Q21 6 42 6Z"/>
+  </defs>
+  <use href="#plate" y="11" fill="#080b10" stroke="#191c20" stroke-width="3"/>
+  <use href="#plate" y="8" fill="url(#trim)" stroke="#08080b" stroke-width="3"/>
+  <use href="#plate" y="5" fill="url(#trim)" stroke="url(#trim)" stroke-width="3"/>
+  <use href="#plate" y="3" fill="#080b10" stroke="#100a05" stroke-opacity=".45" stroke-width="4"/>
+  <use href="#plate" fill="url(#trim)" stroke="url(#light)" stroke-width="3"/>
+  <use href="#plate" transform="translate(3 2) scale(.984 .97)" fill="url(#face)" stroke="#06080b" stroke-width="2"/>
+  <use href="#plate" transform="translate(5 4) scale(.974 .94)" fill="none" stroke="url(#light)" stroke-width="1" opacity=".5"/>
+</svg>

@@ -244,3 +244,40 @@ export function compareFrontAndBackId(frontFields, backFields) {
 }
 
 export default { compareFrontAndBackId };
+
+
+// A successful scan is not necessarily a complete identity record.
+const CORE_SCAN_FIELDS = Object.freeze(['first_name', 'last_name', 'date_of_birth', 'id_number', 'id_expiry']);
+export const COMPLETE_ID_SCAN_SCORE = CORE_SCAN_FIELDS.length;
+export function missingIdScanFields(fields) {
+    return CORE_SCAN_FIELDS.filter((key) => !trimOrEmpty(fields?.[key]));
+}
+export function scoreIdScan(record) {
+    return record?.ok ? COMPLETE_ID_SCAN_SCORE - missingIdScanFields(record.fields).length : 0;
+}
+
+/** Supplement only missing printed name/expiry fields from the SAME card.
+ * Both independent identity anchors must agree exactly (allow formatting).
+ * Never overwrite a decoded barcode field or hide an OCR/barcode mismatch.
+ */
+export function supplementIdScanFromFront(record, frontRead) {
+    if (!record?.ok || !frontRead?.ok) return record;
+    const back = record.fields || {};
+    const front = frontRead.fields || {};
+    const id = stripNonAlnumUpper(back.id_number);
+    const dob = normalizeDob(back.date_of_birth);
+    if (!id || !dob || id !== stripNonAlnumUpper(front.id_number) || dob !== normalizeDob(front.date_of_birth)) return record;
+    if (back.id_state && front.id_state && trimOrEmpty(back.id_state).toUpperCase() !== trimOrEmpty(front.id_state).toUpperCase()) return record;
+    if (compareFrontAndBackId(front, back).status === 'mismatch') return record;
+    const fields = { ...back };
+    const supplemented = [];
+    for (const key of ['first_name', 'last_name', 'id_expiry']) {
+        const value = trimOrEmpty(front[key]);
+        if (!trimOrEmpty(fields[key]) && value) {
+            fields[key] = value;
+            supplemented.push(key);
+        }
+    }
+    if (!supplemented.length) return record;
+    return { ...record, fields, meta: { ...record.meta, frontSupplementedFields: supplemented } };
+}

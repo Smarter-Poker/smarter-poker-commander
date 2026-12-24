@@ -15,6 +15,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { respondToHomeGamesDbError } from '../../../src/lib/home-games/homeGamesDbError';
+import { noteHomeGameAddressViews } from '../../../src/lib/commander/homeGameAddressViews';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -115,6 +117,7 @@ export default async function handler(req, res) {
     if (rsvpErr) {
       console.error('[home-games/approve-rsvp] RSVP lookup error:', rsvpErr.message || rsvpErr);
       timer.flush();
+      if (respondToHomeGamesDbError(res, rsvpErr)) return;
       return res.status(500).json({
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Load RSVP Record' },
@@ -138,6 +141,7 @@ export default async function handler(req, res) {
     if (gameErr) {
       console.error('[home-games/approve-rsvp] Game lookup error:', gameErr.message || gameErr);
       timer.flush();
+      if (respondToHomeGamesDbError(res, gameErr)) return;
       return res.status(500).json({
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Load Home Game' },
@@ -165,6 +169,7 @@ export default async function handler(req, res) {
       if (memErr) {
         console.error('[home-games/approve-rsvp] Membership check error:', memErr.message || memErr);
         timer.flush();
+        if (respondToHomeGamesDbError(res, memErr)) return;
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Host Authorization' },
@@ -206,6 +211,7 @@ export default async function handler(req, res) {
       if (yesErr) {
         console.error('[home-games/approve-rsvp] Seat count error:', yesErr.message || yesErr);
         timer.flush();
+        if (respondToHomeGamesDbError(res, yesErr)) return;
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Count Seats' },
@@ -237,6 +243,7 @@ export default async function handler(req, res) {
     if (updErr || !updatedRsvp) {
       console.error('[home-games/approve-rsvp] Update error:', updErr?.message || updErr);
       timer.flush();
+      if (respondToHomeGamesDbError(res, updErr)) return;
       return res.status(500).json({
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Update RSVP Status' },
@@ -246,6 +253,9 @@ export default async function handler(req, res) {
     // Return the guest-scoped shielded view of the game so callers immediately see
     // whether exact address + gate notes are now unlocked for this guest
     const guestGameView = applyHomeGameAddressShield(game, updatedRsvp, { isHost: false });
+    // This answer goes to the manager, so the manager is who has now seen the
+    // address. The guest is recorded when a route or message sends it to them.
+    await noteHomeGameAddressViews(supabase, { viewerId: user.id, games: guestGameView, source: 'route' });
     // The database is the last word on capacity (another approval can land
     // between the count above and this write): report what it kept.
     if (isApproving && !(updatedRsvp.response === 'yes' && updatedRsvp.is_confirmed === true)) {
@@ -273,6 +283,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[home-games/approve-rsvp] Error reporting failed:', _loggingErr?.message || _loggingErr); }
     timer.flush();
+    if (respondToHomeGamesDbError(res, err)) return;
     return res.status(500).json({
       success: false,
       error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' },

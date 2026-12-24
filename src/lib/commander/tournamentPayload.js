@@ -16,6 +16,8 @@
  * separately.
  */
 
+import { validateTournamentShotClockSettings } from './tournamentShotClock';
+
 /**
  * @param {object} body               the request body
  * @param {object} [opts]
@@ -24,6 +26,8 @@
  */
 export function validateTournamentPayload(body, { partial = false } = {}) {
   const { blind_structure, payout_structure, paying_places, max_entries } = body || {};
+  const shotClockError = validateTournamentShotClockSettings(body?.settings);
+  if (shotClockError) return shotClockError;
 
   // blind_structure must be a non-empty array with at least one playing level.
   if (blind_structure !== undefined) {

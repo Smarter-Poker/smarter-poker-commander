@@ -26,6 +26,8 @@ export const ADDITIVE_OFFLINE_ACTIONS = Object.freeze([
   'comp_accrual',
   'audit_log',
   'floor_call_create',
+  'member_checkin',
+  'freeroll_checkin',
 ]);
 
 export const OFFLINE_ACTION_ROUTE_MAP = Object.freeze({
@@ -39,6 +41,8 @@ export const OFFLINE_ACTION_ROUTE_MAP = Object.freeze({
   dealer_hand_count: '/api/commander/dealer/hand-count',
   dealer_unseat: '/api/commander/dealer/player-unseat',
   service_request: '/api/commander/services/request',
+  member_checkin: '/api/commander/members/checkin',
+  freeroll_checkin: '/api/commander/freerolls',
 });
 
 export function resolveOfflineActionUrl(actionType, explicitUrl = '') {
@@ -52,6 +56,9 @@ export function resolveOfflineActionUrl(actionType, explicitUrl = '') {
   }
   return null;
 }
+
+/** The practice cashier is open in this tab (practiceWall.js). */
+const practiceOn = () => typeof window !== 'undefined' && Boolean(window.__cashierPractice);
 
 const ADDITIVE_ACTION_SET = new Set(ADDITIVE_OFFLINE_ACTIONS);
 
@@ -200,14 +207,20 @@ function hasLocalStorageSafe() {
   }
 }
 
-function openOfflineDatabase() {
+function openOfflineDatabase({ readOnly = false } = {}) {
   const idb = getIndexedDbGlobal();
   if (!idb) return Promise.resolve(null);
 
   return new Promise((resolve) => {
     try {
-      const request = idb.open(IDB_DB_NAME, IDB_DB_VERSION);
+      const request = readOnly ? idb.open(IDB_DB_NAME) : idb.open(IDB_DB_NAME, IDB_DB_VERSION);
       request.onupgradeneeded = (event) => {
+        if (readOnly) {
+          // Diagnostics must not create/upgrade a queue database just to inspect it.
+          try { request.transaction?.abort(); } catch { /* unavailable storage */ }
+          resolve(null);
+          return;
+        }
         const db = event?.target?.result;
         if (db && !db.objectStoreNames.contains(IDB_STORE_NAME)) {
           const store = db.createObjectStore(IDB_STORE_NAME, { keyPath: 'id' });
@@ -314,6 +327,8 @@ function normalizeIdbMutation(input = {}) {
  * @returns {Promise<object | null>}
  */
 export async function enqueueIdbMutation(mutation = {}) {
+  // A practice write is never real work to send later.
+  if (practiceOn()) return null;
   const normalized = normalizeIdbMutation(mutation);
   if (!normalized) return null;
 
@@ -352,12 +367,13 @@ export async function enqueueIdbMutation(mutation = {}) {
 
 /**
  * Lists all non-expired mutations stored in the IndexedDB queue (or fallback store),
- * ordered chronologically by `queuedAt`. Safe when `window` / `indexedDB` is undefined.
+ * ordered chronologically by `queuedAt`. `readOnly` preserves expired fallback
+ * records and avoids database creation. Safe when `window` / `indexedDB` is undefined.
  * @returns {Promise<Array<object>>}
  */
-export async function listIdbMutations() {
+export async function listIdbMutations({ readOnly = false } = {}) {
   const now = Date.now();
-  const db = await openOfflineDatabase();
+  const db = await openOfflineDatabase({ readOnly });
 
   if (db) {
     try {
@@ -385,7 +401,7 @@ export async function listIdbMutations() {
   const valid = filterValidIdbMutations(raw, now)
     .sort((a, b) => (Number(a.queuedAt) || 0) - (Number(b.queuedAt) || 0))
     .slice(-MAX_QUEUE_ITEMS);
-  if (valid.length !== raw.length) {
+  if (!readOnly && valid.length !== raw.length) {
     writeFallbackIdbStore(valid);
   }
   return valid;
@@ -437,15 +453,16 @@ export async function removeIdbMutation(id) {
 
 /**
  * Returns live diagnostics for the offline queue across IndexedDB and localStorage.
+ * With `readOnly`, inspection never prunes fallback records or initializes the database.
  * Safe in SSR / Node environments where `window` and `indexedDB` are undefined.
  * @returns {Promise<object>}
  */
-export async function getOfflineQueueStats() {
+export async function getOfflineQueueStats({ readOnly = false } = {}) {
   const idbGlobal = getIndexedDbGlobal();
   const idbAvailable = Boolean(idbGlobal);
   const localStorageAvailable = hasLocalStorageSafe();
-  const localItems = getPendingOfflineActions();
-  const idbItems = await listIdbMutations();
+  const localItems = readOnly ? filterValidItems(readRawQueue()).slice(-MAX_QUEUE_ITEMS) : getPendingOfflineActions();
+  const idbItems = await listIdbMutations({ readOnly });
 
   let storageEngine = 'memory';
   if (idbAvailable) storageEngine = 'indexeddb';
@@ -646,6 +663,7 @@ export function enqueueOfflineAction({
   headers = {},
   label = 'Queued Action',
 } = {}) {
+  if (practiceOn()) return null;
   if (typeof url !== 'string' || !url.trim()) return null;
 
   const item = {
@@ -707,10 +725,15 @@ function isPermanentClientError(status) {
  * Sequentially replays all pending queued actions using fetchImpl (defaults to commanderFetch).
  * - Removes items that succeed (2xx) or fail with permanent 4xx (except 408 / 429).
  * - Keeps items that fail with 5xx, 408, 429, or network errors for the next retry.
+ * - Does nothing while the practice cashier is open: a real queued sale sent
+ *   into the practice room would be answered "recorded" and dropped. A flush
+ *   already running stops before its next item, and an item the practice wall
+ *   refuses half way stays queued.
  * @param {typeof commanderFetch} [fetchImpl]
  * @returns {Promise<{ flushed: number, failed: number, remaining: number }>}
  */
 export async function flushOfflineQueue(fetchImpl = commanderFetch) {
+  if (practiceOn()) return { flushed: 0, failed: 0, remaining: 0 };
   if (activeFlushPromise) return activeFlushPromise;
 
   const runner = (async () => {
@@ -756,6 +779,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
           const { deviceCredentialFetch } = await import('./deviceCredentialClient');
           send = deviceCredentialFetch(item.body.venue_id, item.body.table_number);
         }
+        if (practiceOn()) break;
         const res = await send(resolvedUrl, init);
         const status = Number(res?.status);
         const isSuccess = Boolean(res?.ok) || (status >= 200 && status < 300);
@@ -764,7 +788,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
           recordOutcome(item, 'Synced');
           flushed += 1;
           await removeIdbMutation(item.id);
-        } else if (isPermanentClientError(status)) {
+        } else if (isPermanentClientError(status) && !practiceOn()) {
           recordOutcome(item, 'Rejected (' + status + ')');
           failed += 1;
           await removeIdbMutation(item.id);
@@ -782,7 +806,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
 
     for (const item of legacySnapshot) {
       if (processedIdbIds.has(item.id)) continue;
-      if (!canReplayHere(item)) {
+      if (!canReplayHere(item) || practiceOn()) {
         keptLegacy.push(item);
         continue;
       }
@@ -810,7 +834,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
         if (isSuccess) {
           recordOutcome(item, 'Synced');
           flushed += 1;
-        } else if (isPermanentClientError(status)) {
+        } else if (isPermanentClientError(status) && !practiceOn()) {
           recordOutcome(item, 'Rejected (' + status + ')');
           failed += 1;
         } else {

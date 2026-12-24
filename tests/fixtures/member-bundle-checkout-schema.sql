@@ -62,6 +62,8 @@ CREATE TABLE public.commander_tournaments (
   rebuy_amount integer,
   addon_amount integer,
   late_reg_open boolean DEFAULT false,
+  late_registration_levels integer,
+  current_level integer DEFAULT 0,
   flight_label text,
   updated_at timestamptz DEFAULT now()
 );
@@ -86,6 +88,8 @@ CREATE TABLE public.commander_tournament_entries (
   addon_taken boolean DEFAULT false,
   total_invested integer,
   metadata jsonb DEFAULT '{}'::jsonb,
+  notes text,
+  cancelled_at timestamptz,
   created_at timestamptz DEFAULT now(),
   cashier_staff_id uuid REFERENCES public.commander_staff(id) ON DELETE SET NULL,
   payment_method text CONSTRAINT commander_tournament_entries_payment_method_chk
@@ -96,7 +100,9 @@ CREATE TABLE public.commander_tournament_entries (
 CREATE UNIQUE INDEX uq_commander_entries_live_seat ON public.commander_tournament_entries (tournament_id, table_number, seat_number)
   WHERE status = ANY (ARRAY['registered','seated','active']) AND table_number IS NOT NULL AND seat_number IS NOT NULL;
 
+-- integer in production; the shared fixture still has bigint.
 ALTER TABLE public.commander_cash_transactions
+  ALTER COLUMN venue_id TYPE integer,
   ADD COLUMN tournament_id uuid REFERENCES public.commander_tournaments(id) ON DELETE SET NULL,
   ADD CONSTRAINT commander_cash_transactions_type_check
     CHECK (type = ANY (ARRAY['buy_in','cash_out','add_on','time_purchase','membership','void'])),
@@ -125,6 +131,15 @@ END $$;
 CREATE TRIGGER tournament_stats_trigger AFTER INSERT OR DELETE OR UPDATE ON public.commander_tournament_entries
   FOR EACH ROW EXECUTE FUNCTION public.update_tournament_stats();
 
+CREATE TABLE public.commander_self_exclusions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer, player_id uuid, member_id uuid,
+  exclusion_type text NOT NULL DEFAULT 'self_exclusion', exclusion_status text DEFAULT 'active',
+  scope text NOT NULL DEFAULT 'venue', reason text, expires_at timestamptz, lifted_at timestamptz
+);
+-- Row types named by the member-tag migration; their behaviour is proven elsewhere.
+CREATE TABLE public.commander_high_hands (id uuid PRIMARY KEY);
+CREATE TABLE public.commander_promotion_awards (id uuid PRIMARY KEY);
+
 GRANT ALL ON public.poker_venues, public.commander_staff, public.commander_tournaments, public.commander_tournament_entries TO service_role;
 
 INSERT INTO public.commander_membership_plans (id, venue_id, name, tier, is_active, price_daily, price_weekly, price_monthly, price_yearly)
@@ -135,4 +150,5 @@ VALUES
   ('30000000-0000-4000-8000-000000000001', 1, 'Nightly Deep Stack', 100, 20, 'registration', 50),
   ('30000000-0000-4000-8000-000000000002', 1, 'Closed Event', 100, 20, 'completed', NULL),
   ('30000000-0000-4000-8000-000000000003', 2, 'Other Club Event', 100, 20, 'registration', NULL),
-  ('30000000-0000-4000-8000-000000000004', 1, 'One Seat Left', 60, 0, 'registration', 1);
+  ('30000000-0000-4000-8000-000000000004', 1, 'One Seat Left', 60, 0, 'registration', 1),
+  ('30000000-0000-4000-8000-000000000005', 1, 'Paused For Dinner', 100, 20, 'paused', NULL);

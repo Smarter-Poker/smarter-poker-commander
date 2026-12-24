@@ -1,3 +1,4 @@
+import CobaltWorkspace, { CobaltMetrics, CobaltDisclosure } from '../../src/components/commander/shared/CobaltWorkspace';
 /**
  * Daily Presets Page
  * /commander/room-presets
@@ -25,7 +26,7 @@ import { getStaffSession, getStaffData } from '../../src/lib/commander/clientAut
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
 
 const OpenRoomWizardModal = dynamic(
   () => import('../../src/components/commander/ops/OpenRoomWizardModal'),
@@ -808,6 +809,7 @@ export default function DailyPresetsPage() {
 
   return (
     <CommanderLayout title={`Daily Presets | ${venueName || 'Commander'}`} backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
       <>
         <SEOHead
           title="Commander - Room Presets"
@@ -857,7 +859,12 @@ export default function DailyPresetsPage() {
             </div>
           </PageBar>
 
-          <main className="max-w-4xl mx-auto px-4 py-6 space-y-6">
+          <main className="max-w-7xl mx-auto px-4 py-4 space-y-5">
+            {!loading && !loadError && <CobaltMetrics items={[
+              { label: 'Saved Presets', value: presets.length, icon: Layers },
+              { label: 'Open Tables', value: openTablesCount, icon: Layout },
+              { label: 'Available Tables', value: availableTablesCount, icon: CheckCircle },
+            ]} />}
             {loadError && <LoadError message={loadError} onRetry={() => fetchData()} />}
 
             {success && (
@@ -919,6 +926,7 @@ export default function DailyPresetsPage() {
               </div>
             )}
 
+            <CobaltDisclosure title="Room Operating Settings" defaultOpen>
             {/* Hard Stop Countdown Reminder - Charity accounts only (RP-P0-4 honest UI copy) */}
             {canHardStop && canManage && (
               <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
@@ -1064,6 +1072,8 @@ export default function DailyPresetsPage() {
                 </div>
               </div>
             )}
+
+            </CobaltDisclosure>
 
             {/* CREATE / EDIT DAILY PRESET FORM */}
             {showForm && canManage && (
@@ -1417,7 +1427,7 @@ export default function DailyPresetsPage() {
                               key={idx}
                               type="button"
                               onClick={() => toggleDay(idx)}
-                              className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all ${
+                              className={`flex-1 px-0.5 py-2 rounded-lg text-xs font-bold transition-all ${
                                 form.day_of_week.includes(idx)
                                   ? 'border border-[#1054AE] text-[#F2F7FF]'
                                   : 'border border-[#5A7590] text-[#BDD0E2] hover:border-[#1054AE]/50'
@@ -1478,7 +1488,7 @@ export default function DailyPresetsPage() {
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" data-cobalt-preset-library="">
                 {presets.map((preset) => {
                   const tableCount = getTotalTables(preset.tables);
                   const promoCount = asArray(preset.promotions).length;
@@ -1488,7 +1498,7 @@ export default function DailyPresetsPage() {
                   const diff = tableCount > 0 && venueTables.length > 0 ? computePreLaunchDiff(preset) : null;
 
                   return (
-                    <div key={preset.id} className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden flex flex-col">
+                    <SatinPanel key={preset.id} className="overflow-hidden flex flex-col">
                       <div className="p-4 flex-1 flex flex-col">
                         <div className="flex items-start justify-between mb-3">
                           <div>
@@ -1624,7 +1634,7 @@ export default function DailyPresetsPage() {
                           )}
                         </div>
                       </div>
-                    </div>
+                    </SatinPanel>
                   );
                 })}
               </div>
@@ -1707,6 +1717,8 @@ export default function DailyPresetsPage() {
           }}
         />
       )}
+
+      </CobaltWorkspace>
     </CommanderLayout>
   );
 }

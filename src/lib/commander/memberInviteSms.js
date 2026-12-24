@@ -47,6 +47,7 @@ function resolveExplicitRelayStatusCallback(env = process.env) {
   try {
     const parsed = new URL(explicit);
     if (parsed.protocol === 'https:' && parsed.pathname.replace(/\/+$/, '') === '/api/webhooks/twilio-status') {
+      parsed.pathname = '/api/webhooks/twilio-status';
       return parsed.toString();
     }
   } catch { /* ignore invalid callback URL */ }
@@ -163,6 +164,77 @@ export async function sendMemberInviteSms({
   inviteUrl = '',
   clubUrl = '',
   digitalPassUrl = '',
+  env = process.env,
+  fetchImpl = fetch,
+} = {}) {
+  const safeMode = mode === 'connected' ? 'connected' : 'invite';
+  return deliverGuardedMemberSms({
+    supabase,
+    venueId,
+    phone,
+    userId,
+    mode: safeMode,
+    buildBody: () => buildMemberInviteSmsBody({ venueName, mode: safeMode, inviteUrl, clubUrl, digitalPassUrl }),
+    limits: { venue: VENUE_LIMIT, phone: PHONE_LIMIT, keyPrefix: 'member-invite-sms' },
+    env,
+    fetchImpl,
+  });
+}
+
+/**
+ * Member texts from scheduled room messages (2026-12-14, Phase 5): almost
+ * next tier, tier up, membership expiring. The same opt-out, suppression,
+ * venue kill switch, destination and per-venue/per-phone limits as the
+ * invite path. They do NOT draw on the platform OTP/MFA ceiling, so a busy
+ * reminder run can never starve a verification code: they count against
+ * their own platform-wide ceiling instead (MEMBER_MESSAGE_GLOBAL_LIMITS).
+ * Never throws.
+ */
+export const MEMBER_MESSAGE_GLOBAL_LIMITS = Object.freeze([
+  { key: 'member-message-sms:global:hour', limit: 200, windowSeconds: 3600 },
+]);
+const MESSAGE_PHONE_LIMIT = { endpoint: 'commander/member-message-sms:phone', identifierType: 'phone', max: 3, windowMinutes: 60 * 24, lockoutMinutes: 60 };
+const MESSAGE_VENUE_LIMIT = { endpoint: 'commander/member-message-sms:venue', identifierType: 'venue', max: 60, windowMinutes: 60, lockoutMinutes: 30 };
+
+export async function sendMemberMessageSms({
+  supabase, venueId, phone, userId = null, body, env = process.env, fetchImpl = fetch,
+} = {}) {
+  const clean = String(body || '').replace(CONTROL_CHAR_RE, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean || clean.length > 320) return { sent: false, reason: 'invalid_body' };
+  return deliverGuardedMemberSms({
+    supabase,
+    venueId,
+    phone,
+    userId,
+    mode: 'member_message',
+    buildBody: () => clean,
+    limits: { venue: MESSAGE_VENUE_LIMIT, phone: MESSAGE_PHONE_LIMIT, keyPrefix: 'member-message-sms' },
+    globalCeiling: async (client) => {
+      for (const { key, limit, windowSeconds } of MEMBER_MESSAGE_GLOBAL_LIMITS) {
+        try {
+          const { data, error } = await client.rpc('check_rate_limit_strict', { p_key: key, p_limit: limit, p_window_seconds: windowSeconds });
+          if (error) return 'unavailable';
+          if (data !== true) return 'limited';
+        } catch {
+          return 'unavailable';
+        }
+      }
+      return 'ok';
+    },
+    env,
+    fetchImpl,
+  });
+}
+
+async function deliverGuardedMemberSms({
+  supabase,
+  venueId,
+  phone,
+  userId = null,
+  mode,
+  buildBody,
+  limits,
+  globalCeiling = globalSendAllowed,
   env = process.env,
   fetchImpl = fetch,
 } = {}) {
@@ -307,8 +379,8 @@ export async function sendMemberInviteSms({
   const phoneHash = crypto.createHash('sha256').update(e164).digest('hex');
   const venueKey = hasValidVenue ? String(venueNum) : String(venueId ?? 'unknown').trim();
   const limitChecks = [
-    [`member-invite-sms:venue:${venueKey}`, VENUE_LIMIT],
-    [`member-invite-sms|${phoneHash}`, PHONE_LIMIT],
+    [`${limits.keyPrefix}:venue:${venueKey}`, limits.venue],
+    [`${limits.keyPrefix}|${phoneHash}`, limits.phone],
   ];
 
   for (const [identifier, rule] of limitChecks) {
@@ -332,7 +404,7 @@ export async function sendMemberInviteSms({
     }
   }
 
-  const globalStatus = await globalSendAllowed(supabase);
+  const globalStatus = await globalCeiling(supabase);
   if (globalStatus === 'limited') {
     return { sent: false, reason: 'sms_rate_limited' };
   }
@@ -340,8 +412,8 @@ export async function sendMemberInviteSms({
     return { sent: false, reason: 'rate_limit_unavailable' };
   }
 
-  const safeMode = mode === 'connected' ? 'connected' : 'invite';
-  const body = buildMemberInviteSmsBody({ venueName, mode: safeMode, inviteUrl, clubUrl, digitalPassUrl });
+  const safeMode = mode;
+  const body = buildBody();
 
   try {
     if (transport === 'direct') {

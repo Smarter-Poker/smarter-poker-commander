@@ -23,8 +23,10 @@ import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { apiData, asArray, asNumber, apiFailed, apiError, readJson } from '../../../src/lib/commander/apiShape';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import { SatinButton, SatinPanel } from '../../../src/components/commander/shared/Satin';
+import { EMBED_DISPLAY_POLL_MS } from '../../../src/lib/requestPace/publicRoomBudget.mjs';
 
-const POLL_INTERVAL_MS = 20000;
+// The feed's cap is computed from this pace (publicRoomBudget.mjs).
+const POLL_INTERVAL_MS = EMBED_DISPLAY_POLL_MS;
 
 function formatCurrency(amount) {
   const n = asNumber(amount, 0);
@@ -421,7 +423,7 @@ export default function PublicEmbedDisplayPage() {
                       >
                         <div className="min-w-0">
                           <p className={`${isCompact ? 'text-sm' : 'text-base'} font-extrabold text-[#F2F7FF] truncate`}>
-                            {g.stakes ? `${g.stakes} ${g.game_type}` : g.game_type}
+                            {g.title || (g.stakes ? `${g.stakes} ${g.game_type}` : g.game_type)}
                           </p>
                           <p className="text-xs text-[#9FB3C8]">
                             {g.tables_running > 0

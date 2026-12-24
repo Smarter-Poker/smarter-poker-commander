@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 152" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="trim" x2="1" y2="0">
+      <stop offset="0.000" stop-color="#865226"/>
+      <stop offset="0.125" stop-color="#e2b572"/>
+      <stop offset="0.250" stop-color="#fff5cd"/>
+      <stop offset="0.375" stop-color="#c7975e"/>
+      <stop offset="0.500" stop-color="#825327"/>
+      <stop offset="0.625" stop-color="#f8d897"/>
+      <stop offset="0.750" stop-color="#fff6d9"/>
+      <stop offset="0.875" stop-color="#cc9a53"/>
+      <stop offset="1.000" stop-color="#653c1b"/>
+    </linearGradient>
+    <linearGradient id="light" x2="0" y2="1">
+      <stop offset="0.000" stop-color="#fff5db"/>
+      <stop offset="0.333" stop-color="#c19a6b"/>
+      <stop offset="0.667" stop-color="#695435"/>
+      <stop offset="1.000" stop-color="#ffeabc"/>
+    </linearGradient>
+    <linearGradient id="face" x2="0" y2="1">
+      <stop offset="0.000" stop-color="#393530"/>
+      <stop offset="0.333" stop-color="#191919"/>
+      <stop offset="0.667" stop-color="#0e0d0d"/>
+      <stop offset="1.000" stop-color="#1f1c19"/>
+    </linearGradient>
+    <path id="plate" d="M82 4H302C340 4 356 27 379 103Q390 138 350 138H34Q-6 138 5 103C28 27 44 4 82 4Z"/>
+    <pattern id="hide" width="6" height="5" patternUnits="userSpaceOnUse">
+      <path d="M0 1l2 1 M3 4l2-1" stroke="white" opacity=".055"/>
+      <path d="M0 2l2 1 M3 5l2-1" stroke="black" opacity=".35"/>
+    </pattern>
+  </defs>
+  <use href="#plate" y="11" fill="#080b10" stroke="#191c20" stroke-width="3"/>
+  <use href="#plate" y="8" fill="url(#trim)" stroke="#08080b" stroke-width="3"/>
+  <use href="#plate" y="5" fill="url(#trim)" stroke="url(#trim)" stroke-width="3"/>
+  <use href="#plate" y="3" fill="#080b10" stroke="#100a05" stroke-opacity=".45" stroke-width="4"/>
+  <use href="#plate" fill="url(#trim)" stroke="url(#light)" stroke-width="3"/>
+  <use href="#plate" transform="translate(3 2) scale(.984 .97)" fill="url(#face)" stroke="#06080b" stroke-width="2"/>
+  <use href="#plate" transform="translate(5 4) scale(.974 .94)" fill="url(#hide)" stroke="url(#light)" stroke-width="1" opacity=".5"/>
+</svg>

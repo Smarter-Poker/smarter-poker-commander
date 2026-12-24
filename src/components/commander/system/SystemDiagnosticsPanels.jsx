@@ -198,7 +198,7 @@ export default function SystemDiagnosticsPanels({
     };
   }, [runRealtimeProbe, realtimeProbeSeq]);
 
-  // 5-Minute Room Hardware Checkup Runner (live /api/commander/health + IDB + WebUSB/NFC probes)
+  // Read-only checkup: observed service/device status and browser capabilities.
   const runHardwareCheckup = useCallback(async () => {
     checkupAbortRef.current?.abort();
     const controller = new AbortController();
@@ -235,7 +235,7 @@ export default function SystemDiagnosticsPanels({
         realtimeStatus: realtimeProbe.status,
       };
 
-      // 3. Thermal Printer capability probe (WebUSB / WebSerial / Browser Print)
+      // 3. Existing printer connection and API support. Never connect or print.
       const hasNav = typeof navigator !== 'undefined';
       const hasWin = typeof window !== 'undefined';
       const printerProbe = {
@@ -243,30 +243,32 @@ export default function SystemDiagnosticsPanels({
         webSerial: hasNav && 'serial' in navigator,
         browserPrint: hasWin && typeof window.print === 'function',
       };
+      try {
+        const { isThermalPrinterConnected } = await import('../../../lib/commander/escposPrinter');
+        printerProbe.connected = isThermalPrinterConnected() === true;
+      } catch {
+        printerProbe.probeError = true;
+      }
 
-      // 4. ID Barcode & Web NFC Reader readiness probe
+      // 4. API support cannot establish a scanner connection or a successful scan.
       const scannerProbe = {
         webNfc: hasWin && 'NDEFReader' in window,
         mediaDevices: hasNav && Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function'),
-        hidReady: true,
+        keyboardInput: hasWin && typeof window.addEventListener === 'function',
       };
 
       // 5. Offline IndexedDB Queue & Local Persistence probe (lazy-loaded on demand)
       let idbProbe = { idbAvailable: false, localStorageAvailable: false, pendingCount: 0 };
       try {
         const { getOfflineQueueStats } = await import('../../../lib/commander/offlineQueue');
-        const stats = await getOfflineQueueStats();
+        const stats = await getOfflineQueueStats({ readOnly: true });
         idbProbe = {
           idbAvailable: Boolean(stats?.idbAvailable),
           localStorageAvailable: Boolean(stats?.localStorageAvailable),
           pendingCount: Number(stats?.pendingCount) || 0,
         };
       } catch {
-        idbProbe = {
-          idbAvailable: hasWin && Boolean(window.indexedDB),
-          localStorageAvailable: hasWin && Boolean(window.localStorage),
-          pendingCount: 0,
-        };
+        idbProbe = { probeError: true };
       }
 
       if (signal.aborted || !mountedRef.current) return;
@@ -327,7 +329,7 @@ export default function SystemDiagnosticsPanels({
             <div>
               <h2 className="font-semibold text-white">5-Minute Room Hardware Checkup</h2>
               <p className="text-xs text-[#BDD0E2]">
-                Live Readiness Diagnostic Across Network, TVs, Thermal Printer, NFC/Barcode, And Offline Storage
+                Observed Connections And Browser Capabilities Across Network, TVs, Printing, Scanning, And Storage
               </p>
             </div>
           </div>
@@ -372,7 +374,7 @@ export default function SystemDiagnosticsPanels({
                       : 'bg-[#2A0A0A] border-red-500/50 text-red-400'
                 }`}>
                   {hardwareCheckup.status === 'ready'
-                    ? 'Room Ready'
+                    ? 'Checks Passed'
                     : hardwareCheckup.status === 'degraded'
                       ? 'Degraded - Review Notes'
                       : 'Action Required'}
@@ -387,6 +389,10 @@ export default function SystemDiagnosticsPanels({
               </span>
             </div>
           </div>
+
+          <p className="text-xs text-[#BDD0E2]">
+            Test Prints, Successful Scans, And Persistent Offline Writes Require Separate Verification.
+          </p>
 
           <div className="w-full h-2 rounded-full bg-[#040D18] border border-[#132A42] overflow-hidden">
             <div

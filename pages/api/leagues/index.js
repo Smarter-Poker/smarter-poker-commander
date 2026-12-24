@@ -5,12 +5,15 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
+import { tvLeague } from '../../../src/lib/commander/tvLeaderboardRead';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
-import { sanitizeScoringSystemInput } from '../../../src/lib/commander/leagueConfig';
+import { sanitizeScoringSystemInput, rulesOnly } from '../../../src/lib/commander/leagueConfig';
+import { VALID_LEAGUE_STATUSES } from '../../../src/lib/commander/leagueOps';
 
 let _supabase = null;
 function getSupabase() {
@@ -32,7 +35,9 @@ export default async function handler(req, res) {
     // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
     // without verifying anything - the league list (organizer ids, member
     // venues, prize pools) was public.
-    const _g = await guardStaff(req, res); if (!_g) return;
+    // A paired room TV reads its own room's list for the Leaderboard, trimmed (tvLeaderboardRead.js).
+    const _g = req.method === 'GET' ? await guardStaffOrTvRead(req, res, getSupabase) : await guardStaff(req, res);
+    if (!_g) return;
     res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method === 'POST') {
@@ -132,58 +137,85 @@ async function listLeagues(req, res, staff) {
     // Defense-in-depth venue membership check
     const leagues = (allLeagues || []).filter(l => leagueBelongsToVenue(l, staffVenueId));
 
-    // Batch exact player counts and scored event counts across all matched leagues
-    // using paged reads (eliminates N+1 per-league queries while never truncating past 1,000 rows).
+    // Batch exact player counts, event counts, and accrued pool via single SQL RPC
+    // (`commander_league_summaries`) with paged-read fallback for unit test mocks.
     const countByLeague = new Map();
-    const eventsByLeague = new Map();
+    const eventsCountByLeague = new Map();
+    const accruedByLeague = new Map();
     const leagueIds = (leagues || []).map((l) => l.id).filter(Boolean);
-    const LEAGUE_ID_CHUNK = 100;
-    for (let i = 0; i < leagueIds.length; i += LEAGUE_ID_CHUNK) {
-      const chunk = leagueIds.slice(i, i + LEAGUE_ID_CHUNK);
+    let rpcUsed = false;
+
+    if (leagueIds.length > 0 && typeof getSupabase().rpc === 'function') {
       try {
-        const { rows: standingRows } = await readAllPages(
-          () => getSupabase()
-            .from('commander_league_standings')
-            .select('id, league_id')
-            .in('league_id', chunk),
-          { maxRows: 50000 }
-        );
-        for (const row of standingRows) {
-          if (!row?.league_id) continue;
-          const key = String(row.league_id);
-          countByLeague.set(key, (countByLeague.get(key) || 0) + 1);
+        const { data: rollups, error: rpcErr } = await getSupabase()
+          .rpc('commander_league_summaries', { p_league_ids: leagueIds });
+        if (!rpcErr && Array.isArray(rollups)) {
+          rpcUsed = true;
+          for (const r of rollups) {
+            if (!r?.league_id) continue;
+            const k = String(r.league_id);
+            countByLeague.set(k, Number(r.player_count) || 0);
+            eventsCountByLeague.set(k, Number(r.events_count) || 0);
+            accruedByLeague.set(k, Number(r.accrued_prize_pool) || 0);
+          }
         }
-      } catch (countErr) {
-        console.error('[leagues] player count error:', countErr?.message || countErr);
+      } catch {
+        rpcUsed = false;
       }
-      try {
-        const { rows: eventRows } = await readAllPages(
-          () => getSupabase()
-            .from('commander_league_event_results')
-            .select('id, league_id, tournament_id')
-            .in('league_id', chunk),
-          { maxRows: 100000 }
-        );
-        for (const row of eventRows) {
-          if (!row?.league_id || !row?.tournament_id) continue;
-          const key = String(row.league_id);
-          if (!eventsByLeague.has(key)) eventsByLeague.set(key, new Set());
-          eventsByLeague.get(key).add(String(row.tournament_id));
+    }
+
+    if (!rpcUsed) {
+      const eventsByLeague = new Map();
+      const LEAGUE_ID_CHUNK = 100;
+      for (let i = 0; i < leagueIds.length; i += LEAGUE_ID_CHUNK) {
+        const chunk = leagueIds.slice(i, i + LEAGUE_ID_CHUNK);
+        try {
+          const { rows: standingRows } = await readAllPages(
+            () => getSupabase()
+              .from('commander_league_standings')
+              .select('id, league_id')
+              .in('league_id', chunk),
+            { maxRows: 50000 }
+          );
+          for (const row of standingRows) {
+            if (!row?.league_id) continue;
+            const key = String(row.league_id);
+            countByLeague.set(key, (countByLeague.get(key) || 0) + 1);
+          }
+        } catch (countErr) {
+          console.error('[leagues] player count error:', countErr?.message || countErr);
         }
-      } catch (eventErr) {
-        console.error('[leagues] event count error:', eventErr?.message || eventErr);
+        try {
+          const { rows: eventRows } = await readAllPages(
+            () => getSupabase()
+              .from('commander_league_event_results')
+              .select('id, league_id, tournament_id')
+              .in('league_id', chunk),
+            { maxRows: 100000 }
+          );
+          for (const row of eventRows) {
+            if (!row?.league_id || !row?.tournament_id) continue;
+            const key = String(row.league_id);
+            if (!eventsByLeague.has(key)) eventsByLeague.set(key, new Set());
+            eventsByLeague.get(key).add(String(row.tournament_id));
+          }
+        } catch (eventErr) {
+          console.error('[leagues] event count error:', eventErr?.message || eventErr);
+        }
       }
+      for (const [k, set] of eventsByLeague) eventsCountByLeague.set(k, set.size);
     }
 
     const enrichedLeagues = (leagues || []).map((league) => ({
       ...league,
       player_count: countByLeague.get(String(league.id)) || 0,
-      events_count: eventsByLeague.get(String(league.id))?.size || 0,
+      events_count: eventsCountByLeague.get(String(league.id)) || 0,
+      accrued_prize_pool: accruedByLeague.get(String(league.id)) || 0,
     }));
 
     return res.status(200).json({
       success: true,
-      data: { leagues: enrichedLeagues }
+      data: { leagues: staff?.isTvDevice ? enrichedLeagues.map(tvLeague) : enrichedLeagues }
     });
 
   } catch (error) {
@@ -249,7 +281,13 @@ async function createLeague(req, res, staff) {
     // Use verified staff user_id when present (works on PIN-only terminals without calling getUser).
     const organizerId = (staff && typeof staff === 'object') ? (staff.user_id || null) : null;
 
-    const cleanScoring = sanitizeScoringSystemInput(scoring_system);
+    // A new league (including a Duplicate of an old one) starts with the rules
+    // only: no inherited merges, moves, cancelled weeks or lock.
+    const cleanScoring = rulesOnly(scoring_system);
+    const createStatus = status === undefined || status === null || status === '' ? 'active' : String(status);
+    if (!VALID_LEAGUE_STATUSES.includes(createStatus)) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid League Status' } });
+    }
 
     const { data: league, error } = await getSupabase()
       .from('commander_leagues')
@@ -264,7 +302,7 @@ async function createLeague(req, res, staff) {
         season_end: season_end || null,
         prize_pool: parsedPrizePool,
         venues: venueList,
-        status: status || 'active'
+        status: createStatus
       })
       .select()
       .maybeSingle();

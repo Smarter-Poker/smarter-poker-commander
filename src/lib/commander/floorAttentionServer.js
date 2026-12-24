@@ -16,6 +16,7 @@ import { canAccessRoute, normalizeTier } from './tierConfig';
 import { canRoleAccessRoute } from './roleAccess';
 import {
   readDeviceRevocationState,
+  invalidateDeviceRevocationCache,
   isDeviceCredentialRevoked,
   parseHeartbeatDeviceId,
   DEVICE_CREDENTIAL_TTL_MS,
@@ -41,7 +42,7 @@ import {
   extractHighSeverityAnomalies,
   formatMissedHeartbeatAttentionRows,
 } from './anomalyAlerts';
-import { evaluateCronHeartbeats, MONITORED_CRON_JOBS } from './systemHealthOps';
+import { evaluateCronHeartbeats, readMonitoredCronLogs } from './systemHealthOps';
 
 const ANOMALY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const ANOMALY_MAX_ROWS = 5000;
@@ -131,6 +132,7 @@ export async function dismissFloorAttentionAlerts(sb, venueId, alertIds, staff =
       .insert({ venue_id: venueId, desk_customization: nextDesk });
     if (insErr) throw insErr;
   }
+  invalidateDeviceRevocationCache(venueId);
 
   return { dismissed: cleanIds.length, total_dismissed: Object.keys(pruned).length };
 }
@@ -430,12 +432,7 @@ async function readSystemHeartbeatAlerts(sb, venueId, now) {
   try {
     const numericVenueId = Number(venueId);
     const [cronLogs, anchors] = await Promise.all([
-      rowsOf(sb
-        .from('cron_execution_log')
-        .select('id, job_name, status, started_at, completed_at, duration_ms, error')
-        .in('job_name', MONITORED_CRON_JOBS)
-        .order('started_at', { ascending: false })
-        .limit(100)),
+      rowsOf(readMonitoredCronLogs(sb, 100)),
       Number.isInteger(numericVenueId) && numericVenueId > 0
         ? rowsOf(sb
           .from('commander_audit_chain_anchors')

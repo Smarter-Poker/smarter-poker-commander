@@ -285,7 +285,7 @@ describe('3. /commander/waitlist/desk bundle budget optimization contracts', () 
     expect(deskSrc).toMatch(/const\s+WaitlistDeskBanners\s*=\s*dynamic\(\(\) => import\('\.\.\/\.\.\/\.\.\/src\/components\/commander\/waitlist\/WaitlistDeskBanners'\),\s*\{\s*ssr:\s*false\s*\}\)/);
     expect(deskSrc).toMatch(/const\s+WaitlistMustMoveColumns\s*=\s*dynamic\(\(\) => import\('\.\.\/\.\.\/\.\.\/src\/components\/commander\/waitlist\/WaitlistMustMoveColumns'\),\s*\{\s*ssr:\s*false\s*\}\)/);
     expect(deskSrc).not.toMatch(/^import\s+\{[^}]*\bSatinButton\b/m);
-    expect(mmColsSrc).toContain('Must-Move List');
+    expect(mmColsSrc).toContain('Feeder List');
     expect(mmColsSrc).toContain('SatinButton');
     expect(bannersSrc).toContain('Undo No-Show');
     expect(bannersSrc).toContain('SatinButton');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
@@ -33,6 +33,16 @@ const pageRoute = (file) => {
   return route || '/';
 };
 
+/** The layout, in the page itself or in another page it renders whole (the practice cashier). */
+const ownsLayout = (file) => {
+  const source = readFileSync(file, 'utf8');
+  if (/<(?:CommanderLayout|CommanderPageShell)\b/.test(source)) return true;
+  return [...source.matchAll(/^import (\w+) from '(\.{1,2}\/[\w/[\]-]+)';$/gm)]
+    .filter(([, name]) => new RegExp(`(?:<|=\\{)${name}\\b`).test(source))
+    .map(([, , path]) => `${join(dirname(file), path)}.js`)
+    .some((target) => target.startsWith(join(root, 'pages/commander')) && existsSync(target) && ownsLayout(target));
+};
+
 test('all discovered Commander staff routes own the shared layout or the app-root global header', () => {
   const pages = walk(join(root, 'pages/commander'));
   assert.ok(pages.length > 0, 'the Commander route inventory must not be empty');
@@ -62,21 +72,21 @@ test('all discovered Commander staff routes own the shared layout or the app-roo
   const fallbackRoutes = new Set(policy.fallback);
   const uncovered = pages
     .filter((file, index) => !policy.publicFlags[index])
-    .filter((file) => !/<(?:CommanderLayout|CommanderPageShell)\b/.test(readFileSync(file, 'utf8')))
+    .filter((file) => !ownsLayout(file))
     .map(pageRoute)
     .filter((route) => !fallbackRoutes.has(route));
 
   assert.deepEqual(uncovered, []);
 });
 
-test('Commander uses the World Hub global header everywhere and keeps the original menu owners', () => {
+test('Commander uses the independent Cobalt header and keeps the original menu owners', () => {
   const read = (file) => readFileSync(join(root, file), 'utf8');
   const layout = read('src/components/commander/shared/CommanderLayout.jsx');
   const dashboard = read('pages/commander/dashboard.js');
   const bar = read('src/components/commander/shared/ApprovedWorldHubHeader.jsx');
   const skin = read('src/components/commander/shared/approvedHeaderSkin.js');
   const loader = read('src/components/commander/shared/GlobalHeader.jsx');
-  assert.match(layout, /renderGlobalHeader=\{renderGlobalHeader\}/);
+  assert.match(layout, /renderGlobalHeader=\{headerProps => <GlobalHeader/);
   assert.match(layout, /import GlobalHeader from '\.\/GlobalHeader'/);
   assert.match(loader, /import\('\.\/ApprovedWorldHubHeader'\)/);
   assert.match(appRoot, /<GlobalHeader publicScreen/);
@@ -94,14 +104,17 @@ test('Commander uses the World Hub global header everywhere and keeps the origin
   }
   assert.match(bar, /profileAvatar \|\| HEADER_DEFAULT_AVATAR/);
   assert.match(bar, /data-artwork="approved-global-header"/);
-  assert.match(bar, /sp-header-frame/);
+  assert.match(bar, /data-commander-header=\{landing/);
+  assert.match(bar, /href="\/commander\/dashboard"/);
+  assert.match(bar, /landing \? <a className=\{styles.hub\}/);
   assert.match(skin, /quilted-leather\.810f7aa62d\.avif/);
   assert.match(skin, /left-controls-atlas\.47901110d3\.avif/);
   assert.match(skin, /right-icons-atlas\.a496f231f1\.avif/);
   for (const label of [
     'Smarter.Poker', 'Open Menu', 'Go Back', 'Go To The Hub', 'My Profile',
-    'Diamond Wallet', 'VIP Membership Active', 'Messages', 'Notifications',
+    'VIP Membership Active', 'Messages', 'Notifications',
   ]) assert.ok(bar.includes(`"${label}"`) || bar.includes(`'${label}'`), label);
+  assert.doesNotMatch(bar, /Diamond Wallet|diamond-store|Smarter.Poker&reg;|Club Commander<sup>/);
   const publicStart = bar.indexOf('if (publicScreen) {');
   const publicBranch = bar.slice(publicStart, bar.indexOf('\n  return (', publicStart));
   assert.ok(publicBranch.includes('data-public-commander-header'));

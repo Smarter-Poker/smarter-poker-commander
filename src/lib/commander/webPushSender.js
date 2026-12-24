@@ -300,7 +300,7 @@ export async function pruneExpiredVenueSettingsSubs(supabase, venueId, expiredHa
   }
 }
 
-async function pruneExpiredTableSubs(supabase, expiredIds) {
+export async function pruneExpiredTableSubs(supabase, expiredIds) {
   if (!supabase || expiredIds.length === 0) return;
   try {
     const { error } = await supabase

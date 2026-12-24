@@ -6,7 +6,11 @@
  * Can open in fullscreen for projector display
  */
 import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
+import { useToolShown } from '../../../../src/hooks/useToolShown';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import dynamic from 'next/dynamic';
+import MysteryChestThemePicker from '../../../../src/components/commander/MysteryChestThemePicker';
+const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
@@ -14,12 +18,13 @@ import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import useClientNow from '../../../../src/hooks/useClientNow';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone, Clock, RotateCcw, Keyboard, Layers, CheckCircle2, TrendingUp, BookOpen, ShieldAlert, WifiOff, Bell, Gift, Shuffle, Search, X, Archive } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone, Clock, RotateCcw, Keyboard, Layers, CheckCircle2, TrendingUp, BookOpen, ShieldAlert, WifiOff, Bell, Gift, Shuffle, Search, X, Archive, Radio, Handshake, UtensilsCrossed } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { apiData, asArray, readJson } from '../../../../src/lib/commander/apiShape';
+import { isHardwareWedgeBurstActive } from '../../../../src/lib/commander/hardwareWedgeState';
 import { playLevelEnd, playClockWarning, playTone } from '../../../../src/lib/commander/soundEngine';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 import {
@@ -45,10 +50,40 @@ import {
   resolveSimultaneousBubbleBusts,
   evaluateFinalTableStructureAdjustment,
   estimateTournamentFinishTime,
-  summarizeMysteryBountyVault,
+  normalizeShotClockConfig,
   PRESET_FLOOR_ANNOUNCEMENTS,
+  computeLivePaceDriftAndOverflow,
+  evaluateBubbleProtectionAndVipAlerts,
 } from '../../../../src/lib/commander/tournamentAnalytics';
-import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+import { advanceMixedGame, buildMixedGameBanner, runPaSoundcheck, setMysteryVault } from '../../../../src/lib/commander/tdClockActions';
+import useRoomReadiness from '../../../../src/hooks/useRoomReadiness';
+import { SatinButton, SatinChip, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+
+const PAUSE_ETA_PRESETS = [
+  { minutes: 5, label: '+5m ETA' },
+  { minutes: 10, label: '+10m ETA' },
+  { minutes: 15, label: '+15m ETA' },
+  { minutes: 45, label: '+45m Dinner ETA' },
+];
+const FINAL_HAND_COUNTS = [3, 4, 5, 6, 7];
+
+const Wave4TdOperationsPanels = dynamic(
+  () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+  { ssr: false }
+);
+const Wave5TdOperationsPanels = dynamic(
+  () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
+  { ssr: false }
+);
+const Wave6TdOperationsPanels = dynamic(
+  () => import('../../../../src/components/commander/td/Wave6TdOperationsPanels'),
+  { ssr: false }
+);
+
+const TdWave2OperationsDrawer = dynamic(
+  () => import('../../../../src/components/commander/td/TdWave2OperationsDrawer'),
+  { ssr: false }
+);
 
 const SCHEDULE_PUSH_ACTIONS = [
   { type: 'late_reg_closing', label: 'Late Reg Closing' },
@@ -244,6 +279,41 @@ const FLOOR_ANNOUNCEMENTS = [
     notifyType: 'custom',
     notifyMessage: 'Attention Poker Players, Seats Are Now Open. Please Check In With The Brush Desk.',
     clipKey: 'seats_open'
+  },
+  {
+    key: 'in_the_money', label: 'In The Money', icon: DollarSign, color: '#F2F7FF',
+    message: 'Congratulations Players - In The Money', messageType: 'announcement', durationSeconds: 240,
+    notifyType: 'custom',
+    notifyMessage: 'Congratulations Players, You Are Now In The Money.',
+    clipKey: 'in_the_money'
+  },
+  {
+    key: 'dinner_break', label: 'Dinner Break', icon: UtensilsCrossed, color: '#F2F7FF',
+    message: 'Dinner Break In Progress', messageType: 'announcement', durationSeconds: 300,
+    notifyType: 'dinner_break',
+    notifyMessage: 'Attention Players, Dinner Break Has Started. Please Leave Chips Visible On The Table.',
+    clipKey: 'dinner_break'
+  },
+  {
+    key: 'bag_and_tag', label: 'Bag And Tag', icon: Archive, color: '#F2F7FF',
+    message: 'End Of Flight - Bag And Tag', messageType: 'alert', durationSeconds: 300,
+    notifyType: 'bag_and_tag',
+    notifyMessage: 'Attention Players And Dealers, Play Has Concluded For Tonight. Please Bag And Tag Your Chips.',
+    clipKey: 'bag_and_tag'
+  },
+  {
+    key: 'final_hands', label: 'Final Hands', icon: Clock, color: '#F2F7FF',
+    message: 'Final Hands Of The Night', messageType: 'alert', durationSeconds: 240,
+    notifyType: 'custom',
+    notifyMessage: 'Attention Dealers And Players, Final Hands Of The Night Are Now Underway.',
+    clipKey: 'final_hands'
+  },
+  {
+    key: 'deal_discussion', label: 'Deal Discussion', icon: Handshake, color: '#F2F7FF',
+    message: 'Clock Paused For Deal Discussion', messageType: 'announcement', durationSeconds: 300,
+    notifyType: 'custom',
+    notifyMessage: 'Attention Players, The Tournament Clock Is Paused For A Deal Discussion.',
+    clipKey: 'deal_discussion'
   }
 ];
 
@@ -319,6 +389,8 @@ export default function TDClock() {
   const { tournamentId } = router.query;
   const [floor, setFloor] = useState(null);
   const toolSwitches = useTournamentToolSwitches();
+  // Tool usage for Tournament Settings (once per device per day while the tool is on).
+  useToolShown('finish_eta', toolSwitches.isOn('finish_eta'));
   // B-30: ticks the manual break countdown once a second.
   const [nowMs] = useClientNow({ asNumber: true, intervalMs: 1000 });
   const [clockMeta, setClockMeta] = useState(null);
@@ -341,6 +413,7 @@ export default function TDClock() {
   const [shotClockPreset, setShotClockPreset] = useState(30);
   const [shotClockRemaining, setShotClockRemaining] = useState(30);
   const [shotClockRunning, setShotClockRunning] = useState(false);
+  const shotClockConfig = useMemo(() => normalizeShotClockConfig(floor?.tournament || {}), [floor?.tournament]);
   // Voice PA Announcements toggle & selected human announcer voice (persisted in localStorage)
   const [paEnabled, setPaEnabled] = useState(false);
   const [announcerVoice, setAnnouncerVoice] = useState(DEFAULT_ANNOUNCER_VOICE);
@@ -353,7 +426,6 @@ export default function TDClock() {
   // Wave 2: Offline resilience, Schedule Push Notify, Mixed-Game Orbit Override, TDA 2024 & Seat Penalties
   const [isOnline, setIsOnline] = useState(true);
   const [pushBusyType, setPushBusyType] = useState(null);
-  const [mixedGameStepOffset, setMixedGameStepOffset] = useState(0);
   const [advancingMixedGame, setAdvancingMixedGame] = useState(false);
   const [tdaDrawerOpen, setTdaDrawerOpen] = useState(false);
   const [tdaSearch, setTdaSearch] = useState('');
@@ -370,9 +442,20 @@ export default function TDClock() {
     { id: 'b2', player_name: 'Seat B', table_number: '2', pre_hand_chips: '18000' },
   ]);
   const [breakRollCall, setBreakRollCall] = useState({});
-  const [mbManualOverride, setMbManualOverride] = useState(null);
   const [mbBusy, setMbBusy] = useState(false);
   const [presetBusyId, setPresetBusyId] = useState(null);
+  const [soundcheckBusy, setSoundcheckBusy] = useState(false);
+  const [customClipBusyId, setCustomClipBusyId] = useState(null);
+  const [wave2OpsOpen, setWave2OpsOpen] = useState(false);
+  const readiness = useRoomReadiness(tournamentId, isOnline);
+
+  const announcerVoiceChoices = useMemo(() => {
+    const list = Array.isArray(ANNOUNCER_VOICES) ? [...ANNOUNCER_VOICES] : [];
+    if (!list.some((v) => v?.id === 'mateo')) {
+      list.push({ id: 'mateo', label: 'Mateo' });
+    }
+    return list;
+  }, []);
 
   const filteredTdaRules = useMemo(() => {
     const q = tdaSearch.trim().toLowerCase();
@@ -457,7 +540,11 @@ export default function TDClock() {
   }, []);
 
   const handleSelectAnnouncerVoice = (nextId) => {
-    const saved = setSelectedAnnouncerVoice(nextId);
+    const clean = String(nextId || '').trim().toLowerCase();
+    const saved = clean === 'mateo' ? (() => {
+      try { window.localStorage?.setItem('commander_announcer_voice', 'mateo'); } catch { /* ignore */ }
+      return 'mateo';
+    })() : setSelectedAnnouncerVoice(nextId);
     setAnnouncerVoice(saved);
     announcerVoiceRef.current = saved;
     if (paEnabledRef.current) preloadAnnouncerVoice(saved).catch(() => {});
@@ -488,7 +575,7 @@ export default function TDClock() {
       // authoritative server_now_ms, is_bba, and next_color_up metadata.
       const [res, clockRes] = await Promise.all([
         commanderFetch(
-          `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,clock,stats,alerts`,
+          `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,clock,stats,alerts,tables,entries`,
           fetchOpts
         ),
         commanderFetch(
@@ -510,6 +597,20 @@ export default function TDClock() {
           next_color_up: cData.next_color_up || null,
           currentBlind: cData.currentBlind || null,
           meta: cData.meta || null,
+          estimatedResumeAt: cData.clock?.estimatedResumeAt || null,
+          estimatedResumeSecondsLeft: cData.clock?.estimatedResumeSecondsLeft ?? null,
+          pauseEtaReady: Boolean(cData.clock?.pauseEtaReady),
+          finalHands: cData.clock?.finalHands || null,
+          customPaClips: asArray(cData.customPaClips),
+          mystery_vault: cData.wave3_telemetry?.mystery_vault || null,
+          wave4_telemetry: cData.wave4_telemetry || null,
+          wave5_telemetry: cData.wave5_telemetry || null,
+          wave6_telemetry: cData.wave6_telemetry || null,
+          wave7_telemetry: cData.wave7_telemetry || null,
+          wave8_telemetry: cData.wave8_telemetry || null,
+          lastClockUndo: cData.lastClockUndo || cData.clock?.lastClockUndo || cData.last_clock_undo || null,
+          clockAuditLog: asArray(cData.clockAuditLog || cData.clock_audit_log),
+          colorUpDetails: cData.colorUpDetails || cData.color_up_details || cData.clock?.colorUpDetails || null,
         });
       }
 
@@ -740,8 +841,15 @@ export default function TDClock() {
 
   // Optional Shot Clock countdown
   useEffect(() => {
+    setShotClockRunning(false);
+    setShotClockPreset(shotClockConfig.seconds);
+    setShotClockRemaining(shotClockConfig.seconds);
+    if (!shotClockConfig.enabled) setShotClockOpen(false);
+  }, [tournamentId, shotClockConfig.enabled, shotClockConfig.seconds]);
+
+  useEffect(() => {
     if (shotTimerRef.current) clearInterval(shotTimerRef.current);
-    if (!shotClockRunning) return;
+    if (!shotClockConfig.enabled || !shotClockRunning) return;
     shotTimerRef.current = setInterval(() => {
       setShotClockRemaining(prev => {
         if (prev <= 1) {
@@ -754,7 +862,7 @@ export default function TDClock() {
       });
     }, 1000);
     return () => { if (shotTimerRef.current) clearInterval(shotTimerRef.current); };
-  }, [shotClockRunning]);
+  }, [shotClockRunning, shotClockConfig.enabled]);
 
   const clockAction = useCallback(async (action, extra = {}) => {
     if (actionBusyRef.current) return false;
@@ -762,6 +870,16 @@ export default function TDClock() {
     setActionLoading(action);
     try {
       const body = { action, ...extra };
+      if (action === 'pause') {
+        if (!body.client_paused_at) {
+          body.client_paused_at = new Date(Date.now() + serverOffsetRef.current).toISOString();
+        }
+        if (!body.idempotency_key) {
+          body.idempotency_key = `td-pause-${tournamentId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        }
+        if (body.reason && body.pause_reason === undefined) body.pause_reason = body.reason;
+        if (body.pause_reason && body.reason === undefined) body.reason = body.pause_reason;
+      }
       // Optimistic-concurrency guard: send the level index this screen believes
       // is current so two displays cannot double-advance (API 409s on conflict).
       if (action === 'next_level' && body.from_level === undefined) {
@@ -770,11 +888,23 @@ export default function TDClock() {
       if ((action === 'add_time' || action === 'subtract_time') && body.seconds === undefined) {
         body.seconds = 60;
       }
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
+      const postClockRequest = () => commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       });
+      let res;
+      try {
+        res = await postClockRequest();
+      } catch (netErr) {
+        if (action !== 'pause') throw netErr;
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        res = await postClockRequest();
+      }
+      if (action === 'pause' && res && (res.status === 502 || res.status === 503 || res.status === 504)) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        res = await postClockRequest();
+      }
       if (res.status === 409) {
         const conflict = await readJson(res);
         await fetchFloor();
@@ -790,11 +920,14 @@ export default function TDClock() {
         if (d.server_now_ms) {
           serverOffsetRef.current = d.server_now_ms - Date.now();
         }
-        if (d.next_color_up !== undefined || d.is_bba !== undefined) {
+        if (d.next_color_up !== undefined || d.is_bba !== undefined || d.lastClockUndo !== undefined || d.clockAuditLog !== undefined || d.colorUpDetails !== undefined) {
           setClockMeta(prev => ({
             ...(prev || {}),
             ...(d.is_bba !== undefined ? { is_bba: Boolean(d.is_bba) } : {}),
-            ...(d.next_color_up !== undefined ? { next_color_up: d.next_color_up } : {})
+            ...(d.next_color_up !== undefined ? { next_color_up: d.next_color_up } : {}),
+            ...(d.lastClockUndo !== undefined ? { lastClockUndo: d.lastClockUndo } : {}),
+            ...(d.clockAuditLog !== undefined ? { clockAuditLog: asArray(d.clockAuditLog) } : {}),
+            ...(d.colorUpDetails !== undefined ? { colorUpDetails: d.colorUpDetails } : {}),
           }));
         }
         // Auto-print break receipts if the level advance triggered an auto-break
@@ -857,6 +990,26 @@ export default function TDClock() {
             type: 'success',
             text: extra.pause_reason ? `Pause Reason Set: ${extra.pause_reason}.` : 'Pause Reason Cleared.',
           });
+        } else if (action === 'set_pause_eta') {
+          setToast({
+            type: 'success',
+            text: Number(extra.pause_eta_minutes) > 0
+              ? `Target Resume ETA Set (+${extra.pause_eta_minutes} Min · Holds Until TD Confirms).`
+              : 'Target Resume ETA Cleared.',
+          });
+        } else if (action === 'clear_pause_eta') {
+          setToast({ type: 'success', text: 'Target Resume ETA Cleared.' });
+        } else if (action === 'start_final_hands') {
+          const fh = d?.clock?.finalHands || d?.final_hands || null;
+          const total = fh?.total || extra.total_hands || '';
+          setToast({
+            type: 'success',
+            text: total ? `Final ${total} Hands Of The Night Active.` : 'Final Hands Of The Night Active.',
+          });
+        } else if (action === 'advance_final_hand') {
+          setToast({ type: 'success', text: 'Recorded +1 Final Hand Complete.' });
+        } else if (action === 'clear_final_hands') {
+          setToast({ type: 'success', text: 'Cleared Final Hands Counter.' });
         }
         broadcastChange('tournaments');
         return true;
@@ -894,7 +1047,7 @@ export default function TDClock() {
   // Space = Play/Pause, ArrowRight = +1 Min, ArrowLeft = -1 Min, N = Next Level, P = Prev Level, B = Break
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.repeat || showMessage || showEndConfirm || actionLoading) return;
+      if (e.repeat || showMessage || showEndConfirm || actionLoading || isHardwareWedgeBurstActive()) return;
       const tag = (e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button' || tag === 'a' || e.target?.isContentEditable) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -905,9 +1058,43 @@ export default function TDClock() {
       const notStartedNow = cs.status === 'not_started' ||
         (['scheduled', 'registration', 'registering'].includes(tStatus) && !cs.levelStartedAt);
 
-      if (e.code === 'Space') {
+      if (e.code === 'Space' || e.key === 'MediaPlayPause' || e.key === 'F8') {
         e.preventDefault();
         clockAction(runningNow ? 'pause' : (notStartedNow ? 'start' : 'resume'));
+      } else if (e.key === 'PageDown') {
+        e.preventDefault();
+        setShotClockOpen(true);
+        setShotClockRemaining(shotClockPreset);
+        setShotClockRunning(true);
+      } else if (e.key === 'PageUp') {
+        e.preventDefault();
+        playClockWarning();
+        announceCustom('One Minute Remaining In The Current Level.', {
+          force: true,
+          clipKey: 'one_minute_warning',
+          voiceId: announcerVoiceRef.current,
+        });
+        if (floor?.tournament?.venue_id) {
+          commanderFetch('/api/commander/displays/takeover', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'announce_audio',
+              venue_id: floor.tournament.venue_id,
+              message: 'One Minute Remaining In The Current Level.',
+              clip_key: 'one_minute_warning',
+              voice_id: announcerVoiceRef.current,
+              chime: true,
+            }),
+          }).catch(() => {});
+        }
+        setToast({ type: 'success', text: '1-Minute Warning PA Sent.' });
+      } else if (e.key === '.') {
+        const fhNow = floor?.alerts?.final_hands || floor?.clock?.clock_state?.final_hands || clockMeta?.finalHands;
+        if (fhNow?.active) {
+          e.preventDefault();
+          clockAction('advance_final_hand');
+        }
       } else if (e.key === 'ArrowRight') {
         if (notStartedNow) return;
         e.preventDefault();
@@ -916,15 +1103,15 @@ export default function TDClock() {
         if (notStartedNow) return;
         e.preventDefault();
         clockAction('adjust_time', { delta_seconds: -60 });
-      } else if (e.key === 'n' || e.key === 'N') {
+      } else if (!e.shiftKey && e.key === 'n') {
         if (notStartedNow) return;
         e.preventDefault();
         clockAction('next_level');
-      } else if (e.key === 'p' || e.key === 'P') {
+      } else if (!e.shiftKey && e.key === 'p') {
         if (notStartedNow) return;
         e.preventDefault();
         clockAction('prev_level');
-      } else if (e.key === 'b' || e.key === 'B') {
+      } else if (!e.shiftKey && e.key === 'b') {
         e.preventDefault();
         if (!notStartedNow) {
           const onManualBreak = !!floor?.alerts?.on_break;
@@ -934,7 +1121,7 @@ export default function TDClock() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [floor, showMessage, showEndConfirm, actionLoading, clockAction]);
+  }, [floor, clockMeta, shotClockPreset, showMessage, showEndConfirm, actionLoading, clockAction]);
 
   const toggleH4H = async () => {
     const isActive = Boolean(floor?.alerts?.hand_for_hand || h4hState?.active);
@@ -1254,27 +1441,15 @@ export default function TDClock() {
   };
 
   const handleAdvanceMixedGame = async () => {
-    if (advancingMixedGame) return;
+    if (advancingMixedGame || !mixedGame?.advance) return;
     setAdvancingMixedGame(true);
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'advance_mixed_game' }),
-      });
-      const json = await readJson(res);
-      if (res.ok && json?.success) {
-        setMixedGameStepOffset(0);
+      const result = await advanceMixedGame(commanderFetch, tournamentId, mixedGame.advance);
+      setToast({ type: result.ok ? 'success' : 'error', text: result.text });
+      if (result.ok) {
         await fetchFloor();
         broadcastChange('tournaments');
-        setToast({ type: 'success', text: 'Mixed-Game Rotation Advanced.' });
-      } else {
-        setMixedGameStepOffset((v) => v + 1);
-        setToast({ type: 'success', text: 'Local Mixed-Game Orbit Advanced.' });
       }
-    } catch {
-      setMixedGameStepOffset((v) => v + 1);
-      setToast({ type: 'success', text: 'Local Mixed-Game Orbit Advanced.' });
     } finally {
       setAdvancingMixedGame(false);
     }
@@ -1361,6 +1536,85 @@ export default function TDClock() {
       }
     }
   }, [earlyManualBreak, earlyBreakEndsAt, earlyManualBreakSecondsLeft, tournamentId]);
+
+  const broadcastRoomPaClip = useCallback((clipKey, spokenMessage) => {
+    if (paEnabledRef.current) {
+      announceCustom(spokenMessage, {
+        force: true,
+        clipKey,
+        voiceId: announcerVoiceRef.current,
+      });
+    }
+    if (floor?.tournament?.venue_id) {
+      commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'announce_audio',
+          venue_id: floor.tournament.venue_id,
+          message: spokenMessage,
+          clip_key: clipKey,
+          voice_id: announcerVoiceRef.current,
+          chime: true,
+        }),
+      }).catch(() => {});
+    }
+  }, [floor?.tournament?.venue_id]);
+
+  const handleRoomPaSoundcheck = useCallback(async () => {
+    if (soundcheckBusy) return;
+    setSoundcheckBusy(true);
+    try {
+      const result = await runPaSoundcheck(commanderFetch, tournamentId);
+      if (result.reached.length > 0) {
+        // Rings the TVs that are listening now; the saved test above rings the rest.
+        const vid = floor?.tournament?.venue_id;
+        import('../../../../src/lib/commander/tvRealtime')
+          .then((rt) => result.reached.forEach((tv) => rt.broadcastTvSignal?.(vid, 'test_audio', tv)))
+          .catch(() => {});
+      }
+      setToast({ type: result.ok ? 'success' : 'error', text: result.text });
+    } catch (err) {
+      console.warn('PA soundcheck error:', err);
+      setToast({ type: 'error', text: 'Room PA Soundcheck Failed. Check Display Network.' });
+    } finally {
+      setSoundcheckBusy(false);
+    }
+  }, [soundcheckBusy, tournamentId, floor?.tournament?.venue_id]);
+
+  const handleFireCustomPaClip = useCallback(async (clip) => {
+    if (!clip?.url || customClipBusyId) return;
+    setCustomClipBusyId(clip.id || clip.url);
+    try {
+      if (paEnabledRef.current && typeof window !== 'undefined' && typeof window.Audio === 'function') {
+        try {
+          const player = new window.Audio(clip.url);
+          player.play?.().catch?.(() => {});
+        } catch { /* ignore local playback failure */ }
+      }
+      if (floor?.tournament?.venue_id) {
+        const res = await commanderFetch('/api/commander/displays/takeover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'announce_audio',
+            venue_id: floor.tournament.venue_id,
+            message: clip.label || 'Custom Venue Announcement',
+            custom_clip_url: clip.url,
+            voice_id: announcerVoiceRef.current,
+            chime: true,
+          }),
+        });
+        if (!res.ok) throw new Error(`Takeover ${res.status}`);
+      }
+      setToast({ type: 'success', text: `Broadcasted Custom PA Clip: ${clip.label || 'Announcement'}.` });
+    } catch (err) {
+      console.warn('Custom PA clip error:', err);
+      setToast({ type: 'error', text: 'Could Not Broadcast Custom PA Clip.' });
+    } finally {
+      setCustomClipBusyId(null);
+    }
+  }, [customClipBusyId, floor?.tournament?.venue_id]);
 
   const navigateTo = (path) => router.push(`/commander/td/${tournamentId}${path}`);
 
@@ -1468,6 +1722,9 @@ export default function TDClock() {
   const metaVariant = String(runtimeMeta.game_variant || tournament.settings?.game_variant || tournament.variant || 'nlh').toLowerCase();
   const baseMixedGame = runtimeMeta.mixed_game
     || getActiveMixedGame(metaVariant, Math.max(0, (clock.display_level || 1) - 1));
+  const mixedGame = buildMixedGameBanner(
+    baseMixedGame, tournament.settings?.wave5_mixed_game, clockMeta?.wave5_telemetry?.mixed_game_rotation
+  );
 
   // Wave 3 derived metrics: Projected Finish, Final Table Rollback / HU Halving, Mystery Bounty Vault, Break Roll-Call, TDA #17 Bubble Resolver
   const totalChipsInPlay = Number(stats.total_chips_in_play)
@@ -1547,50 +1804,20 @@ export default function TDClock() {
     }
   );
 
-  const mbTiersRaw = clockMeta?.mystery_bounty_summary?.tiers
-    || tournament.settings?.mystery_bounty?.tiers
-    || tournament.settings?.mystery_bounty_envelopes
-    || [];
-  const mbHistoryRaw = clockMeta?.mystery_bounty_summary?.draws
-    || tournament.settings?.mystery_bounty?.draws
-    || tournament.settings?.mystery_bounty_draws
-    || [];
-  const isMysteryBountyEvent = tournament.tournament_type === 'mystery_bounty' || mbTiersRaw.length > 0;
-  const mbVault = isMysteryBountyEvent
-    ? summarizeMysteryBountyVault(mbTiersRaw, mbHistoryRaw, {
-        activationMode: tournament.settings?.mystery_bounty_activation_gate || 'itm',
-        activationLevel: tournament.settings?.mystery_bounty_activation_level || 1,
-        currentLevel: Number(clock.display_level || (currentLevelIdx + 1)),
-        isItm: Boolean(stats.is_itm || (stats.paid_places > 0 && Number(stats.players_remaining) <= Number(stats.paid_places))),
-        currentDay: Number(tournament.current_day) || 1,
-      })
-    : null;
-  const mbActiveState = mbManualOverride !== null ? mbManualOverride : Boolean(mbVault?.isActivated);
+  // The server's own vault state (wave3_telemetry.mystery_vault): the same rule
+  // the draw and the knockout payout use.
+  const isMysteryBountyEvent = tournament.tournament_type === 'mystery_bounty';
+  const mbVault = isMysteryBountyEvent ? (clockMeta?.mystery_vault || null) : null;
+  const mbActiveState = Boolean(mbVault?.isActivated);
   const mbTokenQueue = asArray(floor?.entries).filter((e) => Number(e?.mystery_bounty_tokens ?? e?.metadata?.mystery_bounty_tokens ?? e?.bounties_won ?? 0) > 0);
 
   const handleToggleMysteryActivation = async () => {
     if (!tournamentId || mbBusy) return;
-    const nextUnlocked = !mbActiveState;
     setMbBusy(true);
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/mystery-bounty`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: nextUnlocked ? 'unlock_vault' : 'lock_vault', activated: nextUnlocked }),
-      });
-      await readJson(res).catch(() => null);
-      setMbManualOverride(nextUnlocked);
-      setToast({
-        type: 'success',
-        text: nextUnlocked ? 'Mystery Bounty Vault UNLOCKED: Pulls Active.' : 'Mystery Bounty Vault LOCKED.',
-      });
-      fetchFloor();
-    } catch {
-      setMbManualOverride(nextUnlocked);
-      setToast({
-        type: 'success',
-        text: nextUnlocked ? 'Mystery Bounty Vault Unlocked Locally.' : 'Mystery Bounty Vault Locked Locally.',
-      });
+      const result = await setMysteryVault(commanderFetch, tournamentId, !mbActiveState);
+      setToast({ type: result.ok ? 'success' : 'error', text: result.text });
+      await fetchFloor();
     } finally {
       setMbBusy(false);
     }
@@ -1600,12 +1827,14 @@ export default function TDClock() {
     if (!preset || presetBusyId) return;
     setPresetBusyId(preset.id);
     try {
-      await clockAction('broadcast_preset_announcement', {
+      // clockAction shows its own error; nothing is announced over the PA that the room did not get.
+      const sent = await clockAction('broadcast_preset_announcement', {
         preset_id: preset.id,
         label: preset.label,
         message: preset.message,
         type: preset.type,
       });
+      if (!sent) return;
       if (paEnabled) {
         announceCustom(preset.message, { force: true, voiceId: announcerVoice });
       }
@@ -1614,9 +1843,6 @@ export default function TDClock() {
       setPresetBusyId(null);
     }
   };
-  const activeMixedGame = baseMixedGame && mixedGameStepOffset > 0
-    ? getActiveMixedGame(metaVariant, (baseMixedGame.index || 0) + mixedGameStepOffset)
-    : baseMixedGame;
   const bagAndTagAlert = Boolean(runtimeMeta.bag_and_tag_alert);
   const colorUpPrepAlert = runtimeMeta.color_up_prep_alert || null;
   const overlayForecast = runtimeMeta.overlay_forecast || null;
@@ -1630,6 +1856,7 @@ export default function TDClock() {
 
   return (
     <CommanderLayout title="Commander - Clock" backHref={`/commander/td/${tournamentId}`}>
+      {isMysteryBountyEvent && <MysteryChestOverlay tournamentId={tournamentId} role="director" request={commanderFetch} />}
       <SEOHead
         title="Commander - Clock"
         description="Club Commander Poker Room Management Tool."
@@ -1720,7 +1947,7 @@ export default function TDClock() {
                   onChange={(e) => handleSelectAnnouncerVoice(e.target.value)}
                   className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-bold text-[#F2F7FF] cursor-pointer"
                 >
-                  {ANNOUNCER_VOICES.map((v) => (
+                  {announcerVoiceChoices.map((v) => (
                     <option key={v.id} value={v.id}>{v.label}</option>
                   ))}
                 </select>
@@ -1732,10 +1959,46 @@ export default function TDClock() {
                     if (!ok) setToast({ type: 'error', text: 'Audio Playback Unavailable In This Browser.' });
                   }}
                   aria-label="Preview Announcer Voice"
-                  className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-bold border border-[#445E77] text-[#F2F7FF]"
+                  className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#F2F7FF]"
                 >
                   Preview
                 </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  type="button"
+                  disabled={soundcheckBusy}
+                  data-testid="td-room-pa-soundcheck"
+                  onClick={handleRoomPaSoundcheck}
+                  className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#F2F7FF] flex items-center gap-1"
+                >
+                  {soundcheckBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radio className="w-3.5 h-3.5" />}
+                  Room PA Soundcheck
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  type="button"
+                  data-testid="td-room-ops-btn"
+                  onClick={() => setWave2OpsOpen(true)}
+                  className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#F2F7FF] flex items-center gap-1"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Room Ops &amp; Readiness
+                </SatinButton>
+                {clockMeta?.lastClockUndo && (
+                  <SatinButton
+                    variant="danger"
+                    type="button"
+                    disabled={!!actionLoading}
+                    data-testid="td-undo-clock-btn"
+                    onClick={() => clockAction('undo_last')}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5"
+                  >
+                    {actionLoading === 'undo_last'
+                      ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      : <RotateCcw className="w-3.5 h-3.5" />}
+                    Undo Last Action
+                  </SatinButton>
+                )}
                 {paEnabled && audioLockState === 'locked' && (
                   <SatinButton
                     variant="primary"
@@ -1754,6 +2017,19 @@ export default function TDClock() {
                   </SatinButton>
                 )}
               </div>
+              {clockMeta?.colorUpDetails?.label && (
+                <div
+                  data-testid="td-color-up-details-badge"
+                  className="w-full pt-2 mt-1 border-t border-[#1E3A5F] flex items-center gap-2 text-xs text-[#F2F7FF]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="w-3 h-3 rounded-full shrink-0 border border-white/40"
+                    style={{ backgroundColor: clockMeta.colorUpDetails.hex || clockMeta.colorUpDetails.color || '#1054AE' }}
+                  />
+                  <span className="font-bold text-[#F2F7FF]">{clockMeta.colorUpDetails.label}</span>
+                </div>
+              )}
               {nextColorUp && (
                 <div className="w-full pt-2 mt-1 border-t border-[#1E3A5F] flex items-center gap-2 text-xs text-[#F2F7FF]">
                   <Layers className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
@@ -1780,6 +2056,56 @@ export default function TDClock() {
                 </div>
               )}
             </div>
+
+            {/* Wave 4: Live Pace-Drift & Overflow Table Forecaster, VIP Late-Reg Nudge & ISP-Blackout Floor Packet */}
+            <Wave4TdOperationsPanels
+              mode="clock"
+              tournamentId={tournamentId}
+              tournament={tournament}
+              floor={floor}
+              clockMeta={clockMeta}
+              isOnline={isOnline}
+              elapsedMinutes={elapsedMinutes}
+              lateRegRemainingMinutes={lateRegRemainingMinutes}
+              onSendVipNudge={(nudges) => sendSchedulePush(
+                'late_reg_closing',
+                `VIP Late-Reg Alert: ${Array.isArray(nudges) ? nudges.length : 1} Seated Cash Regular(s) Invited Before Cutoff.`
+              )}
+              onToast={setToast}
+            />
+
+            {/* Wave 5: TD Command Bar (Floor Dispatch, TDA Penalties, Mixed-Game Rotation, Hotkeys, Voice & Hardware) */}
+            <Wave5TdOperationsPanels
+              mode="clock"
+              tournamentId={tournamentId}
+              tournament={tournament}
+              floor={floor}
+              wave5Telemetry={clockMeta?.wave5_telemetry || null}
+              isOnline={isOnline}
+              readiness={readiness}
+              onToggleClock={() => clockAction(isRunning ? 'pause' : 'resume')}
+              onOpenBust={() => router.push(`/commander/td/${tournamentId}/players`)}
+              onOpenMoveSeat={() => router.push(`/commander/td/${tournamentId}/tables`)}
+              onToggleHandForHand={() => toggleH4H()}
+              onOpenAnnouncement={() => setShowMessage(true)}
+              onToast={setToast}
+            />
+
+            {/* Wave 6: Live Seat Meter, Integrity Detector, Sub-250ms Realtime Channel & IndexedDB Auto-Sync */}
+            <Wave6TdOperationsPanels
+              mode="clock"
+              tournamentId={tournamentId}
+              tournament={tournament}
+              floor={floor}
+              wave6Telemetry={clockMeta?.wave6_telemetry || null}
+              wave7Telemetry={clockMeta?.wave7_telemetry || null}
+              wave8Telemetry={clockMeta?.wave8_telemetry || null}
+              mysteryVault={mbVault}
+              readiness={readiness}
+              isOnline={isOnline}
+              onToast={setToast}
+              onRefresh={() => fetchFloor()}
+            />
 
             {/* Final Table Blind Rollback / Heads-Up Level Halving 1-Tap Banner */}
             {toolSwitches.isOn('final_table_rollback') && (ftAdjustment.rollbackRecommended || ftAdjustment.headsUpHalvingRecommended) && (
@@ -1827,23 +2153,23 @@ export default function TDClock() {
             )}
 
             {/* Active Mixed-Game Rotation Switcher (H.O.R.S.E. / Mixed NLH-PLO) */}
-            {activeMixedGame && (
+            {mixedGame && (
               <div className="w-full max-w-lg mb-4 p-3.5 rounded-xl bg-[#0D192E] border border-[#1054AE]/50 flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Shuffle className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="px-2 py-0.5 rounded bg-[#1054AE] text-[11px] font-bold text-white uppercase">
-                        Now: {activeMixedGame.current?.code}
+                        Now: {mixedGame.nowCode}
                       </span>
-                      <span className="text-sm font-bold text-white truncate">{activeMixedGame.current?.label}</span>
+                      <span className="text-sm font-bold text-white truncate">{mixedGame.nowLabel}</span>
                     </div>
                     <p className="text-xs text-[#9FB3C8] mt-0.5">
-                      Next In Rotation: {activeMixedGame.next?.label} ({activeMixedGame.next?.code})
+                      Next In Rotation: {mixedGame.nextLabel}
                     </p>
                   </div>
                 </div>
-                <SatinButton
+                {mixedGame.advance && <SatinButton
                   variant="primary"
                   type="button"
                   disabled={advancingMixedGame}
@@ -1852,7 +2178,7 @@ export default function TDClock() {
                 >
                   {advancingMixedGame ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <SkipForward className="w-3.5 h-3.5" />}
                   Advance Game
-                </SatinButton>
+                </SatinButton>}
               </div>
             )}
 
@@ -2077,7 +2403,14 @@ export default function TDClock() {
               const pausedElapsedSec = Number.isFinite(pausedAtMs) && syncedNowMs
                 ? Math.max(0, Math.floor((syncedNowMs - pausedAtMs) / 1000))
                 : null;
-              const currentReason = clockState.pause_reason || null;
+              const currentReason = alerts.pause_reason || clockState.pause_reason || null;
+              const rawEtaIso = alerts.estimated_resume_at || clockState.estimated_resume_at || clockMeta?.estimatedResumeAt || null;
+              const etaTargetMs = rawEtaIso ? new Date(rawEtaIso).getTime() : NaN;
+              const pauseEtaSecLeft = Number.isFinite(etaTargetMs) && syncedNowMs
+                ? Math.max(0, Math.floor((etaTargetMs - syncedNowMs) / 1000))
+                : (clockMeta?.estimatedResumeSecondsLeft !== null && clockMeta?.estimatedResumeSecondsLeft !== undefined && Number.isFinite(Number(clockMeta.estimatedResumeSecondsLeft))
+                  ? Math.max(0, Math.floor(Number(clockMeta.estimatedResumeSecondsLeft)))
+                  : null);
               return (
                 <div className="w-full max-w-lg mb-5 p-4 rounded-2xl bg-[#DC2626]/15 border-2 border-[#EF4444]/50 space-y-3">
                   <div className="flex items-center justify-between gap-3">
@@ -2108,6 +2441,46 @@ export default function TDClock() {
                         ? <><Loader2 className="w-4 h-4 animate-spin" /> Resuming...</>
                         : <><Play className="w-4 h-4" /> Resume Clock</>}
                     </SatinButton>
+                  </div>
+
+                  {/* Target Resume ETA (Hold Auto-Resume) */}
+                  <div className="pt-2 border-t border-[#EF4444]/25 space-y-2" data-testid="td-pause-eta-section">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF]">
+                        Target Resume ETA (Hold Auto-Resume)
+                      </span>
+                      <span data-testid="td-pause-eta-countdown" className="text-xs font-mono font-bold text-[#F2F7FF]">
+                        {pauseEtaSecLeft !== null
+                          ? `Resumes In ${formatClock(pauseEtaSecLeft)} · Holds Until TD Confirms`
+                          : 'Awaiting TD Resume · Holds Until TD Confirms'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {PAUSE_ETA_PRESETS.map((preset) => (
+                        <SatinChip
+                          key={preset.minutes}
+                          selected={false}
+                          disabled={!!actionLoading}
+                          data-testid={`td-pause-eta-${preset.minutes}`}
+                          onClick={() => clockAction('set_pause_eta', { pause_eta_minutes: preset.minutes })}
+                          className="min-h-[32px] px-2.5 py-1 text-[11px] font-bold"
+                        >
+                          {preset.label}
+                        </SatinChip>
+                      ))}
+                      {(rawEtaIso || pauseEtaSecLeft !== null) && (
+                        <SatinChip
+                          selected={false}
+                          tone="danger"
+                          disabled={!!actionLoading}
+                          data-testid="td-pause-eta-clear"
+                          onClick={() => clockAction('clear_pause_eta')}
+                          className="min-h-[32px] px-2.5 py-1 text-[11px] font-bold"
+                        >
+                          Clear ETA
+                        </SatinChip>
+                      )}
+                    </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#EF4444]/25">
                     <span className="text-[11px] font-semibold text-[#BDD0E2] mr-1">Reason On TV:</span>
@@ -2175,7 +2548,7 @@ export default function TDClock() {
             })()}
 
             {/* Controls */}
-            <div className="flex items-center gap-3 mb-3">
+            <div className="cmd-clock-transport flex items-center gap-3 mb-3">
               <SatinButton variant="secondary" onClick={() => clockAction('prev_level')} disabled={!!actionLoading || isNotStarted}
                 aria-label="Previous Level"
                 className="w-14 h-14 rounded-xl border border-[#1E3A5F] flex items-center justify-center active:bg-[#1E3A5F] disabled:opacity-50">
@@ -2234,7 +2607,7 @@ export default function TDClock() {
                   type="button"
                   onClick={() => clockAction('adjust_time', { delta_seconds: btn.delta })}
                   disabled={!!actionLoading || isNotStarted}
-                  className="min-h-[44px] rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#132240] disabled:opacity-40"
+                  className="px-1.5 min-h-[44px] rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#132240] disabled:opacity-40"
                 >
                   {btn.label}
                 </SatinButton>
@@ -2242,13 +2615,13 @@ export default function TDClock() {
             </div>
 
             {/* Keyboard shortcuts legend */}
-            <div className="hidden sm:flex items-center gap-2 text-xs text-[#9FB3C8] mb-5">
-              <Keyboard className="w-3.5 h-3.5 text-[#F2F7FF]" />
-              <span>Space Play Or Pause • Left Or Right ±1 Min • N Or P Next Or Previous Level • B Toggle Break</span>
+            <div className="hidden sm:flex items-center gap-2 text-xs text-[#9FB3C8] mb-5 text-center">
+              <Keyboard className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
+              <span>Space Or F8 Play/Pause • Left/Right ±1 Min • N/P Level • B Break • PgDn Shot Clock • PgUp 1m Warning • . +1 Final Hand</span>
             </div>
 
             {/* Direct Level Picker (set_level) & Direct Time Jump (set_time) */}
-            <div className="w-full max-w-lg mb-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="w-full max-w-lg mb-5 grid grid-cols-1 gap-3">
               {blindStructure.length > 0 && (
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
                   <label className="block text-xs font-bold text-[#9FB3C8] uppercase tracking-wider mb-1.5">
@@ -2319,8 +2692,10 @@ export default function TDClock() {
               <ActionChip icon={Star} label="Final" onClick={triggerFinalTable}
                 active={floor?.tournament?.status === 'final_table'} activeColor="#1054AE"
                 disabled={stats.players_remaining > 10} />
-              <ActionChip icon={Clock} label="Table-Tablet Shot Clock" onClick={() => setShotClockOpen(v => !v)}
-                active={shotClockOpen} activeColor="#0C55C0" />
+              {shotClockConfig.enabled && (
+                <ActionChip icon={Clock} label="Table-Tablet Shot Clock" onClick={() => setShotClockOpen(v => !v)}
+                  active={shotClockOpen} activeColor="#0C55C0" />
+              )}
               <ActionChip icon={BookOpen} label="TDA 2024 & Penalties" onClick={() => setTdaDrawerOpen(v => !v)}
                 active={tdaDrawerOpen} activeColor="#1054AE" />
               <ActionChip icon={Volume2} label="Announce" onClick={() => setShowMessage(true)} />
@@ -2499,6 +2874,112 @@ export default function TDClock() {
               </div>
             )}
 
+            {/* TDA Final Hands Of The Night (3-7) */}
+            {(() => {
+              const fh = alerts.final_hands || clockState.final_hands || clockMeta?.finalHands || null;
+              const fhActive = Boolean(fh?.active);
+              return (
+                <div
+                  data-testid="td-final-hands-card"
+                  className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border border-[#1E3A5F] space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <Shuffle className="w-4 h-4 text-[#F2F7FF]" />
+                      <div>
+                        <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
+                          TDA Final Hands Of The Night (3-7)
+                        </h3>
+                        <p className="text-[11px] text-[#9FB3C8]">
+                          {fhActive
+                            ? `Final ${fh.total} Hands · Hand ${fh.current} Of ${fh.total}${fh.drawn_randomly ? ' · Random Draw' : ''}${fh.completed ? ' · Complete' : ''}`
+                            : 'Draw Randomly Or Select 3 To 7 Final Hands Before Bag And Tag'}
+                        </p>
+                      </div>
+                    </div>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      disabled={!!actionLoading}
+                      data-testid="td-draw-final-hands"
+                      onClick={async () => {
+                        const ok = await clockAction('start_final_hands', { draw_random: true });
+                        if (ok) {
+                          broadcastRoomPaClip(
+                            'final_hands',
+                            'Attention Dealers And Players, Final Hands Of The Night Have Been Drawn.'
+                          );
+                        }
+                      }}
+                    >
+                      <Shuffle className="w-3.5 h-3.5" /> Draw 3-7 Hands
+                    </SatinButton>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Manual Final Hand Count">
+                    {FINAL_HAND_COUNTS.map((count) => (
+                      <SatinChip
+                        key={count}
+                        selected={Boolean(fhActive && Number(fh?.total) === count)}
+                        disabled={!!actionLoading}
+                        data-testid={`td-final-hands-count-${count}`}
+                        onClick={async () => {
+                          const ok = await clockAction('start_final_hands', { total_hands: count });
+                          if (ok) {
+                            broadcastRoomPaClip(
+                              'final_hands',
+                              `Attention Dealers And Players, We Will Play ${count} Final Hands Tonight.`
+                            );
+                          }
+                        }}
+                        className="min-h-[36px] px-3 text-xs font-bold"
+                      >
+                        {count}
+                      </SatinChip>
+                    ))}
+                  </div>
+
+                  {fhActive && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#1E3A5F]">
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
+                        disabled={!!actionLoading || Boolean(fh?.completed)}
+                        data-testid="td-advance-final-hand"
+                        onClick={() => clockAction('advance_final_hand')}
+                      >
+                        <Plus className="w-3.5 h-3.5" /> +1 Hand Complete
+                      </SatinButton>
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        disabled={!!actionLoading || !!announcing}
+                        data-testid="td-go-to-bag-and-tag"
+                        onClick={async () => {
+                          if (isRunning) {
+                            await clockAction('pause', { reason: 'Bag And Tag', pause_reason: 'Bag And Tag' });
+                          }
+                          const bagItem = FLOOR_ANNOUNCEMENTS.find((a) => a.key === 'bag_and_tag');
+                          if (bagItem) await sendFloorAnnouncement(bagItem);
+                        }}
+                      >
+                        <Archive className="w-3.5 h-3.5" /> Go To Bag And Tag
+                      </SatinButton>
+                      <SatinButton
+                        variant="ghost"
+                        size="sm"
+                        disabled={!!actionLoading}
+                        data-testid="td-clear-final-hands"
+                        onClick={() => clockAction('clear_final_hands')}
+                      >
+                        Clear Final Hands
+                      </SatinButton>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* 1-Click Schedule Push Notify Bar */}
             <div className="w-full max-w-lg mt-4 p-3.5 rounded-2xl bg-[#0A1829] border border-[#1E3A5F] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -2672,7 +3153,7 @@ export default function TDClock() {
             )}
 
             {/* Optional Shot Clock Widget */}
-            {shotClockOpen && (
+            {shotClockConfig.enabled && shotClockOpen && (
               <div className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border-2 border-[#1054AE]/40">
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2">
@@ -2704,10 +3185,10 @@ export default function TDClock() {
                       {shotClockRunning ? 'Pause' : 'Start'}
                     </SatinButton>
                     <SatinButton variant="primary"
-                      onClick={() => setShotClockRemaining(r => r + 30)}
+                      onClick={() => setShotClockRemaining(r => r + shotClockConfig.time_bank_seconds)}
                       className="min-h-[44px] px-3 rounded-xl text-white text-xs font-bold"
                     >
-                      +30s Time Bank
+                      +{shotClockConfig.time_bank_seconds}s Time Bank
                     </SatinButton>
                     <SatinButton variant="secondary"
                       onClick={() => { setShotClockRunning(false); setShotClockRemaining(shotClockPreset); }}
@@ -2719,7 +3200,7 @@ export default function TDClock() {
                   </div>
                 </div>
                 {/* TD Fleet Table-Tablet Shot Clock Controls (Table Tablets ONLY, Never TVs) */}
-                {toolSwitches.isOn('shot_clock_fleet') && (
+                {shotClockConfig.enabled && toolSwitches.isOn('shot_clock_fleet') && (
                 <div className="mt-3 pt-3 border-t border-[#1E3A5F] space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF]">
@@ -2743,7 +3224,7 @@ export default function TDClock() {
                       size="sm"
                       disabled={!!actionLoading}
                       onClick={() => clockAction('fleet_time_bank_grant', {
-                        delta_time_banks: 3,
+                        count: 3,
                         target: 'table_tablets_only',
                       })}
                     >
@@ -2771,7 +3252,7 @@ export default function TDClock() {
                   <SatinButton
                     size="sm"
                     variant={mbActiveState ? 'danger' : 'primary'}
-                    disabled={mbBusy}
+                    disabled={mbBusy || (mbVault.openByRule && mbActiveState)}
                     onClick={handleToggleMysteryActivation}
                   >
                     {mbActiveState ? 'Lock Vault' : 'Unlock Vault'}
@@ -2797,6 +3278,20 @@ export default function TDClock() {
                     </div>
                   </div>
                 </div>
+                {tournament.id === tournamentId && (
+                  <MysteryChestThemePicker
+                    key={tournamentId}
+                    tournamentId={tournamentId}
+                    value={tournament.settings?.mystery_chest_theme}
+                    disabled={!isOnline}
+                    onSaved={(theme) => {
+                      setFloor((prev) => prev?.tournament?.id === tournamentId
+                        ? { ...prev, tournament: { ...prev.tournament, settings: { ...prev.tournament.settings, mystery_chest_theme: theme } } }
+                        : prev);
+                      fetchFloor();
+                    }}
+                  />
+                )}
                 {mbVault.tiers.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {mbVault.tiers.map((t) => (
@@ -2892,9 +3387,50 @@ export default function TDClock() {
                   );
                 })}
               </div>
+
+              {asArray(floor?.custom_pa_clips || clockMeta?.customPaClips).length > 0 && (
+                <div className="mt-4 pt-4 border-t border-[#1E3A5F] space-y-2" data-testid="td-custom-pa-clips">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                      Custom Room PA Clips
+                    </span>
+                    <span className="text-[11px] text-[#9FB3C8]">Instant Audio Takeover</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {asArray(floor?.custom_pa_clips || clockMeta?.customPaClips).map((clip) => {
+                      const clipId = clip?.id || clip?.url;
+                      const busy = customClipBusyId === clipId;
+                      return (
+                        <SatinButton
+                          key={clipId}
+                          variant="secondary"
+                          disabled={Boolean(customClipBusyId)}
+                          data-testid={`td-custom-pa-clip-${clip?.id || 'item'}`}
+                          onClick={() => handleFireCustomPaClip(clip)}
+                          className="min-h-[44px] px-3.5 rounded-xl text-xs font-bold text-[#F2F7FF] flex items-center gap-2 text-left"
+                        >
+                          {busy ? <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" /> : <Volume2 className="w-4 h-4 flex-shrink-0" />}
+                          <span className="truncate">{clip?.label || 'Custom Clip'}</span>
+                        </SatinButton>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
+        {wave2OpsOpen && (
+          <TdWave2OperationsDrawer
+            open={wave2OpsOpen}
+            onClose={() => setWave2OpsOpen(false)}
+            tournamentId={tournamentId}
+            tournamentName={tournament.name || 'Tournament'}
+            clockAuditLog={clockMeta?.clockAuditLog || []}
+            onRefreshClock={fetchFloor}
+          />
+        )}
+
         {/* Message Modal */}
         {showMessage && (
           <SatinDialog

@@ -18,11 +18,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, AlertTriangle, Camera, PenTool, Loader2, RotateCcw } from 'lucide-react';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinBadge, SatinChip } from '../../src/components/commander/shared/Satin';
+import { apiData } from '../../src/lib/commander/apiShape';
 import useWakeLock from '../../src/hooks/useWakeLock';
 import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import { SUPPORTED_LANGS, LANG_LABELS, getCommanderLang, setCommanderLang } from '../../src/lib/commander/i18n';
 import { deskT } from '../../src/lib/commander/deskDisplayI18n';
+import { DESK_DISPLAY_POLL_MS } from '../../src/lib/requestPace/publicRoomBudget.mjs';
 import {
   createDeskDisplayChannel,
   sanitizeDeskSnapshot,
@@ -34,7 +36,8 @@ import {
 
 const TOKEN_KEY = 'commander_desk_display_token';
 const DEVICE_API = '/api/commander/desk-display/device';
-const STATUS_POLL_MS = 30000;
+// The public feed's cap is computed from this pace (publicRoomBudget.mjs).
+const STATUS_POLL_MS = DESK_DISPLAY_POLL_MS;
 const COMPLETE_TO_IDLE_MS = 120000;
 const MIN_STROKE_PX = 40;
 const BLUE = '#2D53D3';
@@ -64,6 +67,46 @@ async function postDevice(body, token) {
 function money(n) {
   if (n === null || n === undefined) return '';
   return `$${Number(n).toFixed(2)}`;
+}
+
+function isCounterTournamentLateRegOpen(tourney) {
+  if (!tourney || typeof tourney !== 'object') return false;
+  if (typeof tourney.late_reg_open === 'boolean') return tourney.late_reg_open;
+  if (typeof tourney.late_registration_open === 'boolean') return tourney.late_registration_open;
+  const cs = tourney.clock_state || tourney.settings?.clock_state || {};
+  if (typeof cs.late_reg_open === 'boolean') return cs.late_reg_open;
+  const lateLevels = Number(tourney.late_registration_levels) || 0;
+  if (lateLevels <= 0) return false;
+  const currentIdx = Math.max(0, Number(tourney.current_level) || 0);
+  const structure = Array.isArray(tourney.blind_structure) ? tourney.blind_structure : [];
+  if (structure.length > 0) {
+    let playCount = 0;
+    for (let i = 0; i <= currentIdx && i < structure.length; i += 1) {
+      if (!structure[i]?.is_break && !structure[i]?.isBreak) playCount += 1;
+    }
+    return playCount <= lateLevels;
+  }
+  return currentIdx < lateLevels;
+}
+
+function resolveCounterTournamentBadge(tourney) {
+  const status = String(tourney?.status || '').trim().toLowerCase();
+  const cs = (tourney?.clock_state && typeof tourney.clock_state === 'object')
+    ? tourney.clock_state
+    : ((tourney?.settings?.clock_state && typeof tourney.settings.clock_state === 'object') ? tourney.settings.clock_state : {});
+  const onBreak = status === 'break' || Boolean(cs.on_break || tourney?.on_break);
+  const isPaused = status === 'paused' || Boolean(cs.status === 'paused' || cs.isPaused || tourney?.is_paused);
+  const pauseReason = cs.pause_reason || cs.pauseReason || tourney?.pause_reason || tourney?.pauseReason || null;
+  if (onBreak) return { label: 'On Break', tone: 'default' };
+  if (isPaused) return { label: pauseReason ? `Paused · ${pauseReason}` : 'Paused', tone: 'danger' };
+  if (status === 'final_table') return { label: 'Final Table', tone: 'default' };
+  if (status === 'registering' || status === 'registration') return { label: 'Reg Open', tone: 'default' };
+  if (status === 'running' || status === 'hand_for_hand') {
+    if (isCounterTournamentLateRegOpen(tourney)) return { label: 'Late Reg Open', tone: 'default' };
+    if (status === 'hand_for_hand' || cs.hand_for_hand) return { label: 'Hand For Hand', tone: 'danger' };
+    return { label: 'In Progress', tone: 'default' };
+  }
+  return { label: 'Upcoming', tone: 'default' };
 }
 
 /** Encode the signature canvas as a small PNG (downscaled if needed). */
@@ -297,6 +340,7 @@ export default function DeskDisplayPage() {
   const [flagOpen, setFlagOpen] = useState(false);
   const [flagFields, setFlagFields] = useState([]);
   const [flagNote, setFlagNote] = useState('');
+  const [idleTournaments, setIdleTournaments] = useState([]);
   const channelRef = useRef(null);
   const prevSnapRef = useRef(sanitizeDeskSnapshot({ mode: 'idle' }));
 
@@ -392,12 +436,47 @@ export default function DeskDisplayPage() {
     };
   }, [channelKey, venueId]);
 
-  // A finished card returns to the welcome screen on its own.
+  // A finished card or check-in welcome returns to the welcome screen on its own.
   useEffect(() => {
-    if (snap.mode !== 'complete') return undefined;
-    const timer = setTimeout(() => setSnap((prev) => sanitizeDeskSnapshot({ mode: 'idle', venue_name: prev.venue_name, club_logo_url: prev.club_logo_url })), COMPLETE_TO_IDLE_MS);
+    if (snap.mode !== 'complete' && snap.mode !== 'checkin') return undefined;
+    const delayMs = snap.mode === 'checkin' ? 15000 : COMPLETE_TO_IDLE_MS;
+    const timer = setTimeout(() => setSnap((prev) => sanitizeDeskSnapshot({ mode: 'idle', venue_name: prev.venue_name, club_logo_url: prev.club_logo_url })), delayMs);
     return () => clearTimeout(timer);
   }, [snap.mode, snap.session_nonce]);
+
+  // Public active tournament badges on the idle welcome screen (React state only, zero storage).
+  useEffect(() => {
+    if (!venueId || snap.mode !== 'idle') {
+      setIdleTournaments([]);
+      return undefined;
+    }
+    let stopped = false;
+    const controller = new AbortController();
+    const readPublicTournaments = async () => {
+      try {
+        const res = await fetch(`/api/commander/public/embed-feed?venue_id=${encodeURIComponent(venueId)}`, {
+          credentials: 'omit',
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        const json = await res.json().catch(() => null);
+        if (stopped || !res.ok || !json?.success) return;
+        const payload = apiData(json);
+        const list = Array.isArray(payload?.tournaments) ? payload.tournaments : [];
+        const active = list.filter((item) =>
+          ['scheduled', 'registering', 'registration', 'running', 'paused', 'break', 'final_table', 'hand_for_hand'].includes(item?.status)
+        ).slice(0, 4);
+        setIdleTournaments(active);
+      } catch { /* offline or empty public feed */ }
+    };
+    readPublicTournaments();
+    const timer = setInterval(readPublicTournaments, STATUS_POLL_MS);
+    return () => {
+      stopped = true;
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [venueId, snap.mode]);
 
   const reply = useCallback((response) => {
     const ch = channelRef.current;
@@ -430,7 +509,7 @@ export default function DeskDisplayPage() {
 
   const venueName = snap.venue_name || pairing?.venue_name || '';
   const qrUrl = useMemo(() => {
-    if (snap.mode !== 'complete' || !snap.digital_pass_url) return '';
+    if ((snap.mode !== 'complete' && snap.mode !== 'checkin') || !snap.digital_pass_url) return '';
     try { return qrImageUrl(snap.digital_pass_url, { quietZone: 2 }); } catch { return ''; }
   }, [snap.mode, snap.digital_pass_url]);
 
@@ -468,10 +547,28 @@ export default function DeskDisplayPage() {
     );
   } else if (snap.mode === 'idle') {
     body = (
-      <div className="text-center space-y-6" data-testid="desk-idle">
+      <div className="text-center space-y-6 w-full max-w-xl" data-testid="desk-idle">
         {snap.club_logo_url && <img src={snap.club_logo_url} alt="" className="mx-auto max-h-40 max-w-[70%] object-contain" />}
         <h1 className="text-5xl font-bold text-[#F2F7FF]">{deskT(lang, 'welcome_to', { venue: venueName || 'Club' })}</h1>
         <p className="text-2xl text-[#BDD0E2]">{deskT(lang, 'welcome_sub')}</p>
+        {idleTournaments.length > 0 && (
+          <div className="pt-2 space-y-2 text-left" data-testid="desk-idle-tournaments">
+            {idleTournaments.map((item, idx) => {
+              const badge = resolveCounterTournamentBadge(item);
+              return (
+                <div
+                  key={item.id || idx}
+                  className="px-4 py-3 rounded-2xl bg-[#0A1829] border border-[#445E77] flex items-center justify-between gap-3 flex-wrap"
+                >
+                  <span className="text-lg font-bold text-[#F2F7FF] truncate">{item.name || 'Tournament'}</span>
+                  <SatinBadge tone={badge.tone} className="min-h-[34px] px-3 py-1 text-sm font-bold pointer-events-none">
+                    {badge.label}
+                  </SatinBadge>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     );
   } else if (snap.mode === 'details') {
@@ -607,6 +704,20 @@ export default function DeskDisplayPage() {
           {snap.member_number && <p className="text-lg text-[#BDD0E2]">{deskT(lang, 'member_number')}: <span className="font-mono text-[#F2F7FF]" data-testid="desk-member-number">{snap.member_number}</span></p>}
         </div>
         {qrUrl && <p className="text-lg text-[#BDD0E2]">{deskT(lang, 'scan_card')}</p>}
+      </div>
+    );
+  } else if (snap.mode === 'checkin') {
+    body = (
+      <div className="w-full max-w-md space-y-5 text-center" data-testid="desk-checkin">
+        <h1 className="text-3xl font-bold text-[#F2F7FF]">{deskT(lang, 'checkin_title', { name: snap.first_name || '' })}</h1>
+        <div className="rounded-3xl p-6 space-y-4 border-2" style={{ borderColor: BLUE, background: '#0A1829' }}>
+          <p className="text-lg font-semibold text-[#F2F7FF]">{venueName}</p>
+          {qrUrl && <img src={qrUrl} alt="" data-testid="desk-checkin-qr" className="mx-auto w-56 h-56 rounded-xl bg-white p-2" />}
+          <p className="text-2xl font-bold text-[#F2F7FF]">{fullName}</p>
+          {snap.plan_name && <p className="text-lg text-[#BDD0E2]">{snap.plan_name}</p>}
+          {snap.member_number && <p className="text-lg text-[#BDD0E2]">{deskT(lang, 'member_number')}: <span className="font-mono text-[#F2F7FF]" data-testid="desk-checkin-member-number">{snap.member_number}</span></p>}
+        </div>
+        <p className="text-base text-[#BDD0E2]">{deskT(lang, 'checkin_sub')}</p>
       </div>
     );
   }

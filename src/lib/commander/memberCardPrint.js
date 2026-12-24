@@ -353,7 +353,10 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   const safeTier = escapeHtml(tierLabel);
   const safeDisplayId = escapeHtml(displayId);
   const clubMarkup = clubLines.map((word) => `<div class="club-word">${escapeHtml(word)}</div>`).join('');
-  const qrBlock = buildInlineQrBlock(qrPayload, { quietZone: isDark ? 2 : 1 });
+  const isStaffBadge = Boolean(options.badgeLabel || /^(?:STAFF|DLR|EMP)-/i.test(qrPayload));
+  const qrBlock = buildInlineQrBlock(qrPayload, {
+    quietZone: isStaffBadge ? 4 : (isDark ? 2 : 1),
+  });
 
   const includePhoto = format === 'cr80'
     && (options.includePhoto !== undefined ? options.includePhoto !== false : getCardCr80PhotoPref());
@@ -366,7 +369,9 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
 
   const bg = isDark ? '#000' : '#fff';
   const fg = isDark ? '#fff' : '#000';
-  const qrPaddingCss = isDark ? 'padding: 0.8mm; border-radius: 1.5mm;' : '';
+  const qrPaddingCss = isStaffBadge
+    ? 'padding: 1.2mm; border-radius: 1.5mm;'
+    : (isDark ? 'padding: 0.8mm; border-radius: 1.5mm;' : '');
   const colorAdjustCss = isDark ? '-webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;' : '';
   const darkStrokeCss = isDark && density === 'bold'
     ? '-webkit-text-stroke: 0.35px #fff;'
@@ -461,6 +466,7 @@ export function buildMemberCardThermalPayload(member, options = {}) {
  *    saved format ('80mm' | 'cr80').
  */
 export async function autoPrintMemberCard(member, options = {}) {
+  if (typeof window !== 'undefined' && window.__cashierPractice) return window.__cashierPractice.printOff();
   const qrPayload = getMemberCardQrPayload(member);
   if (!qrPayload) {
     return { printed: false, method: 'none', error: 'Member Has No Scannable QR Code Or Member Number.' };
@@ -769,7 +775,7 @@ export async function autoPrintBatchMemberCards(members = [], options = {}) {
               `${member.first_name || ''} ${member.last_name || ''}`.trim() ||
               'Member',
             clubName: options.venueName || member.venue_name || venueName,
-            tier: formatTierLabel(member.membership_tier || member.role),
+            tier: resolvePrintableTierLabel(member, options),
             memberNumber: String(member.member_number || qrPayload).trim(),
             qrCode: qrPayload,
             theme: resolveEffectiveCardTheme(member, themePref),

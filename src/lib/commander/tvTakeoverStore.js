@@ -35,7 +35,7 @@ async function refreshVenue(key) {
     const activeEmergency = d.active_emergency || d.emergency_notice || null;
     const activeTakeover = d.active_takeover || null;
     const reloadNonce = d.reload_nonce ? String(d.reload_nonce) : null;
-    const displaySlides = asArray(d.display_slides).length > 0
+    const displaySlides = Array.isArray(d.display_slides)
       ? asArray(d.display_slides)
       : asArray(d.sponsor_slides);
     const rawBilingual = String(d.bilingual_tv_mode || 'off').trim().toLowerCase();

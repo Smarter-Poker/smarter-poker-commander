@@ -21,6 +21,8 @@ On this Mac read the canonical sources as well as applicable checkout instructio
 | Commander          | Applicable product laws, `docs/runbooks/` and actual provider configuration                                                                                                          |
 | Shared Commander   | `README.md`, `PUBLISHING.md`, consumer vendoring and lockfile contracts                                                                                                              |
 
+Horse decisions in the Club Arena engine: read `docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md` first. It holds the method for verifying that a Horse fix is a real source fix, finding why it broke and how, hardening it so it cannot regress, and recording it; every Horse handoff prompt carries that method.
+
 Historical handoffs, audits, changelogs and programme plans preserve dated evidence and dependency context. They are not current release authority or automatic assignments. The manifest marks historical prefixes for the reader; a relevant handoff may still be required. Preserve actual task holds and schema/financial safeguards. Do not delete history or execute retired procedures from it.
 
 ## Directly invoked tools

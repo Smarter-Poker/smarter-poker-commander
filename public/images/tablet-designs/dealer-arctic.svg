@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 152" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="trim" x2="1" y2="0">
+      <stop offset="0.000" stop-color="#0056b4"/>
+      <stop offset="0.167" stop-color="#73bbff"/>
+      <stop offset="0.333" stop-color="#d0f8ff"/>
+      <stop offset="0.500" stop-color="#15aaff"/>
+      <stop offset="0.667" stop-color="#0759cb"/>
+      <stop offset="0.833" stop-color="#45d7ff"/>
+      <stop offset="1.000" stop-color="#0068df"/>
+    </linearGradient>
+    <linearGradient id="light" x2="0" y2="1">
+      <stop offset="0.000" stop-color="#e0f6ff"/>
+      <stop offset="0.333" stop-color="#007cd9"/>
+      <stop offset="0.667" stop-color="#022d7a"/>
+      <stop offset="1.000" stop-color="#2d93ff"/>
+    </linearGradient>
+    <linearGradient id="face" x2="0" y2="1">
+      <stop offset="0.000" stop-color="#182639"/>
+      <stop offset="0.500" stop-color="#0a121e"/>
+      <stop offset="1.000" stop-color="#060912"/>
+    </linearGradient>
+    <path id="plate" d="M40 6H344Q365 6 368 29L381 114Q384 138 359 138H25Q0 138 3 114L16 29Q19 6 40 6Z"/>
+  </defs>
+  <use href="#plate" y="11" fill="#080b10" stroke="#191c20" stroke-width="3"/>
+  <use href="#plate" y="8" fill="url(#trim)" stroke="#08080b" stroke-width="3"/>
+  <use href="#plate" y="5" fill="url(#trim)" stroke="url(#trim)" stroke-width="3"/>
+  <use href="#plate" y="3" fill="#080b10" stroke="#100a05" stroke-opacity=".45" stroke-width="4"/>
+  <use href="#plate" fill="url(#trim)" stroke="url(#light)" stroke-width="3"/>
+  <use href="#plate" transform="translate(3 2) scale(.984 .97)" fill="url(#face)" stroke="#06080b" stroke-width="2"/>
+  <use href="#plate" transform="translate(5 4) scale(.974 .94)" fill="none" stroke="url(#light)" stroke-width="1" opacity=".5"/>
+</svg>

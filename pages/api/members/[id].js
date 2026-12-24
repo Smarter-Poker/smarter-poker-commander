@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import * as commanderAuth from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { idExpiryRequirement, normalizeMemberIdType } from '../../../src/lib/commander/memberIdTypes';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
@@ -19,8 +20,11 @@ import {
   mayCaptureMemberIdDocuments,
   MEMBER_ID_DOCUMENT_FIELDS,
 } from '../../../src/lib/commander/memberPrivacy';
+import { withIdExpired, venueTodayKey } from '../../../src/lib/commander/memberIdExpiry';
+import { memberIdEditRefusal } from '../../../src/lib/commander/memberIdRules';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 import { formatHoursMinutes } from '../../../src/lib/commander/cardTimeSlip';
+import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
 import {
   formatBirthMonthYear,
   resolveProfileFullName,
@@ -137,7 +141,6 @@ function getSupabase() {
 const DATE_FIELDS = new Set(['date_of_birth', 'id_expiry', 'membership_expires']);
 const NULLABLE_TEXT_FIELDS = new Set(['email', 'phone', 'id_number', 'id_state', 'notes', 'photo_url']);
 const VALID_STATUSES = new Set(['active', 'suspended', 'expired', 'banned']);
-const ALLOWED_ID_TYPES = new Set(['drivers_license', 'state_id', 'passport', 'id_card', 'military_id', 'tribal_id', 'other']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LINKED_PROFILE_SELECT = 'id, username, display_name, full_name, first_name, last_name, avatar_url, birthday, birth_year';
 
@@ -236,7 +239,7 @@ export default async function handler(req, res) {
     // Venue ownership: the member must belong to the caller's venue.
     const { data: owner, error: ownerErr } = await getSupabase()
       .from('commander_members')
-      .select('id, venue_id, user_id, time_balance_minutes, date_of_birth, id_number, membership_status, membership_tier, notes, first_name, last_name')
+      .select('id, venue_id, user_id, time_balance_minutes, date_of_birth, id_number, id_type, id_expiry, membership_status, membership_tier, notes, first_name, last_name')
       .eq('id', id)
       .maybeSingle();
 
@@ -299,7 +302,9 @@ async function handleGet(req, res, id, staff) {
     }
   }
 
-  const safeMember = memberRowFor(staff, member);
+  // id_expired by the venue's calendar day (memberIdExpiry.js): the member
+  // page and the cashier both read it instead of the device's own date.
+  const safeMember = withIdExpired(memberRowFor(staff, member), await venueTodayKey(getSupabase(), member.venue_id));
   const effectivePhotoUrl = resolveEffectiveMemberPhoto(linked_profile?.avatar_url, safeMember?.photo_url);
   const managerThresholdMinutes = await lookupManualTimeThresholdMinutes(member.venue_id);
 
@@ -307,10 +312,7 @@ async function handleGet(req, res, id, staff) {
   let earned_rewards = null;
   if (typeof getSupabase().rpc === 'function' && member.venue_id && member.id) {
     try {
-      const { data: rewardRow, error: rewardErr } = await getSupabase().rpc('commander_member_play_rewards', {
-        p_venue: Number(member.venue_id),
-        p_member: member.id,
-      });
+      const { data: rewardRow, error: rewardErr } = await readMemberPlayRewards(getSupabase(), Number(member.venue_id), member.id, { userId: member.user_id || null });
       if (!rewardErr && rewardRow) {
         const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
         if (earned && typeof earned === 'object' && earned.configured === true && earned.enabled === true) {
@@ -322,6 +324,7 @@ async function handleGet(req, res, id, staff) {
             tier_label: earned.tier_label || earned.tier || 'Standard',
             tier_color: earned.tier_color || '#1054AE',
             points: Number(earned.points || 0),
+            ...(earned.sister_floor ? { sister_floor: earned.sister_floor } : {}),
           };
         }
       }
@@ -508,8 +511,8 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
       if (body[field] === null || (typeof body[field] === 'string' && body[field].trim() === '')) {
         updates[field] = null;
       } else {
-        const normalizedIdType = typeof body[field] === 'string' ? body[field].trim().toLowerCase() : '';
-        if (!ALLOWED_ID_TYPES.has(normalizedIdType)) {
+        const normalizedIdType = normalizeMemberIdType(body[field]);
+        if (!normalizedIdType) {
           return res.status(400).json({
             success: false,
             code: 'INVALID_ID_TYPE',
@@ -575,6 +578,24 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
       updates[field] = body[field];
     }
   }
+
+  // A temporary paper ID needs its expiry: checked on the values the member
+  // will have after this edit, whenever the edit touches either one.
+  if ('id_type' in updates || 'id_expiry' in updates) {
+    const idExpiryMissing = idExpiryRequirement(
+      'id_type' in updates ? updates.id_type : existingMember?.id_type,
+      'id_expiry' in updates ? updates.id_expiry : existingMember?.id_expiry,
+    );
+    if (idExpiryMissing) return res.status(idExpiryMissing.status).json(idExpiryMissing.body);
+  }
+
+  const idRefusal = await memberIdEditRefusal(getSupabase(), {
+    venueId: existingMember.venue_id,
+    existing: existingMember,
+    updates,
+    mayRecordExpiredId: actorCanSeeFullIdDocs,
+  });
+  if (idRefusal) return res.status(idRefusal.status).json(idRefusal.body);
 
   if (body.time_balance_delta !== undefined || body.reverse_receipt_id !== undefined) {
     const reverse = body.reverse_receipt_id !== undefined;
@@ -774,7 +795,7 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
       );
       if (!profRes.error) adjustedLinkedProfile = profRes.profile;
     }
-    const safeAdjusted = memberRowFor(terminalStaff, adjustedMember);
+    const safeAdjusted = withIdExpired(memberRowFor(terminalStaff, adjustedMember), await venueTodayKey(getSupabase(), existingMember.venue_id));
     const adjustedPhotoUrl = resolveEffectiveMemberPhoto(adjustedLinkedProfile?.avatar_url, safeAdjusted?.photo_url);
     return res.status(200).json({
       success: true,
@@ -846,7 +867,7 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
     if (!profRes.error) linked_profile = profRes.profile;
   }
 
-  const safeUpdated = memberRowFor(terminalStaff, member);
+  const safeUpdated = withIdExpired(memberRowFor(terminalStaff, member), await venueTodayKey(getSupabase(), existingMember.venue_id));
   const effectivePhotoUrl = resolveEffectiveMemberPhoto(linked_profile?.avatar_url, safeUpdated?.photo_url);
 
   return res.status(200).json({

@@ -25,6 +25,8 @@ node --test "$ROOT/docs/agent-policy/agent-policy.test.mjs" || exit 1
 
 node --test "$ROOT/tests/explicit-table-access.test.mjs"
 node "$ROOT/scripts/ci/check-explicit-table-access.mjs"
+node --test "$ROOT/tests/integrity/sql-migration-laws-and-timeout.law.test.mjs"
+node "$ROOT/scripts/ci/check-sql-migration-laws.mjs"
 
 # Vercel deploy config & lockfile parity (zero external deps; runs on every push
 # including config-only pushes modifying vercel.json/package.json/package-lock.json/tsconfig.json).

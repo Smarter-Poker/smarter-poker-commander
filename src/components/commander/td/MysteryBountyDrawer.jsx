@@ -7,6 +7,7 @@ import { Gift, Sparkles, Calculator, Loader2, CheckCircle2, AlertTriangle, Plus,
 import { resilientWrite } from '../../../lib/commander/resilientWrite';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { computeChipCountAudit } from '../../../lib/commander/mysteryBounty';
+import { SatinButton } from '../shared/Satin';
 import { apiData } from '../../../lib/commander/apiShape';
 
 const DEFAULT_TIERS = [
@@ -239,7 +240,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
                 aria-label="Envelope Selection Mode"
                 className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-white"
               >
-                <option value="">Random Cryptographic Draw From Remaining Pool</option>
+                <option value="">Random Draw</option>
                 {(pool?.tiers || [])
                   .filter((t) => t.remaining_count > 0)
                   .map((t) => (
@@ -248,6 +249,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
                     </option>
                   ))}
               </select>
+              {!selectedTierId && <p className="text-sm text-[#BDD0E2]">Random Cryptographic Draw From Remaining Pool</p>}
               <button
                 type="submit"
                 disabled={saving || !winnerName.trim() || !pool?.remaining_envelopes}
@@ -273,45 +275,48 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
               </div>
               <div className="space-y-2 max-h-48 overflow-y-auto">
                 {editTiers.map((tier, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
+                  <div key={idx} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_44px] gap-2 sm:grid-cols-[minmax(0,1fr)_6rem_4rem_44px]">
                     <input
                       type="text"
+                      aria-label="Tier Name"
                       value={tier.label}
                       onChange={(e) =>
                         setEditTiers((prev) => prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))
                       }
-                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
+                      className="col-span-3 sm:col-span-1 min-w-0 min-h-11 px-2.5 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
                     />
                     <input
                       type="number"
                       min="1"
+                      aria-label="Amount"
                       value={tier.amount}
                       onChange={(e) =>
                         setEditTiers((prev) =>
                           prev.map((x, i) => (i === idx ? { ...x, amount: Number(e.target.value) || 0 } : x))
                         )
                       }
-                      className="w-24 px-2 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white font-mono"
+                      className="min-w-0 min-h-11 px-2 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white font-mono"
                     />
                     <input
                       type="number"
                       min="1"
+                      aria-label="Quantity"
                       value={tier.total_count}
                       onChange={(e) =>
                         setEditTiers((prev) =>
                           prev.map((x, i) => (i === idx ? { ...x, total_count: Number(e.target.value) || 1 } : x))
                         )
                       }
-                      className="w-16 px-2 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white font-mono"
+                      className="min-w-0 min-h-11 px-2 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white font-mono"
                     />
-                    <button
+                    <SatinButton variant="ghost" size="lg"
                       type="button"
                       onClick={() => setEditTiers((prev) => prev.filter((_, i) => i !== idx))}
                       aria-label="Remove Envelope Tier"
                       className="p-1.5 text-[#BDD0E2] hover:text-red-400"
                     >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    </SatinButton>
                   </div>
                 ))}
               </div>

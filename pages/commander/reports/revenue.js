@@ -13,6 +13,7 @@ import {
   Loader2, RefreshCw, Download, Printer, Banknote, DollarSign,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
@@ -29,6 +30,7 @@ import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportE
 import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
 import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
 import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
+import RestrictedLeagueEscrowCard from '../../../src/components/commander/reports/RestrictedLeagueEscrowCard';
 import { GroupScopeToggle } from '../../../src/components/commander/reports/GroupScopeToggle';
 
 const KpiDrillDownDialog = dynamic(
@@ -221,6 +223,8 @@ export default function RevenueReport() {
   const paymentSplit = asObject(data?.payment_split);
   const dailyChart = asArray(data?.daily_chart);
   const tournamentsList = asArray(tn.tournaments);
+  const leagueEscrow = asObject(data?.league_escrow);
+  const liveLeagueEscrow = asObject(leagueEscrow.cumulative || leagueEscrow);
 
   const maxDaily = dailyChart.reduce((m, d) => {
     const total = asNumber(d.total_revenue, asNumber(d.time_revenue) + asNumber(d.membership_revenue) + asNumber(d.tournament_fees));
@@ -308,6 +312,7 @@ export default function RevenueReport() {
             ['Net Comps', fmt(totals.comps_net)],
             ['Net After Comps', fmt(totals.net_after_comps)],
             ['Tournament Prize Pools (Pass-Through)', fmt(totals.tournament_prize_pools)],
+            ['Restricted League Escrow Liability (Non-House Funds)', fmt(liveLeagueEscrow.restricted_escrow_balance)],
           ],
         },
         {
@@ -369,6 +374,7 @@ export default function RevenueReport() {
 
   return (
     <CommanderLayout title="Revenue Report" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Revenue"
         description="Club Commander Poker Room Revenue Report."
@@ -416,7 +422,8 @@ export default function RevenueReport() {
           </div>
         </PageBar>
 
-        <div className="px-4 py-3 space-y-2">
+        <CobaltSection title="Reporting Period & Scope" className="mx-4 my-3" data-report-filters="">
+          <div className="space-y-3">
           <div className="flex gap-2 overflow-x-auto pb-1">
             {RANGES.map((r) => (
               <SatinChip
@@ -479,6 +486,7 @@ export default function RevenueReport() {
             boardPacketParams={{ range, start: customStart, end: customEnd, disabled: Boolean(rangeError) }}
           />
         </div>
+        </CobaltSection>
 
         {groupState.scope === 'group' ? (
           <div className="px-4 pb-8">
@@ -541,6 +549,9 @@ export default function RevenueReport() {
                 />
               ))}
             </div>
+
+            {/* Segregated Non-House Custodial League Escrow Liability */}
+            <RestrictedLeagueEscrowCard escrow={data?.league_escrow} periodLabel={rangeLabel} />
 
             {/* Payment Method Split */}
             {Object.keys(paymentSplit).length > 0 && (
@@ -717,6 +728,7 @@ export default function RevenueReport() {
           />
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

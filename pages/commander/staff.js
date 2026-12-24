@@ -1,3 +1,4 @@
+import CobaltWorkspace, { CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 /**
  * Commander Staff Management Page
  * Dark industrial sci-fi gaming theme (#SMARTERDESIGN)
@@ -6,14 +7,15 @@
  * XSS-safe Reprint QR Badge, and PIN-terminal claim codes.
  * NO EMOJIS - Lucide icons only.
  */
+import { copyText } from '../../src/lib/commander/copyText';
 import { readStaffOverride, saveStaffOverride } from '../../src/lib/commander/staffOverride';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Plus,
   Edit2,
-  Trash2,
   User,
   Loader2,
   X,
@@ -33,6 +35,7 @@ import {
   RotateCcw,
   RefreshCw,
   Clock,
+  Settings,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -44,9 +47,11 @@ import { playScanTone } from '../../src/lib/commander/scanFeedback';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { qrSymbol } from '../../src/lib/commander/qrSymbol';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import PinLockoutBanner from '../../src/components/commander/staff/PinLockoutBanner';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
+import { changedStaffFields, dealerSyncMessage, staffScanAction } from '../../src/lib/commander/staffPageRules';
 import { DEFAULT_PERMISSIONS } from '../../src/lib/commander/roleAccess';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
 import {
@@ -54,6 +59,11 @@ import {
   validateNewStaffPin,
   STAFF_PIN_ENTRY_MAX,
 } from '../../src/lib/commander/staffPinRules';
+
+const BadgeCheckPanel = dynamic(
+  () => import('../../src/components/commander/staff/BadgeCheckPanel'),
+  { ssr: false },
+);
 
 const ID_TYPES = [
   { value: 'drivers_license', label: "Driver's License" },
@@ -150,12 +160,21 @@ export default function CommanderStaffPage() {
   const [resetPinStaff, setResetPinStaff] = useState(null);
   const [rotateQrStaff, setRotateQrStaff] = useState(null);
   const [showChangeOwnPinModal, setShowChangeOwnPinModal] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [showSettings, setShowSettings] = useState(false);
   const [linkCodeData, setLinkCodeData] = useState(null);
   const [linkCodeLoading, setLinkCodeLoading] = useState(null);
 
   const [statusTab, setStatusTab] = useState('active'); // 'active' | 'inactive' | 'all'
   const [roleFilter, setRoleFilter] = useState('all');
+  const [syncingDealers, setSyncingDealers] = useState(false);
+  const [testQrInput, setTestQrInput] = useState('');
+  const [testQrBusy, setTestQrBusy] = useState(false);
+  const [testQrResult, setTestQrResult] = useState(null);
+  const [guestDealerName, setGuestDealerName] = useState('');
+  const [guestSeriesName, setGuestSeriesName] = useState('');
+  const [guestPassHours, setGuestPassHours] = useState(72);
+  const [guestPassBusy, setGuestPassBusy] = useState(false);
+  const [guestPassResult, setGuestPassResult] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearchQuery = useDebounce(searchTerm, 300);
 
@@ -173,7 +192,31 @@ export default function CommanderStaffPage() {
 
   useEffect(() => { setPage(1); }, [debouncedSearchQuery, statusTab, roleFilter]);
 
-  // Staff Badge QR scan pulls up matching staff member cleanly
+  // The one badge test, used by the button, Enter and a scan while Settings is open.
+  const testBadge = useCallback(async (raw) => {
+    const code = String(raw || '').trim();
+    if (!code || !venueId) return;
+    setTestQrInput(code);
+    setTestQrBusy(true);
+    setTestQrResult(null);
+    try {
+      const res = await commanderFetch('/api/commander/staff/verify-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, qr_code: code, purpose: 'desk_test' }),
+      });
+      const json = await res.json().catch(() => null);
+      setTestQrResult(json?.data || { valid: false, error: extractApiError(json, 'Could Not Verify Card') });
+    } catch {
+      setTestQrResult({ valid: false, error: 'Network Error Testing Card' });
+    } finally {
+      setTestQrBusy(false);
+    }
+  }, [venueId]);
+
+  // A scanned staff badge: staffScanAction decides, this carries it out.
+  const formOpen = Boolean(showAddModal || editingStaff || resetPinStaff || rotateQrStaff || showChangeOwnPinModal);
+  const canManageStaff = currentStaff?.permissions?.manage_staff !== false;
   useEffect(() => {
     if (!venueId) return undefined;
     const onHardwareScan = (event) => {
@@ -183,24 +226,30 @@ export default function CommanderStaffPage() {
       const code = String(parsed.code || parsed.raw || '').trim();
       if (!code) return;
       event.preventDefault();
-      const norm = code.toLowerCase();
-      const match = staffList.find((s) =>
-        String(s.qr_code || '').toLowerCase() === norm ||
-        String(s.id || '').toLowerCase() === norm ||
-        norm.endsWith(String(s.id || '').slice(0, 8).toLowerCase())
-      );
-      if (match) {
-        playScanTone('success');
-        setSearchTerm(match.display_name || match.name || '');
-        setEditingStaff(match);
-      } else {
-        playScanTone('error');
-        setSearchTerm(code);
+      const action = staffScanAction({
+        code, staffList, settingsOpen: showSettings, formOpen, canManage: canManageStaff,
+      });
+      if (action.type === 'test') {
+        testBadge(action.code);
+        return;
       }
+      if (action.type === 'busy' || action.type === 'unknown') {
+        playScanTone('error');
+        setToast({
+          type: 'error',
+          text: action.type === 'busy'
+            ? 'Finish Or Close This Window Before Scanning Another Badge'
+            : 'This Badge Does Not Belong To Anyone On Your Staff',
+        });
+        return;
+      }
+      playScanTone('success');
+      if (action.type === 'open') setEditingStaff(action.staff);
+      else setSearchTerm(action.staff.display_name || '');
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [venueId, staffList]);
+  }, [venueId, staffList, showSettings, formOpen, canManageStaff, testBadge]);
 
   // Check staff session
   useEffect(() => {
@@ -249,7 +298,7 @@ export default function CommanderStaffPage() {
         if (clockJson && clockJson.success !== false) {
           const activeIds = new Set(
             asArray(apiData(clockJson).entries)
-              .filter((entry) => !entry.clock_out)
+              .filter((entry) => !entry.clock_out && !entry.is_forgotten)
               .map((entry) => String(entry.staff_id))
           );
           setOnShiftIds(activeIds);
@@ -289,7 +338,7 @@ export default function CommanderStaffPage() {
       setToast({ type: 'error', text: 'No QR Code Available For This Staff Member' });
       return;
     }
-    const rawName = staff.profiles?.display_name || staff.display_name || 'Staff';
+    const rawName = staff.display_name || staff.profiles?.display_name || 'Staff';
     const rawRoleLabel = ROLES.find((r) => r.value === staff.role)?.label || staff.role || 'Employee';
     const rawVenue = venue?.name || 'Club Commander';
 
@@ -493,39 +542,8 @@ export default function CommanderStaffPage() {
     }
   }
 
-  async function handleDeleteStaff(staffId) {
-    if (confirmDeleteId !== staffId) {
-      setConfirmDeleteId(staffId);
-      setTimeout(() => setConfirmDeleteId((prev) => (prev === staffId ? null : prev)), 4000);
-      return;
-    }
-    setConfirmDeleteId(null);
-    setError('');
-    try {
-      const res = await commanderFetch(`/api/commander/staff/${staffId}`, {
-        method: 'DELETE',
-      });
-      const data = await readJson(res);
-      if (res.ok && data?.success) {
-        fetchStaff();
-        broadcastChange('staff');
-        setToast({ type: 'success', text: 'Staff Member Deactivated' });
-      } else {
-        const msg = extractApiError(data, 'Failed To Deactivate Staff Member');
-        setError(msg);
-        setToast({ type: 'error', text: msg });
-      }
-    } catch (err) {
-      console.warn('Failed to delete staff:', err);
-      const msg = 'Failed To Deactivate Staff Member. Please Try Again.';
-      setError(msg);
-      setToast({ type: 'error', text: msg });
-    }
-  }
-
   async function handleGenerateLinkCode(staffId) {
     setLinkCodeLoading(staffId);
-    setError('');
     try {
       const res = await commanderFetch('/api/commander/staff/generate-claim', {
         method: 'POST',
@@ -539,12 +557,10 @@ export default function CommanderStaffPage() {
         setToast({ type: 'success', text: 'Claim Code Generated' });
       } else {
         const msg = extractApiError(data, 'Failed To Generate Claim Code');
-        setError(msg);
         setToast({ type: 'error', text: msg });
       }
     } catch {
       const msg = 'Network Error. Please Try Again.';
-      setError(msg);
       setToast({ type: 'error', text: msg });
     } finally {
       setLinkCodeLoading(null);
@@ -552,15 +568,11 @@ export default function CommanderStaffPage() {
   }
 
   async function handleCopyClaimUrl(url) {
-    try {
-      await navigator.clipboard.writeText(url);
-      setToast({ type: 'success', text: 'Claim Link Copied' });
-    } catch {
-      setToast({ type: 'error', text: 'Could Not Copy Claim Link' });
-    }
+    const ok = await copyText(url);
+    setToast(ok
+      ? { type: 'success', text: 'Claim Link Copied' }
+      : { type: 'error', text: 'Could Not Copy Claim Link' });
   }
-
-  const canManageStaff = currentStaff?.permissions?.manage_staff !== false;
 
   const activeCount = useMemo(() => staffList.filter((s) => s.is_active !== false).length, [staffList]);
   const inactiveCount = useMemo(() => staffList.filter((s) => s.is_active === false).length, [staffList]);
@@ -580,7 +592,7 @@ export default function CommanderStaffPage() {
       if (roleFilter !== 'all' && s.role !== roleFilter) return false;
       if (!debouncedSearchQuery) return true;
       const q = debouncedSearchQuery.toLowerCase();
-      const name = (s.profiles?.display_name || s.display_name || 'Staff Member').toLowerCase();
+      const name = (s.display_name || s.profiles?.display_name || 'Staff Member').toLowerCase();
       const roleMatch = (ROLES.find((r) => r.value === s.role)?.label || '').toLowerCase().includes(q);
       const emailMatch = (s.email || '').toLowerCase().includes(q);
       return name.includes(q) || roleMatch || emailMatch;
@@ -597,15 +609,19 @@ export default function CommanderStaffPage() {
   if (!currentStaff || loading) {
     return (
       <CommanderLayout title="Staff Management" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
         <div className="cmd-page flex items-center justify-center min-h-[60vh]">
           <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
-      </CommanderLayout>
+
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
   return (
     <CommanderLayout title="Staff Management" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
       <SEOHead
         title="Commander - Staff Management"
         description="Club Commander Poker Room Management Tool."
@@ -615,19 +631,20 @@ export default function CommanderStaffPage() {
       <div className="cmd-page">
         <PageBar
           title="Staff Management"
-          summary="Everyone Who Works At Your Venue, With Their Role, PIN Status, Permissions And Live Shift Status. Owners And Managers Can Add Staff, Reset PINs, Reprint QR Badges, And Reactivate Inactive Staff."
+          summary="Everyone Who Works At Your Venue. Add Staff To Hire Someone, Edit To Change A Person (Role, PIN, Badge, Active Status, And More Details For Contact, ID, Account Link And Permissions), And Settings For Everything Else: Your Own PIN, Inactive Staff, Role Filters, Dealer Roster Sync, Badge Tests And Guest Dealer Passes."
           status={venue?.name}
-          className="max-w-4xl mx-auto px-4 py-1.5"
+          className="max-w-7xl mx-auto px-4 py-1.5"
         >
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex items-center gap-2 ml-auto min-w-0">
             <SatinButton
               variant="secondary"
               size="sm"
-              onClick={() => setShowChangeOwnPinModal(true)}
+              data-testid="staff-settings-btn"
+              onClick={() => setShowSettings(true)}
               className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold"
             >
-              <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-              Change My PIN
+              <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+              Settings
             </SatinButton>
             {canManageStaff && (
               <button
@@ -642,7 +659,7 @@ export default function CommanderStaffPage() {
           </div>
         </PageBar>
 
-        <main className="max-w-4xl mx-auto px-4 py-6 space-y-4">
+        <main className="max-w-7xl mx-auto px-4 py-4 space-y-4">
           {!canManageStaff && (
             <div className="p-4 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl">
               <p className="text-sm text-[#F2F7FF]">
@@ -694,8 +711,207 @@ export default function CommanderStaffPage() {
             </div>
           ) : (
             <>
-              {/* Active / Inactive / All Tabs + On-Shift Indicator */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* Shown only while a Settings filter is narrowing the directory */}
+              {(statusTab !== 'active' || roleFilter !== 'all') && (
+                <div
+                  data-testid="staff-filter-note"
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#1054AE]/10 border border-[#1054AE]/30 text-xs font-semibold text-[#F2F7FF]"
+                >
+                  <span>
+                    Showing {statusTab === 'inactive' ? 'Inactive Staff' : statusTab === 'all' ? 'All Staff' : 'Active Staff'}
+                    {roleFilter !== 'all' ? <span> · {ROLES.find((r) => r.value === roleFilter)?.label || 'Role'}</span> : null}
+                  </span>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => { setStatusTab('active'); setRoleFilter('all'); }}
+                    className="px-3 py-1.5 text-xs font-semibold"
+                  >
+                    Show Active Staff
+                  </SatinButton>
+                </div>
+              )}
+              {/* Search Bar */}
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" />
+                <input
+                  type="text"
+                  placeholder="Search Staff By Name, Role Or Email..."
+                  aria-label="Search Staff"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="cmd-input w-full h-11 text-sm"
+                  style={{ paddingLeft: '40px' }}
+                />
+              </div>
+
+              {/* Staff List */}
+              <CobaltSection
+                title="Staff Directory"
+                icon={User}
+                data-cobalt-staff-directory=""
+                actions={(
+                  <span className="text-xs font-semibold text-[#BDD0E2]" data-testid="staff-directory-counts">
+                    {activeCount} Active · {onShiftCount} On Shift
+                  </span>
+                )}
+              >
+                {paginatedStaff.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-[#BDD0E2]">
+                    {statusTab === 'inactive' ? 'No Inactive Staff Members' : 'No Staff Matched Your Filters'}
+                  </div>
+                ) : (
+                  paginatedStaff.map((staff) => {
+                    const role = ROLES.find((r) => r.value === staff.role)
+                      || { label: staff.role || 'Staff', color: 'bg-[#22558D] text-white' };
+                    const isSelf = String(staff.id) === String(currentStaff.id);
+                    const isOnShift = staff.is_active !== false && onShiftIds.has(String(staff.id));
+                    const isInactive = staff.is_active === false;
+
+                    return (
+                      <div
+                        key={staff.id}
+                        className={`p-4 flex items-center justify-between gap-3 ${
+                          isInactive ? 'opacity-75' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                          <div className="w-12 h-12 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 border border-[#445E77]">
+                            <User className="w-6 h-6 text-[#BDD0E2]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="font-semibold text-white text-sm sm:text-base break-words min-w-0">
+                                {staff.display_name || staff.profiles?.display_name || 'Staff Member'}
+                              </h3>
+                              {isSelf && (
+                                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#0C55C0]/25 text-[#F2F7FF] border border-[#1054AE]/30">
+                                  You
+                                </span>
+                              )}
+                              {isOnShift && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40">
+                                  <Clock className="w-3 h-3" /> On Shift
+                                </span>
+                              )}
+                              {isInactive && (
+                                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#EF4444]/15 text-[#FCA5A5] border border-[#EF4444]/40">
+                                  Inactive
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                              <span className={`px-2 py-0.5 text-xs font-medium rounded-full ${role.color}`}>
+                                {role.label}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {canManageStaff && (
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 justify-end flex-shrink-0">
+                            {/* The one thing that stops a sign-in: no PIN yet */}
+                            {!isInactive && !staff.has_pin && (
+                              <SatinButton
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setResetPinStaff(staff)}
+                                className="px-3 py-2 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1.5"
+                              >
+                                <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                                Set PIN
+                              </SatinButton>
+                            )}
+                            {isInactive && (
+                              <SatinButton
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => handleReactivateStaff(staff)}
+                                className="px-3 py-2 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1.5"
+                                title="Reactivate Staff Member"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                                Reactivate
+                              </SatinButton>
+                            )}
+                            {/* Everything else about this person is inside Edit */}
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setEditingStaff(staff)}
+                              aria-label={`Edit ${staff.display_name || staff.profiles?.display_name || 'Staff Member'}`}
+                              className="px-3 py-2 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1.5"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              Edit
+                            </SatinButton>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </CobaltSection>
+
+              <Pagination
+                className="mt-6"
+                currentPage={page}
+                totalPages={totalPages}
+                onPageChange={setPage}
+              />
+            </>
+          )}
+        </main>
+      </div>
+
+      {/* Staff Page Settings: every advanced tool lives here, off the main page */}
+      {showSettings && (
+        <SatinDialog
+          id="staff-page-settings"
+          open
+          onDismiss={() => setShowSettings(false)}
+          labelledBy="staff-settings-title"
+          sheetClassName="cmd-corner-lights w-full max-w-2xl max-h-[90vh] overflow-y-auto p-0"
+        >
+          <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+            <h2 id="staff-settings-title" className="text-lg font-semibold text-white flex items-center gap-2">
+              <Settings className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
+              Staff Settings
+            </h2>
+            <SatinButton
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowSettings(false)}
+              aria-label="Close Staff Settings"
+              className="min-h-[36px] min-w-[36px] p-2"
+            >
+              <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
+            </SatinButton>
+          </div>
+
+          <div className="p-4 space-y-4" data-testid="staff-settings-body">
+            <section className="border border-[#445E77] rounded-lg p-3 space-y-3">
+              <div>
+                <h3 className="text-sm font-semibold text-white">My PIN</h3>
+                <p className="text-xs text-[#9FB3C8] mt-0.5">Change The PIN You Use To Sign In And Approve Transactions.</p>
+              </div>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => { setShowSettings(false); setShowChangeOwnPinModal(true); }}
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold"
+              >
+                <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                Change My PIN
+              </SatinButton>
+            </section>
+            <section className="border border-[#445E77] rounded-lg p-3 space-y-3">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Who Is Shown</h3>
+                <p className="text-xs text-[#9FB3C8] mt-0.5">Choose Which Staff Appear In The Directory.</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
                 <div className="inline-flex rounded-xl bg-[#0A1829] border border-[#445E77] p-1 gap-1" role="tablist" aria-label="Staff Status Filter">
                   {[
                     { id: 'active', label: `Active (${activeCount})` },
@@ -715,14 +931,7 @@ export default function CommanderStaffPage() {
                     </SatinButton>
                   ))}
                 </div>
-
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#1054AE]/10 border border-[#1054AE]/30 text-xs font-semibold text-[#F2F7FF]">
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>{onShiftCount} On Shift Now</span>
-                </div>
               </div>
-
-              {/* Role Filter Pills */}
               <div className="flex flex-wrap gap-1.5">
                 <SatinChip
                   selected={roleFilter === 'all'}
@@ -746,236 +955,224 @@ export default function CommanderStaffPage() {
                   );
                 })}
               </div>
-
-              {/* Search Bar */}
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" />
-                <input
-                  type="text"
-                  placeholder="Search Staff By Name, Role Or Email..."
-                  aria-label="Search Staff"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="cmd-input w-full h-11 text-sm"
-                  style={{ paddingLeft: '40px' }}
-                />
-              </div>
-
-              {/* Staff List */}
-              <div className="cmd-panel divide-y divide-[#445E77]">
-                {paginatedStaff.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-[#BDD0E2]">
-                    {statusTab === 'inactive' ? 'No Inactive Staff Members' : 'No Staff Matched Your Filters'}
+            </section>
+            {canManageStaff && (
+              <section className="border border-[#445E77] rounded-lg p-3 space-y-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">Dealer Roster</h3>
+                  <p className="text-xs text-[#9FB3C8] mt-0.5">Copy Every Dealer On Staff Into The Dealer Roster Used By Dealer Rotation.</p>
+                </div>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={syncingDealers}
+                  data-testid="staff-sync-dealers-btn"
+                  onClick={async () => {
+                    if (syncingDealers) return;
+                    setSyncingDealers(true);
+                    try {
+                      const res = await commanderFetch('/api/commander/dealers/sync-from-staff', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({}),
+                      });
+                      const json = await res.json().catch(() => null);
+                      if (res.ok && json?.success) {
+                        setToast(dealerSyncMessage(json.data));
+                        broadcastChange('dealers');
+                      } else {
+                        setToast({ type: 'error', text: extractApiError(json, 'Could Not Sync Dealer Roster') });
+                      }
+                    } catch {
+                      setToast({ type: 'error', text: 'Network Error Syncing Dealer Roster' });
+                    } finally {
+                      setSyncingDealers(false);
+                    }
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5${syncingDealers ? ' animate-spin' : ''}`} aria-hidden="true" />
+                  {syncingDealers ? 'Syncing...' : 'Sync To Dealer Roster'}
+                </SatinButton>
+              </section>
+            )}
+            {canManageStaff && venueId && (
+              <section className="border border-[#445E77] rounded-lg p-3 space-y-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">Badges, Cards And Dealer Passes</h3>
+                  <p className="text-xs text-[#9FB3C8] mt-0.5">Test A Badge Or Player Card, Check Every Badge At Once, Or Issue A Timed Pass For A Guest Dealer.</p>
+                </div>
+                <div
+                  data-testid="staff-desk-badge-verifier"
+                  className="p-3 bg-[#0A1829] border border-[#2A4560] rounded-xl space-y-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-[#F2F7FF]">Test Any Badge Or Player Card:</span>
+                    <input
+                      type="text"
+                      value={testQrInput}
+                      onChange={(e) => setTestQrInput(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' && !testQrBusy) testBadge(testQrInput); }}
+                      placeholder="Scan Or Paste STAFF- / CMD- / Club Number..."
+                      aria-label="Test Any Badge Or Player Card"
+                      data-testid="staff-desk-badge-input"
+                      className="flex-1 min-w-[220px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF]"
+                    />
+                    <SatinButton className="text-xs"
+                      variant="secondary"
+                      size="sm"
+                      disabled={testQrBusy || !testQrInput.trim()}
+                      data-testid="staff-desk-badge-test-btn"
+                      onClick={() => testBadge(testQrInput)}
+                    >
+                      {testQrBusy ? 'Checking...' : 'Test Card'}
+                    </SatinButton>
                   </div>
-                ) : (
-                  paginatedStaff.map((staff) => {
-                    const role = ROLES.find((r) => r.value === staff.role) || ROLES[4];
-                    const isSelf = String(staff.id) === String(currentStaff.id);
-                    const isOnShift = staff.is_active !== false && onShiftIds.has(String(staff.id));
-                    const isInactive = staff.is_active === false;
-                    const customPermCount = staff.permissions && typeof staff.permissions === 'object'
-                      ? Object.entries(staff.permissions).filter(
-                          ([k, v]) => typeof v === 'boolean' && v !== Boolean(DEFAULT_PERMISSIONS[staff.role]?.[k])
-                        ).length
-                      : 0;
+                  {testQrResult && (
+                    <div
+                      role="status"
+                      data-testid="staff-desk-badge-result"
+                      className={`px-3 py-2 rounded-lg text-xs font-semibold ${
+                        testQrResult.valid
+                          ? 'bg-[#1054AE]/20 border border-[#1054AE]/60 text-[#F2F7FF]'
+                          : 'bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5]'
+                      }`}
+                    >
+                      {testQrResult.valid
+                        ? `Recognized As ${testQrResult.staff?.display_name || 'Staff'} (${testQrResult.staff?.role || 'staff'})${testQrResult.linked_member_number ? ` · Card: ${testQrResult.linked_member_number}` : ''} · Ready For Table Tablets`
+                        : (testQrResult.error || 'Card Not Recognized As Active Staff')}
+                    </div>
+                  )}
 
+                  <BadgeCheckPanel venueId={venueId} />
+
+                  {/* Time-Boxed Guest / Tournament Series Dealer Pass Issuer */}
+                  <div
+                    data-testid="guest-series-dealer-pass-panel"
+                    className="pt-2 border-t border-[#2A4560] flex flex-wrap items-center gap-2"
+                  >
+                    <span className="text-xs font-bold text-[#F2F7FF]">Issue Series Dealer Pass:</span>
+                    <input
+                      type="text"
+                      value={guestDealerName}
+                      onChange={(e) => setGuestDealerName(e.target.value)}
+                      placeholder="Guest Dealer Name"
+                      aria-label="Guest Dealer Name"
+                      data-testid="guest-dealer-name-input"
+                      className="min-w-[150px] px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF]"
+                    />
+                    <input
+                      type="text"
+                      value={guestSeriesName}
+                      onChange={(e) => setGuestSeriesName(e.target.value)}
+                      placeholder="Series Name"
+                      aria-label="Series Name"
+                      className="min-w-[150px] px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF]"
+                    />
+                    <select
+                      value={guestPassHours}
+                      onChange={(e) => setGuestPassHours(Number(e.target.value) || 72)}
+                      aria-label="Pass Duration"
+                      className="px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF]"
+                    >
+                      <option value={24}>24 Hours</option>
+                      <option value={72}>3 Days</option>
+                      <option value={168}>7 Days</option>
+                      <option value={336}>14 Days</option>
+                    </select>
+                    <SatinButton className="text-xs"
+                      variant="primary"
+                      size="sm"
+                      disabled={guestPassBusy || !guestDealerName.trim()}
+                      data-testid="issue-guest-dealer-pass-btn"
+                      onClick={async () => {
+                        if (!guestDealerName.trim() || guestPassBusy) return;
+                        setGuestPassBusy(true);
+                        setGuestPassResult(null);
+                        try {
+                          const res = await commanderFetch('/api/commander/staff', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              action: 'issue_guest_dealer_pass',
+                              venue_id: venueId,
+                              dealer_name: guestDealerName.trim(),
+                              series_name: guestSeriesName.trim() || 'Tournament Series',
+                              duration_hours: guestPassHours,
+                            }),
+                          });
+                          const json = await res.json().catch(() => null);
+                          if (res.ok && json?.success && json?.data?.token) {
+                            setGuestPassResult(json.data);
+                          } else {
+                            setToast({ type: 'error', text: extractApiError(json, 'Could Not Issue Series Dealer Pass') });
+                          }
+                        } catch {
+                          setToast({ type: 'error', text: 'Network Error Issuing Series Dealer Pass' });
+                        } finally {
+                          setGuestPassBusy(false);
+                        }
+                      }}
+                    >
+                      {guestPassBusy ? 'Issuing...' : 'Issue Pass'}
+                    </SatinButton>
+                  </div>
+                  {guestPassResult?.token && (() => {
+                    let passQr = null;
+                    try { passQr = qrSymbol(guestPassResult.token); } catch { passQr = null; }
                     return (
                       <div
-                        key={staff.id}
-                        className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                          isInactive ? 'opacity-75' : ''
-                        }`}
+                        data-testid="guest-series-dealer-pass-result"
+                        className="px-3 py-3 rounded-lg bg-[#1054AE]/20 border border-[#1054AE]/60 text-xs text-[#F2F7FF] flex flex-wrap items-center justify-between gap-3"
                       >
-                        <div className="flex items-center gap-4 min-w-0">
-                          <div className="w-12 h-12 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 border border-[#445E77]">
-                            <User className="w-6 h-6 text-[#BDD0E2]" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="font-semibold text-white text-sm sm:text-base truncate">
-                                {staff.profiles?.display_name || staff.display_name || 'Staff Member'}
-                              </h3>
-                              {isSelf && (
-                                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#0C55C0]/25 text-[#F2F7FF] border border-[#1054AE]/30">
-                                  You
-                                </span>
-                              )}
-                              {isOnShift && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40">
-                                  <Clock className="w-3 h-3" /> On Shift
-                                </span>
-                              )}
-                              {isInactive && (
-                                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#EF4444]/15 text-[#FCA5A5] border border-[#EF4444]/40">
-                                  Inactive
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2 mt-1.5">
-                              <span className={`px-2 py-0.5 text-xs font-medium rounded-full ${role.color}`}>
-                                {role.label}
-                              </span>
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs rounded-full bg-[#132A42] text-[#BDD0E2] border border-[#445E77]">
-                                <Lock className="w-3 h-3 text-[#F2F7FF]" />
-                                {staff.has_pin ? 'PIN Set' : 'No PIN'}
-                              </span>
-                              {customPermCount > 0 && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs rounded-full bg-[#1054AE]/10 text-[#F2F7FF] border border-[#1054AE]/30">
-                                  <Shield className="w-3 h-3" /> {customPermCount} Custom
-                                </span>
-                              )}
-                              {staff.linked_user_id ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30">
-                                  <CheckCircle className="w-3 h-3" /> Linked
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs text-[#9FB3C8] rounded-full bg-[#132A42]/70">
-                                  Not Linked
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        {canManageStaff && (
-                          <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
-                            {/* Claim Link Code (active unlinked staff) */}
-                            {!isInactive && !staff.linked_user_id && (
-                              linkCodeData?.staffId === staff.id ? (
-                                <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#0C55C0]/15 rounded-lg border border-[#1054AE]/40">
-                                  <span className="text-xs font-mono font-bold text-[#F2F7FF] tracking-wider">{linkCodeData.token}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopyClaimUrl(linkCodeData.url)}
-                                    className="p-1 text-[#F2F7FF] hover:bg-[#0C55C0]/25 rounded transition-colors"
-                                    title="Copy Claim URL"
-                                    aria-label="Copy Claim URL"
-                                  >
-                                    <Copy className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleGenerateLinkCode(staff.id)}
-                                  disabled={linkCodeLoading === staff.id}
-                                  className="p-2.5 text-[#F2F7FF] hover:bg-[#0C55C0]/15 rounded-lg transition-colors"
-                                  title="Generate Link Code"
-                                  aria-label="Generate Link Code"
-                                >
-                                  <Link2 className="w-4 h-4" />
-                                </button>
-                              )
-                            )}
-
-                            {/* Reprint QR Badge */}
-                            {staff.qr_code && (
-                              <button
-                                type="button"
-                                onClick={() => printQRBadge(staff)}
-                                className="p-2.5 text-[#F2F7FF] hover:bg-[#1054AE]/15 rounded-lg transition-colors"
-                                title="Reprint QR Badge"
-                                aria-label="Reprint QR Badge"
-                              >
-                                <Printer className="w-4 h-4" />
-                              </button>
-                            )}
-
-                            {/* Rotate Badge QR (Manager-Only) */}
-                            {!isInactive && (staff.role !== 'owner' || currentStaff?.role === 'owner') && (
-                              <button
-                                type="button"
-                                onClick={() => setRotateQrStaff(staff)}
-                                className="p-2.5 text-[#F2F7FF] hover:bg-[#1054AE]/15 rounded-lg transition-colors"
-                                title="Rotate Badge QR"
-                                aria-label="Rotate Badge QR"
-                              >
-                                <RefreshCw className="w-4 h-4" />
-                              </button>
-                            )}
-
-                            {/* Dedicated Reset PIN */}
-                            {!isInactive && (
-                              <button
-                                type="button"
-                                onClick={() => setResetPinStaff(staff)}
-                                className="p-2.5 text-[#F2F7FF] hover:bg-[#1054AE]/15 rounded-lg transition-colors"
-                                title="Reset PIN"
-                                aria-label="Reset PIN"
-                              >
-                                <KeyRound className="w-4 h-4" />
-                              </button>
-                            )}
-
-                            {/* Edit Staff */}
-                            <button
-                              type="button"
-                              onClick={() => setEditingStaff(staff)}
-                              className="p-2.5 text-[#BDD0E2] hover:bg-[#132A42] rounded-lg transition-colors"
-                              title="Edit Staff Member"
-                              aria-label="Edit Staff Member"
+                        <div className="flex items-center gap-3 flex-1 min-w-[220px]">
+                          {passQr && (
+                            <svg
+                              data-testid="guest-dealer-pass-qr-svg"
+                              aria-label="Guest Series Dealer Pass QR Code"
+                              width={96}
+                              height={96}
+                              viewBox={`-4 -4 ${passQr.width} ${passQr.width}`}
+                              shapeRendering="crispEdges"
+                              className="rounded-lg shrink-0"
                             >
-                              <Edit2 className="w-4 h-4" />
-                            </button>
-
-                            {/* Reactivate (inactive) or Deactivate (active non-self) */}
-                            {isInactive ? (
-                              <SatinButton
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => handleReactivateStaff(staff)}
-                                className="px-3 py-2 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1"
-                                title="Reactivate Staff Member"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                                Reactivate
-                              </SatinButton>
-                            ) : !isSelf ? (
-                              confirmDeleteId === staff.id ? (
-                                <SatinButton
-                                  variant="danger"
-                                  size="sm"
-                                  onClick={() => handleDeleteStaff(staff.id)}
-                                  className="px-3 py-2 text-xs font-semibold"
-                                >
-                                  Confirm?
-                                </SatinButton>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteStaff(staff.id)}
-                                  className="p-2.5 text-[#EF4444] hover:bg-[#EF4444]/10 rounded-lg transition-colors"
-                                  title="Deactivate Staff Member"
-                                  aria-label="Deactivate Staff Member"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              )
-                            ) : null}
-                          </div>
-                        )}
+                              <rect x="-4" y="-4" width={passQr.width} height={passQr.width} fill="#FFFFFF" />
+                              <path d={passQr.path} fill="#040D18" />
+                            </svg>
+                          )}
+                          <span className="font-mono break-all">
+                            {guestPassResult.dealer_name} ({guestPassResult.series_name}) · {guestPassResult.token}
+                          </span>
+                        </div>
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={async () => {
+                            const ok = await copyText(guestPassResult.token);
+                            setToast(ok
+                              ? { type: 'success', text: 'Guest Dealer Pass Token Copied' }
+                              : { type: 'error', text: 'Could Not Copy Guest Dealer Pass Token' });
+                          }}
+                        >
+                          Copy Token
+                        </SatinButton>
                       </div>
                     );
-                  })
-                )}
-              </div>
-
-              <Pagination
-                className="mt-6"
-                currentPage={page}
-                totalPages={totalPages}
-                onPageChange={setPage}
-              />
-            </>
-          )}
-        </main>
-      </div>
+                  })()}
+                </div>
+              </section>
+            )}
+          </div>
+        </SatinDialog>
+      )}
 
       {/* Add / Edit Staff Modal */}
       {(showAddModal || editingStaff) && (
         <StaffModal
+          // One form per person: its fields load once, when it mounts.
+          key={editingStaff ? String(editingStaff.id) : 'new'}
           viewerRole={currentStaff?.role || null}
+          isSelf={Boolean(editingStaff) && String(editingStaff.id) === String(currentStaff?.id)}
           staff={editingStaff}
           onClose={() => {
             setShowAddModal(false);
@@ -983,6 +1180,10 @@ export default function CommanderStaffPage() {
           }}
           onPrintQR={printQRBadge}
           onRotateQR={(member) => setRotateQrStaff(member)}
+          linkCode={editingStaff && linkCodeData?.staffId === editingStaff.id ? linkCodeData : null}
+          linkCodeBusy={Boolean(editingStaff) && linkCodeLoading === editingStaff.id}
+          onGenerateLinkCode={() => editingStaff && handleGenerateLinkCode(editingStaff.id)}
+          onCopyClaimUrl={handleCopyClaimUrl}
           onSubmit={async (data) => {
             if (editingStaff) {
               return handleUpdateStaff(editingStaff.id, data);
@@ -1023,7 +1224,9 @@ export default function CommanderStaffPage() {
         <div
           role="status"
           style={{
-            position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
+            position: 'fixed', bottom: 24, right: 24,
+            // Above .cmd-satin-scrim (99999): Settings and Edit report here too.
+            zIndex: 100001,
             padding: '12px 20px', borderRadius: 12,
             background: toast.type === 'success' ? '#1054AE' : '#EF4444',
             color: '#fff', fontSize: 13, fontWeight: 600,
@@ -1046,6 +1249,8 @@ export default function CommanderStaffPage() {
           </button>
         </div>
       )}
+
+      </CobaltWorkspace>
     </CommanderLayout>
   );
 }
@@ -1080,7 +1285,7 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
     }
   }
 
-  const staffName = staff.profiles?.display_name || staff.display_name || 'Staff Member';
+  const staffName = staff.display_name || staff.profiles?.display_name || 'Staff Member';
 
   return (
     <SatinDialog
@@ -1168,7 +1373,10 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
   );
 }
 
-function StaffModal({ staff, onClose, onPrintQR, onRotateQR, onSubmit, viewerRole = null }) {
+function StaffModal({
+  staff, onClose, onPrintQR, onRotateQR, onSubmit, viewerRole = null, isSelf = false,
+  linkCode = null, linkCodeBusy = false, onGenerateLinkCode, onCopyClaimUrl,
+}) {
   // Only an owner may create or promote an owner (the server refuses it too);
   // a manager no longer sees the Owner choice (D-14). An existing owner being
   // viewed keeps the choice so the current role still shows.
@@ -1193,12 +1401,21 @@ function StaffModal({ staff, onClose, onPrintQR, onRotateQR, onSubmit, viewerRol
     ...(staff?.permissions || {}),
   }));
   const [showPermissions, setShowPermissions] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  // The form as it opened, so Save sends only what was changed.
+  const [loadedForm] = useState(() => ({
+    displayName, email, phone, role, isActive, idType, idNumber, idState, idExpiry, dateOfBirth, permissions, pinCode: '',
+  }));
 
   const handleRoleSelect = (newRole) => {
     setRole(newRole);
-    setPermissions({ ...(DEFAULT_PERMISSIONS[newRole] || {}) });
+    // Back to the role they already have: keep what was saved for them.
+    setPermissions({
+      ...(DEFAULT_PERMISSIONS[newRole] || {}),
+      ...(isEditing && newRole === initialRole ? staff?.permissions || {} : {}),
+    });
   };
 
   const togglePermission = (key) => {
@@ -1239,20 +1456,18 @@ function StaffModal({ staff, onClose, onPrintQR, onRotateQR, onSubmit, viewerRol
 
     setSubmitting(true);
     try {
-      const payload = buildStaffPatchPayload({
-        displayName,
-        email,
-        phone,
-        role,
+      const form = {
+        displayName, email, phone, role, isActive, idType, idNumber, idState, idExpiry, dateOfBirth, permissions,
         pinCode: showPinReset ? pinCode : '',
-        isActive,
-        idType,
-        idNumber,
-        idState,
-        idExpiry,
-        dateOfBirth,
-        permissions,
-      });
+      };
+      let payload = buildStaffPatchPayload(form);
+      if (isEditing) {
+        payload = changedStaffFields(buildStaffPatchPayload(loadedForm), payload);
+        if (Object.keys(payload).length === 0) {
+          onClose();
+          return;
+        }
+      }
       const result = await onSubmit(payload);
       if (result && !result.success) {
         setError(result.error || 'Failed To Save Staff Member');
@@ -1310,127 +1525,6 @@ function StaffModal({ staff, onClose, onPrintQR, onRotateQR, onSubmit, viewerRol
             />
           </div>
 
-          {/* Email */}
-          <div>
-            <label className="block text-sm font-medium text-white mb-1">
-              Email <span className="text-[#9FB3C8]">(Optional)</span>
-            </label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="john@example.com"
-              className="w-full h-12 px-3 cmd-input text-sm"
-            />
-          </div>
-
-          {/* Phone */}
-          <div>
-            <label className="block text-sm font-medium text-white mb-1">
-              Phone <span className="text-[#9FB3C8]">(Optional)</span>
-            </label>
-            <input
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="(555) 123-4567"
-              className="w-full h-12 px-3 cmd-input text-sm"
-            />
-          </div>
-
-          {/* Government ID */}
-          <div className="border border-[#445E77] rounded-lg p-3 space-y-3">
-            <p className="text-sm font-medium text-[#BDD0E2] flex items-center gap-1.5">
-              <CreditCard className="w-3.5 h-3.5" /> Government ID
-            </p>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1">ID Type</label>
-                <select
-                  value={idType}
-                  onChange={(e) => setIdType(e.target.value)}
-                  className="w-full h-10 px-2 cmd-input text-sm"
-                >
-                  {ID_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1">ID Number</label>
-                <input
-                  type="text"
-                  value={idNumber}
-                  onChange={(e) => setIdNumber(e.target.value)}
-                  placeholder="DL12345678"
-                  className="w-full h-10 px-2 cmd-input text-sm"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1">State</label>
-                <select
-                  value={idState}
-                  onChange={(e) => setIdState(e.target.value)}
-                  className="w-full h-10 px-2 cmd-input text-sm"
-                >
-                  <option value="">--</option>
-                  {US_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1">ID Expiry</label>
-                <input
-                  type="date"
-                  value={idExpiry}
-                  onChange={(e) => setIdExpiry(e.target.value)}
-                  className="w-full h-10 px-2 cmd-input text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1">DOB</label>
-                <input
-                  type="date"
-                  value={dateOfBirth}
-                  onChange={(e) => setDateOfBirth(e.target.value)}
-                  className="w-full h-10 px-2 cmd-input text-sm"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* QR Code (show when editing, with Reprint button) */}
-          {isEditing && staff?.qr_code && (
-            <div className="flex items-center justify-between gap-3 p-3 bg-[#040D18] border border-[#445E77] rounded-lg">
-              <div className="flex items-center gap-3 min-w-0">
-                <QrCode className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-xs text-[#BDD0E2]">Staff QR Code</p>
-                  <p className="text-sm text-white font-mono truncate">{staff.qr_code}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 flex-shrink-0">
-                <SatinButton
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => onPrintQR?.(staff)}
-                  className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1"
-                >
-                  <Printer className="w-3.5 h-3.5" /> Reprint
-                </SatinButton>
-                {staff?.is_active !== false && (staff?.role !== 'owner' || viewerRole === 'owner') && (
-                  <SatinButton
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => onRotateQR?.(staff)}
-                    className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" /> Rotate Badge QR
-                  </SatinButton>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* Role */}
           <div>
             <label className="block text-sm font-medium text-white mb-2">Role</label>
@@ -1449,66 +1543,6 @@ function StaffModal({ staff, onClose, onPrintQR, onRotateQR, onSubmit, viewerRol
             </div>
           </div>
 
-          {/* Collapsible Granular Per-Employee Permissions Override UI */}
-          <div className="border border-[#445E77] rounded-lg overflow-hidden">
-            <SatinButton
-              variant="ghost"
-              onClick={() => setShowPermissions((prev) => !prev)}
-              className="w-full px-3 py-2.5 flex items-center justify-between text-sm font-medium text-white"
-            >
-              <span className="flex items-center gap-2">
-                <Shield className="w-4 h-4 text-[#F2F7FF]" />
-                Custom Permissions
-                {customOverrideCount > 0 && (
-                  <span className="px-2 py-0.5 text-xs rounded-full bg-[#0C55C0] text-white">
-                    {customOverrideCount} Modified
-                  </span>
-                )}
-              </span>
-              {showPermissions ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
-            </SatinButton>
-
-            {showPermissions && (
-              <div className="p-3 bg-[#040D18] space-y-2 border-t border-[#445E77]">
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs text-[#9FB3C8]">Override Role Defaults For This Employee</span>
-                  {customOverrideCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={resetPermissionsToDefault}
-                      className="text-xs text-[#F2F7FF] hover:underline font-medium"
-                    >
-                      Reset Defaults
-                    </button>
-                  )}
-                </div>
-                {PERMISSION_ITEMS.map((item) => {
-                  const checked = Boolean(permissions[item.key]);
-                  const isDefault = checked === Boolean(DEFAULT_PERMISSIONS[role]?.[item.key]);
-                  return (
-                    <label
-                      key={item.key}
-                      className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#0A1829] border border-[#2A4560] cursor-pointer hover:border-[#445E77]"
-                    >
-                      <span className="text-xs text-[#F2F7FF] flex items-center gap-2">
-                        <span>{item.label}</span>
-                        {!isDefault && (
-                          <span className="text-xs text-[#F2F7FF] font-semibold">Custom</span>
-                        )}
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => togglePermission(item.key)}
-                        className="w-4 h-4 accent-[#0C55C0]"
-                      />
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
           {/* 4-Digit PIN (Required on Add, Optional Reset on Edit) */}
           <div className="border border-[#445E77] rounded-lg p-3 space-y-2">
             <div className="flex items-center justify-between">
@@ -1519,17 +1553,18 @@ function StaffModal({ staff, onClose, onPrintQR, onRotateQR, onSubmit, viewerRol
                 )}
               </label>
               {isEditing && (
-                <button
-                  type="button"
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={() => {
                     setShowPinReset((prev) => !prev);
                     setPinCode('');
                     setError('');
                   }}
-                  className="text-xs font-semibold text-[#F2F7FF] hover:underline"
+                  className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF]"
                 >
                   {showPinReset ? 'Keep Existing PIN' : 'Change PIN'}
-                </button>
+                </SatinButton>
               )}
             </div>
 
@@ -1571,11 +1606,14 @@ function StaffModal({ staff, onClose, onPrintQR, onRotateQR, onSubmit, viewerRol
           </div>
 
           {/* Active Toggle (High-Contrast Off State) */}
+          {isEditing && (
           <div className="flex items-center justify-between p-3 bg-[#0A1829] border border-[#445E77] rounded-lg">
             <div>
               <span className="font-medium text-white text-sm block">Active Status</span>
               <span className="text-xs text-[#9FB3C8]">
-                {isActive ? 'Employee Can Sign In And Clock In' : 'Employee Is Deactivated'}
+                {isSelf && isActive
+                  ? 'You Cannot Deactivate Your Own Staff Account'
+                  : isActive ? 'Employee Can Sign In And Clock In' : 'Employee Is Deactivated'}
               </span>
             </div>
             <SatinButton
@@ -1584,16 +1622,267 @@ function StaffModal({ staff, onClose, onPrintQR, onRotateQR, onSubmit, viewerRol
               role="switch"
               aria-checked={isActive}
               aria-label="Toggle Active Status"
+              disabled={isSelf && isActive}
               onClick={() => setIsActive(!isActive)}
               className="w-12 h-7 rounded-full relative p-0"
             >
               <span
-                className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${
+                className={`absolute top-1/2 -translate-y-1/2 w-5 h-5 bg-white rounded-full shadow transition-transform ${
                   isActive ? 'right-1' : 'left-1'
                 }`}
               />
             </SatinButton>
           </div>
+          )}
+
+          {/* QR Code (show when editing, with Reprint button) */}
+          {isEditing && (staff?.qr_code || staff?.is_active !== false) && (
+            <div className="flex items-center justify-between gap-3 p-3 bg-[#040D18] border border-[#445E77] rounded-lg">
+              <div className="flex items-center gap-3 min-w-0">
+                <QrCode className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs text-[#BDD0E2]">Staff QR Code</p>
+                  <p className={`text-sm text-white ${staff.qr_code ? 'font-mono truncate' : ''}`}>{staff.qr_code || 'No Badge Code On File'}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                {staff.qr_code && (
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => onPrintQR?.(staff)}
+                    className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Reprint
+                  </SatinButton>
+                )}
+                {staff?.is_active !== false && (staff?.role !== 'owner' || viewerRole === 'owner') && (
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => onRotateQR?.(staff)}
+                    className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> {staff.qr_code ? 'Rotate Badge QR' : 'Create Badge'}
+                  </SatinButton>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Everything optional, one tap away */}
+          <SatinButton
+            variant="secondary"
+            aria-expanded={showMore}
+            data-testid="staff-more-details"
+            onClick={() => setShowMore((prev) => !prev)}
+            className="w-full h-11 px-3 flex items-center justify-between text-sm font-medium text-white"
+          >
+            <span>More Details</span>
+            {showMore ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />}
+          </SatinButton>
+
+          {showMore && (
+            <div className="space-y-4">
+              {/* Email */}
+              <div>
+                <label className="block text-sm font-medium text-white mb-1">
+                  Email <span className="text-[#9FB3C8]">(Optional)</span>
+                </label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="john@example.com"
+                  className="w-full h-12 px-3 cmd-input text-sm"
+                />
+              </div>
+
+              {/* Phone */}
+              <div>
+                <label className="block text-sm font-medium text-white mb-1">
+                  Phone <span className="text-[#9FB3C8]">(Optional)</span>
+                </label>
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="(555) 123-4567"
+                  className="w-full h-12 px-3 cmd-input text-sm"
+                />
+              </div>
+
+              {/* Government ID */}
+              <div className="border border-[#445E77] rounded-lg p-3 space-y-3">
+                <p className="text-sm font-medium text-[#BDD0E2] flex items-center gap-1.5">
+                  <CreditCard className="w-3.5 h-3.5" /> Government ID
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">ID Type</label>
+                    <select
+                      value={idType}
+                      onChange={(e) => setIdType(e.target.value)}
+                      className="w-full h-10 px-2 cmd-input text-sm"
+                    >
+                      {ID_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">ID Number</label>
+                    <input
+                      type="text"
+                      value={idNumber}
+                      onChange={(e) => setIdNumber(e.target.value)}
+                      placeholder="DL12345678"
+                      className="w-full h-10 px-2 cmd-input text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">State</label>
+                    <select
+                      value={idState}
+                      onChange={(e) => setIdState(e.target.value)}
+                      className="w-full h-10 px-2 cmd-input text-sm"
+                    >
+                      <option value="">--</option>
+                      {US_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">ID Expiry</label>
+                    <input
+                      type="date"
+                      value={idExpiry}
+                      onChange={(e) => setIdExpiry(e.target.value)}
+                      className="w-full h-10 px-2 cmd-input text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">DOB</label>
+                    <input
+                      type="date"
+                      value={dateOfBirth}
+                      onChange={(e) => setDateOfBirth(e.target.value)}
+                      className="w-full h-10 px-2 cmd-input text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Smarter.Poker Account Link (was a row button on the directory) */}
+              {isEditing && (
+                <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-[#040D18] border border-[#445E77] rounded-lg">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Link2 className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="text-xs text-[#BDD0E2]">Smarter.Poker Account</p>
+                      <p className="text-sm text-white inline-flex flex-wrap items-center gap-2">
+                        {(staff?.linked_user_id || staff?.user_id) ? (
+                          <span className="inline-flex items-center gap-1"><CheckCircle className="w-3.5 h-3.5" aria-hidden="true" /> Linked</span>
+                        ) : 'Not Linked'}
+                        {staff?.linked_member_number && (
+                          <span data-testid={`staff-linked-card-${staff.id}`} className="font-mono font-semibold">
+                            Card: {staff.linked_member_number}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  {staff?.is_active !== false && !staff?.linked_user_id && !staff?.user_id && (
+                    linkCode ? (
+                      <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#0C55C0]/15 rounded-lg border border-[#1054AE]/40">
+                        <span className="text-xs font-mono font-bold text-[#F2F7FF] tracking-wider">{linkCode.token}</span>
+                        <SatinButton
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => onCopyClaimUrl?.(linkCode.url)}
+                          title="Copy Claim URL"
+                          aria-label="Copy Claim URL"
+                          className="p-1"
+                        >
+                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                        </SatinButton>
+                      </div>
+                    ) : (
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        disabled={linkCodeBusy}
+                        onClick={() => onGenerateLinkCode?.()}
+                        title="Generate Link Code"
+                        className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF]"
+                      >
+                        {linkCodeBusy ? 'Generating...' : 'Get Link Code'}
+                      </SatinButton>
+                    )
+                  )}
+                </div>
+              )}
+
+              {/* Collapsible Granular Per-Employee Permissions Override UI */}
+              <div className="border border-[#445E77] rounded-lg overflow-hidden">
+                <SatinButton
+                  variant="ghost"
+                  onClick={() => setShowPermissions((prev) => !prev)}
+                  className="w-full px-3 py-2.5 flex items-center justify-between text-sm font-medium text-white"
+                >
+                  <span className="flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-[#F2F7FF]" />
+                    Custom Permissions
+                    {customOverrideCount > 0 && (
+                      <span className="px-2 py-0.5 text-xs rounded-full bg-[#0C55C0] text-white">
+                        {customOverrideCount} Modified
+                      </span>
+                    )}
+                  </span>
+                  {showPermissions ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
+                </SatinButton>
+
+                {showPermissions && (
+                  <div className="p-3 bg-[#040D18] space-y-2 border-t border-[#445E77]">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs text-[#9FB3C8]">Override Role Defaults For This Employee</span>
+                      {customOverrideCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={resetPermissionsToDefault}
+                          className="text-xs text-[#F2F7FF] hover:underline font-medium"
+                        >
+                          Reset Defaults
+                        </button>
+                      )}
+                    </div>
+                    {PERMISSION_ITEMS.map((item) => {
+                      const checked = Boolean(permissions[item.key]);
+                      const isDefault = checked === Boolean(DEFAULT_PERMISSIONS[role]?.[item.key]);
+                      return (
+                        <label
+                          key={item.key}
+                          className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#0A1829] border border-[#2A4560] cursor-pointer hover:border-[#445E77]"
+                        >
+                          <span className="text-xs text-[#F2F7FF] flex items-center gap-2">
+                            <span>{item.label}</span>
+                            {!isDefault && (
+                              <span className="text-xs text-[#F2F7FF] font-semibold">Custom</span>
+                            )}
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => togglePermission(item.key)}
+                            className="w-4 h-4 accent-[#0C55C0]"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Submit */}
           <div className="flex gap-3 pt-2">
@@ -1637,7 +1926,7 @@ function RotateBadgeQrModal({ staff, onClose, onConfirm }) {
     }
   }
 
-  const staffName = staff.profiles?.display_name || staff.display_name || 'Staff Member';
+  const staffName = staff.display_name || staff.profiles?.display_name || 'Staff Member';
 
   return (
     <SatinDialog

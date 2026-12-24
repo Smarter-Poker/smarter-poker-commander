@@ -25,6 +25,8 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { buildThermalReceiptsForJob } from '../../../src/lib/commander/receiptTemplates';
+import { canPrintRecordedBustPayout } from '../../../src/lib/commander/tournamentPayoutReceipt.server';
 
 let _supabase = null;
 function getSupabase() {
@@ -51,68 +53,110 @@ function timingSafeHexEquals(a, b) {
   }
 }
 
-function extractToken(req) {
-  const auth = String(req.headers.authorization || '').trim();
-  if (/^Bearer\s+/i.test(auth)) return auth.replace(/^Bearer\s+/i, '').trim();
-  const hdr = String(req.headers['x-cloudprnt-token'] || '').trim();
-  if (hdr) return hdr;
-  return String(req.query.token || '').trim();
+// <print job id>.<the claim this printer was offered>
+const claimPattern = /^([\w-]{1,64})\.([a-f\d]{24})$/i;
+
+function printerTokens(req) {
+  // Star appends token=<job> to the configured URL, which can already
+  // contain token=<venue>. The printer must still authenticate separately.
+  const bearer = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || '').trim());
+  const query = Array.isArray(req.query.token) ? [...req.query.token] : [req.query.token];
+  const token = String(bearer?.[1] || req.headers['x-cloudprnt-token'] || query.shift() || '').trim();
+  const jobToken = String(req.query.jobToken || req.query.token_job || query.pop() || '').trim();
+  return { token, jobToken };
+}
+
+const WIDTH = 42;
+const RULE = '-'.repeat(WIDTH);
+const clean = (value) => String(value ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim();
+
+/** Text broken to the paper width, on spaces where it can be. Nothing is cut off. */
+function wrap(text, width = WIDTH) {
+  const out = [];
+  let line = '';
+  for (let word of clean(text).split(' ')) {
+    while (Array.from(word).length > width) {
+      const chars = Array.from(word);
+      if (line) { out.push(line); line = ''; }
+      out.push(chars.slice(0, width).join(''));
+      word = chars.slice(width).join('');
+    }
+    if (!word) continue;
+    if (line && Array.from(line).length + 1 + Array.from(word).length > width) { out.push(line); line = word; }
+    else line = line ? `${line} ${word}` : word;
+  }
+  if (line) out.push(line);
+  return out;
+}
+
+const center = (text) => wrap(text).map((line) => ' '.repeat(Math.max(0, Math.floor((WIDTH - Array.from(line).length) / 2))) + line);
+
+function labelled(label, value) {
+  const left = clean(label) ? `${clean(label)}:` : '';
+  const right = clean(value);
+  if (!right) return left ? wrap(left) : [];
+  if (Array.from(left).length + Array.from(right).length + 1 <= WIDTH) return [`${left} ${right}`.trim()];
+  // A reference with no spaces is broken at the paper width, never shortened.
+  return [...wrap(left), ...wrap(right)];
+}
+
+/**
+ * One receipt, as buildThermalReceiptsForJob gives it to the paper and browser
+ * printers, in plain text. This printer used to read a few raw fields of its
+ * own, so a Payout Due slip came out with no player and no amount, a bag tag
+ * with no chip count, and a buy-in without its event, fee or total
+ * (2026-12-24). Anything a template prints now prints here too.
+ */
+function receiptText(receipt, reprint) {
+  const lines = [];
+  const list = (value) => (Array.isArray(value) ? value : value ? [value] : []);
+  if (reprint || receipt.isReprint) lines.push(...center('*** REPRINT ***'));
+  lines.push(...center(clean(receipt.venueName).toUpperCase()));
+  if (receipt.subtitle) lines.push(...center(receipt.subtitle));
+  lines.push(...center(receipt.title));
+  if (receipt.eventName) lines.push(...center(receipt.eventName));
+  if (receipt.centeredName) lines.push(...center(receipt.centeredName));
+  lines.push(RULE);
+  for (const box of list(receipt.highlightBoxes)) lines.push(...labelled(box?.label, box?.value));
+  for (const field of list(receipt.lines)) {
+    lines.push(...(field && typeof field === 'object' ? labelled(field.label, field.value) : wrap(field)));
+  }
+  if (clean(receipt.total)) lines.push(...labelled(receipt.totalLabel || 'TOTAL', receipt.total));
+  for (const note of list(receipt.receivedLines)) lines.push(...wrap(note));
+  if (receipt.disclaimer) lines.push(...wrap(receipt.disclaimer));
+  // Plain text has no QR code: print where it leads, or the code under it.
+  if (receipt.verification_url) lines.push(...labelled('Verify', receipt.verification_url));
+  else if (receipt.qrCaption) lines.push(...center(receipt.qrCaption));
+  const signers = [...list(receipt.dualSignatures), ...(receipt.signatureLine ? [receipt.signatureCaption || 'Signature'] : [])];
+  for (const signer of signers) lines.push('', '_'.repeat(WIDTH), ...center(signer));
+  lines.push(RULE);
+  if (receipt.copyLabel) lines.push(...center(receipt.copyLabel));
+  for (const note of list(receipt.footer)) lines.push(...center(note));
+  return lines.join('\n');
 }
 
 export function formatPrintJobForCloudPrntText(job) {
-  const receipts = Array.isArray(job?.payload?.receipts) ? job.payload.receipts : [];
-  const width = 42;
-  const rule = '-'.repeat(width);
-  const center = (text) => {
-    const s = String(text || '').trim().slice(0, width);
-    const pad = Math.max(0, Math.floor((width - s.length) / 2));
-    return ' '.repeat(pad) + s;
-  };
-  const blocks = [];
-
-  if (receipts.length === 0) {
-    blocks.push([
-      center('CLUB COMMANDER'),
-      center(job?.title || 'PRINT JOB'),
-      rule,
+  const receipts = buildThermalReceiptsForJob(job);
+  const blocks = receipts.length > 0
+    ? receipts.map((receipt) => receiptText(receipt, job.source === 'reprint'))
+    : [[
+      ...center('CLUB COMMANDER'),
+      ...center(job?.title || 'PRINT JOB'),
+      RULE,
       `Job ID: ${job?.id || ''}`,
       `Type: ${String(job?.job_type || 'receipt').toUpperCase()}`,
-      rule,
-      '',
-    ].join('\n'));
-  } else {
-    for (const r of receipts) {
-      const lines = [];
-      if (r.venue_name || r.venueName) lines.push(center(String(r.venue_name || r.venueName).toUpperCase()));
-      lines.push(center(String(r.title || job?.title || 'RECEIPT').toUpperCase()));
-      lines.push(rule);
-      if (r.tournament_name) lines.push(center(r.tournament_name));
-      if (r.player_name) lines.push(`Player: ${r.player_name}`);
-      if (r.member_number) lines.push(`Member #: ${r.member_number}`);
-      if (r.entry_number) lines.push(`Entry #: ${r.entry_number}`);
-      if (r.to_table !== undefined && r.to_table !== null && r.to_table !== '') {
-        lines.push(`TABLE: ${r.to_table}   SEAT: ${r.to_seat ?? ''}`);
-      } else if (r.table_number !== undefined && r.table_number !== null && r.table_number !== '') {
-        lines.push(`TABLE: ${r.table_number}   SEAT: ${r.seat_number ?? ''}`);
-      }
-      if (r.from_table !== undefined && r.from_table !== null && r.from_table !== '') {
-        lines.push(`Moved From: Table ${r.from_table} Seat ${r.from_seat ?? ''}`);
-      }
-      if (r.buyin_amount !== undefined && r.buyin_amount !== null) {
-        lines.push(`Buy-In: $${Number(r.buyin_amount).toFixed(2)}`);
-      }
-      if (r.amount !== undefined && r.amount !== null && r.buyin_amount === undefined) {
-        lines.push(`Amount: $${Number(r.amount).toFixed(2)}`);
-      }
-      if (r.chips) lines.push(`Chips: ${Number(r.chips).toLocaleString()}`);
-      lines.push(rule);
-      lines.push(center(r.copyLabel || r.copy_label || 'CUSTOMER COPY'));
-      lines.push('');
-      blocks.push(lines.join('\n'));
-    }
-  }
-
+      RULE,
+    ].join('\n')];
   return `${blocks.join('\n\n')}\n\n\n`;
+}
+
+const nothingToPrint = (res) => res.status(200).json({ jobReady: false });
+
+async function voidStalePayoutSlip(supabase, jobId, venueId) {
+  const { error } = await supabase.from('commander_print_jobs')
+    .update({ status: 'voided', error: 'This Payout Due Slip Is No Longer Current.' })
+    .eq('id', jobId).eq('venue_id', venueId).eq('status', 'queued');
+  if (error) throw error;
 }
 
 export default async function handler(req, res) {
@@ -126,7 +170,7 @@ export default async function handler(req, res) {
     }
 
     const venueId = Number(req.query.venue_id);
-    const token = extractToken(req);
+    const { token, jobToken } = printerTokens(req);
     if (!Number.isInteger(venueId) || venueId <= 0 || !token || token.length < 16) {
       return res.status(401).json({ success: false, error: 'Unauthorized CloudPRNT Request' });
     }
@@ -150,39 +194,59 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      const { data: queuedJobs, error: qErr } = await supabase
-        .from('commander_print_jobs')
-        .select('id, created_at')
-        .eq('venue_id', venueId)
-        .eq('status', 'queued')
-        .order('created_at', { ascending: true })
-        .limit(1);
-
-      if (qErr) {
-        return res.status(500).json({ jobReady: false });
+      // A paper-out interruption may be followed by a poll carrying the
+      // previous job token, without a DELETE. Resume only its active claim.
+      const resume = claimPattern.exec(req.body?.jobToken || '');
+      if (resume && !req.body.printingInProgress && /^2/.test(req.body.statusCode)) {
+        const { data: active, error } = await supabase.from('commander_print_jobs')
+          .select('id').eq('id', resume[1]).eq('venue_id', venueId).eq('status', 'printing')
+          .eq('payload->>cloudprnt_claim', resume[2]).is('payload->>print_delivery_review', null)
+          .maybeSingle();
+        if (error) throw error;
+        if (active) return res.status(200).json({ jobReady: true, jobToken: resume[0], mediaTypes: ['text/plain'] });
       }
-
-      const nextJob = Array.isArray(queuedJobs) && queuedJobs.length > 0 ? queuedJobs[0] : null;
-      if (!nextJob) {
-        return res.status(200).json({ jobReady: false });
+      // The oldest job that may still print. A Payout Due slip whose payout has
+      // since been paid or changed is voided here, as the print station does.
+      for (let look = 0; look < 5; look += 1) {
+        const { data: queuedJobs, error: qErr } = await supabase
+          .from('commander_print_jobs')
+          .select('id, venue_id, tournament_id, source, created_at, payload')
+          .eq('venue_id', venueId)
+          .eq('status', 'queued')
+          .order('created_at', { ascending: true })
+          .limit(1);
+        if (qErr) throw qErr;
+        const nextJob = Array.isArray(queuedJobs) ? queuedJobs[0] : null;
+        if (!nextJob) return nothingToPrint(res);
+        if (!await canPrintRecordedBustPayout(supabase, nextJob)) {
+          await voidStalePayoutSlip(supabase, nextJob.id, venueId);
+          continue;
+        }
+        // Two printers can poll before either fetches, so every offer carries
+        // its own claim and only the first to fetch wins the job.
+        return res.status(200).json({
+          jobReady: true,
+          jobToken: `${nextJob.id}.${crypto.randomBytes(12).toString('hex')}`,
+          mediaTypes: ['text/plain'],
+        });
       }
-      return res.status(200).json({
-        jobReady: true,
-        jobToken: String(nextJob.id),
-        mediaTypes: ['text/plain'],
-      });
+      return nothingToPrint(res);
     }
 
-    const jobToken = String(req.query.jobToken || req.query.token_job || '').trim();
     if (!jobToken) {
       return res.status(400).json({ success: false, error: 'Job Token Required' });
     }
+    const offered = claimPattern.exec(jobToken);
+    const conflict = () => res.status(409).json({ success: false, error: 'Print Job Unavailable For This Claim' });
+    // A bare job id is not a claim: it let a second printer print the same job.
+    if (!offered) return conflict();
+    const [, jobId, claim] = offered;
 
     if (req.method === 'GET') {
       const { data: job, error: jErr } = await supabase
         .from('commander_print_jobs')
         .select('*')
-        .eq('id', jobToken)
+        .eq('id', jobId)
         .eq('venue_id', venueId)
         .maybeSingle();
 
@@ -190,15 +254,23 @@ export default async function handler(req, res) {
         return res.status(404).json({ success: false, error: 'Print Job Not Found' });
       }
 
-      if (job.status === 'queued') {
-        const { error: claimErr } = await supabase
-          .from('commander_print_jobs')
-          .update({ status: 'printing', claimed_at: new Date().toISOString() })
-          .eq('id', job.id)
-          .eq('venue_id', venueId);
-        if (claimErr) {
-          return res.status(500).json({ success: false, error: 'Failed To Claim Print Job' });
+      if (job.payload?.print_delivery_review) return conflict();
+      if (job.status === 'queued' && job.payload?.cloudprnt_claim !== claim) {
+        if (!await canPrintRecordedBustPayout(supabase, job)) {
+          await voidStalePayoutSlip(supabase, job.id, venueId);
+          return conflict();
         }
+        const { data: claimed, error } = await supabase.from('commander_print_jobs')
+          .update({
+            status: 'printing', claimed_at: new Date().toISOString(), error: null,
+            payload: { ...(job.payload || {}), cloudprnt_claim: claim },
+          })
+          .eq('id', job.id).eq('venue_id', venueId).eq('status', 'queued')
+          .select('id').maybeSingle();
+        if (error) throw error;
+        if (!claimed) return conflict();
+      } else if (job.status !== 'printing' || job.payload?.cloudprnt_claim !== claim) {
+        return conflict();
       }
 
       const textBody = formatPrintJobForCloudPrntText(job);
@@ -208,21 +280,31 @@ export default async function handler(req, res) {
 
     // DELETE (Star CloudPRNT completion ack)
     const code = String(req.query.code || '200').trim();
-    const ok = /^2\d\d/.test(code);
+    const ok = /^2\d\d/.test(code) || code.toUpperCase() === 'OK';
     const updatePatch = ok
       ? { status: 'printed', printed_at: new Date().toISOString(), error: null }
       : { status: 'queued', error: `CloudPRNT Status ${code.slice(0, 40)}` };
 
-    const { error: ackErr } = await supabase
+    const { data: completed, error } = await supabase
       .from('commander_print_jobs')
       .update(updatePatch)
-      .eq('id', jobToken)
-      .eq('venue_id', venueId);
-
-    if (ackErr) {
-      return res.status(500).json({ success: false, error: 'Failed To Update Print Job Status' });
+      .eq('id', jobId)
+      .eq('venue_id', venueId)
+      .eq('status', 'printing')
+      .eq('payload->>cloudprnt_claim', claim)
+      .is('payload->>print_delivery_review', null)
+      .select('id').maybeSingle();
+    if (error) throw error;
+    let acknowledged = Boolean(completed);
+    if (!acknowledged && ok) {
+      // A lost response to a successful DELETE must not create a new job.
+      const { data: printed, error: readError } = await supabase.from('commander_print_jobs')
+        .select('id').eq('id', jobId).eq('venue_id', venueId).eq('status', 'printed')
+        .eq('payload->>cloudprnt_claim', claim).maybeSingle();
+      if (readError) throw readError;
+      acknowledged = Boolean(printed);
     }
-
+    if (!acknowledged) return conflict();
     return res.status(200).json({ success: true, status: updatePatch.status });
   } catch (err) {
     try {

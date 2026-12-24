@@ -18,6 +18,7 @@ import { escapeHtml } from '../../../src/lib/commander/reportExport';
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
 import { isSmsNumberSuppressed, smsStatusCallbackUrl } from '../../../src/lib/commander/smsSafety';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { sendSMS, smsTransport, twilioSenderOptions } from '../../../src/lib/commander/twilio';
 
 let _supabase = null;
 function getSupabase() {
@@ -127,11 +128,13 @@ export default async function handler(req, res) {
       const wantSms = channel === 'sms' || channel === 'both';
       const wantEmail = channel === 'email' || channel === 'both';
 
-      const smsClient = wantSms ? getTwilioClient() : null;
-      const twilioFrom = process.env.TWILIO_PHONE_NUMBER || null;
+      const smsMode = wantSms ? smsTransport() : null;
+      const smsClient = smsMode === 'direct' ? getTwilioClient() : null;
+      const twilioSender = smsMode === 'direct' ? twilioSenderOptions() : null;
+      const smsReady = smsMode === 'relay' || Boolean(smsClient && twilioSender);
       const resendKey = emailConfigured();
 
-      if (channel === 'sms' && (!smsClient || !twilioFrom)) {
+      if (channel === 'sms' && !smsReady) {
         return res.status(503).json({
           success: false,
           error: { message: 'SMS Messaging Is Not Configured For This Environment' },
@@ -145,7 +148,7 @@ export default async function handler(req, res) {
         });
       }
 
-      if (channel === 'both' && (!smsClient || !twilioFrom) && !resendKey) {
+      if (channel === 'both' && !smsReady && !resendKey) {
         return res.status(503).json({
           success: false,
           error: { message: 'Neither SMS Nor Email Delivery Is Configured For This Environment' },
@@ -183,19 +186,30 @@ export default async function handler(req, res) {
         let memberNotified = false;
         let memberAttempted = false;
 
-        if (wantSms && member.phone && smsClient && twilioFrom) {
+        if (wantSms && member.phone && smsReady) {
           const phone = normalizePhone(member.phone);
           if (phone && !(await isSmsNumberSuppressed(getSupabase(), phone))) {
             memberAttempted = true;
             try {
-              await smsClient.messages.create({
-                body: message,
-                to: phone,
-                from: twilioFrom,
-                statusCallback: smsStatusCallbackUrl(),
-              });
-              sentSms += 1;
-              memberNotified = true;
+              if (smsMode === 'relay') {
+                const smsRes = await sendSMS(phone, message, { isSuppressed: async () => false });
+                if (smsRes?.success) {
+                  sentSms += 1;
+                  memberNotified = true;
+                } else {
+                  console.warn(`[Broadcast] SMS failed for ${member.display_name}:`, smsRes?.reason || 'unknown');
+                  failed += 1;
+                }
+              } else {
+                await smsClient.messages.create({
+                  body: message,
+                  to: phone,
+                  ...twilioSender,
+                  statusCallback: smsStatusCallbackUrl(),
+                });
+                sentSms += 1;
+                memberNotified = true;
+              }
             } catch (smsErr) {
               console.warn(`[Broadcast] SMS failed for ${member.display_name}:`, smsErr.message);
               failed += 1;

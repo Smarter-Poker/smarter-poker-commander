@@ -152,6 +152,20 @@ export default async function handler(req, res) {
         .select('id, name, scheduled_start, status');
       if (error) throw error;
       created = data || [];
+      if (created.length > 0 && rows.some((r) => r.broadcast_to_smarter !== false)) {
+        try {
+          const { error: venueFlagErr } = await supabase
+            .from('poker_venues')
+            .update({ has_tournaments: true })
+            .eq('id', venueId)
+            .neq('has_tournaments', true);
+          if (venueFlagErr) {
+            console.warn('[tournaments/copy-day] has_tournaments sync warning:', venueFlagErr.message || venueFlagErr);
+          }
+        } catch (venueFlagErr) {
+          console.warn('[tournaments/copy-day] has_tournaments sync warning:', venueFlagErr?.message || venueFlagErr);
+        }
+      }
     }
 
     await logAction({ action: 'copy_tournament_day', category: 'tournament' }, {

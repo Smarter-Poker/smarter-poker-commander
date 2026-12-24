@@ -2,6 +2,7 @@ import { useDirectorTables } from '../../../../src/hooks/useDirectorTables';
 import styles from '../../../../styles/Director.module.css';
 import { DirectorNav, PhotoKey } from '../../../../src/components/commander/td/DirectorUI';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import useClubBranding from '../../../../src/lib/commander/useClubBranding';
 import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander/clubConfirmation';
 /**
@@ -29,7 +30,8 @@ import {
   autoPrintSeatChangeCards,
 } from '../../../../src/lib/commander/receiptTemplates';
 import { resolveConfiguredReceiptCopies } from '../../../../src/lib/commander/receiptCopyPolicy';
-import { pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
+import { alternatesWaitingNotice } from '../../../../src/lib/commander/alternatesNotice';
+import AlternatesDesk from '../../../../src/components/commander/td/AlternatesDesk';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { useDirectorFloorSafety } from '../../../../src/hooks/useDirectorFloorSafety';
 import DirectorActionSheet from '../../../../src/components/commander/tournaments/DirectorActionSheet';
@@ -40,8 +42,29 @@ import { apiData, asArray, apiError, readJson } from '../../../../src/lib/comman
 import { ticketNumber, assignmentLabel, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
 import { SatinPanel, SatinButton, SatinChip } from '../../../../src/components/commander/shared/Satin';
 import { detectMilestoneQualifiers } from '../../../../src/lib/commander/tournamentOperationsWave3';
+import { buildBustToCashConversionOffer } from '../../../../src/lib/commander/tournamentAnalytics';
 import { openPrintReport } from '../../../../src/lib/commander/reportExport';
+import { getVenueId } from '../../../../src/lib/commander/clientAuth';
+import {
+  HARDWARE_SCAN_EVENT,
+  isBountyEnvelopeScan,
+  isMemberCardScan,
+} from '../../../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
+import { ticketRefusal } from '../../../../src/lib/commander/ticketScan';
+import { milestoneSeatNextStep } from '../../../../src/lib/commander/milestoneSeat';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
+const TdLeagueContextStrip = dynamic(
+  () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+  { ssr: false }
+);
+const Wave4TdOperationsPanels = dynamic(
+  () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+  { ssr: false }
+);
+
+const WINDOW_CHUNK_SIZE = 80;
+const WINDOW_ACTIVATION_THRESHOLD = 100;
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
@@ -128,6 +151,8 @@ export default function TDPlayers() {
   const safety = useDirectorFloorSafety(tournamentId);
   const { confirmFloor, forgetFloor } = safety;
   const [floor, setFloor] = useState(null);
+  const mysteryEvent = floor?.tournament?.tournament_type === 'mystery_bounty';
+  const knockoutId = router.query.knockout;
   const room = useDirectorTables(tournamentId, floor);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -138,6 +163,10 @@ export default function TDPlayers() {
   const [chipModal, setChipModal] = useState(null);
   const [chipValue, setChipValue] = useState('');
   const [ticketName, setTicketName] = useState(null);
+  const [rapidKoMode, setRapidKoMode] = useState(false);
+  const [koEliminatedEntry, setKoEliminatedEntry] = useState(null);
+  const [koLastWinnerEntry, setKoLastWinnerEntry] = useState(null);
+  const [qrBanner, setQrBanner] = useState(null);
   const [moveModal, setMoveModal] = useState(null);
   const [moveTable, setMoveTable] = useState('');
   const [moveSeat, setMoveSeat] = useState('');
@@ -149,10 +178,17 @@ export default function TDPlayers() {
   // Floor advisory banner when an undo-elimination discovers an alternate
   // already filled the busted player's seat (restore.js data.replaced_by).
   const [replacedByAlert, setReplacedByAlert] = useState(null);
-  // Post-bustout 1-tap prompt offering to seat the next waiting alternate
-  // whenever an elimination frees a seat without server auto-promotion.
-  const [bustoutAlternatePrompt, setBustoutAlternatePrompt] = useState(null);
+  // The chair the last bust opened: the seat the alternates list offers first.
+  const [freedChair, setFreedChair] = useState(null);
   const [claimingMilestoneId, setClaimingMilestoneId] = useState(null);
+  const [bustBridgeState, setBustBridgeState] = useState(null);
+  const [windowOffset, setWindowOffset] = useState(0);
+  const [visibleLimit, setVisibleLimit] = useState(WINDOW_CHUNK_SIZE);
+
+  useEffect(() => {
+    setWindowOffset(0);
+    setVisibleLimit(WINDOW_CHUNK_SIZE);
+  }, [filter, search]);
 
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
@@ -279,9 +315,188 @@ export default function TDPlayers() {
 
   const liveSeatedCount = allPlayers.filter(p => isLiveSeatedStatus(p.status)).length;
   const pendingVerifyCount = allPlayers.filter(p => p.pending_verification).length;
-  const alternateCount = allPlayers.filter(p => p.status === 'alternate' || p.status === 'waitlist').length;
+  const alternates = allPlayers.filter(p => p.status === 'alternate').map(p => ({ ...p, waiting_since: p.registered_at }));
+  const alternateCount = alternates.length;
   const baggedCount = allPlayers.filter(p => p.status === 'bagged').length;
-  const nextAlternate = pickNextAlternateToSeat(allPlayers);
+  const allPlayersRef = useRef(allPlayers);
+  allPlayersRef.current = allPlayers;
+
+  // In-Place QR Roster Jump + 2-Scan Rapid PKO Knockout + BOUNTY- Mystery Envelope Reveal
+  useEffect(() => {
+    if (!tournamentId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!parsed) return;
+      const vid = floor?.tournament?.venue_id || getVenueId();
+
+      if (isBountyEnvelopeScan(parsed)) {
+        const bountyTok = parsed.token || parsed.code || parsed.raw;
+        if (!bountyTok) return;
+        event.preventDefault();
+        const winnerEntry = selectedPlayer || koLastWinnerEntry;
+        if (!winnerEntry?.entry_id) {
+          playScanTone('error');
+          setQrBanner({ tone: 'error', text: 'Select Or Scan The Winning Player First Before Revealing A Mystery Bounty Envelope' });
+          return;
+        }
+        const winnerName = winnerEntry.player_name || 'Bounty Winner';
+        try {
+          const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournamentId)}/mystery-bounty`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'draw',
+              envelope_token: bountyTok,
+              winner_name: winnerName,
+              winner_entry_id: winnerEntry?.entry_id || null,
+              table_number: winnerEntry?.table_number ?? null,
+              override_activation: true,
+            }),
+          });
+          const json = await readJson(res);
+          if (!res.ok || !json?.success) {
+            playScanTone('error');
+            setQrBanner({ tone: 'error', text: apiError(json, 'Could Not Reveal Mystery Bounty Envelope') });
+            return;
+          }
+          const d = apiData(json);
+          const draw = d.draw || json.draw || {};
+          const amt = Number(draw.amount_usd ?? d.latest_reveal?.amount ?? 0);
+          const msg = `Mystery Bounty Revealed: $${amt.toLocaleString()} Credited To ${winnerName}`;
+          playScanTone('vip');
+          setQrBanner({ tone: 'success', text: msg });
+          recordScanTelemetry({
+            venueId: vid,
+            eventType: 'bounty_envelope_qr_reveal',
+            message: msg,
+            metadata: { tournament_id: tournamentId, amount_usd: amt },
+          });
+          broadcastChange('tournaments');
+          fetchFloor();
+        } catch {
+          playScanTone('error');
+          setQrBanner({ tone: 'error', text: 'Network Error Revealing Mystery Bounty Envelope' });
+        }
+        return;
+      }
+
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code || !vid) return;
+      event.preventDefault();
+      try {
+        const scanRes = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false, accept_ticket: true }),
+        });
+        const scanJson = await readJson(scanRes);
+        const ticket = apiData(scanJson).ticket || null;
+        const wrongEvent = ticketRefusal(ticket, tournamentId);
+        if (wrongEvent) {
+          playScanTone('error');
+          setQrBanner({ tone: 'error', text: wrongEvent });
+          return;
+        }
+        // A walk-up's receipt names an entry but no player card.
+        const member = apiData(scanJson).member || (ticket ? { id: `entry:${ticket.entry_id}`, first_name: ticket.player_name, last_name: '' } : null);
+        if (!scanRes.ok || !scanJson?.success || !member?.id) {
+          playScanTone('error');
+          setQrBanner({ tone: 'error', text: apiError(scanJson, 'Member Card Not Found') });
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        const normName = fullName.toLowerCase();
+        const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
+        const roster = allPlayersRef.current || [];
+        const matches = roster.filter((p) => {
+          if (ticket) return String(p.entry_id) === String(ticket.entry_id);
+          const pUid = p.user_id || p.player_id;
+          if (pUid && targetIds.has(String(pUid))) return true;
+          if (p.member_id && targetIds.has(String(p.member_id))) return true;
+          return normName && String(p.player_name || '').trim().toLowerCase() === normName;
+        });
+        const liveMatch = matches.find((p) => !['eliminated', 'cancelled', 'voided'].includes(String(p.status || '').toLowerCase()));
+        const matchedEntry = liveMatch || matches[0] || null;
+        if (!matchedEntry) {
+          playScanTone('alert');
+          setQrBanner({ tone: 'error', text: `${fullName} Is Not Entered In This Tournament` });
+          return;
+        }
+
+        if (rapidKoMode) {
+          if (!koEliminatedEntry) {
+            if (String(matchedEntry.status || '').toLowerCase() === 'eliminated') {
+              playScanTone('error');
+              setQrBanner({ tone: 'error', text: `${matchedEntry.player_name} Is Already Eliminated` });
+              return;
+            }
+            playScanTone('alert');
+            setKoEliminatedEntry(matchedEntry);
+            setQrBanner({
+              tone: 'info',
+              text: `Step 1/2 Locked Bust: ${matchedEntry.player_name} - Now Scan Killer's Card To Credit Bounty`,
+            });
+            return;
+          }
+          if (
+            String(koEliminatedEntry.entry_id) === String(matchedEntry.entry_id)
+            || ['eliminated', 'cancelled', 'voided'].includes(String(matchedEntry.status || '').toLowerCase())
+          ) {
+            playScanTone('error');
+            setQrBanner({ tone: 'error', text: 'Scan A Different Active Player As The Knockout Winner' });
+            return;
+          }
+          const koRes = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournamentId)}/eliminate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              entry_id: koEliminatedEntry.entry_id,
+              eliminated_by_entry_id: matchedEntry.entry_id,
+              eliminated_by_id: matchedEntry.user_id || matchedEntry.player_id || null,
+            }),
+          });
+          const koJson = await readJson(koRes);
+          if (!koRes.ok || !koJson?.success) {
+            playScanTone('error');
+            setQrBanner({ tone: 'error', text: apiError(koJson, 'Could Not Record PKO Knockout') });
+            return;
+          }
+          const msg = `Knockout Recorded: ${matchedEntry.player_name} Eliminated ${koEliminatedEntry.player_name}`;
+          playScanTone('success');
+          setKoLastWinnerEntry(matchedEntry);
+          setKoEliminatedEntry(null);
+          setQrBanner({ tone: 'success', text: msg });
+          recordScanTelemetry({
+            venueId: vid,
+            eventType: 'td_pko_qr_knockout',
+            message: msg,
+            memberId: member.id,
+            metadata: { tournament_id: tournamentId },
+          });
+          broadcastChange('tournaments');
+          broadcastChange('tables');
+          fetchFloor();
+          return;
+        }
+
+        playScanTone('success');
+        setFilter('all');
+        setSearch(matchedEntry.player_name || '');
+        setSelectedPlayer(matchedEntry);
+        setQrBanner({
+          tone: 'success',
+          text: `Focused ${matchedEntry.player_name}${matchedEntry.table_number ? ` (Table ${matchedEntry.table_number} Seat ${matchedEntry.seat_number || '-'})` : ''}`,
+        });
+      } catch {
+        playScanTone('error');
+        setQrBanner({ tone: 'error', text: 'Could Not Resolve Scanned Tournament Card' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [tournamentId, floor?.tournament?.venue_id, rapidKoMode, koEliminatedEntry, koLastWinnerEntry, selectedPlayer]);
 
   const filtered = allPlayers.filter(p => {
     if (filter === 'active') {
@@ -289,7 +504,7 @@ export default function TDPlayers() {
     } else if (filter === 'pending_verify') {
       if (!p.pending_verification) return false;
     } else if (filter === 'alternate') {
-      if (p.status !== 'alternate' && p.status !== 'waitlist') return false;
+      if (p.status !== 'alternate') return false;
     } else if (filter !== 'all' && p.status !== filter) {
       return false;
     }
@@ -297,8 +512,8 @@ export default function TDPlayers() {
     return true;
   }).sort((a, b) => {
     // Alternates are a queue, not a name list: first registered is next up.
-    const aAlt = a.status === 'alternate' || a.status === 'waitlist';
-    const bAlt = b.status === 'alternate' || b.status === 'waitlist';
+    const aAlt = a.status === 'alternate';
+    const bAlt = b.status === 'alternate';
     if (aAlt && bAlt) {
       return (a.queue_position || 9999) - (b.queue_position || 9999);
     }
@@ -337,14 +552,27 @@ export default function TDPlayers() {
     };
   };
 
-  const confirmEliminate = (player) => {
+  const confirmEliminate = useCallback((player) => {
     setEliminatorId('');
     setConfirmAction({
       type: 'eliminate', player,
       message: `Eliminate ${player.player_name}?`,
       detail: `Position #${floor?.stats?.players_remaining || '?'}. This Cannot Be Undone.`,
       color: '#EF4444' });
-  };
+  }, [floor?.stats?.players_remaining]);
+
+  // The Tables and QR shortcuts open a confirmation only. Never eliminate
+  // from a URL or take a winner from the query string.
+  useEffect(() => {
+    if (!knockoutId || !floor || loadError || floor.tournament?.id !== tournamentId) return;
+    const entry = floor.entries?.find(e => e.entry_id === knockoutId);
+    if (mysteryEvent && entry && isLiveSeatedStatus(entry.status)) {
+      confirmEliminate(normalizePlayerEntry(entry));
+    } else {
+      setToast({ type: 'error', text: 'Select A Live Player From The Updated Roster.' });
+    }
+    router.replace(`/commander/td/${encodeURIComponent(tournamentId)}/players`, undefined, { shallow: true });
+  }, [knockoutId, floor, loadError, tournamentId, mysteryEvent, confirmEliminate, router]);
 
   const confirmRebuy = (player) => {
     setConfirmAction({
@@ -424,82 +652,6 @@ export default function TDPlayers() {
     } catch (err) {
       console.warn(err);
       setToast({ type: 'error', text: 'Failed To Verify Seat. Check Console.' });
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  // Seat a waiting alternate into a random open seat via the promote endpoint
-  const performPromote = async (player) => {
-    if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
-    setActionLoading('promote');
-    try {
-      const res = await safety.write(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/promote`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
-      });
-      const json = await readJson(res);
-      if (res.ok && json?.success) {
-        setToast({ type: 'success', text: apiData(json).message || 'Alternate Seated.' });
-        setSelectedPlayer(null);
-        await fetchFloor();
-        broadcastChange('tournaments');
-      } else {
-        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Seat Alternate.') });
-      }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Failed To Seat Alternate. Check Console.' }); }
-    finally { setActionLoading(null); }
-  };
-
-  // 1-Tap Auto-Seat Next Alternate (FIFO via pickNextAlternateToSeat).
-  // Uses convert-waitlist for cash-waitlist rows ({ waitlist_ids }) and
-  // entries/[entryId]/promote for tournament alternate rows.
-  const handleAutoSeatNextAlternate = async (candidateOverride = null) => {
-    if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
-    const candidate = candidateOverride || nextAlternate;
-    if (!candidate?.id) {
-      setToast({ type: 'error', text: 'No Alternates Waiting To Seat.' });
-      return;
-    }
-    setActionLoading('auto-seat-alternate');
-    try {
-      const isCashWaitlist = candidate.status === 'waitlist';
-      const url = isCashWaitlist
-        ? `/api/commander/tournaments/${tournamentId}/convert-waitlist`
-        : `/api/commander/tournaments/${tournamentId}/entries/${candidate.id}/promote`;
-      const body = isCashWaitlist
-        ? { waitlist_ids: [candidate.id] }
-        : {};
-      const res = await safety.write(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-      const json = await readJson(res);
-      if (res.ok && json?.success) {
-        const d = apiData(json);
-        const seatedEntry = d.entry || asArray(d.converted)[0] || null;
-        const seatLabel = seatedEntry?.table_number && seatedEntry?.seat_number
-          ? ` At Table ${seatedEntry.table_number}, Seat ${seatedEntry.seat_number}`
-          : '';
-        setToast({
-          type: 'success',
-          text: d.message || `${candidate.player_name} Seated${seatLabel}.`
-        });
-        setBustoutAlternatePrompt(null);
-        setSelectedPlayer(null);
-        await fetchFloor();
-        broadcastChange('tournaments');
-      } else {
-        setToast({
-          type: 'error',
-          text: extractErrorMessage(json?.error, 'Failed To Seat Next Alternate.')
-        });
-      }
-    } catch (err) {
-      console.warn(err);
-      setToast({ type: 'error', text: 'Failed To Seat Next Alternate. Check Console.' });
     } finally {
       setActionLoading(null);
     }
@@ -647,6 +799,7 @@ export default function TDPlayers() {
           entry_number: recNum,
           staff_name: staffMeta.name || staffMeta.display_name || '',
           receipt_num: recNum,
+          seat_ticket: d.seat_ticket || '',
           timestamp: new Date().toISOString()
         };
         const cfg = floor?.tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
@@ -700,6 +853,16 @@ export default function TDPlayers() {
     setActionLoading('print-seat');
     try {
       const resolvedVenueName = floor?.tournament?.venue_name || floor?.venue?.name || club?.name || 'Poker Room';
+      // The signed code that seats this entry at its table. The card still
+      // prints without it, with the player card code instead.
+      let seatTicket = '';
+      try {
+        const ticketRes = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/seat-ticket`);
+        const ticketJson = await readJson(ticketRes);
+        if (ticketRes.ok && ticketJson?.success) seatTicket = apiData(ticketJson).seat_ticket || '';
+      } catch (ticketErr) {
+        console.warn('[td/players] seat ticket code unavailable:', ticketErr?.message || ticketErr);
+      }
       const slip = formatSeatAssignmentSlip({
         venueName: resolvedVenueName,
         tournamentName: floor?.tournament?.name || 'Tournament',
@@ -708,7 +871,8 @@ export default function TDPlayers() {
         seatNumber: player.seat_number || '',
         startingChips: player.current_chips ?? floor?.tournament?.starting_chips ?? null,
         buyinAmount: (Number(floor?.tournament?.buyin_amount) || 0) + (Number(floor?.tournament?.buyin_fee) || 0),
-        qrCode: player.qr_code || player.entry_id || '',
+        qrCode: player.qr_code || '',
+        seatTicket,
         registeredAt: player.registered_at || new Date().toISOString(),
       });
       const localRes = await autoPrintReceipt({
@@ -731,6 +895,7 @@ export default function TDPlayers() {
         to_table: player.table_number || '',
         to_seat: player.seat_number || '',
         chips: player.current_chips ?? null,
+        seat_ticket: seatTicket,
         timestamp: new Date().toISOString()
       }];
       const res = await safety.write('/api/commander/print-jobs', {
@@ -769,7 +934,9 @@ export default function TDPlayers() {
       if (type === 'eliminate') {
         const res = await apiCall(`/api/commander/tournaments/${tournamentId}/eliminate`, {
           entry_id: player.entry_id, finish_position: floor?.stats?.players_remaining || 0,
-          eliminated_by_id: eliminatorId || null
+          eliminated_by_id: eliminatorId || null,
+          ...(mysteryEvent && player.table_number && player.seat_number
+            ? { expected_seat: { table: player.table_number, seat: player.seat_number } } : {}),
         });
         if (res.success) {
           success = true;
@@ -778,52 +945,52 @@ export default function TDPlayers() {
           if (elimData.auto_break?.executed) {
             printAutoBreakReceipts(elimData.auto_break);
           }
-          // An alternate may have been auto-seated into the freed seat
-          if (elimData.promoted_alternate) {
-            const pa = elimData.promoted_alternate;
-            setBustoutAlternatePrompt(null);
-            setToast({ type: 'success', text: `Alternate ${pa.player_name || 'Player'} Seated At Table ${pa.table_number}, Seat ${pa.seat_number}` });
+          // The chair is open and the Director fills it from the list.
+          if (player.table_number && player.seat_number) {
+            setFreedChair({ table: Number(player.table_number), seat: Number(player.seat_number) });
+          }
+          if (elimData.bounty?.awarded) {
+            // Tell the TD exactly what the cage owes on this knockout, and in
+            // a PKO what the eliminator's own head is now worth.
+            const b = elimData.bounty;
+            setToast({
+              type: 'success',
+              text: b.mode === 'pko'
+                ? `Knockout Paid $${Number(b.cash).toLocaleString()} In Cash. $${Number(b.to_head).toLocaleString()} Added To The Eliminator, Their Bounty Is Now $${Number(b.eliminator_bounty_value).toLocaleString()}.`
+                : `Bounty Paid $${Number(b.cash).toLocaleString()}.`
+            });
+          } else if (elimData.wonSeat) {
+            setToast({
+              type: 'success',
+              text: `${player.player_name || 'Player'} Won A Seat Worth $${Number(elimData.payoutAmount || 0).toLocaleString()}.`
+            });
           } else {
-            const nextWaiting = pickNextAlternateToSeat(
-              allPlayers.filter(p => p.entry_id !== player.entry_id)
-            );
-            if (nextWaiting) {
-              setBustoutAlternatePrompt({
-                bustedPlayerName: player.player_name || 'Player',
-                tableNumber: player.table_number || null,
-                seatNumber: player.seat_number || null,
-                nextAlternate: nextWaiting
-              });
-            }
-            if (elimData.bounty?.awarded) {
-              // Tell the TD exactly what the cage owes on this knockout, and in
-              // a PKO what the eliminator's own head is now worth.
-              const b = elimData.bounty;
-              setToast({
-                type: 'success',
-                text: b.mode === 'pko'
-                  ? `Knockout Paid $${Number(b.cash).toLocaleString()} In Cash. $${Number(b.to_head).toLocaleString()} Added To The Eliminator, Their Bounty Is Now $${Number(b.eliminator_bounty_value).toLocaleString()}.`
-                  : `Bounty Paid $${Number(b.cash).toLocaleString()}.`
-              });
-            } else if (elimData.wonSeat) {
-              setToast({
-                type: 'success',
-                text: `${player.player_name || 'Player'} Won A Seat Worth $${Number(elimData.payoutAmount || 0).toLocaleString()}.`
-              });
-            } else {
-              setToast({
-                type: 'success',
-                text: `${player.player_name || 'Player'} Eliminated.`
-              });
-            }
+            setToast({
+              type: 'success',
+              text: `${player.player_name || 'Player'} Eliminated.${elimData.alternates_waiting ? ` ${alternatesWaitingNotice(elimData.alternates_waiting)}` : ''}`
+            });
           }
           if (elimData.payout_receipt_warning || elimData.payoutWriteFailure?.message) {
             setToast({ type: 'warning', text: elimData.payout_receipt_warning || elimData.payoutWriteFailure.message });
           } else if (elimData.payout_receipt || elimData.winner_payout_receipt) {
             setToast({ type: 'success', text: 'Payout Due Slip Queued At The Print Station.' });
           }
+          setBustBridgeState({
+            player: {
+              ...player,
+              finish_position: elimData.finish_position ?? floor?.stats?.players_remaining ?? player.finish_position,
+              payout_amount: elimData.payoutAmount ?? elimData.payout_amount ?? player.payout_amount ?? 0,
+            },
+            serverOffer: elimData.bust_conversion_offer || null,
+          });
         } else {
-          setToast({ type: 'error', text: extractErrorMessage(res.error, 'Elimination Failed.') });
+          // The vault can unlock between the last roster read and this click.
+          // A missing winner is allowed pre-activation. The locked claim decides.
+          if (mysteryEvent && res.error?.code === 'MYSTERY_WINNER_REQUIRED') {
+            setConfirmAction({ ...confirmAction, detail: 'Mystery Bounties Are Live. Choose The Knockout Winner.' });
+          } else {
+            setToast({ type: 'error', text: extractErrorMessage(res.error, 'Elimination Failed.') });
+          }
         }
       } else if (type === 'rebuy') {
         const res = await apiCall(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/rebuy`, {
@@ -1040,7 +1207,7 @@ export default function TDPlayers() {
       const d = apiData(json);
       setToast({
         type: 'success',
-        text: `Awarded Milestone Seat To ${qualifier.player_name} (${qualifier.current_chips.toLocaleString()} Chips).`,
+        text: `Awarded Milestone Seat To ${qualifier.player_name} (${qualifier.current_chips.toLocaleString()} Chips). ${milestoneSeatNextStep(d)}`,
       });
       openPrintReport({
         title: `Milestone Satellite Seat Voucher: ${qualifier.player_name}`,
@@ -1050,7 +1217,9 @@ export default function TDPlayers() {
           { label: 'Player', value: qualifier.player_name },
           { label: 'Milestone Target', value: `${qualifier.milestone_chips.toLocaleString()} Chips` },
           { label: 'Verified Stack', value: `${qualifier.current_chips.toLocaleString()} Chips` },
-          { label: 'Voucher Code', value: d.voucher_code || d.ticket?.voucher_code || 'AWARDED' },
+          { label: 'Voucher Code', value: d.voucher?.voucher_code || 'See The Tournament Director' },
+          { label: 'Target Event', value: d.voucher?.target_event_name || 'Target Event' },
+          { label: 'Entry', value: milestoneSeatNextStep(d) },
         ],
         sections: [],
         notice: 'Milestone Chip Threshold Verified. Chips Removed From Play And Target Seat Awarded.',
@@ -1085,6 +1254,7 @@ export default function TDPlayers() {
 
   return (
     <CommanderLayout title="Commander - Players" backHref={`/commander/td/${tournamentId}`}>
+      {floor?.tournament?.tournament_type === 'mystery_bounty' && <MysteryChestOverlay tournamentId={tournamentId} role="director" request={commanderFetch} />}
       <SEOHead
         title="Commander - Players"
         description="Club Commander Poker Room Management Tool."
@@ -1104,6 +1274,17 @@ export default function TDPlayers() {
         {loadError && (
           <div className="px-4">
             <LoadError message={loadError} onRetry={() => fetchFloor()} />
+          </div>
+        )}
+
+        {floor?.tournament && (
+          <div className="px-4 pt-3">
+            <TdLeagueContextStrip
+              tournament={floor.tournament}
+              mode="players"
+              fieldSize={floor?.stats?.total_entries ?? allPlayers.length}
+              playersRemaining={liveSeatedCount}
+            />
           </div>
         )}
 
@@ -1170,79 +1351,20 @@ export default function TDPlayers() {
           </div>
         )}
 
-        {/* Post-Bustout 1-Tap Seat Next Alternate Prompt Banner */}
-        {bustoutAlternatePrompt && nextAlternate && (
-          <div className="px-4 pt-3">
-            <div className="bg-[#1054AE]/15 border-2 border-[#1054AE]/50 rounded-xl p-3.5 flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                <Zap className="w-5 h-5 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-[#F2F7FF]">
-                    Seat Open After Bustout: {bustoutAlternatePrompt.bustedPlayerName}
-                  </p>
-                  <p className="text-xs text-[#F2F7FF] mt-0.5">
-                    {bustoutAlternatePrompt.tableNumber && bustoutAlternatePrompt.seatNumber
-                      ? `Table ${bustoutAlternatePrompt.tableNumber} Seat ${bustoutAlternatePrompt.seatNumber} Freed · `
-                      : ''}
-                    Next Alternate: #{nextAlternate.position} {nextAlternate.player_name} ({alternateCount} Waiting)
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 flex-shrink-0">
-                <SatinButton variant="primary"
-                  type="button"
-                  onClick={() => handleAutoSeatNextAlternate(nextAlternate)}
-                  disabled={actionLoading === 'auto-seat-alternate'}
-                  className="min-h-[44px] px-4 rounded-xl text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50"
-                >
-                  {actionLoading === 'auto-seat-alternate'
-                    ? <Loader2 className="w-4 h-4 animate-spin" />
-                    : <UserPlus className="w-4 h-4" />}
-                  Seat Next Alternate
-                </SatinButton>
-                <SatinButton variant="secondary"
-                  type="button"
-                  onClick={() => setBustoutAlternatePrompt(null)}
-                  aria-label="Dismiss Seat Next Alternate Prompt"
-                  className="w-11 h-11 rounded-xl text-[#BDD0E2] flex items-center justify-center"
-                >
-                  <X className="w-4 h-4" />
-                </SatinButton>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* 1-Tap Auto-Seat Next Alternate Action Bar */}
-        {nextAlternate && !bustoutAlternatePrompt && (
-          <div className="px-4 pt-3">
-            <div className="bg-[#0A1829] border border-[#1054AE]/50 rounded-xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 flex items-center justify-center flex-shrink-0">
-                  <UserPlus className="w-4 h-4 text-[#F2F7FF]" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
-                    {alternateCount} Alternate{alternateCount === 1 ? '' : 's'} Waiting In Queue
-                  </p>
-                  <p className="text-sm font-semibold text-[#F2F7FF] truncate">
-                    #{nextAlternate.position} Next Up: {nextAlternate.player_name}
-                  </p>
-                </div>
-              </div>
-              <SatinButton variant="primary"
-                type="button"
-                onClick={() => handleAutoSeatNextAlternate(nextAlternate)}
-                disabled={actionLoading === 'auto-seat-alternate'}
-                className="min-h-[44px] px-4 rounded-xl text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
-              >
-                {actionLoading === 'auto-seat-alternate'
-                  ? <Loader2 className="w-4 h-4 animate-spin" />
-                  : <Zap className="w-4 h-4" />}
-                {actionLoading === 'auto-seat-alternate' ? 'Seating...' : 'Auto-Seat Next Alternate'}
-              </SatinButton>
-            </div>
-          </div>
+        {floor?.tournament && alternates.length > 0 && (
+          <AlternatesDesk
+            tournament={floor.tournament}
+            alternates={alternates}
+            room={room}
+            freedChair={freedChair}
+            write={safety.write}
+            onToast={setToast}
+            onOpenPlayer={(entry) => { setTicketName(null); setSelectedPlayer(entry); }}
+            onSeated={async (entry) => {
+              if (entry) { setFreedChair(null); broadcastChange('tournaments'); }
+              await fetchFloor();
+            }}
+          />
         )}
 
         {task && floor.tournament && <FloorDesk key={tournamentId} tournament={floor.tournament} task={task}
@@ -1253,6 +1375,53 @@ export default function TDPlayers() {
           <PhotoKey art="commander-chip-counts" title="Add Player" detail="Entry & Re-Entry" onClick={() => navigateTo('/register')} />
           <PhotoKey art="cashier" title="Print Receipt" detail="Find A Ticket" onClick={() => setTask({mode:'print'})} />
         </div>
+        {/* Rapid 2-Scan PKO Knockout & Mystery Bounty QR Strip */}
+        <div
+          data-testid="td-players-qr-ko-strip"
+          className="rounded-xl border border-[#2A4560] bg-[#0A1829] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <SatinChip
+              selected={rapidKoMode}
+              onClick={() => {
+                setRapidKoMode((prev) => !prev);
+                setKoEliminatedEntry(null);
+              }}
+              data-testid="td-players-rapid-ko-toggle"
+            >
+              {rapidKoMode ? '2-Scan PKO Mode: Active' : '2-Scan PKO Mode'}
+            </SatinChip>
+            <span className="text-[#BDD0E2]">
+              {rapidKoMode
+                ? (koEliminatedEntry
+                    ? `1/2 Bust Locked: ${koEliminatedEntry.player_name} -> Scan Killer Card`
+                    : 'Scan Busted Player Card First, Then Killer Card (Or Scan BOUNTY- Envelope)')
+                : 'Scan Any Player QR To Open Action Sheet Or Scan BOUNTY- Envelope To Reveal'}
+            </span>
+          </div>
+          {(koEliminatedEntry || qrBanner) && (
+            <button
+              type="button"
+              onClick={() => { setKoEliminatedEntry(null); setQrBanner(null); }}
+              className="text-[#BDD0E2] hover:text-white underline"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+        {qrBanner && (
+          <div
+            role={qrBanner.tone === 'error' ? 'alert' : 'status'}
+            data-testid="td-players-qr-banner"
+            className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+              qrBanner.tone === 'error'
+                ? 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#EF4444]'
+                : 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
+            }`}
+          >
+            {qrBanner.text}
+          </div>
+        )}
         {/* Search */}
         <div className="min-w-0">
           <div className="relative">
@@ -1261,7 +1430,8 @@ export default function TDPlayers() {
               type="text"
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Search Players Or Ticket Number"
+              aria-label="Search Players Or Ticket Number"
+              placeholder="Player Or Ticket No."
               className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-10 py-3 text-[#F2F7FF] text-base placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
             />
             {search && (
@@ -1332,9 +1502,76 @@ export default function TDPlayers() {
           </div>
         )}
 
+        {/* Wave 4: 1,500-Entry High-Speed Windowed Pagination (activates when filtered > 100 entries) */}
+        {filtered.length > WINDOW_ACTIVATION_THRESHOLD && (
+          <div
+            data-testid="td-players-virtual-window-bar"
+            className="mx-4 mb-2 p-2.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] flex items-center justify-between gap-2 flex-wrap"
+          >
+            <div className="text-xs text-[#F2F7FF]">
+              <span className="font-bold">High-Speed Virtual Window:</span>{' '}
+              <span className="text-[#A9BDD1]">
+                Showing {Math.min(filtered.length, windowOffset + 1).toLocaleString()}-{Math.min(filtered.length, windowOffset + visibleLimit).toLocaleString()} Of {filtered.length.toLocaleString()} Entries
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <SatinButton
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={windowOffset <= 0}
+                onClick={() => {
+                  setWindowOffset((prev) => Math.max(0, prev - WINDOW_CHUNK_SIZE));
+                  setVisibleLimit(WINDOW_CHUNK_SIZE);
+                }}
+              >
+                Previous {WINDOW_CHUNK_SIZE}
+              </SatinButton>
+              <SatinButton
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={windowOffset + visibleLimit >= filtered.length}
+                onClick={() => {
+                  setWindowOffset((prev) => Math.min(Math.max(0, filtered.length - WINDOW_CHUNK_SIZE), prev + WINDOW_CHUNK_SIZE));
+                  setVisibleLimit(WINDOW_CHUNK_SIZE);
+                }}
+              >
+                Next {WINDOW_CHUNK_SIZE}
+              </SatinButton>
+              {windowOffset + visibleLimit < filtered.length && (
+                <SatinButton
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  onClick={() => setVisibleLimit((prev) => prev + WINDOW_CHUNK_SIZE)}
+                >
+                  Show More (+{WINDOW_CHUNK_SIZE})
+                </SatinButton>
+              )}
+              {(windowOffset > 0 || visibleLimit > WINDOW_CHUNK_SIZE) && (
+                <SatinButton
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setWindowOffset(0);
+                    setVisibleLimit(WINDOW_CHUNK_SIZE);
+                  }}
+                >
+                  Top Of List
+                </SatinButton>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Player List */}
         <div className={styles.roster}>
-          {filtered.map(player => (
+          {(filtered.length > WINDOW_ACTIVATION_THRESHOLD
+            ? filtered.slice(windowOffset, windowOffset + visibleLimit)
+            : filtered
+          ).map(player => (
             <SatinButton variant="secondary"
               key={player.entry_id}
               onClick={() => { setTicketName(null); setSelectedPlayer(player); }}
@@ -1415,6 +1652,19 @@ export default function TDPlayers() {
             </div>
           )}
         </div>
+
+        {filtered.length > WINDOW_ACTIVATION_THRESHOLD && windowOffset + visibleLimit < filtered.length && (
+          <div className="px-4 pt-2 pb-3 flex items-center justify-center gap-2">
+            <SatinButton
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => setVisibleLimit((prev) => prev + WINDOW_CHUNK_SIZE)}
+            >
+              Show More Entries ({(filtered.length - (windowOffset + visibleLimit)).toLocaleString()} Remaining)
+            </SatinButton>
+          </div>
+        )}
 
         {/* ===== PLAYER ACTION SHEET ===== */}
         {selectedPlayer && !chipModal && !moveModal && (
@@ -1523,6 +1773,12 @@ export default function TDPlayers() {
                 )}
                 {selectedPlayer.status === 'eliminated' && (
                   <>
+                    <ActionBtn icon={ArrowRightLeft} label="Bust-To-Cash Waitlist & Express QR" color="#F2F7FF"
+                      onClick={() => {
+                        const targetPlayer = selectedPlayer;
+                        setSelectedPlayer(null);
+                        setBustBridgeState({ player: targetPlayer, serverOffer: null });
+                      }} />
                     <ActionBtn icon={RotateCcw} label="Quick Re-Enter Now" color="#F2F7FF"
                       loading={actionLoading === 'reentry'}
                       onClick={() => performQuickReentry(selectedPlayer)} />
@@ -1547,11 +1803,6 @@ export default function TDPlayers() {
                   <ActionBtn icon={UserPlus} label="Assign Seat" color="#F2F7FF"
                     loading={actionLoading === 'move'}
                     onClick={() => openAssignSeat(selectedPlayer)} />
-                )}
-                {selectedPlayer.status === 'alternate' && (
-                  <ActionBtn icon={UserPlus} label="Seat Alternate" color="#F2F7FF"
-                    loading={actionLoading === 'promote'}
-                    onClick={() => performPromote(selectedPlayer)} />
                 )}
                 {/* Bagged (multi-day). The whole field is normally brought back
                     by Start Day on the Control Center, which redraws seats and
@@ -1708,12 +1959,13 @@ export default function TDPlayers() {
                 <h3 className="text-lg font-bold text-white">{confirmAction.message}</h3><p className="normal-case">{club.name}</p>
                 <p className="text-sm text-[#BDD0E2] mt-1">{confirmAction.detail}</p>
               </div>
-              {confirmAction.type === 'eliminate' && floor?.stats?.bounty_per_entry > 0 && (
+              {confirmAction.type === 'eliminate' && (mysteryEvent || floor?.stats?.bounty_per_entry > 0) && (
                 <div className="mb-4 text-left">
                   {/* PKO: the head is worth whatever the busted player has
                       accumulated, and half of it goes onto the eliminator. */}
-                  <label className="text-xs text-[#BDD0E2] mb-1 block">
-                    {String(floor?.tournament?.tournament_type || '').toLowerCase() === 'pko'
+                  <label htmlFor="td-knockout-winner" className="text-xs text-[#BDD0E2] mb-1 block">
+                    {mysteryEvent ? 'Knockout Winner · Required When Mystery Bounties Are Live'
+                      : String(floor?.tournament?.tournament_type || '').toLowerCase() === 'pko'
                       ? `Eliminated By, Takes Half Of A $${(
                           Number(confirmAction.player?.bounty_value) > 0
                             ? Number(confirmAction.player.bounty_value)
@@ -1721,11 +1973,14 @@ export default function TDPlayers() {
                         ).toLocaleString()} Bounty In Cash And Adds The Other Half To Their Own`
                       : `Eliminated By, Awards $${Number(floor.stats.bounty_per_entry).toLocaleString()} Bounty`}
                   </label>
-                  <select value={eliminatorId} onChange={e => setEliminatorId(e.target.value)}
+                  <select id="td-knockout-winner" value={eliminatorId} onChange={e => setEliminatorId(e.target.value)}
                     className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-[#1054AE]">
-                    <option value="">Unknown, No Bounty Awarded</option>
+                    <option value="">{mysteryEvent ? 'Select A Player At This Table' : 'Unknown, No Bounty Awarded'}</option>
                     {allPlayers
                       .filter(p => isLiveSeatedStatus(p.status) && p.entry_id !== confirmAction.player.entry_id)
+                      .filter(p => !mysteryEvent || (p.table_number && p.seat_number && !p.absent_marked && !p.incoming_move
+                        && Number(p.table_number) === Number(confirmAction.player.table_number)
+                        && Number(p.seat_number) !== Number(confirmAction.player.seat_number)))
                       .sort((a, b) => {
                         const aSame = a.table_number && a.table_number === confirmAction.player?.table_number ? 0 : 1;
                         const bSame = b.table_number && b.table_number === confirmAction.player?.table_number ? 0 : 1;
@@ -1734,7 +1989,8 @@ export default function TDPlayers() {
                       })
                       .map(p => (
                         <option key={p.entry_id} value={p.entry_id}>
-                          {p.player_name}{p.table_number ? ` (T${p.table_number}${p.table_number === confirmAction.player?.table_number ? ' - Same Table' : ''})` : ''}
+                          {mysteryEvent ? `Seat ${p.seat_number} · ${p.player_name}`
+                            : p.table_number ? `${p.player_name} (T${p.table_number}${p.table_number === confirmAction.player.table_number ? ' - Same Table' : ''})` : p.player_name}
                         </option>
                       ))}
                   </select>
@@ -1753,6 +2009,20 @@ export default function TDPlayers() {
               </div>
           </DirectorActionSheet>
         )}
+
+        {/* Wave 4: 1-Tap Busted -> Cash Game Waitlist & Express Re-Entry QR Modal */}
+        <Wave4TdOperationsPanels
+          mode="players-bust-bridge"
+          open={Boolean(bustBridgeState)}
+          onClose={() => setBustBridgeState(null)}
+          tournament={floor?.tournament}
+          bustedPlayer={bustBridgeState?.player}
+          serverOffer={bustBridgeState?.serverOffer}
+          lateRegOpen={Boolean(floor?.stats?.late_reg_open)}
+          venueId={floor?.tournament?.venue_id}
+          onQuickReentry={performQuickReentry}
+          onToast={setToast}
+        />
 
       </div>
 

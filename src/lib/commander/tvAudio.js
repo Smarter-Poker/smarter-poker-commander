@@ -1,20 +1,31 @@
 /**
  * Opt-In Per-TV Audio Chimes, Per-Chime Volume Profiles, Quiet Hours & Voice Callouts
  *
- * Uses Commander's singleton Web Audio synthesizer (zero external MP3 files,
- * handles browser autoplay restrictions gracefully without throwing) and
- * optional window.speechSynthesis callouts when explicitly enabled in
- * commander_table_displays.config (`audio_chimes` / `voice_callouts` /
- * `audio_profile`).
+ * Uses Commander's singleton Web Audio synthesizer (zero external MP3 files for chimes,
+ * handles browser autoplay restrictions gracefully without throwing), studio human
+ * announcer voices (Gideon, Helena, Fraser, Mateo), validated custom venue audio clips,
+ * automatic Primary Audio failover leader unmuting, and optional window.speechSynthesis
+ * callouts when explicitly enabled in commander_table_displays.config.
  */
-import { playToneSequence } from './soundEngine';
-import { CHIME_PROFILE_EVENTS, sanitizeTvChimeProfiles } from './displayPrefs';
-import { matchesTvZone } from './tvZones';
+import { playToneSequence } from './soundEngine.js';
+import { CHIME_PROFILE_EVENTS, sanitizeTvChimeProfiles } from './displayPrefs.js';
+import { matchesTvZone } from './tvZones.js';
+import { PA_PRIORITY, emitPaCaption, setPaDucking } from './paQueueArbiter.js';
 import {
+  getAnnouncementCaptionText,
   getSelectedAnnouncerVoice,
+  isValidCustomPaClipUrl,
   matchAnnouncementClip,
   playAnnouncementClipDetailed,
-} from './announcementVoices';
+  playCustomVenueAudioUrl,
+  resolveEffectiveAnnouncerVoice,
+} from './announcementVoices.js';
+import {
+  normalizePaChimePreset,
+  normalizePaEqPreset,
+  normalizePaVolume,
+  playPreAnnouncementChime,
+} from './paAudioEnhancer.js';
 
 let pendingTvTtsTimer = null;
 let tvTtsSeq = 0;
@@ -125,12 +136,35 @@ export function getTvAudioPrefs(deviceConfig) {
   };
 }
 
-/** True when a room designated a Primary Audio TV and this TV is a secondary screen. */
+/**
+ * True when this TV is allowed to act as an active room PA speaker:
+ * designated Primary Audio TV, elected Failover Primary Audio TV, or a room
+ * without `primary_audio_only` lock.
+ */
+export function isTvActivePaSpeaker(deviceConfig) {
+  const cfg = extractConfigObject(deviceConfig);
+  return (
+    cfg.primary_audio === true
+    || deviceConfig?.failover_primary_audio === true
+    || cfg.failover_primary_audio === true
+    || cfg.primary_audio_only !== true
+  );
+}
+
+/**
+ * True when a room designated a Primary Audio TV and this TV is a muted secondary
+ * screen (returns `false` when elected as `failover_primary_audio`).
+ */
 export function isTvSecondaryAudioMuted(deviceConfig) {
-  const cfg = deviceConfig?.config && typeof deviceConfig.config === 'object'
-    ? deviceConfig.config
-    : (deviceConfig && typeof deviceConfig === 'object' ? deviceConfig : {});
-  return cfg.primary_audio_only === true && cfg.primary_audio !== true;
+  const cfg = extractConfigObject(deviceConfig);
+  if (
+    cfg.primary_audio === true
+    || deviceConfig?.failover_primary_audio === true
+    || cfg.failover_primary_audio === true
+  ) {
+    return false;
+  }
+  return cfg.primary_audio_only === true;
 }
 
 function isUrlMuted() {
@@ -213,19 +247,49 @@ export function playTvChime(eventType = 'announcement', { enabled = false, volum
  * `preferClip: true` is provided) or window.speechSynthesis fallback.
  * Honors `delayMs` for both studio clips and TTS so chimes never collide.
  */
-export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0, volume = 1, clipKey, voiceId, delayMs = 0, preferClip = false } = {}) {
+export function speakTvCallout(
+  text,
+  {
+    enabled = false,
+    rate = 0.98,
+    pitch = 1.0,
+    volume = 1,
+    clipKey,
+    voiceId,
+    delayMs = 0,
+    preferClip = false,
+    bilingualEs = false,
+    priority = PA_PRIORITY.CLOCK_LEVEL,
+    eqPreset = 'standard',
+    chimePreset = 'none',
+    muted = false,
+  } = {}
+) {
   if (!enabled) return false;
   const clean = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, 220) : '';
   const matchedClip = clipKey
     ? matchAnnouncementClip(clipKey)
     : (preferClip ? matchAnnouncementClip(clean) : null);
   if (!clean && !matchedClip) return false;
+  if (muted === true) {
+    const captionText = clean || (matchedClip ? getAnnouncementCaptionText(matchedClip, voiceId) : '');
+    if (captionText) {
+      emitPaCaption({
+        text: captionText,
+        clipKey: matchedClip || null,
+        voiceId: String(voiceId || '').trim().toLowerCase() || null,
+        priority,
+      });
+    }
+    return false;
+  }
   if (typeof window === 'undefined') return false;
   const safeVolume = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 1;
   if (safeVolume <= 0) return false;
   const safeDelay = Number.isFinite(Number(delayMs)) && Number(delayMs) > 0
     ? Math.min(2000, Math.round(Number(delayMs)))
     : 0;
+  const voiceHint = String(voiceId || '').trim().toLowerCase();
 
   const speakSynthNow = () => {
     if (!clean) return false;
@@ -237,12 +301,25 @@ export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0
     try {
       if (typeof synth.cancel === 'function') synth.cancel();
       const utterance = new UtteranceCtor(clean);
+      if (voiceHint === 'mateo') {
+        utterance.lang = 'es-MX';
+      }
       utterance.rate = Number.isFinite(Number(rate)) ? Math.min(1.4, Math.max(0.7, Number(rate))) : 0.98;
       utterance.pitch = Number.isFinite(Number(pitch)) ? Math.min(1.4, Math.max(0.7, Number(pitch))) : 1.0;
       utterance.volume = safeVolume;
+      utterance.onend = () => { setPaDucking(false); };
+      utterance.onerror = () => { setPaDucking(false); };
       synth.speak(utterance);
+      setPaDucking(true);
+      emitPaCaption({
+        text: clean,
+        clipKey: null,
+        voiceId: voiceHint || null,
+        priority,
+      });
       return true;
     } catch {
+      setPaDucking(false);
       return false;
     }
   };
@@ -258,6 +335,11 @@ export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0
       voiceId: voiceId || getSelectedAnnouncerVoice(),
       volume: safeVolume,
       delayMs: safeDelay,
+      bilingualEs: bilingualEs === true,
+      priority,
+      eqPreset,
+      chimePreset,
+      muted: muted === true,
       onError: clean ? speakSynthNow : undefined,
     });
     if (result.suppressed) return false;
@@ -279,12 +361,13 @@ export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0
 
 /**
  * Resolve effective TV voice PA policy honoring Primary Audio Leader Election
- * (`primary_audio_only`), independent `audio_profile.voice_volume`, and
- * quiet-hours `mute_voice` override (exempting emergency alerts when
- * `mute_emergency` is false).
+ * (`primary_audio_only` + `failover_primary_audio`), independent
+ * `audio_profile.voice_volume`, and quiet-hours `mute_voice` override
+ * (exempting emergency alerts when `mute_emergency` is false).
  */
 export function resolveTvVoicePolicy(deviceConfig, { now = new Date(), timeZone = null, eventType = 'announcement' } = {}) {
   const cfg = extractConfigObject(deviceConfig);
+  const paMuted = cfg.pa_muted === true;
   const secondaryMuted = isTvSecondaryAudioMuted(deviceConfig);
   const profile = sanitizeTvChimeProfiles(cfg.audio_profile);
   const effectiveTimeZone = timeZone || deviceConfig?.time_zone || cfg.time_zone || null;
@@ -293,14 +376,22 @@ export function resolveTvVoicePolicy(deviceConfig, { now = new Date(), timeZone 
   const quietMuted = inQuiet && (isEmergency
     ? profile.quiet_hours.mute_emergency === true
     : profile.quiet_hours.mute_voice !== false);
-  const volume = Number.isFinite(Number(profile.voice_volume))
-    ? Math.max(0, Math.min(1, Number(profile.voice_volume)))
-    : 1.0;
+  const hasExplicitPaVolume = cfg.pa_volume !== undefined && cfg.pa_volume !== null && cfg.pa_volume !== '';
+  const volume = hasExplicitPaVolume
+    ? normalizePaVolume(cfg.pa_volume) / 100
+    : (Number.isFinite(Number(profile.voice_volume))
+        ? Math.max(0, Math.min(1, Number(profile.voice_volume)))
+        : 1.0);
+  const eqPreset = normalizePaEqPreset(cfg.pa_eq_preset);
+  const chimePreset = normalizePaChimePreset(cfg.pa_chime_preset);
   return {
-    allowed: !secondaryMuted && !quietMuted && volume > 0,
+    allowed: !paMuted && !secondaryMuted && !quietMuted && volume > 0,
     volume,
     quietMuted,
     secondaryMuted,
+    paMuted,
+    eqPreset,
+    chimePreset,
   };
 }
 
@@ -383,22 +474,49 @@ export function buildTvCalloutText(eventType, details = {}) {
 export function triggerTvAudioAlert(eventType, details, deviceConfig, { now = new Date(), timeZone = null } = {}) {
   if (isUrlMuted()) return { chimed: false, spoken: false };
   if (isTvSecondaryAudioMuted(deviceConfig)) return { chimed: false, spoken: false };
+  const cfg = extractConfigObject(deviceConfig);
   const { voiceCallouts } = getTvAudioPrefs(deviceConfig);
-  const effectiveTimeZone = timeZone || deviceConfig?.time_zone || deviceConfig?.config?.time_zone || null;
+  const effectiveTimeZone = timeZone || deviceConfig?.time_zone || cfg.time_zone || null;
   const chimeProfile = resolveTvChimeProfile(deviceConfig, eventType, { now, timeZone: effectiveTimeZone });
   const voicePolicy = resolveTvVoicePolicy(deviceConfig, { now, timeZone: effectiveTimeZone, eventType });
+  const effectiveVoice = resolveEffectiveAnnouncerVoice({
+    zoneVoice: cfg.zone_voice,
+    voiceByZone: cfg.voice_by_zone,
+    tvZone: cfg.zone || deviceConfig?.zone,
+    presetVoice: details?.voiceId || details?.voice_id,
+  });
+  const priority = String(eventType || '').toLowerCase() === 'emergency'
+    ? PA_PRIORITY.EMERGENCY
+    : PA_PRIORITY.CLOCK_LEVEL;
+  const calloutText = buildTvCalloutText(eventType, details);
+
+  if (cfg.pa_muted === true) {
+    if (calloutText) {
+      emitPaCaption({
+        text: calloutText,
+        clipKey: details?.clipKey || details?.clip_key || null,
+        voiceId: effectiveVoice,
+        priority,
+      });
+    }
+    return { chimed: false, spoken: false, muted: true };
+  }
+
   const chimed = chimeProfile.enabled
     ? playTvChime(eventType, { enabled: true, volume: chimeProfile.volume })
     : false;
   const voiceAllowed = voiceCallouts && voicePolicy.allowed;
   const spoken = voiceAllowed
-    ? speakTvCallout(buildTvCalloutText(eventType, details), {
+    ? speakTvCallout(calloutText, {
         enabled: true,
         volume: voicePolicy.volume,
         delayMs: chimed ? 350 : 0,
         clipKey: details?.clipKey || details?.clip_key || undefined,
-        voiceId: details?.voiceId || details?.voice_id || undefined,
+        voiceId: effectiveVoice,
         preferClip: false,
+        priority,
+        eqPreset: voicePolicy.eqPreset,
+        chimePreset: chimed ? 'none' : voicePolicy.chimePreset,
       })
     : false;
   return { chimed, spoken };
@@ -409,7 +527,9 @@ const claimedPaCalloutIds = new Set();
 
 /**
  * Play a zone-targeted Floor PA voice announcement at most once per callout ID.
- * Honors TV zone targeting, secondary-audio muting, voice policy volume & quiet hours, and ?muted=1.
+ * Honors TV zone targeting, secondary-audio muting (with failover unmuting),
+ * zone voice overrides, custom venue audio clip URLs, voice policy volume &
+ * quiet hours, and ?muted=1.
  */
 export function playZonePaCallout(
   payload,
@@ -420,7 +540,11 @@ export function playZonePaCallout(
   const id = String(payload.id || '').trim();
   const message = typeof payload.message === 'string' ? payload.message.replace(/\s+/g, ' ').trim().slice(0, 180) : '';
   const explicitClip = typeof payload.clip_key === 'string' && payload.clip_key.trim() ? payload.clip_key.trim() : null;
-  if (!id || (!message && !explicitClip)) return { played: false, reason: 'missing_fields' };
+  const rawCustomUrl = typeof payload.custom_clip_url === 'string' ? payload.custom_clip_url.trim() : '';
+  const validCustomUrl = rawCustomUrl && isValidCustomPaClipUrl(rawCustomUrl) ? rawCustomUrl : null;
+  if (!id || (!message && !explicitClip && !validCustomUrl)) {
+    return { played: false, reason: rawCustomUrl && !validCustomUrl ? 'invalid_custom_clip_url' : 'missing_fields' };
+  }
   if (payload.expires_at) {
     const expMs = new Date(payload.expires_at).getTime();
     const nowMs = now instanceof Date ? now.getTime() : Number(now) || Date.now();
@@ -439,32 +563,100 @@ export function playZonePaCallout(
   if (claimedIds.size >= MAX_CLAIMED_PA_IDS) claimedIds.clear();
   claimedIds.add(id);
 
+  const cfg = extractConfigObject(deviceConfig);
+  const rawPriority = String(payload.priority || '').trim().toLowerCase();
+  const paEventType = rawPriority === 'emergency' ? 'emergency' : 'announcement';
+  const paPriority = rawPriority === 'emergency'
+    ? PA_PRIORITY.EMERGENCY
+    : rawPriority === 'critical'
+      ? PA_PRIORITY.CLOCK_CRITICAL
+      : PA_PRIORITY.CLOCK_LEVEL;
+
   const wantsChime = payload.chime !== false;
-  const effectiveTimeZone = timeZone || deviceConfig?.time_zone || deviceConfig?.config?.time_zone || null;
-  const chimeProfile = resolveTvChimeProfile(deviceConfig, 'announcement', { now, timeZone: effectiveTimeZone });
-  const voicePolicy = resolveTvVoicePolicy(deviceConfig, { now, timeZone: effectiveTimeZone, eventType: 'announcement' });
+  const effectiveTimeZone = timeZone || deviceConfig?.time_zone || cfg.time_zone || null;
+  const chimeProfile = resolveTvChimeProfile(deviceConfig, paEventType, { now, timeZone: effectiveTimeZone });
+  const voicePolicy = resolveTvVoicePolicy(deviceConfig, { now, timeZone: effectiveTimeZone, eventType: paEventType });
   const { voiceCallouts } = getTvAudioPrefs(deviceConfig);
+  const effectiveVoice = resolveEffectiveAnnouncerVoice({
+    zoneVoice: cfg.zone_voice,
+    voiceByZone: cfg.voice_by_zone,
+    tvZone: cfg.zone || deviceConfig?.zone,
+    presetVoice: payload.voice_id,
+  });
+
+  if (cfg.pa_muted === true) {
+    const captionText = message
+      || (explicitClip ? getAnnouncementCaptionText(explicitClip, effectiveVoice) : '')
+      || (validCustomUrl ? 'Floor Announcement' : '');
+    if (captionText) {
+      emitPaCaption({
+        text: captionText,
+        clipKey: explicitClip || (validCustomUrl ? 'custom_clip' : null),
+        voiceId: effectiveVoice,
+        priority: paPriority,
+      });
+    }
+    return { played: false, chimed: false, spoken: false, reason: 'pa_muted' };
+  }
+
   const chimed = wantsChime && chimeProfile.enabled
-    ? playTvChime('announcement', { enabled: true, volume: chimeProfile.volume })
+    ? playTvChime(paEventType, { enabled: true, volume: chimeProfile.volume })
     : false;
   const voiceAllowed = voiceCallouts && voicePolicy.allowed;
-  const spoken = voiceAllowed
-    ? speakTvCallout(message, {
+
+  let spoken = false;
+  if (voiceAllowed) {
+    if (validCustomUrl) {
+      const customResult = playCustomVenueAudioUrl(validCustomUrl, {
+        volume: voicePolicy.volume,
+        title: message || 'Floor Announcement',
+        delayMs: chimed ? 350 : 0,
+        priority: paPriority,
+        eqPreset: voicePolicy.eqPreset,
+        chimePreset: chimed ? 'none' : voicePolicy.chimePreset,
+      });
+      spoken = typeof customResult === 'object' && customResult !== null
+        ? Boolean(customResult.played)
+        : Boolean(customResult);
+    } else {
+      spoken = speakTvCallout(message, {
         enabled: true,
         volume: voicePolicy.volume,
         delayMs: chimed ? 350 : 0,
         clipKey: explicitClip || undefined,
-        voiceId: payload.voice_id || undefined,
+        voiceId: effectiveVoice,
         preferClip: Boolean(explicitClip),
-      })
-    : false;
+        bilingualEs: payload.bilingual_es === true,
+        priority: paPriority,
+        eqPreset: voicePolicy.eqPreset,
+        chimePreset: chimed ? 'none' : voicePolicy.chimePreset,
+      });
+    }
+  }
   return { played: Boolean(chimed || spoken), chimed, spoken };
+}
+
+/**
+ * Trigger a remote test chime on a paired TV using its configured chime preset
+ * (defaulting to `classic_chime`) and `pa_volume`.
+ */
+export function triggerRemoteTvTestChime(deviceConfig) {
+  const cfg = extractConfigObject(deviceConfig);
+  if (cfg.pa_muted === true) {
+    return { played: false, preset: 'none', volume: 0, reason: 'pa_muted' };
+  }
+  const configuredPreset = normalizePaChimePreset(cfg.pa_chime_preset);
+  const preset = configuredPreset !== 'none' ? configuredPreset : 'classic_chime';
+  const volume = normalizePaVolume(cfg.pa_volume) / 100;
+  const played = playPreAnnouncementChime(preset, { volume });
+  return { played, preset, volume };
 }
 
 export default {
   CHIME_PROFILE_EVENTS,
   isWithinTvQuietHours,
   getTvAudioPrefs,
+  isTvActivePaSpeaker,
   isTvSecondaryAudioMuted,
   resolveTvChimeProfile,
   resolveTvVoicePolicy,
@@ -473,4 +665,5 @@ export default {
   buildTvCalloutText,
   triggerTvAudioAlert,
   playZonePaCallout,
+  triggerRemoteTvTestChime,
 };

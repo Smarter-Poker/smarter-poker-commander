@@ -6,13 +6,20 @@
  * table and seat. Already-seated players keep their seats; the draw fills the
  * remaining open seats only, balancing players across tables.
  *
- * Table sources, in order:
+ * With body.redraw_all: true it is a FULL REDRAW instead: every seated player
+ * except one with a locked seat gets a new random chair across the tables
+ * assigned to the event. A redraw never invents tables, never touches
+ * alternates or players without a chair, and is written all or nothing
+ * (src/lib/commander/tournamentRedraw.js).
+ *
+ * Table sources for a draw, in order:
  *  1. commander_tables rows assigned to this tournament (tournament_id match)
  *  2. body.tables: [{ table_number, max_seats }]
  *  3. Synthesized tables numbered 1..N with body.seats_per_table (default 9)
  *
  * Response includes the full assignment list for printing seat cards.
  */
+import { recordToolUse } from '../../../../src/lib/commander/toolUsage';
 import { fetchTournamentToolSwitches, isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { secureShuffle } from '../../../../src/lib/commander/secureShuffle';
@@ -26,6 +33,9 @@ import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeat
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import { matchEntrySnapshot } from '../../../../src/lib/commander/tournamentTicket';
+import { seatMovePatch } from '../../../../src/lib/commander/seatMovePatch';
+import { writeFullRedraw } from '../../../../src/lib/commander/tournamentRedraw';
 import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { buildKeepApartAvoidancePlan } from '../../../../src/lib/commander/tournamentAnalytics';
@@ -61,6 +71,7 @@ export default async function handler(req, res) {
     if (denyNonDirector(res, staff)) return;
 
     const { id: tournamentId } = req.query;
+    const redrawAll = req.body?.redraw_all === true;
 
     const { data: tournament, error: tournamentErr } = await getSupabase()
       .from('commander_tournaments')
@@ -86,7 +97,10 @@ export default async function handler(req, res) {
     // Venue scope: a valid session for one room must never reach
     // another room's tournament. See src/lib/commander/venueScope.js.
     if (denyCrossVenue(res, staff, tournament)) return;
-    if (!['scheduled', 'registration', 'registering', 'running', 'paused'].includes(tournament.status)) {
+    const drawStatuses = ['scheduled', 'registration', 'registering', 'running', 'paused'];
+    // A redraw is how a final table is formed.
+    if (redrawAll) drawStatuses.push('final_table');
+    if (!drawStatuses.includes(tournament.status)) {
       return res.status(400).json({
         success: false,
         error: { code: 'INVALID_STATUS', message: 'Seat Draw Is Not Available For This Tournament Status' }
@@ -103,7 +117,7 @@ export default async function handler(req, res) {
       ({ rows: allEntries } = await readAllPages(
         () => getSupabase()
           .from('commander_tournament_entries')
-          .select('id, player_id, player_name, status, table_number, seat_number, current_chips')
+          .select('id, player_id, player_name, status, table_number, seat_number, current_chips, metadata')
           .eq('tournament_id', tournamentId)
           .in('status', ['registered', 'seated', 'active']),
         { maxRows: 50000 }
@@ -121,13 +135,16 @@ export default async function handler(req, res) {
     }
 
     const entries = allEntries || [];
-    const seated = entries.filter(e => e.table_number && e.seat_number);
-    const toSeat = shuffle(entries.filter(e => !e.table_number || !e.seat_number));
+    const inAChair = entries.filter(e => e.table_number && e.seat_number);
+    const seated = redrawAll ? inAChair.filter(e => e.metadata?.locked_seat) : inAChair;
+    const toSeat = shuffle(redrawAll
+      ? inAChair.filter(e => !e.metadata?.locked_seat)
+      : entries.filter(e => !e.table_number || !e.seat_number));
 
     if (toSeat.length === 0) {
       return res.status(400).json({
         success: false,
-        error: { code: 'NOTHING_TO_DRAW', message: 'Every Entry Already Has A Seat' }
+        error: { code: 'NOTHING_TO_DRAW', message: redrawAll ? 'No Seated Players To Redraw' : 'Every Entry Already Has A Seat' }
       });
     }
 
@@ -175,6 +192,11 @@ export default async function handler(req, res) {
 
     if (dbTables && dbTables.length > 0) {
       tables = dbTables.map(t => ({ table_number: t.table_number, max_seats: t.max_seats || 9 }));
+    } else if (redrawAll) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'NO_TABLES', message: 'Assign Tables To This Tournament Before A Full Redraw' }
+      });
     } else if (Array.isArray(req.body?.tables) && req.body.tables.length > 0) {
       tables = req.body.tables
         .filter(t => Number.isInteger(t.table_number) && t.table_number > 0)
@@ -351,28 +373,80 @@ export default async function handler(req, res) {
       }
     }
 
+    if (redrawAll) {
+      const written = await writeFullRedraw(getSupabase(), { tournamentId, entries: toSeat, assignments, actor: staff.display_name || 'Staff' });
+      await logAction({ action: 'seat_redraw', category: 'tournament' }, {
+        venueId: tournament.venue_id,
+        staffId: staff.id,
+        targetId: tournamentId,
+        targetType: 'commander_tournaments',
+        targetName: tournament.name,
+        metadata: {
+          players_drawn: assignments.length,
+          tables_used: tables.length,
+          applied: written.ok,
+          players_without_a_seat: written.ok ? 0 : written.unrestored.length,
+        },
+        req
+      });
+      broadcastTableSync({ venueId: tournament.venue_id, tournamentId, tableNumber: null, reason: 'seat_redraw' });
+      if (!written.ok) {
+        console.error('[seat-draw.js] full redraw not applied', {
+          tournamentId, code: written.error?.code, message: written.error?.message, unrestored: written.unrestored.length,
+        });
+        const names = written.unrestored.map(e => `${e.player_name || 'Player'} (Table ${e.table_number}, Seat ${e.seat_number})`);
+        return res.status(500).json({
+          success: false,
+          error: {
+            code: 'REDRAW_NOT_APPLIED',
+            message: names.length === 0
+              ? 'The Redraw Could Not Be Saved. Every Player Keeps Their Old Seat'
+              : `The Redraw Could Not Be Saved. Seat These Players Again: ${names.join(', ')}`
+          }
+        });
+      }
+      if (keepApartGroups.length > 0) await recordToolUse(getSupabase(), tournament.venue_id, 'keep_apart', staff?.role);
+      const left = new Set(written.leftDuringDraw);
+      const placed = assignments.filter(a => !left.has(String(a.entry_id)));
+      return res.status(200).json({
+        success: true,
+        data: {
+          assignments: placed,
+          tables_used: tables.map(t => t.table_number),
+          players_drawn: placed.length,
+          players_failed: 0,
+          seat_collisions: 0,
+          message: `Full Redraw Complete. ${placed.length} Player${placed.length === 1 ? '' : 's'} Seated Across ${tables.length} Table${tables.length === 1 ? '' : 's'}.`
+        }
+      });
+    }
+
     // Apply assignments in bounded concurrent batches; each is a single-row write.
     // Chips are granted ONLY to entries that do not have a stack yet. A player
     // who already has chips (already active, or rebought before the draw ran)
-    // must never be reset to the starting stack by a seat draw. Likewise an
-    // already-'active' player keeps that status rather than being demoted.
+    // must never be reset to the starting stack by a seat draw.
     const chips = tournament.starting_chips || 0;
     const toSeatById = new Map(toSeat.map(e => [e.id, e]));
     const batchOutcomes = await runInBatches(assignments, 10, async (a) => {
       const source = toSeatById.get(a.entry_id);
-      const hasChips = Number(source?.current_chips) > 0;
-      const payload = {
-        table_number: a.table_number,
-        seat_number: a.seat_number,
-        status: source?.status === 'active' ? 'active' : 'seated'
-      };
+      const hasChips = Number(source.current_chips) > 0;
+      // Drawn into a chair is not sat in it: the dealer there checks them.
+      const payload = seatMovePatch(source, { table: a.table_number, seat: a.seat_number }, {
+        actor: staff.display_name || staff.name || 'Staff',
+        metadata: { move_reason: 'seat_draw' },
+      });
       if (!hasChips && chips > 0) payload.current_chips = chips;
 
-      const { error } = await getSupabase()
+      const write = getSupabase()
         .from('commander_tournament_entries')
         .update(payload)
         .eq('id', a.entry_id)
         .eq('tournament_id', tournamentId);
+      const { data: saved, error } = await matchEntrySnapshot(write, source).select('id').maybeSingle();
+      if (!error && !saved) {
+        const message = `${a.player_name || 'This Player'} Changed On Another Device`;
+        return { errorRow: { entry_id: a.entry_id, player_name: a.player_name, code: 'ENTRY_CHANGED', error: message, message, collision: false } };
+      }
       // One player's collision must NOT abort the draw. The rest of the field
       // still gets seated and the failures are reported row by row.
       // uq_commander_entries_live_seat rejects a chair that was claimed after
@@ -419,6 +493,7 @@ export default async function handler(req, res) {
       tableNumber: null,
       reason: 'seat_draw',
     });
+    if (keepApartGroups.length > 0) await recordToolUse(getSupabase(), tournament.venue_id, 'keep_apart', staff?.role);
 
     return res.status(200).json({
       // A partial draw is NOT a success - some players were left unseated and

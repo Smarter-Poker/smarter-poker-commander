@@ -179,6 +179,10 @@ ${body}
 
 /* ── Seat Change Card ─────────────────────────────────────────── */
 
+// Paper the dealer or the house files. It never carries the player's seat ticket.
+const HOUSE_COPY_RE = /DEALER|CASINO|HOUSE|CASHIER|CAGE|CLUB|OFFICE|CASA|CAJA|CRUPIER/i;
+export const SEAT_TICKET_CAPTION = 'Scan At Your Table To Be Seated';
+
 /**
  * Canonical 80mm seat-change card. Look is the tables.js card (the largest,
  * most legible of the four), extended with the moved-from line and the chip
@@ -253,6 +257,7 @@ function seatChangeCardFragment(r, copyLabel) {
   <div class="divider"></div>
   <div class="footer-line">${escapeHtml(fmtDate(receipt.timestamp))}&nbsp;&nbsp;${escapeHtml(fmtTime(receipt.timestamp))}</div>
   ${verifyUrl ? `<div class="logo-wrap">${buildQrSvgMarkup(verifyUrl, 32)}<div>${SEAT_SLIP_VERIFY_CAPTION}</div></div>` : ''}
+  ${HOUSE_COPY_RE.test(copyLabel) ? '' : seatTicketHtmlBlock(receipt.seat_ticket)}
   <div class="customer-copy">${escapeHtml(copyLabel)}</div>
 </div>`;
 }
@@ -416,6 +421,7 @@ export function getReceiptLabels(langArg) {
       reprintBanner: '*** REIMPRESIÓN ***',
       initialsLine: 'Iniciales / Firma De Piso',
       verifyCaption: 'Escanear Para Verificar Recibo',
+      seatTicketCaption: 'Escanea En Tu Mesa Para Sentarte',
       mediaReleaseFor: (venue) =>
         `El jugador autoriza a ${venue || 'esta sala'} y a sus socios el uso de fotos o video con su imagen sin compensación.`,
       disclaimer:
@@ -453,6 +459,7 @@ export function getReceiptLabels(langArg) {
     reprintBanner: '*** REPRINT ***',
     initialsLine: 'Floor / Player Initials',
     verifyCaption: 'Scan To Verify Receipt',
+    seatTicketCaption: SEAT_TICKET_CAPTION,
     mediaReleaseFor: (venue) =>
       `Player consents and acknowledges to allow ${venue || 'this venue'} and its partners the right to use all photos or video that may contain player's image or likeness with no compensation.`,
     disclaimer:
@@ -605,6 +612,10 @@ function normalizeBuyinFields(receipt, copyLabel, options = {}) {
     && Number(options.reprintNumber ?? r.reprintNumber ?? r.reprint_number) > 0
     ? Number(options.reprintNumber ?? r.reprintNumber ?? r.reprint_number)
     : 0;
+  // Signed seat ticket QR: on the copy the player keeps, never on the paper the
+  // dealer or the house files.
+  const rawCopy = String(copyLabel ?? r.copyLabel ?? r.copy_label ?? '');
+  const seatTicket = HOUSE_COPY_RE.test(rawCopy) ? '' : String(r.seatTicket ?? r.seat_ticket ?? '').trim();
   const reprintBanner = reprintNumber > 0
     ? (labels.lang === 'es' ? `*** REIMPRESIÓN #${reprintNumber} ***` : `*** REPRINT #${reprintNumber} ***`)
     : labels.reprintBanner;
@@ -655,9 +666,17 @@ function normalizeBuyinFields(receipt, copyLabel, options = {}) {
     reprintNumber,
     reprintBanner,
     barcodeCode,
+    seatTicket,
     mediaRelease,
     disclaimer,
   };
+}
+
+function seatTicketHtmlBlock(ticket, caption = SEAT_TICKET_CAPTION) {
+  const svg = ticket ? buildQrSvgMarkup(ticket, 32) : '';
+  return svg
+    ? `<div data-seat-ticket-qr="true" style="text-align:center;margin:3mm 0 2mm;">${svg}<div style="font-size:12px;font-weight:bold;">${escapeHtml(caption)}</div></div>`
+    : '';
 }
 
 function buildOptional1dBarcodeHtml(code) {
@@ -674,7 +693,7 @@ function buildOptional1dBarcodeHtml(code) {
 function buyinReceiptFragment(receipt, copyLabel, options = {}) {
   const f = normalizeBuyinFields(receipt, copyLabel, options);
   const L = f.labels;
-  const verifyHtml = receiptVerificationHtmlBlock(f.r);
+  const verifyHtml = `${seatTicketHtmlBlock(f.seatTicket, L.seatTicketCaption)}${receiptVerificationHtmlBlock(f.r)}`;
   const barcode1dHtml = buildOptional1dBarcodeHtml(f.barcodeCode);
   const reprintHtml = f.isReprint ? `<div class="reprint-banner">${escapeHtml(f.reprintBanner)}</div>` : '';
   const logoHtml = receiptLogoHtml(f.venueLogoUrl);
@@ -880,6 +899,8 @@ export function buildBuyinReceiptsHtml(receipts, options = {}) {
   return htmlDoc(options.title || 'Buy-In Receipts', buildBuyinCss(paperWidth), body);
 }
 
+const SAMPLE_SEAT_TICKET = `TKT-V1.1.${'0'.repeat(32)}.${'0'.repeat(32)}.${'0'.repeat(32)}`;
+
 /**
  * Build a realistic casino tournament buy-in sample payload for Print Station
  * live template previews and 1-click physical test prints.
@@ -915,6 +936,9 @@ export function buildSampleTournamentReceipt({
     seat_number: '3',
     staff_name: staffName || 'Cage Desk',
     copy_label: 'CUSTOMER COPY',
+    // Right size and shape for a print test. The signature is not real, so a
+    // table refuses it.
+    seat_ticket: SAMPLE_SEAT_TICKET,
     template_id: templateId,
     ...(lang ? { lang } : {}),
     timestamp: new Date().toISOString(),
@@ -1963,7 +1987,9 @@ export function buildBuyinThermalPayload(receipt, copyLabel, options = {}) {
     cutMode: f.cutMode,
     marginTrim: f.marginTrim,
     ...(f.barcodeCode ? { barcode1d: f.barcodeCode, barcodeCaption: f.barcodeCode } : {}),
+    // Thermal paper carries one QR. The code that seats the player wins it.
     ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: L.verifyCaption, verification_url: verifyUrl } : {}),
+    ...(f.seatTicket ? { qrCode: f.seatTicket, qrCaption: L.seatTicketCaption } : {}),
     footer: [],
   };
 }
@@ -1994,6 +2020,7 @@ function buildSeatChangeThermalPayload(r, copyLabel) {
     ],
     lines,
     ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: SEAT_SLIP_VERIFY_CAPTION } : {}),
+    ...(receipt.seat_ticket && !HOUSE_COPY_RE.test(copyLabel) ? { qrCode: receipt.seat_ticket, qrCaption: SEAT_TICKET_CAPTION } : {}),
     footer: [copyLabel, 'Smarter.Poker'],
   };
 }
@@ -2481,6 +2508,7 @@ function printHtmlViaIframe(html, opts = {}) {
  */
 export function printHtml(html, opts = {}) {
   if (typeof window === 'undefined') return false;
+  if (window.__cashierPractice) return Boolean(window.__cashierPractice.printOff());
   if (!html) return false;
 
   if (printHtmlViaIframe(html, opts)) {
@@ -2726,6 +2754,8 @@ export async function autoPrintReceipt({
   auditActionType = '',
   memberId = '',
 } = {}) {
+  // Practice: the sale goes on as if it printed, and the practice bar says it did not.
+  if (typeof window !== 'undefined' && window.__cashierPractice) return { ...window.__cashierPractice.printOff(), error: '', printed: true, method: 'practice' };
   const rawList = Array.isArray(thermalReceipts)
     ? thermalReceipts.filter(Boolean)
     : (thermalReceipts ? [thermalReceipts] : []);
@@ -3184,6 +3214,8 @@ export function formatSeatAssignmentSlip({
   buyin_amount,
   qrCode,
   qr_code,
+  seatTicket,
+  seat_ticket,
   registeredAt,
   registered_at,
 } = {}) {
@@ -3198,7 +3230,9 @@ export function formatSeatAssignmentSlip({
   const chipsFormatted = Number.isFinite(chipsNum) && chipsNum > 0 ? chipsNum.toLocaleString() : '';
   const buyinNum = Number(buyinAmount ?? buyin_amount);
   const hasBuyin = Number.isFinite(buyinNum) && buyinNum > 0;
-  const qr = String(qrCode ?? qr_code ?? '').trim();
+  const ticket = String(seatTicket ?? seat_ticket ?? '').trim();
+  const qr = ticket || String(qrCode ?? qr_code ?? '').trim();
+  const qrText = ticket ? SEAT_TICKET_CAPTION : qr;
   const stampTs = registeredAt ?? registered_at ?? new Date().toISOString();
   const stampText = `${fmtDate(stampTs)} ${fmtTime(stampTs)}`.trim();
   const qrSvg = qr ? buildQrSvgMarkup(qr, 34) : '';
@@ -3218,7 +3252,7 @@ export function formatSeatAssignmentSlip({
   ${chipsFormatted ? `<div class="info-row"><span>Starting Stack:</span><span class="info-val">${escapeHtml(chipsFormatted)} Chips</span></div>` : ''}
   ${hasBuyin ? `<div class="info-row"><span>Buy-In:</span><span class="info-val">${escapeHtml(fmtMoney(buyinNum))}</span></div>` : ''}
   ${stampText ? `<div class="info-row"><span>Registered:</span><span class="info-val">${escapeHtml(stampText)}</span></div>` : ''}
-  ${qr ? `<div class="dashed"></div><div class="qr-wrap">${qrSvg}<div class="qr-code-text">${escapeHtml(qr)}</div></div>` : ''}
+  ${qr ? `<div class="dashed"></div><div class="qr-wrap">${qrSvg}<div class="qr-code-text">${escapeHtml(qrText)}</div></div>` : ''}
   <div class="verify-note">Present To Table Dealer For Verification</div>
   <div class="foot">Smarter.Poker Club Commander</div>
 </div>`;
@@ -3243,7 +3277,7 @@ export function formatSeatAssignmentSlip({
       { label: 'Seat', value: seatVal },
     ],
     centeredName: player,
-    ...(qr ? { qrCode: qr, qrCaption: qr } : {}),
+    ...(qr ? { qrCode: qr, qrCaption: qrText } : {}),
     lines,
     ...(hasBuyin ? { total: fmtMoney(buyinNum) } : {}),
     footer: ['Present To Table Dealer For Verification', 'Smarter.Poker Club Commander'],
@@ -3283,6 +3317,8 @@ export function formatTableMoveSlip({
   movedAt,
   moved_at,
   seat_slip_reference,
+  seatTicket,
+  seat_ticket,
 } = {}) {
   const venue = String(venueName ?? venue_name ?? 'Poker Room').trim() || 'Poker Room';
   const tournament = String(tournamentName ?? tournament_name ?? 'Tournament').trim() || 'Tournament';
@@ -3298,6 +3334,7 @@ export function formatTableMoveSlip({
   const routeLine = `Table ${fromT} Seat ${fromS} -> Table ${toT} Seat ${toS}`;
   const stampTs = movedAt ?? moved_at ?? new Date().toISOString();
   const verifyUrl = resolveSeatSlipVerificationUrl(seat_slip_reference);
+  const ticket = String(seatTicket ?? seat_ticket ?? '').trim();
   const stampText = `${fmtDate(stampTs)} ${fmtTime(stampTs)}`.trim();
 
   const htmlBody = `<div class="slip" data-slip-kind="table_move">
@@ -3317,6 +3354,7 @@ export function formatTableMoveSlip({
   <div class="info-row"><span>Moved To:</span><span class="info-val">Table ${escapeHtml(toT)} Seat ${escapeHtml(toS)}</span></div>
   ${stampText ? `<div class="info-row"><span>Issued:</span><span class="info-val">${escapeHtml(stampText)}</span></div>` : ''}
   ${verifyUrl ? `<div class="qr-wrap">${buildQrSvgMarkup(verifyUrl, 32)}<div>${SEAT_SLIP_VERIFY_CAPTION}</div></div>` : ''}
+  ${seatTicketHtmlBlock(ticket)}
   <div class="verify-note">Present To Destination Dealer For Verification</div>
   <div class="foot">Smarter.Poker Club Commander</div>
 </div>`;
@@ -3340,7 +3378,9 @@ export function formatTableMoveSlip({
       { label: 'Seat', value: toS },
     ],
     centeredName: player,
+    // Thermal paper carries one QR. The code that seats the player wins it.
     ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: SEAT_SLIP_VERIFY_CAPTION } : {}),
+    ...(ticket ? { qrCode: ticket, qrCaption: SEAT_TICKET_CAPTION } : {}),
     lines,
     footer: ['Present To Destination Dealer For Verification', 'Smarter.Poker Club Commander'],
   };
@@ -3352,4 +3392,67 @@ export function formatTableMoveSlip({
     thermal,
     thermalReceipts: [thermal],
   };
+}
+
+/**
+ * Phase 6: Bilingual (EN / ES) thermal perk voucher & member check-in slip.
+ * Pure black-on-white HTML safe for 80mm thermal printers.
+ */
+export function buildBilingualRewardVoucherHtml(voucher = {}, options = {}) {
+  const lang = String(options.lang || voucher.lang || 'en').toLowerCase() === 'es' ? 'es' : 'en';
+  const copy = lang === 'es'
+    ? {
+        heading: 'VALE DE RECOMPENSA',
+        member: 'Miembro',
+        reward: 'Recompensa',
+        points: 'Puntos Usados',
+        tier: 'Nivel',
+        voucherId: 'Codigo De Vale',
+        footer: 'Presentar En Caja O Recepcion. Un Solo Uso.',
+      }
+    : {
+        heading: 'REWARD PERK VOUCHER',
+        member: 'Member',
+        reward: 'Reward',
+        points: 'Points Redeemed',
+        tier: 'Tier',
+        voucherId: 'Voucher Code',
+        footer: 'Present At Cashier Or Front Desk. Single Use Only.',
+      };
+  const venue = escapeHtml(voucher.venueName || voucher.venue_name || 'Poker Club');
+  const memberName = escapeHtml(voucher.memberName || voucher.member_name || 'Member');
+  const itemName = escapeHtml(voucher.itemName || voucher.item_name || 'Reward');
+  const pts = escapeHtml(String(voucher.costPoints ?? voucher.cost_points ?? 0));
+  const tierLabel = escapeHtml(voucher.tierLabel || voucher.tier_label || 'Member');
+  const code = escapeHtml(voucher.voucherCode || voucher.id || '');
+  const body = `
+    <div style="font-family:monospace;color:#000;background:#fff;max-width:72mm;margin:0 auto;padding:4mm;border:1px solid #000">
+      <div style="text-align:center;font-weight:700;font-size:14px;border-bottom:1px dashed #000;padding-bottom:2mm;margin-bottom:2mm">${venue}</div>
+      <div style="text-align:center;font-weight:700;font-size:13px;margin-bottom:3mm">${copy.heading}</div>
+      <div style="font-size:12px;line-height:1.5">
+        <div><strong>${copy.member}:</strong> ${memberName}</div>
+        <div><strong>${copy.tier}:</strong> ${tierLabel}</div>
+        <div><strong>${copy.reward}:</strong> ${itemName}</div>
+        <div><strong>${copy.points}:</strong> ${pts}</div>
+        ${code ? `<div><strong>${copy.voucherId}:</strong> ${code}</div>` : ''}
+      </div>
+      <div style="text-align:center;font-size:11px;border-top:1px dashed #000;margin-top:3mm;padding-top:2mm">${copy.footer}</div>
+    </div>`;
+  return `<!DOCTYPE html><html lang="${lang}"><head><meta charset="utf-8"><title>${copy.heading}</title></head><body style="margin:0;background:#fff;color:#000">${body}</body></html>`;
+}
+
+/**
+ * Phase 6: 1-Click Printable Lobby & Table-Tent QR Sign for Earned Venue Rewards.
+ * Strictly plain black-on-white print CSS (zero colored ink fills).
+ */
+export function buildLobbyRewardsQrPosterHtml({ venueName = 'Poker Club', programName = 'Earned Venue Rewards', rewardsUrl = '', tiers = [] } = {}) {
+  const safeVenue = escapeHtml(venueName);
+  const safeProgram = escapeHtml(programName);
+  const safeUrl = escapeHtml(rewardsUrl);
+  const qrMarkup = rewardsUrl ? renderQrSvgFromModules(QRCode.create(rewardsUrl, { errorCorrectionLevel: 'M' }).modules) : '';
+  const tierRows = (Array.isArray(tiers) ? tiers : [])
+    .slice(0, 5)
+    .map((t) => `<tr><td style="padding:6px 10px;border:1px solid #000;font-weight:700">${escapeHtml(t.label || t.tier || '')}</td><td style="padding:6px 10px;border:1px solid #000;text-align:right">${escapeHtml(String(t.points ?? 0))} pts</td><td style="padding:6px 10px;border:1px solid #000">${escapeHtml(t.perk || '')}</td></tr>`)
+    .join('');
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${safeProgram} - ${safeVenue}</title><style>@page{margin:12mm}body{font-family:Arial,Helvetica,sans-serif;color:#000;background:#fff;margin:0;padding:16px}table{width:100%;border-collapse:collapse;margin-top:14px}</style></head><body><div style="max-width:680px;margin:0 auto;border:2px solid #000;padding:24px;text-align:center"><div style="font-size:14px;letter-spacing:1px;text-transform:uppercase">${safeVenue}</div><h1 style="margin:6px 0 12px;font-size:28px">${safeProgram}</h1><p style="margin:0 0 16px;font-size:15px">Scan With Your Phone Camera To Check Your Points, Tier Progress, And Self-Serve Renewal</p><div style="display:inline-block;padding:10px;border:1px solid #000">${qrMarkup}</div><div style="margin-top:8px;font-size:12px;word-break:break-all">${safeUrl}</div>${tierRows ? `<table><thead><tr><th style="padding:6px 10px;border:1px solid #000;text-align:left">Tier</th><th style="padding:6px 10px;border:1px solid #000;text-align:right">Threshold</th><th style="padding:6px 10px;border:1px solid #000;text-align:left">Perks</th></tr></thead><tbody>${tierRows}</tbody></table>` : ''}</div></body></html>`;
 }

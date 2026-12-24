@@ -48,6 +48,8 @@ export const DESK_DISPLAY_STRINGS = {
   plan: { en: 'Plan', es: 'Plan', zh: '套餐', vi: 'Gói' },
   total_due: { en: 'Total Due', es: 'Total A Pagar', zh: '应付总额', vi: 'Tổng Cần Trả' },
   complete_title: { en: 'Welcome To The Club, {name}!', es: '¡Bienvenido Al Club, {name}!', zh: '欢迎加入俱乐部，{name}！', vi: 'Chào Mừng Đến Câu Lạc Bộ, {name}!' },
+  checkin_title: { en: 'Welcome Back, {name}!', es: '¡Bienvenido De Nuevo, {name}!', zh: '欢迎回来，{name}！', vi: 'Chào Mừng Trở Lại, {name}!' },
+  checkin_sub: { en: 'You Are Checked In. Scan Below For Your Digital Pass.', es: 'Está Registrado. Escanee Abajo Para Su Pase Digital.', zh: '您已签到，请扫码获取电子会员卡。', vi: 'Bạn Đã Điểm Danh. Quét Bên Dưới Để Nhận Thẻ Điện Tử.' },
   member_number: { en: 'Member Number', es: 'Número De Miembro', zh: '会员编号', vi: 'Số Hội Viên' },
   scan_card: { en: 'Scan To Save Your Digital Member Card', es: 'Escanee Para Guardar Su Tarjeta De Miembro Digital', zh: '扫码保存您的电子会员卡', vi: 'Quét Để Lưu Thẻ Hội Viên Điện Tử' },
   connecting: { en: 'Connecting To The Desk...', es: 'Conectando Con El Mostrador...', zh: '正在连接前台...', vi: 'Đang Kết Nối Quầy...' },

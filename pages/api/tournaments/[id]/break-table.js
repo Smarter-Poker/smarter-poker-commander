@@ -12,6 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { enqueueSeatChangeReceipts } from '../../../../src/lib/commander/printQueue';
 import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbErrors';
+import { issueTournamentTicket } from '../../../../src/lib/commander/tournamentTicketToken';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
@@ -20,6 +21,8 @@ import { sendWebPushToPlayer } from '../../../../src/lib/commander/webPushSender
 import { createSeatSlipReference } from '../../../../src/lib/commander/seatSlipReference';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { seatMovePatch } from '../../../../src/lib/commander/seatMovePatch';
+import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 
 /**
@@ -369,16 +372,11 @@ export default async function handler(req, res) {
         const movedAt = new Date().toISOString();
         const write = getSupabase()
           .from('commander_tournament_entries')
-          .update({
-            table_number: a.to_table,
-            seat_number: a.to_seat,
-            metadata: {
-              ...(entry.metadata || {}),
-              last_moved_at: movedAt,
-              last_moved_from: { table: entry.table_number, seat: entry.seat_number },
-              move_reason: 'table_break'
-            }
-          })
+          .update(seatMovePatch(entry, { table: a.to_table, seat: a.to_seat }, {
+            actor: _g.display_name || _g.name || 'Staff',
+            at: movedAt,
+            metadata: { move_reason: 'table_break' },
+          }))
           .eq('id', a.entry_id)
           // Scope to this tournament so a stray entry_id cannot be moved
           .eq('tournament_id', tournamentId);
@@ -487,6 +485,13 @@ export default async function handler(req, res) {
         }
       }
 
+      notifySeatTables({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tables: [breakTableNum, ...tablesOfMoves(results)],
+        reason: 'table_break',
+      });
+
       // Build receipt data - full venue-level identity
       const receipts = results.map(r => ({
         venue_name: venueName,
@@ -502,6 +507,7 @@ export default async function handler(req, res) {
         to_seat: r.to_seat,
         chips: r.chips,
         timestamp: r.moved_at,
+        seat_ticket: issueTournamentTicket({ venueId: tournament.venue_id, tournamentId, entryId: r.entry_id }),
         seat_slip_reference: createSeatSlipReference({
           venueId: tournament.venue_id,
           tournamentId,

@@ -110,6 +110,9 @@ export default function RegisterPage() {
   const router = useRouter();
 
   const queryTier = typeof router.query.tier === 'string' ? router.query.tier : null;
+  const queryVenueId = typeof router.query.venue_id === 'string' && /^\d+$/.test(router.query.venue_id.trim())
+    ? Number.parseInt(router.query.venue_id.trim(), 10)
+    : null;
   const queryReturn = useMemo(
     () => sanitizeReturnPath(router.query.return),
     [router.query.return]
@@ -117,6 +120,8 @@ export default function RegisterPage() {
   const queryExisting = router.query.existing === '1' || router.query.existing === 'true';
   const lockedTier = queryTier && TIERS[queryTier] ? queryTier : null;
   const isHomeGameFlow = lockedTier === 'home_game';
+  const [linkedVenueId, setLinkedVenueId] = useState(null);
+  const [linkedVenueMeta, setLinkedVenueMeta] = useState(null);
 
   const [step, setStep] = useState(1);
   const formCardRef = useRef(null);
@@ -140,6 +145,15 @@ export default function RegisterPage() {
   const [phoneVerificationCode, setPhoneVerificationCode] = useState('');
   const [isVerifyingPhone, setIsVerifyingPhone] = useState(false);
   const [phoneVerified, setPhoneVerified] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return undefined;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
   // Server-signed proof from verify-sms; create-subscription requires it (CMD-H, 2026-12-10).
   const [phoneProof, setPhoneProof] = useState(null);
 
@@ -161,6 +175,61 @@ export default function RegisterPage() {
     gamesOffered: [],
     defaultTheme: 'dark',
   });
+
+  // Pre-fill existing Poker Near Me listing when arriving via ?venue_id=<id>
+  // Uses same-origin /api/commander/venues/:id (zero cross-origin CORS dependency).
+  useEffect(() => {
+    if (!router.isReady || !queryVenueId) return;
+    let cancelled = false;
+    setLinkedVenueId(queryVenueId);
+    (async () => {
+      try {
+        const res = await fetch(`/api/commander/venues/${encodeURIComponent(String(queryVenueId))}`, { cache: 'no-store' });
+        if (res.status === 404) {
+          if (!cancelled) {
+            setLinkedVenueId(null);
+            setLinkedVenueMeta({ id: queryVenueId, notFound: true });
+          }
+          return;
+        }
+        if (!res.ok) return;
+        const json = await res.json();
+        const found = json?.data?.venue || json?.venue || null;
+        if (!cancelled && found && found.id) {
+          const ineligible = found.is_suppressed === true || found.is_active === false || found.canonical_venue_id != null;
+          const alreadyClaimed = Boolean(found.is_claimed || found.commander_enabled);
+          setLinkedVenueMeta({
+            id: found.id,
+            name: found.name || '',
+            city: found.city || '',
+            state: found.state ? String(found.state).trim().toUpperCase() : '',
+            ineligible,
+            alreadyClaimed,
+            notFound: false,
+          });
+          if (ineligible) {
+            setLinkedVenueId(null);
+            return;
+          }
+          const normalizedState = found.state ? String(found.state).trim().toUpperCase() : '';
+          setClubInfo((prev) => ({
+            ...prev,
+            name: prev.name || found.name || '',
+            address: prev.address || found.address || '',
+            city: prev.city || found.city || '',
+            state: prev.state || normalizedState,
+            zip: prev.zip || found.zip || found.zip_code || '',
+            phone: prev.phone || found.phone || '',
+            website: prev.website || found.website || '',
+            tables: prev.tables || (found.poker_tables ? String(found.poker_tables) : ''),
+          }));
+        }
+      } catch {
+        /* non-fatal: operator can still enter details manually while linkedVenueId is preserved */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [router.isReady, queryVenueId]);
 
   // Sync sign-up appearance choice with any active theme preference on mount
   // (including Auto mode resolved via data-sd-theme) and stay synced when
@@ -281,7 +350,8 @@ export default function RegisterPage() {
       .then((data) => {
         if (cancelled) return;
         if (data?.hasAccess && queryReturn) {
-          router.replace(queryReturn);
+          if (isHomeGameFlow && queryReturn.startsWith('/hub/')) window.location.assign('https://smarter.poker' + queryReturn);
+          else router.replace(queryReturn);
           return;
         }
         setStep(2);
@@ -494,6 +564,10 @@ export default function RegisterPage() {
             setStep(2);
           } else if (data.hash) {
             setPhoneVerificationHash(data.hash);
+            setResendCooldown(Math.max(1, Number(data.retryAfter) || 60));
+            if (data.alreadySent) {
+              setSmsNotice(data.message || 'Code Already Sent. Check Your Messages.');
+            }
           } else {
             setError(data.error || 'Failed To Send SMS Code.');
           }
@@ -523,12 +597,14 @@ export default function RegisterPage() {
     if (step === 1 && phoneVerificationHash) {
       setPhoneVerificationHash(null);
       setPhoneVerificationCode('');
+      setResendCooldown(0);
     } else {
       setStep((s) => Math.max(s - 1, 1));
     }
   };
 
   const handleResendCode = async () => {
+    if (resendCooldown > 0) return;
     setIsVerifyingPhone(true);
     setError('');
     setSmsNotice('');
@@ -536,12 +612,17 @@ export default function RegisterPage() {
       const res = await fetch('/api/commander/verify-sms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'send', phone: ownerPhone }),
+        body: JSON.stringify({ action: 'send', phone: ownerPhone, hash: phoneVerificationHash }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.hash) {
         setPhoneVerificationHash(data.hash);
-        setSmsNotice('New Code Sent Successfully.');
+        setResendCooldown(Math.max(1, Number(data.retryAfter) || 60));
+        setSmsNotice(
+          data.alreadySent
+            ? (data.message || 'Code Already Sent. Check Your Messages.')
+            : 'New Code Sent Successfully.'
+        );
         setTimeout(() => setSmsNotice(''), 4000);
       } else {
         setError(data.error || 'Failed To Resend SMS.');
@@ -627,6 +708,7 @@ export default function RegisterPage() {
           ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
         },
         body: JSON.stringify({
+          venue_id: linkedVenueId || null,
           clubInfo: {
             ...clubInfo,
             email: ownerEmail,
@@ -702,10 +784,11 @@ export default function RegisterPage() {
 
   const handleCompletionCta = () => {
     if (queryReturn) {
-      router.push(queryReturn);
+      if (isHomeGameFlow && queryReturn.startsWith('/hub/')) window.location.assign('https://smarter.poker' + queryReturn);
+      else router.push(queryReturn);
       return;
     }
-    window.location.href = '/commander/login';
+    window.location.href = isHomeGameFlow ? 'https://smarter.poker/hub/commander/home-games/create' : '/commander/login';
   };
 
   const inputClass =
@@ -814,15 +897,16 @@ export default function RegisterPage() {
         </div>
 
         {/* Progress Steps */}
-        <div className="flex justify-between items-center mb-8 relative">
-          <div className="absolute top-5 left-0 right-0 h-0.5 bg-[#132A42]">
+        <div aria-label="Registration Progress" role="list" className="flex items-start mb-8 relative">
+          <div className="absolute top-5 h-0.5 bg-[#132A42]" style={{ insetInline: `${50 / steps.length}%` }}>
             <div
               className="h-full bg-[#0C55C0] transition-all"
               style={{ width: `${((displayStep - 1) / (steps.length - 1)) * 100}%` }}
             />
           </div>
           {steps.map((label, idx) => (
-            <div key={label} className="relative z-10 flex flex-col items-center">
+            <div key={label} role="listitem" aria-current={displayStep === idx + 1 ? 'step' : undefined}
+              className="relative z-10 flex flex-1 min-w-0 flex-col items-center text-center px-1">
               <div
                 className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold ${
                   displayStep > idx + 1
@@ -834,7 +918,7 @@ export default function RegisterPage() {
               >
                 {displayStep > idx + 1 ? <Check className="w-5 h-5" /> : idx + 1}
               </div>
-              <span className={`text-xs mt-2 ${displayStep === idx + 1 ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}`}>
+              <span className={`text-xs text-balance mt-2 ${displayStep === idx + 1 ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}`}>
                 {label}
               </span>
             </div>
@@ -879,7 +963,7 @@ export default function RegisterPage() {
                     onChange={(e) => setOwnerName(e.target.value)}
                     className={inputClass}
                     placeholder={isHomeGameFlow ? 'Host Name' : 'Owner Or Manager Name'}
-                    style={{ paddingRight: '40px' }}
+                    style={{ paddingRight: ownerName.trim().length >= 2 ? '40px' : undefined }}
                   />
                   {ownerName.trim().length >= 2 && (
                     <Check className="w-5 h-5 text-[#F2F7FF] absolute right-3 top-1/2 -translate-y-1/2" />
@@ -908,7 +992,7 @@ export default function RegisterPage() {
                     value={ownerEmail}
                     onChange={(e) => setOwnerEmail(e.target.value)}
                     className={inputClass}
-                    placeholder="This Will Be Your Login Email"
+                    placeholder="Login Email"
                     style={{ paddingRight: '40px' }}
                   />
                   {ownerEmail.includes('@') && ownerEmail.includes('.') && ownerEmail.length > 5 && (
@@ -971,7 +1055,7 @@ export default function RegisterPage() {
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
                         aria-label={showPassword ? 'Hide Password' : 'Show Password'}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9FB3C8] hover:text-[#F2F7FF]"
+                        className="absolute right-0 top-1/2 -translate-y-1/2 h-11 w-11 inline-grid place-items-center text-[#9FB3C8] hover:text-[#F2F7FF]"
                       >
                         {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                       </button>
@@ -999,7 +1083,7 @@ export default function RegisterPage() {
                 <label htmlFor="reg-promo" className="block text-sm text-[#BDD0E2] mb-1.5">
                   Promo Code (Optional)
                 </label>
-                <div className="flex gap-3">
+                <div className="flex flex-col sm:flex-row gap-3">
                   <div className="relative flex-1">
                     <input
                       id="reg-promo"
@@ -1043,6 +1127,67 @@ export default function RegisterPage() {
                   ? 'Tell Us About Your Home Game. Only Name, City, And State Are Required.'
                   : 'Tell Us About Your Poker Room. Street Address Is Optional For Home Games And Charity Events.'}
               </p>
+
+              {(linkedVenueId || linkedVenueMeta) && (
+                <div
+                  data-testid="register-claim-listing-banner"
+                  className="rounded-xl p-3.5 border border-[#1054AE]/50 bg-[#0A1829] space-y-2"
+                >
+                  {linkedVenueMeta?.notFound ? (
+                    <p className="text-sm text-[#FCA5A5] font-medium">
+                      That Poker Near Me Listing Was Not Found. Enter Your Venue Details Below To Create A New Listing.
+                    </p>
+                  ) : linkedVenueMeta?.ineligible ? (
+                    <p className="text-sm text-[#FCA5A5] font-medium">
+                      This Poker Near Me Listing ({linkedVenueMeta.name || `#${linkedVenueMeta.id}`}) Is Inactive Or Merged And Cannot Be Claimed. Enter Your Venue Details Below To Register A New Listing.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-[#BDD0E2]">
+                            Claiming Existing Poker Near Me Listing
+                          </p>
+                          <p className="text-sm font-bold text-[#F2F7FF]">
+                            {linkedVenueMeta?.name || clubInfo.name || `Venue #${linkedVenueId}`}
+                            {linkedVenueMeta?.city || linkedVenueMeta?.state
+                              ? ` · ${[linkedVenueMeta.city, linkedVenueMeta.state].filter(Boolean).join(', ')}`
+                              : ''}
+                          </p>
+                        </div>
+                        <SatinButton
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            setLinkedVenueId(null);
+                            setLinkedVenueMeta(null);
+                            setClubInfo((prev) => ({
+                              ...prev,
+                              name: '',
+                              address: '',
+                              city: '',
+                              state: '',
+                              zip: '',
+                              phone: '',
+                              website: '',
+                              tables: '',
+                            }));
+                          }}
+                          className="min-h-[44px] px-3 text-xs font-semibold"
+                        >
+                          Register A Different Venue Instead
+                        </SatinButton>
+                      </div>
+                      {linkedVenueMeta?.alreadyClaimed && (
+                        <p className="text-xs text-[#FCA5A5]">
+                          This Room Is Already Managed On Club Commander. Sign In With The Room Owner Account Or Register A Different Venue Instead.
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label htmlFor="reg-club-name" className="block text-sm text-[#BDD0E2] mb-1.5">
@@ -1285,6 +1430,7 @@ export default function RegisterPage() {
                 </div>
               </div>
 
+              {!isHomeGameFlow && <>
               {/* Optional Earned Venue Rewards Program Setup */}
               <div className="pt-4 border-t border-[#445E77]/70 space-y-3">
                 <div>
@@ -1439,6 +1585,7 @@ export default function RegisterPage() {
                 )}
               </div>
 
+              </>}
               {/* Inline Terms + Plan Summary when ?tier= locks the plan (Step 3 skipped) */}
               {lockedTier && (
                 <div className="border-t border-[#445E77] pt-5 mt-5 space-y-4">
@@ -1637,10 +1784,22 @@ export default function RegisterPage() {
 
               {/* Post-Signup 5-Minute Room Setup Checklist */}
               {!isHomeGameFlow && (
-                <div className="bg-[#040D18] border border-[#445E77] rounded-xl p-4 text-left">
-                  <div className="flex items-center gap-2 mb-3">
-                    <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" />
-                    <h3 className="text-sm font-semibold text-[#F2F7FF]">5-Minute Room Setup Checklist</h3>
+                <div className="bg-[#040D18] border border-[#445E77] rounded-xl p-4 text-left space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" />
+                      <h3 className="text-sm font-semibold text-[#F2F7FF]">5-Minute Room Setup Checklist</h3>
+                    </div>
+                    {registrationResult?.venueId && (
+                      <a
+                        href={`https://smarter.poker/hub/venues/${encodeURIComponent(String(registrationResult.venueId))}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-semibold text-[#BDD0E2] hover:text-[#F2F7FF] underline"
+                      >
+                        Preview Poker Near Me Listing
+                      </a>
+                    )}
                   </div>
                   <ol className="space-y-2 text-xs text-[#BDD0E2]">
                     {SETUP_CHECKLIST.map((item, idx) => (
@@ -1777,10 +1936,10 @@ export default function RegisterPage() {
             <button
               type="button"
               onClick={handleResendCode}
-              disabled={isVerifyingPhone}
+              disabled={isVerifyingPhone || resendCooldown > 0}
               className="w-full py-2.5 mb-3 rounded-lg border border-[#445E77] text-[#F2F7FF] hover:bg-[#132A42] text-sm font-medium disabled:opacity-50 transition-colors"
             >
-              Resend Code
+              {resendCooldown > 0 ? `Resend Code (${resendCooldown}s)` : 'Resend Code'}
             </button>
             <div className="flex gap-3">
               <SatinButton variant="secondary"

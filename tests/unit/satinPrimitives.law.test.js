@@ -18,7 +18,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 globalThis.React = React;
 const h = React.createElement;
 const {
-  SatinButton, SatinChip, SatinPanel, SatinDialog, SATIN_BUTTON_VARIANTS,
+  SatinButton, SatinChip, SatinBadge, SatinPanel, SatinDialog, SATIN_BUTTON_VARIANTS,
 } = await import('../../src/components/commander/shared/Satin.jsx');
 const {
   SatinInput, SatinSelect, SatinTextarea, SatinSwitch,
@@ -66,6 +66,13 @@ describe('satin primitive markup', () => {
     expect(renderToStaticMarkup(h(SatinButton, { pressed: true }, 'x'))).toContain('aria-pressed="true"');
     expect(renderToStaticMarkup(h(SatinButton, {}, 'x'))).not.toContain('aria-pressed');
     expect(renderToStaticMarkup(h(SatinButton, { type: 'submit', className: 'px-3' }, 'x'))).toMatch(/type="submit".*class="cmd-satin-btn px-3"|class="cmd-satin-btn px-3".*type="submit"/);
+  });
+
+  it('display statuses share chip styling without announcing a dead button', () => {
+    const badge = renderToStaticMarkup(h(SatinBadge, { tone: 'danger' }, 'Closed'));
+    expect(badge).toContain('cmd-satin-badge');
+    expect(badge).toContain('data-tone="danger"');
+    expect(badge).not.toMatch(/button|aria-pressed|tabindex/i);
   });
 
   it('SatinChip exposes its selected state to assistive technology', () => {

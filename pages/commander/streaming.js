@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import CobaltWorkspace, { CobaltMetrics, CobaltToolLink } from '../../src/components/commander/shared/CobaltWorkspace';
+import cobaltStyles from '../../src/components/commander/displays/CobaltDisplayControls.module.css';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
@@ -49,6 +51,7 @@ const StreamOverlayUrlGenerator = dynamic(
   () => import('../../src/components/commander/streaming/StreamOverlayUrlGenerator'),
   { ssr: false }
 );
+const ClockOverlayLinkPanel = dynamic(() => import('../../src/components/commander/streaming/ClockOverlayLinkPanel'), { ssr: false });
 const StreamCard = dynamic(
   () => import('../../src/components/commander/streaming/StreamCard'),
   { ssr: false }
@@ -501,7 +504,7 @@ export default function StreamingPage() {
         noindex={true}
       />
 
-      <div className="cmd-page">
+      <CobaltWorkspace section="displays" className={cobaltStyles.workspace}>
         <PageBar
           title="Feature Table Tracker"
           summary="Mark Which Feature Tables Are On Air And Copy Their OBS Or vMix Overlays."
@@ -520,42 +523,33 @@ export default function StreamingPage() {
           </SatinButton>
         </PageBar>
 
-        <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+        <main className={`${cobaltStyles.content} space-y-6`}>
+          {venueId && ['owner', 'manager', 'admin'].includes(staff.role) && (
+            <section aria-label="Room Camera" className="space-y-2">
+              <h2 className="text-lg font-bold text-white">Stream The Room</h2>
+              <p className="text-sm text-[#BDD0E2]">Preview A Camera On Smarter.Poker Before Sharing Video With Signed-In Viewers.</p>
+              <SatinButton variant="primary" size="lg" className="px-4"
+                onClick={() => window.location.assign(`https://smarter.poker/room-live?venue=${encodeURIComponent(venueId)}`)}>
+                Open Room Camera
+              </SatinButton>
+            </section>
+          )}
           <div className="space-y-1">
             <h2 className="text-lg font-bold text-white">Feature Table Tracker</h2>
             <p data-stream-honesty className="text-sm text-[#BDD0E2]">
               The Actual Stream Runs In OBS Or vMix. Commander Does Not Send Video; It Tracks Which Tables Are On Air And Builds The Overlay URLs You Add To OBS Or vMix.
             </p>
           </div>
-          <nav aria-label="Streaming Tools" className="flex flex-wrap gap-2">
-            <a className="cmd-panel px-4 py-2 font-semibold text-[#F2F7FF]" href="#broadcast-overlay">Set Up OBS Overlay</a>
-            <a className="cmd-panel px-4 py-2 font-semibold text-[#F2F7FF]" href="#obs-bridge">OBS Bridge &amp; TV Push</a>
-            <a className="cmd-panel px-4 py-2 font-semibold text-[#F2F7FF]" href="#feature-table-streams">Manage Feature Tables</a>
+          <CobaltMetrics items={[
+            { label: 'Tables On Air', value: initialLoading ? 'Loading...' : summary.live_count, icon: Radio },
+            { label: 'Configured Tables', value: initialLoading ? 'Loading...' : summary.configured_count, icon: Tv },
+            { label: 'Total Tables', value: initialLoading ? 'Loading...' : summary.total_tables, icon: Video },
+          ]} />
+          <nav aria-label="Streaming Tools" className={cobaltStyles.streamTools}>
+            <CobaltToolLink href="#broadcast-overlay" label="Set Up OBS Overlay" description="Prepare A Broadcast URL For OBS Or vMix" icon={Video} />
+            <CobaltToolLink href="#obs-bridge" label="OBS Bridge & TV Push" description="Connect Your Overlay To Room Screens" icon={Tv} />
+            <CobaltToolLink href="#feature-table-streams" label="Manage Feature Tables" description="Configure Tables And Track What Is On Air" icon={Radio} />
           </nav>
-
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-            <SatinPanel depth="raised" className="p-4">
-              <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
-                <Radio className="w-4 h-4 text-[#EF4444]" />
-                Tables On Air
-              </div>
-              <p className="text-2xl font-bold text-white mt-1">{summary.live_count}</p>
-            </SatinPanel>
-            <SatinPanel depth="raised" className="p-4">
-              <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
-                <Tv className="w-4 h-4 text-[#F2F7FF]" />
-                Configured Tables
-              </div>
-              <p className="text-2xl font-bold text-white mt-1">{summary.configured_count}</p>
-            </SatinPanel>
-            <SatinPanel depth="raised" className="p-4">
-              <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
-                <Video className="w-4 h-4 text-[#F2F7FF]" />
-                Total Tables
-              </div>
-              <p className="text-2xl font-bold text-white mt-1">{summary.total_tables}</p>
-            </SatinPanel>
-          </div>
 
           <StreamOverlayUrlGenerator
             title="OBS / vMix Broadcast Overlay URL Generator"
@@ -573,6 +567,8 @@ export default function StreamingPage() {
             overlayCopied={overlayCopied}
             onCopyUrl={handleCopyTournamentOverlayUrl}
           />
+
+          <ClockOverlayLinkPanel tournaments={tournaments} tournamentId={overlayTournamentId} onChangeTournament={setOverlayTournamentId} origin={origin} onNotify={setToast} />
 
           <TournamentOverlayFeedPanel
             tournaments={tournaments}
@@ -663,7 +659,7 @@ export default function StreamingPage() {
             onCopyUrl={handleCopyObsUrl}
           />
         )}
-      </div>
+      </CobaltWorkspace>
 
       {toast && (
         <div

@@ -4,12 +4,14 @@
  * Processes a rebuy for a tournament player
  * Increments rebuy_count, adds chips, validates rebuy eligibility
  */
+import { isReplayedTournamentCharge } from '../../../../../../src/lib/commander/tournamentChargeReplay';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { refuseIfDayClosed } from '../../../../../../src/lib/commander/closedDayGuard';
+import { refuseTournamentChargeIfIdExpired } from '../../../../../../src/lib/commander/expiredIdStop';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { parseBlindStructure, displayPlayLevelNumber } from '../../../../../../src/lib/parseBlindStructure';
 import { broadcastTableSync } from '../../../../../../src/lib/commander/tableTabletAuth';
@@ -102,13 +104,20 @@ export default async function handler(req, res) {
       // is stored or when the clock advances past the final defined row).
       // Test for null explicitly: rebuy_end_level === 0 means no rebuy window;
       // NULL means unlimited.
+      const idempotencyKey = typeof req.body?.idempotency_key === 'string' && req.body.idempotency_key.trim()
+        ? req.body.idempotency_key.trim().slice(0, 200)
+        : null;
+      // A resubmitted key that was already charged goes straight to the RPC's
+      // replay (original result, no second charge) instead of failing a pre-check.
+      const isReplay = await isReplayedTournamentCharge(getSupabase(), { tournamentId, entryId, kind: 'rebuy', idempotencyKey });
+
       const currentLevel = Number(tournament.current_level) || 0;
       const blindRows = parseBlindStructure(tournament.blind_structure);
       const currentPlayLevel =
         blindRows.length > 0 && currentLevel >= blindRows.length
           ? displayPlayLevelNumber(blindRows, blindRows.length - 1) + (currentLevel - (blindRows.length - 1))
           : displayPlayLevelNumber(tournament.blind_structure, currentLevel);
-      if (tournament.rebuy_end_level != null && currentPlayLevel > Number(tournament.rebuy_end_level)) {
+      if (!isReplay && tournament.rebuy_end_level != null && currentPlayLevel > Number(tournament.rebuy_end_level)) {
         return res.status(400).json({
           success: false,
           error: {
@@ -131,13 +140,13 @@ export default async function handler(req, res) {
       }
       if (!entry) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Entry Not Found' } });
 
-      if (entry.status === 'eliminated') {
+      if (!isReplay && entry.status === 'eliminated') {
         return res.status(400).json({ success: false, error: { code: 'PLAYER_ELIMINATED', message: 'Player Is Eliminated. Use Re-Entry Instead.' } });
       }
       // Only a live entry can rebuy. 'eliminated' was the only status blocked, so
       // a cancelled, cashed, bagged or winner entry could still be charged for
       // chips and take money from the drawer against a dead seat.
-      if (!['registered', 'seated', 'active', 'alternate'].includes(entry.status)) {
+      if (!isReplay && !['registered', 'seated', 'active', 'alternate'].includes(entry.status)) {
         return res.status(400).json({ success: false, error: { code: 'PLAYER_NOT_ACTIVE', message: `Cannot Rebuy For A Player With Status ${entry.status}` } });
       }
 
@@ -151,7 +160,7 @@ export default async function handler(req, res) {
       // real number so the cap is enforced inside the transaction as well.
       const unlimitedRebuys = tournament.max_rebuys == null;
       const maxRebuys = unlimitedRebuys ? 999 : Number(tournament.max_rebuys);
-      if (!unlimitedRebuys && (entry.rebuy_count || 0) >= maxRebuys) {
+      if (!isReplay && !unlimitedRebuys && (entry.rebuy_count || 0) >= maxRebuys) {
         return res.status(400).json({
           success: false,
           error: {
@@ -180,9 +189,12 @@ export default async function handler(req, res) {
       //
       // idempotency_key is optional; on a resubmission the ORIGINAL cash
       // transaction is returned with success and no chips or cash move again.
-      const idempotencyKey = typeof req.body?.idempotency_key === 'string' && req.body.idempotency_key.trim()
-        ? req.body.idempotency_key.trim().slice(0, 200)
-        : null;
+
+      // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before the charge.
+      if (!isReplay && await refuseTournamentChargeIfIdExpired(getSupabase(), req, res, {
+        venueId: tournament.venue_id, entry, staff: _g, type: 'buy_in', amount: tournament.rebuy_amount || 0,
+        operationKey: idempotencyKey || null, route: 'tournament_rebuy',
+      })) return;
 
       const { data: result, error: uErr } = await getSupabase()
         .rpc('commander_txn_tournament_rebuy', {

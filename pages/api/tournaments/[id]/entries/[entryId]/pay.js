@@ -82,8 +82,55 @@ import { requireServiceRoleKey } from '../../../../../../src/lib/commander/servi
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../../../src/lib/commander/roleGuard';
 import { readCashierStaffAttribution } from '../../../../../../src/lib/commander/cashierReceiptDetails.server';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../../../src/lib/commander/dualCustody';
+import { resolveMemberCashTag, placeMemberTag, stripMemberTags, memberTagOf } from '../../../../../../src/lib/commander/cashMemberTag';
+import {
+  checkExpiredIdStop, readIdExpiredOverrideReason, recordExpiredIdOverride, withIdExpiredOverrideMarker, OVERRIDE_NOT_RECORDED,
+} from '../../../../../../src/lib/commander/expiredIdStop';
+import { entryPlayerName } from '../../../../../../src/lib/commander/tournamentTicket';
 
 let _supabase = null;
+/**
+ * The payout row's note. `memberTag` is the tag the database confirmed for
+ * this venue (resolveMemberCashTag in cashMemberTag.js, 2026-12-18), never a
+ * request field: the ledger's own [MEMBER:<id>] tag, the one the cashier POST
+ * and the buy-in row write, so the payout is in the member's by-id Title 31
+ * total and history (2026-12-17; it used to carry a name only). The tag leads
+ * the note, as on the buy-in row; the one reader of this note
+ * (reconciliation.js ENTRY_ID_IN_NOTES) matches "(ID: <entry>)" anywhere. A
+ * tag typed into the staff note is removed: the tag is an identity claim and
+ * only the database's answer may make it.
+ */
+export function payoutNotes({ entry, tournament, playerName, place = null, staffNote = '', memberTag = '' }) {
+  const typedNote = stripMemberTags(staffNote);
+  const text = [
+    `Tournament Payout: ${playerName} (ID: ${entry.id})`,
+    place ? `Place ${place}` : null,
+    tournament?.name ? `Event: ${tournament.name}` : null,
+    typedNote || null
+  ].filter(Boolean).join(' | ');
+  return placeMemberTag(text, memberTag);
+}
+
+/**
+ * The tag for the member this entry was registered to (metadata.member_id,
+ * stamped by the register route), else the single member of this venue on
+ * the entry's player account, decided by the database's one rule
+ * (commander_member_cash_tag). An id that is not a member of THIS venue tags
+ * nothing. A failed read is reported, not guessed: the caller stops before
+ * any write.
+ */
+async function entryMemberTag(entry, tournament) {
+  try {
+    const memberTag = await resolveMemberCashTag(getSupabase(), tournament.venue_id, {
+      memberId: entry?.metadata?.member_id ?? null,
+      playerId: entry?.player_id ?? null,
+    });
+    return { memberTag, error: null };
+  } catch (error) {
+    return { memberTag: '', error };
+  }
+}
+
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
@@ -97,6 +144,11 @@ function getSupabase() {
 export const PAYOUT_STATUS_PAID = 'paid';
 export const PAYOUT_STATUS_UNPAID = 'unpaid';
 export const PAYOUT_STATUS_VOIDED = 'voided';
+
+const PENDING_CHEST = {
+  code: 'MYSTERY_DRAW_PENDING',
+  message: 'Choose All Pending Mystery Bounty Chests For This Player Before Paying.'
+};
 
 // commander_cash_transactions.payment_method CHECK. This list used to live
 // here; it now comes from the shared vocabulary so it cannot drift from the
@@ -123,7 +175,7 @@ function payKeyPrefix(entryId) {
 
 /** The name the cage knows this player by, and the ledger stores. */
 function entryName(entry) {
-  return entry?.profiles?.display_name || entry?.player_name || 'Unknown Player';
+  return entryPlayerName(entry, undefined, 'Unknown Player');
 }
 
 // Auth: STAFF - requires valid staff session
@@ -160,12 +212,12 @@ export default async function handler(req, res) {
       });
     }
 
-    const loaded = await loadContext(tournamentId, entryId, staff);
+    const action = String(req.body?.action || 'pay').toLowerCase();
+    const loaded = await loadContext(tournamentId, entryId, staff, action);
     if (loaded.error) {
       return res.status(loaded.status).json({ success: false, error: loaded.error });
     }
 
-    const action = String(req.body?.action || 'pay').toLowerCase();
     if (action === 'receipt') return readPaidReceipt(res, loaded);
     if (action === 'void') {
       return voidPayment(req, res, loaded, staff);
@@ -194,10 +246,10 @@ export default async function handler(req, res) {
  * Load the tournament and the entry, venue-scoped.
  * Returns { tournament, entry } or { status, error }.
  */
-async function loadContext(tournamentId, entryId, staff) {
+async function loadContext(tournamentId, entryId, staff, action) {
   const { data: tournament, error: tErr } = await getSupabase()
     .from('commander_tournaments')
-    .select('id, venue_id, name, status, parent_tournament_id, settings')
+    .select('id, venue_id, name, status, tournament_type, parent_tournament_id, settings')
     .eq('id', tournamentId)
     .maybeSingle();
 
@@ -216,6 +268,24 @@ async function loadContext(tournamentId, entryId, staff) {
   // handler already knows how to send { status, error }.
   if (!isSameVenue(staff, tournament)) {
     return { status: 403, error: { code: 'WRONG_VENUE', message: 'Tournament Belongs To A Different Venue' } };
+  }
+
+  // Check before reading the prize and bounty balances. A pick commits its
+  // credit with its selection, so the following entry read sees that credit.
+  // Checking only the final paid flag is too late: force can already have
+  // voided the previous payment and the cash row is inserted before the flag.
+  if (action === 'pay' && tournament.tournament_type === 'mystery_bounty') {
+    const { data: pending, error: drawError } = await getSupabase()
+      .from('commander_mystery_chest_draws')
+      .select('id')
+      .eq('tournament_id', tournamentId)
+      .eq('winner_id', entryId)
+      .is('selected', null)
+      .limit(1);
+    if (drawError || !Array.isArray(pending)) {
+      return { status: 503, error: { code: 'MYSTERY_DRAW_UNAVAILABLE', message: 'Could Not Verify Mystery Bounties. Check The Draw And Try Again.' } };
+    }
+    if (pending.length) return { status: 409, error: PENDING_CHEST };
   }
 
   // bounty_winnings arrived in a later migration; fall back so a deploy that
@@ -434,6 +504,17 @@ async function payEntry(req, res, { tournament, entry }, staff) {
   const existing = liveRow(rows);
   const flaggedPaid = String(entry.payout_status || '').toLowerCase() === PAYOUT_STATUS_PAID || !!entry.paid_at;
 
+  // Resolved BEFORE any write (the void of a prior row included), so a failed
+  // member read leaves the ledger exactly as it was and the retry is clean.
+  const payoutMember = await entryMemberTag(entry, tournament);
+  if (payoutMember.error) {
+    console.warn('[tournament pay] member link read failed:', payoutMember.error.message || payoutMember.error);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DB_ERROR', message: 'Could Not Confirm The Member On This Entry. Nothing Was Paid.' }
+    });
+  }
+
   if ((existing || flaggedPaid) && !force) {
     return res.status(409).json({
       success: false,
@@ -449,6 +530,32 @@ async function payEntry(req, res, { tournament, entry }, staff) {
         paid_at: entry.paid_at || existing.created_at
       } : undefined
     });
+  }
+
+  // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before
+  // any write (the void of a prior row included).
+  let idExpiredOverride = null;
+  {
+    const overrideReason = readIdExpiredOverrideReason(req.body);
+    const approving = overrideReason.supplied ? await resolveApprovingStaff(req, staff) : { staff };
+    if (approving.error) {
+      return res.status(approving.error.status).json({ success: false, error: { code: 'MANAGER_APPROVAL_REQUIRED', message: approving.error.message } });
+    }
+    const idStop = await checkExpiredIdStop(getSupabase(), {
+      venueId: tournament.venue_id, memberId: memberTagOf(payoutMember.memberTag), type: 'cash_out',
+      paymentMethods: [paymentMethod], body: req.body, approvingStaff: approving.staff,
+      // A recorded payout was already answered (ALREADY_PAID, loadPayRows) above.
+      recordedKey: null,
+    });
+    if (!idStop.ok) return res.status(idStop.status).json({ success: false, error: { code: idStop.code, message: idStop.message } });
+    if (idStop.override) {
+      if (!(await recordExpiredIdOverride(idStop.override, {
+        venueId: tournament.venue_id, amount, type: 'cash_out', operationKey: payKeyPrefix(entry.id), route: 'tournament_payout', req,
+      }))) {
+        return res.status(OVERRIDE_NOT_RECORDED.status).json({ success: false, error: { code: OVERRIDE_NOT_RECORDED.code, message: OVERRIDE_NOT_RECORDED.message } });
+      }
+      idExpiredOverride = idStop.override;
+    }
   }
 
   // Re-pay: the prior row is voided FIRST so the drawer never shows two live
@@ -493,12 +600,9 @@ async function payEntry(req, res, { tournament, entry }, staff) {
   const place = Number(entry.payout_position) || Number(entry.finish_position) || null;
   // The entry id in the notes is what reconciliation.js parses (ENTRY_ID_IN_NOTES)
   // to link a ledger row back to an entry. The format is load-bearing.
-  const notes = [
-    `Tournament Payout: ${playerName} (ID: ${entry.id})`,
-    place ? `Place ${place}` : null,
-    tournament.name ? `Event: ${tournament.name}` : null,
-    staffNote || null
-  ].filter(Boolean).join(' | ');
+  // The confirmed member tag is placed on the row inside payoutNotes.
+  let notes = payoutNotes({ entry, tournament, playerName, place, staffNote, memberTag: payoutMember.memberTag });
+  if (idExpiredOverride) notes = withIdExpiredOverrideMarker(notes);
 
   const { data: inserted, error: insertErr } = await getSupabase()
     .from('commander_cash_transactions')
@@ -520,6 +624,9 @@ async function payEntry(req, res, { tournament, entry }, staff) {
   let replayed = false;
 
   if (insertErr) {
+    if (insertErr.message === 'MYSTERY_DRAW_PENDING') {
+      return res.status(409).json({ success: false, error: PENDING_CHEST });
+    }
     // Two devices tapped Pay at the same instant. The unique index on
     // idempotency_key means exactly one insert wins; the loser reports the
     // WINNER's row and success, because the money moved exactly once, which is

@@ -3,12 +3,16 @@
  * GET /api/commander/dealer/sessions-batch?tables=1,2,3&venue_id=X
  * 
  * Returns active sessions for MULTIPLE tables in a single query.
+ * include_untimed=1 opts the tablet manager into complete cash rosters.
  * This eliminates the N+1 problem where table-tablets.js would fire
  * one /api/commander/dealer/sessions?table=X per active table.
  * 
  * Response: { success: true, data: { "1": [...sessions], "2": [...sessions] } }
  */
 import { tableProfileAvatars } from '../../../src/lib/commander/tableProfileAvatars';
+import { loadTableVenuePolicy, tableMemberColumns, tableMembershipFields, cashTableClockFields, tablePolicyErrorResponse } from '../../../src/lib/commander/tableVenuePolicy';
+import { seatOnlyPlayers } from '../../../src/lib/commander/tableSeatMirror';
+import { isTournamentTableRow } from '../../../src/lib/commander/tableTabletAuth';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -54,26 +58,56 @@ export default async function handler(req, res) {
       }
 
       try {
-          // Single query for ALL table sessions scoped to staff venue
-          const { data: sessions, error } = await getSupabase()
-              .from('commander_table_sessions')
-              .select('*')
-              .in('table_number', tableNumbers)
-              .in('status', ['active', 'paused', 'meal_break'])
-              .order('seat_number', { ascending: true })
-              .eq('venue_id', resolvedVenueId);
-
-          if (error) throw error;
+          const tabletRoster = req.query.include_untimed === '1';
+          const [sessionRows, modes, occupied, policy] = await Promise.all([
+              getSupabase().from('commander_table_sessions')
+                  .select('*')
+                  .in('table_number', tableNumbers)
+                  .in('status', ['active', 'paused', 'meal_break'])
+                  .order('seat_number', { ascending: true })
+                  .eq('venue_id', resolvedVenueId),
+              getSupabase().from('commander_tables')
+                  .select('table_number, mode, table_purpose, tournament_id')
+                  .eq('venue_id', resolvedVenueId)
+                  .in('table_number', tableNumbers),
+              tabletRoster
+                  ? getSupabase().from('commander_table_seats')
+                      .select('table_number, seat_number, player_name, member_id, seated_at, away_status, away_since, missed_blinds, occupancy_id, current_chips, last_chip_count_at')
+                      .eq('venue_id', resolvedVenueId)
+                      .in('table_number', tableNumbers)
+                      .eq('status', 'occupied')
+                  : { data: [] },
+              loadTableVenuePolicy(getSupabase(), resolvedVenueId),
+          ]);
+          for (const response of [sessionRows, modes, occupied]) {
+              if (response.error) throw response.error;
+              if (tabletRoster && !Array.isArray(response.data)) throw new Error('Incomplete tablet roster');
+          }
 
           const now = new Date();
+          const tournamentTableNums = new Set((modes.data || []).filter(isTournamentTableRow).map(t => Number(t.table_number)));
+          // Recheck mode after the manager's tables read. A table that switched
+          // to tournament must not receive cash data from its previous game.
+          const sessions = (sessionRows.data || []).filter(s => !tabletRoster || !tournamentTableNums.has(Number(s.table_number)));
+          const untimed = [];
+          if (tabletRoster) {
+              for (const n of new Set(tableNumbers)) {
+                  if (tournamentTableNums.has(n)) continue;
+                  untimed.push(...seatOnlyPlayers(
+                      sessions.filter(s => Number(s.table_number) === n),
+                      occupied.data.filter(s => Number(s.table_number) === n),
+                      n
+                  ));
+              }
+          }
 
           // Batch-fetch member balances scoped to venue
-          const memberIds = [...new Set((sessions || []).filter(s => s.member_id).map(s => s.member_id))];
+          const memberIds = [...new Set([...sessions, ...untimed].map(s => s.member_id).filter(Boolean))];
           let memberMap = {};
           if (memberIds.length > 0) {
               const { data: members, error: membersErr } = await getSupabase()
                   .from('commander_members')
-                  .select('id, user_id, time_balance_minutes, membership_tier, membership_status, membership_expires')
+                  .select(tableMemberColumns(policy))
                   .eq('venue_id', resolvedVenueId)
                   .in('id', memberIds);
               if (membersErr) throw membersErr;
@@ -84,39 +118,19 @@ export default async function handler(req, res) {
 
           const avatars = await tableProfileAvatars(getSupabase(), Object.values(memberMap).map(m => m.user_id));
 
-          // Batch-fetch table modes to identify tournament tables
-          let tournamentTableNums = new Set();
-          if (tableNumbers.length > 0) {
-              const { data: tableModes, error: tablesErr } = await getSupabase()
-                  .from('commander_tables')
-                  .select('table_number, mode, table_purpose')
-                  .eq('venue_id', resolvedVenueId)
-                  .in('table_number', tableNumbers);
-              if (tablesErr) throw tablesErr;
-              (tableModes || []).forEach(t => {
-                  if (t.mode === 'tournament' || t.table_purpose === 'tournament') {
-                      tournamentTableNums.add(t.table_number);
-                  }
-              });
-          }
-
           // Group sessions by table_number with enriched data
           const result = {};
           tableNumbers.forEach(num => { result[num] = []; });
 
-          (sessions || []).forEach(s => {
-              const isTournament = tournamentTableNums.has(s.table_number);
-              const totalAllocatedSeconds = ((s.time_allocated_minutes || 0) + (s.time_added_minutes || 0)) * 60;
-              // Billing freezes while paused/on meal break: subtract accumulated paused
-              // minutes plus any still-open paused span from wall-clock elapsed time.
-              const pausedSeconds = (s.total_paused_minutes || 0) * 60
-                  + (s.paused_at ? Math.max(0, Math.floor((now - new Date(s.paused_at)) / 1000)) : 0);
-              const elapsedSeconds = Math.max(0, Math.floor((now - new Date(s.started_at)) / 1000) - pausedSeconds);
-              const timeRemaining = isTournament ? null : Math.max(0, totalAllocatedSeconds - elapsedSeconds);
+          sessions.forEach(s => {
+              const isTournament = tournamentTableNums.has(Number(s.table_number));
               const member = memberMap[s.member_id] || null;
+              const playerPolicy = isTournament ? { membership_required: false, cash_time_billing_required: false } : policy;
 
               const enriched = {
                   session_id: s.id,
+                  current_chips: s.current_chips ?? null,
+                  last_chip_count_at: s.last_chip_count_at || null,
                   member_id: s.member_id,
                   player_name: s.player_name,
                   avatar_url: avatars.get(member?.user_id),
@@ -126,28 +140,39 @@ export default async function handler(req, res) {
                   session_status: s.status || 'active',
                   paused_at: s.paused_at || null,
                   total_paused_minutes: s.total_paused_minutes || 0,
-                  membership_tier: member?.membership_tier || s.membership_tier,
-                  membership_status: member?.membership_status || null,
-                  membership_expires: member?.membership_expires || null,
+                  membership_tier: playerPolicy.membership_required ? (member?.membership_tier || s.membership_tier) : null,
+                  ...tableMembershipFields(member, playerPolicy, { now }),
                   member_number: s.member_number,
-                  time_allocated_minutes: s.time_allocated_minutes,
-                  time_added_minutes: s.time_added_minutes,
-                  time_balance_minutes: member?.time_balance_minutes || 0,
+                  time_allocated_minutes: playerPolicy.cash_time_billing_required ? s.time_allocated_minutes : null,
+                  time_added_minutes: playerPolicy.cash_time_billing_required ? s.time_added_minutes : null,
+                  time_balance_minutes: playerPolicy.cash_time_billing_required ? (member?.time_balance_minutes || 0) : null,
                   missed_blinds: s.missed_blinds || 0,
                   started_at: s.started_at,
                   is_tournament: isTournament,
-                  time_remaining: timeRemaining,
-                  is_low: isTournament ? false : (timeRemaining <= 900 && timeRemaining > 0),
-                  is_critical: isTournament ? false : (timeRemaining <= 300 && timeRemaining > 0),
-                  is_expired: isTournament ? false : (timeRemaining <= 0)
+                  ...cashTableClockFields(s, playerPolicy, now),
               };
 
               if (!result[s.table_number]) result[s.table_number] = [];
               result[s.table_number].push(enriched);
           });
 
+          for (const seat of untimed) {
+              const member = memberMap[seat.member_id];
+              result[seat.table_number].push({
+                  ...seat,
+                  avatar_url: avatars.get(member?.user_id),
+                  membership_tier: policy.membership_required ? (member?.membership_tier || null) : null,
+                  ...tableMembershipFields(member, policy, { now }),
+                  ...cashTableClockFields(seat, policy, now),
+              });
+          }
+          if (untimed.length) {
+              for (const players of Object.values(result)) players.sort((a, b) => a.seat_number - b.seat_number);
+          }
           return res.status(200).json({ success: true, data: result });
       } catch (err) {
+          const policyError = tablePolicyErrorResponse(err);
+          if (policyError) return res.status(policyError.status).json(policyError.body);
           try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
           console.error('[dealer/sessions-batch] Batch dealer sessions error:', err);
           return res.status(500).json({ success: false, error: 'Internal Server Error' });

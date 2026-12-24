@@ -785,7 +785,8 @@ describe('Source contracts: Members framed-box click & Universal Auto-Print Stan
     expect(read('pages/commander/td/[tournamentId]/chips.js')).not.toContain('printHtml(');
     expect(read('src/components/commander/tournaments/PayoutPaySheet.jsx')).toContain('autoPrintReceipt');
     expect(read('src/components/commander/tournaments/CagePayoutsCard.jsx')).toContain('autoPrintReceipt');
-    expect(read('pages/commander/cashier.js')).toContain('autoPrintThermalReceipt');
+    expect(read('src/components/commander/cashier/cashierChipActions.js')).toContain('autoPrintThermalReceipt');
+    expect(read('src/components/commander/cashier/cashierMemberSales.js')).toContain('autoPrintThermalReceipt');
     expect(read('src/components/commander/cashier/ThermalReceiptModal.jsx')).toContain('autoPrintThermalReceipt');
     expect(read('pages/commander/comps.js')).toContain('autoPrintReceipt');
     expect(read('pages/commander/time-billing.js')).toContain('autoPrintReceipt');
@@ -1132,7 +1133,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
       templateId: 'championship-mspt',
     });
     const payloadEn = buildBuyinThermalPayload(
-      { ...sample, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
+      { ...sample, seat_ticket: '', verification_url: '/commander/verify-receipt?t=v1.abc.def' },
       'CUSTOMER COPY',
       { templateId: 'championship-mspt', lang: 'en', isReprint: true }
     );
@@ -1144,7 +1145,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     expect(payloadEn.qrCaption).toBe('Scan To Verify Receipt');
 
     const payloadEs = buildBuyinThermalPayload(
-      { ...sample, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
+      { ...sample, seat_ticket: '', verification_url: '/commander/verify-receipt?t=v1.abc.def' },
       'CUSTOMER COPY',
       { templateId: 'championship-mspt', lang: 'es', isReprint: true }
     );
@@ -1153,6 +1154,14 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     expect(payloadEs.reprintBanner).toBe('*** REIMPRESIÓN ***');
     expect(payloadEs.signatureCaption).toBe('Iniciales / Firma De Piso');
     expect(payloadEs.qrCaption).toBe('Escanear Para Verificar Recibo');
+
+    // Thermal paper has room for one QR: the seat ticket takes it when present.
+    const seatEs = buildBuyinThermalPayload(
+      { ...sample, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
+      'CUSTOMER COPY',
+      { lang: 'es' }
+    );
+    expect(seatEs.qrCaption).toBe('Escanea En Tu Mesa Para Sentarte');
   });
 
   it('renders Phase 5 casino fields and honors 58mm (32 cols) vs 80mm (42 cols) in buildEscPosReceipt', () => {
@@ -1830,11 +1839,13 @@ describe('Phase 7: Casino POS & Print Suite v2.0 Permanent Regression Suite', ()
   it('wires all Phase 7 POS v2.0 controls, alerts, void slips, Z-tapes, and digital mirrors across Commander screens', () => {
     expect(read('pages/commander/cashier.js')).toContain('PrinterHealthBanner');
     expect(read('pages/commander/cashier.js')).toContain('open_drawer_no_sale');
-    expect(read('pages/commander/cashier.js')).toContain('buildVoidReceiptHtml');
+    expect(read('src/components/commander/cashier/cashierVoidAction.js')).toContain('buildVoidReceiptHtml');
     expect(read('pages/commander/close-day.js')).toContain('printThermalZTape');
     expect(read('pages/commander/close-day.js').split('\n').length).toBeLessThan(850);
     expect(read('pages/commander/shift-handoff.js')).toContain('handlePrintThermalZTape');
-    expect(read('pages/commander/system-info.js')).toContain('SystemPrintFleetCard');
+    expect(read('pages/commander/system-info.js')).toContain("import('../../src/components/commander/system/SystemInfoDetails')");
+    expect(read('pages/commander/system-info.js')).toContain('<SystemInfoDetails');
+    expect(read('src/components/commander/system/SystemInfoDetails.jsx')).toContain('<SystemPrintFleetCard />');
     expect(read('pages/commander/members/[id].js')).toContain('MemberQuickReprintStrip');
     expect(read('pages/commander/print-station.js')).toContain('PrinterHealthBanner');
     expect(read('pages/commander/print-station.js')).toContain('isRemoteQueue: true');

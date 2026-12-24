@@ -23,6 +23,19 @@ function toNum(v, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+function asObj(input) {
+  return input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+}
+
+function asObjArray(input) {
+  return Array.isArray(input) ? input.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
+function safeIsoDate(ms) {
+  const d = new Date(ms);
+  return Number.isFinite(d.getTime()) ? d.toISOString() : new Date().toISOString();
+}
+
 function roundCents(v) {
   return Math.round((toNum(v, 0) + Number.EPSILON) * 100) / 100;
 }
@@ -37,14 +50,18 @@ function csvSafeCell(value) {
 // 1. SATELLITE SEAT + ODD-CHIP REMAINDER & MILESTONE AUTO-CLAIM
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function calculateSatellitePayouts({
-  prizePool = 0,
-  targetSeatCost = 0,
-  milestoneChips = 0,
-  totalChipsInPlay = 0,
-} = {}) {
+export function calculateSatellitePayouts(rawOpts) {
+  const {
+    prizePool = 0,
+    targetSeatCost = 0,
+    milestoneChips = 0,
+    totalChipsInPlay = 0,
+  } = asObj(rawOpts);
   const pool = Math.max(0, roundCents(prizePool));
   const seatCost = Math.max(0, roundCents(targetSeatCost));
+  const milestone = Math.max(0, toNum(milestoneChips, 0));
+  const totalChips = Math.max(0, toNum(totalChipsInPlay, 0));
+  const milestoneCapacity = milestone > 0 ? Math.floor(totalChips / milestone) : 0;
   if (pool <= 0 || seatCost <= 0) {
     return {
       valid: false,
@@ -53,7 +70,7 @@ export function calculateSatellitePayouts({
       seatsAwarded: 0,
       oddChipRemainder: pool,
       bubbleSpot: pool > 0 ? 1 : null,
-      milestoneCapacity: milestoneChips > 0 ? Math.floor(toNum(totalChipsInPlay, 0) / milestoneChips) : 0,
+      milestoneCapacity,
       payouts: [],
     };
   }
@@ -85,7 +102,7 @@ export function calculateSatellitePayouts({
     seatsAwarded,
     oddChipRemainder,
     bubbleSpot: oddChipRemainder > 0 ? seatsAwarded + 1 : null,
-    milestoneCapacity: milestoneChips > 0 ? Math.floor(Math.max(0, toNum(totalChipsInPlay, 0)) / milestoneChips) : 0,
+    milestoneCapacity,
     payouts,
   };
 }
@@ -96,7 +113,7 @@ export function detectMilestoneQualifiers(entries = [], milestoneChips = 0) {
   const activeStatuses = new Set(['active', 'seated', 'playing', 'registered']);
   return entries
     .filter((e) => {
-      if (!e) return false;
+      if (!e || typeof e !== 'object') return false;
       const st = String(e.status || 'active').toLowerCase();
       if (!activeStatuses.has(st)) return false;
       const chips = toNum(e.current_chips ?? e.chips ?? 0, 0);
@@ -122,22 +139,26 @@ export function detectMilestoneQualifiers(entries = [], milestoneChips = 0) {
 // 2. MULTI-FLIGHT BEST-STACK-FORWARD (MULTI-BAG SURRENDER) RECONCILIATION
 // ═══════════════════════════════════════════════════════════════════════════
 
-function normalizeIdentityKey(entry) {
+function normalizeIdentityKey(entry, fallbackIndex = 0) {
   if (entry?.player_id) return `pid:${String(entry.player_id).trim().toLowerCase()}`;
   const memberNum = entry?.member_number || entry?.metadata?.member_number;
   if (memberNum) return `mem:${String(memberNum).trim().toLowerCase()}`;
   const name = String(entry?.player_name || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  return name ? `name:${name}` : `entry:${String(entry?.id || Math.random())}`;
+  if (name) return `name:${name}`;
+  if (entry?.id != null && String(entry.id).trim() !== '') return `entry:${String(entry.id).trim()}`;
+  return `entry:anon-${fallbackIndex}`;
 }
 
-export function reconcileMultiFlightBags(flightEntries = [], {
-  mode = 'best_stack_forward',
-  doubleBagBonus = 0,
-} = {}) {
-  const rows = Array.isArray(flightEntries) ? flightEntries.filter(Boolean) : [];
+export function reconcileMultiFlightBags(flightEntries = [], rawOpts) {
+  const {
+    mode = 'best_stack_forward',
+    doubleBagBonus = 0,
+  } = asObj(rawOpts);
+  const rows = asObjArray(flightEntries);
   const groups = new Map();
-  for (const row of rows) {
-    const key = normalizeIdentityKey(row);
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const key = normalizeIdentityKey(row, i);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   }
@@ -221,12 +242,13 @@ export function reconcileMultiFlightBags(flightEntries = [], {
 // 3. HAND-FOR-HAND SIMULTANEOUS MULTI-TABLE BUBBLE TIE-BREAKER (TDA RULE #17)
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function resolveSimultaneousBubbleBusts(bustedPlayers = [], {
-  payoutSlots = [],
-  nextPaidPosition = 1,
-  tieBreakMode = 'starting_stack',
-} = {}) {
-  const players = Array.isArray(bustedPlayers) ? bustedPlayers.filter(Boolean) : [];
+export function resolveSimultaneousBubbleBusts(bustedPlayers = [], rawOpts) {
+  const {
+    payoutSlots = [],
+    nextPaidPosition = 1,
+    tieBreakMode = 'starting_stack',
+  } = asObj(rawOpts);
+  const players = asObjArray(bustedPlayers);
   if (players.length === 0) {
     return { count: 0, mode: tieBreakMode, placements: [], totalPoolDistributed: 0 };
   }
@@ -234,12 +256,17 @@ export function resolveSimultaneousBubbleBusts(bustedPlayers = [], {
   const slots = Array.isArray(payoutSlots) ? payoutSlots.map((p) => Math.max(0, roundCents(p))) : [];
   const totalPool = roundCents(slots.reduce((s, v) => s + v, 0));
   const highestPos = Math.max(1, Math.round(toNum(nextPaidPosition, 1)));
+  const comparePlayers = (a, b) => {
+    const diff = toNum(b.pre_hand_chips, 0) - toNum(a.pre_hand_chips, 0);
+    if (diff !== 0) return diff;
+    return String(a.entry_id ?? a.id ?? '').localeCompare(String(b.entry_id ?? b.id ?? ''));
+  };
 
   if (tieBreakMode === 'split_bubble') {
     const centsTotal = Math.round(totalPool * 100);
     const baseCents = Math.floor(centsTotal / players.length);
     let rem = centsTotal - baseCents * players.length;
-    const sorted = [...players].sort((a, b) => toNum(b.pre_hand_chips, 0) - toNum(a.pre_hand_chips, 0));
+    const sorted = [...players].sort(comparePlayers);
     const placements = sorted.map((p, idx) => {
       const shareCents = baseCents + (rem > 0 ? 1 : 0);
       if (rem > 0) rem -= 1;
@@ -258,7 +285,7 @@ export function resolveSimultaneousBubbleBusts(bustedPlayers = [], {
 
   // TDA Rule #17 default: rank by pre-hand starting stack (highest stack finishes highest).
   // Exact stack ties share the spanned payout positions evenly.
-  const sorted = [...players].sort((a, b) => toNum(b.pre_hand_chips, 0) - toNum(a.pre_hand_chips, 0));
+  const sorted = [...players].sort(comparePlayers);
   const placements = [];
   let cursor = 0;
   while (cursor < sorted.length) {
@@ -303,14 +330,15 @@ export function resolveSimultaneousBubbleBusts(bustedPlayers = [], {
 // 4. MYSTERY BOUNTY LIVE VAULT, EXPECTED VALUE & ACTIVATION GATE
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function summarizeMysteryBountyVault(tiers = [], drawnHistory = [], {
-  activationMode = 'itm',
-  activationLevel = 0,
-  currentLevel = 1,
-  isItm = false,
-  currentDay = 1,
-} = {}) {
-  const list = Array.isArray(tiers) ? tiers : [];
+export function summarizeMysteryBountyVault(tiers = [], drawnHistory = [], rawOpts) {
+  const {
+    activationMode = 'itm',
+    activationLevel = 0,
+    currentLevel = 1,
+    isItm = false,
+    currentDay = 1,
+  } = asObj(rawOpts);
+  const list = asObjArray(tiers);
   const normalizedTiers = list.map((t, idx) => {
     const amount = Math.max(0, roundCents(t?.amount ?? t?.value ?? 0));
     const total = Math.max(0, Math.round(toNum(t?.count ?? t?.total ?? 0, 0)));
@@ -371,18 +399,19 @@ export function summarizeMysteryBountyVault(tiers = [], drawnHistory = [], {
 // 5. PRE-LAUNCH FINANCIAL PRO-FORMA & OVERLAY SENSITIVITY SIMULATOR
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function computeFinancialProForma({
-  buyinAmount = 0,
-  buyinFee = 0,
-  staffFee = 0,
-  bountyAmount = 0,
-  guarantee = 0,
-  expectedEntries = 50,
-  dealerHourlyRate = 28,
-  tablesCount = 6,
-  estimatedHours = 7,
-  tableMax = 9,
-} = {}) {
+export function computeFinancialProForma(rawOpts) {
+  const {
+    buyinAmount = 0,
+    buyinFee = 0,
+    staffFee = 0,
+    bountyAmount = 0,
+    guarantee = 0,
+    expectedEntries = 50,
+    dealerHourlyRate = 28,
+    tablesCount = 6,
+    estimatedHours = 7,
+    tableMax = 9,
+  } = asObj(rawOpts);
   const buyin = Math.max(0, roundCents(buyinAmount));
   const fee = Math.max(0, roundCents(buyinFee));
   const staff = Math.max(0, roundCents(staffFee));
@@ -393,10 +422,12 @@ export function computeFinancialProForma({
   const prizePerEntry = roundCents(buyin); // buyin includes bounty portion in standard poker accounting
   const hours = Math.max(0.5, toNum(estimatedHours, 6));
   const rate = Math.max(0, toNum(dealerHourlyRate, 0));
+  const maxTables = Math.max(0, Math.round(toNum(tablesCount, 0)));
+  const seatsPerTable = Math.max(2, Math.round(toNum(tableMax, 9)));
 
   const runScenario = (nEntries, label) => {
     const count = Math.max(0, Math.round(nEntries));
-    const peakTables = Math.max(1, tablesCount > 0 ? Math.min(tablesCount, Math.ceil(count / Math.max(2, tableMax))) : Math.ceil(count / Math.max(2, tableMax)));
+    const peakTables = Math.max(1, maxTables > 0 ? Math.min(maxTables, Math.ceil(count / seatsPerTable)) : Math.ceil(count / seatsPerTable));
     // Average active tables across a tournament is ~55% of peak tables due to eliminations
     const avgTables = Math.max(1, peakTables * 0.55);
     const grossCollected = roundCents(count * totalCostPerEntry);
@@ -445,19 +476,22 @@ export function computeFinancialProForma({
 // 6. FINAL TABLE BLIND ROLLBACK & HEADS-UP LEVEL HALVING EVALUATOR
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function evaluateFinalTableStructureAdjustment({
-  playersRemaining = 0,
-  totalChipsInPlay = 0,
-  blindStructure = [],
-  currentLevelIndex = 0,
-  ftMinAvgBb = 25,
-  ftTargetAvgBb = 30,
-  headsUpHalveMinutes = true,
-  tableMax = 9,
-} = {}) {
+export function evaluateFinalTableStructureAdjustment(rawOpts) {
+  const {
+    playersRemaining = 0,
+    totalChipsInPlay = 0,
+    blindStructure = [],
+    currentLevelIndex = 0,
+    ftMinAvgBb = 25,
+    ftTargetAvgBb = 30,
+    headsUpHalveMinutes = true,
+    tableMax = 9,
+  } = asObj(rawOpts);
   const players = Math.max(0, Math.round(toNum(playersRemaining, 0)));
   const totalChips = Math.max(0, toNum(totalChipsInPlay, 0));
-  const levels = Array.isArray(blindStructure) ? blindStructure : [];
+  const levels = asObjArray(blindStructure);
+  const minAvgBb = Math.max(0, toNum(ftMinAvgBb, 25));
+  const targetAvgBb = Math.max(0, toNum(ftTargetAvgBb, 30));
   const idx = Math.max(0, Math.min(levels.length - 1, Math.round(toNum(currentLevelIndex, 0))));
   const currentRow = levels[idx] || null;
   const currentBb = Math.max(0, toNum(currentRow?.big_blind, 0));
@@ -471,8 +505,8 @@ export function evaluateFinalTableStructureAdjustment({
   let recommendedLevelNumber = null;
   let projectedAvgBb = currentAvgBb;
 
-  if (isFinalTable && ftMinAvgBb > 0 && currentAvgBb > 0 && currentAvgBb < ftMinAvgBb) {
-    // Walk backward to the highest level whose avg BB >= ftTargetAvgBb
+  if (isFinalTable && minAvgBb > 0 && currentAvgBb > 0 && currentAvgBb < minAvgBb) {
+    // Walk backward to the highest level whose avg BB >= targetAvgBb
     let playNum = 0;
     const playLevels = levels.map((row, i) => {
       if (!row?.is_break) playNum += 1;
@@ -488,7 +522,7 @@ export function evaluateFinalTableStructureAdjustment({
       recommendedLevelNumber = candidate.playNum;
       projectedAvgBb = candAvgBb;
       rollbackRecommended = true;
-      if (candAvgBb >= ftTargetAvgBb) break;
+      if (candAvgBb >= targetAvgBb) break;
     }
   }
 
@@ -514,18 +548,19 @@ export function evaluateFinalTableStructureAdjustment({
 // 7. LIVE LATE-REG STARTING STACK BB & EXACT WALL-CLOCK CUTOFF
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function computeLiveLateRegMetrics({
-  startingChips = 0,
-  currentBigBlind = 0,
-  blindStructure = [],
-  currentLevelIndex = 0,
-  secondsRemainingInLevel = 0,
-  lateRegLevels = 0,
-  nowMs = Date.now(),
-  lowStackBbThreshold = 10,
-} = {}) {
+export function computeLiveLateRegMetrics(rawOpts) {
+  const {
+    startingChips = 0,
+    currentBigBlind = 0,
+    blindStructure = [],
+    currentLevelIndex = 0,
+    secondsRemainingInLevel = 0,
+    lateRegLevels = 0,
+    nowMs = Date.now(),
+    lowStackBbThreshold = 10,
+  } = asObj(rawOpts);
   const startStack = Math.max(0, toNum(startingChips, 0));
-  const levels = Array.isArray(blindStructure) ? blindStructure : [];
+  const levels = asObjArray(blindStructure);
   const idx = Math.max(0, Math.round(toNum(currentLevelIndex, 0)));
   const activeBb = toNum(currentBigBlind, 0) > 0
     ? toNum(currentBigBlind, 0)
@@ -567,7 +602,7 @@ export function computeLiveLateRegMetrics({
     isLateRegOpen,
     isLowStackWarning: isLateRegOpen && startingStackBb > 0 && startingStackBb < Math.max(1, toNum(lowStackBbThreshold, 10)),
     secondsUntilLateRegClose,
-    estimatedLateRegCloseIso: isLateRegOpen ? new Date(closeMs).toISOString() : null,
+    estimatedLateRegCloseIso: isLateRegOpen ? safeIsoDate(closeMs) : null,
   };
 }
 
@@ -575,16 +610,18 @@ export function computeLiveLateRegMetrics({
 // 8. PROJECTED TOURNAMENT FINISH TIME ("ESTIMATED END CLOCK")
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function estimateTournamentFinishTime({
-  totalChipsInPlay = 0,
-  blindStructure = [],
-  currentLevelIndex = 0,
-  secondsRemainingInLevel = 0,
-  nowMs = Date.now(),
-  finishTotalBbThreshold = 30,
-} = {}) {
+export function estimateTournamentFinishTime(rawOpts) {
+  const {
+    totalChipsInPlay = 0,
+    blindStructure = [],
+    currentLevelIndex = 0,
+    secondsRemainingInLevel = 0,
+    nowMs = Date.now(),
+    finishTotalBbThreshold = 30,
+  } = asObj(rawOpts);
   const totalChips = Math.max(0, toNum(totalChipsInPlay, 0));
-  const levels = Array.isArray(blindStructure) ? blindStructure : [];
+  const levels = asObjArray(blindStructure);
+  const bbThreshold = Math.max(1, toNum(finishTotalBbThreshold, 30));
   if (totalChips <= 0 || levels.length === 0) {
     return {
       estimatedMinutesRemaining: null,
@@ -604,11 +641,11 @@ export function estimateTournamentFinishTime({
     if (!levels[i]?.is_break) playLevelNum += 1;
   }
 
-  if (totalBbNow <= finishTotalBbThreshold) {
+  if (totalBbNow <= bbThreshold) {
     const mins = Math.max(5, Math.round(secondsTotal / 60));
     return {
       estimatedMinutesRemaining: mins,
-      estimatedFinishIso: new Date(toNum(nowMs, Date.now()) + mins * 60 * 1000).toISOString(),
+      estimatedFinishIso: safeIsoDate(toNum(nowMs, Date.now()) + mins * 60 * 1000),
       projectedEndLevel: playLevelNum,
       totalBbNow,
     };
@@ -625,11 +662,11 @@ export function estimateTournamentFinishTime({
       lastDuration = durMin;
       const bb = toNum(row?.big_blind, lastBb);
       if (bb > 0) lastBb = bb;
-      if (totalChips / lastBb <= finishTotalBbThreshold) {
+      if (totalChips / lastBb <= bbThreshold) {
         const mins = Math.round(secondsTotal / 60);
         return {
           estimatedMinutesRemaining: mins,
-          estimatedFinishIso: new Date(toNum(nowMs, Date.now()) + secondsTotal * 1000).toISOString(),
+          estimatedFinishIso: safeIsoDate(toNum(nowMs, Date.now()) + secondsTotal * 1000),
           projectedEndLevel: playLevelNum,
           totalBbNow,
         };
@@ -639,17 +676,17 @@ export function estimateTournamentFinishTime({
 
   // Extrapolate geometrically (1.35x BB per level) if totalChips exceeds last configured level
   let guard = 0;
-  while (totalChips / lastBb > finishTotalBbThreshold && guard < 30) {
+  while (totalChips / lastBb > bbThreshold && guard < 30) {
     guard += 1;
     playLevelNum += 1;
-    lastBb = Math.round(lastBb * 1.35);
+    lastBb = Math.max(lastBb + 1, Math.round(lastBb * 1.35));
     secondsTotal += lastDuration * 60;
   }
 
   const mins = Math.round(secondsTotal / 60);
   return {
     estimatedMinutesRemaining: mins,
-    estimatedFinishIso: new Date(toNum(nowMs, Date.now()) + secondsTotal * 1000).toISOString(),
+    estimatedFinishIso: safeIsoDate(toNum(nowMs, Date.now()) + secondsTotal * 1000),
     projectedEndLevel: playLevelNum,
     totalBbNow,
   };
@@ -659,11 +696,12 @@ export function estimateTournamentFinishTime({
 // 9. TDA RULE #24 COLOR-UP RACE-OFF ASSISTANT
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function computeColorUpRaceOff(seatChips = [], { fromDenom = 25, toDenom = 100 } = {}) {
+export function computeColorUpRaceOff(seatChips = [], rawOpts) {
+  const { fromDenom = 25, toDenom = 100 } = asObj(rawOpts);
   const fromD = Math.max(1, Math.round(toNum(fromDenom, 25)));
   const toD = Math.max(fromD + 1, Math.round(toNum(toDenom, 100)));
   const ratio = toD / fromD;
-  const seats = Array.isArray(seatChips) ? seatChips : [];
+  const seats = asObjArray(seatChips);
 
   let totalSmallChips = 0;
   let totalGuaranteedNew = 0;
@@ -720,13 +758,14 @@ export function computeColorUpRaceOff(seatChips = [], { fromDenom = 25, toDenom 
 // 10. DYNAMIC WSOP / GPI / CARDPLAYER POY POINTS ENGINE
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function calculateDynamicPoyPoints({
-  finishPosition = 1,
-  totalEntries = 50,
-  buyinAmount = 200,
-  formula = 'wsop_gpi',
-  customTable = null,
-} = {}) {
+export function calculateDynamicPoyPoints(rawOpts) {
+  const {
+    finishPosition = 1,
+    totalEntries = 50,
+    buyinAmount = 200,
+    formula = 'wsop_gpi',
+    customTable = null,
+  } = asObj(rawOpts);
   const pos = Math.max(1, Math.round(toNum(finishPosition, 1)));
   const entries = Math.max(1, Math.round(toNum(totalEntries, 1)));
   const buyin = Math.max(1, toNum(buyinAmount, 100));
@@ -754,7 +793,9 @@ export function calculateDynamicPoyPoints({
 // 11. CSV / TSV / EXCEL-PASTE / JSON BLIND STRUCTURE IMPORTER
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function parseImportedBlindStructure(rawInput, { defaultDuration = 20 } = {}) {
+export function parseImportedBlindStructure(rawInput, rawOpts) {
+  const { defaultDuration = 20 } = asObj(rawOpts);
+  const defDur = Math.max(1, Math.round(toNum(defaultDuration, 20)));
   const warnings = [];
   if (rawInput == null || String(rawInput).trim() === '') {
     return { ok: false, levels: [], warnings: ['Input Is Empty.'] };
@@ -765,10 +806,13 @@ export function parseImportedBlindStructure(rawInput, { defaultDuration = 20 } =
   if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
     try {
       const parsed = JSON.parse(trimmed);
-      const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.blind_structure) ? parsed.blind_structure : parsed.levels);
-      if (Array.isArray(arr) && arr.length > 0) {
+      const rawArr = Array.isArray(parsed)
+        ? parsed
+        : (Array.isArray(parsed?.blind_structure) ? parsed.blind_structure : parsed?.levels);
+      const arr = asObjArray(rawArr);
+      if (arr.length > 0) {
         const levels = arr.map((row, idx) => {
-          if (row?.is_break) {
+          if (row.is_break) {
             return {
               is_break: true,
               duration: Math.max(1, Math.round(toNum(row.duration, 15))),
@@ -785,7 +829,7 @@ export function parseImportedBlindStructure(rawInput, { defaultDuration = 20 } =
             small_blind: sb,
             big_blind: bb,
             ante,
-            duration: Math.max(1, Math.round(toNum(row.duration ?? row.minutes, defaultDuration))),
+            duration: Math.max(1, Math.round(toNum(row.duration ?? row.minutes, defDur))),
           };
         });
         return { ok: levels.length > 0, levels, warnings };
@@ -822,7 +866,7 @@ export function parseImportedBlindStructure(rawInput, { defaultDuration = 20 } =
     let sb = 0;
     let bb = 0;
     let ante = 0;
-    let duration = defaultDuration;
+    let duration = defDur;
 
     if (cols.length >= 3 && !cols[0].includes('/')) {
       const nums = cols.map((c) => Number(c.replace(/[^0-9.]/g, '')));
@@ -831,19 +875,19 @@ export function parseImportedBlindStructure(rawInput, { defaultDuration = 20 } =
         sb = Math.round(nums[1]);
         bb = Math.round(nums[2]);
         ante = Number.isFinite(nums[3]) ? Math.round(nums[3]) : 0;
-        duration = Number.isFinite(nums[4]) && nums[4] > 0 ? Math.round(nums[4]) : defaultDuration;
+        duration = Number.isFinite(nums[4]) && nums[4] > 0 ? Math.round(nums[4]) : defDur;
       } else if (nums[0] > 0 && nums[1] >= nums[0]) {
         // SB, BB, Ante [, Duration]
         sb = Math.round(nums[0]);
         bb = Math.round(nums[1]);
         ante = Number.isFinite(nums[2]) ? Math.round(nums[2]) : 0;
-        duration = Number.isFinite(nums[3]) && nums[3] > 0 ? Math.round(nums[3]) : defaultDuration;
+        duration = Number.isFinite(nums[3]) && nums[3] > 0 ? Math.round(nums[3]) : defDur;
       }
     } else if (slashMatch) {
       sb = Math.round(Number(slashMatch[1].replace(/,/g, '')));
       bb = Math.round(Number(slashMatch[2].replace(/,/g, '')));
       ante = slashMatch[3] ? Math.round(Number(slashMatch[3].replace(/,/g, ''))) : 0;
-      duration = slashMatch[4] ? Math.round(Number(slashMatch[4])) : defaultDuration;
+      duration = slashMatch[4] ? Math.round(Number(slashMatch[4])) : defDur;
     }
 
     if (sb > 0 && bb >= sb) {
@@ -869,8 +913,8 @@ export function parseImportedBlindStructure(rawInput, { defaultDuration = 20 } =
 
 export function buildKeepApartAvoidancePlan(playerIdentity, candidateTables = [], keepApartGroups = []) {
   const id = String(playerIdentity || '').trim().toLowerCase();
-  const tables = Array.isArray(candidateTables) ? candidateTables : [];
-  const groups = Array.isArray(keepApartGroups) ? keepApartGroups : [];
+  const tables = asObjArray(candidateTables);
+  const groups = Array.isArray(keepApartGroups) ? keepApartGroups.filter(Boolean) : [];
 
   const avoidSet = new Set();
   for (const g of groups) {
@@ -885,11 +929,12 @@ export function buildKeepApartAvoidancePlan(playerIdentity, candidateTables = []
   }
 
   const scored = tables.map((t) => {
-    const seatedIds = (Array.isArray(t?.players) ? t.players : [])
+    const seatedIds = (Array.isArray(t.players) ? t.players : [])
+      .filter((p) => p != null)
       .map((p) => String(p?.player_id || p?.player_name || p || '').trim().toLowerCase());
     const conflicts = seatedIds.filter((s) => avoidSet.has(s));
     return {
-      table_number: t.table_number,
+      table_number: t.table_number ?? null,
       player_count: toNum(t.player_count ?? seatedIds.length, 0),
       conflict_count: conflicts.length,
       conflicts,
@@ -916,12 +961,13 @@ export function buildKeepApartAvoidancePlan(playerIdentity, candidateTables = []
 // 13. REAL-TIME FLOOR-VS-CAGE EXCEPTION RADAR
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function evaluateFloorCageExceptions({
-  entries = [],
-  nowMs = Date.now(),
-  unseatedThresholdMinutes = 5,
-} = {}) {
-  const rows = Array.isArray(entries) ? entries.filter(Boolean) : [];
+export function evaluateFloorCageExceptions(rawOpts) {
+  const {
+    entries = [],
+    nowMs = Date.now(),
+    unseatedThresholdMinutes = 5,
+  } = asObj(rawOpts);
+  const rows = asObjArray(entries);
   const cutoffMs = Math.max(1, toNum(unseatedThresholdMinutes, 5)) * 60 * 1000;
 
   const unseatedPaid = [];
@@ -973,7 +1019,9 @@ export function evaluateFloorCageExceptions({
 // 14. QUICKBOOKS / XERO ACCOUNTING GL JOURNAL CSV BUILDER
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function buildAccountingGlJournalCsv(tournament = {}, reconciliation = {}) {
+export function buildAccountingGlJournalCsv(rawTournament, rawReconciliation) {
+  const tournament = asObj(rawTournament);
+  const reconciliation = asObj(rawReconciliation);
   const dateStr = String(tournament?.completed_at || tournament?.scheduled_start || new Date().toISOString()).slice(0, 10);
   const name = tournament?.name || 'Tournament Event';
   const refNo = `TOURN-${String(tournament?.id || 'EVT').slice(0, 8).toUpperCase()}`;

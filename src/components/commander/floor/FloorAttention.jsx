@@ -4,6 +4,7 @@ import Router from 'next/router';
 import { Loader2, X } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { broadcastChange, useCommanderSync } from '../../../lib/commander/useCommanderSync';
+import useDealerRotationSignal from '../../../lib/commander/useDealerRotationSignal';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
 import { createFloorRefresh } from '../../../lib/commander/floorRefresh';
 import { finishFloorOperation, floorOperationKey } from '../../../lib/commander/floorOperationKey';
@@ -154,6 +155,7 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
     };
   }, [enabled, read]);
   useCommanderSync(enabled ? venue : null, onChange, { entities: ['floor_calls', 'dealers', 'games', 'tables', 'displays', 'settings'], poll: POLL });
+  useDealerRotationSignal(enabled ? venue : null, () => refresh());
 
   const handleReconcile = useCallback(async (pending) => {
     const action = pending?.meta?.action;

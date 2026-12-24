@@ -17,6 +17,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { releaseGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { planSessionSettlement, returnUnusedPrepaidMinutes } from '../../../src/lib/commander/sessionSettlement';
 import {
   seatRateComps,
   awardSessionRateComp,
@@ -32,6 +33,11 @@ import {
 
 const SYNTHETIC_SEAT_ID_RE = /^seat-(\d+)-(\d+)$/i;
 const SYNTHETIC_TOURNAMENT_ID_RE = /^tournament-/i;
+const PLAYER_REFERENCE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function stalePlayer(res) {
+    return res.status(409).json({ success: false, code: 'STALE_PLAYER', error: 'This Player Moved Or Left The Seat. Refresh Before Continuing' });
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -61,6 +67,13 @@ export default async function handler(req, res) {
 
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const { session_id, venue_id } = body;
+      const expectedSession = body.expected_session_id || null;
+      const expectedOccupancy = body.expected_occupancy_id || null;
+      if ((expectedSession && !PLAYER_REFERENCE_RE.test(String(expectedSession)))
+          || (expectedOccupancy && !PLAYER_REFERENCE_RE.test(String(expectedOccupancy)))
+          || (expectedSession && expectedOccupancy)) {
+          return res.status(400).json({ success: false, error: 'A Valid Current Player Reference Is Required' });
+      }
       let { table_number, seat_number } = body;
 
       if (!session_id && (!table_number || !seat_number)) {
@@ -121,6 +134,10 @@ export default async function handler(req, res) {
               session = sessions?.[0] || null;
           }
 
+          if ((expectedSession && expectedSession !== session?.id) || (expectedOccupancy && session)
+              || (expectedSession && table_number && Number(table_number) !== Number(session?.table_number))
+              || (expectedSession && seat_number && Number(seat_number) !== Number(session?.seat_number))) return stalePlayer(res);
+
           if (!session) {
               // Fallback: no session record, but seat might still be occupied at THIS venue only
               if (table_number && seat_number) {
@@ -136,23 +153,32 @@ export default async function handler(req, res) {
                           .eq('status', 'occupied')
                           .limit(1);
                       if (seatErr) throw seatErr;
+                      if (expectedOccupancy && expectedOccupancy !== seatRows?.[0]?.occupancy_id) return stalePlayer(res);
 
                       if (seatRows?.[0]) {
                           const seatRow = seatRows[0];
                           if (denyCrossVenue(res, { venue_id: caller.venueId }, seatRow, 'Table Seat')) return;
 
-                          const { error: clearErr } = await getSupabase()
+                          let clearQuery = getSupabase()
                               .from('commander_table_seats')
                               .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
                               .eq('venue_id', resolvedVenueId)
                               .eq('table_number', seatRow.table_number)
                               .eq('seat_number', seatRow.seat_number);
-                          if (clearErr) throw clearErr;
+                          if (expectedOccupancy) {
+                              const { data: cleared, error: clearErr } = await clearQuery.eq('occupancy_id', expectedOccupancy).select('seat_number').maybeSingle();
+                              if (clearErr) throw clearErr;
+                              if (!cleared) return stalePlayer(res);
+                          } else {
+                              const { error: clearErr } = await clearQuery;
+                              if (clearErr) throw clearErr;
+                          }
 
                           noteWrite(await releaseGameSeatForTableSeat(getSupabase(), {
                               venueId: resolvedVenueId,
                               tableNumber: seatRow.table_number,
                               seatNumber: seatRow.seat_number,
+                              memberId: seatRow.member_id,
                           }), 'dealer/player-unseat:commander_seats.update', { venueId: resolvedVenueId });
 
                           broadcastTableSync({
@@ -180,13 +206,11 @@ export default async function handler(req, res) {
           if (denyCrossVenue(res, { venue_id: caller.venueId }, session, 'Table Session')) return;
 
           const now = new Date();
-          const totalAllocatedSeconds = ((session.time_allocated_minutes || 0) + (session.time_added_minutes || 0)) * 60;
           // Billing freezes while paused / on meal break: subtract accumulated paused
           // minutes plus any open paused_at span so players are never overcharged.
           const duration = computeSessionBillableDuration(session, now);
-          const elapsedSeconds = duration.billableSeconds;
-          const unusedSeconds = Math.max(0, totalAllocatedSeconds - elapsedSeconds);
-          const unusedMinutes = Math.floor(unusedSeconds / 60);
+          const settlement = await planSessionSettlement(getSupabase(), session, duration);
+          if (settlement.error) throw settlement.error;
           const elapsedMinutes = duration.billableMinutes;
           const nowIso = duration.endedAtIso;
 
@@ -241,66 +265,10 @@ export default async function handler(req, res) {
           }
           const cashSessionEligible = !isTournamentSession && tableModeVerified;
 
-          let unusedMinutesReturned = 0;
-          const totalFundedMinutes = (session.time_allocated_minutes || 0) + (session.time_added_minutes || 0);
-          if (cashSessionEligible && session.member_id && unusedMinutes > 0 && totalFundedMinutes > 0) {
-              let refundableUnusedMinutes = unusedMinutes;
-              if ((session.time_added_minutes || 0) > 0 && session.started_at) {
-                  try {
-                      const { data: cashPurchases, error: cashPurchasesErr } = await getSupabase()
-                          .from('commander_time_purchases')
-                          .select('minutes_purchased')
-                          .eq('venue_id', session.venue_id)
-                          .eq('member_id', session.member_id)
-                          .eq('payment_method', 'cash_at_table')
-                          .gte('created_at', session.started_at);
-                      if (cashPurchasesErr) {
-                          console.error('[dealer/player-unseat] cash_at_table purchase check failed (capping refund to allocated prepaid minutes):', cashPurchasesErr.message || cashPurchasesErr);
-                          refundableUnusedMinutes = Math.min(unusedMinutes, Math.max(0, session.time_allocated_minutes || 0));
-                      } else if (Array.isArray(cashPurchases) && cashPurchases.length > 0) {
-                          const cashAtTableMinutes = cashPurchases.reduce(
-                              (sum, r) => sum + Math.max(0, Number(r?.minutes_purchased) || 0),
-                              0
-                          );
-                          const prepaidFundedMinutes = Math.max(0, totalFundedMinutes - cashAtTableMinutes);
-                          refundableUnusedMinutes = Math.min(unusedMinutes, prepaidFundedMinutes);
-                      }
-                  } catch (purchaseCheckErr) {
-                      console.error('[dealer/player-unseat] cash_at_table purchase check threw (capping refund to allocated prepaid minutes):', purchaseCheckErr?.message || purchaseCheckErr);
-                      refundableUnusedMinutes = Math.min(unusedMinutes, Math.max(0, session.time_allocated_minutes || 0));
-                  }
-              }
-              if (refundableUnusedMinutes > 0) {
-                  try {
-                      // 2026-07-28 audit fix: was select time_balance_minutes -> add
-                      // in JS -> write the sum back, so a concurrent write between
-                      // the read and the write was erased.
-                      // commander_adjust_member_balances applies
-                      // time_balance_minutes = time_balance_minutes + delta in one
-                      // statement.
-                      const { error: refundError } = await getSupabase()
-                          .rpc('commander_adjust_member_balances', {
-                              p_member_id: session.member_id,
-                              p_comp_delta: 0,
-                              p_time_delta: refundableUnusedMinutes,
-                              p_earned_delta: 0,
-                              p_redeemed_delta: 0
-                          });
-                      if (refundError) {
-                          console.error('[dealer/player-unseat] FAILED to refund unused minutes:', {
-                              session_id: session.id,
-                              member_id: session.member_id,
-                              unused_minutes: refundableUnusedMinutes,
-                              error: refundError.message || refundError
-                          });
-                      } else {
-                          unusedMinutesReturned = refundableUnusedMinutes;
-                      }
-                  } catch (e) {
-                      console.warn('Time return failed (non-fatal):', e.message);
-                  }
-              }
-          }
+          const { returned: unusedMinutesReturned } = await returnUnusedPrepaidMinutes(getSupabase(), {
+              session, plan: settlement, route: 'dealer/player-unseat',
+              tableMode: isTournamentSession ? 'tournament' : tableModeVerified ? 'cash' : 'unverified',
+          });
 
           // Auto-comp: award hourly comps based on play duration (cash games ONLY - NEVER tournaments)
           let compEarned = 0;
@@ -375,6 +343,7 @@ export default async function handler(req, res) {
                   venueId: session.venue_id,
                   tableNumber: session.table_number,
                   seatNumber: session.seat_number,
+                  memberId: session.member_id,
               }), 'dealer/player-unseat:commander_seats.update', { venueId: session.venue_id });
           } catch (e) {
               console.warn('Seat clear failed (non-fatal):', e.message);

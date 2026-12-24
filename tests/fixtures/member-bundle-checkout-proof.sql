@@ -15,11 +15,31 @@ CREATE FUNCTION pg_temp.member(tag text) RETURNS jsonb LANGUAGE sql AS $$
   )
 $$;
 
+-- The clock the caller judged, as pages/api/members/enroll.js sends it.
+CREATE FUNCTION pg_temp.judged(addon jsonb) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT addon || coalesce((SELECT jsonb_build_object('judged', jsonb_build_object('status', t.status, 'current_level', t.current_level,
+      'late_registration_levels', t.late_registration_levels, 'late_reg_open', t.late_reg_open))
+    FROM public.commander_tournaments t WHERE t.id::text = addon->>'tournament_id' AND NOT addon ? 'judged'), '{}'::jsonb)
+$$;
+
+CREATE FUNCTION pg_temp.refused(what text, sale text, tag text, op uuid, expected text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE said text;
+BEGIN
+  BEGIN
+    EXECUTE sale;
+    RAISE EXCEPTION 'FAILED: % was accepted', what;
+  EXCEPTION WHEN SQLSTATE '22023' OR SQLSTATE '23505' THEN GET STACKED DIAGNOSTICS said = MESSAGE_TEXT; END;
+  PERFORM pg_temp.check(said LIKE expected, what || ' said: ' || said);
+  PERFORM pg_temp.check(NOT EXISTS (SELECT 1 FROM commander_members WHERE member_number = 'B-' || tag), 'no member after ' || what);
+  PERFORM pg_temp.check(NOT EXISTS (SELECT 1 FROM commander_cash_transactions WHERE idempotency_key LIKE '%' || op::text), 'no ledger rows after ' || what);
+  PERFORM pg_temp.check(NOT EXISTS (SELECT 1 FROM commander_tournament_entries WHERE id = op), 'no entry after ' || what);
+END $$;
+
 CREATE FUNCTION pg_temp.bundle(tag text, op uuid, addon jsonb, price numeric DEFAULT 120, method text DEFAULT 'cash') RETURNS jsonb
 LANGUAGE sql AS $$
   SELECT public.commander_enroll_member_bundle(
     1, pg_temp.member(tag), '20000000-0000-4000-8000-000000000005', price, method,
-    '90000000-0000-4000-8000-000000000001', 'Cage One', op, DATE '2026-12-13', 'America/Chicago', addon)
+    '90000000-0000-4000-8000-000000000001', 'Cage One', op, DATE '2026-12-13', 'America/Chicago', pg_temp.judged(addon))
 $$;
 
 CREATE FUNCTION pg_temp.drawer(keys text[]) RETURNS jsonb LANGUAGE sql AS $$
@@ -102,13 +122,13 @@ BEGIN
   PERFORM pg_temp.check(e.metadata->>'member_id' = mid::text AND e.metadata ? 'cage_registered_at', 'entry carries the member card');
   PERFORM pg_temp.check(e.total_invested = 120, 'entry total_invested from trigger');
   PERFORM pg_temp.check(e.cashier_staff_id = '90000000-0000-4000-8000-000000000001', 'entry cashier attribution');
-  SELECT * INTO tx FROM commander_cash_transactions WHERE idempotency_key = 'cashier:1:bundle_buyin_' || op;
+  SELECT * INTO tx FROM commander_cash_transactions WHERE idempotency_key = 'tournament_register:' || op;
   PERFORM pg_temp.check(FOUND AND tx.type = 'buy_in' AND tx.amount = 120 AND tx.payment_method = 'card'
     AND tx.tournament_id = e.tournament_id AND tx.processed_by = '90000000-0000-4000-8000-000000000001', 'buy-in cash row');
-  PERFORM pg_temp.check(tx.notes = 'Tournament: Nightly Deep Stack (Buy-In: $100, Fee: $20) (ID: ' || op || ')', 'buy-in note matches the cage format: ' || tx.notes);
+  PERFORM pg_temp.check(tx.notes = '[MEMBER:' || mid || '] Tournament: Nightly Deep Stack (Buy-In: $100, Fee: $20) (ID: ' || op || ')', 'buy-in note matches the cage format: ' || tx.notes);
   PERFORM pg_temp.check((SELECT current_entries FROM commander_tournaments WHERE id = e.tournament_id) = 1, 'tournament entry count updated');
   PERFORM pg_temp.check((SELECT sum(amount) FROM commander_cash_transactions WHERE idempotency_key IN
-    ('cashier:1:enroll_' || op, 'cashier:1:bundle_buyin_' || op)) = 240, 'tournament bundle reconciles to 240');
+    ('cashier:1:enroll_' || op, 'tournament_register:' || op)) = 240, 'tournament bundle reconciles to 240');
 
   r2 := pg_temp.bundle('event', op, '{"kind":"tournament","tournament_id":"30000000-0000-4000-8000-000000000001","price":120}', 120, 'card');
   PERFORM pg_temp.check((r2->>'replayed')::boolean AND (r2#>>'{addon,replayed}')::boolean, 'tournament retry replays both parts');
@@ -170,6 +190,89 @@ BEGIN
     RAISE EXCEPTION 'FAILED: plain enrollment key replayed as a bundle';
   EXCEPTION WHEN SQLSTATE '23505' THEN NULL; END;
   PERFORM pg_temp.check((SELECT count(*) FROM commander_cash_transactions WHERE idempotency_key LIKE '%' || op::text) = 1, 'plain enrollment keeps one ledger row');
+END $$;
+
+-- 4b. The cage's rules since 2026-12-14 (migration 20261224143000).
+DO $$
+DECLARE
+  main text := '30000000-0000-4000-8000-000000000001';
+  op uuid;
+  r jsonb;
+  member jsonb;
+  sale text := 'SELECT public.commander_enroll_member_bundle(1, %L::jsonb, ''20000000-0000-4000-8000-000000000005'', 120, %L, '
+    '''90000000-0000-4000-8000-000000000001'', ''Cage One'', %L, DATE ''2026-12-13'', ''America/Chicago'', %L::jsonb)';
+  entry_addon jsonb := '{"kind":"tournament","tournament_id":"30000000-0000-4000-8000-000000000001","price":120}';
+  seat_addon jsonb := '{"kind":"seat_time","minutes":180,"price":30}';
+  drawer uuid;
+BEGIN
+  -- Late registration: a paused event takes the entry, a hand-closed one does not.
+  r := pg_temp.bundle('paused', gen_random_uuid(), '{"kind":"tournament","tournament_id":"30000000-0000-4000-8000-000000000005","price":120}');
+  PERFORM pg_temp.check(r#>>'{addon,entry,status}' = 'registered', 'a paused event takes a late entry');
+  UPDATE commander_tournaments SET late_reg_open = false WHERE id = '30000000-0000-4000-8000-000000000005';
+  op := gen_random_uuid();
+  PERFORM pg_temp.refused('closed by hand', format('SELECT pg_temp.bundle(%L, %L, %L)', 'handclosed', op,
+    '{"kind":"tournament","tournament_id":"30000000-0000-4000-8000-000000000005","price":120}'), 'handclosed', op, 'Registration Is Closed');
+
+  -- The level the caller judged moved, or it judged nothing.
+  UPDATE commander_tournaments SET status = 'running', current_level = 6, late_registration_levels = 6 WHERE id = main::uuid;
+  member := pg_temp.judged(entry_addon);
+  UPDATE commander_tournaments SET current_level = 7 WHERE id = main::uuid;
+  op := gen_random_uuid();
+  PERFORM pg_temp.refused('level moved', format('SELECT pg_temp.bundle(%L, %L, %L)', 'moved', op, member), 'moved', op, 'The Tournament Just Changed%');
+  op := gen_random_uuid();
+  PERFORM pg_temp.refused('nothing judged', format('SELECT pg_temp.bundle(%L, %L, %L)', 'unjudged', op, entry_addon || '{"judged":null}'), 'unjudged', op, 'The Tournament Just Changed%');
+  UPDATE commander_tournaments SET status = 'registration', current_level = 0 WHERE id = main::uuid;
+
+  -- Someone is waiting: a new buy-in does not pass them.
+  INSERT INTO commander_tournament_entries (tournament_id, player_name, status) VALUES (main::uuid, 'First In Line', 'alternate');
+  op := gen_random_uuid();
+  PERFORM pg_temp.refused('alternates waiting', format('SELECT pg_temp.bundle(%L, %L, %L)', 'jumper', op, entry_addon), 'jumper', op, 'Alternates Are Waiting For Seats');
+  DELETE FROM commander_tournament_entries WHERE player_name = 'First In Line';
+
+  -- Cash on an expired ID is not sold here; another payment method is.
+  member := pg_temp.member('oldid') || '{"id_expiry":"2020-01-01"}';
+  op := gen_random_uuid();
+  PERFORM pg_temp.refused('cash buy-in on an expired ID', format(sale, member, 'cash', op, pg_temp.judged(entry_addon)), 'oldid', op, 'This ID Is Expired%');
+  PERFORM pg_temp.refused('cash time on an expired ID', format(sale, member, 'cash', op, seat_addon), 'oldid', op, 'This ID Is Expired%');
+  EXECUTE format(sale, member, 'card', op, seat_addon);
+  PERFORM pg_temp.check((SELECT time_balance_minutes FROM commander_members WHERE member_number = 'B-oldid') = 180, 'a card payment on an expired ID is sold');
+
+  -- Excluded by account, by an earlier card with the same phone, or everywhere.
+  INSERT INTO commander_self_exclusions (venue_id, player_id) VALUES (1, 'e1000000-0000-4000-8000-000000000001');
+  INSERT INTO commander_self_exclusions (venue_id, player_id, scope) VALUES (2, 'e1000000-0000-4000-8000-000000000002', 'network');
+  INSERT INTO commander_self_exclusions (venue_id, player_id) VALUES (2, 'e1000000-0000-4000-8000-000000000003');
+  INSERT INTO commander_self_exclusions (venue_id, player_id, lifted_at) VALUES (1, 'e1000000-0000-4000-8000-000000000003', now());
+  op := gen_random_uuid();
+  PERFORM pg_temp.refused('excluded here', format(sale, pg_temp.member('exclhere') || '{"user_id":"e1000000-0000-4000-8000-000000000001"}', 'cash', op, seat_addon), 'exclhere', op, 'Cannot Enroll%');
+  PERFORM pg_temp.refused('excluded everywhere', format(sale, pg_temp.member('exclnet') || '{"user_id":"e1000000-0000-4000-8000-000000000002"}', 'cash', op, seat_addon), 'exclnet', op, 'Cannot Enroll%');
+  EXECUTE format(sale, pg_temp.member('exclother') || '{"user_id":"e1000000-0000-4000-8000-000000000003"}', 'cash', op, seat_addon);
+  INSERT INTO commander_members (id, venue_id, first_name, membership_tier, phone) VALUES ('e2000000-0000-4000-8000-000000000001', 1, 'Earlier', 'daily', '(555) 123-9876');
+  INSERT INTO commander_self_exclusions (venue_id, member_id) VALUES (1, 'e2000000-0000-4000-8000-000000000001');
+  op := gen_random_uuid();
+  PERFORM pg_temp.refused('excluded on an earlier card', format(sale, pg_temp.member('exclphone') || '{"phone":"+15551239876"}', 'cash', op, seat_addon), 'exclphone', op, 'Cannot Enroll%');
+
+  -- One live entry for one player: the second sale leaves nothing behind.
+  member := pg_temp.member('twice') || '{"user_id":"e1000000-0000-4000-8000-000000000009"}';
+  INSERT INTO profiles (id) VALUES ('e1000000-0000-4000-8000-000000000009');
+  INSERT INTO commander_tournament_entries (tournament_id, player_id, player_name, status) VALUES (main::uuid, 'e1000000-0000-4000-8000-000000000009', 'Twice', 'registered');
+  op := gen_random_uuid();
+  PERFORM pg_temp.refused('already registered', format(sale, member, 'cash', op, pg_temp.judged(entry_addon)), 'twice', op, '%uq_commander_entries_live_player%');
+
+  -- Every row of the sale lands in the open drawer of the person who took it.
+  INSERT INTO commander_cashier_drawers (venue_id, business_date, staff_id, staff_name, opening_cash, opened_by, idempotency_key)
+    VALUES (1, DATE '2026-12-13', '90000000-0000-4000-8000-000000000001', 'Cage One', 200, '90000000-0000-4000-8000-000000000001', 'drawer-1') RETURNING id INTO drawer;
+  op := gen_random_uuid();
+  PERFORM pg_temp.bundle('drawer', op, entry_addon);
+  PERFORM pg_temp.check((SELECT count(*) FROM commander_cash_transactions WHERE idempotency_key LIKE '%' || op::text AND drawer_id = drawer) = 2, 'both rows are in the cashier drawer');
+  PERFORM pg_temp.check((SELECT count(*) FROM commander_cash_transactions WHERE idempotency_key LIKE '%' || op::text
+    AND notes LIKE '%[MEMBER:' || (SELECT id FROM commander_members WHERE member_number = 'B-drawer') || ']%') = 2, 'both rows name the member');
+
+  -- Sold, then cancelled and refunded: a repeat does not read as registered.
+  UPDATE commander_tournament_entries SET status = 'cancelled' WHERE id = op;
+  BEGIN
+    PERFORM pg_temp.bundle('drawer', op, entry_addon);
+    RAISE EXCEPTION 'FAILED: a cancelled registration replayed as sold';
+  EXCEPTION WHEN SQLSTATE '22023' THEN NULL; END;
 END $$;
 
 -- 5. Grants, definer, search_path, and the live-proof predicate.

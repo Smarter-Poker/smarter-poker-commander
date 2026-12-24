@@ -2,9 +2,14 @@
  * Promote Alternate API
  * POST /api/commander/tournaments/[id]/entries/[entryId]/promote
  *
- * Seats a waiting alternate. Body may specify { table_number, seat_number };
- * otherwise the first open seat (least-occupied table) is assigned.
- * The alternate paid at sign-up, so no money moves here.
+ * The Tournament Director seats a waiting alternate (owner ruling 2026-12-23).
+ * This is the ONLY way an alternate gets a chair: no bust, cancellation, move
+ * or tablet does it. Body: { table_number, seat_number, expected_table_id };
+ * with no seat named, the first open seat on the emptiest table is used.
+ *
+ * The player arrives at the table unverified, so the dealer checks the receipt
+ * or the ID when they sit down. An unpaid alternate is refused: the tablet
+ * would not show them, and the chair would look empty with someone in it.
  */
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../../src/lib/commander/auth';
@@ -15,11 +20,14 @@ import {
   sendPushNotification,
   isOneSignalConfigured
 } from '../../../../../../src/lib/commander/pushNotifications';
-import { claimOpenSeat, LIVE_SEAT_STATUSES } from '../../../../../../src/lib/commander/tournamentSeating';
+import { claimOpenSeat } from '../../../../../../src/lib/commander/tournamentSeating';
 import { sendSeatNotification } from '../../../../../../src/lib/commander/twilio';
 import { seatConflictResponse, isUniqueViolation, conflictError } from '../../../../../../src/lib/commander/dbErrors';
 import { notifyNextAlternates } from '../../../../../../src/lib/commander/alternateNotifications';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
+import { denyNonDirector } from '../../../../../../src/lib/commander/tournamentRoles';
+import { isBeforeStart, readAlternates, readFloorSeats } from '../../../../../../src/lib/commander/alternateQueue';
+import { isTableSeatPaid, unpaidSeatError } from '../../../../../../src/lib/commander/tournamentEntryPaid';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../../../../src/lib/commander/tableTabletAuth';
 
@@ -31,6 +39,26 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+const refuse = (res, status, code, message) => res.status(status).json({ success: false, error: { code, message } });
+
+/** The bust that opened this chair, so an undo can say who took it. */
+async function bustThatOpened(tournamentId, table, seat) {
+  const { data, error } = await getSupabase()
+    .from('commander_tournament_entries')
+    .select('id, metadata')
+    .eq('tournament_id', tournamentId)
+    .eq('status', 'eliminated')
+    .order('eliminated_at', { ascending: false })
+    .limit(100);
+  if (error) {
+    console.warn('[promote.js] bust lookup failed:', error.message || error);
+    return null;
+  }
+  const match = (data || []).find(({ metadata }) =>
+    Number(metadata?.seat_at_bust?.table) === table && Number(metadata?.seat_at_bust?.seat) === seat);
+  return match?.id || null;
 }
 
 export default async function handler(req, res) {
@@ -45,19 +73,19 @@ export default async function handler(req, res) {
     }
     if (!applyRateLimit(req, res, LIMITS.write)) return;
     const staff = await guardStaff(req, res);
-    if (!staff) return;
+    if (!staff || denyNonDirector(res, staff)) return;
 
     const { id: tournamentId, entryId } = req.query;
 
     const [{ data: tournament, error: tournamentErr }, { data: entry, error: entryErr }] = await Promise.all([
       getSupabase()
         .from('commander_tournaments')
-        .select('id, venue_id, name, status, starting_chips, late_registration_levels, current_level')
+        .select('id, venue_id, name, status, starting_chips, max_entries, buyin_amount, buyin_fee, bounty_amount')
         .eq('id', tournamentId)
         .maybeSingle(),
       getSupabase()
         .from('commander_tournament_entries')
-        .select('id, player_id, player_name, status')
+        .select('id, player_id, player_name, status, current_chips, payment_method, cashier_staff_id, metadata')
         .eq('id', entryId)
         .eq('tournament_id', tournamentId)
         .maybeSingle()
@@ -95,102 +123,125 @@ export default async function handler(req, res) {
       });
     }
 
-    let tableNumber = Number(req.body?.table_number) || null;
-    let seatNumber = Number(req.body?.seat_number) || null;
+    if (!isTableSeatPaid(entry, tournament)) {
+      return res.status(409).json({ success: false, error: unpaidSeatError(entry.player_name) });
+    }
+
+    const [queue, floor] = await Promise.all([
+      readAlternates(getSupabase(), tournamentId),
+      readFloorSeats(getSupabase(), tournament),
+    ]);
+    const queuePosition = queue.findIndex((e) => e.id === entryId) + 1 || null;
+    const stamp = { seated_from_alternates_at: new Date().toISOString(), seated_from_alternates_by: staff.id };
+
+    // Before the start with no tables assigned there is no chair to pick. The
+    // player joins the field and gets a seat at the draw like everyone else.
+    if (!floor.tables.length && isBeforeStart(tournament)) {
+      if (tournament.max_entries && floor.live >= tournament.max_entries) {
+        return refuse(res, 409, 'FIELD_FULL', 'The Field Is Still Full. A Player Has To Cancel First.');
+      }
+      const { data: joined, error: joinErr } = await getSupabase()
+        .from('commander_tournament_entries')
+        .update({ status: 'registered', metadata: { ...(entry.metadata || {}), ...stamp } })
+        .eq('id', entryId)
+        .eq('tournament_id', tournamentId)
+        .eq('status', 'alternate')
+        .select()
+        .maybeSingle();
+      if (joinErr) throw joinErr;
+      if (!joined) return refuse(res, 409, 'ALREADY_PROMOTED', 'Alternate Was Already Seated By Another Client');
+      await logAction({ action: 'promote_alternate', category: 'tournament' }, {
+        venueId: tournament.venue_id, staffId: staff.id, targetId: entryId,
+        targetType: 'commander_tournament_entries', targetName: entry.player_name || 'Player',
+        metadata: { tournament_id: tournamentId, queue_position: queuePosition, joined_field: true }, req
+      });
+      notifyNextAlternates(getSupabase(), tournament);
+      return res.status(200).json({
+        success: true,
+        data: { entry: joined, message: `${entry.player_name || 'Player'} Is In The Field. They Get A Seat At The Draw.` }
+      });
+    }
+
+    // A chair owed to a player already in the field is not open.
+    if (floor.tables.length && floor.open <= floor.unseated) {
+      return floor.open > 0
+        ? refuse(res, 409, 'SEATS_HELD', 'The Open Seats Belong To Registered Players Without A Seat. Seat Them First Or Add A Table.')
+        : refuse(res, 409, 'NO_OPEN_SEATS', 'No Open Seats. A Player Has To Bust, Or Add A Table.');
+    }
+
+    let tableNumber = null;
+    let seatNumber = null;
     let promoted = null;
 
-    if (tableNumber && seatNumber) {
-      // Explicit seat: verify it is open.
-      const { data: occupant, error: occupantErr } = await getSupabase()
-        .from('commander_tournament_entries')
-        .select('id')
-        .eq('tournament_id', tournamentId)
-        .eq('table_number', tableNumber)
-        .eq('seat_number', seatNumber)
-        // SEAT OCCUPANCY: LIVE_SEAT_STATUSES mirrors the uq_commander_entries_live_seat
-        // index exactly. 'registered' holds a chair - omitting it made this probe
-        // report a taken seat as free, and the index then raised a 23505 the floor
-        // saw as a phantom "another device filled it first". 'bagged' holds none.
-                .in('status', LIVE_SEAT_STATUSES)
-        .neq('id', entryId)
-        .maybeSingle();
-      if (occupantErr) {
-        console.error('[promote.js] Seat occupancy lookup error:', occupantErr.message || occupantErr);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Database Error' }
-        });
+    if (req.body?.table_number != null || req.body?.seat_number != null) {
+      tableNumber = Number(req.body?.table_number);
+      seatNumber = Number(req.body?.seat_number);
+      if (!Number.isInteger(tableNumber) || tableNumber < 1 || !Number.isInteger(seatNumber) || seatNumber < 1) {
+        return refuse(res, 400, 'VALIDATION_ERROR', 'Choose Both A Table And A Seat');
       }
-      if (occupant) {
-        return res.status(409).json({
-          success: false,
-          error: { code: 'SEAT_OCCUPIED', message: 'That Seat Is Occupied' }
-        });
+      const table = floor.tables.find((t) => Number(t.table_number) === tableNumber);
+      const expectedId = req.body?.expected_table_id;
+      if (!table || seatNumber > (Number(table.max_seats) || 9) || (expectedId && expectedId !== table.id)) {
+        return refuse(res, 409, 'TABLE_CHANGED', 'That Table Changed. Choose The Seat Again.');
       }
-      // Explicit seat requested and verified free: claim it directly, but only
-      // while the entry is still an alternate (guards a double-tap).
-      const { data: promotedExplicit, error: explicitError } = await getSupabase()
+      // uq_commander_entries_live_seat decides who gets the chair; the status
+      // filter stops a double tap.
+      const { data: seated, error: seatError } = await getSupabase()
         .from('commander_tournament_entries')
         .update({
           status: 'seated',
           table_number: tableNumber,
           seat_number: seatNumber,
-          current_chips: tournament.starting_chips || 0
+          ...(Number(entry.current_chips) > 0 ? {} : { current_chips: Number(tournament.starting_chips) || 0 })
         })
         .eq('id', entryId)
         .eq('tournament_id', tournamentId)
         .eq('status', 'alternate')
         .select()
         .maybeSingle();
-      // The occupancy probe above is a read. uq_commander_entries_live_seat
-      // rejects the second writer with 23505, which used to bubble out of here
-      // as an opaque 500 with the alternate still on the list.
-      if (explicitError) {
-        if (seatConflictResponse(res, explicitError, {
+      if (seatError) {
+        if (seatConflictResponse(res, seatError, {
           tableNumber, seatNumber, playerName: entry.player_name, action: 'Alternate Seating'
         })) return;
-        throw explicitError;
+        throw seatError;
       }
-      if (!promotedExplicit) {
-        return res.status(409).json({
-          success: false,
-          error: { code: 'ALREADY_PROMOTED', message: 'Alternate Was Already Seated By Another Client' }
-        });
-      }
-      promoted = promotedExplicit;
+      if (!seated) return refuse(res, 409, 'ALREADY_PROMOTED', 'Alternate Was Already Seated By Another Client');
+      promoted = seated;
     } else {
-      // Atomic: the seat is chosen and claimed in one locked statement, so two
-      // simultaneous promotions can never be handed the same seat.
+      // The seat is chosen and claimed in one locked statement, so two
+      // Directors can never be handed the same chair.
       const seat = await claimOpenSeat(getSupabase(), tournamentId, entryId, 'alternate');
       if (!seat) {
-        return res.status(409).json({
-          success: false,
-          error: { code: 'NO_OPEN_SEATS', message: 'No Open Seats Available, Or The Alternate Was Just Seated. Break A Seat Free Or Add A Table.' }
-        });
+        return refuse(res, 409, 'NO_OPEN_SEATS', 'No Open Seats Available, Or The Alternate Was Just Seated. Break A Seat Free Or Add A Table.');
       }
       tableNumber = seat.table_number;
       seatNumber = seat.seat_number;
-      const { data: claimed, error: claimedErr } = await getSupabase()
-        .from('commander_tournament_entries')
-        .select()
-        .eq('id', entryId)
-        .maybeSingle();
-      if (claimedErr) {
-        console.error('[promote.js] Claimed entry lookup error:', claimedErr.message || claimedErr);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Database Error' }
-        });
-      }
-      promoted = claimed;
     }
 
-    if (!promoted) {
-      return res.status(409).json({
-        success: false,
-        error: { code: 'ALREADY_PROMOTED', message: 'Alternate Was Already Seated By Another Client' }
-      });
-    }
+    // Who seated them and which bust opened the chair. Any check from before
+    // they had a seat is dropped: the dealer verifies at the table.
+    const {
+      verified_at: _at, verified_by: _by, verified_by_staff_id: _staff, verified_method: _method,
+      incoming_move: _move, ...keptMeta
+    } = entry.metadata || {};
+    const openedBy = await bustThatOpened(tournamentId, tableNumber, seatNumber);
+    const { data: stamped, error: stampErr } = await getSupabase()
+      .from('commander_tournament_entries')
+      .update({ metadata: { ...keptMeta, ...stamp, ...(openedBy ? { promoted_for_entry: openedBy } : {}) } })
+      .eq('id', entryId)
+      .eq('tournament_id', tournamentId)
+      .select()
+      .maybeSingle();
+    if (stampErr) console.warn('[promote.js] seat stamp failed:', stampErr.message || stampErr);
+    promoted = stamped || promoted || { ...entry, status: 'seated', table_number: tableNumber, seat_number: seatNumber };
+
+    // The tablet first: the dealer sees them before they reach the table.
+    broadcastTableSync({
+      venueId: tournament.venue_id,
+      tournamentId,
+      tableNumber,
+      reason: 'promote_alternate',
+    });
 
     if (promoted.player_id && isOneSignalConfigured()) {
       sendPushNotification({
@@ -213,23 +264,17 @@ export default async function handler(req, res) {
       targetId: entryId,
       targetType: 'commander_tournament_entries',
       targetName: entry.player_name || 'Player',
-      metadata: { tournament_id: tournamentId, table_number: tableNumber, seat_number: seatNumber },
+      metadata: { tournament_id: tournamentId, table_number: tableNumber, seat_number: seatNumber, queue_position: queuePosition },
       req
     });
 
 
     // SMS notification when the player has a phone number on the entry.
-    // 2026-08-20 fix: the first version of this block called
-    // sendSeatNotification without importing it, which threw a ReferenceError
-    // and 500'd every promotion for a player with a phone. Import added, real
-    // venue name fetched, and the send made fire-and-forget so a Twilio
-    // outage can never fail the seating itself.
+    // Awaited inside a non-fatal try/catch so Vercel serverless never freezes
+    // before the relay HTTP request completes, while a Twilio outage still
+    // cannot fail the seating itself.
     if (promoted.player_phone) {
-      (async () => {
-        // 2026-08-20 audit fix: this read `venues`, whose id is a UUID and which
-        // holds zero rows. commander_tournaments.venue_id is an INTEGER FK to
-        // poker_venues, so the comparison was a type error, the error was
-        // discarded, and every seat-ready SMS said "Your Poker Room".
+      try {
         const { data: venue, error: venueErr } = await getSupabase()
           .from('poker_venues')
           .select('name')
@@ -244,22 +289,18 @@ export default async function handler(req, res) {
           `${tournament.name} (Table ${tableNumber}, Seat ${seatNumber})`,
           { timeout: 5 }
         );
-      })().catch(err => console.warn('[promote.js] SMS notification failed:', err?.message || err));
+      } catch (err) {
+        console.warn('[promote.js] SMS notification failed:', err?.message || err);
+      }
     }
 
 
-    broadcastTableSync({
-      venueId: tournament.venue_id,
-      tournamentId,
-      tableNumber,
-      reason: 'promote_alternate',
-    });
 
     return res.status(200).json({
       success: true,
       data: {
         entry: promoted,
-        message: `Alternate Seated At Table ${tableNumber}, Seat ${seatNumber}.`
+        message: `${entry.player_name || 'Alternate'} Seated At Table ${tableNumber}, Seat ${seatNumber}. The Dealer Verifies Them When They Sit Down.`
       }
     });
   } catch (err) {

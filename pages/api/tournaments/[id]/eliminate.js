@@ -12,22 +12,25 @@ import {
   sendPushNotification,
   isOneSignalConfigured
 } from '../../../../src/lib/commander/pushNotifications';
+import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 import { checkAndExecuteAutoBreak } from '../../../../src/lib/commander/tournamentAutoBreak';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../../src/lib/commander/audit';
-import { promoteNextAlternate } from '../../../../src/lib/commander/tournamentSeating';
-import { notifyNextAlternates } from '../../../../src/lib/commander/alternateNotifications';
-import { isUniqueViolation, conflictError, conflictMessage } from '../../../../src/lib/commander/dbErrors';
+import { alternatesWaiting } from '../../../../src/lib/commander/alternateQueue';
+import { isUniqueViolation, isStaleWrite, conflictError, conflictMessage } from '../../../../src/lib/commander/dbErrors';
 // Shared pure payout-math helpers (same math the payout screen uses, so the
 // winner's payout here always matches position 1 there).
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
 import { releaseEventTables } from '../../../../src/lib/commander/releaseEventTables';
+import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { recordedDealRow, dealSavedForFirst } from '../../../../src/lib/commander/recordedDeal';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { enqueueRecordedBustPayout } from '../../../../src/lib/commander/tournamentPayoutReceipt.server';
 import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor, recordPayoutsLocked, awardTournamentPoints } from './payout';
-import { applyKnockoutBounty, hasBounties } from '../../../../src/lib/commander/tournamentBounty';
+import { adjustKnockoutCount, applyKnockoutBounty, hasBounties } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { denyTableStaff } from '../../../../src/lib/commander/tournamentRoles';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { isWithinConfiguredRegistrationWindow } from '../../../../src/lib/parseBlindStructure';
@@ -36,8 +39,9 @@ import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { resolveAuditActor } from '../../../../src/lib/commander/auditActor';
 import {
-  resolveSimultaneousBubbleBusts,
   detectMilestoneQualifiers,
+  buildBustToCashConversionOffer,
+  evaluateBubbleProtectionAndVipAlerts,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 
 
@@ -51,14 +55,37 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: any active staff session for THIS venue (guardStaff + denyCrossVenue).
-// NOT role-gated. This header used to claim "requires manager or owner
+// Auth: an active staff session for THIS venue (guardStaff + denyCrossVenue).
+// Mystery draws also require table access. This header used to claim "requires manager or owner
 // role"; neither guardStaff nor guardWriteStaff performs any role check,
 // so every role in commander_staff - including dealer and brush - passes.
 // Stated accurately rather than aspirationally: a comment that overstates
 // the guard is worse than none, because the next reader trusts it.
 // Whether the cash-taking routes SHOULD be manager-only is a product
 // decision, not a bug fix - see .agent/audits/.
+function resolvePlacesPaid(tourney) {
+  let rawStruct = tourney?.payout_structure;
+  if (typeof rawStruct === 'string' && rawStruct.trim()) {
+    try {
+      rawStruct = JSON.parse(rawStruct);
+    } catch {
+      rawStruct = null;
+    }
+  }
+  if (Array.isArray(rawStruct)) {
+    const validEntries = rawStruct.filter(
+      (row) =>
+        row &&
+        typeof row === 'object' &&
+        (Number(row.place ?? row.position) > 0 ||
+          Number(row.percentage ?? row.pct) > 0 ||
+          Number(row.amount) > 0)
+    );
+    if (validEntries.length > 0) return validEntries.length;
+  }
+  return Number(tourney?.settings?.places_paid) || Number(tourney?.paying_places) || 0;
+}
+
 async function awardSeasonPointsForFinishedEvent(tournament, tournamentId) {
   try {
     const { data: placed, error: placedErr } = await getSupabase()
@@ -110,7 +137,6 @@ export default async function handler(req, res) {
       // Staff is already validated by guardWriteStaff at the handler level
 
       const {
-        action,
         entry_id,
         eliminated_by_id,
         eliminated_by_entry_id,
@@ -118,152 +144,6 @@ export default async function handler(req, res) {
         retry_payout_receipt,
         expected_seat,
       } = req.body || {};
-
-      // Wave 3: TDA Rule #17 simultaneous Hand-For-Hand multi-table bubble bust resolution
-      if (typeof action === 'string' && action.trim().toLowerCase() === 'resolve_h4h_busts') {
-        const {
-          busted_players,
-          payout_slots,
-          next_paid_position,
-          tie_break_mode,
-        } = req.body || {};
-
-        if (!Array.isArray(busted_players) || busted_players.length === 0) {
-          return res.status(400).json({
-            success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'busted_players Array Is Required' },
-          });
-        }
-
-        const { data: h4hTournament, error: h4hTErr } = await getSupabase()
-          .from('commander_tournaments')
-          .select('*')
-          .eq('id', tournamentId)
-          .maybeSingle();
-
-        if (h4hTErr || !h4hTournament) {
-          return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-        }
-        if (denyCrossVenue(res, _g, h4hTournament)) return;
-
-        const resolution = resolveSimultaneousBubbleBusts(busted_players, {
-          payoutSlots: Array.isArray(payout_slots) ? payout_slots : [],
-          nextPaidPosition: next_paid_position ?? 1,
-          tieBreakMode: tie_break_mode || 'starting_stack',
-        });
-
-        const placementEntryIds = resolution.placements
-          .map((p) => p.entry_id)
-          .filter(Boolean)
-          .map(String);
-
-        let persistedCount = 0;
-        let payoutWriteFailure = null;
-
-        if (placementEntryIds.length > 0) {
-          const { data: matchedEntries, error: matchErr } = await getSupabase()
-            .from('commander_tournament_entries')
-            .select('id, tournament_id, status, current_chips, metadata')
-            .eq('tournament_id', tournamentId)
-            .in('id', placementEntryIds);
-
-          if (matchErr) {
-            console.error('[eliminate.js] h4h entries lookup failed:', matchErr.message || matchErr);
-            return res.status(500).json({
-              success: false,
-              error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Simultaneous Bust Entries' },
-            });
-          }
-
-          const matchedById = new Map((matchedEntries || []).map((e) => [String(e.id), e]));
-          const validPlacements = resolution.placements.filter((p) => p.entry_id && matchedById.has(String(p.entry_id)));
-
-          if (validPlacements.length > 0) {
-            const payoutRows = validPlacements.map((p) => ({
-              entry_id: String(p.entry_id),
-              finish_position: p.finish_position,
-              payout_amount: p.payout_amount,
-              payout_position: p.payout_amount > 0 ? p.finish_position : null,
-              status: 'eliminated',
-            }));
-
-            const lockedOut = await recordPayoutsLocked(getSupabase(), tournamentId, payoutRows);
-            if (lockedOut.refused) {
-              return res.status(lockedOut.refused.status).json(lockedOut.refused.body);
-            }
-
-            const resolvedAt = new Date().toISOString();
-            for (const p of validPlacements) {
-              const baseEntry = matchedById.get(String(p.entry_id));
-              const prevMeta = (baseEntry?.metadata && typeof baseEntry.metadata === 'object' && !Array.isArray(baseEntry.metadata))
-                ? baseEntry.metadata
-                : {};
-              const { error: metaErr } = await getSupabase()
-                .from('commander_tournament_entries')
-                .update({
-                  current_chips: 0,
-                  table_number: null,
-                  seat_number: null,
-                  eliminated_at: resolvedAt,
-                  metadata: {
-                    ...prevMeta,
-                    h4h_simultaneous_bust: true,
-                    h4h_rule_note: p.rule_note,
-                    pre_hand_chips: p.pre_hand_chips,
-                    resolved_at: resolvedAt,
-                  },
-                })
-                .eq('id', p.entry_id)
-                .eq('tournament_id', tournamentId);
-              if (metaErr) {
-                console.warn('[eliminate.js] h4h metadata update warning:', metaErr.message || metaErr);
-                payoutWriteFailure = 'One Or More Entry Metadata Updates Failed';
-              } else {
-                persistedCount += 1;
-              }
-            }
-
-            broadcastTableSync({
-              venueId: h4hTournament.venue_id,
-              tournamentId,
-              tableNumber: null,
-              reason: 'h4h_busts_resolved',
-            });
-          }
-        }
-
-        let milestoneQualifiers;
-        if (
-          String(h4hTournament.tournament_type || '').toLowerCase() === 'satellite'
-          && Number(h4hTournament.settings?.milestone_chip_target) > 0
-        ) {
-          const { rows: liveSatEntries } = await readAllPages(
-            () => getSupabase()
-              .from('commander_tournament_entries')
-              .select('id, player_id, player_name, status, table_number, seat_number, current_chips, metadata')
-              .eq('tournament_id', tournamentId)
-              .in('status', LIVE_ENTRY_STATUSES),
-            { maxRows: 50000 }
-          );
-          milestoneQualifiers = detectMilestoneQualifiers(
-            liveSatEntries || [],
-            Number(h4hTournament.settings.milestone_chip_target)
-          );
-        }
-
-        return res.status(200).json({
-          success: true,
-          data: {
-            resolution,
-            placements: resolution.placements,
-            mode: resolution.mode,
-            total_pool_distributed: resolution.totalPoolDistributed,
-            persisted_count: persistedCount,
-            payoutWriteFailure,
-            ...(milestoneQualifiers !== undefined ? { milestone_qualifiers: milestoneQualifiers } : {}),
-          },
-        });
-      }
 
       if (!entry_id) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Entry ID Required' } });
@@ -321,6 +201,9 @@ export default async function handler(req, res) {
         const response = { success: true, data: { payout_receipt: printed.job } };
         return res.status(200).json(response);
       }
+
+      const mystery = String(tournament.tournament_type || '').trim().toLowerCase() === 'mystery_bounty';
+      if (mystery && denyTableStaff(res, _g)) return;
 
       if (entry.status === 'eliminated') {
         return res.status(400).json({ success: false, error: { code: 'ALREADY_ELIMINATED', message: 'Player Already Eliminated' } });
@@ -449,6 +332,19 @@ export default async function handler(req, res) {
         killerEntry = killerById || killerBySeat;
       }
 
+      if (mystery && killerEntry && (
+        !(Number(entry.table_number) > 0)
+        || Number(killerEntry.table_number) !== Number(entry.table_number)
+        || !(Number(killerEntry.seat_number) > 0)
+        || Number(killerEntry.seat_number) === Number(entry.seat_number)
+        || (entry.player_id && killerEntry.player_id === entry.player_id)
+      )) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'MYSTERY_WINNER_INVALID', message: 'Choose A Different Live Player At This Table.' },
+        });
+      }
+
       const resolvedEliminatorEntryId = killerEntry?.id || null;
 
       // Count remaining players to determine finish position (this entry
@@ -467,12 +363,23 @@ export default async function handler(req, res) {
       // counts the field, picks the highest unclaimed place and performs the
       // elimination in ONE statement behind a lock on the tournament row, so
       // concurrent busts serialize instead of colliding.
-      const { data: claimRows, error: claimError } = await getSupabase()
-        .rpc('commander_claim_finish_position', {
+      // The mystery wrapper checks the gate and both seats under the same
+      // tournament lock, then claims the finish and queues one draw together.
+      // Never fall back to a plain claim after a refusal or lost reply.
+      const { data: claimRows, error: claimError } = await (mystery
+        ? getSupabase().rpc('commander_claim_mystery_finish', {
+          p_entry_id: entry_id,
+          p_tournament_id: tournamentId,
+          p_eliminated_by: resolvedEliminatorEntryId,
+          p_table_number: entry.table_number ?? null,
+          p_seat_number: entry.seat_number ?? null,
+          p_winner_seat: killerEntry?.seat_number ?? null,
+        })
+        : getSupabase().rpc('commander_claim_finish_position', {
           p_entry_id: entry_id,
           p_tournament_id: tournamentId,
           p_eliminated_by: resolvedEliminatorEntryId
-        });
+        }));
 
       // uq_commander_entries_finish_position now rejects a duplicate place. The
       // RPC walks down from the field count looking for a free place, so a
@@ -480,6 +387,18 @@ export default async function handler(req, res) {
       // instant. Retrying the bust is correct and safe, so say that instead of
       // returning an opaque 500.
       if (claimError) {
+        if (mystery) {
+          const code = claimError.message;
+          const reasons = {
+            MYSTERY_WINNER_REQUIRED: 'Select The Player Who Won The Knockout On The Table Tablet.',
+            MYSTERY_WINNER_INVALID: 'Refresh The Table And Select The Knockout Winner Again.',
+            MYSTERY_SEAT_CHANGED: 'A Player Changed Seats. Refresh The Table Before Eliminating.',
+            MYSTERY_POOL_EMPTY: 'No Mystery Prizes Remain. Ask The Tournament Director To Check The Vault.',
+          };
+          if (Object.hasOwn(reasons, code)) {
+            return res.status(409).json({ success: false, error: { code, message: reasons[code] } });
+          }
+        }
         if (isUniqueViolation(claimError)) {
           return res.status(409).json({
             success: false,
@@ -504,17 +423,12 @@ export default async function handler(req, res) {
       // payout.js so the amounts always agree) ──
       // collected = entries*buyin + rebuys*rebuy_amount + addons*addon_amount;
       // pool = actual_prizepool when set, else max(collected, guaranteed_pool).
-      const [totalEntries, totalRebuys, totalAddons] = await Promise.all([
-        getTotalEntries(tournamentId),
-        getTotalRebuys(tournamentId),
-        getTotalAddons(tournamentId)
-      ]);
+      const poolCounts = await readPrizePoolCounts(tournamentId);
+      const totalEntries = poolCounts.entries;
       // The bounty slice of each buy-in is NOT prize money (house rule:
       // charge = buyin + fee, prize = buyin - bounty), so collectedPrizePool
       // takes it out for bounty and PKO events.
-      const collectedPool = collectedPrizePool(tournament, {
-        entries: totalEntries, rebuys: totalRebuys, addons: totalAddons
-      });
+      const collectedPool = collectedPrizePool(tournament, poolCounts);
       const effectivePool = poolFor(tournament, collectedPool);
 
       // ONE payout table, built by the shared helper: the saved structure (or
@@ -543,10 +457,7 @@ export default async function handler(req, res) {
       // negotiated figure with the structure amount for that finish position,
       // silently paying players something other than what they agreed to.
       const dealTable = Array.isArray(tournament.final_payouts) ? tournament.final_payouts : [];
-      const dealRow = dealTable.find(d =>
-        (d.entry_id && String(d.entry_id) === String(entry_id)) ||
-        (d.player_id && entry.player_id && String(d.player_id) === String(entry.player_id))
-      );
+      const dealRow = recordedDealRow(dealTable, { entry_id, player_id: entry.player_id });
       const dealAmount = dealRow != null ? Number(dealRow.amount) || 0 : null;
       const preRecordedAmount = dealTable.length > 0 ? Number(entry.payout_amount) || 0 : 0;
 
@@ -595,6 +506,43 @@ export default async function handler(req, res) {
         ? Number(claim.entry.current_chips)
         : (Number.isFinite(Number(entry.current_chips)) ? Number(entry.current_chips) : null);
 
+      // Wave 4: Stone-bubble protection evaluation (finish_position === paying_places + 1)
+      const payingPlacesCount = (payoutTable?.rows || []).filter((r) => Number(r?.amount) > 0).length
+        || Number(tournament.paying_places)
+        || 0;
+      const bubbleProtectionEnabled = Boolean(tournament.settings?.bubble_protection_enabled);
+      let bubbleProtectionAward = null;
+      let bubbleProtectionVoucher = null;
+      if (bubbleProtectionEnabled && payingPlacesCount > 0 && finishPosition === payingPlacesCount + 1) {
+        const bubbleEval = evaluateBubbleProtectionAndVipAlerts({
+          bustedPosition: finishPosition,
+          payingPlaces: payingPlacesCount,
+          entryMeta: {
+            ...freshBaseMeta,
+            online_prereg: Boolean(freshBaseMeta?.online_prereg || freshBaseMeta?.converted_from_entry_id),
+            bubble_protection_enrolled: Boolean(
+              freshBaseMeta?.bubble_protection_enrolled
+              || tournament.settings?.bubble_protection_all_entries
+            ),
+          },
+          bubbleProtectionEnabled: true,
+          buyinAmount: Number(tournament.buyin_amount) || 0,
+        });
+        if (bubbleEval.bubbleProtectionAwarded) {
+          bubbleProtectionVoucher = {
+            voucher_code: `BUB-${String(tournamentId).slice(0, 6).toUpperCase()}-${String(entry_id).slice(0, 6).toUpperCase()}`,
+            value: bubbleEval.bubbleVoucherValue,
+            finish_position: finishPosition,
+            paying_places: payingPlacesCount,
+            issued_at: new Date().toISOString(),
+          };
+        }
+        bubbleProtectionAward = {
+          ...bubbleEval,
+          voucher: bubbleProtectionVoucher,
+        };
+      }
+
       const { data: eliminated, error: updateError } = await getSupabase()
         .from('commander_tournament_entries')
         .update({
@@ -606,7 +554,10 @@ export default async function handler(req, res) {
           metadata: {
             ...freshBaseMeta,
             chips_at_bust: bustChips,
+            ...(entry.table_number && entry.seat_number
+              ? { seat_at_bust: { table: Number(entry.table_number), seat: Number(entry.seat_number) } } : {}),
             ...(wonSeat ? { won_seat: true, seat_value: payoutAmount } : {}),
+            ...(bubbleProtectionVoucher ? { bubble_protection_voucher: bubbleProtectionVoucher } : {}),
             ...(killerEntry ? {
               eliminated_by_entry_id: killerEntry.id,
               eliminated_by_name: killerEntry.player_name || null,
@@ -651,7 +602,9 @@ export default async function handler(req, res) {
       let bountiesCollected = 0;
       let bountyAward = null;
       try {
-        bountyAward = await applyKnockoutBounty(getSupabase(), {
+        // A mystery knockout earns a pick. The pick alone increments both
+        // bounties_collected and bounty_winnings, including after a reconnect.
+        bountyAward = mystery ? null : await applyKnockoutBounty(getSupabase(), {
           tournament,
           tournamentId,
           bustedEntry: eliminated || entry,
@@ -659,47 +612,12 @@ export default async function handler(req, res) {
         });
         if (bountyAward?.awarded) {
           bountiesCollected = 1;
-        } else if (!bountyAward && killerEntry && !hasBounties(tournament)) {
+        } else if (!mystery && !bountyAward && killerEntry && !hasBounties(tournament)) {
           // Non-bounty tournament knockout tracking only. Never award
           // bounty_winnings outside hasBounties(tournament) / applyKnockoutBounty.
-          // Re-read the fresh killer row AFTER commander_claim_finish_position and
-          // increment bounties_collected via optimistic CAS (up to 3 bounded retries)
-          // so concurrent double knockouts by the same player never lose an increment.
-          for (let attempt = 0; attempt < 3; attempt += 1) {
-            const { data: freshKiller, error: freshKillerErr } = await getSupabase()
-              .from('commander_tournament_entries')
-              .select('id, bounties_collected')
-              .eq('id', killerEntry.id)
-              .eq('tournament_id', tournamentId)
-              .maybeSingle();
-            if (freshKillerErr || !freshKiller) {
-              console.warn(
-                '[eliminate.js] Fresh knockout killer lookup failed:',
-                freshKillerErr?.message || 'missing row'
-              );
-              break;
-            }
-            const prevIsNull = freshKiller.bounties_collected === null || freshKiller.bounties_collected === undefined;
-            const freshPrevCount = Number(freshKiller.bounties_collected || 0);
-            const nextCount = freshPrevCount + 1;
-            let casQuery = getSupabase()
-              .from('commander_tournament_entries')
-              .update({ bounties_collected: nextCount })
-              .eq('id', killerEntry.id)
-              .eq('tournament_id', tournamentId);
-            casQuery = prevIsNull
-              ? casQuery.is('bounties_collected', null)
-              : casQuery.eq('bounties_collected', freshPrevCount);
-            const { data: casUpdated, error: killerUpErr } = await casQuery.select('id, bounties_collected');
-            if (killerUpErr) {
-              console.warn('[eliminate.js] Knockout count update failed:', killerUpErr.message || killerUpErr);
-              break;
-            }
-            if (Array.isArray(casUpdated) && casUpdated.length > 0) {
-              bountiesCollected = 1;
-              break;
-            }
-          }
+          // restore.js takes this one back with the same function.
+          const counted = await adjustKnockoutCount(getSupabase(), { entryId: killerEntry.id, tournamentId, delta: 1 });
+          if (counted) bountiesCollected = 1;
         }
       } catch (bountyErr) {
         // The elimination itself already stands. A failed bounty transfer is
@@ -798,15 +716,15 @@ export default async function handler(req, res) {
           // Winner payout: exactly position 1 of the same structure + pool
           // math used above (and by payout.js), so the numbers always agree.
           // A recorded deal wins over the structure, same as for busts.
-          const winnerDealRow = dealTable.find(d =>
-            (d.entry_id && String(d.entry_id) === String(winner.id)) ||
-            (d.player_id && winner.player_id && String(d.player_id) === String(winner.player_id))
-          );
-          const winnerAmount = winnerDealRow != null
+          // Money the deal saved to play for goes to whoever won it (2026-12-24;
+          // it used to be inside the chip leader's share, win or lose).
+          const winnerDealRow = recordedDealRow(dealTable, { entry_id: winner.id, player_id: winner.player_id });
+          const winnerShare = winnerDealRow != null
             ? (Number(winnerDealRow.amount) || 0)
-            : (dealTable.length > 0 && Number(winner.payout_amount) > 0
-                ? Number(winner.payout_amount)
-                : payoutForPosition(1));
+            : (dealTable.length > 0 && Number(winner.payout_amount) > 0 ? Number(winner.payout_amount) : null);
+          const winnerAmount = winnerShare != null
+            ? winnerShare + dealSavedForFirst(tournament)
+            : payoutForPosition(1);
 
           // uq_commander_entries_finish_position rejects a second row claiming
           // place 1. This write used to discard its error entirely, so a
@@ -935,102 +853,232 @@ export default async function handler(req, res) {
         console.error('[eliminate.js] fresh tournament lookup failed:', freshTournamentErr.message || freshTournamentErr);
       }
 
-      // --- ALTERNATE AUTO-SEAT (waitlist behavior) ---
-      // While registration is still open, a bust frees a seat: the
-      // longest-waiting alternate is seated into it automatically before any
-      // table-consolidation logic runs.
-      let promotedAlternate = null;
-      if (freshTournament && freshTournament.status === 'running' &&
-          isWithinConfiguredRegistrationWindow(freshTournament)) {
-        try {
-          promotedAlternate = await promoteNextAlternate(getSupabase(), freshTournament);
-          if (promotedAlternate) {
-            // Record WHICH bust freed this seat. Without it, an elimination
-            // undo cannot tell that the field already absorbed a replacement,
-            // and restoring the busted player silently grows the field by one -
-            // which then shifts every finish position the RPC hands out.
-            try {
-              noteWrite(await getSupabase()
-                .from('commander_tournament_entries')
-                .update({
-                  metadata: {
-                    ...(promotedAlternate.metadata || {}),
-                    promoted_for_entry: entry_id,
-                    promoted_at: new Date().toISOString()
-                  }
-                })
-                .eq('id', promotedAlternate.id)
-                .eq('tournament_id', tournamentId), 'tournaments/[id]/eliminate:commander_tournament_entries.update');
-            } catch (stampErr) {
-              // Non-fatal: the seat is already taken and the bust is recorded.
-              console.warn('[eliminate] could not stamp promoted alternate:', stampErr?.message || stampErr);
-            }
-
-            // The queue advanced. Tell the next few where they now stand.
-            // Fire and forget: the bust is already recorded and a push outage
-            // must not turn a successful elimination into a 500.
-            notifyNextAlternates(getSupabase(), freshTournament);
-
-            await logAction({ action: 'promote_alternate_auto', category: 'tournament' }, {
-              venueId: freshTournament.venue_id,
-              staffId: auditActor.staffId,
-              userId: auditActor.userId,
-              actorType: auditActor.actorType,
-              targetId: promotedAlternate.id,
-              targetType: 'commander_tournament_entries',
-              targetName: promotedAlternate.player_name || 'Player',
-              metadata: {
-                tournament_id: tournamentId,
-                table_number: promotedAlternate.table_number,
-                seat_number: promotedAlternate.seat_number
-              },
-              req
-            });
-
-            if (promotedAlternate.table_number != null) {
-              broadcastTableSync({
-                venueId: freshTournament.venue_id,
-                tournamentId,
-                tableNumber: promotedAlternate.table_number,
-                reason: 'alternate_promoted',
-              });
-            }
-          }
-        } catch (altErr) {
-          console.warn('[eliminate.js] Alternate auto-seat failed:', altErr.message);
-        }
-      }
+      // The chair is open. The Tournament Director seats the next alternate from
+      // the list (owner ruling 2026-12-23); a bust never does it for them.
+      const waiting = freshTournament && !['completed', 'cancelled'].includes(freshTournament.status)
+        ? await alternatesWaiting(getSupabase(), tournamentId)
+        : undefined;
 
       const autoBreakResult = freshTournament?.status !== 'completed'
         ? await checkAndExecuteAutoBreak(tournamentId, freshTournament || tournament)
         : null;
 
       if (autoBreakResult && autoBreakResult.executed !== false) {
-        const breakTables = new Set();
-        if (autoBreakResult.break_table != null) breakTables.add(Number(autoBreakResult.break_table));
-        for (const m of Array.isArray(autoBreakResult.moves) ? autoBreakResult.moves : []) {
-          if (m?.from_table != null) breakTables.add(Number(m.from_table));
-          if (m?.to_table != null) breakTables.add(Number(m.to_table));
-        }
-        for (const r of Array.isArray(autoBreakResult.receipts) ? autoBreakResult.receipts : []) {
-          if (r?.from_table != null) breakTables.add(Number(r.from_table));
-          if (r?.to_table != null) breakTables.add(Number(r.to_table));
-        }
-        for (const tblNum of breakTables) {
-          if (Number.isInteger(tblNum) && tblNum > 0) {
-            broadcastTableSync({
-              venueId: (freshTournament || tournament).venue_id,
-              tournamentId,
-              tableNumber: tblNum,
-              reason: 'auto_table_break',
-            });
-          }
+        notifySeatTables({
+          venueId: (freshTournament || tournament).venue_id,
+          tournamentId,
+          tables: [autoBreakResult.break_table, ...tablesOfMoves(autoBreakResult.moves), ...tablesOfMoves(autoBreakResult.receipts)],
+          reason: 'auto_table_break',
+        });
+      }
+
+      let activeTourney = freshTournament || tournament;
+      if (autoBreakResult && autoBreakResult.executed !== false && activeTourney?.status !== 'completed') {
+        const { data: postBreakTourney, error: postBreakErr } = await getSupabase()
+          .from('commander_tournaments')
+          .select('*')
+          .eq('id', tournamentId)
+          .maybeSingle();
+        if (postBreakErr) {
+          console.warn('[eliminate.js] post-break tournament reload warning:', postBreakErr.message || postBreakErr);
+        } else if (postBreakTourney) {
+          activeTourney = postBreakTourney;
         }
       }
 
+      // --- MILESTONE AUTO-PAUSE & IN-THE-MONEY TRACKING (Item #6) ---
+      const playersRemainingNow = Math.max(0, remainingCount - 1);
+      const placesPaid = resolvePlacesPaid(activeTourney);
+      const reachedInTheMoney = Boolean(placesPaid > 0 && playersRemainingNow === placesPaid);
+      let autoPaused = false;
+      let autoPauseReason = null;
+      let handForHandActivated = false;
+
+      if (activeTourney && activeTourney.status !== 'completed') {
+        let venueAutoPauseRules = {};
+        if (activeTourney.venue_id != null) {
+          try {
+            const { data: vSettingsRow, error: vSettingsErr } = await getSupabase()
+              .from('commander_venue_settings')
+              .select('desk_customization')
+              .eq('venue_id', activeTourney.venue_id)
+              .maybeSingle();
+            if (vSettingsErr) {
+              console.warn('[eliminate.js] venue auto-pause rules lookup warning:', vSettingsErr.message || vSettingsErr);
+            } else if (
+              vSettingsRow?.desk_customization?.tc_config?.auto_pause_rules
+              && typeof vSettingsRow.desk_customization.tc_config.auto_pause_rules === 'object'
+              && !Array.isArray(vSettingsRow.desk_customization.tc_config.auto_pause_rules)
+            ) {
+              venueAutoPauseRules = vSettingsRow.desk_customization.tc_config.auto_pause_rules;
+            }
+          } catch (vRuleErr) {
+            console.warn('[eliminate.js] venue auto-pause rules exception:', vRuleErr?.message || vRuleErr);
+          }
+        }
+
+        const buildMilestoneClockMutation = (tourneySnap) => {
+          const snapSettings = (tourneySnap?.settings && typeof tourneySnap.settings === 'object')
+            ? tourneySnap.settings
+            : {};
+          const tourneyRules = (
+            snapSettings.auto_pause_rules
+            && typeof snapSettings.auto_pause_rules === 'object'
+            && !Array.isArray(snapSettings.auto_pause_rules)
+          ) ? snapSettings.auto_pause_rules : {};
+          const rules = { ...venueAutoPauseRules, ...tourneyRules };
+          const prevClock = (snapSettings.clock_state && typeof snapSettings.clock_state === 'object')
+            ? snapSettings.clock_state
+            : {};
+          const nowIso = new Date().toISOString();
+
+          const shouldStampItm = Boolean(reachedInTheMoney && !prevClock.itm_reached_at);
+          let triggerPause = false;
+          let reason = null;
+          let actorLabel = 'Auto-Pause';
+          let activateH4h = false;
+          const extraClockFields = {};
+
+          if (['running', 'hand_for_hand'].includes(tourneySnap?.status) && prevClock.isRunning !== false) {
+            const completedRedraws = Array.isArray(prevClock.completed_redraw_pauses)
+              ? prevClock.completed_redraw_pauses.map(Number).filter(Number.isFinite)
+              : [];
+            const redrawTargets = Array.isArray(rules.redraw_at_players)
+              ? rules.redraw_at_players.map(Number).filter(Number.isFinite)
+              : [];
+            const stopPct = Number(rules.stop_at_players_pct) || 0;
+            const stopPlayersTarget = (stopPct > 0 && totalEntries > 0)
+              ? Math.max(1, Math.ceil((totalEntries * stopPct) / 100))
+              : 0;
+
+            if (
+              rules.on_bubble === true
+              && placesPaid > 0
+              && playersRemainingNow === placesPaid + 1
+              && !prevClock.bubble_auto_paused
+            ) {
+              triggerPause = true;
+              activateH4h = true;
+              reason = 'Stone Bubble - Hand For Hand';
+              actorLabel = 'Auto-Pause (Stone Bubble)';
+              extraClockFields.hand_for_hand = true;
+              extraClockFields.hand_for_hand_started_at = prevClock.hand_for_hand_started_at || nowIso;
+              extraClockFields.bubble_auto_paused = true;
+            } else if (
+              redrawTargets.includes(playersRemainingNow)
+              && !completedRedraws.includes(playersRemainingNow)
+            ) {
+              triggerPause = true;
+              reason = `Table Redraw (${playersRemainingNow} Players)`;
+              actorLabel = 'Auto-Pause (Table Redraw)';
+              extraClockFields.completed_redraw_pauses = [...completedRedraws, playersRemainingNow];
+            } else if (
+              stopPlayersTarget > 0
+              && playersRemainingNow <= stopPlayersTarget
+              && !prevClock.bag_pct_auto_paused
+            ) {
+              triggerPause = true;
+              reason = 'Day 1 Bag And Tag Target Reached';
+              actorLabel = 'Auto-Pause (Day 1 Target)';
+              extraClockFields.bag_pct_auto_paused = true;
+            }
+          }
+
+          if (!triggerPause && !shouldStampItm) return null;
+
+          const nextClockState = {
+            ...prevClock,
+            ...(shouldStampItm ? { itm_reached_at: nowIso } : {}),
+            ...extraClockFields,
+          };
+
+          if (triggerPause) {
+            const prevHistory = Array.isArray(prevClock.pause_history) ? prevClock.pause_history : [];
+            nextClockState.isRunning = false;
+            nextClockState.levelStartedAt = prevClock.levelStartedAt || nowIso;
+            nextClockState.pausedAt = nowIso;
+            nextClockState.pause_started_at = nowIso;
+            nextClockState.pausedDuration = prevClock.pausedDuration || 0;
+            nextClockState.pause_reason = reason;
+            nextClockState.estimated_resume_at = null;
+            // Hand-for-hand is the clock flag above. The status to go back to is the real one.
+            nextClockState.pre_break_status = tourneySnap.status;
+            nextClockState.pause_history = [
+              ...prevHistory.slice(-24),
+              {
+                pausedAt: nowIso,
+                resumedAt: null,
+                reason,
+                durationSeconds: null,
+                actor: actorLabel,
+              },
+            ];
+          }
+
+          return {
+            triggerPause,
+            reason,
+            activateH4h,
+            rpcPayload: {
+              p_tournament_id: tournamentId,
+              p_clock_state: nextClockState,
+              p_updates: triggerPause ? { status: 'paused' } : {},
+              p_expected: {
+                clock_state: snapSettings.clock_state ?? null,
+                status: tourneySnap.status,
+                current_level: tourneySnap.current_level ?? null,
+              },
+              p_actor_id: auditActor.staffId ?? null,
+              p_actor_name: _g?.display_name || _g?.name || actorLabel,
+              p_action: triggerPause ? 'pause' : 'itm_reached',
+            },
+          };
+        };
+
+        try {
+          let mutation = buildMilestoneClockMutation(activeTourney);
+          if (mutation) {
+            let rpcRes = await getSupabase().rpc('commander_record_clock_correction', mutation.rpcPayload);
+            if (isStaleWrite(rpcRes.error)) {
+              const { data: retryTourney, error: retryErr } = await getSupabase()
+                .from('commander_tournaments')
+                .select('*')
+                .eq('id', tournamentId)
+                .maybeSingle();
+              if (retryErr) {
+                console.warn('[eliminate.js] milestone retry lookup warning:', retryErr.message || retryErr);
+              } else if (retryTourney) {
+                activeTourney = retryTourney;
+                mutation = buildMilestoneClockMutation(retryTourney);
+                if (mutation) {
+                  rpcRes = await getSupabase().rpc('commander_record_clock_correction', mutation.rpcPayload);
+                } else {
+                  rpcRes = { data: null, error: null };
+                }
+              }
+            }
+            if (rpcRes.error) {
+              console.warn('[eliminate.js] commander_record_clock_correction warning:', rpcRes.error.message || rpcRes.error);
+            } else if (mutation) {
+              autoPaused = mutation.triggerPause;
+              autoPauseReason = mutation.reason;
+              handForHandActivated = mutation.activateH4h;
+              if (mutation.triggerPause) {
+                broadcastTableSync({
+                  venueId: activeTourney.venue_id,
+                  tournamentId,
+                  tableNumber: null,
+                  reason: 'milestone_auto_pause',
+                });
+              }
+            }
+          }
+        } catch (milestoneErr) {
+          console.warn('[eliminate.js] milestone auto-pause warning:', milestoneErr?.message || milestoneErr);
+        }
+      }
 
       let milestoneQualifiers;
-      const activeTourney = freshTournament || tournament;
       if (
         String(activeTourney?.tournament_type || '').toLowerCase() === 'satellite'
         && Number(activeTourney?.settings?.milestone_chip_target) > 0
@@ -1052,6 +1100,50 @@ export default async function handler(req, res) {
           console.warn('[eliminate.js] milestone qualifiers lookup warning:', msErr?.message || msErr);
         }
       }
+
+      // Wave 4: 1-Tap Busted -> Cash Game Waitlist & Express Re-Entry / Payout Offer
+      let activeVenueCashGames = [];
+      if (activeTourney?.venue_id != null) {
+        try {
+          const { data: cgRows, error: cgErr } = await getSupabase()
+            .from('commander_games')
+            .select('id, venue_id, game_type, stakes, max_players, current_players, status')
+            .eq('venue_id', activeTourney.venue_id)
+            .neq('status', 'closed')
+            .limit(50);
+          if (cgErr) {
+            console.warn('[eliminate.js] cash games conversion lookup warning:', cgErr.message || cgErr);
+          } else if (Array.isArray(cgRows)) {
+            activeVenueCashGames = cgRows.map((g) => ({
+              ...g,
+              open_seats: g?.open_seats !== undefined
+                ? Number(g.open_seats) || 0
+                : Math.max(0, (Number(g?.max_players) || 9) - (Number(g?.current_players) || 0)),
+              waitlist_count: Number(g?.waitlist_count ?? g?.waiting_count ?? 0) || 0,
+            }));
+          }
+        } catch (cgCatchErr) {
+          console.warn('[eliminate.js] cash games conversion lookup skipped:', cgCatchErr?.message || cgCatchErr);
+        }
+      }
+      const lateRegOpenNow = Boolean(
+        activeTourney
+        && activeTourney.status !== 'completed'
+        && isWithinConfiguredRegistrationWindow(activeTourney)
+      );
+      const canReenterNow = Boolean(
+        lateRegOpenNow
+        && (activeTourney?.allows_rebuys || activeTourney?.settings?.allows_reentry !== false)
+      );
+      const bustConversionOffer = buildBustToCashConversionOffer({
+        tournament: activeTourney,
+        bustedEntry: eliminated || claim.entry || entry,
+        cashGames: activeVenueCashGames,
+        canReenter: canReenterNow,
+        lateRegOpen: lateRegOpenNow,
+        payoutAmount,
+        finishPosition,
+      });
 
       return res.status(200).json({
         success: true,
@@ -1088,18 +1180,19 @@ export default async function handler(req, res) {
             eliminator_bounty_winnings: bountyAward.eliminator_bounty_winnings
           } : undefined,
           remainingPlayers: remainingCount - 1,
+          auto_paused: autoPaused,
+          auto_pause_reason: autoPauseReason,
+          hand_for_hand_activated: handForHandActivated,
+          in_the_money: reachedInTheMoney,
           // Present only when the last player could not be recorded as the
           // winner. The tournament is deliberately left open in that case.
           winner_warning: winnerWriteFailure || undefined,
-          // Present when a waiting alternate was auto-seated into the freed seat
-          promoted_alternate: promotedAlternate ? {
-            entry_id: promotedAlternate.id,
-            player_name: promotedAlternate.player_name,
-            table_number: promotedAlternate.table_number,
-            seat_number: promotedAlternate.seat_number
-          } : undefined,
+          // Who is still waiting for a chair, so the screen that took the bust can say so.
+          alternates_waiting: waiting,
           // Included when a table was automatically broken - frontend uses this to print receipts
           auto_break: autoBreakResult || undefined,
+          bust_conversion_offer: bustConversionOffer,
+          ...(bubbleProtectionAward ? { bubble_protection_award: bubbleProtectionAward } : {}),
           ...(milestoneQualifiers !== undefined ? { milestone_qualifiers: milestoneQualifiers } : {})
         }
       });
@@ -1121,60 +1214,23 @@ export default async function handler(req, res) {
 }
 
 // Field size: every non-cancelled entry (re-entries count as fresh entries).
-async function getTotalEntries(tournamentId) {
-  const { count, error } = await getSupabase()
-    .from('commander_tournament_entries')
-    .select('id', { count: 'exact', head: true })
-    .eq('tournament_id', tournamentId)
-    .neq('status', 'cancelled');
-
-  if (error) {
-    console.error('[eliminate] total entries read failed', {
-      tournamentId, code: error.code, message: error.message
-    });
-    throw error;
-  }
-
-  return count || 0;
-}
-
-async function getTotalRebuys(tournamentId) {
-  // Paged across all entries (r4 sweep): PostgREST caps single reads at 1,000
-  // rows, so a single .limit(5000) silently undercounted rebuys on big fields.
-  let data;
+/** The field the prize pool is built from. A failed read throws; it is never a pool of zero. */
+async function readPrizePoolCounts(tournamentId) {
   try {
-    ({ rows: data } = await readAllPages(
+    const { rows } = await readAllPages(
       () => getSupabase()
         .from('commander_tournament_entries')
-        .select('id, rebuy_count')
+        .select('id, status, rebuy_count, addon_taken')
         .eq('tournament_id', tournamentId),
       { maxRows: 50000 }
-    ));
+    );
+    return prizePoolCounts(rows);
   } catch (error) {
-    console.error('[eliminate] rebuy total read failed', {
+    console.error('[eliminate] prize pool field read failed', {
       tournamentId, code: error.code, message: error.message
     });
     throw error;
   }
-
-  return data?.reduce((sum, e) => sum + (e.rebuy_count || 0), 0) || 0;
-}
-
-async function getTotalAddons(tournamentId) {
-  const { count, error } = await getSupabase()
-    .from('commander_tournament_entries')
-    .select('*', { count: 'exact', head: true })
-    .eq('tournament_id', tournamentId)
-    .eq('addon_taken', true);
-
-  if (error) {
-    console.error('[eliminate] total addons read failed', {
-      tournamentId, code: error.code, message: error.message
-    });
-    throw error;
-  }
-
-  return count || 0;
 }
 
 // --- Push Notification Helper ---

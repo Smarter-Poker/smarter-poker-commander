@@ -11,12 +11,20 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
+import { withIdExpired, venueTodayKey } from '../../../src/lib/commander/memberIdExpiry';
 import {
   parseScanPayload,
   lookupVenueMemberByScan,
   checkMemberScanEligibility,
 } from '../../../src/lib/commander/memberQrLookup';
-import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
+import {
+  emitBlockedScanSecurityAlert,
+  evaluateCardSharingAnomaly,
+  evaluateScanVelocityLock,
+} from '../../../src/lib/commander/blockedScanAlert';
+import { isTournamentTicketToken } from '../../../src/lib/commander/tournamentTicketToken';
+import { lookupTicketForDesk } from '../../../src/lib/commander/tournamentTicketPlayer';
+import { buildMemberDigitalPassUrl } from '../../../src/lib/commander/memberPassToken';
 import {
   evaluateAndAwardMemberMilestones,
   attributeFrontDeskWinBackReturn,
@@ -64,9 +72,31 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, _authResult, { venue_id: effectiveVenueId }, 'Member')) return;
 
+    // A tournament receipt finds its player only for a screen that asks for one
+    // (the tournament desk, the cage's registration, check-in). Receipts are left
+    // on tables and thrown away, so everywhere else, comps, cash and the kiosk
+    // included, a receipt is never accepted in place of the player card.
+    let deskTicket = null;
+    if (isTournamentTicketToken(token)) {
+      if (req.body?.accept_ticket !== true || req.body?.source === 'kiosk') {
+        return res.status(409).json({
+          success: false,
+          code: 'TICKET_NOT_A_CARD',
+          error: 'This Is A Tournament Receipt. Scan The Player Card Here.',
+        });
+      }
+      deskTicket = await lookupTicketForDesk(getSupabase(), { raw: token, venueId: effectiveVenueId });
+      if (!deskTicket.ok) {
+        return res.status(deskTicket.status).json({ success: false, code: deskTicket.code, error: deskTicket.error });
+      }
+      if (!deskTicket.member) {
+        return res.status(200).json({ success: true, data: { member: null, ticket: deskTicket.ticket } });
+      }
+    }
+
     // 1-3. Authoritative case-insensitive, venue-scoped lookup (qr_code -> member_number -> UUID)
     //      plus cross-club card refusal (403 CARD_OTHER_VENUE, zero PII leaked)
-    const lookup = await lookupVenueMemberByScan(getSupabase(), {
+    const lookup = deskTicket ? { ok: true, member: deskTicket.member } : await lookupVenueMemberByScan(getSupabase(), {
       venueId: effectiveVenueId,
       rawInput: rawScan,
       allowUuid: true,
@@ -88,6 +118,31 @@ export default async function handler(req, res) {
       });
     }
     const member = lookup.member;
+    const overrideGranted = Boolean(
+      req.headers?.['x-staff-override']
+      || req.body?.manager_override === true
+    );
+    const doorLabel = req.body?.source === 'kiosk' ? 'Player Kiosk' : 'Front Desk Scanner';
+    const stationId = String(req.body?.station_id || req.headers?.['x-station-id'] || doorLabel).trim();
+
+    // 3b. Velocity Anomaly Auto-Lock check (unlocks cleanly with manager override)
+    const velocityVerdict = await evaluateScanVelocityLock(getSupabase(), {
+      venueId: effectiveVenueId,
+      memberId: member.id,
+      memberName: [member.first_name, member.last_name].filter(Boolean).join(' ').trim(),
+      stationId,
+      doorLabel,
+      overrideGranted,
+    });
+    if (velocityVerdict.locked) {
+      return res.status(423).json({
+        success: false,
+        code: velocityVerdict.code,
+        requires_manager_override: true,
+        retry_after_seconds: velocityVerdict.retryAfterSeconds,
+        error: 'Scan Velocity Anomaly Auto-Lock Active — Manager Badge Or PIN Override Required',
+      });
+    }
 
     // 4-5. Fail-closed compliance gate: banned, suspended, note-tag & DB self-exclusion
     const elig = await checkMemberScanEligibility(getSupabase(), {
@@ -157,10 +212,11 @@ export default async function handler(req, res) {
     // Best-effort active seat lookup (venue-scoped, works for all staff roles including security on floor-calls)
     let activeTableNumber = null;
     let activeSeatNumber = null;
+    let activeSeatStatus = null;
     try {
       const { data: activeSess, error: activeSessErr } = await getSupabase()
         .from('commander_table_sessions')
-        .select('table_number, seat_number')
+        .select('table_number, seat_number, status')
         .eq('venue_id', effectiveVenueId)
         .eq('member_id', member.id)
         .in('status', ['active', 'paused', 'meal_break'])
@@ -170,12 +226,91 @@ export default async function handler(req, res) {
       if (activeSess?.[0]?.table_number != null) {
         activeTableNumber = activeSess[0].table_number;
         activeSeatNumber = activeSess[0].seat_number ?? null;
+        activeSeatStatus = activeSess[0].status || 'active';
       }
     } catch { /* non-fatal */ }
 
-    const scannedPayload = memberRowFor(_authResult, record_visit !== false
+    let anomalyWarning = null;
+    try {
+      const hasStationHint = Boolean(
+        req.body?.station_id || req.body?.door_label || req.body?.source || req.body?.table_number != null
+      );
+      if (hasStationHint) {
+        anomalyWarning = await evaluateCardSharingAnomaly(getSupabase(), {
+          venueId: effectiveVenueId,
+          member,
+          stationId: req.body?.station_id || '',
+          doorLabel: req.body?.door_label || (req.body?.source === 'kiosk' ? 'Player Kiosk' : ''),
+          source: req.body?.source || '',
+          tableNumber: req.body?.table_number ?? null,
+          activeTableNumber,
+          activeSeatState: activeSeatStatus || 'active',
+        });
+      }
+    } catch { /* non-fatal */ }
+
+    let digitalPassUrl = null;
+    try {
+      digitalPassUrl = buildMemberDigitalPassUrl(member) || null;
+    } catch {
+      digitalPassUrl = null;
+    }
+
+    // Non-fatal rolling 24h Title 31 / MTL pre-transaction early warning for Cage scans
+    let title31Rolling24h = null;
+    try {
+      const fullName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim();
+      if (fullName) {
+        const escapedFullName = fullName.replace(/[\\%_]/g, '\\$&');
+        const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        const { data: txRows, error: txErr } = await getSupabase()
+          .from('commander_cash_transactions')
+          .select('type, amount, voided_at, player_name, payment_method, notes')
+          .eq('venue_id', effectiveVenueId)
+          .ilike('player_name', escapedFullName)
+          .is('voided_at', null)
+          .gte('created_at', since24h)
+          .limit(500);
+        if (txErr) {
+          console.warn('[members/scan] title31 24h lookup warning:', txErr.message || txErr);
+        } else if (Array.isArray(txRows) && txRows.length > 0) {
+          const CASH_IN_TYPES = new Set(['buy_in', 'buyin', 'add_on', 'addon', 'time_purchase', 'membership']);
+          const CASH_OUT_TYPES = new Set(['cash_out', 'cashout', 'payout']);
+          let totalIn = 0;
+          let totalOut = 0;
+          for (const tx of txRows) {
+            const pm = String(tx?.payment_method || 'cash').toLowerCase();
+            if (pm !== 'cash') continue;
+            const notesUpper = String(tx?.notes || '').toUpperCase();
+            if (notesUpper.includes('[CHIP FILL]') || notesUpper.includes('[TABLE CREDIT]')) continue;
+            const amt = Math.abs(Number(tx?.amount || 0));
+            if (!Number.isFinite(amt) || amt <= 0) continue;
+            const t = String(tx?.type || '').toLowerCase();
+            if (CASH_OUT_TYPES.has(t)) {
+              totalOut += amt;
+            } else if (CASH_IN_TYPES.has(t)) {
+              totalIn += amt;
+            }
+          }
+          const maxSide = Math.max(totalIn, totalOut);
+          if (maxSide >= 2000) {
+            title31Rolling24h = {
+              total_in: Math.round(totalIn * 100) / 100,
+              total_out: Math.round(totalOut * 100) / 100,
+              max_side: Math.round(maxSide * 100) / 100,
+              approaching_mtl: maxSide >= 2000,
+              approaching_ctr: maxSide >= 8500,
+            };
+          }
+        }
+      }
+    } catch { /* non-fatal */ }
+
+    // id_expired by the venue's calendar day (memberIdExpiry.js) so the cage
+    // and the door can warn before taking money from an expired ID.
+    const scannedPayload = withIdExpired(memberRowFor(_authResult, record_visit !== false
       ? { ...visitedMember, comp_balance: latestCompBalance }
-      : member);
+      : member), await venueTodayKey(getSupabase(), effectiveVenueId));
     if (scannedPayload) {
       if (!scannedPayload.effective_photo_url) {
         scannedPayload.effective_photo_url = member.photo_url || member.avatar_url || null;
@@ -184,14 +319,27 @@ export default async function handler(req, res) {
         scannedPayload.active_table_number = activeTableNumber;
         scannedPayload.active_seat_number = activeSeatNumber;
       }
+      if (digitalPassUrl) {
+        scannedPayload.digital_pass_url = digitalPassUrl;
+      }
+      if (anomalyWarning) {
+        scannedPayload.anomaly_warning = anomalyWarning;
+      }
+      if (title31Rolling24h) {
+        scannedPayload.title31_rolling_24h = title31Rolling24h;
+      }
     }
 
     return res.status(200).json({
       success: true,
       data: {
         member: scannedPayload,
+        ...(deskTicket ? { ticket: deskTicket.ticket } : {}),
         active_table_number: activeTableNumber,
         active_seat_number: activeSeatNumber,
+        ...(digitalPassUrl ? { digital_pass_url: digitalPassUrl } : {}),
+        ...(anomalyWarning ? { anomaly_warning: anomalyWarning } : {}),
+        ...(title31Rolling24h ? { title31_rolling_24h: title31Rolling24h } : {}),
         milestones_awarded: milestonesAwarded,
         winback_redeemed: winbackRedeemed,
       },

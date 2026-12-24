@@ -303,7 +303,7 @@ export default function StreamConfigureModal({
                     selected={Number(config.delay_minutes) === preset.minutes}
                     disabled={blocked}
                     onClick={() => setDelay(preset.minutes)}
-                    className="min-h-[44px] justify-center text-xs font-semibold"
+                    className="px-1.5 min-h-[44px] justify-center text-xs font-semibold"
                   >
                     {preset.label}
                   </SatinChip>

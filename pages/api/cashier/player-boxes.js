@@ -324,6 +324,66 @@ export default async function handler(req, res) {
 
     const actor = staff.display_name || staff.name || staff.email || 'Staff';
     const nowIso = new Date().toISOString();
+
+    // Whose box (2026-12-17). A box is found by its id or number, never by a
+    // name. The member a box belongs to is written once, from a member of this
+    // venue, and a later request cannot change or clear it. A box with no
+    // member carries a name only: money leaves it, and a member is attached to
+    // it, only after the cashier says they confirmed whose box it is.
+    //
+    // A closed box belongs to nobody (2026-12-23). Its last holder was paid out,
+    // so a deposit opens it again for the player named in THIS request; it used
+    // to credit the previous holder.
+    const foundBox = matchIndex >= 0 ? currentBoxes[matchIndex] : null;
+    const reopening = action === 'deposit' && String(foundBox?.status || '').toLowerCase() === 'closed';
+    if (reopening && !cleanPlayerName) {
+      return res.status(400).json({ success: false, code: 'BOX_CLOSED', error: 'This Box Is Closed. Enter The New Holder\'s Name To Open It' });
+    }
+    const existingBox = reopening ? null : foundBox;
+    const existingMemberId = toUuidOrNull(existingBox?.member_id);
+    const identityConfirmed = req.body?.identity_confirmed === true;
+    const offeredMember = member_id !== undefined && member_id !== null && String(member_id).trim() !== '';
+    let requestMemberId = null;
+    if (action === 'deposit' && offeredMember) {
+      requestMemberId = toUuidOrNull(String(member_id).trim());
+      if (!requestMemberId) {
+        return res.status(400).json({ success: false, code: 'INVALID_MEMBER', error: 'Invalid Member Card' });
+      }
+      const { data: memberRow, error: memberErr } = await supabase
+        .from('commander_members')
+        .select('id, venue_id')
+        .eq('id', requestMemberId)
+        .eq('venue_id', venue_id)
+        .maybeSingle();
+      if (memberErr) {
+        console.error('[Player Boxes] Member lookup error:', memberErr.message || memberErr);
+        return res.status(503).json({ success: false, code: 'MEMBER_LOOKUP_UNAVAILABLE', error: 'Could Not Verify Member Record - Please Try Again' });
+      }
+      if (!memberRow) {
+        return res.status(404).json({ success: false, code: 'MEMBER_NOT_FOUND', error: 'Member Not Found At This Venue' });
+      }
+      requestMemberId = String(memberRow.id).toLowerCase();
+    }
+    if (existingBox && existingMemberId && requestMemberId && existingMemberId.toLowerCase() !== requestMemberId) {
+      return res.status(409).json({
+        success: false,
+        code: 'BOX_BELONGS_TO_ANOTHER_MEMBER',
+        error: 'This Box Belongs To Another Member. Check The Box Number.',
+      });
+    }
+    const nameOnlyBox = Boolean(existingBox) && !existingMemberId;
+    const movesMoneyOut = action === 'withdraw' || action === 'close';
+    const attachesMember = action === 'deposit' && nameOnlyBox && Boolean(requestMemberId);
+    if (nameOnlyBox && (movesMoneyOut || attachesMember) && !identityConfirmed) {
+      return res.status(409).json({
+        success: false,
+        code: 'IDENTITY_CONFIRMATION_REQUIRED',
+        error: 'This Box Has A Name Only. Confirm The Player\'s Identity First.',
+      });
+    }
+    const confirmedIdentityTag = nameOnlyBox && identityConfirmed && (movesMoneyOut || attachesMember)
+      ? { identity_confirmed_by: actor }
+      : {};
     const nextBoxes = [...currentBoxes];
     let updatedBox = null;
     let newEntry = null;
@@ -332,22 +392,25 @@ export default async function handler(req, res) {
     if (action === 'deposit') {
       if (matchIndex >= 0) {
         const existing = nextBoxes[matchIndex];
-        const nextBalance = roundMoney((Number(existing.balance) || 0) + parsedAmount);
+        const nextBalance = roundMoney((reopening ? 0 : Number(existing.balance) || 0) + parsedAmount);
         newEntry = {
           at: nowIso,
           action: 'deposit',
+          ...(reopening ? { reopened_for: cleanPlayerName, previous_holder: existing.player_name || null } : {}),
           amount: parsedAmount,
           actor,
           note: cleanNote,
           chips_breakdown: cleanBreakdown,
           ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+          ...confirmedIdentityTag,
         };
         updatedBox = {
           ...existing,
-          player_name: cleanPlayerName || existing.player_name,
-          member_id: member_id !== undefined ? (member_id || null) : (existing.member_id || null),
+          player_name: existingMemberId ? existing.player_name : (cleanPlayerName || existing.player_name),
+          member_id: existingMemberId || requestMemberId || null,
           balance: nextBalance,
           status: 'active',
+          ...(reopening ? { opened_at: nowIso, closed_at: null } : {}),
           chips_breakdown: cleanBreakdown || existing.chips_breakdown || null,
           updated_at: nowIso,
           updated_by: actor,
@@ -369,12 +432,13 @@ export default async function handler(req, res) {
           note: cleanNote,
           chips_breakdown: cleanBreakdown,
           ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+          ...confirmedIdentityTag,
         };
         updatedBox = {
           id: crypto.randomUUID(),
           box_number: cleanBoxNumber,
           player_name: cleanPlayerName,
-          member_id: member_id || null,
+          member_id: requestMemberId || null,
           balance: parsedAmount,
           status: 'active',
           opened_at: nowIso,
@@ -403,6 +467,7 @@ export default async function handler(req, res) {
         note: cleanNote,
         chips_breakdown: cleanBreakdown,
         ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+        ...confirmedIdentityTag,
       };
       updatedBox = {
         ...existing,
@@ -428,6 +493,7 @@ export default async function handler(req, res) {
         note: cleanNote || 'Box Closed',
         chips_breakdown: cleanBreakdown,
         ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+        ...confirmedIdentityTag,
       };
       updatedBox = {
         ...existing,
@@ -518,6 +584,7 @@ export default async function handler(req, res) {
           holder_name: dedicatedBoxPayload.holder_name,
           deposit_balance_cents: dedicatedBoxPayload.deposit_balance_cents,
           status: dedicatedBoxPayload.status,
+          ...(reopening ? { opened_at: nowIso } : {}),
           updated_at: nowIso,
         }
       );

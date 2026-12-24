@@ -7,8 +7,10 @@
  * Guaranteed zero throws across iOS Safari, Android Chrome, Silk, Electron, and SSR.
  */
 
+import { getCompactCameraTelemetry } from './cameraErrors';
+
 const VALID_SYNC_MODES = new Set(['live', 'polling', 'offline']);
-const VALID_CAMERA_PERMS = new Set(['granted', 'denied', 'prompt', 'unknown']);
+const VALID_CAMERA_PERMS = new Set(['granted', 'denied', 'prompt', 'unavailable', 'unknown']);
 
 export function resolveDefaultAppVersion() {
   const raw = (
@@ -63,6 +65,8 @@ export async function collectTabletTelemetry({
   }
 
   let camera_permission = 'unknown';
+  const hasExplicitMediaDevices = nav && Object.prototype.hasOwnProperty.call(nav, 'mediaDevices');
+  const isRealBrowserNav = typeof navigator !== 'undefined' && nav === navigator;
   if (nav?.permissions && typeof nav.permissions.query === 'function') {
     try {
       const perm = await nav.permissions.query({ name: 'camera' });
@@ -74,6 +78,13 @@ export async function collectTabletTelemetry({
       /* Safari / older WebViews throw on permissions.query({ name: 'camera' }) */
     }
   }
+  if (
+    camera_permission === 'unknown' &&
+    (isRealBrowserNav || hasExplicitMediaDevices) &&
+    (!nav?.mediaDevices || typeof nav.mediaDevices.getUserMedia !== 'function')
+  ) {
+    camera_permission = 'unavailable';
+  }
 
   const wake_lock = typeof wakeLockActive === 'boolean' ? wakeLockActive : null;
   const sync_mode = normalizeSyncMode(
@@ -84,11 +95,15 @@ export async function collectTabletTelemetry({
     : (resolveDefaultAppVersion() || '');
   const app_version = rawVer ? (rawVer.length > 32 ? rawVer.slice(0, 32) : rawVer) : null;
 
+  const camMetrics = getCompactCameraTelemetry();
+  const hasCamMetrics = camMetrics.native_decodes > 0 || camMetrics.wasm_decodes > 0 || camMetrics.error_count > 0;
+
   return {
     battery_pct,
     battery_charging,
     wake_lock,
     camera_permission,
+    ...(hasCamMetrics ? { camera_metrics: camMetrics } : {}),
     sync_mode,
     app_version,
   };
@@ -120,6 +135,17 @@ export function appendTelemetryQueryParams(url, telemetry = null) {
   if (telemetry.app_version) {
     params.push(`app_version=${encodeURIComponent(String(telemetry.app_version))}`);
   }
+  const cm = telemetry.camera_metrics;
+  if (cm && typeof cm === 'object') {
+    const nd = Math.max(0, Math.min(100000, Math.round(Number(cm.native_decodes) || 0)));
+    const wd = Math.max(0, Math.min(100000, Math.round(Number(cm.wasm_decodes) || 0)));
+    const avg = Math.max(0, Math.min(60000, Math.round(Number(cm.avg_decode_ms) || 0)));
+    const last = Math.max(0, Math.min(60000, Math.round(Number(cm.last_decode_ms) || 0)));
+    const err = Math.max(0, Math.min(10000, Math.round(Number(cm.error_count) || 0)));
+    if (nd > 0 || wd > 0 || err > 0) {
+      params.push(`camera_metrics=${nd},${wd},${avg},${last},${err}`);
+    }
+  }
   if (params.length === 0) return url;
   const sep = url.includes('?') ? '&' : '?';
   return `${url}${sep}${params.join('&')}`;
@@ -140,7 +166,7 @@ export function buildTelemetryHeaders(telemetry = null) {
   if (typeof telemetry.wake_lock === 'boolean') {
     headers['x-tablet-wake-lock'] = telemetry.wake_lock ? '1' : '0';
   }
-  if (telemetry.camera_permission) {
+  if (telemetry.camera_permission && telemetry.camera_permission !== 'unknown') {
     headers['x-tablet-camera-permission'] = String(telemetry.camera_permission);
   }
   if (telemetry.sync_mode) {
@@ -148,6 +174,17 @@ export function buildTelemetryHeaders(telemetry = null) {
   }
   if (telemetry.app_version) {
     headers['x-tablet-app-version'] = String(telemetry.app_version);
+  }
+  const cm = telemetry.camera_metrics;
+  if (cm && typeof cm === 'object') {
+    const nd = Math.max(0, Math.min(100000, Math.round(Number(cm.native_decodes) || 0)));
+    const wd = Math.max(0, Math.min(100000, Math.round(Number(cm.wasm_decodes) || 0)));
+    const avg = Math.max(0, Math.min(60000, Math.round(Number(cm.avg_decode_ms) || 0)));
+    const last = Math.max(0, Math.min(60000, Math.round(Number(cm.last_decode_ms) || 0)));
+    const err = Math.max(0, Math.min(10000, Math.round(Number(cm.error_count) || 0)));
+    if (nd > 0 || wd > 0 || err > 0) {
+      headers['x-tablet-camera-metrics'] = `${nd},${wd},${avg},${last},${err}`;
+    }
   }
   return headers;
 }

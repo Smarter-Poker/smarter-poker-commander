@@ -9,6 +9,7 @@ import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/recei
 import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
 import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
@@ -34,6 +35,24 @@ import {
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { evaluateFloorCageExceptions } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCageRadarEntries';
+import {
+    computeMultiDayEscrowLedger,
+    reconcilePhysicalBountyTokens,
+} from '../../../../src/lib/commander/tournamentAnalytics';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+
+const Wave4TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+    { ssr: false }
+);
+const Wave5TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
+    { ssr: false }
+);
+const Wave6TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave6TdOperationsPanels'),
+    { ssr: false }
+);
 
 const REPORT_ARRAYS = ['corrections', 'entries', 'cashiers', 'activities', 'discrepancies', 'unpaid_itm', 'standings', 'w2g_candidates', 'bounty_leaderboard', 'pause_history'];
 const REPORT_OBJECTS = ['summary', 'tournament', 'counts', 'variance', 'expected_in', 'actual_in', 'expected_out', 'actual_out', 'derivation'];
@@ -150,7 +169,7 @@ export function buildReportCSV(tab, reportData, tournamentId) {
     if (tab === 'registration') {
         const lines = [['Player', 'Status', 'Table', 'Seat', 'Payment', 'Rebuys', 'Add-On', 'Payout', 'Registered'].map(csvCell).join(',')];
         (reportData.entries || []).forEach(e => {
-            const name = e.profiles?.display_name || e.player_name || 'Unknown';
+            const name = entryPlayerName(e, undefined, 'Unknown');
             lines.push([
                 name,
                 e.status || '',
@@ -188,14 +207,16 @@ export function buildReportCSV(tab, reportData, tournamentId) {
     }
 
     if (tab === 'bounties') {
-        const lines = [['Rank', 'Player', 'Knockouts', 'Bounty Winnings', 'Current Head Value', 'Status'].map(csvCell).join(',')];
+        const mystery = reportData.summary?.tournament_type === 'mystery_bounty';
+        const lines = [['Rank', 'Player', 'Knockouts', 'Bounty Winnings',
+            ...(mystery ? ['Finish Prize', 'Total Payout'] : ['Current Head Value']), 'Status'].map(csvCell).join(',')];
         (reportData.bounty_leaderboard || []).forEach((b, idx) => {
             lines.push([
                 idx + 1,
                 b.player_name || 'Player',
                 Number(b.knockouts) || 0,
                 Number(b.bounty_winnings) || 0,
-                Number(b.bounty_value) || 0,
+                ...(mystery ? [b.finish_prize, b.total_payout] : [Number(b.bounty_value) || 0]),
                 b.status || ''
             ].map(csvCell).join(','));
         });
@@ -232,6 +253,7 @@ export function buildReportCSV(tab, reportData, tournamentId) {
             ['Buy-Ins', reportData.expected_in?.buyins?.amount ?? 0, reportData.actual_in?.by_type?.buyin?.amount ?? 0, ''],
             ['Rebuys', reportData.expected_in?.rebuys?.amount ?? 0, reportData.actual_in?.by_type?.rebuy?.amount ?? 0, ''],
             ['Add-Ons', reportData.expected_in?.addons?.amount ?? 0, reportData.actual_in?.by_type?.addon?.amount ?? 0, ''],
+            ['Dealer Bonus', reportData.expected_in?.dealer_bonus ?? 0, reportData.actual_in?.by_type?.dealer_bonus?.amount ?? 0, ''],
             ['Total Cash In', v.cash_in?.expected ?? 0, v.cash_in?.actual ?? 0, v.cash_in?.variance ?? 0],
             ['Total Cash Out', v.cash_out?.expected ?? 0, v.cash_out?.actual ?? 0, v.cash_out?.variance ?? 0],
             ['Bounty Winnings (Paid At Table)', reportData.expected_out?.bounty_winnings ?? 0, 'Paid At Table', '--'],
@@ -300,6 +322,8 @@ export default function TDReports() {
     const [activityFilter, setActivityFilter] = useState('all');
     const [activityLimit, setActivityLimit] = useState(100);
     const [radarEntries, setRadarEntries] = useState([]);
+    const [scorecardData, setScorecardData] = useState(null);
+    const [scorecardVersion, setScorecardVersion] = useState(0);
     const latestRequest = useRef(0);
     const activeReport = useRef({ tournamentId, tab });
     activeReport.current = { tournamentId, tab };
@@ -367,6 +391,23 @@ export default function TDReports() {
         })();
         return () => controller.abort();
     }, [router.isReady, tournamentId, tab]);
+
+    // The owner scorecards sit under every tab but their figures live only in the
+    // drawer reconciliation, so they are read on their own.
+    useEffect(() => {
+        if (!router.isReady || !tournamentId) return;
+        const controller = new AbortController();
+        (async () => {
+            try {
+                const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/reconciliation`, { signal: controller.signal });
+                const json = await readJson(res);
+                if (!controller.signal.aborted) setScorecardData(apiFailed(res, json) ? null : normaliseReport(apiData(json)));
+            } catch {
+                if (!controller.signal.aborted) setScorecardData(null);
+            }
+        })();
+        return () => controller.abort();
+    }, [router.isReady, tournamentId, scorecardVersion]);
 
     const floorCageRadar = useMemo(() => {
         const source = reportData?.entries?.length > 0 ? reportData.entries : radarEntries;
@@ -487,12 +528,14 @@ export default function TDReports() {
             return;
         }
         const tName = reportData?.tournament_name || 'Tournament';
+        const mystery = reportData?.summary?.tournament_type === 'mystery_bounty';
         const rowsHtml = leaders.map((b, i) => `<tr>
             <td class="num">${i + 1}</td>
             <td>${escapeHtml(b.player_name)}</td>
             <td class="num">${Number(b.knockouts) || 0}</td>
             <td class="num">${escapeHtml(formatMoney(b.bounty_winnings))}</td>
-            <td class="num">${escapeHtml(formatMoney(b.bounty_value))}</td>
+            ${mystery ? `<td class="num">${escapeHtml(formatMoney(b.finish_prize))}</td>` : ''}
+            <td class="num">${escapeHtml(formatMoney(mystery ? b.total_payout : b.bounty_value))}</td>
         </tr>`).join('');
         pw.document.write(`<!DOCTYPE html><html><head><title>Bounty Leaderboard Sheet</title>
 <style>
@@ -508,7 +551,7 @@ td.num, th.num { text-align: right; }
 <h1>Bounty Leaderboard</h1>
 <div class="meta"><strong>${escapeHtml(tName)}</strong> &middot; Bounty Pool ${escapeHtml(formatMoney(reportData?.summary?.bounty_pool))} &middot; Paid On Knockouts ${escapeHtml(formatMoney(reportData?.summary?.total_bounty_winnings))} &middot; ${escapeHtml(new Date().toLocaleString())}</div>
 <table>
-  <thead><tr><th class="num">#</th><th>Player</th><th class="num">Knockouts</th><th class="num">Bounty Winnings</th><th class="num">Head Value</th></tr></thead>
+  <thead><tr><th class="num">#</th><th>Player</th><th class="num">Knockouts</th><th class="num">Bounty Winnings</th>${mystery ? '<th class="num">Finish Prize</th><th class="num">Total Payout</th>' : '<th class="num">Head Value</th>'}</tr></thead>
   <tbody>${rowsHtml}</tbody>
 </table>
 </body></html>`);
@@ -538,7 +581,7 @@ td.num, th.num { text-align: right; }
         const q = regQuery.trim().toLowerCase();
         if (!q) return list;
         return list.filter(e => {
-            const name = String(e.profiles?.display_name || e.player_name || '').toLowerCase();
+            const name = String(entryPlayerName(e, undefined, '')).toLowerCase();
             const method = String(e.payment_method || '').toLowerCase();
             return name.includes(q) || method.includes(q);
         });
@@ -682,8 +725,34 @@ td.num, th.num { text-align: right; }
                     </div>
                     )}
 
+                    {/* Wave 4: Multi-Day Prize Pool Escrow Sub-Ledger & Physical Bounty Token Custody Reconciliation */}
+                    <Wave4TdOperationsPanels
+                        mode="reports"
+                        reportData={reportData}
+                        radarEntries={radarEntries}
+                    />
+
+                    {/* Wave 5: Dual-Custody Cage Handoff, Owner Event Net P&L & Cash-Floor Surge Forecaster */}
+                    <Wave5TdOperationsPanels
+                        mode="reports"
+                        tournamentId={tournamentId}
+                        reportData={scorecardData}
+                        radarEntries={radarEntries}
+                        onToast={setToast}
+                        onSaved={() => setScorecardVersion((v) => v + 1)}
+                    />
+
+                    {/* Wave 6: Best-Stack-Forward Forfeiture Audit & Player Satisfaction Pulse Vs. Owner Net P&L */}
+                    <Wave6TdOperationsPanels
+                        mode="reports"
+                        tournamentId={tournamentId}
+                        reportData={scorecardData}
+                        radarEntries={radarEntries}
+                        onToast={setToast}
+                    />
+
                     {/* Tabs */}
-                    <div className="flex gap-1.5 overflow-x-auto pb-1">
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 pb-1">
                         {REPORT_TABS.map(t => {
                             const Icon = t.icon;
                             return (
@@ -778,7 +847,7 @@ td.num, th.num { text-align: right; }
                                                                 ['active', 'seated'].includes(e.status) ? 'bg-[#0C55C0]' : 'bg-[#0C55C0]'
                                                         }`} />
                                                     <div className="flex-1 min-w-0">
-                                                        <p className="text-sm text-[#F2F7FF] truncate">{e.profiles?.display_name || e.player_name || 'Unknown'}</p>
+                                                        <p className="text-sm text-[#F2F7FF] truncate">{entryPlayerName(e, undefined, 'Unknown')}</p>
                                                         <p className="text-xs text-[#BDD0E2] capitalize">
                                                             T{e.table_number || '?'}-S{e.seat_number || '?'} | {e.payment_method || 'Unknown'} | {e.rebuy_count || 0}R
                                                             {e.addon_taken ? ' +A' : ''}
@@ -888,12 +957,13 @@ td.num, th.num { text-align: right; }
                                                         <p className="text-sm font-medium text-[#F2F7FF] truncate">{b.player_name}</p>
                                                         <p className="text-xs text-[#BDD0E2]">
                                                             {Number(b.knockouts) || 0} Knockout{Number(b.knockouts) === 1 ? '' : 's'}
+                                                            {b.total_payout != null && <> · <span>Prize</span> {formatMoney(b.finish_prize)} · <span>Bounty Winnings</span> {formatMoney(b.bounty_winnings)}</>}
                                                             {Number(b.bounty_value) > 0 ? ` · Head ${formatMoney(b.bounty_value)}` : ''}
                                                             {b.table_number ? ` · T${b.table_number}-S${b.seat_number ?? '-'}` : ''}
                                                         </p>
                                                     </div>
                                                     <span className="text-sm font-bold text-[#F2F7FF] flex-shrink-0">
-                                                        {formatMoney(b.bounty_winnings)}
+                                                        {b.total_payout != null ? <><span>Total Payout</span> {formatMoney(b.total_payout)}</> : formatMoney(b.bounty_winnings)}
                                                     </span>
                                                 </div>
                                             ))}
@@ -1239,6 +1309,9 @@ function ReconciliationSection({ data, onOpenCageWindow, onOpenTaxCompliance }) 
                         expected={expIn.addons?.amount}
                         actual={actIn.by_type?.addon?.amount}
                     />
+                    {(Number(expIn.dealer_bonus) > 0 || Number(actIn.by_type?.dealer_bonus?.amount) > 0) && (
+                        <VarianceRow label="Dealer Bonus" expected={expIn.dealer_bonus} actual={actIn.by_type?.dealer_bonus?.amount} />
+                    )}
                     <VarianceRow label="Total In" expected={expIn.total} actual={actIn.total} />
                 </div>
                 {methods.length > 0 && (

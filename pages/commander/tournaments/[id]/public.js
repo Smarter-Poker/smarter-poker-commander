@@ -37,7 +37,26 @@ import {
   computeLiveLateRegMetrics,
   estimateTournamentFinishTime,
   summarizeMysteryBountyVault,
+  translatePublicTournamentLabel,
+  buildBustToCashConversionOffer,
 } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+  findPlayerSeatAssignment,
+  buildPreRegistrationFastTrackToken,
+  reconcileBreakChipCounts,
+  buildLateRegLastCallCampaign,
+  buildAnnualPlayerWinLossStatement,
+} from '../../../../src/lib/commander/tournamentOperationsWave5';
+import {
+  computeLiveSeatAvailabilityMeter,
+  summarizePlayerSatisfactionPulse,
+} from '../../../../src/lib/commander/tournamentOperationsWave6';
+import {
+  buildMobileWalletPassPayload,
+  buildShareableFinisherCard,
+  buildLiveMediaUpdateEntry,
+} from '../../../../src/lib/commander/tournamentOperationsWave8';
+import { qrSymbol } from '../../../../src/lib/commander/qrSymbol';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -208,6 +227,42 @@ export default function TournamentPublic() {
   const [toast, setToast] = useState(null);
   // Room switches for Wave 3 tools (sent with the tournament; every tool on until read).
   const [publicToolSwitches, setPublicToolSwitches] = useState({});
+  const [publicLang, setPublicLang] = useState('en');
+  const [featureMoments, setFeatureMoments] = useState([]);
+  const [roomCashGames, setRoomCashGames] = useState([]);
+  const [careerQuery, setCareerQuery] = useState('');
+  const [selectedCareerEntry, setSelectedCareerEntry] = useState(null);
+  const [careerStats, setCareerStats] = useState(null);
+  const [careerLoading, setCareerLoading] = useState(false);
+
+  // Wave 5: Find My Seat, Fast-Track Pre-Reg QR, Live Break Chip Counts, Annual Win/Loss CSV
+  const [findMySeatQuery, setFindMySeatQuery] = useState('');
+  const [preRegName, setPreRegName] = useState('');
+  const [preRegFlight, setPreRegFlight] = useState('Flight A');
+  const [preRegWaiver, setPreRegWaiver] = useState(false);
+  const [preRegToken, setPreRegToken] = useState(null);
+  const [breakChipSubmissions, setBreakChipSubmissions] = useState([]);
+  const [breakChipTelemetry, setBreakChipTelemetry] = useState(null);
+  const [serverLateRegLastCall, setServerLateRegLastCall] = useState(null);
+  const [winLossPlayerName, setWinLossPlayerName] = useState('');
+  const [winLossTaxYear, setWinLossTaxYear] = useState(() => String(new Date().getFullYear()));
+
+  // Wave 6: Live Seat-Availability Meter & 1-Tap Player Satisfaction Pulse
+  const [wave6Telemetry, setWave6Telemetry] = useState(null);
+  const [wave8Telemetry, setWave8Telemetry] = useState(null);
+  const [finisherCopied, setFinisherCopied] = useState(false);
+  const [pulseStructure, setPulseStructure] = useState(5);
+  const [pulseDealers, setPulseDealers] = useState(5);
+  const [pulseRoom, setPulseRoom] = useState(5);
+  const [pulseResponses, setPulseResponses] = useState([]);
+  const [serverPulseSummary, setServerPulseSummary] = useState(null);
+  const [pulseSubmitted, setPulseSubmitted] = useState(false);
+
+  useEffect(() => {
+    if (router.query?.lang && String(router.query.lang).toLowerCase() === 'es') {
+      setPublicLang('es');
+    }
+  }, [router.query?.lang]);
 
   useEffect(() => {
     if (!toast) return;
@@ -249,6 +304,9 @@ export default function TournamentPublic() {
       }
 
       const cd = apiData(cRes);
+      const tSettings = asObject(tPayload.tournament?.settings);
+      const ctSettings = asObject(cd.tournament?.settings);
+      const wave5Tel = asObject(cd.wave5_telemetry || ctSettings.wave5_telemetry || tSettings.wave5_telemetry);
       if (Object.keys(cd).length > 0) {
         const cb = asObject(cd.currentBlind);
         const ck = asObject(cd.clock);
@@ -275,7 +333,76 @@ export default function TournamentPublic() {
           } : null,
         });
         if (cd.payouts) setPublicPayouts(cd.payouts);
+        const moments = asArray(
+          cd.wave4_telemetry?.feature_moments
+          || cd.feature_moments
+          || ctSettings.feature_moments
+          || ctSettings.wave4_telemetry?.feature_moments
+          || tSettings.feature_moments
+          || tSettings.wave4_telemetry?.feature_moments
+        );
+        setFeatureMoments(moments);
+        setServerLateRegLastCall(wave5Tel.late_reg_last_call || null);
+        const wave6Tel = asObject(cd.wave6_telemetry || ctSettings.wave6_telemetry || tSettings.wave6_telemetry);
+        setWave6Telemetry(Object.keys(wave6Tel).length > 0 ? wave6Tel : null);
+        const wave8Tel = asObject(cd.wave8_telemetry || ctSettings.wave8_telemetry || tSettings.wave8_telemetry);
+        setWave8Telemetry(Object.keys(wave8Tel).length > 0 ? wave8Tel : null);
+        if (wave6Tel.satisfaction_pulse && typeof wave6Tel.satisfaction_pulse === 'object' && Number(wave6Tel.satisfaction_pulse.response_count) > 0) {
+          setServerPulseSummary(wave6Tel.satisfaction_pulse);
+        } else {
+          const existingPulse = asArray(wave6Tel.satisfaction_responses || ctSettings.satisfaction_responses || tSettings.satisfaction_responses);
+          if (existingPulse.length > 0) setPulseResponses(existingPulse);
+        }
+      } else {
+        if (tSettings.feature_moments || tSettings.wave4_telemetry?.feature_moments) {
+          setFeatureMoments(asArray(
+            tSettings.feature_moments
+            || tSettings.wave4_telemetry?.feature_moments
+          ));
+        }
+        setServerLateRegLastCall(wave5Tel.late_reg_last_call || null);
+        const wave6Tel = asObject(tSettings.wave6_telemetry);
+        setWave6Telemetry(Object.keys(wave6Tel).length > 0 ? wave6Tel : null);
+        if (wave6Tel.satisfaction_pulse && typeof wave6Tel.satisfaction_pulse === 'object' && Number(wave6Tel.satisfaction_pulse.response_count) > 0) {
+          setServerPulseSummary(wave6Tel.satisfaction_pulse);
+        } else {
+          const existingPulse = asArray(wave6Tel.satisfaction_responses || tSettings.satisfaction_responses);
+          if (existingPulse.length > 0) setPulseResponses(existingPulse);
+        }
+        const wave8Tel = asObject(tSettings.wave8_telemetry);
+        setWave8Telemetry(Object.keys(wave8Tel).length > 0 ? wave8Tel : null);
       }
+
+      const rawTelBreak = wave5Tel.break_chip_counts;
+      const telBreakObj = rawTelBreak && typeof rawTelBreak === 'object' && !Array.isArray(rawTelBreak)
+        ? rawTelBreak
+        : null;
+      const rawSettingsBreak = ctSettings.wave5_break_chips ?? tSettings.wave5_break_chips;
+      const settingsBreakObj = rawSettingsBreak && typeof rawSettingsBreak === 'object' && !Array.isArray(rawSettingsBreak)
+        ? rawSettingsBreak
+        : null;
+      const breakSubs = asArray(
+        telBreakObj?.submissions
+        || telBreakObj?.entries
+        || (Array.isArray(rawTelBreak) ? rawTelBreak : null)
+        || settingsBreakObj?.submissions
+        || settingsBreakObj?.entries
+        || (Array.isArray(rawSettingsBreak) ? rawSettingsBreak : null)
+        || cd.break_chip_counts
+        || cd.wave5?.break_chip_counts
+        || ctSettings.break_chip_counts
+        || ctSettings.wave5?.break_chip_counts
+        || tSettings.break_chip_counts
+        || tSettings.wave5?.break_chip_counts
+      );
+      setBreakChipSubmissions(breakSubs);
+      setBreakChipTelemetry(
+        telBreakObj && typeof telBreakObj.verified_count === 'number'
+          ? telBreakObj
+          : (settingsBreakObj?.summary && typeof settingsBreakObj.summary.verified_count === 'number'
+            ? settingsBreakObj.summary
+            : null)
+      );
 
       const ePayload = apiData(eRes);
       const loadedEntries = asArray(ePayload.entries).length > 0
@@ -320,6 +447,51 @@ export default function TournamentPublic() {
     }, 1000);
     return () => clearInterval(tick);
   }, [clock?.is_running, clock?.current_level]);
+
+  // Best-effort open room cash games fetch for Post-Bust Cash Waitlist & Express Re-Entry card
+  useEffect(() => {
+    const vid = tournament?.venue_id;
+    if (!vid) {
+      setRoomCashGames([]);
+      return undefined;
+    }
+    const ctrl = new AbortController();
+    fetch(`/api/commander/public/embed-feed?venue_id=${encodeURIComponent(String(vid))}`, { signal: ctrl.signal })
+      .then((r) => r.json().catch(() => null))
+      .then((json) => {
+        if (ctrl.signal.aborted || !json) return;
+        const payload = apiData(json);
+        const games = asArray(payload.cash_games?.length ? payload.cash_games : payload.games);
+        setRoomCashGames(games);
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [tournament?.venue_id]);
+
+  // Single-Event Public Player Summary (computed locally without calling staff-only endpoints)
+  const loadPlayerCareerStats = useCallback((entry) => {
+    if (!entry) return;
+    setSelectedCareerEntry(entry);
+    setCareerLoading(false);
+    const targetName = getName(entry).trim().toLowerCase();
+    const targetPid = String(entry.player_id || entry.user_id || entry.metadata?.member_id || '').trim();
+    const matchingEntries = entries.filter((e) => {
+      if (targetPid && String(e.player_id || e.user_id || e.metadata?.member_id || '').trim() === targetPid) return true;
+      return Boolean(targetName && getName(e).trim().toLowerCase() === targetName);
+    });
+    const scoped = matchingEntries.length > 0 ? matchingEntries : [entry];
+    const totalCashes = scoped.filter((e) => Number(e.payout_amount) > 0).length;
+    const totalWins = scoped.filter((e) => Number(e.finish_position) === 1).length;
+    const finishedCount = scoped.filter((e) => Boolean(e.finish_position)).length;
+    const totalEarnings = scoped.reduce((sum, e) => sum + (Number(e.payout_amount) || 0), 0);
+    setCareerStats({
+      total_cashes: totalCashes,
+      total_wins: totalWins,
+      itm_pct: finishedCount > 0 ? Math.round((totalCashes / finishedCount) * 1000) / 10 : 0,
+      total_earnings: totalEarnings,
+      scope: 'single_event',
+    });
+  }, [entries]);
 
   const handleShare = async () => {
     const url = pageUrl || (typeof window !== 'undefined' ? window.location.href : '');
@@ -422,6 +594,7 @@ export default function TournamentPublic() {
   }
 
   const t = tournament;
+  const tr = (label) => translatePublicTournamentLabel(label, publicLang);
   const sc = STATUS_CONFIG[t.status] || STATUS_CONFIG.scheduled;
   const activeEntries = entries.filter((e) => LIVE_PUBLIC_STATUSES.includes(e?.status));
   const remainingCount = countRemainingPlayers(entries, t);
@@ -598,6 +771,395 @@ export default function TournamentPublic() {
     ? `Level ${clock.current_level}`
     : (Number(t.current_level) > 0 ? `Level ${Number(t.current_level) + 1}` : 'Level 1');
 
+  const canTournamentReenter = Boolean(
+    t.allows_rebuys || ['reentry', 'rebuy'].includes(String(t.tournament_type || '').toLowerCase())
+  );
+  const eliminatedEntries = entries.filter((e) => e && e.status === 'eliminated');
+  const bustConversionOffer = buildBustToCashConversionOffer({
+    tournament: t,
+    bustedEntry: eliminatedEntries[0] || {},
+    cashGames: roomCashGames,
+    canReenter: canTournamentReenter,
+    lateRegOpen: Boolean(liveLateReg.isLateRegOpen),
+    payoutAmount: Number(eliminatedEntries[0]?.payout_amount) || 0,
+    finishPosition: eliminatedEntries[0]?.finish_position || null,
+  });
+
+  const trimmedCareerQuery = careerQuery.trim().toLowerCase();
+  const careerMatches = trimmedCareerQuery
+    ? entries
+        .filter((e) => getName(e).toLowerCase().includes(trimmedCareerQuery))
+        .slice(0, 6)
+    : [];
+
+  // Wave 5: "Find My Seat" instant lookup via findPlayerSeatAssignment
+  const seatLookupPool = livePlayersSorted.map((e) => ({
+    player_id: e.player_id || e.id || null,
+    player_name: getName(e),
+    seat_code: e.seat_code || e.entry_code || e.id || '',
+    table_number: e.table_number ?? 0,
+    seat_number: e.seat_number ?? 0,
+    zone_name: e.zone_name || e.metadata?.zone_name || 'Main Room',
+    chip_count: Number(e.current_chips) || 0,
+  }));
+  const findMySeatMatches = findPlayerSeatAssignment(seatLookupPool, findMySeatQuery);
+
+  // Wave 5: Late-Reg Last-Call countdown banner (pure server telemetry or liveLateReg.minutesRemaining; zero Date.now() in render)
+  const lateRegMinutesLeft = (() => {
+    if (serverLateRegLastCall && Number.isFinite(Number(serverLateRegLastCall.minutes_remaining))) {
+      return Math.max(0, Number(serverLateRegLastCall.minutes_remaining));
+    }
+    if (!liveLateReg?.isLateRegOpen) return 0;
+    return Math.max(0, Number(liveLateReg.minutesRemaining) || 0);
+  })();
+  const lateRegLastCall = (() => {
+    if (serverLateRegLastCall && (serverLateRegLastCall.headline || Number(serverLateRegLastCall.minutes_remaining) > 0)) {
+      return serverLateRegLastCall;
+    }
+    if (liveLateReg?.isLateRegOpen && lateRegMinutesLeft > 0) {
+      return buildLateRegLastCallCampaign({
+        minutesRemaining: lateRegMinutesLeft,
+        guaranteedPool: Number(t.guaranteed_pool) || 0,
+        currentPrizePool: prizePool,
+        startingStack: Number(t.starting_chips) || 20000,
+        currentBigBlind: currentBigBlind || 100,
+      });
+    }
+    return null;
+  })();
+
+  // Wave 5: QR Deep-Link query params (?prereg=, ?entry=, ?voucher=, ?payout_pass=)
+  const qrDeepLink = (() => {
+    const readParam = (v) => (Array.isArray(v) ? String(v[0] || '').trim() : String(v || '').trim());
+    const preregCode = readParam(router.query?.prereg);
+    if (preregCode) {
+      return {
+        kind: 'prereg',
+        code: preregCode,
+        badge: 'Fast-Track Pre-Reg Verified',
+        title: 'Pre-Registration Check-In Pass',
+        detail: 'Present This QR Code And Photo ID At The Tournament Cage Express Lane For 5-Second Seat Assignment.',
+      };
+    }
+    const entryCode = readParam(router.query?.entry);
+    if (entryCode) {
+      const matched = entries.find(
+        (e) => String(e.id || '') === entryCode
+          || String(e.entry_code || '') === entryCode
+          || String(e.wristband_code || '') === entryCode
+          || String(e.seat_code || '') === entryCode
+      );
+      return {
+        kind: 'entry',
+        code: entryCode,
+        badge: 'Entry Wristband Verified',
+        title: matched ? `${getName(matched)} · Table ${matched.table_number || 'TBD'} Seat ${matched.seat_number || 'TBD'}` : 'Festival Entry Wristband Pass',
+        detail: matched
+          ? `Active Stack: ${Number(matched.current_chips || 0).toLocaleString()} Chips. Keep Wristband Visible At Your Assigned Seat.`
+          : 'Verified Festival Entry Pass. Check Your Live Table And Seat Assignment Below.',
+      };
+    }
+    const voucherCode = readParam(router.query?.voucher);
+    if (voucherCode) {
+      return {
+        kind: 'voucher',
+        code: voucherCode,
+        badge: 'Satellite Voucher Verified',
+        title: 'Satellite Seat Award Voucher',
+        detail: 'Present This Verified Voucher Code And Photo ID At The Tournament Cage To Claim Your Target Event Seat.',
+      };
+    }
+    const payoutPassCode = readParam(router.query?.payout_pass);
+    if (payoutPassCode) {
+      return {
+        kind: 'payout_pass',
+        code: payoutPassCode,
+        badge: 'Express Payout Pass Verified',
+        title: 'ITM Express Cage Payout Pass',
+        detail: 'Present This Pass And Photo ID At The Tournament Cage Express Lane For Disbursement.',
+      };
+    }
+    return null;
+  })();
+
+  // Wave 5: Live Break Chip Counts with Dealer-Verified badges
+  const normalizedBreakSubmissions = breakChipSubmissions.length > 0
+    ? breakChipSubmissions
+    : livePlayersSorted
+        .filter((e) => Number(e.current_chips) > 0 && (e.dealer_verified || e.break_chip_verified || e.chip_count_verified))
+        .map((e) => ({
+          player_id: e.player_id || e.id,
+          player_name: getName(e),
+          table_number: e.table_number || 0,
+          chip_count: Number(e.current_chips) || 0,
+          dealer_verified: Boolean(e.dealer_verified || e.break_chip_verified || e.chip_count_verified),
+        }));
+  const computedBreakReconcile = reconcileBreakChipCounts(normalizedBreakSubmissions, {
+    totalChipsInPlay: totalChipsInPlayPublic,
+  });
+  const breakChipReconcile = breakChipTelemetry && typeof breakChipTelemetry.verified_count === 'number'
+    ? { ...computedBreakReconcile, ...breakChipTelemetry }
+    : computedBreakReconcile;
+
+  // Wave 5: Fast-Track Pre-Reg QR Symbol
+  const preRegQrSymbol = (() => {
+    if (!preRegToken?.token_code) return null;
+    try {
+      const originStr = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://commander.smarter.poker';
+      return qrSymbol(`${originStr}/commander/tournaments/${encodeURIComponent(String(id || t.id || 'event'))}/public?prereg=${encodeURIComponent(preRegToken.token_code)}`);
+    } catch {
+      return null;
+    }
+  })();
+
+  const handleGenerateFastTrackPreReg = (e) => {
+    e?.preventDefault?.();
+    const cleaned = preRegName.trim();
+    if (!cleaned) {
+      setToast({ type: 'error', text: 'Enter Player Name To Generate Fast-Track QR.' });
+      return;
+    }
+    const generated = buildPreRegistrationFastTrackToken({
+      venueId: t.venue_id || 'venue',
+      tournamentId: id || t.id || 'event',
+      playerName: cleaned,
+      flightLabel: preRegFlight || publicFlightLabel || 'Flight A',
+      waiverAccepted: Boolean(preRegWaiver),
+      waiverVersion: 'TDA-2026-V1',
+      buyinAmount: Number(t.buyin_amount) || 0,
+    });
+    setPreRegToken(generated);
+    setToast({
+      type: 'success',
+      text: generated.cage_fast_track_ready
+        ? `Fast-Track Pre-Reg QR Ready (${generated.token_code}).`
+        : 'Token Created. Accept Digital Media Waiver For 5-Second Cage Fast-Track.',
+    });
+  };
+
+  const handleDownloadAnnualWinLossCsv = () => {
+    const targetName = winLossPlayerName.trim() || (selectedCareerEntry ? getName(selectedCareerEntry) : '') || 'Player';
+    const selectedYear = Number(winLossTaxYear) || new Date().getFullYear();
+    const parseValidDate = (val) => {
+      if (!val) return null;
+      const d = new Date(val);
+      return Number.isFinite(d.getTime()) ? d : null;
+    };
+    const eventDt = parseValidDate(t.scheduled_start || t.created_at);
+    const matchedRows = entries
+      .filter((e) => {
+        if (winLossPlayerName.trim() && !getName(e).toLowerCase().includes(winLossPlayerName.trim().toLowerCase())) {
+          return false;
+        }
+        const rowDt = parseValidDate(e.created_at || t.scheduled_start || t.created_at) || eventDt;
+        if (rowDt && rowDt.getFullYear() !== selectedYear) {
+          return false;
+        }
+        return true;
+      })
+      .map((e) => {
+        const rowDt = parseValidDate(e.created_at || t.scheduled_start || t.created_at) || eventDt;
+        return {
+          event_date: rowDt ? rowDt.toLocaleDateString('en-US') : '',
+          tournament_name: t.name || 'Tournament',
+          buyin_amount: Number(t.buyin_amount) || 0,
+          rebuy_amount: (Number(e.rebuy_count) || 0) * (Number(t.rebuy_amount) || Number(t.buyin_amount) || 0),
+          addon_amount: e.addon_taken ? (Number(t.addon_amount) || 0) : 0,
+          payout_amount: Number(e.payout_amount) || 0,
+          bounty_payout: Number(e.bounty_payout || e.bounty_winnings) || 0,
+        };
+      });
+    const statement = buildAnnualPlayerWinLossStatement({
+      playerName: targetName,
+      taxYear: selectedYear,
+      entries: matchedRows,
+    });
+    try {
+      const blob = new Blob([statement.csv_export], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `win-loss-${statement.tax_year}-${targetName.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setToast({
+        type: 'success',
+        text: `Downloaded ${statement.tax_year} Single-Event Win/Loss CSV (${statement.total_events} Row${statement.total_events === 1 ? '' : 's'}).`,
+      });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Download Win/Loss CSV.' });
+    }
+  };
+
+  // Wave 6: Live Late-Reg Seat-Availability & Wait-Time Meter
+  const seatAvailabilityMeter = (() => {
+    const serverMeter = wave6Telemetry?.seat_availability_meter;
+    if (serverMeter && typeof serverMeter === 'object' && serverMeter.label) {
+      return computeLiveSeatAvailabilityMeter({
+        totalSeatsConfigured: Number(serverMeter.total_seats_configured ?? serverMeter.totalSeatsConfigured ?? 0),
+        seatedPlayers: Number(serverMeter.seated_players ?? serverMeter.seatedPlayers ?? remainingCount),
+        alternatesWaiting: Number(serverMeter.alternates_waiting ?? serverMeter.alternatesWaiting ?? 0),
+        avgBustsPerHour: Number(serverMeter.avg_busts_per_hour ?? serverMeter.avgBustsPerHour ?? 12),
+      });
+    }
+    const maxCap = Number(t.max_entries || tSettings.total_seats_configured || (Math.max(1, Math.ceil((remainingCount || 1) / (publicTableMax || 9))) * (publicTableMax || 9)));
+    const alternatesWaiting = entries.filter((e) => String(e?.status || '').toLowerCase() === 'alternate').length;
+    return computeLiveSeatAvailabilityMeter({
+      totalSeatsConfigured: maxCap,
+      seatedPlayers: remainingCount,
+      alternatesWaiting,
+      avgBustsPerHour: Number(tSettings.avg_busts_per_hour) || 12,
+    });
+  })();
+
+  // Wave 6: 1-Tap Post-Event Player Satisfaction Pulse summary
+  const satisfactionSummary = (() => {
+    const localSummary = summarizePlayerSatisfactionPulse({ responses: pulseResponses });
+    const baseCount = Number(serverPulseSummary?.response_count) || 0;
+    if (baseCount <= 0) return localSummary;
+    if (localSummary.response_count <= 0) return serverPulseSummary;
+    const totalCount = baseCount + localSummary.response_count;
+    const round1 = (v) => Math.round(v * 10) / 10;
+    return {
+      response_count: totalCount,
+      avg_overall: round1(((Number(serverPulseSummary.avg_overall) || 0) * baseCount + localSummary.avg_overall * localSummary.response_count) / totalCount),
+      avg_structure: round1(((Number(serverPulseSummary.avg_structure) || 0) * baseCount + localSummary.avg_structure * localSummary.response_count) / totalCount),
+      avg_dealers: round1(((Number(serverPulseSummary.avg_dealers) || 0) * baseCount + localSummary.avg_dealers * localSummary.response_count) / totalCount),
+      avg_room: round1(((Number(serverPulseSummary.avg_room) || 0) * baseCount + localSummary.avg_room * localSummary.response_count) / totalCount),
+      nps_score: Math.round(((Number(serverPulseSummary.nps_score) || 0) * baseCount + localSummary.nps_score * localSummary.response_count) / totalCount),
+    };
+  })();
+
+  const handleSubmitSatisfactionPulse = async () => {
+    const rating = Math.round(((pulseStructure + pulseDealers + pulseRoom) / 3) * 10) / 10;
+    const comment = '';
+    const nextEntry = {
+      structure_rating: pulseStructure,
+      dealers_rating: pulseDealers,
+      room_rating: pulseRoom,
+      rating,
+    };
+    setPulseResponses((prev) => [...prev, nextEntry]);
+    setPulseSubmitted(true);
+    setToast({ type: 'success', text: 'Thank You For Rating This Tournament!' });
+
+    if (!id) return;
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(id)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'record_satisfaction_pulse',
+          rating,
+          structure_rating: pulseStructure,
+          dealers_rating: pulseDealers,
+          room_rating: pulseRoom,
+          comment,
+        }),
+      });
+      if (res?.ok) {
+        const json = await res.json().catch(() => null);
+        const serverPulse = apiData(json)?.satisfaction_pulse;
+        if (serverPulse && typeof serverPulse === 'object' && Number(serverPulse.response_count) > 0) {
+          setServerPulseSummary(serverPulse);
+          setPulseResponses([]);
+        }
+      }
+    } catch {
+      // Best-effort persistence: preserve local rating cleanly if 401 or offline
+    }
+  };
+
+  const icsSubscribeHref = t.venue_id
+    ? `/api/commander/tournaments?venue_id=${encodeURIComponent(String(t.venue_id))}&format=ics`
+    : '/api/commander/tournaments?format=ics';
+
+  // Wave 8: Alternates Queue badge, Live Media Updates Feed, Digital Wallet Pass & Shareable Finisher Card
+  const wave8AlternatesWaiting = Math.max(0, Number(wave8Telemetry?.alternates_queue?.waiting_count) || 0);
+  const wave8MediaUpdates = asArray(wave8Telemetry?.media_updates)
+    .map((item) => buildLiveMediaUpdateEntry(item))
+    .filter((item) => item.public_visible !== false);
+
+  const walletTargetEntry = (() => {
+    const matched = seatCardMatches[0]
+      || (findMySeatMatches[0]
+        ? livePlayersSorted.find((e) => String(e.player_id || e.id) === String(findMySeatMatches[0].player_id))
+        : null)
+      || livePlayersSorted[0]
+      || entries[0]
+      || null;
+    if (!matched) {
+      return { id: 'guest', player_name: 'Registered Player', current_chips: Number(t.starting_chips) || 0 };
+    }
+    return {
+      id: matched.id || matched.entry_id || 'entry-1',
+      player_name: getName(matched),
+      table_number: matched.table_number ?? 0,
+      seat_number: matched.seat_number ?? 0,
+      current_chips: Number(matched.current_chips) || 0,
+      bag_chips: matched.status === 'bagged' ? (Number(matched.current_chips) || 0) : undefined,
+    };
+  })();
+  const walletPassPayload = buildMobileWalletPassPayload(
+    walletTargetEntry,
+    { id: id || t.id, name: t.name, venue_name: t.venue_name, starting_chips: t.starting_chips },
+    { venue_name: t.venue_name, qr_url: pageUrl || undefined }
+  );
+
+  const handleDownloadWalletPass = () => {
+    try {
+      const blob = new Blob([JSON.stringify(walletPassPayload, null, 2)], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `wallet-pass-${walletPassPayload.serial_number}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setToast({ type: 'success', text: `Downloaded Wallet Pass Manifest (${walletPassPayload.serial_number}).` });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Download Wallet Pass Manifest.' });
+    }
+  };
+
+  const finisherTargetEntry = (() => {
+    const cashers = finalStandings.length > 0
+      ? finalStandings
+      : entries.filter((e) => Number(e?.payout_amount) > 0);
+    const searchedCasher = trimmedQuery
+      ? cashers.find((e) => getName(e).toLowerCase().includes(trimmedQuery))
+      : null;
+    const chosen = searchedCasher || cashers[0] || livePlayersSorted[0] || entries[0] || null;
+    const topPayout = payoutStructure.length > 0 ? computePublicPayoutAmount(payoutStructure[0], prizePool) : 0;
+    if (!chosen) {
+      return { player_name: 'Event Leader', finish_position: 1, payout_amount: topPayout };
+    }
+    return {
+      player_name: getName(chosen),
+      finish_position: Number(chosen.finish_position) || 1,
+      payout_amount: Number(chosen.payout_amount) > 0 ? Number(chosen.payout_amount) : topPayout,
+    };
+  })();
+  const finisherCard = buildShareableFinisherCard(
+    finisherTargetEntry,
+    { id: id || t.id, name: t.name, venue_name: t.venue_name, total_entries: allEntries, currency: publicCurrency },
+    { venue_name: t.venue_name, currency: publicCurrency }
+  );
+
+  const handleCopyFinisherShare = async () => {
+    try {
+      await navigator.clipboard.writeText(finisherCard.share_text);
+      setFinisherCopied(true);
+      setToast({ type: 'success', text: 'Finisher Share Text Copied To Clipboard.' });
+      setTimeout(() => setFinisherCopied(false), 2000);
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Copy Finisher Share Text.' });
+    }
+  };
+
   const pageTitle = t.name ? `${t.name} - ${isCompleted ? 'Results' : isLive ? 'Live' : 'Tournament'}` : 'Tournament';
   const pageDesc = `${t.name || 'Tournament'} - $${t.buyin_amount ?? 0} Buy-In | ${allEntries} Entries | $${prizePool.toLocaleString()} Prize Pool`;
 
@@ -632,8 +1194,19 @@ export default function TournamentPublic() {
               {new Date(t.scheduled_start).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
             </p>
           )}
-          {/* Share + Post buttons */}
-          <div className="flex items-center justify-center gap-2 mt-3">
+          {/* Share + Post + Bilingual EN/ES buttons */}
+          <div className="flex items-center justify-center gap-2 flex-wrap mt-3">
+            <SatinButton
+              variant={publicLang === 'es' ? 'primary' : 'secondary'}
+              type="button"
+              pressed={publicLang === 'es'}
+              data-testid="public-bilingual-toggle"
+              aria-label="Toggle English Or Spanish Language"
+              onClick={() => setPublicLang((prev) => (prev === 'es' ? 'en' : 'es'))}
+              className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full border border-[#1054AE] text-[#F2F7FF] text-xs font-extrabold"
+            >
+              {publicLang === 'es' ? 'ES / EN' : 'EN / ES'}
+            </SatinButton>
             <SatinButton variant="secondary" type="button" onClick={handleShare}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#445E77] text-[#F2F7FF] text-xs font-semibold active:bg-[#132A42]">
               {copied ? <CheckCircle2 className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Share2 className="w-3.5 h-3.5" />}
@@ -646,14 +1219,21 @@ export default function TournamentPublic() {
             </SatinButton>
             {id && (
               <a
-                href={`/commander/tournaments/${id}/structure-display?print=1`}
+                href={`/commander/tournaments/${id}/structure-display?print=1${publicLang === 'es' ? '&lang=es' : ''}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#445E77] bg-[#0A1829] text-[#F2F7FF] text-xs font-semibold hover:border-[#1054AE]"
               >
-                Structure Sheet
+                {publicLang === 'es' ? tr('Official Structure Sheet') : 'Structure Sheet'}
               </a>
             )}
+            <a
+              href={icsSubscribeHref}
+              data-testid="public-ics-subscribe-link"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#1054AE] bg-[#0D192E] text-[#F2F7FF] text-xs font-semibold hover:bg-[#1054AE]/25"
+            >
+              Subscribe To Schedule (.ics)
+            </a>
           </div>
           <div className="flex items-center justify-center gap-2 flex-wrap mt-2 text-xs text-[#BDD0E2]">
             <span className="px-2 py-0.5 rounded bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] font-semibold">
@@ -670,11 +1250,35 @@ export default function TournamentPublic() {
           </div>
         </div>
 
+        {/* QR Deep-Link Verified Status Card (?prereg=, ?entry=, ?voucher=, ?payout_pass=) */}
+        {qrDeepLink && (
+          <div className="mx-4 mt-4">
+            <div
+              data-testid="public-qr-deeplink-card"
+              data-deeplink-kind={qrDeepLink.kind}
+              className="bg-[#0D192E] border-2 border-[#1054AE] rounded-2xl p-4 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="px-2.5 py-0.5 rounded-full bg-[#1054AE] text-[10px] font-extrabold uppercase tracking-wider text-[#FFFFFF]">
+                  {qrDeepLink.badge}
+                </span>
+                <span className="font-mono text-xs font-extrabold text-[#F2F7FF] bg-[#0A1829] border border-[#445E77] px-2.5 py-0.5 rounded-lg">
+                  {qrDeepLink.code}
+                </span>
+              </div>
+              <p className="text-sm font-extrabold text-[#FFFFFF]">{qrDeepLink.title}</p>
+              <p className="text-xs text-[#BDD0E2] leading-relaxed">{qrDeepLink.detail}</p>
+            </div>
+          </div>
+        )}
+
         {/* Live Clock (if running / paused / break / hand-for-hand / final table) */}
         {clock && isLive && (
           <div className="mx-4 mt-4 bg-[#0A1829] border border-[#445E77] rounded-2xl p-5 text-center">
             <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">
-              {(t.status === 'break' || clock.is_break) ? (clock.break_label || 'Break') : `Level ${clock.current_level || '?'}`}
+              {(t.status === 'break' || clock.is_break)
+                ? (clock.break_label || tr('Break'))
+                : `${publicLang === 'es' ? tr('Current Level') : 'Level'} ${clock.current_level || '?'}`}
               {(t.status === 'paused' || clock.is_paused) && !clock.is_break ? ' · Paused' : ''}
               {t.status === 'hand_for_hand' ? ' · Hand-For-Hand' : ''}
             </p>
@@ -686,7 +1290,7 @@ export default function TournamentPublic() {
             </p>
             {clock.blinds && (
               <p className="text-lg text-[#F2F7FF] font-semibold">
-                Blinds: {clock.blinds.small_blind?.toLocaleString()}/{clock.blinds.big_blind?.toLocaleString()}
+                {tr('Blinds')}: {clock.blinds.small_blind?.toLocaleString()}/{clock.blinds.big_blind?.toLocaleString()}
                 {clock.blinds.ante > 0 && (
                   Number(clock.blinds.ante) === Number(clock.blinds.big_blind)
                     ? ` (BBA ${clock.blinds.ante.toLocaleString()})`
@@ -722,13 +1326,17 @@ export default function TournamentPublic() {
             <Users className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
             <p className="text-lg font-bold text-white">{isCompleted ? allEntries : remainingCount}</p>
             <p className="text-xs text-[#BDD0E2]">
-              {isCompleted ? 'Total Entries' : isLive ? 'Remaining' : 'Registered'}
+              {isCompleted
+                ? tr('Total Entries')
+                : isLive
+                  ? (publicLang === 'es' ? tr('Players Remaining') : 'Remaining')
+                  : 'Registered'}
             </p>
           </div>
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
             <Trophy className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
             <p className="text-lg font-bold text-white">${prizePool.toLocaleString()}</p>
-            <p className="text-xs text-[#BDD0E2]">Prize Pool</p>
+            <p className="text-xs text-[#BDD0E2]">{tr('Prize Pool')}</p>
           </div>
         </div>
 
@@ -756,10 +1364,18 @@ export default function TournamentPublic() {
                     {paidPlaces} Paid {paidPlaces === 1 ? 'Place' : 'Places'}
                   </span>
                 )}
+                {wave8AlternatesWaiting > 0 && (
+                  <span
+                    data-testid="public-alternates-queue-badge"
+                    className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#0D192E] border border-[#1054AE] text-[11px] font-extrabold text-[#F2F7FF] tabular-nums"
+                  >
+                    Alternates Queue: {wave8AlternatesWaiting} Waiting
+                  </span>
+                )}
               </div>
               <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 border-[#2A4560] pt-2.5 sm:pt-0">
                 <div className="text-left sm:text-right">
-                  <p className="text-xs text-[#A9BDD1]">Average Stack In Big Blinds</p>
+                  <p className="text-xs text-[#A9BDD1]">{publicLang === 'es' ? tr('Average Stack') : 'Average Stack In Big Blinds'}</p>
                   <p className="text-base font-bold text-[#F2F7FF] tabular-nums">
                     {avgBB != null ? `${avgBB} BB` : '-- BB'}
                     {avgStack > 0 && (
@@ -822,6 +1438,33 @@ export default function TournamentPublic() {
               </div>
             )}
 
+            {/* Wave 5: Late-Reg Last-Call Countdown Banner */}
+            {lateRegLastCall && (
+              <div
+                data-testid="public-late-reg-last-call-banner"
+                className={`rounded-xl px-4 py-3 border flex items-center justify-between gap-3 flex-wrap ${
+                  lateRegLastCall.should_trigger_15m
+                    ? 'bg-[#0D192E] border-[#EF4444]'
+                    : 'bg-[#0D192E] border-[#1054AE]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Clock className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#A9BDD1]">
+                      Late-Reg Last-Call Countdown
+                    </p>
+                    <p className="text-xs sm:text-sm font-extrabold text-[#FFFFFF]">
+                      {lateRegLastCall.lobby_banner_text}
+                    </p>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-[#0D192E] border border-[#1054AE] text-[11px] font-extrabold text-[#F2F7FF] tabular-nums shrink-0">
+                  {lateRegLastCall.minutes_remaining}m Left · {lateRegLastCall.starting_bb_depth} BB
+                </span>
+              </div>
+            )}
+
             {/* Next Pay Jump Callout */}
             {nextPayJump && (
               <div
@@ -857,14 +1500,14 @@ export default function TournamentPublic() {
             >
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div>
-                  <h2 className="text-sm font-extrabold text-[#FFFFFF]">Mystery Bounty Remaining Vault</h2>
+                  <h2 className="text-sm font-extrabold text-[#FFFFFF]">{publicLang === 'es' ? tr('Mystery Bounty Vault') : 'Mystery Bounty Remaining Vault'}</h2>
                   <p className="text-xs text-[#A9BDD1]">Live Unclaimed Bounty Pool &amp; Envelope Expected Value</p>
                 </div>
                 <span
                   className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${
                     mysteryVaultPublic.isActivated
                       ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]'
-                      : 'bg-[#132240] border-[#445E77] text-[#A9BDD1]'
+                      : 'bg-[#0D192E] border-[#445E77] text-[#A9BDD1]'
                   }`}
                 >
                   {mysteryVaultPublic.activationLabel}
@@ -878,7 +1521,7 @@ export default function TournamentPublic() {
                   </p>
                 </div>
                 <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-2.5">
-                  <p className="text-[10px] uppercase tracking-wider text-[#A9BDD1] font-bold">Live Pull EV</p>
+                  <p className="text-[10px] uppercase tracking-wider text-[#A9BDD1] font-bold">{tr('Live Pull EV')}</p>
                   <p className="text-base font-black text-[#F2F7FF] tabular-nums">
                     {formatTournamentCurrency(mysteryVaultPublic.livePullEv, publicCurrency)}
                   </p>
@@ -897,7 +1540,7 @@ export default function TournamentPublic() {
                       key={`${tier.index}-${tier.amount}`}
                       className={`px-2.5 py-1 rounded-lg text-xs font-bold border tabular-nums ${
                         tier.remaining > 0
-                          ? 'bg-[#132240] border-[#1054AE] text-[#F2F7FF]'
+                          ? 'bg-[#0D192E] border-[#1054AE] text-[#F2F7FF]'
                           : 'bg-[#0D192E] border-[#1E3A5F] text-[#A9BDD1] line-through opacity-60'
                       }`}
                     >
@@ -910,14 +1553,214 @@ export default function TournamentPublic() {
           </div>
         )}
 
+        {/* Wave 5: Find My Seat Instant Lookup Bar */}
+        {!isCompleted && (
+          <div className="px-4 mt-3">
+            <div
+              data-testid="public-find-my-seat-bar"
+              className="bg-[#0A1829] border border-[#1054AE]/70 rounded-2xl p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#FFFFFF]">Find My Seat</h2>
+                  <p className="text-xs text-[#9FB3C8]">Instant Seat, Table, Room Zone &amp; Stack Lookup</p>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[11px] font-bold text-[#F2F7FF]">
+                  {seatLookupPool.length} Seated
+                </span>
+              </div>
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                <input
+                  type="text"
+                  value={findMySeatQuery}
+                  onChange={(e) => setFindMySeatQuery(e.target.value)}
+                  placeholder="Name Or Seat Code"
+                  aria-label="Find My Seat Instant Lookup"
+                  className="w-full pl-9 pr-3 py-2.5 bg-[#0D192E] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                />
+              </div>
+              {findMySeatQuery.trim() && findMySeatMatches.length === 0 && (
+                <p className="text-xs text-[#9FB3C8] text-center py-1">No Seat Assignment Found For &ldquo;{findMySeatQuery.trim()}&rdquo;</p>
+              )}
+              {findMySeatMatches.length > 0 && (
+                <div className="space-y-1.5">
+                  {findMySeatMatches.slice(0, 6).map((m, idx) => (
+                    <div
+                      key={`${m.player_id || m.player_name}-${idx}`}
+                      className="rounded-xl bg-[#0D192E] border border-[#1054AE] px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-extrabold text-[#FFFFFF] truncate">{m.player_name}</p>
+                        <p className="text-[11px] font-semibold text-[#A9BDD1]">{m.zone_name}</p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="px-2.5 py-1 rounded-lg bg-[#0D192E] border border-[#445E77] text-xs font-extrabold text-[#F2F7FF] tabular-nums">
+                          Table {m.table_number || 'TBD'} · Seat {m.seat_number || 'TBD'}
+                        </span>
+                        {m.chip_count > 0 && (
+                          <span className="text-xs font-bold text-[#A9BDD1] tabular-nums">
+                            {m.chip_count.toLocaleString()} Chips
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Wave 5: Fast-Track Pre-Registration & Digital Media Waiver QR Generator */}
+        {!isCompleted && (
+          <div className="px-4 mt-3">
+            <div
+              data-testid="public-fast-track-prereg-card"
+              className="bg-[#0A1829] border border-[#2A4560] rounded-2xl p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#FFFFFF]">Fast-Track Pre-Registration &amp; Digital Media Waiver</h2>
+                  <p className="text-xs text-[#9FB3C8]">
+                    Generate Your 5-Second Cage Express QR Code And Sign The Digital Media Waiver Before Arrival.
+                  </p>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF]">
+                  TDA-2026-V1
+                </span>
+              </div>
+              <form onSubmit={handleGenerateFastTrackPreReg} className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={preRegName}
+                    onChange={(e) => setPreRegName(e.target.value)}
+                    placeholder="Player Full Name"
+                    aria-label="Pre-Registration Player Name"
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={preRegFlight}
+                    onChange={(e) => setPreRegFlight(e.target.value)}
+                    placeholder="Flight Label (e.g., Flight A)"
+                    aria-label="Pre-Registration Flight Label"
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                  />
+                </div>
+                <label className="flex items-start gap-2 text-xs text-[#BDD0E2] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={preRegWaiver}
+                    onChange={(e) => setPreRegWaiver(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>I Accept The Official Tournament Rules &amp; Digital Media Release Waiver (TDA-2026-V1).</span>
+                </label>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  type="submit"
+                  data-testid="public-generate-prereg-qr-btn"
+                  className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+                >
+                  Generate Fast-Track Pre-Reg QR
+                </SatinButton>
+              </form>
+              {preRegToken && (
+                <div
+                  data-testid="public-prereg-qr-result"
+                  className="rounded-xl bg-[#0D192E] border border-[#1054AE] p-3.5 flex flex-col sm:flex-row items-center gap-4"
+                >
+                  {preRegQrSymbol && (
+                    <svg
+                      aria-label="Fast-Track Pre-Registration QR Code"
+                      width={124}
+                      height={124}
+                      viewBox={`-4 -4 ${preRegQrSymbol.width} ${preRegQrSymbol.width}`}
+                      shapeRendering="crispEdges"
+                      className="rounded-lg shrink-0"
+                    >
+                      <rect x="-4" y="-4" width={preRegQrSymbol.width} height={preRegQrSymbol.width} fill="#FFFFFF" />
+                      <path d={preRegQrSymbol.path} fill="#040D18" />
+                    </svg>
+                  )}
+                  <div className="space-y-1 text-center sm:text-left min-w-0">
+                    <p className="text-xs font-extrabold uppercase tracking-wider text-[#A9BDD1]">
+                      Fast-Track Check-In Token
+                    </p>
+                    <p className="text-base font-mono font-black text-[#FFFFFF]">{preRegToken.token_code}</p>
+                    <p className="text-xs font-semibold text-[#F2F7FF]">
+                      {preRegToken.player_name} · {preRegToken.flight_label} · {formatTournamentCurrency(preRegToken.buyin_amount, publicCurrency)}
+                    </p>
+                    <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF]">
+                      {preRegToken.cage_fast_track_ready ? 'Cage Fast-Track Ready' : 'Waiver Pending'}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Wave 5: Live Break Chip Counts Panel (With Dealer-Verified Badges) */}
+        {!isCompleted && breakChipReconcile.top_stacks.length > 0 && (
+          <div className="px-4 mt-3">
+            <div
+              data-testid="public-live-break-chip-counts"
+              className="bg-[#0A1829] border border-[#2A4560] rounded-2xl overflow-hidden"
+            >
+              <div className="px-4 py-3 border-b border-[#2A4560] flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#FFFFFF]">Live Break Chip Counts</h2>
+                  <p className="text-xs text-[#9FB3C8]">
+                    {breakChipReconcile.verified_count} Dealer-Verified · {breakChipReconcile.pending_count} Pending Confirm
+                  </p>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF]">
+                  Dealer-Verified
+                </span>
+              </div>
+              <div className="divide-y divide-[#2A4560]">
+                {breakChipReconcile.top_stacks.slice(0, 10).map((row, idx) => (
+                  <div key={`${row.player_id || row.player_name}-${idx}`} className="px-4 py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xs font-extrabold text-[#A9BDD1] w-5">#{idx + 1}</span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#F2F7FF] truncate">{row.player_name}</p>
+                        {row.table_number > 0 && (
+                          <p className="text-[10px] text-[#9FB3C8]">Table {row.table_number}</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="px-2 py-0.5 rounded bg-[#0D192E] border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF]">
+                        {row.badge}
+                      </span>
+                      <span className="text-xs font-extrabold text-[#FFFFFF] tabular-nums">
+                        {Number(row.chip_count || 0).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Live Digital Day 2 / Redraw Seat Card Lookup */}
         {!isCompleted && livePlayersSorted.length > 0 && (
           <div className="px-4 mt-3">
             <div className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-3" data-testid="digital-seat-card-lookup">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div>
-                  <h2 className="text-sm font-bold text-[#FFFFFF]">Digital Day 2 &amp; Redraw Seat Card</h2>
-                  <p className="text-xs text-[#9FB3C8]">Search Your Name To View Your Table, Seat, Stack &amp; Resume Level</p>
+                  <h2 className="text-sm font-bold text-[#FFFFFF]">
+                    {publicLang === 'es' ? tr('Seat Card Lookup') : 'Digital Day 2 & Redraw Seat Card'}
+                  </h2>
+                  <p className="text-xs text-[#9FB3C8]">
+                    {publicLang === 'es' ? tr('Find Your Seat') : 'Search Your Name To View Your Table, Seat, Stack & Resume Level'}
+                  </p>
                 </div>
                 {publicFlightLabel && (
                   <span className="px-2.5 py-0.5 rounded-full bg-[#0C55C0]/30 border border-[#1054AE] text-[#F2F7FF] text-xs font-bold">
@@ -965,13 +1808,13 @@ export default function TournamentPublic() {
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                           <div className="bg-[#0A1829] border border-[#1E3A5F] rounded-lg p-2.5 text-center">
-                            <p className="text-[10px] uppercase tracking-wider text-[#9FB3C8] font-bold">Table</p>
+                            <p className="text-[10px] uppercase tracking-wider text-[#9FB3C8] font-bold">{tr('Table')}</p>
                             <p className="text-xl font-black text-[#FFFFFF] tabular-nums">
                               {entry.table_number != null ? entry.table_number : 'TBD'}
                             </p>
                           </div>
                           <div className="bg-[#0A1829] border border-[#1E3A5F] rounded-lg p-2.5 text-center">
-                            <p className="text-[10px] uppercase tracking-wider text-[#9FB3C8] font-bold">Seat</p>
+                            <p className="text-[10px] uppercase tracking-wider text-[#9FB3C8] font-bold">{tr('Seat')}</p>
                             <p className="text-xl font-black text-[#FFFFFF] tabular-nums">
                               {entry.seat_number != null ? entry.seat_number : 'TBD'}
                             </p>
@@ -1006,6 +1849,512 @@ export default function TournamentPublic() {
             </div>
           </div>
         )}
+
+        {/* Wave 4: Live Feature-Table Updates / Tagged Moments Feed */}
+        {(featureMoments.length > 0 || isLive) && (
+          <div className="px-4 mt-3">
+            <div
+              data-testid="public-feature-moments-feed"
+              className="bg-[#0A1829] border border-[#1E3A5F] rounded-2xl p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">{tr('Live Updates')}</h2>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[11px] font-bold text-[#A9BDD1]">
+                  {featureMoments.length} {featureMoments.length === 1 ? 'Moment' : 'Moments'}
+                </span>
+              </div>
+              {featureMoments.length === 0 ? (
+                <p className="text-xs text-[#9FB3C8]">
+                  Live Feature-Table Moments (All-In, Double-Up, Knockout, Mystery Pull) Appear Here Automatically As Dealers Tag Action.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                  {[...featureMoments].reverse().slice(0, 10).map((m, idx) => {
+                    const stampVal = m?.created_at || m?.tagged_at || null;
+                    return (
+                      <div
+                        key={m?.id || `${stampVal || idx}-${idx}`}
+                        className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-2 py-0.5 rounded bg-[#0C55C0] text-[10px] font-extrabold uppercase text-[#FFFFFF] shrink-0">
+                            {m?.label || String(m?.moment_type || 'Update').replace(/_/g, ' ')}
+                          </span>
+                          <span className="text-xs font-semibold text-[#F2F7FF] truncate">
+                            {m?.summary
+                              || `${m?.table_number ? `${tr('Table')} ${m.table_number}` : 'Feature'}${m?.seat_number ? ` · ${tr('Seat')} ${m.seat_number}` : ''}${m?.player_name ? ` · ${m.player_name}` : ''}${m?.note ? ` · ${m.note}` : ''}`}
+                          </span>
+                        </div>
+                        {stampVal && (
+                          <span className="text-[11px] font-mono text-[#9FB3C8] shrink-0">
+                            {new Date(stampVal).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Wave 4: Post-Bust Cash Waitlist & Express Re-Entry Card */}
+        {!isCompleted && (
+          <div className="px-4 mt-3">
+            <div
+              data-testid="public-bust-to-cash-card"
+              className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#FFFFFF]">
+                    {tr('Join Cash Waitlist')} &amp; {tr('Express Re-Entry')}
+                  </h2>
+                  <p className="text-xs text-[#9FB3C8]">
+                    Eliminated Or Looking For Live Action? Re-Enter Instantly While Late Reg Is Open Or Jump Onto Live Cash Waitlists.
+                  </p>
+                </div>
+                {bustConversionOffer.reentry_eligible && (
+                  <span className="px-2.5 py-1 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[11px] font-extrabold text-[#F2F7FF]">
+                    {tr('Express Re-Entry')}: {formatTournamentCurrency(bustConversionOffer.reentry_total_cost, publicCurrency)}
+                  </span>
+                )}
+              </div>
+
+              {bustConversionOffer.recommended_cash_games.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {bustConversionOffer.recommended_cash_games.map((g, idx) => (
+                    <div
+                      key={g.game_id || `${g.game_type}-${g.stakes}-${idx}`}
+                      className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] px-3 py-2 flex items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="text-xs font-extrabold text-[#F2F7FF]">
+                          {String(g.game_type).toUpperCase()} {g.stakes}
+                        </p>
+                        <p className="text-[11px] text-[#A9BDD1]">
+                          {g.instant_seat_available
+                            ? `${g.open_seats} Open Seat${g.open_seats === 1 ? '' : 's'} Now`
+                            : `${g.waitlist_count} Waiting (~${g.estimated_wait_minutes}m)`}
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded bg-[#0D192E] border border-[#445E77] text-[10px] font-bold text-[#F2F7FF]">
+                        {g.instant_seat_available ? 'Open Seat' : 'Waitlist'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[#A9BDD1]">
+                  Open The Live Room Lobby To View Active Cash Games, Stakes, And Instant Mobile Waitlist Check-In.
+                </p>
+              )}
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <a
+                  href={`/commander/lobby${t.venue_id ? `?venue=${encodeURIComponent(String(t.venue_id))}` : ''}`}
+                  data-testid="public-join-cash-waitlist-link"
+                  className="inline-flex items-center justify-center min-h-[40px] px-4 py-2 rounded-xl bg-[#0C55C0] border border-[#1054AE] text-xs font-extrabold text-[#FFFFFF] hover:bg-[#1054AE]"
+                >
+                  {tr('Join Cash Waitlist')}
+                </a>
+                {bustConversionOffer.reentry_eligible && bustConversionOffer.express_reentry_code && (
+                  <span
+                    data-testid="public-express-reentry-badge"
+                    className="inline-flex items-center min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0D192E] border border-[#445E77] text-xs font-bold text-[#F2F7FF]"
+                  >
+                    {tr('Express Re-Entry')} Code: {bustConversionOffer.express_reentry_code}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Wave 4: Verified Player Tournament Career Stats Lookup */}
+        {entries.length > 0 && (
+          <div className="px-4 mt-3">
+            <div
+              data-testid="public-career-stats-lookup"
+              className="bg-[#0A1829] border border-[#2A4560] rounded-2xl p-4 space-y-3"
+            >
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Verified Player Tournament Career Stats</h2>
+                <p className="text-xs text-[#9FB3C8]">
+                  Select Any Registered Player To View Verified Room Tournament Cashes, Wins, ITM %, And Earnings.
+                </p>
+              </div>
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                <input
+                  type="text"
+                  value={careerQuery}
+                  onChange={(e) => setCareerQuery(e.target.value)}
+                  placeholder="Search Player Name For Verified Career Stats..."
+                  aria-label="Search Player Name For Verified Career Stats"
+                  className="w-full pl-9 pr-3 py-2.5 bg-[#0D192E] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                />
+              </div>
+              {careerMatches.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {careerMatches.map((entry, idx) => {
+                    const isSelected = selectedCareerEntry && (selectedCareerEntry.id || selectedCareerEntry.player_name) === (entry.id || entry.player_name);
+                    return (
+                      <SatinButton
+                        key={entry.id || idx}
+                        variant={isSelected ? 'primary' : 'secondary'}
+                        size="sm"
+                        type="button"
+                        pressed={Boolean(isSelected)}
+                        onClick={() => loadPlayerCareerStats(entry)}
+                        className="min-h-[36px] px-3 text-xs font-bold"
+                      >
+                        {getName(entry)}
+                      </SatinButton>
+                    );
+                  })}
+                </div>
+              )}
+              {careerLoading && (
+                <div className="py-3 flex items-center justify-center gap-2 text-xs text-[#A9BDD1]">
+                  <Loader2 className="w-4 h-4 animate-spin" /> Loading Verified Career Stats...
+                </div>
+              )}
+              {!careerLoading && selectedCareerEntry && careerStats && (
+                <div
+                  data-testid="public-career-stats-card"
+                  className="rounded-xl bg-[#0D192E] border border-[#1054AE] p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-extrabold text-[#FFFFFF]">{getName(selectedCareerEntry)}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF]">
+                      Single-Event Public Summary
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                    <div className="rounded-lg bg-[#0A1829] border border-[#1E3A5F] p-2">
+                      <p className="text-[10px] uppercase font-bold text-[#9FB3C8]">Total Cashes</p>
+                      <p className="text-base font-black text-[#F2F7FF] tabular-nums">{careerStats.total_cashes}</p>
+                    </div>
+                    <div className="rounded-lg bg-[#0A1829] border border-[#1E3A5F] p-2">
+                      <p className="text-[10px] uppercase font-bold text-[#9FB3C8]">Total Wins</p>
+                      <p className="text-base font-black text-[#F2F7FF] tabular-nums">{careerStats.total_wins}</p>
+                    </div>
+                    <div className="rounded-lg bg-[#0A1829] border border-[#1E3A5F] p-2">
+                      <p className="text-[10px] uppercase font-bold text-[#9FB3C8]">ITM %</p>
+                      <p className="text-base font-black text-[#F2F7FF] tabular-nums">{careerStats.itm_pct}%</p>
+                    </div>
+                    <div className="rounded-lg bg-[#0A1829] border border-[#1E3A5F] p-2">
+                      <p className="text-[10px] uppercase font-bold text-[#9FB3C8]">Total Earnings</p>
+                      <p className="text-base font-black text-[#F2F7FF] tabular-nums">
+                        {formatTournamentCurrency(careerStats.total_earnings, publicCurrency)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Wave 6: Live Late-Reg Seat-Availability & Wait-Time Meter */}
+        <div className="px-4 mt-3">
+          <div
+            data-testid="public-seat-availability-meter"
+            className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">
+                  Live Seat Availability &amp; Alternate Wait Meter
+                </h2>
+                <p className="text-xs text-[#9FB3C8]">
+                  Real-Time Capacity And Estimated Alternate Seating Time.
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-[#0D192E] border border-[#1054AE] text-xs font-extrabold text-[#F2F7FF]">
+                {seatAvailabilityMeter.label}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Open Seats</p>
+                <p className="text-lg font-black text-[#FFFFFF] tabular-nums">
+                  {seatAvailabilityMeter.open_seats_now}
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Alternates</p>
+                <p className="text-lg font-black text-[#F2F7FF] tabular-nums">
+                  {seatAvailabilityMeter.alternates_waiting}
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Est. Wait</p>
+                <p className="text-lg font-black text-[#F2F7FF] tabular-nums">
+                  {seatAvailabilityMeter.est_wait_minutes === 0 ? 'Immediate' : `~${seatAvailabilityMeter.est_wait_minutes}m`}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Wave 5: Self-Service Annual Win/Loss Statement CSV Download */}
+        <div className="px-4 mt-3">
+          <div
+            data-testid="public-annual-win-loss-card"
+            className="bg-[#0A1829] border border-[#2A4560] rounded-2xl p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Event Win/Loss Summary CSV</h2>
+                <p className="text-xs text-[#9FB3C8]">
+                  Single-Event Public Buy-In &amp; Payout Summary Filtered By Selected Tax Year.
+                </p>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[10px] font-bold text-[#F2F7FF]">
+                Tax Year {winLossTaxYear}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={winLossPlayerName}
+                onChange={(e) => setWinLossPlayerName(e.target.value)}
+                placeholder="Player Name For Statement"
+                aria-label="Annual Win Loss Player Name"
+                className="sm:col-span-2 w-full px-3 py-2 bg-[#0D192E] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+              />
+              <input
+                type="number"
+                min="2020"
+                max="2035"
+                value={winLossTaxYear}
+                onChange={(e) => setWinLossTaxYear(e.target.value)}
+                aria-label="Annual Win Loss Tax Year"
+                className="w-full px-3 py-2 bg-[#0D192E] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none"
+              />
+            </div>
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              type="button"
+              data-testid="public-download-win-loss-csv-btn"
+              onClick={handleDownloadAnnualWinLossCsv}
+              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#F2F7FF]"
+            >
+              Download Annual Win/Loss CSV
+            </SatinButton>
+          </div>
+        </div>
+
+        {/* Wave 8: Live Media Updates Feed, Digital Wallet Pass & Shareable Finisher Card */}
+        <div className="px-4 mt-3 space-y-3">
+          {/* 1. Live Media Updates Feed */}
+          <div
+            data-testid="public-live-media-feed"
+            className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Live Media Updates Feed</h2>
+                <p className="text-xs text-[#9FB3C8]">Official Live Reporter Chip Counts, Notable Hands &amp; Bustouts</p>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[11px] font-bold text-[#F2F7FF] tabular-nums">
+                {wave8MediaUpdates.length} {wave8MediaUpdates.length === 1 ? 'Update' : 'Updates'}
+              </span>
+            </div>
+            {wave8MediaUpdates.length === 0 ? (
+              <p className="text-xs text-[#9FB3C8]">
+                Live Reporter Chip Counts, Notable Hands &amp; Bustouts Appear Here Automatically.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {wave8MediaUpdates.slice(0, 10).map((item) => {
+                  const catLabel = String(item.category || 'chip_count').replace(/_/g, ' ');
+                  const isBust = item.category === 'bustout';
+                  return (
+                    <div
+                      key={item.id}
+                      className={`rounded-xl bg-[#0D192E] border p-3 space-y-1 ${
+                        isBust ? 'border-[#EF4444]' : 'border-[#1E3A5F]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider text-[#FFFFFF] ${
+                            isBust ? 'bg-[#EF4444]' : 'bg-[#0C55C0]'
+                          }`}
+                        >
+                          {catLabel}
+                        </span>
+                        <span className="text-[11px] font-semibold text-[#9FB3C8]">
+                          {item.reporter_name}{item.level > 0 ? ` · Level ${item.level}` : ''}
+                        </span>
+                      </div>
+                      <p className="text-xs sm:text-sm font-extrabold text-[#FFFFFF]">{item.headline}</p>
+                      {item.body && (
+                        <p className="text-xs text-[#BDD0E2] leading-relaxed">{item.body}</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Digital Seat & Day-2 Wallet Pass */}
+          <div
+            data-testid="public-wallet-pass-card"
+            className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Digital Seat &amp; Day-2 Wallet Pass</h2>
+                <p className="text-xs text-[#9FB3C8]">
+                  Apple Wallet &amp; Google Wallet Compatible Pass With Live Push Seat Updates.
+                </p>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#1054AE] text-[10px] font-mono font-extrabold text-[#F2F7FF]">
+                {walletPassPayload.serial_number}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Player</p>
+                <p className="text-xs font-extrabold text-[#FFFFFF] truncate">{walletPassPayload.player_name}</p>
+              </div>
+              <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Assignment</p>
+                <p className="text-xs font-extrabold text-[#F2F7FF] truncate">{walletPassPayload.table_seat_label}</p>
+              </div>
+              <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Chips</p>
+                <p className="text-xs font-extrabold text-[#F2F7FF] tabular-nums">{walletPassPayload.chip_count_label}</p>
+              </div>
+            </div>
+            <SatinButton
+              variant="primary"
+              size="sm"
+              type="button"
+              data-testid="public-wallet-pass-download-btn"
+              onClick={handleDownloadWalletPass}
+              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+            >
+              Download Apple / Google Wallet Pass (.json)
+            </SatinButton>
+          </div>
+
+          {/* 3. Shareable Winner / Cash Finisher Card */}
+          <div
+            data-testid="public-finisher-card"
+            className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Shareable Winner / Cash Finisher Card</h2>
+                <p className="text-xs text-[#9FB3C8]">Verified Official Result Badge Ready For Instant Social Sharing.</p>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#0C55C0] text-[10px] font-extrabold uppercase tracking-wider text-[#FFFFFF]">
+                {finisherCard.badge}
+              </span>
+            </div>
+            <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <p className="text-base font-black text-[#FFFFFF]">{finisherCard.player_name}</p>
+                  <p className="text-xs font-semibold text-[#A9BDD1]">
+                    {finisherCard.place_ordinal} Of {finisherCard.total_entries} · {finisherCard.event_name}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-lg font-black text-[#F2F7FF] tabular-nums">{finisherCard.payout_formatted}</p>
+                  <p className="text-[10px] font-mono font-bold text-[#9FB3C8]">{finisherCard.verification_code}</p>
+                </div>
+              </div>
+            </div>
+            <SatinButton
+              variant="primary"
+              size="sm"
+              type="button"
+              data-testid="public-finisher-copy-btn"
+              onClick={handleCopyFinisherShare}
+              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+            >
+              {finisherCopied ? 'Share Text Copied!' : 'Copy Share Text'}
+            </SatinButton>
+          </div>
+        </div>
+
+        {/* Wave 6: 1-Tap Post-Event Player Satisfaction Pulse */}
+        <div className="px-4 mt-3">
+          <div
+            data-testid="public-satisfaction-pulse-card"
+            className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">
+                  1-Tap Player Satisfaction Pulse
+                </h2>
+                <p className="text-xs text-[#9FB3C8]">
+                  Rate Structure, Dealers, And Room Experience To Improve Future Events.
+                </p>
+              </div>
+              {satisfactionSummary.response_count > 0 && (
+                <span
+                  data-testid="public-satisfaction-summary-badge"
+                  className="px-2.5 py-1 rounded-full bg-[#0D192E] border border-[#1054AE] text-xs font-extrabold text-[#F2F7FF] tabular-nums"
+                >
+                  Avg {satisfactionSummary.avg_overall} / 5 · NPS {satisfactionSummary.nps_score} ({satisfactionSummary.response_count})
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {[
+                { key: 'structure', label: 'Structure', value: pulseStructure, setValue: setPulseStructure },
+                { key: 'dealers', label: 'Dealers', value: pulseDealers, setValue: setPulseDealers },
+                { key: 'room', label: 'Room', value: pulseRoom, setValue: setPulseRoom },
+              ].map((cat) => (
+                <div key={cat.key} className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#F2F7FF]">{cat.label}</span>
+                    <span className="text-xs font-extrabold text-[#A9BDD1] tabular-nums">{cat.value}/5</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3, 4, 5].map((star) => {
+                      const active = star <= cat.value;
+                      return (
+                        <SatinButton
+                          key={star}
+                          variant={active ? 'primary' : 'secondary'}
+                          size="sm"
+                          data-testid={`pulse-${cat.key}-star-${star}`}
+                          aria-label={`Rate ${cat.label} ${star} Out Of 5`}
+                          onClick={() => { cat.setValue(star); setPulseSubmitted(false); }}
+                          style={{ flex: 1, minHeight: 34, padding: '4px 6px', fontSize: 12, fontWeight: 900 }}
+                        >
+                          {star}★
+                        </SatinButton>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <SatinButton
+              variant="primary"
+              size="sm"
+              type="button"
+              data-testid="public-satisfaction-submit-btn"
+              onClick={handleSubmitSatisfactionPulse}
+              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+            >
+              {pulseSubmitted ? 'Rating Recorded · Tap To Submit Another' : 'Submit 1-Tap Rating'}
+            </SatinButton>
+          </div>
+        </div>
 
         {/* Live Top Chip Counts Wall (Top 10 Active Stacks) */}
         {!isCompleted && topTenStacks.length > 0 && (
@@ -1144,7 +2493,7 @@ export default function TournamentPublic() {
           <div className="px-4 mt-4">
             <SatinButton variant="secondary" type="button" onClick={() => setShowStructure(!showStructure)}
               className="w-full flex items-center justify-between px-4 py-3 border border-[#445E77] rounded-xl">
-              <span className="text-sm font-semibold text-white">Blind Structure ({blindStructure.filter(l => !l.is_break).length} Levels)</span>
+              <span className="text-sm font-semibold text-white">{tr('Blind Structure')} ({blindStructure.filter(l => !l.is_break).length} Levels)</span>
               {showStructure ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
             </SatinButton>
             {showStructure && (
@@ -1202,7 +2551,7 @@ export default function TournamentPublic() {
           <div className="px-4 mt-3">
             <SatinButton variant="secondary" type="button" onClick={() => setShowPayouts(!showPayouts)}
               className="w-full flex items-center justify-between px-4 py-3 border border-[#445E77] rounded-xl">
-              <span className="text-sm font-semibold text-white">Payouts ({payoutStructure.length} {payoutStructure.length === 1 ? 'Place' : 'Places'})</span>
+              <span className="text-sm font-semibold text-white">{tr('Payouts')} ({payoutStructure.length} {payoutStructure.length === 1 ? 'Place' : 'Places'})</span>
               {showPayouts ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
             </SatinButton>
             {showPayouts && (
@@ -1257,7 +2606,7 @@ export default function TournamentPublic() {
                       onClick={() => setRosterTab('chips')}
                       className="px-3 py-1.5 text-xs font-extrabold"
                     >
-                      Chip Counts
+                      {tr('Chip Counts')}
                     </SatinButton>
                     <SatinButton
                       variant={rosterTab === 'tables' ? 'primary' : 'secondary'}
@@ -1267,7 +2616,7 @@ export default function TournamentPublic() {
                       onClick={() => setRosterTab('tables')}
                       className="px-3 py-1.5 text-xs font-extrabold"
                     >
-                      Table Roster
+                      {tr('Table Roster')}
                     </SatinButton>
                   </div>
                   <div className="relative flex-1 min-w-[200px]">

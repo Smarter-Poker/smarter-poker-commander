@@ -49,3 +49,9 @@ describe('streaming page copy', () => {
     for (const s of [start, stop]) expect(s).not.toMatch(/Start Stream'|Stop Stream'|Streaming'/);
   });
 });
+
+it('routes room cameras to the venue on Smarter.Poker separately from OBS controls', () => {
+  expect(src).toContain("['owner', 'manager', 'admin'].includes(staff.role)");
+  expect(src).toContain('https://smarter.poker/room-live?venue=${encodeURIComponent(venueId)}');
+  expect(src).toContain('Open Room Camera');
+});

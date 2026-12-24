@@ -40,6 +40,7 @@ function buildQuery(table) {
     neq(col, val) { filters.push({ op: 'neq', col, val }); return q; },
     in(col, vals) { filters.push({ op: 'in', col, val: vals }); return q; },
     gt(col, val) { filters.push({ op: 'gt', col, val }); return q; },
+    or() { return q; },
     order() { return q; },
     limit() { return q; },
     range() { return q; },
@@ -103,6 +104,7 @@ function buildQuery(table) {
     if (table === 'commander_floor_calls') return { data: mockState.floorCalls, error: null };
     if (table === 'commander_members') return { data: mockState.members, error: null };
     if (table === 'commander_staff') return { data: mockState.staffRoster, error: null };
+    if (table === 'commander_cashier_drawers') return { data: mockState.drawers || [], error: null };
     if (table === 'commander_cage_transactions') return { data: [], error: null };
     return { data: single ? null : [], error: null };
   }
@@ -163,6 +165,7 @@ vi.mock('../../src/lib/commander/cageReport', () => ({
     return Array.isArray(res?.data) ? res.data : [];
   },
   roundMoney: (n) => Math.round((Number(n) || 0) * 100) / 100,
+  classifyCashTxType: () => null,
 }));
 
 import takeoverHandler from '../../pages/api/displays/takeover';
@@ -416,9 +419,18 @@ describe('Phase E — TV Ops Automation, Floor PA, Fleet Undo & Shift Handoff He
       { device_id: 'tab-1', device_name: 'Table 1 Tablet', device_type: 'tablet', venue_id: 101, is_online: false, last_heartbeat: staleIso, config: {} },
     ];
 
+    mockState.drawers = [
+      { id: 'd-1', staff_name: 'Sam', status: 'open', opening_cash: 300 },
+      { id: 'd-2', staff_name: 'Kim', status: 'closed', opening_cash: 200, expected_cash: 450, counted_cash: 445, variance: -5 },
+    ];
     const resGet = makeRes();
     await shiftHandoffHandler({ method: 'GET', query: { venue_id: 101, include_live: '1' } }, resGet);
     expect(resGet.statusCode).toBe(200);
+    // The incoming shift sees each drawer; an open one keeps its count blind (2026-12-18).
+    expect(resGet.body.data.live_preview.cage_summary.drawers).toEqual([
+      { staff_name: 'Sam', status: 'open', opening_cash: 300, expected_cash: null, counted_cash: null, variance: null },
+      { staff_name: 'Kim', status: 'closed', opening_cash: 200, expected_cash: 450, counted_cash: 445, variance: -5 },
+    ]);
     expect(resGet.body.data.live_preview.tv_fleet).toEqual({
       total: 3,
       online: 2,

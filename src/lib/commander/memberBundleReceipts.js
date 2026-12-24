@@ -44,7 +44,7 @@ export function buildBundleReceiptTx(receiptTx, bundle, { planName = '', expires
     items.push({
       label: `Tournament Entry${bundle.tournament?.name ? ` - ${bundle.tournament.name}` : ''}`,
       amount: addonAmount,
-      detail: seat?.table_number && seat?.seat_number ? `Table ${seat.table_number}, Seat ${seat.seat_number}` : 'Registered',
+      detail: seat?.table_number && seat?.seat_number ? `Table ${seat.table_number}, Seat ${seat.seat_number}` : (bundle.is_alternate ? 'Alternates List' : 'Registered'),
     });
   }
   return {
@@ -60,7 +60,7 @@ export function buildBundleReceiptTx(receiptTx, bundle, { planName = '', expires
 export function buildBundleEntryTicket(bundle, { playerName, memberNumber, venueName, venueLogoUrl, staffName, paymentMethod } = {}) {
   if (bundle?.kind !== 'tournament' || !bundle.entry) return null;
   const t = bundle.tournament || {};
-  const seat = bundle.seat_assignment || bundle.entry || {};
+  const seat = bundle.seat_assignment || {};
   const entry = bundle.entry;
   return {
     venue_name: venueName, venueName, venueLogoUrl: venueLogoUrl || '',
@@ -75,7 +75,8 @@ export function buildBundleEntryTicket(bundle, { playerName, memberNumber, venue
     buyin_amount: Number(t.buyin_amount) || 0, buyinAmount: Number(t.buyin_amount) || 0,
     buyin_fee: Number(t.buyin_fee) || 0, buyinFee: Number(t.buyin_fee) || 0,
     dealerAddon: 0,
-    isAlternate: false,
+    isAlternate: Boolean(bundle.is_alternate),
+    seatTicket: bundle.seat_ticket || '',
     entryId: entry.id || '',
     entryNumber: entry.entry_number || (entry.id ? String(entry.id).slice(-5).toUpperCase() : ''),
     buyinMethod: String(paymentMethod || 'CASH').toUpperCase(),

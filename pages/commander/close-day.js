@@ -16,9 +16,11 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import { Loader2, RefreshCw, Vault } from 'lucide-react';
 import { busEmit } from '../../src/engine/EventBus';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog, SatinPanel } from '../../src/components/commander/shared/Satin';
+import { SatinInput } from '../../src/components/commander/shared/SatinForms';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -27,6 +29,7 @@ import useClientNow, { formatClientDate } from '../../src/hooks/useClientNow';
 import { apiData, asArray, asObject, asNumber, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import { MANAGER_ROLES, hasRole } from '../../src/lib/commander/roleGuard';
 import { formatDateKey } from '../../src/lib/commander/businessDate';
+import { usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import {
   DEFAULT_VARIANCE_THRESHOLD_USD,
   computeCageReconciliation,
@@ -55,47 +58,19 @@ const StepLoadingFallback = () => (
   </div>
 );
 
-const CloseDayCardTimeCard = dynamic(
-  () => import('../../src/components/commander/close-day/CloseDayCardTimeCard'),
-  { ssr: false }
-);
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+const CAGE_DRAWER_ART = `${ASSET_PREFIX}/images/commander/cashier-station/daily-cage-drawer.webp`;
 
-const CloseDayTokePoolCard = dynamic(
-  () => import('../../src/components/commander/reports/CloseDayTokePoolCard'),
-  { ssr: false }
-);
-const CurrencyReportsPanel = dynamic(
-  () => import('../../src/components/commander/reports/CurrencyReportsPanel'),
-  { ssr: false }
-);
-const AnomalyRadarPanel = dynamic(
-  () => import('../../src/components/commander/reports/AnomalyRadarPanel'),
-  { ssr: false }
-);
-const CloseoutChecklist = dynamic(
-  () => import('../../src/components/commander/ops/CloseoutChecklist'),
-  { ssr: false }
-);
-const CageVaultMarkersDrawer = dynamic(
-  () => import('../../src/components/commander/cashier/CageVaultMarkersDrawer'),
-  { ssr: false }
-);
-const CloseDayStep1Tables = dynamic(
-  () => import('../../src/components/commander/close-day/CloseDayStep1Tables'),
-  { ssr: false, loading: StepLoadingFallback }
-);
-const CloseDayStep2ZReport = dynamic(
-  () => import('../../src/components/commander/close-day/CloseDayStep2ZReport'),
-  { ssr: false, loading: StepLoadingFallback }
-);
-const CloseDayStep3BlindCount = dynamic(
-  () => import('../../src/components/commander/close-day/CloseDayStep3BlindCount'),
-  { ssr: false, loading: StepLoadingFallback }
-);
-const CloseDayHistoryModal = dynamic(
-  () => import('../../src/components/commander/close-day/CloseDayHistoryModal'),
-  { ssr: false }
-);
+const CloseDayCardTimeCard = dynamic(() => import('../../src/components/commander/close-day/CloseDayCardTimeCard'), { ssr: false });
+const CloseDayTokePoolCard = dynamic(() => import('../../src/components/commander/reports/CloseDayTokePoolCard'), { ssr: false });
+const CurrencyReportsPanel = dynamic(() => import('../../src/components/commander/reports/CurrencyReportsPanel'), { ssr: false });
+const AnomalyRadarPanel = dynamic(() => import('../../src/components/commander/reports/AnomalyRadarPanel'), { ssr: false });
+const CloseoutChecklist = dynamic(() => import('../../src/components/commander/ops/CloseoutChecklist'), { ssr: false });
+const CageVaultMarkersDrawer = dynamic(() => import('../../src/components/commander/cashier/CageVaultMarkersDrawer'), { ssr: false });
+const CloseDayStep1Tables = dynamic(() => import('../../src/components/commander/close-day/CloseDayStep1Tables'), { ssr: false, loading: StepLoadingFallback });
+const CloseDayStep2ZReport = dynamic(() => import('../../src/components/commander/close-day/CloseDayStep2ZReport'), { ssr: false, loading: StepLoadingFallback });
+const CloseDayStep3BlindCount = dynamic(() => import('../../src/components/commander/close-day/CloseDayStep3BlindCount'), { ssr: false, loading: StepLoadingFallback });
+const CloseDayHistoryModal = dynamic(() => import('../../src/components/commander/close-day/CloseDayHistoryModal'), { ssr: false });
 const CloseDayLockAndAdjustments = dynamic(
   () => import('../../src/components/commander/close-day/CloseDayHistoryModal').then((m) => m.CloseDayLockAndAdjustments),
   { ssr: false }
@@ -123,6 +98,7 @@ export default function CloseDay() {
   const [tables, setTables] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
   const [waitlistEntries, setWaitlistEntries] = useState([]);
+  const [openDrawers, setOpenDrawers] = useState([]);
   const [activeTournaments, setActiveTournaments] = useState([]);
   const [clockedInStaff, setClockedInStaff] = useState([]);
   const [openFloorCalls, setOpenFloorCalls] = useState([]);
@@ -233,16 +209,17 @@ export default function CloseDay() {
     else setLoading(true);
     try {
       const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
-      const [tablesRes, waitlistRes, sessionsRes, reportRes, closeSummaryRes] = await Promise.all([
+      const [tablesRes, waitlistRes, sessionsRes, reportRes, closeSummaryRes, drawersRes] = await Promise.all([
         commanderFetch(`/api/commander/tables?venue_id=${venueId}`, fetchOpts),
         commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, fetchOpts),
         commanderFetch(`/api/commander/time-billing/sessions?status=active,paused,meal_break&venue_id=${venueId}`, fetchOpts),
         commanderFetch(`/api/commander/reports/daily?venue_id=${venueId}`, fetchOpts).catch(() => null),
         commanderFetch(`/api/commander/close-day?venue_id=${venueId}&limit=14&include_summary=1`, fetchOpts),
+        commanderFetch(`/api/commander/cashier/drawers?venue_id=${venueId}`, fetchOpts),
       ]);
-      const [tablesJson, waitlistJson, sessionsJson, reportJson, closeJson] = await Promise.all([
+      const [tablesJson, waitlistJson, sessionsJson, reportJson, closeJson, drawersJson] = await Promise.all([
         readJson(tablesRes), readJson(waitlistRes), readJson(sessionsRes),
-        reportRes ? readJson(reportRes) : Promise.resolve(null), readJson(closeSummaryRes),
+        reportRes ? readJson(reportRes) : Promise.resolve(null), readJson(closeSummaryRes), readJson(drawersRes),
       ]);
       if (signal?.aborted) return;
       const requiredSources = [
@@ -251,6 +228,7 @@ export default function CloseDay() {
         [sessionsRes, sessionsJson, 'Active Sessions'],
         [reportRes, reportJson, 'Daily Report'],
         [closeSummaryRes, closeJson, 'Close Day Status'],
+        [drawersRes, drawersJson, 'Cashier Drawers'],
       ];
       const unavailable = requiredSources.find(([res, json]) => !res || apiFailed(res, json));
       if (unavailable) { setLoadError(apiError(...unavailable)); return; }
@@ -259,6 +237,8 @@ export default function CloseDay() {
 
       const tablesPayload = apiData(tablesJson);
       setTables(Array.isArray(tablesJson?.data) ? asArray(tablesJson.data) : asArray(tablesPayload.tables));
+
+      setOpenDrawers(asArray(apiData(drawersJson).drawers).filter((d) => d.status !== 'closed'));
 
       const wlPayload = apiData(waitlistJson);
       const wlArr = Array.isArray(waitlistJson?.data) ? asArray(waitlistJson.data) : asArray(wlPayload.entries || wlPayload.waitlist);
@@ -351,11 +331,13 @@ export default function CloseDay() {
     return () => ctrl.abort();
   }, [venueId, fetchStatus]);
 
-  useCommanderSync(venueId || '', () => fetchStatus(), { entities: ['tables', 'games', 'waitlist', 'settings'] });
+  useCommanderSync(venueId || '', () => fetchStatus(), {
+    entities: ['tables', 'games', 'waitlist', 'settings', 'cashier', 'tournaments', 'floor_calls'],
+  });
 
   const openTables = tables.filter((t) => ['in_use', 'reserved'].includes(t.status) && t.mode !== 'inactive');
   const waitlistCount = waitlistEntries.length;
-  const allClear = openTables.length === 0 && activeSessions.length === 0 && waitlistCount === 0;
+  const allClear = openTables.length === 0 && activeSessions.length === 0 && waitlistCount === 0 && openDrawers.length === 0;
   const todayClose = todayKey ? closeHistory.find((c) => c.close_date === todayKey) : null;
   const isDayLocked = Boolean(todayClose && !roomOpen);
 
@@ -442,7 +424,7 @@ export default function CloseDay() {
       if (asNumber(result.sessions_ended) > 0) summaryParts.push(`${result.sessions_ended} Sessions Ended`);
       if (asNumber(result.waitlist_cleared) > 0) summaryParts.push(`${result.waitlist_cleared} Waitlist Cleared`);
       setToast({ type: 'success', text: summaryParts.length > 0 ? `Room Force Closed: ${summaryParts.join(', ')}` : 'Room Force Closed Successfully' });
-      broadcastChange('tables'); broadcastChange('games'); broadcastChange('waitlist'); broadcastChange('settings');
+      broadcastChange('tables'); broadcastChange('games'); broadcastChange('waitlist'); broadcastChange('settings'); broadcastChange('cashier');
       await fetchStatus();
     } catch (err) { console.warn('[CloseDay] Force close error:', err); setToast({ type: 'error', text: 'Force Close Failed. Please Check Your Connection And Try Again.' }); }
     finally { forceClosingRef.current = false; setClosing(false); }
@@ -474,7 +456,7 @@ export default function CloseDay() {
       setShowReopenModal(false); setReopenPin(''); setRoomOpen(true); setPeriodLock(null);
       setToast({ type: 'success', text: 'Business Day Unlocked And Room Reopened' });
       setRestoreOffer(apiData(json)?.restore_available || null);
-      broadcastChange('settings'); await fetchStatus();
+      broadcastChange('settings'); broadcastChange('cashier'); await fetchStatus();
     } catch { setReopenError('Connection Error. Please Try Again.'); }
     finally { reopeningRef.current = false; setReopening(false); }
   };
@@ -556,7 +538,7 @@ export default function CloseDay() {
       const savedClose = asObject(apiData(saveJson).close);
       if (savedClose.id || savedClose.close_date) setLastClose(savedClose);
       setRoomOpen(false); setPin(''); setStep(4);
-      broadcastChange('settings'); broadcastChange('tables'); broadcastChange('games'); broadcastChange('waitlist');
+      broadcastChange('settings'); broadcastChange('cashier'); broadcastChange('tables'); broadcastChange('games'); broadcastChange('waitlist');
       busEmit.sessionEnd('commander-close-day'); busEmit.celebration('confetti');
       fetchStatus();
     } catch (err) {
@@ -601,25 +583,13 @@ export default function CloseDay() {
     }
   }, [step, loading, loadError, allClear]);
 
-  useEffect(() => {
-    if (step !== 3) return undefined;
-    const onKeyDown = (e) => {
-      if (showReopenModal || showVaultMarkersDrawer || showAdjustmentPanel || showHistory) return;
-      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-      const targetEl = e?.target || activeEl;
-      if (
-        (activeEl && (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName) || activeEl.isContentEditable))
-        || (targetEl && (['INPUT', 'TEXTAREA', 'SELECT'].includes(targetEl.tagName) || targetEl.isContentEditable))
-      ) {
-        return;
-      }
-      if (e.key >= '0' && e.key <= '9') { e.preventDefault(); setPinError(''); setPin((prev) => (prev.length < 4 ? prev + e.key : prev)); }
-      else if (e.key === 'Backspace') { e.preventDefault(); setPinError(''); setPin((prev) => prev.slice(0, -1)); }
-      else if (e.key === 'Enter' && pin.length === 4 && !verifying && !(checklistBlocking > 0)) { e.preventDefault(); submitClose(); }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [step, pin, verifying, checklistBlocking, showReopenModal, showVaultMarkersDrawer, showAdjustmentPanel, showHistory, submitClose]);
+  usePinPadKeys({
+    active: step === 3 && !showReopenModal && !showVaultMarkersDrawer && !showAdjustmentPanel && !showHistory,
+    busy: verifying,
+    digits: pin,
+    onDigits: (next) => { setPinError(''); setPin(next); },
+    onSubmit: () => { if (!(checklistBlocking > 0)) submitClose(); },
+  });
 
   const printZReport = async (record = null) => {
     const win = window.open('', '_blank', 'width=820,height=900');
@@ -714,14 +684,16 @@ export default function CloseDay() {
   if (!staff || loading) {
     return (
       <CommanderLayout title="Close Day" backHref="/commander/dashboard">
+      <CobaltWorkspace section="reports">
         <SEOHead title="Commander - Close Day" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>
-      </CommanderLayout>
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
   const stepCtx = {
-    step, setStep, roomOpen, openTables, activeSessions, waitlistCount, allClear, forceCloseAll, closing,
+    step, setStep, roomOpen, openTables, activeSessions, waitlistCount, openDrawers, allClear, forceCloseAll, closing,
     activeTournaments, clockedInStaff, clockingOutStaff, handleClockOutRemainingStaff, openFloorCalls, pendingHandoffs,
     router, venueId, currencyRefresh, CurrencyReportsPanel, printZReport, printThermalZTape, lastClose, todayClose, blindMode,
     handleToggleBlindMode, blindSubmitted, cageStats, expectedDrawer, startingBankInput, setStartingBankInput,
@@ -741,6 +713,7 @@ export default function CloseDay() {
 
   return (
     <CommanderLayout title="Close Day" backHref="/commander/dashboard">
+      <CobaltWorkspace section="reports">
       <SEOHead title="Commander - Close Day" description="Club Commander Poker Room Management Tool." noindex={true} />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
@@ -749,7 +722,7 @@ export default function CloseDay() {
           steps={CLOSE_DAY_STEPS}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-2"
         >
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs text-[#BDD0E2] font-medium hidden sm:inline">
               {todayKey ? formatDateKey(todayKey, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : formatClientDate(now, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
             </span>
@@ -774,6 +747,41 @@ export default function CloseDay() {
 
         <main className="p-4 max-w-2xl mx-auto space-y-4">
           {loadError && <LoadError message={loadError} onRetry={() => fetchStatus()} />}
+          <SatinPanel
+            depth="raised"
+            data-testid="close-day-cage-reconciliation-banner"
+            className="rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <img
+                src={CAGE_DRAWER_ART}
+                alt=""
+                aria-hidden="true"
+                width="56"
+                height="56"
+                decoding="async"
+                className="w-12 h-12 sm:w-14 sm:h-14 object-contain shrink-0"
+                style={{ mixBlendMode: 'screen' }}
+              />
+              <div className="min-w-0">
+                <h2 className="text-sm font-extrabold text-[#F2F7FF]">Daily Cage Drawer Reconciliation</h2>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#BDD0E2] mt-1">
+                  <span>Opening Bank: <strong className="text-[#F2F7FF] font-mono">{formatMoney(parsedStartingBank)}</strong></span>
+                  <span>Net Drop: <strong className="text-[#F2F7FF] font-mono">{formatMoney(cageStats.net_drop)}</strong></span>
+                  <span>Expected Cash Drawer: <strong className="text-[#F2F7FF] font-mono">{formatMoney(expectedDrawer)}</strong></span>
+                </div>
+              </div>
+            </div>
+            <SatinButton
+              variant="primary"
+              size="sm"
+              data-testid="close-day-open-cashier-btn"
+              onClick={() => router.push('/commander/cashier')}
+              className="min-h-[44px] px-4 text-xs font-bold shrink-0 justify-center"
+            >
+              Open Cashier Station
+            </SatinButton>
+          </SatinPanel>
           <CloseDayLockAndAdjustments ctx={stepCtx} />
 
           {!loadError && step === 1 && <CloseDayStep1Tables ctx={stepCtx} />}
@@ -800,11 +808,11 @@ export default function CloseDay() {
         <h3 id="close-day-reopen-title" className="text-lg font-bold text-white">Reopen Locked Business Day</h3>
         <p className="text-sm text-[#BDD0E2]">Enter A 4-Digit Owner PIN To Reopen The Room For Live Play.</p>
         {reopenError && <div className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">{reopenError}</div>}
-        <input
+        <SatinInput
           type="password" inputMode="numeric" maxLength={4} value={reopenPin}
           onChange={(e) => setReopenPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
           placeholder="4-Digit Owner PIN" aria-label="4-Digit Owner PIN"
-          className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-center text-lg tracking-widest focus:outline-none focus:border-[#1054AE]"
+          className="w-full px-4 py-3 text-center text-lg tracking-widest"
         />
         <div className="flex gap-2">
           <SatinButton variant="secondary" disabled={reopening} onClick={() => setShowReopenModal(false)} className="flex-1 min-h-[44px] py-2.5 text-sm font-semibold">Cancel</SatinButton>
@@ -831,6 +839,7 @@ export default function CloseDay() {
           </SatinButton>
         </div>
       )}
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

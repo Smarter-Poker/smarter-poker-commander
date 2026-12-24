@@ -12,6 +12,8 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { homeGameForViewer } from '../../../../src/lib/commander/homeGameLocation';
+import { respondToHomeGamesDbError } from '../../../../src/lib/home-games/homeGamesDbError';
+import { noteHomeGameAddressViews } from '../../../../src/lib/commander/homeGameAddressViews';
 
 let _supabase = null;
 function getSupabase() {
@@ -59,6 +61,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -106,6 +109,7 @@ async function getEvent(req, res, id) {
 
     if (membershipErr) {
       console.error('[home-games/events/[id]] membership check error:', membershipErr.message || membershipErr);
+      if (respondToHomeGamesDbError(res, membershipErr)) return;
       return res.status(500).json({ success: false, error: 'Failed To Verify Group Membership' });
     }
 
@@ -135,6 +139,7 @@ async function getEvent(req, res, id) {
     // The exact location (address, location notes, notes for attendees)
     // follows the host's address rule: see homeGameLocation.js.
     const viewerEvent = homeGameForViewer(event, user.id, myRsvp, { mayEdit: isAdmin });
+    await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: viewerEvent, source: 'event' });
 
     return res.status(200).json({
       event: viewerEvent,
@@ -144,6 +149,7 @@ async function getEvent(req, res, id) {
     });
   } catch (error) {
     console.warn('Get event error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -172,6 +178,7 @@ async function updateEvent(req, res, id) {
 
     if (eventErr) {
       console.error('[home-games/events/[id]] event lookup error:', eventErr.message || eventErr);
+      if (respondToHomeGamesDbError(res, eventErr)) return;
       return res.status(500).json({ success: false, error: 'Failed To Load Event' });
     }
 
@@ -192,6 +199,7 @@ async function updateEvent(req, res, id) {
 
     if (membershipErr) {
       console.error('[home-games/events/[id]] membership check error:', membershipErr.message || membershipErr);
+      if (respondToHomeGamesDbError(res, membershipErr)) return;
       return res.status(500).json({ success: false, error: 'Failed To Verify Group Membership' });
     }
 
@@ -208,12 +216,15 @@ async function updateEvent(req, res, id) {
       const { data: updated, error } = await getSupabase()
         .from('commander_home_games')
         .update({ status: 'in_progress', updated_at: new Date().toISOString() })
+        .in('status', ['scheduled', 'confirmed'])
         .eq('id', id)
         .select()
         .maybeSingle();
 
       if (error) throw error;
 
+      if (!updated) return res.status(409).json({ success: false, error: 'Game Is No Longer Scheduled' });
+      await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: updated, source: 'event' });
       return res.status(200).json({ event: updated, message: 'Game Started' });
     }
 
@@ -274,6 +285,7 @@ async function updateEvent(req, res, id) {
         console.warn(`increment_home_game_stats failed for game ${id}:`, e?.message || e);
       }
 
+      await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: updated, source: 'event' });
       return res.status(200).json({ event: updated, message: 'Game Completed' });
     }
 
@@ -311,6 +323,9 @@ async function updateEvent(req, res, id) {
       'special_rules',
       'settings',
       'rsvp_closes_at',
+      'format',
+      'starting_stack',
+      'structure',
     ];
     const body = req.body || {};
     // 2026-12-10 (security leftovers): editable values were stored at any size.
@@ -324,7 +339,22 @@ async function updateEvent(req, res, id) {
     }
     const updates = { updated_at: new Date().toISOString() };
     for (const key of EDITABLE) {
-      if (Object.prototype.hasOwnProperty.call(body, key)) {
+      if (!Object.prototype.hasOwnProperty.call(body, key)) continue;
+      if (key === 'format') {
+        const normalizedFormat = String(body.format || 'cash').trim().toLowerCase();
+        updates.format = ['cash', 'tournament'].includes(normalizedFormat) ? normalizedFormat : 'cash';
+      } else if (key === 'starting_stack') {
+        if (body.starting_stack === null || body.starting_stack === '') {
+          updates.starting_stack = null;
+        } else {
+          const parsedStack = Number.parseInt(String(body.starting_stack), 10);
+          updates.starting_stack = Number.isFinite(parsedStack) && parsedStack > 0
+            ? Math.min(parsedStack, 10000000)
+            : null;
+        }
+      } else if (key === 'structure') {
+        updates.structure = typeof body.structure === 'string' ? body.structure.trim().slice(0, 500) || null : null;
+      } else {
         updates[key] = body[key];
       }
     }
@@ -351,10 +381,12 @@ async function updateEvent(req, res, id) {
 
     if (error) throw error;
 
+    await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: updated, source: 'event' });
     return res.status(200).json({ event: updated });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.error('[home-games/events/[id]] Update event error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -377,12 +409,13 @@ async function cancelEvent(req, res, id) {
     // Get event
     const { data: event, error: eventErr } = await getSupabase()
       .from('commander_home_games')
-      .select('host_id, group_id')
+      .select('host_id, group_id, status')
       .eq('id', id)
       .maybeSingle();
 
     if (eventErr) {
       console.error('[home-games/events/[id]] cancel event lookup error:', eventErr.message || eventErr);
+      if (respondToHomeGamesDbError(res, eventErr)) return;
       return res.status(500).json({ success: false, error: 'Failed To Load Event' });
     }
 
@@ -403,6 +436,7 @@ async function cancelEvent(req, res, id) {
 
     if (membershipErr) {
       console.error('[home-games/events/[id]] cancel membership check error:', membershipErr.message || membershipErr);
+      if (respondToHomeGamesDbError(res, membershipErr)) return;
       return res.status(500).json({ success: false, error: 'Failed To Verify Group Membership' });
     }
 
@@ -412,17 +446,36 @@ async function cancelEvent(req, res, id) {
       return res.status(403).json({ success: false, error: 'Only The Host Or Admins Can Cancel This Event' });
     }
 
-    const { error } = await getSupabase()
+    // A finished game is history. Cancelling it rewrote the record and sent
+    // everybody who had replied an urgent "Home Game Cancelled" alert for a
+    // night that was already over. cancel_home_game refuses the same way
+    // (GAME_ALREADY_FINAL), but the service role is exempt from the lifecycle
+    // trigger, so this route has to check. The condition is on the write too,
+    // so a game that finishes in between is not cancelled either.
+    const refuseFinal = (status) => res.status(409).json({
+      success: false,
+      code: 'GAME_ALREADY_FINAL',
+      error: status === 'cancelled' ? 'This Game Is Already Cancelled' : 'A Finished Game Cannot Be Deleted',
+    });
+    if (event.status === 'completed' || event.status === 'cancelled') return refuseFinal(event.status);
+
+    const { data: cancelled, error } = await getSupabase()
       .from('commander_home_games')
       .update({ status: 'cancelled', updated_at: new Date().toISOString() })
-      .eq('id', id);
+      .eq('id', id)
+      .neq('status', 'completed')
+      .neq('status', 'cancelled')
+      .select('id')
+      .maybeSingle();
 
     if (error) throw error;
+    if (!cancelled) return refuseFinal('completed');
 
     return res.status(200).json({ success: true, message: 'Event Cancelled' });
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Cancel event error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

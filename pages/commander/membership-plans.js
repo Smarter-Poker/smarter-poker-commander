@@ -40,6 +40,23 @@ const VenueRewardRules = dynamic(
   { ssr: false }
 );
 
+const LoyaltyRulesEditor = dynamic(
+  () => import('../../src/components/commander/members/LoyaltyRulesEditor'),
+  { ssr: false }
+);
+const FloorHostSettings = dynamic(
+  () => import('../../src/components/commander/members/FloorHostSettings'),
+  { ssr: false },
+);
+const MemberMessagesSettings = dynamic(
+  () => import('../../src/components/commander/members/MemberMessagesSettings'),
+  { ssr: false }
+);
+const MembershipLifecycleAdmin = dynamic(
+  () => import('../../src/components/commander/members/MembershipLifecycleAdmin'),
+  { ssr: false }
+);
+
 const DEFAULT_TIER_ORDER = STANDARD_MEMBERSHIP_PERIODS;
 const ACCESS_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
 const INTERVAL_LABELS = {
@@ -728,6 +745,25 @@ export default function MembershipPlansPage() {
         innerClassName="max-w-4xl mx-auto"
       >
         <div className="flex items-center gap-2">
+          {venueId && (
+            <SatinButton variant="secondary"
+              type="button"
+              onClick={async () => {
+                try {
+                  const { buildLobbyRewardsQrPosterHtml, printHtml } = await import('../../src/lib/commander/receiptTemplates');
+                  const html = buildLobbyRewardsQrPosterHtml({
+                    venueName: venueName || 'Poker Club',
+                    programName: 'Earned Venue Rewards',
+                    rewardsUrl: `https://commander.smarter.poker/commander/rewards/${venueId}`,
+                  });
+                  printHtml(html);
+                } catch { /* non-fatal */ }
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 hover:bg-[#1E3A5F] border border-[#445E77] text-[#F2F7FF] rounded-lg text-sm font-semibold transition-colors"
+            >
+              <Printer className="w-4 h-4" /> Print Lobby QR Sign
+            </SatinButton>
+          )}
           <SatinButton variant="secondary"
             type="button"
             onClick={() => openAutoRenewModal(plans[0] || null)}
@@ -761,6 +797,29 @@ export default function MembershipPlansPage() {
             hideUntilConfigured
             onStatusChange={setRewardsActive}
           />
+        )}
+        {venueId && !loading && !loadError && paidMembershipsEnabled && (
+          <div className="mb-4">
+            <MembershipLifecycleAdmin
+              venueId={venueId}
+              plans={plans}
+              canManage={['owner', 'manager', 'admin'].includes(String(getStaffSession()?.role || '').toLowerCase())}
+            />
+            <div className="mt-4">
+              <LoyaltyRulesEditor
+                venueId={venueId}
+                canManage={['owner', 'manager', 'admin'].includes(String(getStaffSession()?.role || '').toLowerCase())}
+              />
+            </div>
+            <div className="mt-4">
+              <FloorHostSettings venueId={venueId} />
+            </div>
+          </div>
+        )}
+        {venueId && !loading && !loadError && ['owner', 'manager', 'admin'].includes(String(getStaffSession()?.role || '').toLowerCase()) && (
+          <div className="mb-4">
+            <MemberMessagesSettings venueId={venueId} />
+          </div>
         )}
         {!loading && !loadError && paidMembershipsEnabled && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#35506B] bg-[#071420] px-4 py-2.5 text-xs">

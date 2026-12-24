@@ -45,6 +45,7 @@ async function installDisplaysHubFixtures(context: BrowserContext, baseURL: stri
     },
   ];
   let activeEmergency: Record<string, unknown> | null = null;
+  let revision = 0;
   let savedSlides: Array<Record<string, unknown>> = [];
   const writes: Array<{ method: string; path: string; body: unknown }> = [];
 
@@ -87,9 +88,13 @@ async function installDisplaysHubFixtures(context: BrowserContext, baseURL: stri
     }
     if (path === '/displays/slides') {
       if (req.method() === 'PUT') {
+        if ((body as { revision?: string })?.revision !== String(revision)) {
+          return route.fulfill({ status: 409, json: { success: false, error: 'Stale Revision' } });
+        }
+        revision += 1;
         savedSlides = Array.isArray((body as { slides?: unknown[] })?.slides) ? (body as { slides: Array<Record<string, unknown>> }).slides : [];
       }
-      data = { slides: savedSlides };
+      data = { slides: savedSlides, revision: String(revision) };
     }
     if (path === '/displays/takeover') {
       if (req.method() === 'POST' && (body as { priority?: string })?.priority === 'emergency') {
@@ -176,7 +181,7 @@ async function installDisplaysHubFixtures(context: BrowserContext, baseURL: stri
 
 test('Displays hub fleet telemetry, force reload, emergency override, portrait toggle, audio toggles, slides, and embed snippet', async ({ page, context, baseURL }) => {
   const { writes } = await installDisplaysHubFixtures(context, baseURL);
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
 
   // Fleet telemetry badges + resolution
   await expect(page.getByRole('paragraph').filter({ hasText: 'Main Rail TV' }).first()).toBeVisible({ timeout: 60000 });
@@ -190,6 +195,7 @@ test('Displays hub fleet telemetry, force reload, emergency override, portrait t
   await expect(page.getByRole('button', { name: 'Copy Website Embed Code' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Copy Public Promo Link' })).toBeVisible();
 
+  await page.getByTestId('tv-tools').locator('summary').click();
   // Batch Reload Outdated TVs (targets only tv-lounge)
   await page.getByRole('button', { name: /Reload Outdated TVs \(1\)/ }).click();
   await expect.poll(() => writes.some((w) => w.path === '/displays/tv-lounge/config' && (w.body as { force_reload?: boolean })?.force_reload === true)).toBe(true);
@@ -352,4 +358,48 @@ test('Streaming page renders honest OBS Bridge, pushes Feature Table Overlay to 
   // Open Stream Settings SatinDialog
   await page.getByLabel('Configure Stream Settings For Table 1').click();
   await expect(page.locator('[data-satin-dialog="stream-configure"]')).toBeVisible();
+});
+
+// One second of synthetic blue, VP8/WebM at 16x16 and 2fps. No remote assets.
+const slideVideo = Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIWEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggIA7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjIuMy4xMDBXQYxMYXZmNjIuMy4xMDBEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIFT71ognk7DGcgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QdzWUA4JCwgRC6gRCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYyLjMuMTAwc3PWY8CLY8WIFT71ognk7DFnyKFFo4dFTkNPREVSRIeUTGF2YzYyLjExLjEwMCBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z12OeBAKO8gQAAgLACAJ0BKhAAEAAARwiFhYiFhIgCAgJ1qgP4Agz9KAD+/00S//xYV/FhX8WFf/FhX/z8zu3F/OYAo5WBAfQAsQEAARAQABgAGFgv9AAIAAAcU7trkbuPs4EAt4r3gQHxggGj8IED', 'base64');
+
+test('Slide editor previews local video, persists drag order and plays it on Promotions TV', async ({ page, context, baseURL }) => {
+  const { writes } = await installDisplaysHubFixtures(context, baseURL);
+  await page.goto('/commander/displays?advanced=1');
+  const editor = page.locator('#display-slides');
+  const add = editor.getByRole('button', { name: 'Add Custom Slide' });
+  const save = editor.getByRole('button', { name: 'Save Custom Slide' });
+  const cards = editor.locator('[draggable="true"]');
+  await expect(add).toBeEnabled({ timeout: 30000 });
+  await add.click();
+  await editor.getByLabel('Slide Title').fill('Lobby Welcome');
+  await save.click();
+  await expect(cards).toHaveCount(1);
+  await add.click();
+  await editor.getByLabel('Slide Title').fill('Club Tour');
+  const upload = editor.getByLabel(/Upload Video/);
+  await upload.setInputFiles({ name: 'big.webm', mimeType: 'video/webm', buffer: Buffer.alloc(300 * 1024 + 1) });
+  await expect(editor.getByRole('alert')).toContainText('300KB');
+  await upload.setInputFiles({ name: 'club.webm', mimeType: 'video/webm', buffer: slideVideo });
+  await expect(editor.getByText('Remove Uploaded Video')).toBeVisible();
+  await editor.getByLabel('Transition').selectOption('fade');
+  await editor.getByText('Preview Slide').click();
+  const preview = editor.locator('video');
+  await expect(preview).toBeVisible();
+  await expect.poll(() => preview.evaluate((v: HTMLVideoElement) => v.muted && !v.paused && v.videoWidth === 16)).toBe(true);
+  await save.click();
+  await expect(cards).toHaveCount(2);
+  await cards.last().dragTo(cards.first());
+  await expect(cards.first()).toContainText('Club Tour');
+  const updates = writes.filter(w => w.method === 'PUT' && w.path === '/displays/slides');
+  expect(updates).toHaveLength(3);
+  expect(updates[2].body).toMatchObject({ slides: [
+    { title: 'Club Tour', transition: 'fade', video_url: 'data:video/webm;base64,' + slideVideo.toString('base64') },
+    { title: 'Lobby Welcome' },
+  ] });
+  expect(writes.some(w => w.path === '/displays/impressions')).toBe(false);
+  await page.goto(screenUrl('/commander/displays/promotions'));
+  const tv = page.locator('[data-tv-custom-slide] video');
+  await expect(tv).toBeVisible({ timeout: 30000 });
+  await expect.poll(() => tv.evaluate((v: HTMLVideoElement) => v.muted && !v.paused && v.currentTime > 0)).toBe(true);
 });

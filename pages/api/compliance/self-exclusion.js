@@ -186,7 +186,10 @@ export default async function handler(req, res) {
           ? null
           : 7;
     const reason = String(body.reason || '').trim().slice(0, 240);
-    const scope = String(body.scope || 'venue').trim().toLowerCase() === 'network' ? 'network' : 'venue';
+    const rawScope = String(body.scope || 'venue').trim().toLowerCase();
+    const scope = rawScope === 'network'
+      ? 'network'
+      : (rawScope === 'sister_clubs' || rawScope === 'venue_group' ? rawScope : 'venue');
     const isSuperAdmin = isPlatformSuperAdmin(staff);
 
     // 2026-12-12 (R6-2): port cross-tenant protection from responsible-gaming/exclusion.js.

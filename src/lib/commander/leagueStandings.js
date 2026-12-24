@@ -21,7 +21,9 @@ import { entryIdentity } from './playerIdentity';
 import { businessDateKey, addDaysToKey, zonedTimeToDate, isDateKey } from './businessDate';
 import { fetchVenueBusinessContext } from './venueTimeZone';
 import { readAllPages } from './pagedRead';
-import { parseLeagueConfig, calculateEventPoints, DEFAULT_TIEBREAKERS, resolvePlayerAlias } from './leagueConfig';
+import { parseLeagueConfig, calculateEventPoints, DEFAULT_TIEBREAKERS, resolvePlayerAlias, matchesEventFilter } from './leagueConfig';
+import { invalidateLeagueBoardCache } from './leaguePhase6';
+import { invalidateDbBoardSnapshot } from './leaguePhase7';
 
 export const LEAGUE_PARTICIPATION_POINTS = 10;
 export const LEAGUE_FINISH_POINTS = Object.freeze({ 1: 100, 2: 70, 3: 50, 4: 40, 5: 30, 6: 25, 7: 20, 8: 15, 9: 10 });
@@ -62,7 +64,7 @@ export function leagueScoring(league) {
  * registration time); otherwise the best finish of any entry counts.
  * `eventStart` (ISO) marks entries registered before it as early-bird.
  */
-export function eventResultsByPlayer(entries, { reentryRule = 'best_finish_only', eventStart = null, aliases = null } = {}) {
+export function eventResultsByPlayer(entries, { reentryRule = 'best_finish_only', eventStart = null, aliases = null, leaderKeys = null } = {}) {
   const byKey = new Map();
   const startMs = eventStart ? Date.parse(eventStart) : NaN;
   const ordered = [...(entries || [])].sort((a, b) => {
@@ -84,7 +86,7 @@ export function eventResultsByPlayer(entries, { reentryRule = 'best_finish_only'
     const early = Number.isFinite(startMs) && Number.isFinite(regMs) && regMs <= startMs;
     if (!prev) {
       byKey.set(key, {
-        ...id, finish_position: pos, earnings: paid, knockouts: kos, entries: 1,
+        ...id, finish_position: pos, earnings: paid, knockouts: kos, leader_knockouts: 0, entries: 1,
         early_bird: early, entry_ids: [e.id],
       });
     } else {
@@ -101,6 +103,39 @@ export function eventResultsByPlayer(entries, { reentryRule = 'best_finish_only'
       prev.player_name = prev.player_name || id.player_name;
     }
   }
+
+  // "Target On Their Back" Leader Bounties: credit eliminator when a Top-3 league leader busts.
+  if (leaderKeys && leaderKeys.size > 0) {
+    const byEntryId = new Map();
+    const byPlayerId = new Map();
+    const byLowerName = new Map();
+    for (const p of byKey.values()) {
+      for (const eid of p.entry_ids || []) if (eid) byEntryId.set(String(eid), p);
+      if (p.player_id) byPlayerId.set(String(p.player_id), p);
+      if (p.player_name) byLowerName.set(String(p.player_name).trim().toLowerCase(), p);
+    }
+    const creditedPairs = new Set();
+    for (const e of ordered) {
+      if (!e || !e.eliminated_by || e.status === 'cancelled' || e.status === 'alternate') continue;
+      const victimRaw = entryIdentity(e);
+      if (!victimRaw) continue;
+      const victimKey = aliases ? resolvePlayerAlias(victimRaw.player_key, aliases) : victimRaw.player_key;
+      if (!leaderKeys.has(victimKey)) continue;
+      const elimRef = String(e.eliminated_by).trim();
+      const killer = byEntryId.get(elimRef)
+        || byPlayerId.get(elimRef)
+        || byKey.get(aliases ? resolvePlayerAlias(elimRef, aliases) : elimRef)
+        || byLowerName.get(elimRef.toLowerCase());
+      if (killer && killer.player_key !== victimKey) {
+        const pairKey = `${killer.player_key}->${victimKey}:${e.id || ''}`;
+        if (!creditedPairs.has(pairKey)) {
+          creditedPairs.add(pairKey);
+          killer.leader_knockouts = (killer.leader_knockouts || 0) + 1;
+        }
+      }
+    }
+  }
+
   return [...byKey.values()];
 }
 
@@ -116,7 +151,9 @@ export function countEventEntries(entries) {
  */
 export function applyEnrollment(results, config, memberKeys) {
   const mode = config?.enrollment_mode || 'auto';
-  if (mode === 'auto' || !memberKeys) return results;
+  const guestPolicy = config?.guest_policy || 'allow_all';
+  const filterGuests = mode !== 'auto' || guestPolicy === 'count_field_skip_points' || guestPolicy === 'members_only';
+  if (!filterGuests || !memberKeys) return results;
   const kept = results.filter(r => memberKeys.has(r.player_key));
   if (config.guest_rule !== 'compress_up') return kept;
   const placed = kept.filter(r => r.finish_position != null).sort((a, b) => a.finish_position - b.finish_position);
@@ -182,8 +219,10 @@ export function standingsFromResults(rows, configInput = null, { adjustments = [
   const blank = (key) => ({
     player_key: key, player_id: null, member_id: null, player_name: null,
     points: 0, events_played: 0, cashes: 0, wins: 0, earnings: 0, knockouts: 0, final_tables: 0,
-    _event_scores: [], _best_finish: null, _adj: { points: 0, events: 0, wins: 0, cashes: 0, earnings: 0, knockouts: 0 },
+    _event_scores: [], _dated_scores: new Map(), _undated_scores: [],
+    _best_finish: null, _adj: { points: 0, events: 0, wins: 0, cashes: 0, earnings: 0, knockouts: 0 },
   });
+  const bestFlightPerDay = Boolean(cfg?.best_flight_per_day);
   const byKey = new Map();
   for (const r of rows || []) {
     const s = byKey.get(r.player_key) || blank(r.player_key);
@@ -191,7 +230,15 @@ export function standingsFromResults(rows, configInput = null, { adjustments = [
     s.member_id = s.member_id || r.member_id || null;
     s.player_name = r.player_name || s.player_name;
     const pts = Number(r.points) || 0;
-    s._event_scores.push(pts);
+    if (bestFlightPerDay && r.event_date) {
+      const dk = String(r.event_date).slice(0, 10);
+      const prevBest = s._dated_scores.get(dk);
+      if (prevBest === undefined || pts > prevBest) s._dated_scores.set(dk, pts);
+    } else if (bestFlightPerDay) {
+      s._undated_scores.push(pts);
+    } else {
+      s._event_scores.push(pts);
+    }
     s.events_played += 1;
     if (r.cashed) s.cashes += 1;
     if (r.won) s.wins += 1;
@@ -220,7 +267,9 @@ export function standingsFromResults(rows, configInput = null, { adjustments = [
   }
 
   return [...byKey.values()].map(s => {
-    const scores = s._event_scores;
+    const scores = bestFlightPerDay
+      ? [...s._dated_scores.values(), ...s._undated_scores]
+      : s._event_scores;
     let counted = scores;
     if (bestN > 0 && scores.length > bestN) {
       counted = [...scores].sort((a, b) => b - a).slice(0, bestN);
@@ -308,8 +357,10 @@ function leagueVenueIds(league) {
 }
 
 /** Active league members (opt-in / paid leagues). Null means "everyone counts". */
-async function readMemberKeys(supabase, league, cfg) {
-  if (!cfg || cfg.enrollment_mode === 'auto') return null;
+export async function readMemberKeys(supabase, league, cfg) {
+  const guestPolicy = cfg?.guest_policy || 'allow_all';
+  const needsMembers = cfg && (cfg.enrollment_mode !== 'auto' || guestPolicy === 'count_field_skip_points' || guestPolicy === 'members_only');
+  if (!needsMembers) return null;
   const { rows } = await readAllPages(
     () => supabase
       .from('commander_league_memberships')
@@ -345,31 +396,62 @@ async function readEventOverride(supabase, leagueId, tournamentId) {
 export async function hybridPointRows(supabase, league, cfg) {
   const perHour = Number(cfg?.cash_points_per_hour) || 0;
   const perHigh = Number(cfg?.high_hand_points) || 0;
+  const maxDailyHours = Math.max(0, Number(cfg?.max_cash_hours_per_day) || 0);
   if (perHour <= 0 && perHigh <= 0) return [];
   const venues = leagueVenueIds(league);
   if (!venues.length) return [];
-  const { timeZone } = await fetchVenueBusinessContext(supabase, league.venue_id ?? venues[0]);
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, league.venue_id ?? venues[0]);
   const { since: startIso, until: endIso } = seasonWindowIso(league, timeZone);
   const byKey = new Map();
-  const credit = (row, pts) => {
-    const id = entryIdentity({ player_id: row.player_id, player_name: row.player_name, metadata: null });
+  const dailyHoursByKey = new Map();
+  const resolveRowIdentity = (row) => {
+    const meta = row?.metadata && typeof row.metadata === 'object'
+      ? row.metadata
+      : (row?.member_id ? { member_id: row.member_id } : null);
+    const id = entryIdentity({ player_id: row.player_id, player_name: row.player_name, metadata: meta });
+    if (!id) return null;
+    return { ...id, player_key: resolvePlayerAlias(id.player_key, cfg.player_aliases) };
+  };
+  const credit = (id, pts) => {
     if (!id || pts <= 0) return;
-    const key = resolvePlayerAlias(id.player_key, cfg.player_aliases);
-    const cur = byKey.get(key) || { player_key: key, player_id: id.player_id, player_name: id.player_name, points_delta: 0 };
+    const cur = byKey.get(id.player_key) || {
+      player_key: id.player_key,
+      player_id: id.player_id,
+      member_id: id.member_id || null,
+      player_name: id.player_name,
+      points_delta: 0,
+    };
+    cur.player_id = cur.player_id || id.player_id;
+    cur.member_id = cur.member_id || id.member_id || null;
+    cur.player_name = cur.player_name || id.player_name;
     cur.points_delta += pts;
-    byKey.set(key, cur);
+    byKey.set(id.player_key, cur);
   };
   for (const venue of venues) {
     if (perHour > 0) {
       const { rows } = await readAllPages(() => {
         let q = supabase.from('commander_player_sessions')
-          .select('id, player_id, player_name, total_time_minutes, check_in_at')
+          .select('id, player_id, player_name, metadata, total_time_minutes, check_in_at')
           .eq('venue_id', venue);
         if (startIso) q = q.gte('check_in_at', startIso);
         if (endIso) q = q.lt('check_in_at', endIso);
         return q;
       }, { maxRows: 100000 });
-      for (const r of rows) credit(r, ((Number(r.total_time_minutes) || 0) / 60) * perHour);
+      for (const r of rows) {
+        const id = resolveRowIdentity(r);
+        if (!id) continue;
+        let hrs = Math.max(0, (Number(r.total_time_minutes) || 0) / 60);
+        if (hrs <= 0) continue;
+        if (maxDailyHours > 0 && r.check_in_at) {
+          const dayKey = businessDateKey(new Date(r.check_in_at), timeZone, rolloverHour);
+          const bucketKey = `${id.player_key}|${dayKey}`;
+          const used = dailyHoursByKey.get(bucketKey) || 0;
+          const allowed = Math.max(0, maxDailyHours - used);
+          hrs = Math.min(hrs, allowed);
+          dailyHoursByKey.set(bucketKey, used + hrs);
+        }
+        if (hrs > 0) credit(id, hrs * perHour);
+      }
     }
     if (perHigh > 0) {
       const { rows } = await readAllPages(() => {
@@ -381,7 +463,7 @@ export async function hybridPointRows(supabase, league, cfg) {
         if (endIso) q = q.lt('created_at', endIso);
         return q;
       }, { maxRows: 50000 });
-      for (const r of rows) credit(r, perHigh);
+      for (const r of rows) credit(resolveRowIdentity(r), perHigh);
     }
   }
   return [...byKey.values()].map(r => ({ ...r, points_delta: Math.round(r.points_delta) }));
@@ -473,6 +555,8 @@ async function rebuildLeagueStandings(supabase, leagueOrId) {
       .in('id', chunk);
     if (zErr) throw zErr;
   }
+  invalidateLeagueBoardCache(leagueId);
+  await invalidateDbBoardSnapshot(supabase, leagueId);
   return standings.length;
 }
 
@@ -486,26 +570,33 @@ function inSeason(league, dateKey) {
   return true;
 }
 
-function matchesEventFilter(cfg, tournament, fieldSize, leagueId = null) {
-  if (cfg.is_legacy) return true;
-  if (cfg.event_filter === 'linked_events') {
-    const linked = tournament?.settings?.league_ids;
-    if (!Array.isArray(linked) || !linked.map(String).includes(String(leagueId))) return false;
-  }
-  if (cfg.min_players_for_points > 0 && fieldSize < cfg.min_players_for_points) return false;
-  const buyin = Number(tournament?.buyin_amount) || 0;
-  if (cfg.event_filter === 'min_buyin' && cfg.min_buyin_amount > 0 && buyin < cfg.min_buyin_amount) return false;
-  // Buy-in division ceiling (e.g. "Daily Grind" under $200).
-  if (cfg.max_buyin_amount > 0 && buyin >= cfg.max_buyin_amount) return false;
-  if (cfg.event_filter === 'matching_game_type' && cfg.game_variant && cfg.game_variant !== 'Any') {
-    const gt = String(tournament?.variant || tournament?.tournament_type || tournament?.name || '').toUpperCase();
-    if (gt) {
-      if (cfg.game_variant === 'NLH' && !gt.includes('NLH') && !gt.includes('HOLD') && !gt.includes('NO_LIMIT')) return false;
-      if (cfg.game_variant === 'PLO' && !gt.includes('PLO') && !gt.includes('OMAHA')) return false;
-      if (cfg.game_variant === 'Mixed' && !gt.includes('MIX') && !gt.includes('HORSE')) return false;
-    }
-  }
-  return true;
+export { matchesEventFilter };
+
+/**
+ * The league a tournament that is still being played counts toward: an ACTIVE
+ * league of its room whose season covers the event's business date and whose
+ * event filter it passes, by the same rules a finished event is applied with.
+ * A league the event is linked to by hand comes first. Returns the league row
+ * with its parsed `config`, or null when the room has none. Read only.
+ */
+export async function leagueForLiveTournament(supabase, t) {
+  const venue = Number(t?.venue_id);
+  if (!t || !Number.isFinite(venue)) return null;
+  const { data, error } = await supabase
+    .from('commander_leagues')
+    .select('id, name, venue_id, venues, status, scoring_system, season_start, season_end, start_date, end_date, created_at')
+    .or(`venue_id.eq.${venue},venues.cs.[${venue}]`)
+    .eq('status', 'active')
+    .order('created_at', { ascending: true })
+    .limit(100);
+  if (error) throw error;
+  if (!data?.length) return null;
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, t.venue_id);
+  const dateKey = businessDateKey(new Date(t.scheduled_start || t.actual_start || Date.now()), timeZone, rolloverHour);
+  const linked = Array.isArray(t.settings?.league_ids) ? t.settings.league_ids.map(String) : [];
+  const fits = data.map(league => ({ ...league, config: parseLeagueConfig(league.scoring_system) }))
+    .filter(league => inSeason(league, dateKey) && matchesEventFilter(league.config, t, Number(t.current_entries) || 0, league.id));
+  return fits.find(league => linked.includes(String(league.id))) || fits[0] || null;
 }
 
 async function removeEventRows(supabase, leagueId, tournamentId) {
@@ -518,12 +609,13 @@ async function removeEventRows(supabase, leagueId, tournamentId) {
  * Score one finished event for one league. Pure apart from the inputs given.
  * Exported for the rule-change impact preview.
  */
-export function scoreEventForLeague({ league, cfg, tournament, entries, memberKeys = null, override = null, dateKey = null }) {
-  const scoring = leagueScoring(league);
+export function scoreEventForLeague({ league, cfg, tournament, entries, memberKeys = null, override = null, dateKey = null, leaderKeys = null }) {
+  const scoring = (cfg && !cfg.is_legacy) ? { isV2: true, config: cfg } : leagueScoring(league);
   const fullResults = eventResultsByPlayer(entries, {
     reentryRule: cfg.reentry_rule,
     eventStart: tournament.actual_start || tournament.scheduled_start || null,
     aliases: cfg.player_aliases,
+    leaderKeys,
   });
   const fieldSize = cfg.field_size_basis === 'total_entries' ? countEventEntries(entries) : fullResults.length;
   if (!matchesEventFilter(cfg, tournament, fullResults.length, league.id)) return null;
@@ -613,7 +705,7 @@ export async function applyTournamentToLeagues(supabase, tournamentId, { onlyLea
   const { rows: entries } = await readAllPages(
     () => supabase
       .from('commander_tournament_entries')
-      .select('id, player_id, player_name, metadata, status, finish_position, payout_amount, bounties_collected, registered_at, created_at, is_reentry')
+      .select('id, player_id, player_name, metadata, status, finish_position, payout_amount, bounties_collected, eliminated_by, registered_at, created_at, is_reentry')
       .eq('tournament_id', t.id),
     { maxRows: 50000 }
   );
@@ -623,9 +715,24 @@ export async function applyTournamentToLeagues(supabase, tournamentId, { onlyLea
   for (const league of leagues) {
     if (!inSeason(league, dateKey)) continue;
     const cfg = parseLeagueConfig(league.scoring_system);
+    let leaderKeys = null;
+    if (cfg.leader_bounty_bonus > 0) {
+      const { data: topRows, error: topErr } = await supabase
+        .from('commander_league_standings')
+        .select('player_key, points')
+        .eq('league_id', league.id)
+        .gt('points', 0)
+        .order('points', { ascending: false })
+        .limit(3);
+      if (topErr) {
+        console.warn('[leagueStandings] leader bounty lookup error:', topErr.message || topErr);
+      } else if (Array.isArray(topRows) && topRows.length > 0) {
+        leaderKeys = new Set(topRows.map(r => resolvePlayerAlias(r.player_key, cfg.player_aliases)).filter(Boolean));
+      }
+    }
     const override = await readEventOverride(supabase, league.id, t.id);
     const memberKeys = await readMemberKeys(supabase, league, cfg);
-    const rows = scoreEventForLeague({ league, cfg, tournament: t, entries, memberKeys, override, dateKey });
+    const rows = scoreEventForLeague({ league, cfg, tournament: t, entries, memberKeys, override, dateKey, leaderKeys });
     if (!rows) {
       // Not (or no longer) a scoring event for this league: an exclusion or a
       // tightened filter takes its rows out.
@@ -642,11 +749,10 @@ export async function applyTournamentToLeagues(supabase, tournamentId, { onlyLea
       if (error) throw error;
     }
     // Drop rows for people no longer in this event (a cancelled entry, a guest).
-    const keys = stamped.map(r => r.player_key);
-    let del = supabase.from('commander_league_event_results').delete()
-      .eq('league_id', league.id).eq('tournament_id', t.id);
-    if (keys.length) del = del.not('player_key', 'in', `(${keys.map(k => `"${String(k).replace(/"/g, '')}"`).join(',')})`);
-    const { error: delErr } = await del;
+    // Stale rows are found in JS and deleted by id. Player keys carry free
+    // text (walk-in names with quotes, commas or backslashes) and must never
+    // be spliced into a PostgREST filter string.
+    const { error: delErr } = await deleteRowsNotIn(supabase, league.id, t.id, stamped.map(r => r.player_key));
     if (delErr) throw delErr;
     if (rebuild) await rebuildLeagueStandings(supabase, league);
     applied.push(league.id);
@@ -690,20 +796,26 @@ export async function syncLeagueWithFinishedEvents(supabase, league, { forceReco
   const start = league.season_start || league.start_date;
   let events = 0;
   const matchedIds = new Set();
+  let readWasTruncated = false;
 
   for (const venue of venues) {
     const { timeZone: venueTz } = await fetchVenueBusinessContext(supabase, venue);
-    const sinceIso = start ? seasonWindowIso(league, venueTz).since : null;
-    const { rows: ts } = await readAllPages(() => {
+    const win = seasonWindowIso(league, venueTz);
+    const sinceIso = start ? win.since : null;
+    // Bounded on BOTH ends of the season (with a day of slack; inSeason()
+    // decides the edge cases), so a long-running room is not re-read back to
+    // its first tournament on every staff view.
+    const { rows: ts, truncated } = await readAllPages(() => {
       let q = supabase
         .from('commander_tournaments')
         .select('id, ended_at')
         .eq('venue_id', venue)
         .eq('status', 'completed');
-      // A day of slack either side of the season start; inSeason() decides.
       if (sinceIso) q = q.gte('scheduled_start', sinceIso);
+      if (win.until) q = q.lte('scheduled_start', win.until);
       return q;
-    }, { maxRows: 5000 });
+    }, { maxRows: 20000 });
+    if (truncated) readWasTruncated = true;
     const toProcess = (ts || []).filter(t => !applied.has(t.id));
     if (!toProcess.length) continue;
     const { timeZone: tz, rolloverHour: rh } = await fetchVenueBusinessContext(supabase, venue);
@@ -718,7 +830,12 @@ export async function syncLeagueWithFinishedEvents(supabase, league, { forceReco
 
   // On forceRecompute, remove event results for tournaments that no longer qualify
   // (e.g. season dates narrowed or min_buyin raised).
-  if (forceRecompute) {
+  // Never delete results on a partial read: an event the read did not reach
+  // is unknown, not "no longer qualifying".
+  if (forceRecompute && readWasTruncated) {
+    console.error('[leagueStandings] season tournament read was truncated; stale-result cleanup skipped', league.id);
+  }
+  if (forceRecompute && !readWasTruncated) {
     const priorTournamentIds = [...new Set(done.map(r => r.tournament_id).filter(Boolean))];
     const removedIds = priorTournamentIds.filter(tid => !matchedIds.has(tid));
     for (let i = 0; i < removedIds.length; i += 100) {
@@ -737,3 +854,96 @@ export async function syncLeagueWithFinishedEvents(supabase, league, { forceReco
   }
   return { events };
 }
+
+/** Ids of an event's stored rows whose player is no longer in it. Pure. */
+export function staleEventRowIds(existingRows, keepKeys) {
+  const keep = new Set(keepKeys || []);
+  return (existingRows || []).filter(r => !keep.has(r.player_key)).map(r => r.id);
+}
+
+async function deleteRowsNotIn(supabase, leagueId, tournamentId, keepKeys) {
+  let data;
+  try {
+    ({ rows: data } = await readAllPages(() => supabase.from('commander_league_event_results')
+      .select('id, player_key').eq('league_id', leagueId).eq('tournament_id', tournamentId), { maxRows: 20000 }));
+  } catch (error) {
+    return { error };
+  }
+  const ids = staleEventRowIds(data, keepKeys);
+  for (let i = 0; i < ids.length; i += 200) {
+    const { error: dErr } = await supabase.from('commander_league_event_results').delete().in('id', ids.slice(i, i + 200));
+    if (dErr) return { error: dErr };
+  }
+  return { error: null };
+}
+
+/**
+ * The league's coming events: scheduled tournaments at its rooms, inside the
+ * season, that its event filter would score (field size is unknown yet, so
+ * the minimum-players rule is not applied). Excluded events are left out and
+ * a major's multiplier is shown.
+ */
+export async function upcomingLeagueEvents(supabase, league, { now = new Date(), limit = 20 } = {}) {
+  const cfg = parseLeagueConfig(league.scoring_system);
+  const venues = leagueVenueIds(league);
+  if (!venues.length) return [];
+  const { until } = seasonWindowIso(league);
+  let q = supabase.from('commander_tournaments')
+    .select('id, name, scheduled_start, buyin_amount, status, venue_id, settings, variant, tournament_type')
+    .in('venue_id', venues)
+    .in('status', ['scheduled', 'registration'])
+    .gte('scheduled_start', now.toISOString())
+    .order('scheduled_start', { ascending: true })
+    .limit(200);
+  if (until) q = q.lte('scheduled_start', until);
+  const { data, error } = await q;
+  if (error) throw error;
+  const eligible = (data || []).filter(t => matchesEventFilter(cfg, t, Number.MAX_SAFE_INTEGER, league.id));
+  const ids = eligible.map(t => t.id);
+  const overrides = new Map();
+  if (ids.length) {
+    const { data: ov, error: oErr } = await supabase.from('commander_league_event_overrides')
+      .select('tournament_id, excluded, points_multiplier, label').eq('league_id', league.id).in('tournament_id', ids);
+    if (oErr) throw oErr;
+    for (const o of ov || []) overrides.set(o.tournament_id, o);
+  }
+  return eligible
+    .filter(t => !overrides.get(t.id)?.excluded)
+    .slice(0, limit)
+    .map(t => {
+      const o = overrides.get(t.id);
+      return {
+        id: t.id,
+        name: o?.label || t.name || 'League Event',
+        scheduled_start: t.scheduled_start,
+        buyin: Number(t.buyin_amount) || 0,
+        status: t.status,
+        multiplier: Number(o?.points_multiplier) || 1,
+      };
+    });
+}
+
+/**
+ * Every completed tournament at the league's rooms inside its season window,
+ * scored or not. The rule-change preview needs the unscored ones too: a
+ * loosened filter brings events IN, which a preview of only the scored
+ * events can never show.
+ */
+export async function seasonTournamentIds(supabase, league) {
+  const ids = new Set();
+  let truncated = false;
+  for (const venue of leagueVenueIds(league)) {
+    const { timeZone } = await fetchVenueBusinessContext(supabase, venue);
+    const win = seasonWindowIso(league, timeZone);
+    const r = await readAllPages(() => {
+      let q = supabase.from('commander_tournaments').select('id').eq('venue_id', venue).eq('status', 'completed');
+      if (win.since) q = q.gte('scheduled_start', win.since);
+      if (win.until) q = q.lte('scheduled_start', win.until);
+      return q;
+    }, { maxRows: 20000 });
+    for (const t of r.rows) ids.add(t.id);
+    if (r.truncated) truncated = true;
+  }
+  return { ids: [...ids], truncated };
+}
+

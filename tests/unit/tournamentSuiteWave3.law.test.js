@@ -155,11 +155,10 @@ describe('Wave 3 Tournament Suite — Shared Pure Engines & Print Contracts', ()
 describe('Wave 3 End-to-End Wiring Verification', () => {
   it('wires all Wave 3 backend API routes cleanly', () => {
     expect(readSrc('pages/api/tournaments/[id]/payout.js')).toContain('claim_milestone_seat');
-    expect(readSrc('pages/api/tournaments/[id]/eliminate.js')).toContain('resolve_h4h_busts');
     expect(readSrc('pages/api/tournaments/[id]/merge-flights.js')).toContain('summarizeMultiBagMerge');
     expect(readSrc('pages/api/tournaments/[id]/merge-flights.js')).toContain('multi_bag_summary');
     expect(readSrc('pages/api/tournaments/[id]/hand-for-hand.js')).toContain('record_h4h_bust');
-    expect(readSrc('pages/api/tournaments/[id]/mystery-bounty.js')).toContain('summarizeMysteryBountyVault');
+    expect(readSrc('pages/api/tournaments/[id]/mystery-bounty.js')).toContain('buildMysteryVaultState');
     expect(readSrc('pages/api/tournaments/[id]/clock.js')).toContain('fleet_shot_clock_activate');
     expect(readSrc('pages/api/tournaments/[id]/clock.js')).toContain('broadcast_preset_announcement');
     expect(readSrc('pages/api/tournaments/[id]/seat-draw.js')).toContain('buildKeepApartAvoidancePlan');

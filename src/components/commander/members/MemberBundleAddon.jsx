@@ -10,6 +10,8 @@ import { Clock, Trophy, CreditCard, Loader2, RefreshCw } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, extractErrorMessage } from '../../../lib/commander/apiShape';
 import { bundleSeatTimeOptions, bundleOpenTournaments, tournamentBuyInTotal } from '../../../lib/commander/memberBundle';
+import { OPEN_REG_QUERY, sortOpenTournaments } from '../cashier/cashierRegistrationRules';
+import { splitTournamentsByStaleness } from '../../../lib/commander/cashierDialogRules';
 import { SatinButton } from '../shared/Satin';
 
 function money(n) {
@@ -50,7 +52,7 @@ export default function MemberBundleAddon({ venueId, value, onChange, disabled =
     setLoadError('');
     const url = pendingMode === 'seat_time'
       ? '/api/commander/settings'
-      : `/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}`;
+      : `/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}&${OPEN_REG_QUERY}`;
     commanderFetch(url, {})
       .then(async (res) => {
         const json = await res.json().catch(() => null);
@@ -64,7 +66,8 @@ export default function MemberBundleAddon({ venueId, value, onChange, disabled =
           setSeatOptions(bundleSeatTimeOptions({ rate: data.time_billing_rate, packages: data.bulk_time_packages }));
         } else {
           const list = asArray(data.tournaments).length > 0 ? asArray(data.tournaments) : asArray(json.data);
-          setTournaments(bundleOpenTournaments(list));
+          const split = splitTournamentsByStaleness(sortOpenTournaments(bundleOpenTournaments(list)));
+          setTournaments([...split.open, ...split.stale]);
         }
       })
       .catch(() => { if (active) setLoadError('Could Not Reach The Server'); })
@@ -189,7 +192,7 @@ export function MemberBundleSummary({ bundle }) {
       )}
       {bundle.kind === 'tournament' && (
         <p className="text-[11px] text-[#BDD0E2]">
-          {bundle.tournament?.name || 'Tournament'}: {seat?.table_number && seat?.seat_number ? `Table ${seat.table_number}, Seat ${seat.seat_number}` : 'Registered'}
+          {bundle.tournament?.name || 'Tournament'}: {seat?.table_number && seat?.seat_number ? `Table ${seat.table_number}, Seat ${seat.seat_number}` : (bundle.is_alternate ? 'Alternates List' : 'Registered')}
           {bundle.ticketPrinted ? ' - Entry Ticket Printed' : ''}
         </p>
       )}

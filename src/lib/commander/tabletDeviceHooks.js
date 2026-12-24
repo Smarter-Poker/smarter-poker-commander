@@ -46,7 +46,7 @@ export function normalizeBatteryReading(battery) {
  * Pure helper: append battery telemetry query params to a tablet-data URL
  * when valid telemetry values are available.
  */
-export function appendBatteryQueryParams(url, { batteryPct, isCharging } = {}) {
+export function appendBatteryQueryParams(url, { batteryPct, isCharging, cameraPermission } = {}) {
   if (!url || typeof url !== 'string') return url;
   const params = [];
   if (typeof batteryPct === 'number' && Number.isFinite(batteryPct)) {
@@ -56,15 +56,18 @@ export function appendBatteryQueryParams(url, { batteryPct, isCharging } = {}) {
   if (typeof isCharging === 'boolean') {
     params.push(`is_charging=${isCharging ? '1' : '0'}`);
   }
+  if (cameraPermission && typeof cameraPermission === 'string' && cameraPermission !== 'unknown') {
+    params.push(`camera_permission=${encodeURIComponent(cameraPermission)}`);
+  }
   if (params.length === 0) return url;
   const sep = url.includes('?') ? '&' : '?';
   return `${url}${sep}${params.join('&')}`;
 }
 
 /**
- * Pure helper: build optional battery telemetry request headers.
+ * Pure helper: build optional battery & camera permission telemetry request headers.
  */
-export function buildBatteryHeaders({ batteryPct, isCharging } = {}) {
+export function buildBatteryHeaders({ batteryPct, isCharging, cameraPermission } = {}) {
   const headers = {};
   if (typeof batteryPct === 'number' && Number.isFinite(batteryPct)) {
     headers['x-tablet-battery-pct'] = String(Math.max(0, Math.min(100, Math.round(batteryPct))));
@@ -72,7 +75,55 @@ export function buildBatteryHeaders({ batteryPct, isCharging } = {}) {
   if (typeof isCharging === 'boolean') {
     headers['x-tablet-charging'] = isCharging ? '1' : '0';
   }
+  if (cameraPermission && typeof cameraPermission === 'string' && cameraPermission !== 'unknown') {
+    headers['x-tablet-camera-permission'] = cameraPermission;
+  }
   return headers;
+}
+
+function subscribeCameraPermission(onChange) {
+  if (typeof navigator === 'undefined') {
+    onChange('unknown');
+    return () => {};
+  }
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    onChange('unavailable');
+    return () => {};
+  }
+  if (!navigator.permissions || typeof navigator.permissions.query !== 'function') {
+    onChange('unknown');
+    return () => {};
+  }
+  let cancelled = false;
+  let statusObj = null;
+  const handleChange = () => {
+    if (cancelled || !statusObj) return;
+    const st = statusObj.state;
+    onChange(st === 'granted' || st === 'denied' || st === 'prompt' ? st : 'unknown');
+  };
+  Promise.resolve()
+    .then(() => navigator.permissions.query({ name: 'camera' }))
+    .then((s) => {
+      if (cancelled || !s) return;
+      statusObj = s;
+      handleChange();
+      if (typeof s.addEventListener === 'function') {
+        s.addEventListener('change', handleChange);
+      }
+    })
+    .catch(() => { if (!cancelled) onChange('unknown'); });
+  return () => {
+    cancelled = true;
+    if (statusObj && typeof statusObj.removeEventListener === 'function') {
+      statusObj.removeEventListener('change', handleChange);
+    }
+  };
+}
+
+export function useTabletCameraPermission() {
+  const [cameraPermission, setCameraPermission] = useState('unknown');
+  useEffect(() => subscribeCameraPermission(setCameraPermission), []);
+  return cameraPermission;
 }
 
 /**
@@ -186,7 +237,11 @@ export function playGentlePingBeep() {
  * browsers (iOS Safari, SSR).
  */
 export function useTabletBatteryTelemetry() {
-  const [telemetry, setTelemetry] = useState({ batteryPct: null, isCharging: null });
+  const [telemetry, setTelemetry] = useState({ batteryPct: null, isCharging: null, cameraPermission: 'unknown' });
+
+  useEffect(() => subscribeCameraPermission((perm) => {
+    setTelemetry((prev) => (prev.cameraPermission === perm ? prev : { ...prev, cameraPermission: perm }));
+  }), []);
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || typeof navigator.getBattery !== 'function') {
@@ -201,7 +256,7 @@ export function useTabletBatteryTelemetry() {
       setTelemetry((prev) => (
         prev.batteryPct === next.batteryPct && prev.isCharging === next.isCharging
           ? prev
-          : next
+          : { ...prev, ...next }
       ));
     };
 

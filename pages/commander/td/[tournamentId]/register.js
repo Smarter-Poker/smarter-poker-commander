@@ -1,5 +1,6 @@
 import styles from '../../../../styles/Director.module.css';
 import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
+import { useToolShown } from '../../../../src/hooks/useToolShown';
 import { DirectorNav, Scene, money } from '../../../../src/components/commander/td/DirectorUI';
 import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander/clubConfirmation';
 /**
@@ -15,7 +16,14 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import { Trophy, Search, Users, Loader2, CheckCircle2, AlertTriangle, DollarSign, UserPlus, RotateCcw, X, Printer, ListChecks, Clock, QrCode, Camera, Copy, Check } from 'lucide-react';
-import { HARDWARE_SCAN_EVENT, classifyHardwareScan } from '../../../../src/lib/commander/hardwareWedge';
+import {
+    HARDWARE_SCAN_EVENT,
+    classifyHardwareScan,
+    extractSatelliteVoucherToken,
+    isHardwareWedgeBurstActive,
+    isSatelliteVoucherScan,
+} from '../../../../src/lib/commander/hardwareWedge';
+import { recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import { SatinPanel, SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../../src/engine/EventBus';
 import useDebounce from '../../../../src/hooks/useDebounce';
@@ -44,12 +52,28 @@ import PageBar from '../../../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError, apiFailed, readJson } from '../../../../src/lib/commander/apiShape';
+import { ticketIsLive, ticketSummary } from '../../../../src/lib/commander/ticketScan';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
 
 import { ticketNumber, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
-import { estimateAlternateWaitMinutes, formatTournamentCurrency } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+    estimateAlternateWaitMinutes,
+    formatTournamentCurrency,
+    evaluateFreerollQualification,
+    reconcileSplitTenderSettlement,
+    verifyCrossVenueSatelliteVoucher,
+} from '../../../../src/lib/commander/tournamentAnalytics';
 import { computeLiveLateRegMetrics } from '../../../../src/lib/commander/tournamentOperationsWave3';
+import { settlementReceiptFields } from '../../../../src/lib/commander/tournamentBuyInSettlement';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
+const TdLeagueContextStrip = dynamic(
+    () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+    { ssr: false }
+);
+const Wave4TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+    { ssr: false }
+);
 
 const AUTO_PRINT_STORAGE_KEY = 'commander_td_auto_print_ticket';
 
@@ -86,6 +110,8 @@ export default function TDRegisterPlayer() {
     const router = useRouter();
   const [task, setTask] = useState(null);
   const toolSwitches = useTournamentToolSwitches();
+  // Tool usage for Tournament Settings (once per device per day while the tool is on).
+  useToolShown('late_reg_stack', toolSwitches.isOn('late_reg_stack'));
     const { tournamentId, reentry, member_id: queryMemberId } = router.query;
     useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-register'); }, []);
 
@@ -105,6 +131,9 @@ export default function TDRegisterPlayer() {
     const [venueReceiptLogo, setVenueReceiptLogo] = useState('');
     const [paymentMethod, setPaymentMethod] = useState(DEFAULT_PAYMENT_METHOD);
     const [autoPrintTicket, setAutoPrintTicket] = useState(true);
+    const [rushCheckInMode, setRushCheckInMode] = useState(false);
+    const [rushQueueCount, setRushQueueCount] = useState(0);
+    const rushPendingAutoRegRef = useRef(false);
     const [message, setMessage] = useState(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [searchResults, setSearchResults] = useState([]);
@@ -133,6 +162,7 @@ export default function TDRegisterPlayer() {
     const [includeDealerBonus, setIncludeDealerBonus] = useState(false);
     const [includeEarlyBirdBonus, setIncludeEarlyBirdBonus] = useState(false);
     const [copiedReceiptLink, setCopiedReceiptLink] = useState(false);
+    const [wave4Checkout, setWave4Checkout] = useState(null);
     const debouncedSearchQuery = useDebounce(searchQuery, 300);
 
     // ── Cash waitlist conversion ──
@@ -386,15 +416,101 @@ export default function TDRegisterPlayer() {
         if (trimmed.length < 2 || !vid || scanningCode) return { matched: false, terminal: false };
 
         setScanningCode(true);
+        const satToken = extractSatelliteVoucherToken(trimmed);
+        if (satToken && tournamentId) {
+            try {
+                const res = await commanderFetch('/api/commander/tournaments/satellite-voucher', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        token: satToken,
+                        venue_id: vid,
+                        target_tournament_id: String(tournamentId),
+                        ...(selectedPlayer?.id ? { player_id: selectedPlayer.id } : {}),
+                        ...(selectedPlayer?.member_id ? { member_id: selectedPlayer.member_id } : {}),
+                        ...(selectedPlayer?.player_name ? { player_name: selectedPlayer.player_name } : {}),
+                    }),
+                });
+                const json = await readJson(res);
+                if (!res.ok || !json?.success) {
+                    setMessage({
+                        type: 'error',
+                        text: extractErrorMessage(json?.error, 'Could Not Redeem Satellite Voucher'),
+                    });
+                    return { matched: false, terminal: true };
+                }
+                const d = apiData(json);
+                const holder = d?.entry?.player_name || d?.ticket?.player_name || 'Player';
+                const vCode = d?.ticket?.voucher_code || satToken.slice(0, 12);
+                setSearchQuery('');
+                setSearchResults([]);
+                setHighlightedIndex(-1);
+                setMessage({
+                    type: 'success',
+                    text: `Satellite Voucher ${vCode} Redeemed - ${holder} Registered.`,
+                });
+                broadcastChange('tournaments');
+                broadcastChange('tables');
+                fetchTournament();
+                return { matched: true, terminal: true };
+            } catch {
+                setMessage({ type: 'error', text: 'Network Error Redeeming Satellite Voucher' });
+                return { matched: false, terminal: true };
+            } finally {
+                setScanningCode(false);
+            }
+        }
+        // A player's online pre-registration check-in code (src/lib/commander/checkinCode.js).
+        if (/^pc1\./i.test(trimmed)) {
+            try {
+                const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/checkin-lookup`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ code: trimmed }),
+                });
+                const json = await readJson(res);
+                if (!res.ok || !json?.success) {
+                    setMessage({ type: 'error', text: extractErrorMessage(json?.error, 'Could Not Look Up That Check-In Code') });
+                    return { matched: false, terminal: true };
+                }
+                const found = apiData(json) || {};
+                const name = found.player_name || 'Player';
+                if (found.paid) {
+                    const seat = found.table_number != null && found.seat_number != null ? ` Table ${found.table_number}, Seat ${found.seat_number}.` : '';
+                    setMessage({ type: 'success', text: `${name} Has Already Paid.${seat}` });
+                    return { matched: true, terminal: true };
+                }
+                setSelectedPlayer({ id: found.player_id || null, member_id: null, member_number: null, qr_code: null, player_name: name, phone: found.player_phone || '', checkin_entry_id: found.entry_id });
+                setSearchQuery('');
+                setSearchResults([]);
+                setHighlightedIndex(-1);
+                setMessage({ type: 'success', text: `Online Pre-Registration Found For ${name}. Take The Buy-In To Confirm Their Seat.` });
+                return { matched: true, terminal: true };
+            } catch {
+                setMessage({ type: 'error', text: 'Could Not Look Up That Check-In Code' });
+                return { matched: false, terminal: true };
+            } finally {
+                setScanningCode(false);
+            }
+        }
         try {
             const scanRes = await commanderFetch('/api/commander/members/scan', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ qr_code: trimmed, venue_id: vid, record_visit: false })
+                body: JSON.stringify({ qr_code: trimmed, venue_id: vid, record_visit: false, accept_ticket: true })
             });
             const scanJson = await readJson(scanRes);
             if (scanRes.ok && scanJson?.success) {
-                const member = apiData(scanJson).member;
+                const { member, ticket } = apiData(scanJson);
+                // A receipt for this event never starts a second buy-in for someone still in.
+                const sameEvent = ticket && String(ticket.tournament_id) === String(tournamentId);
+                if (ticket && ((sameEvent && ticketIsLive(ticket)) || !member)) {
+                    const live = sameEvent && ticketIsLive(ticket);
+                    setMessage({ type: live ? 'success' : 'error', text: live
+                        ? `${ticketSummary(ticket)}. Already Registered.`
+                        : `${ticket.player_name} Has No Player Card On File. Search By Name To Register Them.` });
+                    return { matched: live, terminal: true };
+                }
                 if (member) {
                     selectPlayer(member);
                     return { matched: true, terminal: true };
@@ -413,7 +529,7 @@ export default function TDRegisterPlayer() {
         } finally {
             setScanningCode(false);
         }
-    }, [venueId, tournament?.venue_id, scanningCode, selectPlayer]);
+    }, [venueId, tournament?.venue_id, scanningCode, selectPlayer, tournamentId]);
 
     const startCameraQrScan = async () => {
         if (cameraScanOpen) {
@@ -504,6 +620,16 @@ export default function TDRegisterPlayer() {
             .catch(() => {});
     }, [queryMemberId, venueId, tournament?.venue_id, selectPlayer]);
 
+    // Hydrate pre-selected ?voucher= from Scan HUD / Promotion / Satellite handoff
+    const hydratedVoucherRef = useRef('');
+    useEffect(() => {
+        const vid = venueId || tournament?.venue_id;
+        const qVoucher = typeof router.query?.voucher === 'string' ? router.query.voucher.trim() : '';
+        if (!qVoucher || !vid || !tournamentId || hydratedVoucherRef.current === qVoucher) return;
+        hydratedVoucherRef.current = qVoucher;
+        scanMemberByQr(qVoucher);
+    }, [router.query?.voucher, venueId, tournament?.venue_id, tournamentId, scanMemberByQr]);
+
     // Global scan-anywhere hardware wedge listener on Tournament Registration
     const lastAutoSearchQrRef = useRef('');
     useEffect(() => {
@@ -516,10 +642,12 @@ export default function TDRegisterPlayer() {
         }
         if (trimmed === lastAutoSearchQrRef.current) return undefined;
         const parsed = classifyHardwareScan(trimmed);
-        if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
+        const isPreRegToken = /^pc1\./i.test(trimmed);
+        if (!isPreRegToken && ((parsed.kind !== 'member_card' && parsed.kind !== 'satellite_voucher') || !parsed.code)) return undefined;
+        const scanTarget = isPreRegToken ? trimmed : parsed.code;
         const t = setTimeout(() => {
             lastAutoSearchQrRef.current = trimmed;
-            scanMemberByQr(parsed.code).then((outcome) => {
+            scanMemberByQr(scanTarget).then((outcome) => {
                 if (!outcome.matched && !outcome.terminal) {
                     setMessage({ type: 'error', text: 'Member Card Not Found At This Club.' });
                 }
@@ -534,19 +662,47 @@ export default function TDRegisterPlayer() {
         const onHardwareScan = (event) => {
             if (event?.defaultPrevented) return;
             const parsed = event?.detail;
-            if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
-            const code = parsed.code || parsed.raw;
+            if (!parsed) return;
+            if (isSatelliteVoucherScan(parsed)) {
+                const vTok = parsed.token || parsed.code || parsed.raw;
+                if (!vTok) return;
+                event.preventDefault();
+                scanMemberByQr(vTok);
+                return;
+            }
+            const rawCode = String(parsed.code || parsed.raw || '').trim();
+            const isPreRegToken = /^pc1\./i.test(rawCode);
+            if (!isPreRegToken && parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id') return;
+            const code = rawCode;
             if (!code || /^STAFF-/i.test(code)) return;
             event.preventDefault();
+            if (rushCheckInMode) {
+                rushPendingAutoRegRef.current = true;
+            }
             scanMemberByQr(code).then((outcome) => {
                 if (!outcome.matched && !outcome.terminal) {
+                    rushPendingAutoRegRef.current = false;
                     setMessage({ type: 'error', text: 'Member Card Not Found At This Club.' });
                 }
             });
         };
         window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
         return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    }, [venueId, tournament?.venue_id, scanMemberByQr]);
+    }, [venueId, tournament?.venue_id, scanMemberByQr, rushCheckInMode]);
+
+    // Rapid-Fire Tournament Rush Check-In auto-submit when a hardware scan selects an eligible player
+    useEffect(() => {
+        if (!rushCheckInMode || !rushPendingAutoRegRef.current || !selectedPlayer || registering) return;
+        rushPendingAutoRegRef.current = false;
+        setRushQueueCount((c) => c + 1);
+        recordScanTelemetry({
+            venueId: venueId || tournament?.venue_id,
+            eventType: 'td_rush_checkin',
+            message: `Rush Check-In Auto-Registered ${selectedPlayer.player_name || 'Player'}`,
+            memberId: selectedPlayer.member_id || null,
+        });
+        registerPlayerRef.current?.();
+    }, [rushCheckInMode, selectedPlayer, registering]);
 
     // Rapid keyboard & USB barcode/QR scanner lookup on Enter
     const handleSearchKeyDown = async (e) => {
@@ -599,6 +755,8 @@ export default function TDRegisterPlayer() {
         alternateNumber = '',
         buyinMethod = '',
         registeredAt,
+        seatTicket = '',
+        settlement = null,
     }) => {
         const cfg = tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
         const copies = resolveConfiguredReceiptCopies('tournament', [
@@ -632,6 +790,8 @@ export default function TDRegisterPlayer() {
             buyin_fee: tournament?.buyin_fee || 0,
             dealer_addon: tournament?.dealer_addon || tournament?.staff_bonus || 0,
             buyin_method: String(buyinMethod || paymentMethod || '').toUpperCase(),
+            // A discount, a voucher, a split payment or a dealer bonus: what the server filed.
+            ...(settlement ? settlementReceiptFields(settlement) : {}),
             starting_chips: tournament?.starting_chips,
             table_number: tableNumber || '',
             seat_number: seatNumber || '',
@@ -640,6 +800,7 @@ export default function TDRegisterPlayer() {
             entry_number: receiptNum,
             staff_name: staff.name || staff.display_name || '',
             receipt_num: receiptNum,
+            seat_ticket: seatTicket || '',
             timestamp
         }));
     };
@@ -737,7 +898,8 @@ export default function TDRegisterPlayer() {
                 seatNumber: result.seatNumber,
                 startingChips: result.startingChips ?? tournament?.starting_chips ?? null,
                 buyinAmount: result.buyinAmount ?? ((Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0)),
-                qrCode: result.qrCode || result.memberNumber || result.entryId || '',
+                qrCode: result.qrCode || result.memberNumber || '',
+                seatTicket: result.seatTicket || '',
                 registeredAt: result.registeredAt || new Date().toISOString(),
             });
             const printRes = await autoPrintReceipt({
@@ -768,6 +930,27 @@ export default function TDRegisterPlayer() {
     const registerPlayer = async () => {
         if (!club.current()) return setMessage({ type: 'error', text: CLUB_CHANGED });
         if (!selectedPlayer) { setMessage({ type: 'error', text: 'Select A Player First' }); return; }
+        if (wave4Checkout?.qualification && wave4Checkout.qualification.qualified === false && tournament?.settings?.freeroll_qualification?.strict_qualification_only) {
+            setMessage({
+                type: 'error',
+                text: wave4Checkout.qualification.reason || 'Player Does Not Meet Freeroll Cash-Hours Qualification.',
+            });
+            return;
+        }
+        if (wave4Checkout?.splitEnabled && !wave4Checkout.splitBalanced) {
+            setMessage({
+                type: 'error',
+                text: 'Split-Tender Breakdown Must Equal The Exact Buy-In Total Before Registering.',
+            });
+            return;
+        }
+        if (wave4Checkout?.voucherCode && !wave4Checkout.voucherValid) {
+            setMessage({
+                type: 'error',
+                text: 'Cross-Venue Satellite Voucher Code Failed Signature Verification.',
+            });
+            return;
+        }
         if (registrationLock.current) return;
         registrationLock.current = true;
         setRegistering(true);
@@ -793,13 +976,23 @@ export default function TDRegisterPlayer() {
                     // original entry belongs to this player and is eliminated,
                     // then creates a NEW entry and leaves the busted one (and
                     // its finish position and payout) untouched.
-                    ...(reentryOf ? { is_reentry: true, reentry_of: reentryOf } : {})
+                    ...(reentryOf ? { is_reentry: true, reentry_of: reentryOf } : {}),
+                    ...(wave4Checkout?.splitEnabled && Array.isArray(wave4Checkout.splitTenders)
+                        ? { split_tenders: wave4Checkout.splitTenders }
+                        : {}),
+                    ...(wave4Checkout?.voucherCode
+                        ? { voucher_code: wave4Checkout.voucherCode }
+                        : {}),
+                    ...(wave4Checkout?.crossVenueVoucher
+                        ? { cross_venue_voucher: wave4Checkout.crossVenueVoucher }
+                        : {}),
                 })
             });
             const json = await readJson(res);
             if (!res.ok || !json?.success) {
                 const errMsg = extractErrorMessage(json?.error, 'Registration Failed');
                 setMessage({ type: 'error', text: errMsg });
+                if (selectedPlayer.checkin_entry_id) await fetchTournament();
                 return;
             }
 
@@ -823,9 +1016,11 @@ export default function TDRegisterPlayer() {
                 playerName,
                 playerId,
                 memberNumber: memberNumber || null,
-                qrCode: selectedPlayer.qr_code || selectedPlayer.member_number || entry.id || '',
+                qrCode: selectedPlayer.qr_code || selectedPlayer.member_number || '',
+                seatTicket: resData.seat_ticket || '',
                 startingChips: entry.current_chips ?? tournament?.starting_chips ?? null,
-                buyinAmount: (Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0),
+                buyinAmount: resData.buyin_settlement?.due ?? ((Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0)),
+                settlement: resData.buyin_settlement || null,
                 buyinMethod: paymentMethod,
                 registeredAt: entry.registered_at || new Date().toISOString(),
                 isAlternate,
@@ -882,6 +1077,7 @@ export default function TDRegisterPlayer() {
         } catch (err) {
             console.warn('Registration error:', err);
             setMessage({ type: 'error', text: 'Response Unavailable. Retry The Same Registration Or Verify The Ticket And Cage Payment.' });
+            if (selectedPlayer?.checkin_entry_id) await fetchTournament();
         } finally {
             registrationLock.current = false;
             setRegistering(false);
@@ -981,6 +1177,7 @@ export default function TDRegisterPlayer() {
                     tableNumber: c.table_number || '',
                     seatNumber: c.seat_number || '',
                     entryId: c.entry_id || c.id || '',
+                    seatTicket: c.seat_ticket || '',
                 }));
                 if (allReceipts.length > 0) {
                     const html = buildBuyinReceiptsHtml(allReceipts, {
@@ -1022,7 +1219,7 @@ export default function TDRegisterPlayer() {
     useEffect(() => {
         if (!selectedPlayer) return undefined;
         const onKeyDown = (e) => {
-            if (registering || converting) return;
+            if (registering || converting || isHardwareWedgeBurstActive()) return;
             const tag = (e.target?.tagName || '').toLowerCase();
             if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
             if (e.key === 'Escape') {
@@ -1095,8 +1292,8 @@ export default function TDRegisterPlayer() {
         !floorStats?.late_reg_open;
 
     const registrationClosed = isTournamentEnded || isLateRegClosed || !!loadError || !tournament ||
-        !['scheduled','registration','registering','running'].includes(tournament?.status) ||
-        (tournament?.status === 'running' && Number(tournament.late_registration_levels) === 0 && tournament.late_registration_levels != null);
+        !['scheduled','registration','registering','running','paused'].includes(tournament?.status) ||
+        (['running','paused'].includes(tournament?.status) && Number(tournament.late_registration_levels) === 0 && tournament.late_registration_levels != null);
     return (
         <CommanderLayout title="Commander - Register Player"  backHref={`/commander/td/${tournamentId}`}>
             <SEOHead title="Commander - Register Player" description="Club Commander Poker Room Management Tool." noindex={true} />
@@ -1117,6 +1314,15 @@ export default function TDRegisterPlayer() {
 
 
                 <PrinterHealthBanner className="mb-3" />
+
+                {tournament && (
+                    <TdLeagueContextStrip
+                        tournament={tournament}
+                        mode="register"
+                        fieldSize={floorStats?.total_entries ?? entries.length}
+                        className="mb-3"
+                    />
+                )}
 
                 {loadError && (
                     <LoadError message={loadError} onRetry={() => fetchTournament()} />
@@ -1301,7 +1507,7 @@ export default function TDRegisterPlayer() {
                             <SatinButton variant="secondary"
                                 onClick={() => setLastResult(null)}
                                 aria-label="Dismiss"
-                                style={{ width: 32, height: 32, borderRadius: 8, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                style={{ width: 32, height: 32, padding: 0, borderRadius: 8, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                 <X size={14} color="#BDD0E2" />
                             </SatinButton>
                         </div>
@@ -1485,10 +1691,11 @@ export default function TDRegisterPlayer() {
                                     value={searchQuery}
                                     onChange={e => setSearchQuery(e.target.value)}
                                     onKeyDown={handleSearchKeyDown}
-                                    placeholder="Scan Member Card Or Search Name, Phone, Member #..."
+                                    aria-label="Scan Member Card Or Search By Name, Phone Or Member Number"
+                                    placeholder="Scan Member Card Or Search"
                                     style={{
                                         width: '100%', background: '#132240', border: '1px solid #445E77', borderRadius: 10,
-                                        padding: '10px 38px 10px 38px', color: '#F2F7FF', fontSize: 14, fontWeight: 500,
+                                        padding: searchQuery ? '10px 38px' : '10px 12px 10px 38px', color: '#F2F7FF', fontSize: 14, fontWeight: 500,
                                         outline: 'none', boxSizing: 'border-box' }}
                                 />
                                 {searchQuery && (
@@ -1745,6 +1952,32 @@ export default function TDRegisterPlayer() {
                             {autoPrintTicket ? 'On' : 'Off'}
                         </span>
                     </SatinButton>
+
+                    <SatinButton variant={rushCheckInMode ? 'primary' : 'secondary'}
+                        type="button"
+                        data-testid="td-rush-checkin-toggle"
+                        onClick={() => setRushCheckInMode((prev) => !prev)}
+                        style={{ width: '100%', minHeight: 44, marginTop: 8, padding: '8px 12px', borderRadius: 10, cursor: 'pointer', border: `1px solid ${rushCheckInMode ? '#1054AE' : '#445E77'}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#F2F7FF' }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
+                            <QrCode size={15} color={rushCheckInMode ? '#F2F7FF' : '#9FB3C8'} />
+                            Rapid-Fire Rush Check-In Mode (1-Scan Auto-Register){rushQueueCount > 0 ? ` · ${rushQueueCount} Checked In` : ''}
+                        </span>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: rushCheckInMode ? '#F2F7FF' : '#9FB3C8' }}>
+                            {rushCheckInMode ? 'Armed' : 'Off'}
+                        </span>
+                    </SatinButton>
+                </div>
+
+                {/* Wave 4: Freeroll Cash-Hours Qualification, Split-Tender Buy-In & Cross-Venue Satellite Voucher */}
+                <div style={{ marginTop: 12, marginBottom: 12 }}>
+                    <Wave4TdOperationsPanels
+                        mode="register"
+                        tournament={tournament}
+                        selectedPlayer={selectedPlayer}
+                        venueId={venueId || tournament?.venue_id}
+                        dealerBonusCost={tournament?.settings?.dealer_bonus?.enabled && includeDealerBonus ? Number(tournament.settings.dealer_bonus.cost || 0) : 0}
+                        onChangeWave4Checkout={setWave4Checkout}
+                    />
                 </div>
 
                 <p className="normal-case">{club.name}</p>

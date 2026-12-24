@@ -44,6 +44,7 @@ test('a manager switches a tournament tool off and back on, and a failed save is
             if (path === '/displays/status') data = [];
             if (path === '/tournaments/templates') data = { templates: [] };
             if (path === '/tournaments') data = { tournaments: [] };
+            if (path === '/usage') data = { days: 30, screens: [], visits: [], tools: [{ tool: 'restart_gate', kind: 'used', count: 4, last_at: null }, { tool: 'finish_eta', kind: 'seen', count: 0, last_at: null }] };
             return route.fulfill({ status: 200, headers, json: { success: true, data } });
         }
         if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ json: url.pathname.endsWith('/poker_venues') ? { timezone: 'America/Chicago' } : [] });
@@ -55,7 +56,9 @@ test('a manager switches a tournament tool off and back on, and a failed save is
     const panel = page.getByTestId('tournament-tools-panel');
     await panel.scrollIntoViewIfNeeded();
     await expect(panel.getByRole('heading', { name: 'Tournament Tools' })).toBeVisible();
-    await expect(panel.getByRole('switch')).toHaveCount(9);
+    await expect(panel.getByRole('switch')).toHaveCount(10);
+    // Messages to players never start by themselves.
+    await expect(panel.getByRole('switch', { name: 'Automatic Player Reminders' })).toHaveAttribute('aria-checked', 'false');
 
     const gate = panel.getByRole('switch', { name: 'All-Tables-Ready Restart Gate' });
     await expect(gate).toHaveAttribute('aria-checked', 'true');
@@ -73,5 +76,17 @@ test('a manager switches a tournament tool off and back on, and a failed save is
     await expect(gate).toHaveAttribute('aria-checked', 'true');
     expect(puts.at(-1)).toEqual({ key: 'restart_gate', enabled: true });
     expect(switches).toEqual({});
+
+    // How often the room used each tool, and a short guide for each.
+    await expect(panel.getByTestId('tournament-tool-usage-restart_gate')).toHaveText('Used 4 Times In The Last 30 Days');
+    await expect(panel.getByTestId('tournament-tool-usage-finish_eta')).toHaveText('Not Shown In The Last 30 Days');
+    const howTo = panel.getByTestId('tournament-tool-guide-toggle-restart_gate');
+    await expect(howTo).toHaveAttribute('aria-expanded', 'false');
+    await howTo.click();
+    await expect(howTo).toHaveAttribute('aria-expanded', 'true');
+    await expect(panel.getByTestId('tournament-tool-guide-restart_gate').getByRole('listitem')).toHaveCount(3);
+    await expect(panel.getByTestId('tournament-tool-guide-restart_gate')).toContainText('Restart The Clock Once Every Table Is Ready.');
+    await howTo.click();
+    await expect(panel.getByTestId('tournament-tool-guide-restart_gate')).toHaveCount(0);
     expect(uncaught).toEqual([]);
 });

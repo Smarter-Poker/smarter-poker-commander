@@ -250,7 +250,7 @@ export default function WinBackOfferDialog({ open, player, venueId, onClose, onS
                 key={amt}
                 selected={Number(compAmount) === amt}
                 onClick={() => applyPreset(amt)}
-                className="min-h-[44px] py-2 text-xs font-bold justify-center"
+                className="px-1.5 min-h-[44px] py-2 text-xs font-bold justify-center"
               >
                 {amt === 0 ? 'No Comp' : `$${amt}`}
               </SatinChip>

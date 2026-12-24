@@ -49,6 +49,7 @@ import {
   restoreBaseline,
 } from '../../src/lib/probe/floorSandboxWorkflow.mjs';
 import { createSandboxRoom } from './helpers/floorSandboxRoom.js';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -393,7 +394,7 @@ describe('3. Table Tablets Fleet Console, Telemetry & Modals', () => {
 
 describe('4. Cage, TD & Settings Tablet Ops Hardening', () => {
   it('CashierSeatAndTournamentModal initializes toggle from venue setting, respects Off, passes venueName + thermalReceipts, and scans all tournaments', () => {
-    const src = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
+    const src = readCashierWindow('registration');
     expect(src).toContain('userToggledSeatCardRef');
     expect(src).toContain('const venueAutoPrint = payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true;');
     expect(src).toContain('buildBuyinThermalPayload');
@@ -415,7 +416,7 @@ describe('4. Cage, TD & Settings Tablet Ops Hardening', () => {
     expect(tdReg).toContain("color: selectedWaitlist.length > 0 ? '#FFFFFF' : '#BDD0E2'");
 
     const tdPlayers = read('pages/commander/td/[tournamentId]/players.js');
-    expect(tdPlayers).toContain("if (p.status !== 'alternate' && p.status !== 'waitlist') return false;");
+    expect(tdPlayers).toContain("if (p.status !== 'alternate') return false;");
     expect(tdPlayers).toContain('formatSeatAssignmentSlip');
     expect(tdPlayers).toContain('venue_name: receiptClubName || resolvedVenueName');
     expect(tdPlayers).not.toContain("toast.type === 'warning' ? '#040D18'");
@@ -483,9 +484,8 @@ describe('5. Core Floor Consoles, Light Mode CSS & Spanish i18n', () => {
     expect(mmSrc).not.toContain("color: active ? '#040D18'");
 
     const closeSrc = read('pages/commander/close-day.js');
-    expect(closeSrc).toContain('showReopenModal || showVaultMarkersDrawer || showAdjustmentPanel || showHistory');
-    expect(closeSrc).toContain("['INPUT', 'TEXTAREA', 'SELECT']");
-    expect(closeSrc).toContain('isContentEditable');
+    // The pad sleeps under a window; typing in a real input is the hook's own guard (pinPads.test.js).
+    expect(closeSrc).toContain('active: step === 3 && !showReopenModal && !showVaultMarkersDrawer && !showAdjustmentPanel && !showHistory,');
   });
 
   it('staff-es.json has zero duplicate top-level keys and translates every SettingsTabletOpsPanel label/error', () => {

@@ -28,6 +28,8 @@ import {
   exclusionAppliesToVenue,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from './selfExclusionGuard';
+import { evaluateSisterClubExclusion } from './sisterClubFederation';
+import { mutualSisterVenues } from './sisterClubs';
 import {
   isMobilePassTokenFormat,
   parseMobilePassTokenUnverified,
@@ -294,6 +296,28 @@ export async function lookupVenueMemberByScan(
       return { ok: false, status: 409, code: 'AMBIGUOUS_CARD', error: 'Multiple Cards Match This Number', token };
     }
     member = byNum?.[0] || null;
+
+    // 2b. Forgiving hyphen/space normalization (e.g. CLUB00001 or "CLUB 00001" -> "CLUB-00001")
+    if (!member) {
+      const compact = token.replace(/[\s-]+/g, '');
+      const hyphenMatch = /^([A-Za-z]{2,8})(\d{2,10})$/.exec(compact);
+      if (hyphenMatch) {
+        const normalizedCandidate = `${hyphenMatch[1]}-${hyphenMatch[2]}`;
+        if (normalizedCandidate.toLowerCase() !== token.toLowerCase()) {
+          const { data: byNorm, error: normErr } = await supabase
+            .from('commander_members')
+            .select('*')
+            .eq('venue_id', venueId)
+            .ilike('member_number', escapeIlikeExact(normalizedCandidate))
+            .limit(2);
+          if (normErr) throw normErr;
+          if (byNorm?.length > 1) {
+            return { ok: false, status: 409, code: 'AMBIGUOUS_CARD', error: 'Multiple Cards Match This Number', token };
+          }
+          member = byNorm?.[0] || null;
+        }
+      }
+    }
   }
 
   // 3. Optional fallback by UUID (legacy cards / direct member id lookup)
@@ -492,7 +516,7 @@ export async function lookupVenueMemberByScan(
  * [SELF_EXCLUSION:...] note tag, and commander_self_exclusions rows on member.id
  * or linked member.user_id). Returns 503 if exclusions cannot be read.
  */
-export async function checkMemberScanEligibility(supabase, { member, venueId }) {
+export async function checkMemberScanEligibility(supabase, { member, venueId, membershipRequired = true }) {
   if (!member) {
     return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Member Not Found' };
   }
@@ -568,17 +592,37 @@ export async function checkMemberScanEligibility(supabase, { member, venueId }) 
       }
       const exclusions = results.flatMap((r) => (Array.isArray(r?.data) ? r.data : []));
       const nowMs = Date.now();
-      const activeExclusion = exclusions.find((row) => (
-        exclusionAppliesToVenue(row, venueId)
-          && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded
-      ));
+      let sisterVenueIds = [];
+      if (exclusions.length > 0 && venueId) {
+        try {
+          const sisters = await mutualSisterVenues(supabase, venueId);
+          sisterVenueIds = Array.isArray(sisters) ? sisters : [];
+        } catch {
+          sisterVenueIds = [];
+        }
+      }
+      const federatedResult = evaluateSisterClubExclusion({
+        exclusions,
+        venueId,
+        sisterVenueIds,
+        nowMs,
+      });
+      const activeExclusion = federatedResult.excluded
+        ? federatedResult.matchedRow
+        : exclusions.find((row) => (
+            exclusionAppliesToVenue(row, venueId)
+              && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded
+          ));
       if (activeExclusion) {
         return {
           ok: false,
           status: 403,
           code: 'SELF_EXCLUDED',
-          error: 'Member Is Currently Self-Excluded',
+          error: federatedResult.federated
+            ? 'Member Is Self-Excluded Across Sister Club / Network'
+            : 'Member Is Currently Self-Excluded',
           exclusion: activeExclusion,
+          federated_exclusion: Boolean(federatedResult.federated),
         };
       }
     }
@@ -592,7 +636,7 @@ export async function checkMemberScanEligibility(supabase, { member, venueId }) 
     };
   }
 
-  if (isPendingKioskMembership(member)) {
+  if (membershipRequired && isPendingKioskMembership(member)) {
     return {
       ok: false,
       status: 403,

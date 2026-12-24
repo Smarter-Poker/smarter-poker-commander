@@ -22,6 +22,7 @@
  */
 
 import { addDaysToKey, isDateKey } from './businessDate';
+import { memberTagOf } from './cashMemberTag';
 import {
   POKER_TOURNAMENT_NET_THRESHOLD,
   backupWithholdingAmount as backupWithholdingFor,
@@ -174,10 +175,58 @@ export function ctrDueDate(businessDate) {
   return addDaysToKey(businessDate, TITLE31_CTR_DUE_DAYS);
 }
 
-function title31PlayerKey(tx) {
-  if (tx.player_id) return `id:${String(tx.player_id)}`;
-  const name = String(tx.player_name || 'Walk-In').trim() || 'Walk-In';
-  return `name:${name.toLowerCase()}`;
+/** Names the desk types when it does not know who the person is. Never one person. */
+const NOBODY_IN_PARTICULAR = new Set(['walk-in', 'walk in', 'walkin', 'unknown', 'unknown player', 'player', 'guest', 'cash', 'n/a']);
+
+const title31Name = (tx) => String(tx.player_name || 'Walk-In').trim() || 'Walk-In';
+
+/**
+ * The person key for each row: Map(row -> key).
+ *
+ * Rows used to be grouped by the typed name alone, so a member rung up as
+ * "Bob Smith" at the cage and "Robert Smith" at the tournament desk was two
+ * people, and $7,000 on each side of that never reached a CTR. Rows are one
+ * person when they carry the same member tag OR the same name; joining only
+ * ever adds to a total, so nothing the name rule caught is lost. A name that
+ * means nobody in particular does not join two different members.
+ *
+ * The key stays `name:<name>`, taken from the person's first transaction, so
+ * the day's CTR record keeps its key as later rows arrive.
+ */
+function title31PersonKeys(rows) {
+  const parent = new Map();
+  const find = (k) => { let r = k; while (parent.get(r) !== r) r = parent.get(r); return r; };
+  const join = (a, b) => {
+    for (const k of [a, b]) if (!parent.has(k)) parent.set(k, k);
+    parent.set(find(b), find(a));
+  };
+  const nodes = rows.map((tx) => {
+    if (tx.player_id) return `id:${String(tx.player_id)}`;
+    const name = title31Name(tx).toLowerCase();
+    const member = memberTagOf(tx.notes);
+    if (!member) { join(`name:${name}`, `name:${name}`); return `name:${name}`; }
+    const node = `member:${member}`;
+    join(node, NOBODY_IN_PARTICULAR.has(name) ? node : `name:${name}`);
+    return node;
+  });
+  const first = new Map();
+  const keys = new Map();
+  rows.forEach((tx, i) => {
+    if (tx.player_id) return;
+    const root = find(nodes[i]);
+    const held = first.get(root);
+    const generic = NOBODY_IN_PARTICULAR.has(title31Name(tx).toLowerCase());
+    if (!held || (held.generic && !generic) || (held.generic === generic && String(tx.created_at || '') < held.at)) {
+      first.set(root, { at: String(tx.created_at || ''), generic, tx, member: memberTagOf(tx.notes) });
+    }
+  });
+  rows.forEach((tx, i) => {
+    if (tx.player_id) { keys.set(tx, { key: nodes[i], name: title31Name(tx) }); return; }
+    const { tx: lead, generic, member } = first.get(find(nodes[i]));
+    const name = title31Name(lead);
+    keys.set(tx, { key: generic && member ? `member:${member}` : `name:${name.toLowerCase()}`, name });
+  });
+  return keys;
 }
 
 /**
@@ -186,23 +235,19 @@ function title31PlayerKey(tx) {
  * structuring review (a side of $8,000-$10,000 built from 2+ transactions).
  */
 export function evaluateTitle31DailyCash(transactions = []) {
-  const rows = Array.isArray(transactions) ? transactions : [];
+  const rows = (Array.isArray(transactions) ? transactions : []).filter((tx) => {
+    if (!tx || tx.voided_at) return false;
+    const type = title31EffectiveType(tx);
+    if (!TITLE31_CASH_IN_TYPES.includes(type) && !TITLE31_CASH_OUT_TYPES.includes(type)) return false;
+    return String(tx.payment_method || 'cash').trim().toLowerCase() === 'cash' && roundCents(tx.amount) > 0;
+  });
+  const people = title31PersonKeys(rows);
   const byPlayer = new Map();
 
   for (const tx of rows) {
-    if (!tx || tx.voided_at) continue;
-    const txType = title31EffectiveType(tx);
-    const isCashIn = TITLE31_CASH_IN_TYPES.includes(txType);
-    const isCashOut = TITLE31_CASH_OUT_TYPES.includes(txType);
-    if (!isCashIn && !isCashOut) continue;
-    const method = String(tx.payment_method || 'cash').trim().toLowerCase();
-    if (method !== 'cash') continue;
-
-    const amount = Math.max(0, roundCents(tx.amount));
-    if (amount <= 0) continue;
-
-    const playerKey = title31PlayerKey(tx);
-    const displayName = String(tx.player_name || 'Walk-In').trim() || 'Walk-In';
+    const isCashOut = TITLE31_CASH_OUT_TYPES.includes(title31EffectiveType(tx));
+    const amount = roundCents(tx.amount);
+    const { key: playerKey, name: displayName } = people.get(tx);
 
     if (!byPlayer.has(playerKey)) {
       byPlayer.set(playerKey, {

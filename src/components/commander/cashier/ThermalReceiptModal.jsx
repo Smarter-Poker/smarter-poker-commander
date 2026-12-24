@@ -20,6 +20,8 @@ import {
   autoPrintThermalReceipt,
   displayTxNotes,
 } from './cashierUtils';
+import { SatinDialog } from '../shared/Satin';
+import dlg from './CashierDialogs.module.css';
 
 function initialCopies() {
   return resolveCashierReceiptCopies({ isReprint: true });
@@ -122,11 +124,14 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
   };
 
   return (
-    <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4" onClick={onClose}>
-      <div
-        className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-sm max-h-[90vh] overflow-y-auto"
-        onClick={e => e.stopPropagation()}
-      >
+    <SatinDialog
+      id="cashier-receipt-preview"
+      onDismiss={onClose}
+      disableEscape
+      label="Thermal Receipt Preview"
+      className={`fixed inset-0 ${dlg.scrim}`}
+      sheetClassName={`${dlg.sheet} ${dlg.sheetNarrow}`}
+    >
         {/* Header */}
         <div className="px-4 py-3 border-b border-[#445E77] flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -297,7 +302,6 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

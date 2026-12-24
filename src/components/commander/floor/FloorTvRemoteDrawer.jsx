@@ -28,6 +28,7 @@ const PIN_MODES = [
 
 export default function FloorTvRemoteDrawer({
   open = true,
+  tables = [],
   venueId,
   onClose,
   onToast,
@@ -178,6 +179,7 @@ export default function FloorTvRemoteDrawer({
           </div>
         ) : (
           devices.map((dev) => {
+            const nearest = tables.find(t => t.id === dev.config?.floor_table_id);
             const name = dev.device_name || dev.device_id;
             const currentMode = String(dev.display_mode || 'rotation').toLowerCase();
             const wallZone = dev.config?.wall_zone || '';
@@ -206,6 +208,8 @@ export default function FloorTvRemoteDrawer({
                         </span>
                       )}
                     </div>
+                    {nearest && <p className="text-sm">Nearest Table · {nearest.table_number || nearest.number}</p>}
+                    {dev.config?.location_note && <p className="text-sm text-[#BDD0E2] break-words">{dev.config.location_note}</p>}
                     <p className="text-[11px] text-[#9FB3C8] font-mono mt-0.5">{dev.device_id}</p>
                   </div>
 

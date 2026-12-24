@@ -4,8 +4,12 @@ import { promiseLike } from './helpers/memoryDb';
 const mock = vi.hoisted(() => ({
   manager: vi.fn(), staff: vi.fn(), rpc: vi.fn(), from: vi.fn(),
   select: vi.fn(), eq: vi.fn(), maybeSingle: vi.fn(), insert: vi.fn(), update: vi.fn(),
+  logAudit: vi.fn(),
 }));
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => mock }));
+// The shared audit writer owns a separate Supabase client. Keep this route
+// unit test at that boundary while retaining its real staff activity writes.
+vi.mock('../../src/lib/commander/audit', () => ({ logAudit: mock.logAudit }));
 vi.mock('../../src/lib/commander/auth', () => ({ guardStaff: mock.staff, guardManager: mock.manager }));
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
 vi.mock('../../src/lib/commander/serviceRoleKey', () => ({ requireServiceRoleKey: () => 'unused-test-key' }));
@@ -26,6 +30,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mock.staff.mockResolvedValue(staff);
   mock.manager.mockResolvedValue(staff);
+  mock.logAudit.mockResolvedValue(null);
   for (const f of ['from', 'select', 'eq', 'insert', 'update']) mock[f].mockReturnValue(mock);
   mock.maybeSingle.mockImplementation(() => promiseLike({ data: null, error: null }));
 });
@@ -83,5 +88,14 @@ describe('venue rewards requests', () => {
         can_edit: true,
       },
     });
+    expect(mock.logAudit).toHaveBeenCalledWith(expect.objectContaining({
+      venueId: 41,
+      action: 'rewards_program_create',
+      actionCategory: 'settings',
+      targetType: 'venue_reward_rules',
+      targetId: '41',
+      targetName: 'Club Elite Custom',
+      changes: expect.objectContaining({ program_name: 'Club Elite Custom', vip_points: 4000 }),
+    }));
   });
 });
