@@ -34,17 +34,17 @@ export function buildCompleteReceiptSamples({ venueName, venueLogoUrl, timestamp
     authorizedBy: 'Sample Supervisor', authorizedPin: true, compLogId: 'SAMPLE-COMP', reason: 'Guest Appreciation' };
   const samples = [
     ...TOURNAMENT_RECEIPT_TEMPLATES.map(({ id }, index) => buildBuyinThermalPayload(
-      buyin, ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'][index], { templateId: id },
+      buyin, ['PLAYER COPY', 'DEALER COPY', 'CASHIER / CASINO COPY'][index], { templateId: id },
     )),
-    buildBuyinThermalPayload({ ...buyin, is_alternate: true, alternate_number: 17 }, 'CUSTOMER COPY'),
-    buildBuyinThermalPayload(buyin, 'CUSTOMER COPY', { isReprint: true }),
+    buildBuyinThermalPayload({ ...buyin, is_alternate: true, alternate_number: 17 }, 'PLAYER COPY'),
+    buildBuyinThermalPayload(buyin, 'PLAYER COPY', { isReprint: true }),
     ...cashierTypes.map((type, index) => buildCashierThermalPayload({
       ...identity, id: `SAMPLE-${index + 1}`, type, created_at: timestamp, amount: 40,
       ...staff, player_name: player.player_name, payment_method: 'cash',
       ...(type === 'membership' ? { amount_collected: 50, change_due: 10 } : {}),
       ...(type === 'table_credit' ? { previous_dealer_name: 'Sample Previous Dealer' } : {}),
       ...(type === 'void' ? { void_reason: 'Duplicate Payment' } : {}),
-    }, { venueName, venueLogoUrl, copyLabel: 'CUSTOMER COPY' })),
+    }, { venueName, venueLogoUrl, copyLabel: 'PLAYER COPY' })),
     ...tournamentActions.flatMap(([actionType, type]) => queue(type, {
       actionType, amount: 75, chips: 1500, lines: [{ label: 'Finish', value: '4th' }],
     })),

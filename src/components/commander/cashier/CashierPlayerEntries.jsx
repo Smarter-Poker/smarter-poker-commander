@@ -11,7 +11,7 @@ import { SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, asObject, readJson } from '../../../lib/commander/apiShape';
 import { playerEntryLines } from '../../../lib/commander/cancelRegistrationRules';
-import { dollars, totalBuyIn } from '../../../lib/commander/liveTournaments';
+import { buyBack, dollars, totalBuyIn } from '../../../lib/commander/liveTournaments';
 import styles from './CobaltCashier.module.css';
 
 const NOTHING = { entries: {}, tournaments: {} };
@@ -51,22 +51,23 @@ export default function CashierPlayerEntries({ venueId, player, refreshKey, onCa
   const lines = playerEntryLines(answer.entries, answer.tournaments);
   const liveById = new Map(liveTournaments.map((t) => [String(t.id), t]));
   const entered = (t) => answer.entries[t.id];
-  const open = onRegister ? liveTournaments.filter((t) => t.registration_open && (!entered(t) || entered(t).status === 'eliminated')) : [];
+  const open = onRegister ? liveTournaments.filter((t) => t.registration_open && !entered(t)) : [];
+  // Out of an event that still sells a way back in: the Cancel list above leaves busted players out.
+  const out = onRebuy ? liveTournaments.filter((t) => entered(t)?.status === 'eliminated' && buyBack(t, entered(t))) : [];
   return (
     <>
       {lines.length > 0 && (
         <ul className={styles.playerEntries} aria-label="Tournament Registrations" data-testid="cashier-player-entries">
           {lines.map((line) => {
             const live = liveById.get(String(line.tournamentId));
-            const charge = live && onRebuy
-              ? [live.rebuy_open && 'Rebuy', live.addon_open && !entered(live)?.addon_taken && 'Add-On'].filter(Boolean).join(' / ') : '';
+            const back = live && onRebuy ? buyBack(live, entered(live)) : null;
             return (
               <li key={line.entryId}>
                 <Trophy size={15} aria-hidden="true" />
                 <span><strong>{line.tournament}</strong> <span>{line.detail}</span></span>
-                {charge && (
-                  <SatinButton size="sm" variant="primary" className="px-3 py-1.5" aria-label={`${charge} In ${line.tournament}`} onClick={() => onRebuy(live)}>
-                    <RefreshCw size={15} aria-hidden="true" /> {charge}
+                {back && (
+                  <SatinButton size="sm" variant="primary" className="px-3 py-1.5" aria-label={`Rebuy In ${line.tournament}`} onClick={() => onRebuy(live)}>
+                    <RefreshCw size={15} aria-hidden="true" /> {`Rebuy · ${dollars(back.price)}`}
                   </SatinButton>
                 )}
                 <SatinButton size="sm" className="px-3 py-1.5" aria-label={`Cancel Registration For ${line.tournament}`}
@@ -78,11 +79,16 @@ export default function CashierPlayerEntries({ venueId, player, refreshKey, onCa
           })}
         </ul>
       )}
-      {open.length > 0 && (
+      {(open.length > 0 || out.length > 0) && (
         <div className={styles.playerRegister} role="group" aria-label="Register This Player" data-testid="cashier-player-register">
+          {out.map((t) => (
+            <SatinButton key={t.id} variant="primary" className="px-3 py-2" onClick={() => onRebuy(t)}>
+              <RefreshCw size={16} aria-hidden="true" /> {`Rebuy In ${t.name || 'Tournament'} · ${dollars(buyBack(t, entered(t)).price)}`}
+            </SatinButton>
+          ))}
           {open.map((t) => (
             <SatinButton key={t.id} variant="primary" className="px-3 py-2" onClick={() => onRegister(t)}>
-              <Trophy size={16} aria-hidden="true" /> {`${entered(t) ? 'Re-Enter' : 'Register For'} ${t.name || 'Tournament'} · ${dollars(totalBuyIn(t))}`}
+              <Trophy size={16} aria-hidden="true" /> {`Register For ${t.name || 'Tournament'} · ${dollars(totalBuyIn(t))}`}
             </SatinButton>
           ))}
         </div>

@@ -97,7 +97,7 @@ export function useRegistrationCatalogAndSearch({
     return () => controller.abort();
   }, [venueId]);
 
-  // Existing tournament entries for Re-Entry / Add-On / Rebuy, matched by identity on the server.
+  // Existing tournament entries for a rebuy, matched by identity on the server.
   const entryLookupMemberId = selectedPlayer
     ? [selectedPlayer.member_id, selectedPlayer.id].map((v) => String(v || '')).find((v) => v && !v.startsWith('wl-')) || ''
     : '';

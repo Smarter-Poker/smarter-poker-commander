@@ -10,7 +10,7 @@ import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander
  * Tournament Director - Players Management
  * /commander/td/[tournamentId]/players
  * Searchable player list with filter tabs (All/Active/Eliminated/Registered)
- * Tap player -> action sheet: Move, Eliminate, Rebuy, Add-on, Update Chips, Seat Change
+ * Tap player -> action sheet: Move, Eliminate, Rebuy, Update Chips, Seat Change
  */
 import { useRef, useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
@@ -22,15 +22,14 @@ import { Trophy, LayoutGrid, Users, Monitor, Search, X, Loader2, ChevronDown, Ar
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import {
-  buildActionReceiptsHtml,
-  buildBuyinReceiptsHtml,
   buildSeatChangeCardsHtml,
   buildThermalReceiptsForJob,
   formatSeatAssignmentSlip,
   autoPrintReceipt,
   autoPrintSeatChangeCards,
 } from '../../../../src/lib/commander/receiptTemplates';
-import { resolveConfiguredReceiptCopies } from '../../../../src/lib/commander/receiptCopyPolicy';
+import { buyBack } from '../../../../src/lib/commander/liveTournaments';
+import { printRebuyReceipt, REBUY_PRINT_TEXT, rebuyReceiptFields, rebuySeatText, tournamentReceiptBase } from '../../../../src/lib/commander/rebuyReceipt';
 import { alternatesWaitingNotice } from '../../../../src/lib/commander/alternatesNotice';
 import { tournamentChargeBody } from '../../../../src/lib/commander/tournamentChargeKey';
 import CashOrChips from '../../../../src/components/commander/shared/CashOrChips';
@@ -587,31 +586,16 @@ export default function TDPlayers() {
       color: '#F2F7FF' });
   };
 
-  // Rebuy / add-on receipt auto-print (Star TSP100III direct -> hidden iframe fallback).
-  const printBluetoothReceipt = async (player, actionType, cost, chips) => {
-    const receipt = {
-      venue_name: receiptClubName,
-      venue_logo_url: receiptClubLogo,
-      tournamentName: floor?.tournament?.name || 'Tournament',
-      actionType,
-      playerName: player?.player_name || 'Player',
-      cost,
-      chips
-    };
-    const html = buildActionReceiptsHtml([receipt], { title: `${actionType} Receipt` });
-    const thermalReceipts = buildThermalReceiptsForJob({
-      job_type: String(actionType || 'custom').toLowerCase().replace(/[^a-z]/g, '') === 'addon' ? 'addon' : 'rebuy',
-      payload: { receipts: [receipt] }
+  // The rebuy's paper: new seat, chips and price, here or at the room printer.
+  const printRebuyFor = async (player, saved, dedupeKey) => {
+    const base = tournamentReceiptBase({
+      tournament: floor?.tournament, venueName: receiptClubName, venueLogoUrl: receiptClubLogo,
+      playerName: player.player_name || 'Player', playerId: player.member_number || player.user_id || '',
     });
-    const res = await autoPrintReceipt({
-      html,
-      thermalReceipts,
-      title: `${actionType} Receipt`
+    const { where } = await printRebuyReceipt(rebuyReceiptFields(saved, base, floor?.tournament), {
+      role: 'tournament', tournamentId, fetchImpl: commanderFetch, dedupeKey: saved?.replayed ? '' : dedupeKey,
     });
-    if (!res.printed) {
-      setToast({ type: 'error', text: `Could Not Auto-Print The ${actionType} Receipt.` });
-    }
-    return res.printed;
+    return { type: where === 'none' ? 'error' : 'success', text: `Rebuy Recorded For ${player.player_name}. ${rebuySeatText(saved)}. ${where === 'none' ? 'The Receipt Did Not Print' : REBUY_PRINT_TEXT[where]}.` };
   };
 
   // Seat change cards auto-print (Star TSP100III direct -> hidden iframe fallback).
@@ -773,72 +757,7 @@ export default function TDPlayers() {
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
         const d = apiData(json);
-        const seat = d.seat_assignment;
-        const entry = d.entry || {};
-        let staffMeta = {};
-        let venueMeta = {};
-        try { staffMeta = JSON.parse(localStorage.getItem('commander_staff') || '{}') || {}; } catch { /* ignore */ }
-        try { venueMeta = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
-        const recNum = ticketNumber(entry.id);
-        const resolvedVenueName = staffMeta.venue_name || venueMeta.name || floor?.tournament?.venue_name || floor?.venue?.name || club?.name || 'Poker Room';
-        const reentryReceipt = {
-          venue_name: receiptClubName || resolvedVenueName,
-          venueName: receiptClubName || resolvedVenueName,
-          venue_logo_url: receiptClubLogo || venueMeta.logo_url || staffMeta.venue_logo_url || '',
-          venue_city: staffMeta.venue_city || venueMeta.city || '',
-          venue_state: staffMeta.venue_state || venueMeta.state || '',
-          tournament_name: floor?.tournament?.name || 'Tournament',
-          flight_name: floor?.tournament?.flight_label || floor?.tournament?.flight_name || '',
-          scheduled_start: floor?.tournament?.scheduled_start || null,
-          starting_chips: floor?.tournament?.starting_chips || 0,
-          player_name: player.player_name || 'Player',
-          player_id: player.member_number || player.user_id || '',
-          buyin_amount: floor?.tournament?.buyin_amount || 0,
-          buyin_fee: floor?.tournament?.buyin_fee || 0,
-          dealer_addon: floor?.tournament?.dealer_addon || floor?.tournament?.staff_bonus || 0,
-          buyin_method: 'CASH',
-          table_number: seat?.table_number ?? entry.table_number ?? '',
-          seat_number: seat?.seat_number ?? entry.seat_number ?? '',
-          is_alternate: Boolean(d.is_alternate),
-          alternate_number: entry.queue_position ?? d.alternate_number ?? '',
-          entry_number: recNum,
-          staff_name: staffMeta.name || staffMeta.display_name || '',
-          receipt_num: recNum,
-          seat_ticket: d.seat_ticket || '',
-          timestamp: new Date().toISOString()
-        };
-        const cfg = floor?.tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
-        const copyLabels = resolveConfiguredReceiptCopies('tournament', [
-          ...(cfg.player !== false ? ['CUSTOMER COPY'] : []),
-          ...(cfg.dealer !== false ? ['DEALER COPY'] : []),
-          ...(cfg.cage !== false ? ['CASINO COPY'] : []),
-        ]);
-        if (copyLabels.length > 0) {
-          const receipts = copyLabels.map(copyLabel => ({ ...reentryReceipt, copyLabel }));
-          const html = buildBuyinReceiptsHtml(receipts, {
-            title: `Re-Entry Receipt, ${player.player_name}`,
-            copies: ['CUSTOMER COPY']
-          });
-          const thermalReceipts = buildThermalReceiptsForJob({ job_type: 'buyin', payload: { receipts } });
-          autoPrintReceipt({
-            html,
-            thermalReceipts,
-            title: `Re-Entry Receipt, ${player.player_name}`,
-            role: 'tournament',
-            receiptKind: 'buyin',
-            disableDualCopy: true,
-            playerName: player.player_name || '',
-            dedupeKey: entry.id ? `reentry:${entry.id}` : '',
-          }).catch(() => {});
-        }
-        setToast({
-          type: 'success',
-          text: d.is_alternate
-            ? `${player.player_name} Re-Entered On The Alternates List.`
-            : seat?.table_number && seat?.seat_number
-              ? `${player.player_name} Re-Entered At Table ${seat.table_number} Seat ${seat.seat_number}.`
-              : `${player.player_name} Re-Entered.`
-        });
+        setToast(await printRebuyFor(player, d, d.entry?.id ? `reentry:${d.entry.id}` : ''));
         setSelectedPlayer(null);
         await fetchFloor();
         broadcastChange('tournaments');
@@ -1001,29 +920,10 @@ export default function TDPlayers() {
         const res = await apiCall(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/rebuy`, tournamentChargeBody('rebuy', player, chargePaidWith));
         if (res.success) {
           success = true;
-          const printed = await printBluetoothReceipt(player, 'Rebuy', floor?.tournament?.rebuy_cost, floor?.tournament?.rebuy_chips || floor?.tournament?.starting_chips);
-          if (printed) {
-            setToast({ type: 'success', text: `Rebuy Processed For ${player.player_name}.` });
-          }
+          const saved = apiData(res);
+          setToast(await printRebuyFor(player, saved, `td-rebuy:${player.entry_id}:${saved.rebuy_number}`));
         } else {
           setToast({ type: 'error', text: extractErrorMessage(res.error, 'Rebuy Failed.') });
-        }
-      } else if (type === 'addon') {
-        const res = await apiCall(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/addon`, tournamentChargeBody('addon', player, chargePaidWith));
-        if (res.success) {
-          success = true;
-          const printed = await printBluetoothReceipt(player, 'Add-On', floor?.tournament?.addon_cost, floor?.tournament?.addon_chips || floor?.tournament?.starting_chips);
-          const addonData = apiData(res);
-          if (addonData.outside_addon_window) {
-            setToast({
-              type: 'warning',
-              text: addonData.addon_window_note || 'Add-On Sold Outside The Scheduled Add-On Break.'
-            });
-          } else if (printed) {
-            setToast({ type: 'success', text: `Add-On Processed For ${player.player_name}.` });
-          }
-        } else {
-          setToast({ type: 'error', text: extractErrorMessage(res.error, 'Add-On Failed.') });
         }
       } else if (type === 'restore_force') {
         // performRestore handles toast, refetch, and closing the sheet itself
@@ -1041,15 +941,6 @@ export default function TDPlayers() {
 
   const handleEliminate = (player) => confirmEliminate(player);
   const handleRebuy = (player) => confirmRebuy(player);
-
-  const handleAddon = (player) => {
-    setChargePaidWith('cash');
-    setConfirmAction({
-      type: 'addon', player,
-      message: `Add-On For ${player.player_name}?`,
-      detail: floor?.tournament?.addon_cost ? `Cost: $${floor.tournament.addon_cost}, Chips: ${formatChips(floor.tournament.addon_chips || floor.tournament.starting_chips)}` : 'Process Add-On For This Player.',
-      color: '#F2F7FF' });
-  };
 
   const handleUpdateChips = async () => {
     if (!chipModal || chipValue === '') return;
@@ -1760,12 +1651,9 @@ export default function TDPlayers() {
                       onClick={() => openAssignSeat(selectedPlayer)} />
                     <ActionBtn icon={Coins} label="Update Chips" color="#F2F7FF"
                       onClick={() => { setChipModal(selectedPlayer); setChipValue(String(selectedPlayer.current_chips || '')); }} />
-                    <ActionBtn icon={RotateCcw} label="Rebuy" color="#F2F7FF"
+                    {buyBack(floor?.tournament, selectedPlayer) && <ActionBtn icon={RotateCcw} label="Rebuy" color="#F2F7FF"
                       loading={actionLoading === 'rebuy'}
-                      onClick={() => handleRebuy(selectedPlayer)} />
-                    <ActionBtn icon={Star} label="Add-On" color="#BDD0E2"
-                      loading={actionLoading === 'addon'}
-                      onClick={() => handleAddon(selectedPlayer)} />
+                      onClick={() => handleRebuy(selectedPlayer)} />}
                     <ActionBtn icon={Printer} label="Print Seat Card" color="#F2F7FF"
                       loading={actionLoading === 'print-seat'}
                       onClick={() => performPrintSeatCard(selectedPlayer)} />
@@ -1782,9 +1670,13 @@ export default function TDPlayers() {
                         setSelectedPlayer(null);
                         setBustBridgeState({ player: targetPlayer, serverOffer: null });
                       }} />
-                    <ActionBtn icon={RotateCcw} label="Quick Re-Enter Now" color="#F2F7FF"
-                      loading={actionLoading === 'reentry'}
-                      onClick={() => performQuickReentry(selectedPlayer)} />
+                    {buyBack(floor?.tournament, selectedPlayer)?.kind === 'rebuy'
+                      ? <ActionBtn icon={RotateCcw} label="Rebuy" color="#F2F7FF"
+                        loading={actionLoading === 'rebuy'}
+                        onClick={() => handleRebuy(selectedPlayer)} />
+                      : <ActionBtn icon={RotateCcw} label="Quick Re-Enter Now" color="#F2F7FF"
+                        loading={actionLoading === 'reentry'}
+                        onClick={() => performQuickReentry(selectedPlayer)} />}
                     <ActionBtn icon={UserPlus} label="Re-Enter With Payment Options" color="#F2F7FF"
                       onClick={() => navigateTo(`/register?reentry=${selectedPlayer.entry_id}`)} />
                     <ActionBtn icon={Undo2} label="Undo Elimination" color="#F2F7FF"
@@ -1954,15 +1846,13 @@ export default function TDPlayers() {
                 <div className="w-14 h-14 rounded-full mx-auto mb-3 flex items-center justify-center" style={{ backgroundColor: `${confirmAction.color}20` }}>
                   {confirmAction.type === 'eliminate'
                     ? <UserX className="w-7 h-7" style={{ color: confirmAction.color }} />
-                    : confirmAction.type === 'addon'
-                      ? <Coins className="w-7 h-7" style={{ color: confirmAction.color }} />
-                      : <RotateCcw className="w-7 h-7" style={{ color: confirmAction.color }} />
+                    : <RotateCcw className="w-7 h-7" style={{ color: confirmAction.color }} />
                   }
                 </div>
                 <h3 className="text-lg font-bold text-white">{confirmAction.message}</h3><p className="normal-case">{club.name}</p>
                 <p className="text-sm text-[#BDD0E2] mt-1">{confirmAction.detail}</p>
               </div>
-              {['rebuy', 'addon'].includes(confirmAction.type) && (
+              {confirmAction.type === 'rebuy' && (
                 <CashOrChips value={chargePaidWith} onChange={setChargePaidWith} disabled={Boolean(actionLoading)} className="justify-center mb-4" />
               )}
               {confirmAction.type === 'eliminate' && (mysteryEvent || floor?.stats?.bounty_per_entry > 0) && (

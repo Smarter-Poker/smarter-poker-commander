@@ -17,7 +17,7 @@ export function buildTournamentPayoutDueReceipt({
     venue_name: venueName,
     venue_logo_url: venueLogoUrl,
     title: 'TOURNAMENT PAYOUT DUE',
-    copyLabel: 'CUSTOMER COPY',
+    copyLabel: 'PLAYER COPY',
     lines: [
       { label: 'Tournament', value: tournamentName || 'Tournament' },
       { label: 'Player', value: playerName },

@@ -48,6 +48,8 @@ export const LIVE_SEAT_STATUSES = Object.freeze(['registered', 'seated', 'active
  *   { table_number, seat_number } or null when the floor is full (or the
  *   entry no longer has expectedStatus).
  *
+ *   avoidTable is used last: the table a player just busted from.
+ *
  *   Prefer this over any read-then-write seat search: that pattern is what
  *   put duplicate seat assignments into production.
  *
@@ -58,11 +60,12 @@ export const LIVE_SEAT_STATUSES = Object.freeze(['registered', 'seated', 'active
  *   occupying a chair: a player seated before the clock starts keeps that
  *   status, and production had 52 such entries holding real seats.
  */
-export async function claimOpenSeat(supabase, tournamentId, entryId, expectedStatus = null) {
+export async function claimOpenSeat(supabase, tournamentId, entryId, expectedStatus = null, avoidTable = null) {
   const { data, error } = await supabase.rpc('commander_claim_open_seat', {
     p_entry_id: entryId,
     p_tournament_id: tournamentId,
-    p_expected_status: expectedStatus
+    p_expected_status: expectedStatus,
+    ...(avoidTable ? { p_avoid_table: Number(avoidTable) } : {}),
   });
   if (error) {
     console.warn('[tournamentSeating] claimOpenSeat failed:', error.message);

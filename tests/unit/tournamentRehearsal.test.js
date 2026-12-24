@@ -21,7 +21,7 @@ vi.mock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => n
 vi.mock('../../src/lib/commander/twilio', () => ({ sendSMS: vi.fn(), isTwilioConfigured: () => false }));
 vi.mock('../../src/lib/commander/pushNotifications', () => ({ sendPushNotification: vi.fn(), isOneSignalConfigured: () => false }));
 vi.mock('../../src/lib/commander/webPushSender', () => ({ sendWebPushToVenue: vi.fn(async () => ({ sent: 0 })), sendWebPushToPlayer: vi.fn(async () => ({ sent: 0 })) }));
-vi.mock('../../src/lib/commander/printQueue', () => ({ enqueuePrintJob: vi.fn(async () => null), enqueueSeatChangeReceipts: vi.fn(async () => null) }));
+vi.mock('../../src/lib/commander/printQueue', () => ({ enqueuePrintJob: vi.fn(async () => null), enqueueSeatChangeReceipts: vi.fn(async () => null), enqueueAddonReceipt: vi.fn(async () => ({ id: 'job' })) }));
 
 const { default: register } = await import('../../pages/api/tournaments/[id]/register');
 const { default: seatDraw } = await import('../../pages/api/tournaments/[id]/seat-draw');

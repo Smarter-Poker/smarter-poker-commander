@@ -275,11 +275,14 @@ describe('a re-entry', () => {
     const tables = [1, 2, 3].map((t) => ({ id: `t${t}`, venue_id: V, tournament_id: T, table_number: t, max_seats: 9, status: 'in_use' }));
     const busted = { id: 'eeeeeeee-0000-4000-8000-000000000001', tournament_id: T, player_name: 'Again', status: 'eliminated', table_number: null, seat_number: null, metadata: { seat_at_bust: { table: 1, seat: 5 } } };
     seed({ status: 'running' }, { commander_tables: tables, commander_tournament_entries: [busted] });
+    let avoided = null;
     harness.db.rpcHandlers.commander_claim_open_seat = (a) => {
-      Object.assign(entries().find((e) => e.id === a.p_entry_id), { table_number: 1, seat_number: 5, status: 'seated' });
-      return { data: [{ table_number: 1, seat_number: 5 }], error: null };
+      avoided = a.p_avoid_table;
+      Object.assign(entries().find((e) => e.id === a.p_entry_id), { table_number: 2, seat_number: 1, status: 'seated' });
+      return { data: [{ table_number: 2, seat_number: 1 }], error: null };
     };
     const res = await buy({ player_name: 'Again', reentry_of: busted.id });
+    expect(avoided).toBe(1); // the seat claim itself keeps away from it
     expect(res.statusCode).toBe(201);
     expect(res.body.data.seat_assignment).toEqual({ table_number: 2, seat_number: 1 });
   });

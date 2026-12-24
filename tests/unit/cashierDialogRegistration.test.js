@@ -41,7 +41,7 @@ const json = (body, status = 200) => ({
 });
 
 // The live-today endpoint's flags; a fixture row is open for entries unless it says otherwise.
-const live = (rows) => rows.map((t) => ({ registration_open: true, rebuy_open: Boolean(t.allows_rebuys), addon_open: Boolean(t.allows_addon), ...t }));
+const live = (rows) => rows.map((t) => ({ registration_open: true, rebuy_open: Boolean(t.allows_rebuys), reentry_open: t.status === 'running', ...t }));
 const NIGHTLY = { id: 'tr-1', name: 'Nightly', status: 'registration', buyin_amount: 100 };
 const ADA = { id: 'm-1', first_name: 'Ada', last_name: 'Lovelace', member_number: '1001', qr_code: 'CMD-1001' };
 
@@ -461,17 +461,17 @@ describe('Existing entries: one lookup, by id only', () => {
     expect(callsTo('/floor-view')).toHaveLength(0);
   });
 
-  it('offers rebuy and add-on where the player is live, re-entry where they busted, register elsewhere', async () => {
+  it('offers one Rebuy key wherever the event sells a way back in, register elsewhere', async () => {
     routeFetch(withEntries({
       'tr-1': { entry_id: 'e-1', status: 'active', table_number: 4, seat_number: 7, addon_taken: false },
       'tr-2': { entry_id: 'e-2', status: 'eliminated', table_number: null, seat_number: null, addon_taken: false },
     }, { '/tr-2/register': json({ success: true, data: { entry: { id: 'e-3' } } }, 201) }));
     renderModal({ selectedPlayer: { ...ADA, member_id: 'm-1', player_name: 'Ada Lovelace' } });
     await screen.findByText('Already Entered (Table 4 Seat 7)');
-    expect(screen.getByText(/^Record Rebuy/)).toBeTruthy();
-    expect(screen.getByText(/^Record Add-On/)).toBeTruthy();
-    expect(screen.getByText('Out Of This Tournament. Can Re-Enter')).toBeTruthy();
-    fireEvent.click(screen.getByText(/^Confirm Re-Entry/));
+    expect(document.body.textContent).not.toContain('Add-On');
+    expect(screen.getByText('Out Of This Tournament. Can Rebuy')).toBeTruthy();
+    const keys = screen.getAllByTestId('cashier-seat-tourn-rebuy');
+    fireEvent.click(keys[keys.length - 1]);
     await waitFor(() => expect(callsTo('/tr-2/register')).toHaveLength(1));
     expect(JSON.parse(callsTo('/tr-2/register')[0][1].body)).toMatchObject({ reentry_of: 'e-2', is_reentry: true });
     // The entry state is read again after the registration.

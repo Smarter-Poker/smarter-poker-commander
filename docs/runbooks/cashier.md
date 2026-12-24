@@ -38,6 +38,9 @@ Codes are returned as `error.code` (tournament routes) or top-level `code`
 | `MEMBER_LOOKUP_FAILED`, `GATE_CHECK_FAILED`, `EXCLUSION_CHECK_UNAVAILABLE` (503) | A registration check could not be evaluated. Nothing was written. | Retry; the same attempt is safe to repeat. |
 | `SELF_EXCLUDED`, `MEMBER_BANNED`, `MEMBER_SUSPENDED`, `LIMIT_EXCEEDED` | The player may not register (exclusion, status, or daily spend limit). | Do not register. |
 | `REENTRY_NOT_ELIGIBLE`, `REENTRY_PLAYER_MISMATCH`, `ORIGINAL_ENTRY_NOT_FOUND` | Re-entry is for a busted entry of the same player. | Use Rebuy for a live player. |
+| `BOUNTY_REENTRY`, `BUST_NOT_RECORDED` | A bounty event sells no rebuys: a knockout was paid for. | The Cashier's Rebuy key makes a new entry once the bust is recorded at the table. |
+| `PRIZE_RECORDED` | The busted player has a prize recorded. | The Director clears the prize first. |
+| `DAY_BAGGED` | Stacks are bagged for the day. | Rebuy when play resumes. |
 | `INVALID_PAYMENT_METHOD` | A buy-in, entry, rebuy or add-on was sent with something other than cash or chips. Players never buy in with a card. | Take it in cash or chips. |
 | `INVALID_IDEMPOTENCY_KEY`, `INVALID_TICKET`, `MISSING_FIELDS` | A malformed request (a client bug, not a cashier error). | Report it. |
 | `CROSS_EVENT_CONFLICT`, `FREEROLL_HOURS_SHORTFALL`, `UNBALANCED_SPLIT_TENDER`, voucher codes | Event rules refused the entry. | Floor decision. |
@@ -110,7 +113,24 @@ entry. Each row is voided with the Cashier void and the books must be as they
 were. This is the 2026-12-17 incident: a paid member rebuy retried with its key
 was answered `MAX_REBUYS_REACHED` instead of the original charge, so a cashier
 could collect twice. The rebuy goes first because it puts the entry in play
-(status `active`), which an add-on needs.
+(status `active`), which an add-on needs. The add-on must also leave exactly one
+receipt queued for the room printer; the probe voids it with the charge.
+
+### Rebuys, copies and add-ons (2026-12-24)
+
+- A rebuy (`rebuy.js`, `commander_txn_tournament_rebuy` with `p_reseat`) puts the
+  same entry back in with a new stack at another table when one has a chair, else
+  at the old one, else first come on the alternates list. The dealer there checks
+  the receipt. When the event sells no rebuy but late registration is open, the
+  same Rebuy key makes a new entry at the full buy-in, seated the same way.
+- Its receipt always prints, a replayed answer included. If this computer's
+  printer does not take it, it goes to the room printer as a `rebuy` job. The
+  window says which, and `Print Rebuy Receipt` prints it again.
+- Copies: More Cashier Tools, `Receipt Copies To Print`. Two (player, dealer) or
+  three (and cashier / casino). Saved on that computer.
+- Add-ons are taken by the dealer on the table's tablet only. The receipt is an
+  `addon` print job; it prints at whichever station prints `table_break`. Nothing
+  comes out when no such station is open: the job waits in the Print Station queue.
 
 The probe tournament must allow both, or `rebuy` / `addon` fails with
 `PROBE_TOURNAMENT_NOT_CONFIGURED` (never a skip). Set on the sandbox tournament

@@ -4,6 +4,7 @@ import CashierTitle31Notices from './CashierTitle31Notices';
 import CashierWalkUpFields from './CashierWalkUpFields';
 import CashierVoucherBanner from './CashierVoucherBanner';
 import { initialsFor } from './cashierRegistrationRules';
+import { REBUY_PRINT_TEXT } from '../../../lib/commander/rebuyReceipt';
 import dlg from './CashierDialogs.module.css';
 
 export default function CashierRegistrationSelectedBanner({
@@ -38,6 +39,8 @@ export default function CashierRegistrationSelectedBanner({
   lastSeatTicket,
   printingSeatTicket,
   handlePrintSeatTicket,
+  rebuyReceipt = null,
+  onReprintRebuy,
   onNextPlayer,
   onClose,
 }) {
@@ -135,8 +138,14 @@ export default function CashierRegistrationSelectedBanner({
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span className={dlg.strong}>{successMsg}</span>
           </div>
+          {rebuyReceipt && <p role={rebuyReceipt.where === 'none' ? 'alert' : undefined} data-testid="cashier-rebuy-print-state">{REBUY_PRINT_TEXT[rebuyReceipt.where]}</p>}
           <div className={dlg.noticeActions}>
             <SatinButton variant="primary" onClick={onNextPlayer} data-testid="cashier-next-player" className={dlg.touch}>Next Player</SatinButton>
+            {rebuyReceipt && (
+              <SatinButton variant={rebuyReceipt.where === 'none' ? 'primary' : 'secondary'} onClick={onReprintRebuy} data-testid="cashier-print-rebuy-btn" className={dlg.touch}>
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" /> Print Rebuy Receipt
+              </SatinButton>
+            )}
             {lastSeatTicket && (
               <SatinButton
                 variant="secondary"

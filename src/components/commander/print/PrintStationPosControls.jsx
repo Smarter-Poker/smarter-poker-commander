@@ -83,9 +83,7 @@ function ThermalPaperPreview({ templateId, venueName, venueLogoUrl, posSettings 
   const customMedia = posSettings?.customMediaRelease || labels.mediaReleaseFor(venue);
   const show1d = Boolean(posSettings?.show1dBarcode);
   const barcodePreviewSrc = show1d ? buildCode128DataUrl(templateId === 'championship-mspt' ? '471' : '88', { barHeight: 28, moduleWidth: 1.5, quietModules: 6 }) : '';
-  const dualBadge = (posSettings?.receiptCopyCount?.tournament >= 2 || posSettings?.dualCopyTournament)
-    ? `${posSettings?.receiptCopyCount?.tournament || 2}x Copies`
-    : '';
+  const dualBadge = `${posSettings?.receiptCopyCount?.tournament || 2}x Copies`;
   const paperBoxClass = `rounded-lg border border-[#CBD5E1] bg-white text-black shadow-inner leading-snug select-none mx-auto transition-all ${
     is58 ? 'max-w-[210px] px-2.5 py-2 text-[10px]' : 'w-full px-3.5 py-3 text-[11px]'
   }`;
@@ -133,7 +131,7 @@ function ThermalPaperPreview({ templateId, venueName, venueLogoUrl, posSettings 
         <div className="border-b border-black h-3 mt-1.5" />
         <div className="text-center text-[8.5px] uppercase tracking-wider mt-0.5">{labels.initialsLine}</div>
         <div className="text-center font-bold text-[10px] tracking-[0.18em] mt-1">
-          {labels.copies['CUSTOMER COPY']}{dualBadge ? ` (${dualBadge})` : ''}
+          {labels.copies['PLAYER COPY']}{dualBadge ? ` (${dualBadge})` : ''}
         </div>
       </div>
     );
@@ -185,7 +183,7 @@ function ThermalPaperPreview({ templateId, venueName, venueLogoUrl, posSettings 
         <div className="text-[9.5px]"><span className="font-bold">{labels.receivedBy}:</span> C Everson</div>
         <div className="text-[8.5px] text-center text-[#334155] mt-1 line-clamp-2">{customDisclaimer}</div>
         <div className="text-center font-bold text-[10px] tracking-[0.18em] mt-1.5">
-          {labels.copies['CUSTOMER COPY']}{dualBadge ? ` (${dualBadge})` : ''}
+          {labels.copies['PLAYER COPY']}{dualBadge ? ` (${dualBadge})` : ''}
         </div>
       </div>
     );
@@ -232,7 +230,7 @@ function ThermalPaperPreview({ templateId, venueName, venueLogoUrl, posSettings 
       )}
       <div className="text-[8.5px] text-center text-[#334155] mt-0.5 line-clamp-2">{customDisclaimer}</div>
       <div className="text-center font-bold text-[10px] tracking-[0.18em] mt-1">
-        {labels.copies['CUSTOMER COPY']}{dualBadge ? ` (${dualBadge})` : ''}
+        {labels.copies['PLAYER COPY']}{dualBadge ? ` (${dualBadge})` : ''}
       </div>
     </div>
   );
@@ -537,8 +535,8 @@ export default function PrintStationPosControls({
         templateId,
       });
       const meta = TOURNAMENT_RECEIPT_TEMPLATES.find((t) => t.id === templateId);
-      const html = buildBuyinReceiptHtml(sample, 'CUSTOMER COPY', { templateId });
-      const thermal = buildBuyinThermalPayload(sample, 'CUSTOMER COPY', { templateId });
+      const html = buildBuyinReceiptHtml(sample, 'PLAYER COPY', { templateId });
+      const thermal = buildBuyinThermalPayload(sample, 'PLAYER COPY', { templateId });
       const res = await autoPrintReceipt({
         html,
         thermalReceipts: [thermal],
@@ -572,8 +570,8 @@ export default function PrintStationPosControls({
           venueName,
           templateId: tpl.id,
         });
-        const html = buildBuyinReceiptHtml(sample, 'CUSTOMER COPY', { templateId: tpl.id });
-        const thermal = buildBuyinThermalPayload(sample, 'CUSTOMER COPY', { templateId: tpl.id });
+        const html = buildBuyinReceiptHtml(sample, 'PLAYER COPY', { templateId: tpl.id });
+        const thermal = buildBuyinThermalPayload(sample, 'PLAYER COPY', { templateId: tpl.id });
         const res = await autoPrintReceipt({
           html,
           thermalReceipts: [thermal],
@@ -611,7 +609,7 @@ export default function PrintStationPosControls({
         player_name: 'Sample Player',
         timestamp: stamp,
       };
-      const copies = resolveConfiguredReceiptCopies('tournament', ['CUSTOMER COPY', 'DEALER COPY']);
+      const copies = resolveConfiguredReceiptCopies('tournament');
       const buyin = copies.flatMap((copyLabel) => [
         { ...buildSampleTournamentReceipt({ venueName }), ...identity, copyLabel },
         { ...buildSampleTournamentReceipt({ venueName }), ...identity, copyLabel, is_alternate: true, alternate_number: 17 },
@@ -1311,23 +1309,21 @@ export default function PrintStationPosControls({
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {[
-            { kind: 'tournament', label: 'Tournament Buy-In Copies', legacyTwo: posSettings.dualCopyTournament },
-            { kind: 'cashier', label: 'Cashier Receipt Copies', legacyTwo: posSettings.dualCopyCashier },
-          ].map(({ kind, label, legacyTwo }) => (
+            { kind: 'tournament', label: 'Tournament Receipt Copies' },
+            { kind: 'cashier', label: 'Cashier Receipt Copies' },
+          ].map(({ kind, label }) => (
             <label key={kind} className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 space-y-2">
               <span className="block text-xs font-bold text-[#F2F7FF]">{label}</span>
               <select
                 className="w-full rounded border border-[#445E77] bg-[#0A1829] p-2 text-sm text-white"
-                value={posSettings.receiptCopyCount?.[kind] ?? ''}
+                value={posSettings.receiptCopyCount?.[kind] ?? 2}
                 onChange={(event) => updatePosSetting(
                   { receiptCopyCount: { [kind]: Number(event.target.value) } },
                   `${label} Updated.`
                 )}
               >
-                <option value="" disabled>{legacyTwo ? 'Existing Two-Copy Setting' : 'Existing Receipt Defaults'}</option>
-                <option value="1">1 · Customer</option>
-                <option value="2">2 · Customer + Dealer</option>
-                <option value="3">3 · Customer + Dealer + Casino</option>
+                <option value="2">2 · Player + Dealer</option>
+                <option value="3">3 · Player + Dealer + Cashier / Casino</option>
               </select>
             </label>
           ))}

@@ -2855,30 +2855,6 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
         setPlayerActionLoading(false);
     };
 
-    const rebuyTournamentPlayer = async (tournamentId, entry, playerName, paidWith) => {
-        const entryId = entry?.entry_id;
-        setPlayerActionLoading(true);
-        try {
-            const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${entryId}/rebuy`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(tournamentChargeBody('rebuy', entry, paidWith)) });
-            const json = await parseApiResponse(res);
-            if (json.success) {
-                const d = json.data || {};
-                const who = d.replayed ? `${playerName} (Already Recorded)` : playerName;
-                setToast({ type: 'success', text: `Rebuy ${Number(d.rebuy_number || 1).toLocaleString()} For ${who} · ${Number(d.total_chips || 0).toLocaleString()} Chips` });
-                setShowPlayerMenu(null);
-                broadcastChange('tables');
-                broadcastChange('tournaments');
-                broadcastChange('cashier');
-                fetchAll();
-            } else {
-                setToast({ type: 'error', text: apiError(json, 'Rebuy Failed') });
-            }
-        } catch { setToast({ type: 'error', text: 'Network Error' }); }
-        setPlayerActionLoading(false);
-    };
-
     const addonTournamentPlayer = async (tournamentId, entry, playerName, paidWith) => {
         const entryId = entry?.entry_id;
         setPlayerActionLoading(true);
@@ -2890,7 +2866,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
             if (json.success) {
                 const d = json.data || {};
                 const who = d.replayed ? `${playerName} (Already Recorded)` : playerName;
-                setToast({ type: 'success', text: `Add-On For ${who} · ${Number(d.total_chips || 0).toLocaleString()} Chips` });
+                setToast({ type: d.receipt_queued === false ? 'error' : 'success', text: `Add-On For ${who} · ${Number(d.total_chips || 0).toLocaleString()} Chips · ${d.receipt_queued === false ? 'The Receipt Could Not Be Sent To The Room Printer. Call The Floor' : 'Receipt Sent To The Room Printer'}` });
                 setShowPlayerMenu(null);
                 broadcastChange('tables');
                 broadcastChange('tournaments');
@@ -4188,7 +4164,6 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                     setCrossTableMoveFor={setCrossTableMoveFor}
                     requestConfirm={requestConfirm}
                     bustTournamentPlayer={bustTournamentPlayer}
-                    rebuyTournamentPlayer={rebuyTournamentPlayer}
                     addonTournamentPlayer={addonTournamentPlayer}
                     restoreTournamentEntry={restoreTournamentEntry}
                     updateTournamentChipCount={updateTournamentChipCount}

@@ -90,7 +90,7 @@ export async function printBundleEntryTicket(ticket) {
   if (!ticket) return { printed: false, method: 'none' };
   try {
     const { autoPrintReceipt, buildBuyinReceiptsHtml, buildBuyinThermalPayload } = await import('./receiptTemplates');
-    const copies = resolveConfiguredReceiptCopies('tournament', ['CUSTOMER COPY']);
+    const copies = resolveConfiguredReceiptCopies('tournament');
     const receipts = copies.map((copyLabel) => ({ ...ticket, copyLabel }));
     const html = buildBuyinReceiptsHtml(receipts, { title: 'Tournament Entry', disableDualCopy: true });
     if (!html) return { printed: false, method: 'none' };

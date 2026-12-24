@@ -3466,7 +3466,8 @@
       "params": [
         "p_entry_id",
         "p_tournament_id",
-        "p_expected_status"
+        "p_expected_status",
+        "p_avoid_table"
       ]
     },
     "commander_clear_owned_cash_table": {
@@ -4221,7 +4222,8 @@
         "p_player_name",
         "p_processed_by",
         "p_idempotency_key",
-        "p_payment_method"
+        "p_payment_method",
+        "p_reseat"
       ]
     },
     "commander_venue_member_earned_tiers": {

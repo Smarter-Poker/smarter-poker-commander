@@ -6,7 +6,7 @@ import styles from './CobaltCashier.module.css';
 
 const ACTIONS = [
   { id: 'addtime', label: 'Add Time', detail: "Add To Player's Seat Time Balance.", image: 'tool-add-time.webp', image2x: 'tool-add-time-256.webp', hotkey: 'T', clubOnly: true },
-  { id: 'register_tournament', label: 'Tournament Registration', detail: 'Enter, Re-Enter, Rebuy Or Add On.', image: 'tool-tournament-registration.webp', image2x: 'tool-tournament-registration-256.webp', hotkey: 'R' },
+  { id: 'register_tournament', label: 'Tournament Registration', detail: 'Register Or Rebuy A Player.', image: 'tool-tournament-registration.webp', image2x: 'tool-tournament-registration-256.webp', hotkey: 'R' },
   { id: 'membership', label: 'Update Membership', detail: 'Renew Or Change Membership Plan.', image: 'tool-update-membership.webp', image2x: 'tool-update-membership-256.webp', hotkey: 'M', clubOnly: true },
   { id: 'buyin', label: 'Cash Game Buy In', detail: 'Issue Chips And Print A Receipt.', image: 'tool-cash-buyin.webp', image2x: 'tool-cash-buyin-256.webp', hotkey: 'B' },
   { id: 'cash_out', label: 'Cash Out Chips', detail: 'Redeem Cash Game Chips.', image: 'tool-cash-out-chips.webp', image2x: 'tool-cash-out-chips-256.webp', hotkey: 'O' },

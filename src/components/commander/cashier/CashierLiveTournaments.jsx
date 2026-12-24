@@ -2,7 +2,7 @@
 import { useEffect } from 'react';
 import { Banknote, RefreshCw, Trophy } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
-import { dollars, liveTournamentStatus, totalBuyIn } from '../../../lib/commander/liveTournaments';
+import { dollars, liveTournamentStatus, sellsBuyBack, totalBuyIn } from '../../../lib/commander/liveTournaments';
 import { useLiveTournaments } from './useLiveTournaments';
 import styles from './CashierLiveTournaments.module.css';
 
@@ -36,7 +36,6 @@ export function LiveTournamentBoard({ tournaments, failed, onRetry, onRegister, 
         {tournaments.map((t) => {
           const name = t.name || 'Tournament';
           const started = t.status !== 'scheduled' && t.status !== 'registration';
-          const charge = [t.rebuy_open && 'Rebuy', t.addon_open && 'Add-On'].filter(Boolean).join(' / ');
           return (
             <li key={t.id} data-testid="cashier-live-tournament" data-tournament-id={t.id}>
               <span className={styles.art} aria-hidden="true">
@@ -53,9 +52,9 @@ export function LiveTournamentBoard({ tournaments, failed, onRetry, onRegister, 
                     <Trophy size={16} aria-hidden="true" /> Register
                   </SatinButton>
                 )}
-                {charge && (
-                  <SatinButton className={styles.key} aria-label={`${charge} For ${name}`} onClick={() => onRebuy(t)}>
-                    <RefreshCw size={16} aria-hidden="true" /> {charge}
+                {sellsBuyBack(t) && (
+                  <SatinButton className={styles.key} aria-label={`Rebuy For ${name}`} onClick={() => onRebuy(t)}>
+                    <RefreshCw size={16} aria-hidden="true" /> Rebuy
                   </SatinButton>
                 )}
                 {started && (

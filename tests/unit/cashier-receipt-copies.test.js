@@ -10,7 +10,7 @@ vi.mock('../../src/lib/commander/receiptTemplates', async (importOriginal) => ({
   autoPrintReceipt: vi.fn(async () => ({ printed: true })),
 }));
 
-const allCopies = ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'];
+const allCopies = ['PLAYER COPY', 'DEALER COPY', 'CASHIER / CASINO COPY'];
 
 function setStationSettings(settings) {
   vi.stubGlobal('window', {
@@ -40,16 +40,16 @@ describe('cashier receipt copies', () => {
   ])('prints the same %s copy set on both transports with %i selected', async (type, count) => {
     setStationSettings({ dualCopyCashier: true, receiptCopyCount: { cashier: count, tournament: 3 } });
     await expect(autoPrintThermalReceipt({ id: 'txn-fixture', type, amount: 150 })).resolves.toBe(true);
-    expectPrintCopies(allCopies.slice(0, count));
+    expectPrintCopies(allCopies.slice(0, Math.max(2, count)));
   });
 
   it('reprints only the specified Casino copy of the original cash-out', async () => {
     setStationSettings({ receiptCopyCount: { cashier: 3 } });
     await autoPrintThermalReceipt({ id: 'f64deadbeef', type: 'cash_out', amount: 243.50, payment_method: 'cash' }, {
-      copies: ['CASINO COPY'],
+      copies: ['CASHIER / CASINO COPY'],
       isReprint: true,
     });
-    expectPrintCopies(['CASINO COPY']);
+    expectPrintCopies(['CASHIER / CASINO COPY']);
     const { html, thermalReceipts, isReprint } = vi.mocked(autoPrintReceipt).mock.calls[0][0];
     expect(html).toContain('*** REPRINT ***');
     expect(thermalReceipts[0]).toMatchObject({ isReprint: true, total: '$243.50' });
@@ -79,20 +79,20 @@ describe('cashier receipt copies', () => {
 
   it('prints the recovery copy stamp once after the receipt details in browser fallback', () => {
     const receipt = buildCashierThermalPayload({ id: 'txn-fixture', type: 'cash_out', amount: 49 }, {
-      copyLabel: 'CASINO COPY',
+      copyLabel: 'CASHIER / CASINO COPY',
     });
     const html = buildThermalPayloadFallbackHtml([{
       ...receipt,
-      copyLabel: 'CASINO COPY',
+      copyLabel: 'CASHIER / CASINO COPY',
       lines: [...receipt.lines, 'Collection confirmed', 'Cashier verified'],
     }]);
-    expect(html.match(/class="copy">CASINO COPY<\/div>/g)).toHaveLength(1);
-    expect(html.indexOf('class="copy">CASINO COPY')).toBeGreaterThan(html.indexOf('Cashier verified'));
+    expect(html.match(/class="copy">CASHIER \/ CASINO COPY<\/div>/g)).toHaveLength(1);
+    expect(html.indexOf('class="copy">CASHIER / CASINO COPY')).toBeGreaterThan(html.indexOf('Cashier verified'));
   });
 
-  it('preserves the legacy cashier dual-copy preference until the station saves a new count', async () => {
+  it('prints the player and the dealer copy until a count is chosen, whatever an older setting said', async () => {
     setStationSettings({ dualCopyCashier: true });
     await autoPrintThermalReceipt({ id: 'legacy-fixture', type: 'buy_in', amount: 150 });
-    expectPrintCopies(['CUSTOMER COPY', 'HOUSE COPY']);
+    expectPrintCopies(['PLAYER COPY', 'DEALER COPY']);
   });
 });

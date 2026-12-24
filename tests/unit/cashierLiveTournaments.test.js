@@ -18,9 +18,11 @@ import CashierSeatAndTournamentModal from '../../src/components/commander/cashie
 
 const answer = (body, status = 200) => new Response(JSON.stringify(body), { status });
 const good = (data) => answer({ success: true, data });
-const NIGHT = { id: 't1', name: 'Nightly', status: 'registration', scheduled_start: '2026-12-24T23:00:00Z', buyin_amount: 100, buyin_fee: 20, current_entries: 9, registration_open: true, rebuy_open: false, addon_open: false, unpaid_prizes: 0 };
-const TURBO = { id: 't2', name: 'Turbo', status: 'running', play_level: 5, buyin_amount: 50, current_entries: 20, players_remaining: 8, registration_open: false, registration_message: 'Late Registration Is Closed', rebuy_open: true, rebuy_amount: 40, addon_open: true, addon_amount: 25, unpaid_prizes: 2 };
+const NIGHT = { id: 't1', name: 'Nightly', status: 'registration', scheduled_start: '2026-12-24T23:00:00Z', buyin_amount: 100, buyin_fee: 20, current_entries: 9, registration_open: true, rebuy_open: false, unpaid_prizes: 0 };
+const TURBO = { id: 't2', name: 'Turbo', status: 'running', play_level: 5, buyin_amount: 50, current_entries: 20, players_remaining: 8, registration_open: false, registration_message: 'Late Registration Is Closed', rebuy_open: true, rebuy_amount: 40, allows_addon: true, addon_amount: 25, unpaid_prizes: 2 };
 const ZOEY = { id: 'm-1', member_id: 'm-1', player_name: 'Zoey Jenkins', member_number: 'JAQK-00048', time_balance_minutes: 0, comp_balance: 42 };
+/** What the rebuy route answers. */
+const SAVED = { entry_id: 'e7', player_name: 'Walk Up Wally', rebuy_number: 1, chips_added: 20000, cost: 40, payment_method: 'chips', status: 'seated', seat_assignment: { table_number: 6, seat_number: 2 }, is_alternate: false, seat_ticket: 'TICKET', replayed: false };
 const callsTo = (part) => fetchMock.mock.calls.filter(([url]) => String(url).includes(part));
 
 beforeEach(() => { fetchMock.mockReset(); window.localStorage.clear(); });
@@ -31,7 +33,7 @@ describe('the board', () => {
   it('offers each event only what it can do now, and hands over that event', () => {
     const on = { onRegister: vi.fn(), onRebuy: vi.fn(), onCashOut: vi.fn(), onRetry: vi.fn() };
     render(h(LiveTournamentBoard, { tournaments: [TURBO, NIGHT], failed: false, ...on }));
-    expect(keys()).toEqual(['Rebuy / Add-On For Turbo', 'Cash Out Turbo', 'Register For Nightly']);
+    expect(keys()).toEqual(['Rebuy For Turbo', 'Cash Out Turbo', 'Register For Nightly']);
     expect(document.body.textContent).toContain('Running · Level 5 · $50 Buy-In · 8 Of 20 Left');
     expect(document.body.textContent).toContain('Cash Out (2)');
     screen.getAllByRole('button').forEach((b) => fireEvent.click(b));
@@ -116,16 +118,16 @@ describe('the window', () => {
   });
   it('rebuys a walk-up from the event\'s own list, and a lost answer is never charged twice', async () => {
     let press = 0;
-    open({ focusTournamentId: 't2', intent: 'rebuy' }, { '/rebuy': async () => { press += 1; if (press === 1) throw new TypeError('Failed to fetch'); return good({ replayed: true }); } });
+    open({ focusTournamentId: 't2', intent: 'rebuy' }, { '/rebuy': async () => { press += 1; if (press === 1) throw new TypeError('Failed to fetch'); return good({ ...SAVED, replayed: true }); } });
     fireEvent.click(await screen.findByRole('button', { name: /Walk Up Wally/ }));
     // Cash or chips, never a card; the choice reaches the ledger.
     expect(screen.queryByText('Card')).toBeNull();
     fireEvent.click(screen.getByText('Chips'));
-    expect(screen.queryByText(/Record Add-On/)).toBeNull(); // already taken
-    fireEvent.click(screen.getByRole('button', { name: 'Record Rebuy · $40' }));
+    expect(document.body.textContent).not.toContain('Add-On'); // the dealer takes those at the table
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuy · $40' }));
     expect((await screen.findByRole('alert')).textContent).toContain('It Will Not Be Charged Twice');
-    fireEvent.click(screen.getByRole('button', { name: 'Record Rebuy · $40' }));
-    await screen.findByText('Rebuy Was Already Recorded For Walk Up Wally In Turbo');
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuy · $40' }));
+    await screen.findByText('Rebuy Was Already Recorded For Walk Up Wally. Table 6, Seat 2');
     const sent = callsTo('/entries/e7/rebuy').map(([, init]) => JSON.parse(init.body).idempotency_key);
     expect(sent).toHaveLength(2);
     expect(sent[1]).toBe(sent[0]);
@@ -135,11 +137,11 @@ describe('the window', () => {
     await screen.findByRole('button', { name: /Annie Other/ });
   });
   it('the same player pressed again without leaving the window is a new charge too', async () => {
-    open({ focusTournamentId: 't2', intent: 'rebuy' }, { '/rebuy': async () => good({ replayed: false, rebuy_number: 1 }) });
+    open({ focusTournamentId: 't2', intent: 'rebuy' }, { '/rebuy': async () => good({ ...SAVED, rebuy_number: 1 }) });
     fireEvent.click(await screen.findByRole('button', { name: /Annie Other/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Record Rebuy · $40' }));
-    await screen.findByText('Rebuy Recorded For Annie Other In Turbo');
-    const again = screen.queryByRole('button', { name: 'Record Rebuy · $40' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Rebuy · $40' }));
+    await screen.findByText('Rebuy Recorded For Annie Other. Table 6, Seat 2');
+    const again = screen.queryByRole('button', { name: 'Rebuy · $40' });
     if (!again) return; // the window shows only Next Player after a success
     fireEvent.click(again);
     await waitFor(() => expect(callsTo('/entries/e8/rebuy').map(([, init]) => JSON.parse(init.body).idempotency_key)).toEqual(['rebuy-e8-0', 'rebuy-e8-1']));
@@ -147,13 +149,13 @@ describe('the window', () => {
   it('a second, deliberate rebuy is a new charge', async () => {
     let taken = 0;
     open({ focusTournamentId: 't2', intent: 'rebuy' }, {
-      '/rebuy': async () => { taken += 1; return good({ replayed: false, rebuy_number: taken }); },
+      '/rebuy': async () => { taken += 1; return good({ ...SAVED, rebuy_number: taken }); },
       '/t2/entries?': async () => good({ entries: entries.map((e) => ({ ...e, rebuy_count: e.id === 'e8' ? taken : 0 })) }),
     });
     for (let i = 0; i < 2; i += 1) {
       fireEvent.click(await screen.findByRole('button', { name: /Annie Other/ }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Record Rebuy · $40' }));
-      await screen.findByText('Rebuy Recorded For Annie Other In Turbo');
+      fireEvent.click(await screen.findByRole('button', { name: 'Rebuy · $40' }));
+      await screen.findByText('Rebuy Recorded For Annie Other. Table 6, Seat 2');
       fireEvent.click(screen.getByTestId('cashier-next-player'));
     }
     await waitFor(() => expect(callsTo('/entries/e8/rebuy')).toHaveLength(2));

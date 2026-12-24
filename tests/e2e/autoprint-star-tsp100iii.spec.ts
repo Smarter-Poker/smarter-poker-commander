@@ -360,12 +360,12 @@ test('Tournament Registration auto-prints tournament buy-in receipts immediately
   await page.getByRole('button', { name: 'Register Player', exact: true }).click();
 
   await expect(page.getByText(/Buy-In And Seat Ticket Auto-Printed/i)).toBeVisible();
-  // All 3 enabled copies (Player, Dealer, Cage) auto-printed directly to Star TSP100III
-  await expect.poll(async () => page.evaluate(() => ((window as unknown as Record<string, unknown>).__starUsbLog as unknown[]).length)).toBe(3);
+  // The player's and the dealer's copy, printed directly to the Star TSP100III: two until a desk chooses three
+  await expect.poll(async () => page.evaluate(() => ((window as unknown as Record<string, unknown>).__starUsbLog as unknown[]).length)).toBe(2);
 });
 
 for (const copyCount of [1, 2, 3]) {
-  test(`Tournament Registration prints exactly ${copyCount} selected copies in the browser fallback`, async ({ page, context, baseURL }) => {
+  test(`Tournament Registration with ${copyCount} selected prints ${Math.max(2, copyCount)} copies in the browser fallback`, async ({ page, context, baseURL }) => {
     const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
     const TOURNAMENT_ID = '44444444-4444-4444-8444-444444444444';
     await installStaffSession(context, { withMockStarPrinter: false });
@@ -450,7 +450,7 @@ for (const copyCount of [1, 2, 3]) {
       new DOMParser().parseFromString(html, 'text/html').querySelectorAll('.copy-label'),
       (label) => label.textContent?.trim(),
     ), printedHtml);
-    const expectedCopies = ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'].slice(0, copyCount);
+    const expectedCopies = ['PLAYER COPY', 'DEALER COPY', 'CASHIER / CASINO COPY'].slice(0, Math.max(2, copyCount));
     expect(copyLabels).toEqual(expectedCopies);
 
     await page.evaluate(() => localStorage.setItem('commander_pos_print_settings', JSON.stringify({
@@ -1063,7 +1063,7 @@ test('Print Station holds an uncertain batch and queues only the selected missin
   const parent: Job = {
     id: 'job-review-original', venue_id: 990001, job_type: 'buyin', status: 'queued',
     title: 'QA Tournament Receipt', receipt_count: 3, created_at: issued,
-    payload: { receipts: ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'].map((copyLabel) => ({
+    payload: { receipts: ['PLAYER COPY', 'DEALER COPY', 'CASHIER / CASINO COPY'].map((copyLabel) => ({
       copyLabel, venue_name: 'Fixture Poker Club', tournament_name: 'QA Tournament',
       player_name: 'Sample Player', buyin_amount: 100, table_number: 12, seat_number: 4, timestamp: issued,
     })) },

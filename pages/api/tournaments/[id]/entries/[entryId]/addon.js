@@ -13,6 +13,7 @@ import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { refuseIfDayClosed } from '../../../../../../src/lib/commander/closedDayGuard';
 import { refuseTournamentChargeIfIdExpired } from '../../../../../../src/lib/commander/expiredIdStop';
+import { enqueueAddonReceipt } from '../../../../../../src/lib/commander/printQueue';
 import { BUY_IN_PAYMENT_TEXT, buyInPaymentMethod } from '../../../../../../src/lib/commander/paymentMethods';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../../../../src/lib/commander/tableTabletAuth';
@@ -131,7 +132,7 @@ export default async function handler(req, res) {
         .from('commander_tournaments')
         // addon_at_break/blind_structure/current_level feed the advisory
         // window check below. They never block the sale.
-        .select('id, venue_id, status, allows_addon, addon_amount, addon_chips, starting_chips, addon_at_break, blind_structure, current_level')
+        .select('id, venue_id, name, status, allows_addon, addon_amount, addon_chips, starting_chips, addon_at_break, blind_structure, current_level')
         .eq('id', tournamentId)
         .maybeSingle();
       if (tournamentErr) {
@@ -242,6 +243,12 @@ export default async function handler(req, res) {
         });
       }
 
+      // Every add-on has a paper receipt, at the printer the Table Break slips use.
+      const receipt = await enqueueAddonReceipt(getSupabase(), {
+        tournament, entry: { ...entry, ...updatedEntry }, chips: addonChips, amount: tournament.addon_amount || 0,
+        paymentMethod: result?.transaction?.payment_method || paymentMethod, staff: _g,
+      });
+
       // Advisory only. Computed AFTER the sale so a bad structure can never
       // stop chips reaching a player who has already paid.
       let windowAdvisory = null;
@@ -261,6 +268,7 @@ export default async function handler(req, res) {
           total_chips: newChips,
           cost: tournament.addon_amount || 0, // 2026-07-25 audit fix: real column
           replayed: result?.replayed === true,
+          receipt_queued: Boolean(receipt),
           ...(windowAdvisory || {})
         }
       });

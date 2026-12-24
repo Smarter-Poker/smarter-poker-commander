@@ -18,7 +18,7 @@
  * path the probe uses for the buy-in, and the books must be as they were.
  *
  * The rebuy is taken first: commander_txn_tournament_rebuy puts the entry in
- * play (status active), which is what an add-on needs. The voided rebuy leaves
+ * play, which is what an add-on needs. The voided rebuy leaves
  * that status and the counters on an entry the run then cancels.
  *
  * The probe tournament must allow both. A tournament that does not is a
@@ -70,6 +70,10 @@ export function chargeCheck({ db, invoke, staff, config, memberTag, step, skip, 
     .select('id, venue_id, tournament_id, type, amount, payment_method, processed_by, notes, voided_at, void_reason')
     .eq('venue_id', config.venueId).eq('idempotency_key', key)) || [];
 
+  // The add-on's receipt for the room printer (2026-12-24): one per add-on, retry or not.
+  const receiptJobs = async (entryId) => await single(db.from('commander_print_jobs').select('id, status')
+    .eq('venue_id', config.venueId).eq('job_type', 'addon').eq('payload->>entry_id', String(entryId))) || [];
+
   /** One charge's five checks. `amount` is what the tournament charges for it. */
   function charge(kind, entryId, amount) {
     const key = `cashier-probe:${newId()}:${kind}`;
@@ -119,10 +123,20 @@ export function chargeCheck({ db, invoke, staff, config, memberTag, step, skip, 
         }
         if (kind === 'rebuy' && Number(entry?.rebuy_count) !== 1) problems.push(`the entry has ${entry?.rebuy_count ?? 'no'} rebuys, expected 1`);
         if (kind === 'addon' && entry?.addon_taken !== true) problems.push('the entry is not marked as having taken the add-on');
+        if (kind === 'addon') {
+          const receipts = await receiptJobs(entryId);
+          if (receipts.length !== 1) problems.push(`${receipts.length} receipts queued for the room printer, expected 1`);
+        }
         problems.push(...await booksNow({ liveIds: row ? [...liveIds, row.id] : liveIds, drawerDelta }));
         return verdict(problems, 'CHARGE_WRONG', `one tagged row of ${amount}`);
       },
       async undo(sent) {
+        if (kind === 'addon') {
+          // The sandbox has no printer: its receipt is voided so they never pile up.
+          for (const job of await receiptJobs(entryId)) {
+            if (job.status === 'queued') await single(db.from('commander_print_jobs').update({ status: 'voided', error: PROBE_VOID_REASON }).eq('id', job.id).eq('status', 'queued'));
+          }
+        }
         const live = (await rowsByKey(key)).filter((r) => !r.voided_at);
         if (!live.length) return sent ? { ok: false, detail: 'no live row to void', code: 'LEDGER_ROW_MISSING' } : { detail: 'nothing was written' };
         const failed = [];

@@ -37,8 +37,7 @@ export function tournamentDesk(room) {
     const stop = idStop(m, { type: 'buy_in', methods: [method], body, headers });
     if (stop.refused) return stopped(stop);
     const running = t.status === 'running';
-    const taken = new Set(entries.filter((e) => e.tournament_id === t.id && LIVE.has(e.status)).map((e) => e.seat_number));
-    const seat = [1, 2, 3, 4, 5, 6, 7, 8, 9].find((n) => !taken.has(n));
+    const seat = openSeat(t);
     const e = entry(t, m || player, running && seat ? { status: 'seated', table_number: 7, seat_number: seat, current_chips: t.starting_chips } : { current_chips: t.starting_chips });
     if (body.reentry_of) Object.assign(e.metadata, { is_reentry: true, reentry_of: body.reentry_of });
     entries.push(e);
@@ -110,6 +109,17 @@ export function tournamentDesk(room) {
   }
 
   /** A rebuy or an add-on: the chips and the cash row together, once per key. */
+  const openSeat = (t, avoid = null) => {
+    const taken = new Set(entries.filter((e) => e.tournament_id === t.id && LIVE.has(e.status)).map((e) => e.seat_number));
+    const open = [1, 2, 3, 4, 5, 6, 7, 8, 9].filter((n) => !taken.has(n));
+    return open.find((n) => n !== avoid) || open[0];
+  };
+  const chargeAnswer = (t, e, row) => ({
+    entry_id: e.id, player_name: e.player_name, rebuy_number: e.rebuy_count, chips_added: t.starting_chips, total_chips: e.current_chips,
+    cost: row.amount, payment_method: row.payment_method, status: e.status, seat_assignment: e.seat_number ? { table_number: e.table_number, seat_number: e.seat_number } : null,
+    is_alternate: e.status === 'alternate', receipt_queued: true,
+  });
+
   function chargeEntry(t, e, kind, body, headers) {
     const rebuy = kind === 'rebuy';
     const method = buyInPaymentMethod(body.payment_method);
@@ -117,10 +127,10 @@ export function tournamentDesk(room) {
     if (['completed', 'cancelled'].includes(t.status)) return refuseCoded(409, 'TOURNAMENT_CLOSED', `Cannot Process ${rebuy ? 'Rebuy' : 'Add-On'} For A Completed Or Cancelled Tournament`);
     if (!(rebuy ? t.allows_rebuys : t.allows_addon)) return rebuy ? refuseCoded(400, 'REBUYS_NOT_ALLOWED', 'Rebuys Not Allowed In This Tournament') : refuseCoded(400, 'ADDONS_NOT_ALLOWED', 'Add-Ons Not Allowed In This Tournament');
     const key = `${kind}:${e.id}:${String(body.idempotency_key || '').trim().slice(0, 200)}`;
-    if (body.idempotency_key && answered.has(key)) return ok({ entry: e, replayed: true });
+    if (body.idempotency_key && answered.has(key)) return ok({ ...chargeAnswer(t, e, answered.get(key).row), replayed: true });
     if (rebuy) {
-      if (e.status === 'eliminated') return refuseCoded(400, 'PLAYER_ELIMINATED', 'Player Is Eliminated. Use Re-Entry Instead.');
-      if (!['registered', 'seated', 'active', 'alternate'].includes(e.status)) return refuseCoded(400, 'PLAYER_NOT_ACTIVE', `Cannot Rebuy For A Player With Status ${e.status}`);
+      if (!['registered', 'seated', 'active', 'eliminated'].includes(e.status)) return refuseCoded(400, 'PLAYER_NOT_ACTIVE', `Cannot Rebuy For A Player With Status ${e.status}`);
+      if (Number(e.payout_amount) > 0) return refuseCoded(400, 'PRIZE_RECORDED', 'A Prize Is Recorded For This Player. The Tournament Director Must Clear It Before A Rebuy.');
       if (t.max_rebuys !== null && e.rebuy_count >= t.max_rebuys) return refuseCoded(400, 'MAX_REBUYS_REACHED', `Maximum Rebuys Reached. ${e.player_name} Has Already Taken ${e.rebuy_count} Of ${t.max_rebuys}.`);
     } else {
       if (!['active', 'seated'].includes(e.status)) return refuseCoded(400, 'PLAYER_NOT_ACTIVE', 'Player Must Be Active To Take Add-On');
@@ -129,11 +139,16 @@ export function tournamentDesk(room) {
     const stop = idStop(findMember(e.metadata.member_id), { type: 'buy_in', methods: [method], body, headers });
     if (stop.refused) return stopped(stop);
     const row = write({ player_name: e.player_name, type: rebuy ? 'buy_in' : 'add_on', amount: rebuy ? t.rebuy_amount : t.addon_amount, payment_method: method, notes: tagged(`Tournament ${rebuy ? 'Rebuy' : 'Add-On'}: ${e.player_name} (ID: ${e.id})`, e.metadata.member_id), tournament_id: t.id });
-    e.current_chips += t.starting_chips;
-    if (rebuy) e.rebuy_count += 1; else e.addon_taken = true;
+    if (rebuy) {
+      // A new stack in another chair, as the real rebuy gives (the practice room has one table).
+      const from = e.seat_number;
+      e.status = 'active'; e.seat_number = null;
+      const seat = openSeat(t, from);
+      Object.assign(e, { current_chips: t.starting_chips, rebuy_count: e.rebuy_count + 1, finish_position: null, status: seat ? 'seated' : 'alternate', table_number: seat ? 7 : null, seat_number: seat || null });
+    } else { e.current_chips += t.starting_chips; e.addon_taken = true; }
     answered.set(key, { row });
     finish();
-    return ok({ entry: e, transaction: row, rebuy_number: e.rebuy_count });
+    return ok({ ...chargeAnswer(t, e, row), entry: e, transaction: row });
   }
 
   /** Look up or redeem a satellite voucher (pages/api/tournaments/satellite-voucher.js). A voucher is the buy-in: no cash row. */

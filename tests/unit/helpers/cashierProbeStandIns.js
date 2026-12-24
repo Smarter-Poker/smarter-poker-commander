@@ -7,7 +7,7 @@
  *     charge writes one buy_in cash row whose note leads with the member tag
  *     (commander_member_cash_tag on the entry's member), a key already used
  *     answers the original row with replayed true, a rebuy puts the entry in
- *     play (status active), an add-on needs an entry in play and is one-time;
+ *     play in a new chair (status active when the event has no tables, as the sandbox has none), an add-on needs an entry in play and is one-time;
  *   - commander_adopt_live_entry as migration
  *     20261218160712_commander_seeding_adopts_live_entry.sql defines it.
  * The real functions run on PostgreSQL in tests/postgres/cashierProbe.test.js.
@@ -72,11 +72,10 @@ export function installTaggedRebuyAddon(db) {
     if (replay) return { data: { replayed: true, entry: { ...entry }, transaction: replay }, error: null };
     // One transaction in the database: a refusal leaves no cash row.
     if (!entry) return err('P0002', 'entry not found');
-    if (entry.status === 'eliminated') return err('P0001', 'entry is eliminated');
     if ((Number(entry.rebuy_count) || 0) >= (a.p_max_rebuys ?? 999)) return err('P0001', 'maximum rebuys reached');
     const txn = charge(a, 'Rebuy', entry);
     Object.assign(entry, {
-      current_chips: (Number(entry.current_chips) || 0) + Number(a.p_chips), rebuy_count: (Number(entry.rebuy_count) || 0) + 1, status: 'active',
+      current_chips: Number(a.p_chips), rebuy_count: (Number(entry.rebuy_count) || 0) + 1, status: 'active', table_number: null, seat_number: null,
       metadata: { ...(entry.metadata || {}), last_rebuy_at: new Date().toISOString(), last_rebuy_level: a.p_level ?? 0 },
     });
     return { data: { replayed: false, entry: { ...entry }, transaction: txn || null }, error: null };

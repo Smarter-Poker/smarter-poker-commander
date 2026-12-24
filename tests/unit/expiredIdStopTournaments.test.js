@@ -132,6 +132,7 @@ describe('tournament registration', () => {
 describe('rebuy and payout', () => {
   it('a rebuy for an expired member is refused before the charge function runs', async () => {
     const db = seed();
+    db.tables.commander_tournament_entries[0].payout_amount = null; // still playing for it
     const res = await call(rebuyHandler, { method: 'POST', query: { id: TOURN, entryId: ENTRY }, headers: await staffHeader(CASHIER), body: {} });
     expect(res.statusCode).toBe(409);
     expect(res.body.error.code).toBe('ID_EXPIRED_UPDATE_REQUIRED');

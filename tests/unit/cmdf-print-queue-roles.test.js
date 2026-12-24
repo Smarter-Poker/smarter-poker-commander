@@ -93,13 +93,18 @@ describe('queueing receipts answers the pages that queue them', () => {
     });
   }
 
-  for (const type of ['buyin', 'rebuy', 'addon', 'seat_change', 'table_break', 'chip_race', 'custom']) {
+  for (const type of ['buyin', 'addon', 'seat_change', 'table_break', 'chip_race', 'custom']) {
     it(`restricted: the cage cannot queue a ${type} receipt`, async () => {
       const res = await create(S.cashier, type);
       expect(res.statusCode).toBe(403);
       expect(jobs()).toHaveLength(1);
     });
   }
+
+  it('allowed: the cage sends a rebuy receipt to the room printer when its own did not take it', async () => {
+    expect((await create(S.cashier, 'rebuy')).statusCode).toBe(201);
+    expect((await create(S.dealer, 'rebuy')).statusCode).toBe(403);
+  });
 
   it('allowed: the cage queues payout receipts from TD Results', async () => {
     const res = await create(S.cashier, 'payout');

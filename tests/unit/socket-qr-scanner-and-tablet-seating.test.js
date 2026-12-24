@@ -237,7 +237,7 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
     expect(profile).toContain('setMember(null);');
   });
 
-  it('Cashier modal includes smart routing, Title 31 MTL/CTR alert, Re-Entry/Add-On/Rebuy, and the room seat ticket setting', () => {
+  it('Cashier modal includes smart routing, Title 31 MTL/CTR alert, Rebuy, and the room seat ticket setting', () => {
     const cashier = read('pages/commander/cashier.js');
     expect(cashier).toContain('selectMember(scannedMember, { fromQrScan: true })');
     expect(cashier).toContain("setSeatOrTournMode('register_tournament')");
@@ -247,8 +247,8 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
     const modal = readCashierWindow('registration');
     expect(modal).toContain('cashier-title31-scan-alert');
     expect(modal).toContain('/api/commander/cashier/title31');
-    expect(modal).toContain('Confirm Re-Entry');
-    expect(modal).toContain('Record Add-On');
+    expect(modal).toContain('cashier-seat-tourn-rebuy');
+    expect(modal).not.toMatch(/\/addon|Record Add-On/);
     // Seat ticket printing follows the room setting; the window has no toggle for it (2026-12-24).
     expect(modal).toContain('auto_print_seat_ticket');
     expect(modal).toContain('player_id:');

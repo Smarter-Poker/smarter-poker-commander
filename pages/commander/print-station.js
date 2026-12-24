@@ -9,6 +9,7 @@
  * - 80mm Thermal Print Test Receipt diagnostic & Web Audio new-job chime
  * - Quick Print Suite: Cash Game Seat Slip, Member Club Card w/ QR, IRS Form W-2G Receipt
  */
+import { stationPrintsJobType } from '../../src/lib/commander/roomPrinter';
 import {
   buildMemberCardPrintHtml,
   buildBatchMemberCardsHtml,
@@ -2460,7 +2461,7 @@ export default function PrintStation() {
 
   const isMine = (job) => {
     if (!stationFilterActive) return true;
-    if (station.jobTypes.length > 0 && !station.jobTypes.includes(job.job_type)) return false;
+    if (!stationPrintsJobType(station.jobTypes, job.job_type)) return false;
     if (station.tables.length === 0) return true;
     if (job.table_number === null || job.table_number === undefined) return station.includeUnrouted;
     return station.tables.includes(Number(job.table_number));

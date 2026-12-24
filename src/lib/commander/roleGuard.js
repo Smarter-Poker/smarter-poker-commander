@@ -119,5 +119,6 @@ export const PRINT_STATION_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'fl
 export const PRINT_QUEUE_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor'];
 export function mayQueuePrintJob(staff, jobType) {
   if (hasRole(staff, PRINT_QUEUE_ROLES)) return true;
-  return jobType === 'payout' && hasRole(staff, ['cashier']);
+  // The cage's payout slips, and a rebuy receipt its own printer did not take.
+  return ['payout', 'rebuy'].includes(jobType) && hasRole(staff, ['cashier']);
 }

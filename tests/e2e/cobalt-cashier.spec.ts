@@ -515,7 +515,7 @@ for (const width of [1280, 390]) {
     await cashierRoom(context, baseURL, { type: 'club' });
     const live = { id: TOURNAMENT_ID, name: 'Turbo', status: 'running', buyin_amount: 100, buyin_fee: 20, rebuy_amount: 40, addon_amount: 0,
       scheduled_start: new Date().toISOString(), play_level: 3, registration_open: false, registration_message: 'Late Registration Is Closed',
-      rebuy_open: true, addon_open: false, current_entries: 1, unpaid_prizes: 0 };
+      rebuy_open: true, reentry_open: false, current_entries: 1, unpaid_prizes: 0 };
     let rebuys = 0;
     const sent: Array<Record<string, unknown>> = [];
     await page.route(/\/tournaments\/live-today/, route => route.fulfill({ json: { success: true, data: { tournaments: [live] } } }));
@@ -525,7 +525,8 @@ for (const width of [1280, 390]) {
     await page.route(/\/entries\/entry-1\/rebuy/, async route => {
       sent.push(route.request().postDataJSON());
       rebuys += 1;
-      await route.fulfill({ json: { success: true, data: { entry_id: 'entry-1', rebuy_number: rebuys, replayed: false } } });
+      await route.fulfill({ json: { success: true, data: { entry_id: 'entry-1', player_name: 'Walk Up Wally', rebuy_number: rebuys, chips_added: 20000, cost: 40, payment_method: 'cash',
+        status: 'seated', seat_assignment: { table_number: 6, seat_number: 2 }, is_alternate: false, seat_ticket: 'TICKET', replayed: false } } });
     });
     await page.setViewportSize({ width, height: 1000 });
     await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
@@ -550,10 +551,32 @@ for (const width of [1280, 390]) {
       await expect(dialog.getByRole('button', { name: 'Card', exact: true })).toHaveCount(0);
       await dialog.getByRole('button', { name: method, exact: true }).click();
       await page.screenshot({ path: info.outputPath(`cash-or-chips-rebuy-${method}-${width}.png`) });
-      await dialog.getByRole('button', { name: /Record Rebuy/ }).click();
-      await expect(dialog.getByText('Rebuy Recorded For Walk Up Wally In Turbo')).toBeVisible();
+      await dialog.getByRole('button', { name: 'Rebuy · $40', exact: true }).click();
+      await expect(dialog.getByText('Rebuy Recorded For Walk Up Wally. Table 6, Seat 2')).toBeVisible();
+      await expect(dialog.getByTestId('cashier-rebuy-print-state')).toHaveText('Receipt Printed');
+      await expect(dialog.getByTestId('cashier-print-rebuy-btn')).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`rebuy-done-${method}-${width}.png`) });
       expect(sent.at(-1)).toMatchObject({ idempotency_key: key, payment_method: method.toLowerCase() });
       await dialog.getByTestId('cashier-next-player').click();
     }
+  });
+}
+
+for (const width of [1280, 390]) {
+  test(`the cashier chooses two or three receipt copies, never one, at ${width}px`, async ({ page, context, baseURL }, info) => {
+    await cashierRoom(context, baseURL, { type: 'club' });
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+    await settle(page);
+    await unlockIfGated(page);
+    await page.getByRole('button', { name: 'More Cashier Tools', exact: true }).click();
+    const copies = page.getByLabel('Receipt Copies To Print');
+    await expect(copies).toHaveValue('2');
+    await expect(copies.locator('option')).toHaveText(['2 · Player Copy And Dealer Copy', '3 · Player, Dealer And Cashier / Casino Copy']);
+    await copies.selectOption('3');
+    await expect(copies).toHaveValue('3');
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('commander_pos_print_settings') || '{}').receiptCopyCount)).toEqual({ tournament: 3, cashier: 3 });
+    await copies.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath(`receipt-copies-${width}.png`) });
   });
 }

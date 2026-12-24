@@ -259,7 +259,7 @@ describe('Star TSP100III WebUSB recognition & Star Graphic Mode encoder', () => 
         { label: 'Buy-In', value: '$150.00' },
       ],
       total: '$175.00',
-      footer: ['CUSTOMER COPY', 'Smarter.Poker'],
+      footer: ['PLAYER COPY', 'Smarter.Poker'],
     });
 
     expect(bytes).toBeInstanceOf(Uint8Array);
@@ -855,7 +855,7 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
       starting_chips: 20000,
     };
 
-    const classicHtml = buildBuyinReceiptHtml(potawatomi, 'CUSTOMER COPY', { templateId: 'classic-casino' });
+    const classicHtml = buildBuyinReceiptHtml(potawatomi, 'PLAYER COPY', { templateId: 'classic-casino' });
     expect(classicHtml).toContain('data-receipt-template="classic-casino"');
     expect(classicHtml).toContain('POTAWATOMI HOTEL &amp; CASINO');
     expect(classicHtml).toContain('Dealer Add On:');
@@ -863,7 +863,7 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
     expect(classicHtml).toContain('Total Buy In Amount:');
     expect(classicHtml).toContain('$ 265.00');
     expect(classicHtml).toContain('51');
-    expect(classicHtml).toContain('CUSTOMER COPY');
+    expect(classicHtml).toContain('PLAYER COPY');
 
     const firekeepers = {
       venue_name: 'FIREKEEPERS CASINO HOTEL',
@@ -884,7 +884,7 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
       staff_name: '10921',
     };
 
-    const msptHtml = buildBuyinReceiptHtml(firekeepers, 'CUSTOMER COPY', { templateId: 'championship-mspt' });
+    const msptHtml = buildBuyinReceiptHtml(firekeepers, 'PLAYER COPY', { templateId: 'championship-mspt' });
     expect(msptHtml).toContain('data-receipt-template="championship-mspt"');
     expect(msptHtml).toContain('Day 1 Flights');
     expect(msptHtml).toContain('Entry Number:');
@@ -899,7 +899,7 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
 
     const proHtml = buildBuyinReceiptHtml(
       { ...potawatomi, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
-      'CUSTOMER COPY',
+      'PLAYER COPY',
       { templateId: 'modern-high-contrast', isReprint: true }
     );
     expect(proHtml).toContain('data-receipt-template="modern-high-contrast"');
@@ -910,19 +910,19 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
     // Bilingual Spanish labels & 58mm narrow roll support
     const esLabels = getReceiptLabels('es');
     expect(esLabels.receiptTitle).toBe('RECIBO DE INSCRIPCIÓN');
-    const esHtml = buildBuyinReceiptHtml(potawatomi, 'CUSTOMER COPY', {
+    const esHtml = buildBuyinReceiptHtml(potawatomi, 'PLAYER COPY', {
       templateId: 'classic-casino',
       paperWidth: '58mm',
       lang: 'es',
     });
     expect(esHtml).toContain('size: 58mm auto');
     expect(esHtml).toContain('RECIBO DE INSCRIPCIÓN');
-    expect(esHtml).toContain('COPIA DEL CLIENTE');
+    expect(esHtml).toContain('COPIA DEL JUGADOR');
 
     // Star Graphic Mode rasterizer encodes 80mm (72 bytes/row) and 58mm (48 bytes/row) cleanly for all 3 templates
     for (const tpl of TOURNAMENT_RECEIPT_TEMPLATES) {
       const sample = buildSampleTournamentReceipt({ venueName: 'Club Commander', templateId: tpl.id });
-      const payload80 = buildBuyinThermalPayload(sample, 'CUSTOMER COPY', { templateId: tpl.id, paperWidth: '80mm' });
+      const payload80 = buildBuyinThermalPayload(sample, 'PLAYER COPY', { templateId: tpl.id, paperWidth: '80mm' });
       const bytes80 = buildStarGraphicReceipt(payload80);
       expect(Array.from(bytes80.slice(0, 4))).toEqual([0x1b, 0x2a, 0x72, 0x52]);
       expect(Array.from(bytes80.slice(-7))).toEqual([0x1b, 0x0c, 0x04, 0x1b, 0x2a, 0x72, 0x42]);
@@ -930,7 +930,7 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
       const has72ByteRow = bytes80.some((v, idx) => v === 0x62 && bytes80[idx + 1] === 72 && bytes80[idx + 2] === 0);
       expect(has72ByteRow).toBe(true);
 
-      const payload58 = buildBuyinThermalPayload(sample, 'CUSTOMER COPY', { templateId: tpl.id, paperWidth: '58mm', density: 'extra-dark' });
+      const payload58 = buildBuyinThermalPayload(sample, 'PLAYER COPY', { templateId: tpl.id, paperWidth: '58mm', density: 'extra-dark' });
       const bytes58 = buildStarGraphicReceipt(payload58);
       const has48ByteRow = bytes58.some((v, idx) => v === 0x62 && bytes58[idx + 1] === 48 && bytes58[idx + 2] === 0);
       expect(has48ByteRow).toBe(true);
@@ -1042,7 +1042,7 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
 
       // A write timeout is ambiguous. Do not resend at a discovered address or fall back to the browser.
       const tournRes = await autoPrintReceipt({
-        thermalReceipts: ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'].map((label) =>
+        thermalReceipts: ['PLAYER COPY', 'DEALER COPY', 'CASINO COPY'].map((label) =>
           buildBuyinThermalPayload(buildSampleTournamentReceipt(), label)
         ),
         title: 'Tournament Buy-In',
@@ -1053,7 +1053,7 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
       expect(rawCalls).toHaveLength(5);
       expect(rawCalls.at(-1)).toMatchObject({ host: '192.168.0.80', openDrawer: false });
       expect(getFailedPrintQueue()).toMatchObject([
-        { receiptPayload: { copyLabel: 'CASINO COPY' }, deliveryUnknown: false },
+        { receiptPayload: { copyLabel: 'CASHIER / CASINO COPY' }, deliveryUnknown: false },
         { receiptPayload: { copyLabel: 'DEALER COPY' }, deliveryUnknown: true },
       ]);
       expect(getPrintHistory().length).toBeGreaterThanOrEqual(3);
@@ -1118,11 +1118,11 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
 
     const sample = buildSampleTournamentReceipt({ templateId: 'championship-mspt' });
     const { template_id: _omitted, ...sampleWithoutTemplate } = sample;
-    const payloadDefault = buildBuyinThermalPayload(sampleWithoutTemplate, 'CUSTOMER COPY');
+    const payloadDefault = buildBuyinThermalPayload(sampleWithoutTemplate, 'PLAYER COPY');
     expect(payloadDefault.templateId).toBe('classic-casino');
-    const payload = buildBuyinThermalPayload(sample, 'CUSTOMER COPY', { templateId: 'championship-mspt' });
+    const payload = buildBuyinThermalPayload(sample, 'PLAYER COPY', { templateId: 'championship-mspt' });
     expect(payload.templateId).toBe('championship-mspt');
-    expect(() => buildBuyinReceiptHtml(sample, 'CUSTOMER COPY')).not.toThrow();
+    expect(() => buildBuyinReceiptHtml(sample, 'PLAYER COPY')).not.toThrow();
     expect(() => buildStarGraphicReceipt(payload)).not.toThrow();
     expect(() => buildThermalReceiptHtml({ id: 'tx-1', amount: 100, player_name: 'Alice' })).not.toThrow();
   });
@@ -1134,11 +1134,11 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     });
     const payloadEn = buildBuyinThermalPayload(
       { ...sample, seat_ticket: '', verification_url: '/commander/verify-receipt?t=v1.abc.def' },
-      'CUSTOMER COPY',
+      'PLAYER COPY',
       { templateId: 'championship-mspt', lang: 'en', isReprint: true }
     );
     expect(payloadEn.total).toBe('$ 1,110.00');
-    expect(payloadEn.copyLabel).toBe('CUSTOMER COPY');
+    expect(payloadEn.copyLabel).toBe('PLAYER COPY');
     expect(payloadEn.footer).toEqual([]);
     expect(payloadEn.reprintBanner).toBe('*** REPRINT ***');
     expect(payloadEn.signatureCaption).toBe('Floor / Player Initials');
@@ -1146,10 +1146,10 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
 
     const payloadEs = buildBuyinThermalPayload(
       { ...sample, seat_ticket: '', verification_url: '/commander/verify-receipt?t=v1.abc.def' },
-      'CUSTOMER COPY',
+      'PLAYER COPY',
       { templateId: 'championship-mspt', lang: 'es', isReprint: true }
     );
-    expect(payloadEs.copyLabel).toBe('COPIA DEL CLIENTE');
+    expect(payloadEs.copyLabel).toBe('COPIA DEL JUGADOR');
     expect(payloadEs.footer).toEqual([]);
     expect(payloadEs.reprintBanner).toBe('*** REIMPRESIÓN ***');
     expect(payloadEs.signatureCaption).toBe('Iniciales / Firma De Piso');
@@ -1158,7 +1158,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     // Thermal paper has room for one QR: the seat ticket takes it when present.
     const seatEs = buildBuyinThermalPayload(
       { ...sample, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
-      'CUSTOMER COPY',
+      'PLAYER COPY',
       { lang: 'es' }
     );
     expect(seatEs.qrCaption).toBe('Escanea En Tu Mesa Para Sentarte');
@@ -1171,7 +1171,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     });
     const payload = buildBuyinThermalPayload(
       { ...sample, is_alternate: true, alternate_number: '162', table_number: '', seat_number: '' },
-      'CUSTOMER COPY',
+      'PLAYER COPY',
       { templateId: 'championship-mspt', paperWidth: '58mm', lang: 'es', isReprint: true }
     );
     const bytes58 = buildEscPosReceipt(payload);
@@ -1180,11 +1180,11 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     expect(text58).toContain('Day 1A Flight');
     expect(text58).toContain('162');
     expect(text58).toContain('$ 1,110.00');
-    expect(text58).toContain('COPIA DEL CLIENTE');
+    expect(text58).toContain('COPIA DEL JUGADOR');
     expect(text58).toContain('--------------------------------');
     expect(text58).not.toContain('------------------------------------------');
 
-    const payload80 = buildBuyinThermalPayload(sample, 'CUSTOMER COPY', { templateId: 'classic-casino', paperWidth: '80mm' });
+    const payload80 = buildBuyinThermalPayload(sample, 'PLAYER COPY', { templateId: 'classic-casino', paperWidth: '80mm' });
     const text80 = new TextDecoder('latin1').decode(buildEscPosReceipt(payload80));
     expect(text80).toContain('------------------------------------------');
   });
@@ -1275,10 +1275,10 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
 
     try {
       const tx = { id: 'tx-cage-99', type: 'buy_in', player_name: 'Bob Cage', amount: 500, payment_method: 'cash' };
-      const html58 = buildThermalReceiptHtml(tx, { venueName: 'Club', isReprint: true, copies: ['CUSTOMER COPY', 'HOUSE COPY'] });
+      const html58 = buildThermalReceiptHtml(tx, { venueName: 'Club', isReprint: true, copies: ['PLAYER COPY', 'HOUSE COPY'] });
       expect(html58).toContain('size: 58mm auto');
       expect(html58).toContain('*** REPRINT ***');
-      expect(html58).toContain('CUSTOMER COPY');
+      expect(html58).toContain('PLAYER COPY');
       expect(html58).toContain('HOUSE COPY');
 
       // Original print -> Cage desk IP, 2 copies, drawer kick ONLY on 2nd copy
@@ -1288,24 +1288,24 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
       expect(rawCalls[0]).toMatchObject({ host: '192.168.0.81', openDrawer: false });
       expect(rawCalls[1]).toMatchObject({ host: '192.168.0.81', openDrawer: true });
 
-      // Reprint from modal -> bypasses dedupe, prints 1 copy, NEVER kicks cash drawer!
+      // Reprint from modal -> bypasses dedupe, prints the desk's copies (never fewer than two), NEVER kicks cash drawer!
       const okReprint = await autoPrintThermalReceipt(tx, { venueName: 'Club', isReprint: true });
       expect(okReprint).toBe(true);
-      expect(rawCalls).toHaveLength(3);
-      expect(rawCalls[2]).toMatchObject({ host: '192.168.0.81', openDrawer: false });
+      expect(rawCalls).toHaveLength(4);
+      for (const call of rawCalls.slice(2)) expect(call).toMatchObject({ host: '192.168.0.81', openDrawer: false });
     } finally {
       delete window.clubCommanderLanPrinter;
     }
   });
 
-  it('expands dualCopyTournament for normal buy-ins (thermal + HTML) while disableDualCopy keeps sample prints single-copy', async () => {
+  it('prints two copies of normal buy-ins (thermal + HTML) while disableDualCopy keeps sample prints single-copy', async () => {
     setPosPrintSettings({ dualCopyTournament: true });
     const sample = { ...buildSampleTournamentReceipt({ templateId: 'classic-casino' }), copy_label: undefined };
 
     const dualHtml = buildBuyinReceiptsHtml([sample]);
     expect((dualHtml.match(/class="receipt\b/g) || []).length).toBe(2);
-    expect(dualHtml).toContain('CUSTOMER COPY');
-    expect(dualHtml).toContain('HOUSE COPY');
+    expect(dualHtml).toContain('PLAYER COPY');
+    expect(dualHtml).toContain('DEALER COPY');
 
     const rawCalls = [];
     window.clubCommanderLanPrinter = {
@@ -1326,8 +1326,8 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
 
       // Normal tournament buy-in -> 2 copies!
       await autoPrintReceipt({
-        html: buildBuyinReceiptHtml(sample, 'CUSTOMER COPY'),
-        thermalReceipts: [buildBuyinThermalPayload(sample, 'CUSTOMER COPY')],
+        html: buildBuyinReceiptHtml(sample, 'PLAYER COPY'),
+        thermalReceipts: [buildBuyinThermalPayload(sample, 'PLAYER COPY')],
         title: 'Buy-In',
         role: 'tournament',
         receiptKind: 'buyin',
@@ -1336,8 +1336,8 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
 
       // Sample print with disableDualCopy: true -> 1 copy only!
       await autoPrintReceipt({
-        html: buildBuyinReceiptHtml(sample, 'CUSTOMER COPY'),
-        thermalReceipts: [buildBuyinThermalPayload(sample, 'CUSTOMER COPY')],
+        html: buildBuyinReceiptHtml(sample, 'PLAYER COPY'),
+        thermalReceipts: [buildBuyinThermalPayload(sample, 'PLAYER COPY')],
         title: 'Sample',
         role: 'tournament',
         receiptKind: 'buyin',
@@ -1418,7 +1418,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     const sample = buildSampleTournamentReceipt({ templateId: 'championship-mspt' });
     const payload = buildBuyinThermalPayload(
       { ...sample, is_alternate: true, alternate_number: '162', table_number: '', seat_number: '' },
-      'CUSTOMER COPY',
+      'PLAYER COPY',
       { templateId: 'championship-mspt', lang: 'es', isReprint: true }
     );
     const html = buildThermalPayloadFallbackHtml(payload, { isReprint: true });
@@ -1426,7 +1426,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     expect(html).toContain('*** REIMPRESIÓN ***');
     expect(html).toContain('162');
     expect(html).toContain('$ 1,110.00');
-    expect(html).toContain('COPIA DEL CLIENTE');
+    expect(html).toContain('COPIA DEL JUGADOR');
     // Plain print law: no dark backgrounds or gradients
     expect(html).not.toMatch(/background\s*:\s*(#0|#1|#2|black|navy|linear-gradient)/i);
   });
@@ -1635,7 +1635,7 @@ describe('Phase 7: Casino POS & Print Suite v2.0 Permanent Regression Suite', ()
     // 1. Happy path: 2 slips streamed in ONE printRawBatch socket call with buzzer + openDrawerOnLast
     const batchRes = await printReceiptsDirect(
       [
-        { venueName: 'Club', title: 'BUY-IN', copyLabel: 'CUSTOMER COPY', lines: ['A'] },
+        { venueName: 'Club', title: 'BUY-IN', copyLabel: 'PLAYER COPY', lines: ['A'] },
         { venueName: 'Club', title: 'BUY-IN', copyLabel: 'HOUSE COPY', lines: ['A'] },
       ],
       { isRemoteQueue: true, openDrawer: true, title: 'Batch Buy-In' }
@@ -1652,7 +1652,7 @@ describe('Phase 7: Casino POS & Print Suite v2.0 Permanent Regression Suite', ()
     failPrimary = true;
     const failoverRes = await printReceiptsDirect(
       [
-        { venueName: 'Club', title: 'BUY-IN', copyLabel: 'CUSTOMER COPY', lines: ['B'] },
+        { venueName: 'Club', title: 'BUY-IN', copyLabel: 'PLAYER COPY', lines: ['B'] },
         { venueName: 'Club', title: 'BUY-IN', copyLabel: 'HOUSE COPY', lines: ['B'] },
       ],
       { title: 'Failover Buy-In' }
@@ -1665,7 +1665,7 @@ describe('Phase 7: Casino POS & Print Suite v2.0 Permanent Regression Suite', ()
     failSecondary = true;
     const spoolRes = await printReceiptsDirect(
       [
-        { venueName: 'Club', title: 'BUY-IN', copyLabel: 'CUSTOMER COPY', lines: ['C'] },
+        { venueName: 'Club', title: 'BUY-IN', copyLabel: 'PLAYER COPY', lines: ['C'] },
         { venueName: 'Club', title: 'BUY-IN', copyLabel: 'HOUSE COPY', lines: ['C'] },
       ],
       { title: 'Spool Buy-In' }
