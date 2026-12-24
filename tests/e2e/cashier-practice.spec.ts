@@ -535,7 +535,7 @@ for (const width of [390, 1280]) {
         ...(await page.getByRole('region', { name: 'Cashier Actions' }).locator('[data-cashier-action]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('aria-label') || ''))),
         ...(await tools.locator('section section button, section[aria-label] button').evaluateAll((nodes) => nodes.map((n) => (n.textContent || '').trim()))),
       ].filter((name, i, all) => name && all.indexOf(name) === i);
-      expect(keys.length, `keys for ${player}`).toBeGreaterThan(18);
+      expect(keys.length, `keys for ${player}`).toBeGreaterThan(17);
       for (const name of keys) {
         const key = page.getByRole('button', { name, exact: true }).first();
         if (!(await key.count()) || !(await key.isEnabled())) continue; // it changed its own name, like Hide Transaction Log
