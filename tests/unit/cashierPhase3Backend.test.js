@@ -452,11 +452,10 @@ describe('Item 5: Atomic Two-Leg Split-Tender Support & 4-Way Reconciliation Tie
   it('validates split_tender legs, writes deterministic split rows, settles comp leg only, replays idempotently, and ties out all 4 nightly legs to 0.00 cents', async () => {
     // Unbalanced split tender -> 400 UNBALANCED_SPLIT_TENDER
     for (const badSplit of [
-      [{ method: 'cash', amount: 100 }, { method: 'card', amount: 150 }],
+      [{ method: 'cash', amount: 100 }, { method: 'chips', amount: 150 }],
       [{ method: 'cash', amount: 150 }, { method: 'cash', amount: 150 }],
       [{ method: 'cash', amount: 300 }],
-      [{ method: 'cash', amount: 0 }, { method: 'card', amount: 300 }],
-      [{ method: 'invalid', amount: 100 }, { method: 'cash', amount: 200 }],
+      [{ method: 'cash', amount: 0 }, { method: 'chips', amount: 300 }],
     ]) {
       const badRes = await postCashier({
         amount: 300,
@@ -464,6 +463,11 @@ describe('Item 5: Atomic Two-Leg Split-Tender Support & 4-Way Reconciliation Tie
       });
       expect(badRes.statusCode).toBe(400);
       expect(badRes.body.code).toBe('UNBALANCED_SPLIT_TENDER');
+    }
+    // A leg that is not cash or chips is refused, never filed as something else.
+    for (const method of ['invalid', 'card']) {
+      const badPay = await postCashier({ amount: 300, split_tender: [{ method, amount: 100 }, { method: 'cash', amount: 200 }] });
+      expect([badPay.statusCode, badPay.body.code]).toEqual([400, 'INVALID_PAYMENT_METHOD']);
     }
 
     // Valid $300 split: $200 cash + $100 comp for MEMBER_ACTIVE (who has $150 comp_balance)

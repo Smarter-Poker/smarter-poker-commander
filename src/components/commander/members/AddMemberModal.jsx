@@ -83,7 +83,7 @@ import {
   hydrateMemberCardPrefsFromSettings,
   normalizeCardThemePref,
 } from '../../../lib/commander/memberCardPrint';
-import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
+import { BUY_IN_PAYMENT_METHOD_OPTIONS, CASH_TX_PAYMENT_METHOD_OPTIONS, buyInPaymentMethod } from '../../../lib/commander/paymentMethods';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import DeskDisplayPairControl from './DeskDisplayPairControl';
 import QuickRenewPanel from './QuickRenewPanel';
@@ -4282,7 +4282,12 @@ export default function AddMemberModal({
                     <MemberBundleAddon
                       venueId={venueId}
                       value={bundleAddon}
-                      onChange={(next) => { setBundleAddon(next); setError(''); }}
+                      onChange={(next) => {
+                        setBundleAddon(next);
+                        setError('');
+                        // A tournament entry is paid in cash or chips, never a card.
+                        if (next?.kind === 'tournament') setPaymentMethod((m) => buyInPaymentMethod(m) || 'cash');
+                      }}
                       disabled={submitting}
                     />
 
@@ -4290,7 +4295,7 @@ export default function AddMemberModal({
                     <div>
                       <label className="block text-xs text-[#BDD0E2] mb-1.5">Payment Method *</label>
                       <div className="grid grid-cols-4 gap-1.5">
-                        {CASH_TX_PAYMENT_METHOD_OPTIONS.map((m) => (
+                        {(bundleAddon?.kind === 'tournament' ? BUY_IN_PAYMENT_METHOD_OPTIONS : CASH_TX_PAYMENT_METHOD_OPTIONS).map((m) => (
                           <SatinButton
                             key={m.value}
                             variant={paymentMethod === m.value ? 'primary' : 'secondary'}

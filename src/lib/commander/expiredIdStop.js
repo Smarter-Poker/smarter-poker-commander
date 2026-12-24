@@ -188,7 +188,7 @@ export const OVERRIDE_NOT_RECORDED = Object.freeze({
  * placed on these rows; the audit row (with the operation key) records it.
  */
 export async function refuseTournamentChargeIfIdExpired(supabase, req, res, {
-  venueId, entry, staff, type, amount, operationKey = null, route = null,
+  venueId, entry, staff, type, amount, paymentMethod = 'cash', operationKey = null, route = null,
 } = {}) {
   if (!(Number(amount) > 0)) return false;
   const send = (status, code, message) => {
@@ -211,7 +211,7 @@ export async function refuseTournamentChargeIfIdExpired(supabase, req, res, {
   const approving = reason.supplied ? await resolveApprovingStaff(req, staff) : { staff };
   if (approving.error) return send(approving.error.status, 'MANAGER_APPROVAL_REQUIRED', approving.error.message);
   const stop = await checkExpiredIdStop(supabase, {
-    venueId, memberId, type, paymentMethods: ['cash'], body: req?.body, approvingStaff: approving.staff,
+    venueId, memberId, type, paymentMethods: [paymentMethod], body: req?.body, approvingStaff: approving.staff,
     // Callers skip this on a replay too (isReplay); the charge key is the ledger key.
     recordedKey: operationKey,
   });

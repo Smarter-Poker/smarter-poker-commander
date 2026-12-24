@@ -55,6 +55,22 @@ export const CASH_TX_PAYMENT_METHODS = Object.freeze(
 );
 
 /**
+ * How a player pays to play: cash or chips, never a card (owner, 2026-12-24).
+ * Cash game buy-ins, tournament entries, rebuys and add-ons. Memberships, table
+ * time and payouts keep the full list above.
+ */
+export const BUY_IN_PAYMENT_METHODS = Object.freeze(['cash', 'chips']);
+export const BUY_IN_PAYMENT_METHOD_OPTIONS = Object.freeze(
+  CASH_TX_PAYMENT_METHOD_OPTIONS.filter(o => BUY_IN_PAYMENT_METHODS.includes(o.value))
+);
+export const BUY_IN_PAYMENT_TEXT = 'Buy-Ins Are Paid In Cash Or Chips';
+/** The method a buy-in is filed under, or null when it is not one a player can pay with. Blank is cash. */
+export function buyInPaymentMethod(value) {
+  const v = String(value ?? '').trim().toLowerCase() || DEFAULT_PAYMENT_METHOD;
+  return BUY_IN_PAYMENT_METHODS.includes(v) ? v : null;
+}
+
+/**
  * What an unspecified method is filed as. The column is nullable, but every
  * writer in this repo has always defaulted rather than storing NULL, and the
  * reconciliation's by-method breakdown reads better with a real bucket.

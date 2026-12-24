@@ -572,3 +572,51 @@ test('station hero wires live station/shift/drawer badges, embedded PageHelp, op
   await pinBanner.getByRole('button', { name: 'Lock Cached Staff PIN' }).click();
   await expect(pinBanner).toHaveCount(0);
 });
+
+for (const width of [1280, 390]) {
+  test(`a buy-in and a rebuy are paid in cash or chips, never a card, at ${width}px`, async ({ page, context, baseURL }, info) => {
+    await cashierRoom(context, baseURL, { type: 'club' });
+    const live = { id: TOURNAMENT_ID, name: 'Turbo', status: 'running', buyin_amount: 100, buyin_fee: 20, rebuy_amount: 40, addon_amount: 0,
+      scheduled_start: new Date().toISOString(), play_level: 3, registration_open: false, registration_message: 'Late Registration Is Closed',
+      rebuy_open: true, addon_open: false, current_entries: 1, unpaid_prizes: 0 };
+    let rebuys = 0;
+    const sent: Array<Record<string, unknown>> = [];
+    await page.route(/\/tournaments\/live-today/, route => route.fulfill({ json: { success: true, data: { tournaments: [live] } } }));
+    await page.route(new RegExp(`/tournaments/${TOURNAMENT_ID}/entries\\?`), route => route.fulfill({ json: { success: true, data: { entries: [
+      { id: 'entry-1', tournament_id: TOURNAMENT_ID, player_name: 'Walk Up Wally', status: 'active', table_number: 3, seat_number: 5, addon_taken: true, rebuy_count: rebuys, metadata: {} },
+    ] } } }));
+    await page.route(/\/entries\/entry-1\/rebuy/, async route => {
+      sent.push(route.request().postDataJSON());
+      rebuys += 1;
+      await route.fulfill({ json: { success: true, data: { entry_id: 'entry-1', rebuy_number: rebuys, replayed: false } } });
+    });
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+    await settle(page);
+    await unlockIfGated(page);
+
+    await page.getByRole('button', { name: 'Cash Game Buy In', exact: true }).click();
+    const buyIn = page.locator('[data-satin-dialog="cashier-buy-in"]');
+    await expect(buyIn.getByRole('button', { name: 'Chips', exact: true })).toBeVisible();
+    await expect(buyIn.getByRole('button', { name: /^(Card|Credit|Comp|Transfer|Marker|Other)$/ })).toHaveCount(0);
+    await buyIn.getByRole('button', { name: '$100', exact: true }).click();
+    await buyIn.getByTestId('cashier-split-tender-toggle').click();
+    await buyIn.getByLabel('Chips Amount').fill('35');
+    await expect(buyIn.getByTestId('cashier-split-tender-summary')).toContainText('Chips');
+    await page.screenshot({ path: info.outputPath(`cash-or-chips-buy-in-${width}.png`) });
+    await buyIn.getByRole('button', { name: 'Close Buy-In Modal' }).click();
+
+    await page.getByRole('button', { name: 'Rebuy For Turbo', exact: true }).click();
+    const dialog = page.locator('[data-satin-dialog="cashier-seat-and-tournament"]');
+    for (const [method, key] of [['Chips', 'rebuy-entry-1-0'], ['Cash', 'rebuy-entry-1-1']]) {
+      await dialog.getByRole('button', { name: /Walk Up Wally/ }).click();
+      await expect(dialog.getByRole('button', { name: 'Card', exact: true })).toHaveCount(0);
+      await dialog.getByRole('button', { name: method, exact: true }).click();
+      await page.screenshot({ path: info.outputPath(`cash-or-chips-rebuy-${method}-${width}.png`) });
+      await dialog.getByRole('button', { name: /Record Rebuy/ }).click();
+      await expect(dialog.getByText('Rebuy Recorded For Walk Up Wally In Turbo')).toBeVisible();
+      expect(sent.at(-1)).toMatchObject({ idempotency_key: key, payment_method: method.toLowerCase() });
+      await dialog.getByTestId('cashier-next-player').click();
+    }
+  });
+}

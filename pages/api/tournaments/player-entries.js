@@ -23,7 +23,7 @@
  * that belong to that venue. Ids for another venue's tournaments are ignored.
  *
  * Response: { success, data: { entries: { [tournament_id]: {
- *   entry_id, status, table_number, seat_number, addon_taken } } } }
+ *   entry_id, status, table_number, seat_number, addon_taken, rebuy_count } } } }
  * One entry per tournament: the live one if there is one, otherwise the most
  * recent eliminated one (eligible for re-entry). Cancelled and voided entries
  * are not returned. A tournament with no entry for the player has no key.
@@ -49,7 +49,7 @@ const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OPEN_STATUSES = ['scheduled', 'registration', 'running', 'paused'];
 const NOT_AN_ENTRY = new Set(['cancelled', 'voided']);
-const ENTRY_COLUMNS = 'id, tournament_id, status, table_number, seat_number, addon_taken, registered_at';
+const ENTRY_COLUMNS = 'id, tournament_id, status, table_number, seat_number, addon_taken, rebuy_count, registered_at';
 
 let _supabase = null;
 function getSupabase() {
@@ -88,6 +88,7 @@ export function pickEntryPerTournament(rows) {
       table_number: row.table_number ?? null,
       seat_number: row.seat_number ?? null,
       addon_taken: Boolean(row.addon_taken),
+      rebuy_count: Number(row.rebuy_count) || 0,
     };
   }
   return out;

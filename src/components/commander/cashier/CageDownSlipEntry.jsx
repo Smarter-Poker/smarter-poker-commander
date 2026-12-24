@@ -22,7 +22,7 @@ import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { readJson } from '../../../lib/commander/apiShape';
 import { MANAGER_ROLES, hasRole } from '../../../lib/commander/roleGuard';
 import {
-  CAGE_DOWN_MAX_ROW, CAGE_DOWN_METHODS, CAGE_DOWN_TYPES, CAGE_DOWN_TYPE_LABELS, normalizeCageDownSerial,
+  CAGE_DOWN_MAX_ROW, CAGE_DOWN_TYPES, CAGE_DOWN_TYPE_LABELS, cageDownMethodsFor, normalizeCageDownSerial,
 } from '../../../lib/commander/cashier/cageDownSlip';
 
 const METHOD_LABELS = { cash: 'Cash', card: 'Card', chips: 'Chips', transfer: 'Transfer', other: 'Other' };
@@ -264,7 +264,7 @@ export default function CageDownSlipEntry() {
 
                   <label className="flex flex-col gap-1 text-sm">
                     Type
-                    <SatinSelect value={form.type} onChange={set('type')}>
+                    <SatinSelect value={form.type} onChange={(e) => { const type = e.target.value; setForm((prev) => ({ ...prev, type, method: cageDownMethodsFor(type).includes(prev.method) ? prev.method : 'cash' })); }}>
                       {CAGE_DOWN_TYPES.map((t) => <option key={t} value={t}>{CAGE_DOWN_TYPE_LABELS[t]}</option>)}
                     </SatinSelect>
                   </label>
@@ -275,7 +275,7 @@ export default function CageDownSlipEntry() {
                   <label className="flex flex-col gap-1 text-sm">
                     Tender
                     <SatinSelect value={form.method} onChange={set('method')}>
-                      {CAGE_DOWN_METHODS.map((m) => <option key={m} value={m}>{METHOD_LABELS[m]}</option>)}
+                      {cageDownMethodsFor(form.type).map((m) => <option key={m} value={m}>{METHOD_LABELS[m]}</option>)}
                     </SatinSelect>
                   </label>
                   <label className="flex flex-col gap-1 text-sm">

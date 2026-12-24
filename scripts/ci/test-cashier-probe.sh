@@ -48,8 +48,8 @@ grep -q fn_commander_desk_patch "$scratch/desk.sql" || { echo 'fn_commander_desk
 # The paid rebuy and add-on (the cash row, its member tag and the key replay)
 # and seeding adoption, exactly as their migrations define them (2026-12-22).
 fn_from() { awk -v name="FUNCTION public.$1(" 'index($0, name){f=1} f{print} f&&/^\$function\$;/{exit}' "$2"; }
-fn_from commander_txn_tournament_rebuy supabase/migrations/20261218024235_commander_cash_rows_carry_member.sql > "$scratch/rebuy.sql"
-fn_from commander_txn_tournament_addon supabase/migrations/20261218024235_commander_cash_rows_carry_member.sql > "$scratch/addon.sql"
+fn_from commander_txn_tournament_rebuy supabase/migrations/20261224190000_commander_rebuy_paid_in_chips.sql > "$scratch/rebuy.sql"
+fn_from commander_txn_tournament_addon supabase/migrations/20261224190000_commander_rebuy_paid_in_chips.sql > "$scratch/addon.sql"
 fn_from commander_adopt_live_entry supabase/migrations/20261218160712_commander_seeding_adopts_live_entry.sql > "$scratch/adopt.sql"
 for f in rebuy addon adopt; do
   grep -q '^\$function\$;' "$scratch/$f.sql" || { echo "$f function not found in its migration" >&2; exit 1; }

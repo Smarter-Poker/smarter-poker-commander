@@ -12,16 +12,18 @@
  *
  * All arithmetic is in cents.
  */
-import { normalizeCashTxPaymentMethod } from './paymentMethods';
+import { BUY_IN_PAYMENT_TEXT, normalizeCashTxPaymentMethod } from './paymentMethods';
 
 const cents = (value) => Math.max(0, Math.round((Number(value) || 0) * 100));
 const dollars = (n) => n / 100;
 
-/** Tender types on the split screen -> methods the ledger column accepts. */
-const TENDER_METHODS = Object.freeze({
-  cash: 'cash', chips: 'chips', comp: 'comp', wire: 'transfer', player_bank: 'credit', check: 'other', voucher: 'other',
-});
-export const tenderPaymentMethod = (type) => TENDER_METHODS[String(type || 'cash').toLowerCase()] || 'other';
+/**
+ * Tender types on the split screen -> methods the ledger column accepts. Cash and
+ * chips are money (owner, 2026-12-24); a voucher is paper that stands for a seat.
+ * Anything else is refused: a type this list did not know used to be filed as 'other'.
+ */
+const TENDER_METHODS = Object.freeze({ cash: 'cash', chips: 'chips', voucher: 'other' });
+export const tenderPaymentMethod = (type) => TENDER_METHODS[String(type || 'cash').toLowerCase()] || null;
 
 /**
  * @param tenders [{ type, amount }] of a split payment, or null for one method
@@ -48,6 +50,7 @@ export function settleBuyIn({ tournament, paymentMethod, discount = 0, voucherVa
         amount -= covered;
       }
       const method = tenderPaymentMethod(tender.type);
+      if (!method) return { error: { code: 'INVALID_PAYMENT_METHOD', message: BUY_IN_PAYMENT_TEXT } };
       if (amount > 0) paid.set(method, (paid.get(method) || 0) + amount);
     }
     const total = [...paid.values()].reduce((sum, n) => sum + n, 0);

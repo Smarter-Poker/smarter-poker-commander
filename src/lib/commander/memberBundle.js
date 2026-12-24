@@ -7,7 +7,6 @@
  * tournament buy-in, and commander_purchase_membership re-checks the plan.
  */
 
-import { registrationRefusal } from './registrationWindow';
 import { isIdExpired } from './memberIdExpiry';
 
 export const BUNDLE_KINDS = Object.freeze(['seat_time', 'tournament']);
@@ -64,10 +63,10 @@ export function tournamentBuyInTotal(tournament) {
   return roundMoney((Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0));
 }
 
-/** Tournaments a bundle can enter: open for a buy-in (registrationWindow.js) with a price. */
+/** Tournaments a bundle can enter: rows of the Cashier's live list (tournaments/live-today) taking entries now, with a price. */
 export function bundleOpenTournaments(list) {
   return (Array.isArray(list) ? list : []).filter((t) => t && t.id
-    && !registrationRefusal(t)
+    && t.registration_open === true
     && tournamentBuyInTotal(t) > 0);
 }
 

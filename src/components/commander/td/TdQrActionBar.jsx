@@ -22,11 +22,9 @@ import {
 } from '../../../lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 import { ticketRefusal, ticketSummary } from '../../../lib/commander/ticketScan';
+import { tournamentChargeBody } from '../../../lib/commander/tournamentChargeKey';
 import { SatinButton, SatinChip } from '../shared/Satin';
-
-function makeIdemKey(prefix, id) {
-  return `${prefix}_${id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-}
+import CashOrChips from '../shared/CashOrChips';
 
 export default function TdQrActionBar({
   tournamentId,
@@ -38,6 +36,7 @@ export default function TdQrActionBar({
   const router = useRouter();
   const [scannedMember, setScannedMember] = useState(null);
   const [entry, setEntry] = useState(null);
+  const [paidWith, setPaidWith] = useState('cash');
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -230,14 +229,14 @@ export default function TdQrActionBar({
           player_name: fullName,
           ...(scannedMember.phone ? { player_phone: scannedMember.phone } : {}),
           ...(kind === 'reentry' && entryId ? { reentry_of: entryId, is_reentry: true } : {}),
-          payment_method: 'cash',
+          payment_method: paidWith,
         };
       } else if (kind === 'rebuy' && entryId) {
         url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/entries/${encodeURIComponent(entryId)}/rebuy`;
-        body = { idempotency_key: makeIdemKey('td_rebuy', entryId) };
+        body = tournamentChargeBody('rebuy', entry, paidWith);
       } else if (kind === 'addon' && entryId) {
         url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/entries/${encodeURIComponent(entryId)}/addon`;
-        body = { idempotency_key: makeIdemKey('td_addon', entryId) };
+        body = tournamentChargeBody('addon', entry, paidWith);
       } else if (kind === 'eliminate' && entryId) {
         // A scan identifies the busted entry only. Confirm the same-table
         // winner against the full roster before submitting a mystery bust.
@@ -265,12 +264,14 @@ export default function TdQrActionBar({
       const d = apiData(json);
       playScanTone('success');
       if (d.entry) setEntry(d.entry);
+      else if (kind === 'rebuy') setEntry((prev) => prev ? { ...prev, rebuy_count: d.rebuy_number ?? (Number(prev.rebuy_count) || 0) + 1 } : prev);
+      else if (kind === 'addon') setEntry((prev) => prev ? { ...prev, addon_taken: true } : prev);
       else if (kind === 'eliminate') setEntry((prev) => prev ? { ...prev, status: 'eliminated' } : prev);
       const labels = {
         register: `Registered ${fullName}`,
         reentry: `Re-Entered ${fullName}`,
-        rebuy: `Rebuy Recorded For ${fullName}`,
-        addon: `Add-On Recorded For ${fullName}`,
+        rebuy: `${d.replayed ? 'Rebuy Was Already Recorded' : 'Rebuy Recorded'} For ${fullName}`,
+        addon: `${d.replayed ? 'Add-On Was Already Recorded' : 'Add-On Recorded'} For ${fullName}`,
         eliminate: `Eliminated ${fullName}`,
       };
       setStatusMsg(labels[kind] || 'Updated');
@@ -405,7 +406,8 @@ export default function TdQrActionBar({
             )}
 
             {scannedMember && (
-              <div className="flex flex-wrap gap-2 mt-2.5">
+              <div className="flex flex-wrap items-center gap-2 mt-2.5">
+                <CashOrChips value={paidWith} onChange={setPaidWith} disabled={busy} className="basis-full" />
                 {!entry && (
                   <SatinButton type="button" variant="primary" size="sm" disabled={busy} onClick={() => runAction('register')}>
                     {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5 mr-1 inline" />}

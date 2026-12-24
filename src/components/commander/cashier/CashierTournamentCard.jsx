@@ -11,6 +11,12 @@ export function canEnter(t, entry) {
   return Boolean(t?.registration_open) && (!entry || ENDED.has(String(entry.status || '').toLowerCase()));
 }
 
+/** The player is in, and the event is selling a rebuy or the add-on. */
+export function canCharge(t, entry) {
+  const isIn = Boolean(entry) && !ENDED.has(String(entry.status || '').toLowerCase());
+  return isIn && Boolean(t?.rebuy_open || (t?.addon_open && !entry.addon_taken));
+}
+
 export default function CashierTournamentCard({
   t, onlyOne, entry, selectedPlayer, walkUp, submitting, handleQuickRegisterTournament, handleEntryRebuyOrAddon,
 }) {
@@ -32,7 +38,6 @@ export default function CashierTournamentCard({
         )}
         {isEliminated && <p className={dlg.eventNote}>{t.registration_open ? 'Out Of This Tournament. Can Re-Enter' : 'Out Of This Tournament'}</p>}
         {!isIn && !t.registration_open && <p className={dlg.eventNote}>{t.registration_message}</p>}
-        {(rebuy || addon) && <p className={dlg.eventMeta}>Rebuys And Add-Ons Are Recorded As Cash</p>}
       </div>
       {(rebuy || addon || canEnter(t, entry)) && (
         <div className={dlg.eventActions}>

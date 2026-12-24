@@ -24,7 +24,8 @@ import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
 import { classifyHardwareScan, extractSatelliteVoucherToken } from '../../../lib/commander/hardwareWedge';
 import { ticketSummary } from '../../../lib/commander/ticketScan';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
-import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
+import { BUY_IN_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
+import { tournamentChargeBody } from '../../../lib/commander/tournamentChargeKey';
 import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
 import { formatSeatAssignmentSlip, autoPrintReceipt } from '../../../lib/commander/receiptTemplates';
 import {
@@ -35,12 +36,12 @@ import {
 import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
 import dlg from './CashierDialogs.module.css';
 import CashierPlayerLookup from './CashierPlayerLookup';
-import CashierTournamentCard, { canEnter } from './CashierTournamentCard';
+import CashierTournamentCard, { canCharge, canEnter } from './CashierTournamentCard';
 import CashierEventRoster from './CashierEventRoster';
 import CashierRegistrationSelectedBanner from './CashierRegistrationSelectedBanner';
 import {
   WALK_UP_NAME_MIN_CHARS, memberSearchRefusal, newRegistrationKey, registrationEntrant, registrationAttemptSignature, entrantFor,
-  registrationAlerts, chargeKeyFor, settleChargeKey,
+  registrationAlerts,
 } from './cashierRegistrationRules';
 import { extractErrorMessage } from './cashierUtils';
 import { isIdExpiredStop, idExpiredOverrideFields } from './expiredIdStopClient';
@@ -636,12 +637,10 @@ export default function CashierSeatAndTournamentModal({
       const res = await commanderFetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(idOverride?.staff?.sig ? { 'x-staff-override': JSON.stringify(idOverride.staff) } : {}) },
-        body: JSON.stringify({ idempotency_key: chargeKeyFor(kind, entryId), ...idExpiredOverrideFields(idOverride) }),
+        body: JSON.stringify({ ...tournamentChargeBody(kind, entry, payMethod), ...idExpiredOverrideFields(idOverride) }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
-        // A refusal recorded nothing; a server error or timeout may have, so its key is kept.
-        if (registrationAnswerSettles({ ok: res.ok, status: res.status, success: json?.success })) settleChargeKey(kind, entryId);
         playScanTone('error');
         setErrorMsg(extractErrorMessage(json, kind === 'addon' ? 'Add-On Failed' : 'Rebuy Failed'));
         if (isIdExpiredStop(json) && onIdExpiredStop) {
@@ -653,8 +652,12 @@ export default function CashierSeatAndTournamentModal({
         }
         return;
       }
-      settleChargeKey(kind, entryId);
-      const replayed = Boolean(json?.replayed || apiData(json)?.replayed);
+      const saved = apiData(json);
+      const replayed = Boolean(json?.replayed || saved?.replayed);
+      // The list this player was picked from is older than this charge: the next rebuy needs the new count.
+      setRosterPick((pick) => (pick && String(pick.entry.id) === String(entryId)
+        ? { ...pick, entry: { ...pick.entry, ...(kind === 'addon' ? { addon_taken: true } : { rebuy_count: saved?.rebuy_number ?? (Number(entry.rebuy_count) || 0) + 1 }) } }
+        : pick));
       const label = `${kind === 'addon' ? 'Add-On' : 'Rebuy'} ${replayed ? 'Was Already Recorded' : 'Recorded'}`;
       const text = `${label} For ${playerDisplayName} In ${tournament.name || 'Tournament'}`;
       const amt = kind === 'addon' ? Number(tournament.addon_amount || 0) : Number(tournament.rebuy_amount || 0);
@@ -710,7 +713,7 @@ export default function CashierSeatAndTournamentModal({
     : t.registration_open || (entryIn(t) && entryIn(t).status !== 'eliminated')));
   const focused = focusTournamentId ? shown[0] || null : null;
   const hasPlayer = Boolean(selectedPlayer || walkUp);
-  const takingPayment = hasPlayer && shown.some((t) => canEnter(t, entryIn(t)));
+  const takingPayment = hasPlayer && shown.some((t) => canEnter(t, entryIn(t)) || canCharge(t, entryIn(t)));
   const pickingFromEvent = rebuying && focused && (!selectedPlayer || changingPlayer);
   const title = rebuying ? 'Rebuy Or Add-On' : 'Tournament Registration';
 
@@ -796,7 +799,7 @@ export default function CashierSeatAndTournamentModal({
                 <label className={`${dlg.label} ${dlg.tLabel}`}>Payment Method</label>
               </div>
               <div className={`${dlg.methods} ${dlg.tMethods}`}>
-                {CASH_TX_PAYMENT_METHOD_OPTIONS.map((pm) => (
+                {BUY_IN_PAYMENT_METHOD_OPTIONS.map((pm) => (
                   <SatinChip
                     key={pm.value}
                     selected={payMethod === pm.value}

@@ -299,11 +299,11 @@ describe('Double-submit protection (idempotency_key)', () => {
     await screen.findByText('Nightly');
     fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
     await screen.findByRole('alert');
-    fireEvent.click(screen.getByText('Card'));
+    fireEvent.click(screen.getByText('Chips'));
     fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
     await waitFor(() => expect(keys()).toHaveLength(2));
     expect(keys()[1]).toBe(keys()[0]);
-    expect(JSON.parse(callsTo('/register')[1][1].body).payment_method).toBe('card');
+    expect(JSON.parse(callsTo('/register')[1][1].body).payment_method).toBe('chips');
     view.rerender(h(CashierSeatAndTournamentModal, {
       venueId: 'venue-1', onNotify: vi.fn(), onClose: vi.fn(), onSelectPlayer: vi.fn(),
       selectedPlayer: { id: 'm-2', member_id: 'm-2', player_name: 'Grace Hopper', member_number: '1002', qr_code: 'CMD-1002' },

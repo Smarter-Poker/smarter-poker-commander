@@ -42,5 +42,27 @@ keys.
 `GET /api/commander/tournaments/live-today`. An event left open from an earlier day
 is never live. Registration for a later day is the Tournament Director's register page.
 
-Known limit, unchanged: the rebuy and add-on database functions always record cash.
-The window says so.
+## Cash or chips (owner, 2026-12-24: "players never buy in with a card")
+
+Every buy-in is cash, chips, or some of each: cash game buy-ins, tournament
+entries and re-entries, rebuys, add-ons, cage-down slips, a tournament entry sold
+with a membership, and the practice cashier. Card, credit, transfer, marker, comp
+and other are gone from those screens. The server refuses them with
+`INVALID_PAYMENT_METHOD`, except comp: the cashier route still redeems a member's
+own comp balance on a buy-in when asked, but no screen offers it. Memberships,
+table time, cash outs and payouts keep the full list. Old card rows stay readable.
+
+The list is `BUY_IN_PAYMENT_METHODS` in `src/lib/commander/paymentMethods.js`.
+
+## Why each one broke, and what stops it now
+
+| What was wrong | Why | What stops it |
+| --- | --- | --- |
+| A rebuy or add-on paid in chips was recorded as cash, so the drawer came up short by that amount | `commander_txn_tournament_rebuy` and `_addon` had `'cash'` written into them | They take `p_payment_method` and refuse anything but cash or chips; `scripts/ci/test-cash-rows-carry-member.sh` proves it on real PostgreSQL |
+| A rebuy could be charged twice after a lost answer: cashier, Tournament Director scan bar, table tablet, dealer tablet | Each screen made its own retry key, or sent none | `tournamentChargeKey.js` makes the key from the entry and its rebuy count, so a reload or a second desk sends the same key; `cashOrChips.law.test.js` fails a caller that builds its own |
+| A buy-in could be filed as card, or an unknown split type as "other" | One list served every kind of sale, and unknown types had a fallback | One buy-in list, asked by every server door, and no fallback |
+| The tournament list in Add Member would have crashed | It imported three helpers this change removed; the build only warned | It reads the Cashier's live list, and an import that does not exist now fails the build (`next.config.js`, `exportsPresence`) |
+| Players in a paused event looked unregistered; closed events were offered | Each window had its own idea of an open event | One rule, `liveTournaments.js`, answered by one route |
+
+Migration: `commander_rebuy_paid_in_chips`. Additive for callers: without the new
+argument both functions answer as before.

@@ -6,6 +6,7 @@
  * itself (atomicity, replay, concurrent double submit, drawer parity) is proven
  * against real PostgreSQL in scripts/ci/test-member-bundle-checkout.sh.
  */
+import { liveTournamentRows } from '../../src/lib/commander/liveTournaments';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
@@ -132,12 +133,14 @@ describe('Bundle helpers', () => {
   });
 
   it('lists only open, paid tournaments', () => {
-    const list = bundle.bundleOpenTournaments([
+    const day = { dayStart: Date.now() - 6 * 3600e3, dayEnd: Date.now() + 18 * 3600e3 };
+    const today = new Date().toISOString();
+    const list = bundle.bundleOpenTournaments(liveTournamentRows([
       { id: 'a', status: 'registration', buyin_amount: 100, buyin_fee: 20 },
       { id: 'b', status: 'completed', buyin_amount: 100 },
       { id: 'c', status: 'running', late_reg_open: false, buyin_amount: 100 },
       { id: 'd', status: 'scheduled', buyin_amount: 0, buyin_fee: 0 },
-    ]);
+    ].map((t) => ({ scheduled_start: today, ...t })), new Map(), day));
     expect(list.map((t) => t.id)).toEqual(['a']);
   });
 
@@ -298,7 +301,7 @@ describe('POST /api/members/enroll with a bundle', () => {
     expect(rpc).toEqual([]);
   });
 
-  it('cash on an expired ID is not bundled even with the enrollment override; a card payment is', async () => {
+  it('cash on an expired ID is not bundled even with the enrollment override; chips are, and a card never is', async () => {
     const OWNER = staffRow('owner-2013', VENUE_ID, 'owner', { pin: '7777', display_name: 'Olive Owner' });
     const { rpc } = seed({ commander_staff: [CASHIER, DEALER, OWNER] });
     const expired = { id_expiry: '2020-01-01', expired_id_override_pin: '7777' };
@@ -306,7 +309,10 @@ describe('POST /api/members/enroll with a bundle', () => {
     expect([cash.statusCode, cash.body.code]).toEqual([409, 'BUNDLE_ID_EXPIRED']);
     expect(rpc).toEqual([]);
     const card = await bundled({ ...expired, payment_method: 'card' });
-    expect(card.statusCode).toBe(201);
+    expect([card.statusCode, card.body.code]).toEqual([400, 'INVALID_PAYMENT_METHOD']);
+    expect(rpc).toEqual([]);
+    const chips = await bundled({ ...expired, payment_method: 'chips' });
+    expect(chips.statusCode).toBe(201);
   });
 
   it('a second copy of a sale that already committed seats and awards nothing again', async () => {
@@ -469,12 +475,14 @@ describe('POST /api/members/quick-renew', () => {
 describe('Bundle choices', () => {
   it('asks for open events only and lists a paused one, and a running one with no hand decision', () => {
     const src = readFileSync(new URL('../../src/components/commander/members/MemberBundleAddon.jsx', import.meta.url), 'utf8');
-    expect(src).toContain('&${OPEN_REG_QUERY}');
-    const open = bundle.bundleOpenTournaments([
+    // The Cashier's own list, so both desks sell the same events.
+    expect(src).toContain('/api/commander/tournaments/live-today?venue_id=');
+    const day = { dayStart: Date.now() - 6 * 3600e3, dayEnd: Date.now() + 18 * 3600e3 };
+    const open = bundle.bundleOpenTournaments(liveTournamentRows([
       { id: 'p', status: 'paused', buyin_amount: 100 },
       { id: 'r', status: 'running', late_reg_open: null, late_registration_levels: 6, current_level: 2, blind_structure: [], buyin_amount: 100 },
       { id: 'l', status: 'running', late_reg_open: null, late_registration_levels: 2, current_level: 6, blind_structure: [], buyin_amount: 100 },
-    ]);
+    ], new Map(), day));
     expect(open.map((t) => t.id)).toEqual(['p', 'r']);
   });
 });

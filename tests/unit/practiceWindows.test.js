@@ -100,7 +100,8 @@ describe('every cage window works', () => {
     expect(code(buy({ id_expired_override_reason: 'x' }))).toBe('ID_EXPIRED_OVERRIDE_REASON_REQUIRED');
     expect(code(buy(reason, false)), 'a cashier cannot override').toBe('MANAGER_APPROVAL_REQUIRED');
     expect(room.ledger).toHaveLength(rows);
-    expect(buy({ payment_method: 'card' }).status, 'a card sale is not Title 31 cash').toBe(201);
+    expect(code(buy({ payment_method: 'card' }))).toBe('INVALID_PAYMENT_METHOD');
+    expect(buy({ payment_method: 'chips' }).status, 'a chips sale is not Title 31 cash').toBe(201);
     expect(buy(reason).body.data.notes).toContain('[ID EXPIRED OVERRIDE]');
     expect(code(buy()), 'the override was for one sale').toBe('ID_EXPIRED_UPDATE_REQUIRED');
     const save = (id_expiry) => ask('PUT', `members/${oldie.id}`, { body: { id_type: 'passport', id_expiry } });
@@ -297,7 +298,7 @@ describe('the books hold through random work', () => {
     const expected = { cash: cents(2350), markers: cents(500), vaultCash: cents(25000), vaultChips: cents(500 + 10000 + 30000 + 40000 + 20000), boxes: cents(1250) };
     const took = (answer, effect) => { if (answer.status < 300 && !answer.body.replayed) effect(answer.body); return answer.status; };
     const cash = (row, sign) => { if (row.payment_method === 'cash') expected.cash += sign * cents(row.amount); };
-    const method = () => pick(['cash', 'cash', 'card']);
+    const method = () => pick(['cash', 'cash', 'chips']);
     const who = () => pick(room.members);
     const name = (m) => `${m.first_name} ${m.last_name}`;
     const pay = (amount) => ({ amount, payment_method: method() });

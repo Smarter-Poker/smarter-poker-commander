@@ -22,7 +22,7 @@
  *
  * Dependency-free: imported by the API route, the cashier POST and the pages.
  */
-import { CASH_TX_PAYMENT_METHODS } from '../paymentMethods';
+import { BUY_IN_PAYMENT_METHODS, BUY_IN_PAYMENT_TEXT, CASH_TX_PAYMENT_METHODS } from '../paymentMethods';
 
 /** Rows printed on one slip. Entry accepts row numbers 1..CAGE_DOWN_MAX_ROW. */
 export const CAGE_DOWN_ROWS_PER_SLIP = 15;
@@ -57,6 +57,8 @@ export const CAGE_DOWN_TYPE_LABELS = Object.freeze({
 // and credit and marker, which draw on a balance that could not be checked.
 const onASlip = (m) => m !== 'comp' && m !== 'credit' && m !== 'marker';
 export const CAGE_DOWN_METHODS = Object.freeze(CASH_TX_PAYMENT_METHODS.filter(onASlip));
+/** What one row type may be paid with: a buy-in or add-on is cash or chips, never a card. */
+export const cageDownMethodsFor = (type) => (type === 'buy_in' || type === 'add_on' ? BUY_IN_PAYMENT_METHODS : CAGE_DOWN_METHODS);
 
 /** Serial: letters, digits and dashes, 4 to 32 characters, stored upper case. */
 const SERIAL_RE = /^[A-Z0-9][A-Z0-9-]{3,31}$/;
@@ -162,6 +164,7 @@ export function readCageDownEntry(body, { nowMs = Date.now() } = {}) {
   if (!CAGE_DOWN_METHODS.includes(method)) {
     return refusal('CAGE_DOWN_BAD_METHOD', 'A Slip Row Must Be Paid In Cash, Card, Chips, Transfer Or Other');
   }
+  if (!cageDownMethodsFor(body.type).includes(method)) return refusal('CAGE_DOWN_BAD_METHOD', BUY_IN_PAYMENT_TEXT);
   if ((body?.session_id !== undefined && body?.session_id !== null && body?.session_id !== '')
     || (body?.split_tender !== undefined && body?.split_tender !== null)
     || body?.prepaid_card) {

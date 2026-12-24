@@ -15,10 +15,17 @@ describe('one client file per piece of code', () => {
   it('merges again after the split, in the production browser build only', () => {
     const stages = [];
     const webpack = { optimize: { MergeDuplicateChunksPlugin: vi.fn(function Merge(o) { stages.push(o.stage); }) } };
-    const run = (opts) => nextConfig.webpack({ plugins: [] }, { webpack, ...opts }).plugins.length;
+    const run = (opts) => nextConfig.webpack({ plugins: [], module: { rules: [] } }, { webpack, ...opts }).plugins.length;
     expect(run({ dev: false, isServer: false })).toBe(1);
     expect(stages[0]).toBeGreaterThan(10);
     expect(run({ dev: true, isServer: false })).toBe(0);
     expect(run({ dev: false, isServer: true })).toBe(0);
+  });
+
+  it('an import that does not exist fails the build, in the browser and on the server', () => {
+    for (const isServer of [true, false]) {
+      const config = nextConfig.webpack({ plugins: [], module: { rules: [] } }, { dev: false, isServer, webpack: { optimize: { MergeDuplicateChunksPlugin: vi.fn() } } });
+      expect(config.module.rules).toContainEqual(expect.objectContaining({ parser: { exportsPresence: 'error' } }));
+    }
   });
 });

@@ -1,7 +1,7 @@
 /** Practice tournaments at the cage: entries, rebuys, add-ons, payouts and satellite vouchers. */
 import { roundMoney } from '../cageReport';
 import { extractSatelliteVoucherToken } from '../hardwareWedge';
-import { normalizeCashTxPaymentMethod } from '../paymentMethods';
+import { BUY_IN_PAYMENT_TEXT, buyInPaymentMethod, normalizeCashTxPaymentMethod } from '../paymentMethods';
 import { entryPayoutStatus, isEntryPaid } from '../payoutPayments';
 import { liveTournamentRows } from '../liveTournaments';
 import { MEMBER_ID_RE, nameOf, notInPractice, ok, refuseCoded } from './answers';
@@ -32,7 +32,8 @@ export function tournamentDesk(room) {
     const held = m ? entryFor(t, m.id) : null;
     if (held && LIVE.has(held.status)) return refuseCoded(400, 'ALREADY_REGISTERED', 'Already Registered');
     if (body.reentry_of && held?.id !== body.reentry_of) return refuseCoded(400, 'INVALID_REENTRY', 'That Entry Cannot Be Re-Entered');
-    const method = normalizeCashTxPaymentMethod(body.payment_method);
+    const method = buyInPaymentMethod(body.payment_method);
+    if (!method) return refuseCoded(400, 'INVALID_PAYMENT_METHOD', BUY_IN_PAYMENT_TEXT);
     const stop = idStop(m, { type: 'buy_in', methods: [method], body, headers });
     if (stop.refused) return stopped(stop);
     const running = t.status === 'running';
@@ -111,6 +112,8 @@ export function tournamentDesk(room) {
   /** A rebuy or an add-on: the chips and the cash row together, once per key. */
   function chargeEntry(t, e, kind, body, headers) {
     const rebuy = kind === 'rebuy';
+    const method = buyInPaymentMethod(body.payment_method);
+    if (!method) return refuseCoded(400, 'INVALID_PAYMENT_METHOD', BUY_IN_PAYMENT_TEXT);
     if (['completed', 'cancelled'].includes(t.status)) return refuseCoded(409, 'TOURNAMENT_CLOSED', `Cannot Process ${rebuy ? 'Rebuy' : 'Add-On'} For A Completed Or Cancelled Tournament`);
     if (!(rebuy ? t.allows_rebuys : t.allows_addon)) return rebuy ? refuseCoded(400, 'REBUYS_NOT_ALLOWED', 'Rebuys Not Allowed In This Tournament') : refuseCoded(400, 'ADDONS_NOT_ALLOWED', 'Add-Ons Not Allowed In This Tournament');
     const key = `${kind}:${e.id}:${String(body.idempotency_key || '').trim().slice(0, 200)}`;
@@ -123,14 +126,14 @@ export function tournamentDesk(room) {
       if (!['active', 'seated'].includes(e.status)) return refuseCoded(400, 'PLAYER_NOT_ACTIVE', 'Player Must Be Active To Take Add-On');
       if (e.addon_taken) return refuseCoded(400, 'ADDON_ALREADY_TAKEN', 'Player Has Already Taken Their Add-On');
     }
-    const stop = idStop(findMember(e.metadata.member_id), { type: 'buy_in', methods: ['cash'], body, headers });
+    const stop = idStop(findMember(e.metadata.member_id), { type: 'buy_in', methods: [method], body, headers });
     if (stop.refused) return stopped(stop);
-    const row = write({ player_name: e.player_name, type: rebuy ? 'buy_in' : 'add_on', amount: rebuy ? t.rebuy_amount : t.addon_amount, notes: tagged(`Tournament ${rebuy ? 'Rebuy' : 'Add-On'}: ${e.player_name} (ID: ${e.id})`, e.metadata.member_id), tournament_id: t.id });
+    const row = write({ player_name: e.player_name, type: rebuy ? 'buy_in' : 'add_on', amount: rebuy ? t.rebuy_amount : t.addon_amount, payment_method: method, notes: tagged(`Tournament ${rebuy ? 'Rebuy' : 'Add-On'}: ${e.player_name} (ID: ${e.id})`, e.metadata.member_id), tournament_id: t.id });
     e.current_chips += t.starting_chips;
     if (rebuy) e.rebuy_count += 1; else e.addon_taken = true;
     answered.set(key, { row });
     finish();
-    return ok({ entry: e, transaction: row });
+    return ok({ entry: e, transaction: row, rebuy_number: e.rebuy_count });
   }
 
   /** Look up or redeem a satellite voucher (pages/api/tournaments/satellite-voucher.js). A voucher is the buy-in: no cash row. */
@@ -181,7 +184,7 @@ export function tournamentDesk(room) {
       const found = {};
       for (const t of tournaments.filter((row) => !wanted || wanted.includes(row.id))) {
         const e = m && entryFor(t, m.id);
-        if (e) found[t.id] = { entry_id: e.id, status: e.status, table_number: e.table_number, seat_number: e.seat_number, addon_taken: e.addon_taken };
+        if (e) found[t.id] = { entry_id: e.id, status: e.status, table_number: e.table_number, seat_number: e.seat_number, addon_taken: e.addon_taken, rebuy_count: e.rebuy_count };
       }
       return ok({ entries: found, ...(wanted ? {} : { tournaments: Object.fromEntries(tournaments.map((t) => [t.id, { name: t.name, status: t.status }])) }) });
     }

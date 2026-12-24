@@ -4,7 +4,7 @@ import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin
 import { SatinInput } from '../shared/SatinForms';
 import { realMemberId } from '../../../lib/commander/cashierFlow';
 import { isMemberIdExpired } from '../../../lib/commander/memberIdExpired';
-import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
+import { BUY_IN_PAYMENT_METHOD_OPTIONS, cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
 import { DialogHead, PaymentMethodGrid, CashierPinSubmitButton } from './CashierDialogParts';
 import { useTitle31Watch } from './useTitle31Watch';
 import CashierTitle31Notices from './CashierTitle31Notices';
@@ -40,25 +40,19 @@ export function CashierBuyInModal({
   const parsedAmount = parseFloat(buyInAmount);
   const totalAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? roundCents(parsedAmount) : 0;
   const memberId = realMemberId(selectedPlayer);
-  const compBalance = roundCents(Number(selectedPlayer?.comp_balance || 0));
 
+  // A player pays in cash, in chips, or in some of each (owner, 2026-12-24).
   const [splitEnabled, setSplitEnabled] = useState(false);
-  const [leg1Method, setLeg1Method] = useState('comp');
   const [leg1Input, setLeg1Input] = useState('');
-  const [leg2Method, setLeg2Method] = useState('cash');
-
-  useEffect(() => {
-    if (leg2Method === leg1Method) {
-      setLeg2Method(leg1Method === 'cash' ? 'card' : 'cash');
-    }
-  }, [leg1Method, leg2Method]);
+  const leg1Method = 'chips';
+  const leg2Method = 'cash';
 
   const leg1Amount = roundCents(parseFloat(leg1Input));
   const leg2Amount = totalAmount > 0 && leg1Amount > 0 && leg1Amount < totalAmount
     ? roundCents(totalAmount - leg1Amount)
     : 0;
   const splitBalanced = splitEnabled && totalAmount > 0 && leg1Amount > 0 && leg2Amount > 0
-    && leg1Method !== leg2Method && roundCents(leg1Amount + leg2Amount) === totalAmount;
+    && roundCents(leg1Amount + leg2Amount) === totalAmount;
 
   useEffect(() => {
     if (!onSplitTenderChange) return;
@@ -70,16 +64,7 @@ export function CashierBuyInModal({
     } else {
       onSplitTenderChange(null);
     }
-  }, [splitBalanced, leg1Method, leg1Amount, leg2Method, leg2Amount, onSplitTenderChange]);
-
-  const compAmountRequested = splitEnabled
-    ? (leg1Method === 'comp' ? leg1Amount : leg2Method === 'comp' ? leg2Amount : 0)
-    : (payMethod === 'comp' ? totalAmount : 0);
-  const usesComp = splitEnabled
-    ? (leg1Method === 'comp' || leg2Method === 'comp')
-    : payMethod === 'comp';
-  const compMissingMember = usesComp && !memberId;
-  const compInsufficient = usesComp && Boolean(memberId) && compAmountRequested > compBalance;
+  }, [splitBalanced, leg1Amount, leg2Amount, onSplitTenderChange]);
 
   const { title31Row, title31Unconfirmed, title31UnlinkedTotal } = useTitle31Watch({
     venueId,
@@ -88,7 +73,7 @@ export function CashierBuyInModal({
   });
 
   const cashPortion = splitEnabled
-    ? ((leg1Method === 'cash' ? leg1Amount : 0) + (leg2Method === 'cash' ? leg2Amount : 0))
+    ? leg2Amount
     : (payMethod === 'cash' ? totalAmount : 0);
   const priorCashIn = Number(title31Row?.cash_in || 0);
   const projectedCashIn = cashPortion > 0 ? roundCents(priorCashIn + cashPortion) : 0;
@@ -105,8 +90,6 @@ export function CashierBuyInModal({
 
   const submitDisabled = !buyInAmount || totalAmount <= 0
     || (splitEnabled && !splitBalanced)
-    || compMissingMember
-    || compInsufficient
     || Boolean(ctrBlockedReason);
 
   return (
@@ -128,11 +111,6 @@ export function CashierBuyInModal({
               {activeSession?.table_number && (
                 <span className={dlg.playerMeta} data-testid="cashier-buyin-active-seat">
                   {`Seated At Table #${activeSession.table_number}${activeSession.seat_number ? ` · Seat #${activeSession.seat_number}` : ''}`}
-                </span>
-              )}
-              {memberId && (
-                <span className={dlg.playerMeta}>
-                  {`Comps Available: ${formatCurrency(compBalance)}`}
                 </span>
               )}
             </div>
@@ -184,43 +162,20 @@ export function CashierBuyInModal({
             <p className={dlg.label}>Payment Method</p>
             <SatinChip
               selected={splitEnabled}
-              onClick={() => {
-                setSplitEnabled((prev) => {
-                  const next = !prev;
-                  if (next && compBalance > 0 && totalAmount > compBalance) {
-                    setLeg1Method('comp');
-                    setLeg1Input(String(compBalance));
-                    setLeg2Method('cash');
-                  }
-                  return next;
-                });
-              }}
+              onClick={() => setSplitEnabled((prev) => !prev)}
               data-testid="cashier-split-tender-toggle"
               className={dlg.toggle}
             >
-              {splitEnabled ? 'Split Tender: On' : 'Split Tender'}
+              {splitEnabled ? 'Cash And Chips: On' : 'Cash And Chips'}
             </SatinChip>
           </div>
 
           {!splitEnabled ? (
-            <PaymentMethodGrid value={payMethod} onChange={setPayMethod} withIcons />
+            <PaymentMethodGrid value={payMethod} onChange={setPayMethod} withIcons methods={BUY_IN_PAYMENT_METHOD_OPTIONS} />
           ) : (
             <SatinPanel depth="inset" className={`${dlg.panel} ${dlg.panelStack}`} data-testid="cashier-split-tender-panel">
               <div className={dlg.group}>
-                <div className={`${dlg.noticeRow} ${dlg.noticeBetween}`}>
-                  <p className={dlg.label}>First Tender Leg</p>
-                  {leg1Method === 'comp' && memberId && compBalance > 0 && totalAmount > 0 && (
-                    <SatinButton
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setLeg1Input(String(roundCents(Math.min(compBalance, Math.max(0.01, totalAmount - 0.01)))))}
-                      className={dlg.touch}
-                    >
-                      {`Use Comps (${formatCurrency(Math.min(compBalance, totalAmount))})`}
-                    </SatinButton>
-                  )}
-                </div>
-                <PaymentMethodGrid value={leg1Method} onChange={setLeg1Method} withIcons />
+                <p className={dlg.label}>Paid In Chips</p>
                 <div className={dlg.fieldIcon}>
                   <DollarSign className="w-4 h-4" aria-hidden="true" />
                   <SatinInput
@@ -229,21 +184,15 @@ export function CashierBuyInModal({
                     step="0.01"
                     value={leg1Input}
                     onChange={(e) => setLeg1Input(e.target.value)}
-                    placeholder="First Tender Amount"
-                    aria-label="Split Tender First Amount"
+                    placeholder="Chips Amount"
+                    aria-label="Chips Amount"
                     className={dlg.field}
                   />
                 </div>
               </div>
-              <div className={dlg.group}>
-                <p className={dlg.label}>
-                  {`Second Tender Leg (${formatCurrency(leg2Amount)} Remainder)`}
-                </p>
-                <PaymentMethodGrid value={leg2Method} onChange={setLeg2Method} withIcons excludeMethod={leg1Method} />
-              </div>
               {totalAmount > 0 && !splitBalanced && (
                 <p role="alert" className={dlg.alertText}>
-                  Enter A First Leg Between $0.01 And Below The Total Amount Using Two Distinct Payment Methods.
+                  Enter How Much Is Paid In Chips. The Rest Is Cash.
                 </p>
               )}
               {splitBalanced && (
@@ -254,22 +203,6 @@ export function CashierBuyInModal({
             </SatinPanel>
           )}
         </div>
-
-        {compMissingMember && (
-          <div role="alert" data-testid="cashier-comp-member-required" className={`${dlg.notice} ${dlg.noticeDanger}`}>
-            <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span className={dlg.noticeDangerText}>Member Card Required For Comp Buy-In. Scan Or Select A Member First.</span>
-          </div>
-        )}
-
-        {compInsufficient && (
-          <div role="alert" data-testid="cashier-comp-insufficient" className={`${dlg.notice} ${dlg.noticeDanger}`}>
-            <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span className={dlg.noticeDangerText}>
-              {`Insufficient Comp Balance (${formatCurrency(compBalance)} Available For ${formatCurrency(compAmountRequested)} Comp Tender).`}
-            </span>
-          </div>
-        )}
 
         {ctrBlockedReason && (
           <div role="alert" data-testid="cashier-ctr-id-block" className={`${dlg.notice} ${dlg.noticeDanger}`}>

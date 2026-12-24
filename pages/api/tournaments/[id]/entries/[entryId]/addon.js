@@ -13,6 +13,7 @@ import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { refuseIfDayClosed } from '../../../../../../src/lib/commander/closedDayGuard';
 import { refuseTournamentChargeIfIdExpired } from '../../../../../../src/lib/commander/expiredIdStop';
+import { BUY_IN_PAYMENT_TEXT, buyInPaymentMethod } from '../../../../../../src/lib/commander/paymentMethods';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../../../../src/lib/commander/tableTabletAuth';
 
@@ -113,6 +114,10 @@ export default async function handler(req, res) {
     }
 
     const { id: tournamentId, entryId } = req.query;
+    const paymentMethod = buyInPaymentMethod(req.body?.payment_method);
+    if (!paymentMethod) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_PAYMENT_METHOD', message: BUY_IN_PAYMENT_TEXT } });
+    }
     if (!tournamentId || !entryId) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Tournament ID And Entry ID Required' } });
     }
@@ -201,7 +206,7 @@ export default async function handler(req, res) {
 
       // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before the charge.
       if (!isReplay && await refuseTournamentChargeIfIdExpired(getSupabase(), req, res, {
-        venueId: tournament.venue_id, entry, staff: _g, type: 'buy_in', amount: tournament.addon_amount || 0,
+        venueId: tournament.venue_id, entry, staff: _g, type: 'buy_in', paymentMethod, amount: tournament.addon_amount || 0,
         operationKey: idempotencyKey || null, route: 'tournament_addon',
       })) return;
 
@@ -214,7 +219,8 @@ export default async function handler(req, res) {
           p_amount: tournament.addon_amount || 0,
           p_player_name: entry.player_name,
           p_processed_by: _g.id || null, // staff ID from guardWriteStaff
-          p_idempotency_key: idempotencyKey
+          p_idempotency_key: idempotencyKey,
+          p_payment_method: paymentMethod
         });
 
       if (uErr) {

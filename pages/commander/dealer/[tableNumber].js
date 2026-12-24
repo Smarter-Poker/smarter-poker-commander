@@ -36,6 +36,8 @@ import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle } from '../../../src/components/commander/shared/ClubArenaTable';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import CashOrChips from '../../../src/components/commander/shared/CashOrChips';
+import { tournamentChargeBody } from '../../../src/lib/commander/tournamentChargeKey';
 import dynamic from 'next/dynamic';
 const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { useRouter } from 'next/router';
@@ -2736,6 +2738,8 @@ export default function DealerTablet() {
   };
 
   // Tournament: Rebuy for a seated player
+  const [chargePaidWith, setChargePaidWith] = useState('cash');
+  useEffect(() => { setChargePaidWith('cash'); }, [tournamentActionPlayer]);
   const rebuyPlayer = async (player) => {
     if (isPreview || !tournamentMode) return;
     const entryId = player.entry_id || player.id;
@@ -2744,7 +2748,7 @@ export default function DealerTablet() {
       const res = await createDealerFetch()(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${entryId}/rebuy`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
+        body: JSON.stringify(tournamentChargeBody('rebuy', player, chargePaidWith))
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
@@ -2753,9 +2757,10 @@ export default function DealerTablet() {
         return;
       }
       const d = json?.data || {};
+      const who = d.replayed ? `${player.player_name} (Already Recorded)` : player.player_name;
       setToast({
         type: 'success',
-        text: `Rebuy ${Number(d.rebuy_number || 1).toLocaleString()} For ${player.player_name}, Now ${Number(d.total_chips || 0).toLocaleString()} Chips.`
+        text: `Rebuy ${Number(d.rebuy_number || 1).toLocaleString()} For ${who}, Now ${Number(d.total_chips || 0).toLocaleString()} Chips.`
       });
       setTournamentActionPlayer(null);
       await fetchTable();
@@ -2775,7 +2780,7 @@ export default function DealerTablet() {
       const res = await createDealerFetch()(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${entryId}/addon`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
+        body: JSON.stringify(tournamentChargeBody('addon', player, chargePaidWith))
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
@@ -2784,9 +2789,10 @@ export default function DealerTablet() {
         return;
       }
       const d = json?.data || {};
+      const who = d.replayed ? `${player.player_name} (Already Recorded)` : player.player_name;
       setToast({
         type: 'success',
-        text: `Add-On For ${player.player_name}, Now ${Number(d.total_chips || 0).toLocaleString()} Chips.`
+        text: `Add-On For ${who}, Now ${Number(d.total_chips || 0).toLocaleString()} Chips.`
       });
       setTournamentActionPlayer(null);
       await fetchTable();
@@ -6625,6 +6631,7 @@ export default function DealerTablet() {
                       <DollarSign className="w-6 h-6" /> Enter Chip Count
                     </SatinButton>
 
+                    <CashOrChips value={chargePaidWith} onChange={setChargePaidWith} disabled={busy} />
                     <div className="grid grid-cols-2 gap-3">
                       <SatinButton variant="primary" onClick={() => rebuyPlayer(p)} disabled={busy}
                         className="py-4 rounded-xl text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-50">

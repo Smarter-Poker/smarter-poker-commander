@@ -2,7 +2,7 @@
 import { classifyCashTxType, roundMoney } from '../cageReport';
 import { memberTagOf, stripMemberTags } from '../cashMemberTag';
 import {
-  INFLOW_RG_TYPES, attachCompDeductedTag, evaluateMemberStatusOrNotes, highDollarCashOutRefusal, stripForgedCompTags, validateSplitTenderInput,
+  INFLOW_RG_TYPES, attachCompDeductedTag, evaluateMemberStatusOrNotes, highDollarCashOutRefusal, stripForgedCompTags, validateSplitTenderInput, buyInPaymentRefusal,
 } from '../cashier/cashierSaleRules';
 import { isCashTxPaymentMethod, normalizeCashTxPaymentMethod } from '../paymentMethods';
 import { DAY_MS, MAX_AMOUNT, amountOf, nameOf, ok, refuse } from './answers';
@@ -53,6 +53,8 @@ export function cashDesk(room) {
     if (bigPayout) return bigPayout;
     const m = !tableOp && body.member_id ? findMember(body.member_id) : null;
     if (body.member_id && !tableOp && !m) return refuse(404, 'Member Not Found For This Room', 'MEMBER_NOT_FOUND');
+    const badPay = buyInPaymentRefusal(type, Array.isArray(body.split_tender) ? body.split_tender.map((leg) => leg?.method) : [body.payment_method]);
+    if (badPay) return badPay;
     if (body.split_tender) return sellSplit(body, headers, { key, type, amount: roundMoney(amount), player, m });
     const before = answered.get(key)?.row;
     if (before) {

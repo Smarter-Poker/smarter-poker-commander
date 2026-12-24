@@ -46,6 +46,7 @@ import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
 import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
 import { alternatesWaitingNotice } from '../../src/lib/commander/alternatesNotice';
+import { tournamentChargeBody } from '../../src/lib/commander/tournamentChargeKey';
 import {
     useFloorWriteRecovery,
     FloorWriteRecoveryBanner,
@@ -2854,16 +2855,18 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
         setPlayerActionLoading(false);
     };
 
-    const rebuyTournamentPlayer = async (tournamentId, entryId, playerName) => {
+    const rebuyTournamentPlayer = async (tournamentId, entry, playerName, paidWith) => {
+        const entryId = entry?.entry_id;
         setPlayerActionLoading(true);
         try {
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${entryId}/rebuy`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({}) });
+                body: JSON.stringify(tournamentChargeBody('rebuy', entry, paidWith)) });
             const json = await parseApiResponse(res);
             if (json.success) {
                 const d = json.data || {};
-                setToast({ type: 'success', text: `Rebuy ${Number(d.rebuy_number || 1).toLocaleString()} For ${playerName} · ${Number(d.total_chips || 0).toLocaleString()} Chips` });
+                const who = d.replayed ? `${playerName} (Already Recorded)` : playerName;
+                setToast({ type: 'success', text: `Rebuy ${Number(d.rebuy_number || 1).toLocaleString()} For ${who} · ${Number(d.total_chips || 0).toLocaleString()} Chips` });
                 setShowPlayerMenu(null);
                 broadcastChange('tables');
                 broadcastChange('tournaments');
@@ -2876,16 +2879,18 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
         setPlayerActionLoading(false);
     };
 
-    const addonTournamentPlayer = async (tournamentId, entryId, playerName) => {
+    const addonTournamentPlayer = async (tournamentId, entry, playerName, paidWith) => {
+        const entryId = entry?.entry_id;
         setPlayerActionLoading(true);
         try {
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${entryId}/addon`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({}) });
+                body: JSON.stringify(tournamentChargeBody('addon', entry, paidWith)) });
             const json = await parseApiResponse(res);
             if (json.success) {
                 const d = json.data || {};
-                setToast({ type: 'success', text: `Add-On For ${playerName} · ${Number(d.total_chips || 0).toLocaleString()} Chips` });
+                const who = d.replayed ? `${playerName} (Already Recorded)` : playerName;
+                setToast({ type: 'success', text: `Add-On For ${who} · ${Number(d.total_chips || 0).toLocaleString()} Chips` });
                 setShowPlayerMenu(null);
                 broadcastChange('tables');
                 broadcastChange('tournaments');

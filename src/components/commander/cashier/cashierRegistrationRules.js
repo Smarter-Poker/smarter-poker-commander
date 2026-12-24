@@ -76,16 +76,3 @@ export function initialsFor(name) {
 /** What the registration window warns about: who may not play. Balances, comps and tiers are other windows' business. */
 const NOT_ABOUT_REGISTERING = new Set(['NO_TIME', 'LOW_TIME', 'COMP_READY', 'VIP']);
 export const registrationAlerts = (alerts) => (alerts || []).filter((alert) => !NOT_ABOUT_REGISTERING.has(alert.code));
-
-/**
- * One key per rebuy or add-on until the server has answered it, so a press after
- * a lost answer is replayed instead of charged again. Kept outside the window,
- * which may be closed and opened again in between.
- */
-const chargeKeys = new Map();
-export function chargeKeyFor(kind, entryId) {
-  const slot = `${kind}:${entryId}`;
-  if (!chargeKeys.has(slot)) chargeKeys.set(slot, makeIdemKey(kind, entryId));
-  return chargeKeys.get(slot);
-}
-export const settleChargeKey = (kind, entryId) => { chargeKeys.delete(`${kind}:${entryId}`); };
