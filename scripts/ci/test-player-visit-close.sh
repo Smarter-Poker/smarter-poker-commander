@@ -19,7 +19,7 @@ close="update public.commander_player_sessions set status='completed', check_out
 # Before: the missing comps function refuses every close.
 if "${psql[@]}" -c "$close" 2>"$data/before.log"; then echo 'Expected the old trigger to refuse the close' >&2; exit 1; fi
 grep -q calculate_session_comps "$data/before.log"
-migration='supabase/migrations/20261223053000_commander_player_visit_can_close.sql'
+migration='supabase/migrations/20261224033943_commander_player_visit_can_close.sql'
 "${psql[@]}" -f "$migration"
 proof="$(sed -n '1s/^-- @live-proof: //p' "$migration")"
 [[ "$("${psql[@]}" -c "select $proof")" = t ]]

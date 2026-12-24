@@ -2,8 +2,8 @@
 
 2026-12-23. Found by an audit of the cashier, Time Billing, vault and comps code.
 
-**Install `supabase/migrations/20261223150000_commander_session_time_and_payment_settlement.sql` before this code is
-published.** Without it, +1 Hr and voiding a Time Billing payment are refused and nothing moves. Everything else works.
+Database: `supabase/migrations/20261224033946_commander_session_time_and_payment_settlement.sql` was installed on production on 2026-12-24 (UTC), before this code was
+published. +1 Hr and voiding a Time Billing payment depend on it.
 
 ## What broke, why, and what holds it now
 

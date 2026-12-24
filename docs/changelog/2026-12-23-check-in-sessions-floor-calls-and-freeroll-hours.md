@@ -28,7 +28,7 @@ not exist, so the database refused every close (46 rows, none closed).
 visit when the player holds no seat left in the room: tablet unseat, dealer end,
 floor pick-up, must-move cash-out, table break, time stop, and Close Day. A move
 keeps it. Undoing a force close, and a called player arriving at the table, start
-one. Migration `20261223053000_commander_player_visit_can_close.sql` removes the
+one. Migration `20261224033943_commander_player_visit_can_close.sql` removes the
 broken trigger and counts a finished visit once instead of on every later edit.
 **Test.** `tests/unit/playerVisitLifecycle.test.js`,
 `scripts/ci/test-player-visit-close.sh` (real PostgreSQL).

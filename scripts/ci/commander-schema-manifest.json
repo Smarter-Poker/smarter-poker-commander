@@ -4705,7 +4705,7 @@
         "p_session",
         "p_venue"
       ],
-      "sourceMigration": "20261223150000_commander_session_time_and_payment_settlement.sql"
+      "sourceMigration": "20261224033946_commander_session_time_and_payment_settlement.sql"
     },
     "commander_void_session_payment": {
       "params": [
@@ -4715,7 +4715,7 @@
         "p_tx",
         "p_venue"
       ],
-      "sourceMigration": "20261223150000_commander_session_time_and_payment_settlement.sql"
+      "sourceMigration": "20261224033946_commander_session_time_and_payment_settlement.sql"
     }
   }
 }
