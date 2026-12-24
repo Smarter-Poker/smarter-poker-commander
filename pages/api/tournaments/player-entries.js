@@ -47,7 +47,7 @@ const chunksOf = (list) => {
 };
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const OPEN_STATUSES = ['scheduled', 'registration', 'running'];
+const OPEN_STATUSES = ['scheduled', 'registration', 'running', 'paused'];
 const NOT_AN_ENTRY = new Set(['cancelled', 'voided']);
 const ENTRY_COLUMNS = 'id, tournament_id, status, table_number, seat_number, addon_taken, registered_at';
 

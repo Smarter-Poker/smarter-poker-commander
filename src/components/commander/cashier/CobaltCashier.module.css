@@ -500,6 +500,18 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.playerRegister {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+.playerRegister > button {
+  min-height: 40px;
+  font-size: 13px;
+  gap: 7px;
+  text-align: left;
+}
 .playerEmpty {
   display: inline-flex;
   align-items: center;

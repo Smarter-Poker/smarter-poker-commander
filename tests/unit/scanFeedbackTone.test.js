@@ -94,7 +94,7 @@ describe('wiring (source contract)', () => {
     const modal = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
     expect(modal).toContain("import { scanSignal } from './cashierScanSignal';");
     expect(read('src/components/commander/cashier/cashierScanSignal.js')).toContain('signalScanOutcome(outcome, { playTone: playScanTone, vibrate: browserVibrator(), hapticsEnabled: tabletHapticsEnabled })');
-    const lookup = modal.slice(modal.indexOf('const lookupByCode = useCallback('), modal.indexOf('}, [venueId, mode, onChangeMode, onSelectPlayer, lookupSatelliteVoucher]);'));
+    const lookup = modal.slice(modal.indexOf('const lookupByCode = useCallback('), modal.indexOf('}, [venueId, onSelectPlayer, lookupSatelliteVoucher]);'));
     expect(lookup).not.toContain('playScanTone(');
     expect(lookup).toContain("scanSignal('success')");
   });

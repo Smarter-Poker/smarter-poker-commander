@@ -9,7 +9,7 @@
  *   3. Player History by member id; same-name rows apart, outside the totals
  *   4. member_id on buy-in and cash-out writes
  *   5. Transaction Log paging (offset), one row per id
- *   6. Stale tournament rows grouped, never 1-tap, never "open"
+ *   6. (Retired 2026-12-24: only live events are listed, liveTournaments.test.js)
  *   7. Comps link by member id only
  *   8. Registration refusals and the retry key
  */
@@ -42,7 +42,7 @@ import PlayerHistoryModal from '../../src/components/commander/cashier/PlayerHis
 import CageOperationModal from '../../src/components/commander/cashier/CageOperationModal';
 import { CashierTransactionLogPanel } from '../../src/components/commander/cashier/CashierSecondaryModals';
 import { mergeLedgerPages, realMemberId } from '../../src/lib/commander/cashierFlow';
-import { matchChipPreorder, registrationRefusal, splitHistoryByMatch, splitTournamentsByStaleness, title31ForMember, title31NeedsAlert, playerEntryIdBatches } from '../../src/lib/commander/cashierDialogRules';
+import { matchChipPreorder, registrationRefusal, splitHistoryByMatch, title31ForMember, title31NeedsAlert, playerEntryIdBatches } from '../../src/lib/commander/cashierDialogRules';
 
 const read = (file) => readFileSync(resolve(process.cwd(), file), 'utf8');
 const json = (body, status = 200) => ({
@@ -59,26 +59,27 @@ const ADA = {
   id: MEMBER_ID, member_id: MEMBER_ID, player_name: 'Ada Lovelace', first_name: 'Ada', last_name: 'Lovelace',
   member_number: '1001', qr_code: 'CMD-1001',
 };
-const NIGHTLY = { id: 'tr-1', name: 'Nightly', status: 'registration', buyin_amount: 100, is_stale_schedule: false };
-const LEFTOVER = { id: 'tr-old', name: 'Last Week Deepstack', status: 'scheduled', buyin_amount: 200, is_stale_schedule: true };
+// The live-today endpoint's flags; a fixture row is open for entries unless it says otherwise.
+const live = (rows) => rows.map((t) => ({ registration_open: true, rebuy_open: Boolean(t.allows_rebuys), addon_open: Boolean(t.allows_addon), ...t }));
+const NIGHTLY = { id: 'tr-1', name: 'Nightly', status: 'registration', buyin_amount: 100 };
 
-function routeFetch(routes = {}, tournaments = [NIGHTLY], listExtra = {}) {
+function routeFetch(routes = {}, tournaments = [NIGHTLY]) {
   fetchMock.mockImplementation(async (url, init) => {
     const path = String(url);
     for (const [prefix, reply] of Object.entries(routes)) {
       if (path.includes(prefix)) return typeof reply === 'function' ? reply(path, init) : reply;
     }
-    if (path.startsWith('/api/commander/tournaments?')) return json({ success: true, data: { tournaments, ...listExtra } });
+    if (path.startsWith('/api/commander/tournaments/live-today')) return json({ success: true, data: { tournaments: live(tournaments) } });
     return json({ success: true, data: {} });
   });
 }
 
 function renderModal(props = {}) {
   const handlers = {
-    onChangeMode: vi.fn(), onSelectPlayer: vi.fn(), onClearPlayer: vi.fn(),
+    onSelectPlayer: vi.fn(), onClearPlayer: vi.fn(),
     onNotify: vi.fn(), onClose: vi.fn(), onNoOpenTournaments: vi.fn(),
   };
-  const utils = render(h(CashierSeatAndTournamentModal, { mode: 'register_tournament', venueId: 'venue-1', ...handlers, ...props }));
+  const utils = render(h(CashierSeatAndTournamentModal, { venueId: 'venue-1', ...handlers, ...props }));
   return { ...utils, ...handlers };
 }
 const callsTo = (fragment) => fetchMock.mock.calls.filter(([url]) => String(url).includes(fragment));
@@ -436,62 +437,6 @@ describe('5. Transaction Log paging', () => {
   });
 });
 
-describe('6. Stale tournament rows', () => {
-  it('splits on is_stale_schedule only', () => {
-    expect(splitTournamentsByStaleness([NIGHTLY, LEFTOVER, { id: 'x' }])).toEqual({ open: [NIGHTLY, { id: 'x' }], stale: [LEFTOVER] });
-  });
-
-  it('one open and one stale: the open one is 1-tap, the stale one is collapsed at the bottom', async () => {
-    routeFetch({}, [LEFTOVER, NIGHTLY]);
-    renderModal({ selectedPlayer: ADA });
-    await screen.findByText('Nightly');
-    const buttons = screen.getAllByTestId('cashier-seat-tourn-register');
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0].textContent).toContain('Confirm & Register (1-Tap)');
-    const toggle = screen.getByTestId('cashier-seat-tourn-stale-toggle');
-    expect(toggle.textContent).toContain('Past Start, Still Open (1)');
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByText('Last Week Deepstack')).toBeNull();
-    fireEvent.click(toggle);
-    const staleCard = await screen.findByTestId('cashier-seat-tourn-stale-card');
-    expect(staleCard.textContent).toContain('Last Week Deepstack');
-    expect(staleCard.textContent).toContain('Past Start');
-    expect(staleCard.textContent).not.toContain('1-Tap');
-    // Stale rows sit after the open ones.
-    const group = screen.getByTestId('cashier-seat-tourn-stale-group');
-    expect(screen.getByTestId('cashier-seat-tourn-card').compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it('only stale rows: an unprompted scan closes as "no open tournaments"', async () => {
-    routeFetch({}, [LEFTOVER]);
-    const { onNoOpenTournaments } = renderModal({ selectedPlayer: ADA, openedByUnpromptedScan: true });
-    await waitFor(() => expect(onNoOpenTournaments).toHaveBeenCalledTimes(1));
-  });
-
-  it('only stale rows: opened from the tile it stays, says none are open, and offers no 1-tap', async () => {
-    routeFetch({}, [LEFTOVER]);
-    const { onNoOpenTournaments, onClose } = renderModal({ selectedPlayer: ADA });
-    await screen.findByTestId('cashier-seat-tourn-none-open');
-    expect(screen.getByTestId('cashier-seat-tourn-stale-toggle').textContent).toContain('(1)');
-    expect(screen.queryByTestId('cashier-seat-tourn-register')).toBeNull();
-    fireEvent.click(screen.getByTestId('cashier-seat-tourn-stale-toggle'));
-    expect((await screen.findByTestId('cashier-seat-tourn-register')).textContent).not.toContain('1-Tap');
-    expect(onNoOpenTournaments).not.toHaveBeenCalled();
-    expect(onClose).not.toHaveBeenCalled();
-  });
-
-  it('says so when the list was cut short', async () => {
-    routeFetch({}, [NIGHTLY], { truncated: true });
-    renderModal({ selectedPlayer: ADA });
-    expect((await screen.findByTestId('cashier-seat-tourn-truncated')).textContent).toContain('Not Every Tournament Is Listed Here');
-    cleanup();
-    routeFetch({}, [NIGHTLY], { truncated: false });
-    renderModal({ selectedPlayer: ADA });
-    await screen.findByText('Nightly');
-    expect(screen.queryByTestId('cashier-seat-tourn-truncated')).toBeNull();
-  });
-});
-
 describe('7. Comps link from the member page', () => {
   it('carries the member id and no name', () => {
     const src = read('pages/commander/members/[id].js');
@@ -604,7 +549,7 @@ describe('8. Registration refusals and the retry key', () => {
     // The player-entries answer is keyed by tournament id and carries entry_id.
     const entries = read('pages/api/tournaments/player-entries.js');
     expect(entries).toContain('entry_id: row.id,');
-    expect(client).toContain('entry={playerEntryByTournament[t.id] || null}');
-    expect(read('src/components/commander/cashier/CashierTournamentCard.jsx')).toContain("reentryOf: isEliminated ? (existingEntry?.entry_id || existingEntry?.id) : null");
+    expect(client).toContain('const entryIn = (t) => playerEntryByTournament[t.id]');
+    expect(read('src/components/commander/cashier/CashierTournamentCard.jsx')).toContain("reentryOf: isEliminated ? (entry?.entry_id || entry?.id) : null");
   });
 });

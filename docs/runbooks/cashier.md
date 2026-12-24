@@ -304,9 +304,9 @@ void it on the Transaction Log if money goes back.
 
 ## Cashier drawers (2026-12-18)
 
-- A cashier opens their own drawer under More Cashier Tools, Cashier Drawers.
+- A cashier opens their own drawer with the Drawers key on the Daily Cage Drawer.
   Rows join it by the PIN that took the money. No drawer: the main bank.
-- **Close Day says a drawer is not closed:** open Cashier Drawers and press Count
+- **Close Day says a drawer is not closed:** press Drawers on the Daily Cage Drawer, then Count
   And Close. A manager's PIN can close anyone's drawer.
 - **A drawer says Being Counted:** a close was started and not finished. Count And
   Close finishes it; Keep Open puts it back to work. Sales meanwhile go to the

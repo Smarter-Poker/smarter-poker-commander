@@ -248,3 +248,11 @@ export async function startCardCamera({ streamRef, videoRef, handleScanResult })
     if (sessionId === activeCardCameraSessionId) activeCardCameraSessionId += 1;
   };
 }
+
+/** Reprint the receipt that did not print by itself, marked as a reprint. The page reports a throw. */
+export async function reprintFailedReceipt(transaction, { receiptOptions, setFailedPrintTx, setMessage }) {
+  const { autoPrintThermalReceipt } = await import('./cashierUtils');
+  const ok = await autoPrintThermalReceipt(transaction, { ...receiptOptions, isReprint: true, dedupeKey: '' });
+  if (ok) { setFailedPrintTx(null); setMessage({ type: 'success', text: 'Receipt Reprinted Successfully' }); }
+  else setMessage({ type: 'warning', text: 'Printer Still Unavailable - Check Print Station Connection' });
+}

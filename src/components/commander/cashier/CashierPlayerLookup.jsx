@@ -7,12 +7,12 @@ import { memberSearchRefusal } from './cashierRegistrationRules';
 import dlg from './CashierDialogs.module.css';
 
 export default function CashierPlayerLookup({
-  scanInputRef, videoRef, scanInput, setScanInput, scanningCode, handleManualCodeScan, cameraOn, startCamera, stopCamera, nameQuery, setNameQuery, nameLoading, nameError, nameResults, nameSearchedFor, resetNameSearch, lookupByCode, handlePickSearchResult,
+  scanInputRef, videoRef, scanInput, setScanInput, scanningCode, handleManualCodeScan, cameraOn, startCamera, stopCamera, nameQuery, setNameQuery, nameLoading, nameError, nameResults, nameSearchedFor, resetNameSearch, lookupByCode, handlePickSearchResult, showNameSearch = true,
 }) {
   return (
     <div className={dlg.panelStack}>
       <p className={dlg.labelPlain}>
-        Scan A Member QR Card (Camera Or Bluetooth / USB Scanner) Or Enter Card Number
+        Scan Card Or Enter Card Number
       </p>
       <form onSubmit={handleManualCodeScan} className={dlg.fieldRow}>
         <SatinInput
@@ -47,7 +47,7 @@ export default function CashierPlayerLookup({
         <QrCode className="w-4 h-4" aria-hidden="true" />
         {cameraOn ? 'Stop Camera' : 'Scan With Camera'}
       </SatinButton>
-      <div className={dlg.group} data-testid="cashier-seat-tourn-find-by-name">
+      {showNameSearch && <div className={dlg.group} data-testid="cashier-seat-tourn-find-by-name">
         <label htmlFor="cashier-seat-tourn-name-search" className={dlg.labelPlain}>
           Find By Name Or Phone
         </label>
@@ -115,7 +115,7 @@ export default function CashierPlayerLookup({
         {!nameLoading && !nameError && nameResults.length === 0 && nameSearchedFor && nameSearchedFor === nameQuery.trim() && (
           <p className={dlg.hint} data-testid="cashier-seat-tourn-name-empty">No Players Found</p>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

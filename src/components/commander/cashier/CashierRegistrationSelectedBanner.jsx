@@ -7,8 +7,6 @@ import { initialsFor } from './cashierRegistrationRules';
 import dlg from './CashierDialogs.module.css';
 
 export default function CashierRegistrationSelectedBanner({
-  mode,
-  showClubFeatures,
   selectedPlayer,
   playerDisplayName,
   qrPayload,
@@ -20,6 +18,7 @@ export default function CashierRegistrationSelectedBanner({
   title31Unconfirmed,
   title31UnlinkedTotal,
   scanPanel,
+  showWalkUp = true,
   walkUpName,
   setWalkUpName,
   walkUpPhone,
@@ -39,6 +38,7 @@ export default function CashierRegistrationSelectedBanner({
   lastSeatTicket,
   printingSeatTicket,
   handlePrintSeatTicket,
+  onNextPlayer,
   onClose,
 }) {
   return (
@@ -58,13 +58,7 @@ export default function CashierRegistrationSelectedBanner({
                 <div className={dlg.playerCopy}>
                   <p className={dlg.playerName}>{playerDisplayName}</p>
                   <p className={`${dlg.playerMeta} ${dlg.mono}`}>
-                    {selectedPlayer.member_number || qrPayload || 'No Card Code'}
-                    {showClubFeatures && typeof selectedPlayer.time_balance_minutes === 'number'
-                      ? ` · ${Math.floor(selectedPlayer.time_balance_minutes / 60)}h ${selectedPlayer.time_balance_minutes % 60}m Time`
-                      : ''}
-                    {typeof selectedPlayer.comp_balance === 'number'
-                      ? ` · $${Number(selectedPlayer.comp_balance || 0).toFixed(2)} Comps`
-                      : ''}
+                    {selectedPlayer.member_number || qrPayload || 'No Member Card'}
                   </p>
                 </div>
               </div>
@@ -101,7 +95,7 @@ export default function CashierRegistrationSelectedBanner({
         ) : (
           <>
             {scanPanel}
-            {mode === 'register_tournament' && (
+            {showWalkUp && (
               <CashierWalkUpFields
                 walkUpName={walkUpName}
                 setWalkUpName={setWalkUpName}
@@ -141,8 +135,9 @@ export default function CashierRegistrationSelectedBanner({
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span className={dlg.strong}>{successMsg}</span>
           </div>
-          {lastSeatTicket && (
-            <div className={dlg.noticeActions}>
+          <div className={dlg.noticeActions}>
+            <SatinButton variant="primary" onClick={onNextPlayer} data-testid="cashier-next-player" className={dlg.touch}>Next Player</SatinButton>
+            {lastSeatTicket && (
               <SatinButton
                 variant="secondary"
                 disabled={printingSeatTicket}
@@ -155,15 +150,9 @@ export default function CashierRegistrationSelectedBanner({
                   : <Printer className="w-3.5 h-3.5" aria-hidden="true" />}
                 {printingSeatTicket ? 'Printing Ticket...' : 'Print Seat Ticket'}
               </SatinButton>
-              <SatinButton
-                variant="ghost"
-                onClick={() => onClose?.()}
-                className={dlg.touch}
-              >
-                Done
-              </SatinButton>
-            </div>
-          )}
+            )}
+            <SatinButton variant="ghost" onClick={() => onClose?.()} className={dlg.touch}>Done</SatinButton>
+          </div>
         </div>
       )}
     </>

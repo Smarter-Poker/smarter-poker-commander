@@ -29,7 +29,6 @@ const TASK_GROUPS = Object.freeze([
     ['register', 'Register A Player For A Tournament'],
     ['cancel', 'Cancel A Registration'],
     ['voucher', 'Redeem Voucher SAT-PRACTICE1'],
-    ['seat', 'Seat A Player In A Cash Game'],
     ['card', 'Replace A Lost Card'],
   ]],
   ['Chips', [

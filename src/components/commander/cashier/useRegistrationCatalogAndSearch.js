@@ -3,11 +3,8 @@ import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { HARDWARE_SCAN_EVENT } from '../../../lib/commander/hardwareWedge';
-import { splitTournamentsByStaleness, playerEntryIdBatches } from '../../../lib/commander/cashierDialogRules';
+import { playerEntryIdBatches } from '../../../lib/commander/cashierDialogRules';
 import {
-  takesEntries,
-  OPEN_REG_QUERY,
-  sortOpenTournaments,
   NAME_SEARCH_DEBOUNCE_MS,
   NAME_SEARCH_MIN_CHARS,
   NAME_SEARCH_LIMIT,
@@ -15,11 +12,8 @@ import {
 import { extractErrorMessage } from './cashierUtils';
 
 export function useRegistrationCatalogAndSearch({
-  mode,
   venueId,
   selectedPlayer,
-  selectedTableNum,
-  setSelectedTableNum,
   openedByUnpromptedScan,
   initialVoucherToken,
   voucherToken,
@@ -29,13 +23,9 @@ export function useRegistrationCatalogAndSearch({
 }) {
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [tables, setTables] = useState([]);
   const [tournaments, setTournaments] = useState([]);
-  const [listTruncated, setListTruncated] = useState(false);
 
-  const [autoPrintSeatCard, setAutoPrintSeatCard] = useState(false);
   const [autoPrintSeatTicket, setAutoPrintSeatTicket] = useState(false);
-  const userToggledSeatCardRef = useRef(false);
   const [venueDisplayName, setVenueDisplayName] = useState('');
   const [venueReceiptLogo, setVenueReceiptLogo] = useState('');
 
@@ -67,52 +57,27 @@ export function useRegistrationCatalogAndSearch({
     setLoadFailed(false);
     setErrorMsg('');
     try {
-      if (mode === 'seat_cash') {
-        const res = await commanderFetch(`/api/commander/tables?venue_id=${encodeURIComponent(venueId)}`);
-        const json = await readJson(res);
-        if (!res.ok || json?.success === false) {
-          setLoadFailed(true);
-          setErrorMsg(extractErrorMessage(json, 'Could Not Load Cash Tables'));
-          return;
-        }
-        const list = asArray(apiData(json).tables).length > 0
-          ? asArray(apiData(json).tables)
-          : asArray(json?.data);
-        const cashTables = list
-          .filter((t) => t && t.status !== 'maintenance' && t.mode !== 'tournament' && t.table_purpose !== 'tournament' && !t.tournament_id)
-          .sort((a, b) => Number(a.table_number || 0) - Number(b.table_number || 0));
-        setTables(cashTables);
-        if (cashTables.length > 0 && !selectedTableNum) {
-          setSelectedTableNum(String(cashTables[0].table_number));
-        }
-      } else {
-        const res = await commanderFetch(`/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}&${OPEN_REG_QUERY}`);
-        const json = await readJson(res);
-        if (!res.ok || json?.success === false) {
-          setLoadFailed(true);
-          setErrorMsg(extractErrorMessage(json, 'Could Not Load Tournaments'));
-          return;
-        }
-        const list = asArray(apiData(json).tournaments).length > 0
-          ? asArray(apiData(json).tournaments)
-          : asArray(json?.data);
-        const openList = list.filter(takesEntries);
-        const split = splitTournamentsByStaleness(sortOpenTournaments(openList));
-        setTournaments([...split.open, ...split.stale]);
-        setListTruncated(apiData(json).truncated === true);
-        const exit = unpromptedExitRef.current;
-        if (split.open.length === 0 && exit.armed && !exit.fired && typeof exit.notify === 'function') {
-          exit.fired = true;
-          exit.notify();
-        }
+      const res = await commanderFetch(`/api/commander/tournaments/live-today?venue_id=${encodeURIComponent(venueId)}`);
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        setLoadFailed(true);
+        setErrorMsg(extractErrorMessage(json, 'Could Not Load Tournaments'));
+        return;
+      }
+      const list = asArray(apiData(json).tournaments).filter((t) => t?.id && t.status !== 'completed');
+      setTournaments(list);
+      const exit = unpromptedExitRef.current;
+      if (!list.some((t) => t.registration_open) && exit.armed && !exit.fired && typeof exit.notify === 'function') {
+        exit.fired = true;
+        exit.notify();
       }
     } catch {
       setLoadFailed(true);
-      setErrorMsg(mode === 'seat_cash' ? 'Could Not Load Cash Tables' : 'Could Not Load Tournaments');
+      setErrorMsg('Could Not Load Tournaments');
     } finally {
       setLoading(false);
     }
-  }, [mode, venueId, selectedTableNum, setSelectedTableNum, setErrorMsg]);
+  }, [venueId, setErrorMsg]);
 
   useEffect(() => {
     loadData();
@@ -127,11 +92,7 @@ export function useRegistrationCatalogAndSearch({
       .then((json) => {
         if (controller.signal.aborted || !json?.success) return;
         const payload = apiData(json);
-        const venueAutoPrint = payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true;
-        setAutoPrintSeatTicket(venueAutoPrint);
-        if (!userToggledSeatCardRef.current && typeof payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === 'boolean') {
-          setAutoPrintSeatCard(venueAutoPrint);
-        }
+        setAutoPrintSeatTicket(payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true);
         const vName = payload?.venue_profile?.name || payload?.venue_name || '';
         if (vName) setVenueDisplayName(vName);
         setVenueReceiptLogo(payload?.club_logo_url || '');
@@ -151,7 +112,7 @@ export function useRegistrationCatalogAndSearch({
 
   useEffect(() => {
     setEntryLookupFailed(false);
-    if (mode !== 'register_tournament' || !venueId || !entryLookupTournamentIds || (!entryLookupMemberId && !entryLookupUserId)) {
+    if (!venueId || !entryLookupTournamentIds || (!entryLookupMemberId && !entryLookupUserId)) {
       setPlayerEntryByTournament({});
       return undefined;
     }
@@ -184,7 +145,7 @@ export function useRegistrationCatalogAndSearch({
     return () => {
       active = false;
     };
-  }, [mode, venueId, entryLookupMemberId, entryLookupUserId, entryLookupTournamentIds, entryLookupVersion]);
+  }, [venueId, entryLookupMemberId, entryLookupUserId, entryLookupTournamentIds, entryLookupVersion]);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -288,13 +249,8 @@ export function useRegistrationCatalogAndSearch({
     loading,
     loadFailed,
     loadData,
-    tables,
     tournaments,
-    listTruncated,
-    autoPrintSeatCard,
-    setAutoPrintSeatCard,
     autoPrintSeatTicket,
-    userToggledSeatCardRef,
     venueDisplayName,
     venueReceiptLogo,
     playerEntryByTournament,

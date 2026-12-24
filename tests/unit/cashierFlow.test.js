@@ -15,7 +15,7 @@ const NO_CLUB = { showClubFeatures: false };
 describe('cashier flows', () => {
   it('is the fixed set, and only Add Time and Membership need club features', () => {
     expect([...CASHIER_FLOWS].sort()).toEqual([
-      'addtime', 'buyin', 'cash_out', 'chip_fill', 'membership', 'register_tournament', 'seat_cash', 'table_credit',
+      'addtime', 'buyin', 'cash_out', 'chip_fill', 'membership', 'register_tournament', 'table_credit',
     ]);
     expect([...CLUB_FEATURE_FLOWS].sort()).toEqual(['addtime', 'membership']);
     for (const flow of CASHIER_FLOWS) {
@@ -39,7 +39,7 @@ describe('cashier flows', () => {
     for (const op of ['cash_out', 'chip_fill', 'table_credit']) expect(flowSurface(op)).toEqual({ surface: 'cage_op', value: op });
     expect(flowSurface('addtime')).toEqual({ surface: 'addtime', value: true });
     expect(flowSurface('membership')).toEqual({ surface: 'membership', value: true });
-    for (const mode of ['register_tournament', 'seat_cash']) expect(flowSurface(mode)).toEqual({ surface: 'seat_or_tournament', value: mode });
+    expect(flowSurface('register_tournament')).toEqual({ surface: 'seat_or_tournament', value: 'register_tournament' });
   });
 });
 
@@ -130,18 +130,17 @@ describe('unprompted card read', () => {
 
   it('follows the station default', () => {
     expect(unpromptedScanFlow({ ...base, defaultScanMode: 'register_tournament' })).toBe('register_tournament');
-    expect(unpromptedScanFlow({ ...base, defaultScanMode: 'seat_cash' })).toBe('seat_cash');
     expect(unpromptedScanFlow({ ...base, defaultScanMode: 'buy_in' })).toBe('buyin');
     expect(unpromptedScanFlow({ ...base, defaultScanMode: 'cash_out' })).toBe('cash_out');
     expect(unpromptedScanFlow({ ...base, defaultScanMode: 'profile_only' })).toBeNull();
   });
 
-  it('a missing or unknown preference is Tournament Registration', () => {
-    expect(DEFAULT_SCAN_MODE).toBe('register_tournament');
-    expect([...SCAN_MODES]).toEqual(['register_tournament', 'seat_cash', 'buy_in', 'cash_out', 'profile_only']);
-    for (const bad of [undefined, null, '', 'addtime', 'nonsense']) {
-      expect(normalizeScanMode(bad)).toBe('register_tournament');
-      expect(unpromptedScanFlow({ ...base, defaultScanMode: bad })).toBe('register_tournament');
+  it('a missing, unknown or retired preference shows the player and opens nothing', () => {
+    expect(DEFAULT_SCAN_MODE).toBe('profile_only');
+    expect([...SCAN_MODES]).toEqual(['profile_only', 'register_tournament', 'buy_in', 'cash_out']);
+    for (const bad of [undefined, null, '', 'addtime', 'nonsense', 'seat_cash']) {
+      expect(normalizeScanMode(bad)).toBe('profile_only');
+      expect(unpromptedScanFlow({ ...base, defaultScanMode: bad })).toBeNull();
     }
   });
 

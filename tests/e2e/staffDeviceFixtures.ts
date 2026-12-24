@@ -176,6 +176,7 @@ export async function fakeRoom(context: BrowserContext, baseURL?: string, extra?
       let data: unknown = extra?.(path, url);
       if (data === undefined) {
         if (path === '/tournaments') data = { tournaments: [tournament] };
+        else if (path === '/tournaments/live-today') data = { tournaments: [] };
         else if (path === `/tournaments/${TOURNAMENT_ID}`) data = { tournament };
         else if (path === `/tournaments/${TOURNAMENT_ID}/floor-view` || path === `/tournaments/${TOURNAMENT_ID}/clock`) {
           data = {

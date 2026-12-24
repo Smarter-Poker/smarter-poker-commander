@@ -365,25 +365,25 @@ describe('the practice page', () => {
     expect(window.__cashierPractice).toBeUndefined();
   });
 
-  it('Start Over is a new room behind the same wall, and Bonus Compliance Drills sit beside the 16 tasks', async () => {
+  it('Start Over is a new room behind the same wall, and Bonus Compliance Drills sit beside the 15 tasks', async () => {
     const { host, root } = await mount();
     const sell = () => commanderFetch('/api/commander/cashier', { method: 'POST', headers: { 'X-Idempotency-Key': 'cashier_again' }, body: JSON.stringify({ venue_id: 'practice', type: 'buy_in', amount: 10, player_name: 'Walk-Up' }) });
     const setBank = () => commanderFetch('/api/commander/cashier', { method: 'PATCH', headers: { 'x-staff-override': '{"sig":"practice"}' }, body: JSON.stringify({ venue_id: 'practice', action: 'set_opening_bank', opening_bank: 2500 }) });
     const count = async () => (await (await commanderFetch('/api/commander/cashier?venue_id=practice', {})).json()).total_count;
     await act(async () => { await sell(); await setBank(); });
     expect(await count()).toBe(5);
-    expect(host.textContent).toContain('Tasks 1/16');
-    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Tasks 1/16')).click(); });
+    expect(host.textContent).toContain('Tasks 1/15');
+    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Tasks 1/15')).click(); });
     const panel = host.querySelector('[data-testid="practice-tasks"]');
-    expect(panel.querySelectorAll('li')).toHaveLength(16);
+    expect(panel.querySelectorAll('li')).toHaveLength(15);
     expect(panel.textContent).toContain('Bonus Compliance Drills (1/4)');
     const bonusGroup = panel.querySelector('[role="group"][aria-label="Bonus Compliance Drills"]');
     expect(bonusGroup).toBeTruthy();
     expect(bonusGroup.querySelectorAll('[data-done]')).toHaveLength(1);
     await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Start Over')).click(); });
     expect(await count()).toBe(4);
-    expect(host.textContent).toContain('Tasks 0/16');
-    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Tasks 0/16')).click(); });
+    expect(host.textContent).toContain('Tasks 0/15');
+    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Tasks 0/15')).click(); });
     expect(host.querySelector('[data-testid="practice-tasks"]').textContent).toContain('Bonus Compliance Drills (0/4)');
     await act(async () => { root.unmount(); });
   });

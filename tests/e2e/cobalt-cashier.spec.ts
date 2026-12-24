@@ -48,6 +48,7 @@ async function cashierRoom(context: BrowserContext, baseURL: string | undefined,
     if (path === '/membership-plans') return { plans: [{ id: 'gold-plan', name: 'Gold', tier: 'gold', price: 25, is_active: true, duration_days: 30 }] };
     if (path === '/cashier/chip-preorder') return { orders: [], summary: { requested_count: 0, racked_count: 0, total_value: 0 } };
     if (path === '/tournaments') return { tournaments: [tournament], next_cursor: null };
+    if (path === '/tournaments/live-today') return { tournaments: [] };
     if (path === `/tournaments/${TOURNAMENT_ID}`) return { tournament };
     if (path === `/tournaments/${TOURNAMENT_ID}/entries`) return { entries: [{
       id: 'cashier-fixture-entry', member_id: MEMBER_ID, player_name: 'Alex Rivera', status: 'eliminated', payout_amount: 400, finish_position: 1,
@@ -77,7 +78,6 @@ test('cashier station landing matches the approved 522x864 reference layout, dec
   await expect(station.getByText('Cage Operations, Player Accounts & Transactions', { exact: true })).toBeVisible();
   await expect(station.getByText('Walk-Up Mode')).toBeVisible();
   await expect(station.getByText('Choose A Tool', { exact: true })).toBeVisible();
-  await expect(station.getByText('6 Tools', { exact: true })).toBeVisible();
 
   // Every Cashier Station WebP illustration (hero + scan + 6 tools + drawer = 9) must decode cleanly.
   const images = station.locator('img');

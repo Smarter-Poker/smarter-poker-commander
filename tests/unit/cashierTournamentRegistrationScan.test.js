@@ -40,12 +40,14 @@ const json = (body, status = 200) => ({
   headers: { get: () => 'application/json' },
 });
 
+// The live-today endpoint's flags; a fixture row is open for entries unless it says otherwise.
+const live = (rows) => rows.map((t) => ({ registration_open: true, rebuy_open: Boolean(t.allows_rebuys), addon_open: Boolean(t.allows_addon), ...t }));
 const MEMBER = { id: 'm-1', first_name: 'Ada', last_name: 'Lovelace', member_number: '1001', qr_code: 'CMD-1001' };
 
 function routeFetch({ tournaments = [], scan = json({ success: true, data: { member: MEMBER } }) } = {}) {
   fetchMock.mockImplementation(async (url) => {
     const path = String(url);
-    if (path.startsWith('/api/commander/tournaments?')) return json({ success: true, data: { tournaments } });
+    if (path.startsWith('/api/commander/tournaments/live-today')) return json({ success: true, data: { tournaments: live(tournaments) } });
     if (path.startsWith('/api/commander/tables?')) return json({ success: true, data: { tables: [{ id: 't1', table_number: 1, status: 'open' }] } });
     if (path.startsWith('/api/commander/members/scan')) return scan;
     if (path.includes('/floor-view')) return json({ success: true, data: { entries: [] } });
@@ -55,14 +57,12 @@ function routeFetch({ tournaments = [], scan = json({ success: true, data: { mem
 
 function renderModal(props = {}) {
   const handlers = {
-    onChangeMode: vi.fn(),
     onSelectPlayer: vi.fn(),
     onClearPlayer: vi.fn(),
     onNotify: vi.fn(),
     onClose: vi.fn(),
   };
   const utils = render(h(CashierSeatAndTournamentModal, {
-    mode: 'register_tournament',
     venueId: 'venue-1',
     ...handlers,
     ...props,
@@ -76,9 +76,8 @@ afterEach(() => { cleanup(); });
 describe('Cashier Tournament Registration dialog', () => {
   it('stays on Tournament Registration when no tournament is open and never offers cash seating', async () => {
     routeFetch({ tournaments: [] });
-    const { onChangeMode, onClose } = renderModal();
+    const { onClose } = renderModal();
     await screen.findByText('No Open Tournaments Available For Registration.');
-    expect(onChangeMode).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: /Tournament Registration/ })).toBeTruthy();
     expect(screen.queryByText(/Seat In Cash Game/)).toBeNull();
@@ -86,18 +85,9 @@ describe('Cashier Tournament Registration dialog', () => {
     expect(screen.queryByRole('tablist')).toBeNull();
   });
 
-  it('opened for cash seating, it is cash seating only', async () => {
-    routeFetch();
-    const { onChangeMode } = renderModal({ mode: 'seat_cash' });
-    await screen.findByText('Select Cash Table');
-    expect(screen.getByRole('heading', { name: /Seat In Cash Game/ })).toBeTruthy();
-    expect(screen.queryByText('Tournament Registration')).toBeNull();
-    expect(onChangeMode).not.toHaveBeenCalled();
-  });
-
   it('a typed or scanned card number selects the player without closing the dialog', async () => {
     routeFetch({ tournaments: [{ id: 'tr-1', name: 'Nightly', status: 'registration', buyin_amount: 100 }] });
-    const { onSelectPlayer, onClose, onChangeMode } = renderModal();
+    const { onSelectPlayer, onClose } = renderModal();
     await screen.findByText('Nightly');
     const input = screen.getByPlaceholderText('Scan QR Code Or Card Number...');
     fireEvent.change(input, { target: { value: '1001' } });
@@ -106,7 +96,6 @@ describe('Cashier Tournament Registration dialog', () => {
     const scanCall = fetchMock.mock.calls.find(([url]) => String(url).startsWith('/api/commander/members/scan'));
     expect(JSON.parse(scanCall[1].body)).toMatchObject({ qr_code: '1001', venue_id: 'venue-1', record_visit: false });
     expect(onClose).not.toHaveBeenCalled();
-    expect(onChangeMode).not.toHaveBeenCalled();
   });
 
   it('a hardware scanner replaces an already selected player in place', async () => {
@@ -169,43 +158,29 @@ describe('Cashier Tournament Registration dialog', () => {
 });
 
 describe('Cashier audit repairs', () => {
-  it('asks only for open tournaments (the unfiltered list is the 50 oldest) and lists live events first', async () => {
+  it('asks only for today\'s live tournaments and keeps the server\'s order', async () => {
     routeFetch({ tournaments: [
-      { id: 'a', name: 'Next Week', status: 'scheduled', scheduled_start: new Date(Date.now() + 7 * 864e5).toISOString() },
-      { id: 'b', name: 'Running Now', status: 'running', scheduled_start: new Date(Date.now() - 36e5).toISOString() },
-      { id: 'c', name: 'Tonight', status: 'scheduled', scheduled_start: new Date(Date.now() + 36e5).toISOString() },
-      { id: 'd', name: 'Finished', status: 'completed' },
+      { id: 'b', name: 'Running Now', status: 'running' },
+      { id: 'c', name: 'Tonight', status: 'scheduled' },
+      { id: 'd', name: 'Finished', status: 'completed', registration_open: false },
+      { id: 'e', name: 'Too Late', status: 'running', registration_open: false, registration_message: 'Late Registration Is Closed' },
     ] });
     renderModal();
     await screen.findByText('Running Now');
-    const listCall = fetchMock.mock.calls.find(([url]) => String(url).startsWith('/api/commander/tournaments?'));
-    expect(String(listCall[0])).toContain('status=scheduled,registration,running,paused&limit=500');
-    const names = ['Running Now', 'Tonight', 'Next Week'].map(name => screen.getByText(name));
-    expect(names[0].compareDocumentPosition(names[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(names[1].compareDocumentPosition(names[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/commander/tournaments?'))).toBe(false);
+    expect(screen.getByText('Running Now').compareDocumentPosition(screen.getByText('Tonight')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText('Finished')).toBeNull();
+    expect(screen.queryByText('Too Late')).toBeNull();
   });
 
   it('a refused tournament load is an error with a retry, never "no open tournaments"', async () => {
-    fetchMock.mockImplementation(async (url) => (String(url).startsWith('/api/commander/tournaments?')
+    fetchMock.mockImplementation(async (url) => (String(url).startsWith('/api/commander/tournaments/live-today')
       ? json({ success: false, error: { message: 'Not Allowed' } }, 403)
       : json({ success: true, data: {} })));
     renderModal();
     await screen.findByTestId('cashier-seat-tourn-retry');
     expect(screen.getByRole('alert').textContent).toMatch(/Not Allowed|Could Not Load Tournaments/);
     expect(screen.queryByText('No Open Tournaments Available For Registration.')).toBeNull();
-  });
-
-  it('does not offer a table that is linked to a tournament for cash seating', async () => {
-    fetchMock.mockImplementation(async (url) => (String(url).startsWith('/api/commander/tables?')
-      ? json({ success: true, data: { tables: [
-        { id: 't1', table_number: 1, status: 'open' },
-        { id: 't2', table_number: 2, status: 'open', tournament_id: 'tr-9' },
-      ] } })
-      : json({ success: true, data: {} })));
-    renderModal({ mode: 'seat_cash' });
-    await screen.findByText('Table 1');
-    expect(screen.queryByText('Table 2')).toBeNull();
   });
 
   it('matches a tournament payout to a walk-in member whose card id lives in entry metadata', async () => {
@@ -254,10 +229,10 @@ describe('Cashier page lookup return path (source contract)', () => {
     ].sort());
     expect(page).toContain('const settled = settleLookup(pendingModalRef.current, outcome, { showClubFeatures });');
     expect(page).toContain("openPlayerSearch('addtime')");
-    // Tournament Registration and Seat In Cash Game are valid return targets (rule lives in the module).
+    // Tournament Registration is a valid return target; cash game seating is the floor's (2026-12-24).
     expect(flow.startLookup('register_tournament').returnTo).toBe('register_tournament');
-    expect(flow.startLookup('seat_cash').returnTo).toBe('seat_cash');
-    expect(flow.flowSurface('seat_cash')).toEqual({ surface: 'seat_or_tournament', value: 'seat_cash' });
+    expect(flow.startLookup('seat_cash').returnTo).toBeNull();
+    expect(flow.flowSurface('seat_cash')).toBeNull();
   });
 
   it('a card read started inside a flow returns to that flow before the station default applies', () => {

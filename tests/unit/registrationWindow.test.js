@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { lateRegistrationIsOpen, registrationRefusal } from '../../src/lib/commander/registrationWindow';
 import { evaluateTournamentKioskEligibility } from '../../pages/api/kiosk/tournament-register';
-import { takesEntries } from '../../src/components/commander/cashier/cashierRegistrationRules';
+import { liveTournamentRow } from '../../src/lib/commander/liveTournaments';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -42,9 +42,9 @@ describe('the rule', () => {
     expect(lateRegistrationIsOpen(event({ status: 'scheduled' }))).toBe(false);
   });
 
-  it('the cage lists a paused event while it takes entries, not one bagged long after', () => {
-    expect(takesEntries(event({ status: 'paused' }))).toBe(true);
-    expect(takesEntries(event({ status: 'paused', current_level: 4 }))).toBe(false);
+  it('the cage sells a paused event while it takes entries, not one bagged long after', () => {
+    expect(liveTournamentRow(event({ status: 'paused' }), []).registration_open).toBe(true);
+    expect(liveTournamentRow(event({ status: 'paused', current_level: 4 }), []).registration_open).toBe(false);
   });
 
   it('every buy-in route asks this rule', () => {

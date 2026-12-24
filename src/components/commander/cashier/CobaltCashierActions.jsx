@@ -19,6 +19,7 @@ const STATION_ART_ROOT = `${ASSET_PREFIX}/images/commander/cashier-station`;
 export default function CobaltCashierActions({
   showClubFeatures,
   scanning,
+  hasPlayer = false,
   onScan,
   onAction,
   children,
@@ -57,11 +58,11 @@ export default function CobaltCashierActions({
             size="sm"
             className={styles.scanOpen}
             onClick={onScan}
-            aria-label={scanning ? 'Stop Scanning' : 'Scan Player Card'}
+            aria-label={scanning ? 'Stop Scanning' : hasPlayer ? 'Switch Player' : 'Scan Player Card'}
             data-cashier-action="scan"
             data-priority="1"
           >
-            <span>{scanning ? 'Stop Scanning' : 'Open Scanner'}</span>
+            <span>{scanning ? 'Stop Scanning' : hasPlayer ? 'Switch Player' : 'Open Scanner'}</span>
             <ArrowRight size={14} aria-hidden="true" />
           </SatinButton>
         </div>
@@ -71,7 +72,6 @@ export default function CobaltCashierActions({
 
       <div className={styles.toolHeading} data-cashier-part="tool-heading">
         <h2>Choose A Tool</h2>
-        <span>{actions.length} {actions.length === 1 ? 'Tool' : 'Tools'}</span>
       </div>
 
       <div className={styles.priorityGrid}>

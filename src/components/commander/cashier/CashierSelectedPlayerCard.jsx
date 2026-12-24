@@ -3,7 +3,7 @@
  * Surfaces active member balances, ID expiry notice, live tournament entries,
  * and immediate USB/HID scanner feedback without shifting the station grid.
  */
-import { History, Printer, X } from 'lucide-react';
+import { History, X } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { isMemberIdExpired } from '../../../lib/commander/memberIdExpired';
 import { formatCurrency } from './cashierPageBasics';
@@ -15,8 +15,6 @@ export default function CashierSelectedPlayerCard({
   showClubFeatures,
   scanFeedback = null,
   onLoadHistory,
-  onPrintCard,
-  onSwitchPlayer,
   onClearPlayer,
   entriesSlot = null,
 }) {
@@ -86,8 +84,6 @@ export default function CashierSelectedPlayerCard({
           </div>
           <div className={styles.playerActions}>
             <SatinButton className="px-3 py-1.5" size="sm" onClick={onLoadHistory}><History size={15} /> History</SatinButton>
-            <SatinButton className="px-3 py-1.5" size="sm" onClick={onPrintCard}><Printer size={15} /> Print Card</SatinButton>
-            <SatinButton className="px-3 py-1.5" size="sm" onClick={onSwitchPlayer}>Switch Player</SatinButton>
             <SatinButton className="px-2.5 py-1.5" variant="ghost" size="sm" aria-label="Clear Selected Player" onClick={onClearPlayer}>
               <X size={17} />
             </SatinButton>

@@ -237,7 +237,7 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
     expect(profile).toContain('setMember(null);');
   });
 
-  it('Cashier modal includes smart routing, Title 31 MTL/CTR alert, Re-Entry/Add-On/Rebuy, and Auto-Print Seat Card', () => {
+  it('Cashier modal includes smart routing, Title 31 MTL/CTR alert, Re-Entry/Add-On/Rebuy, and the room seat ticket setting', () => {
     const cashier = read('pages/commander/cashier.js');
     expect(cashier).toContain('selectMember(scannedMember, { fromQrScan: true })');
     expect(cashier).toContain("setSeatOrTournMode('register_tournament')");
@@ -249,7 +249,8 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
     expect(modal).toContain('/api/commander/cashier/title31');
     expect(modal).toContain('Confirm Re-Entry');
     expect(modal).toContain('Record Add-On');
-    expect(modal).toContain('Auto-Print Seat Card');
+    // Seat ticket printing follows the room setting; the window has no toggle for it (2026-12-24).
+    expect(modal).toContain('auto_print_seat_ticket');
     expect(modal).toContain('player_id:');
     expect(modal).toContain('player_name: playerDisplayName');
     expect(modal).not.toMatch(/<SatinButton[^>]*\btone=/);
@@ -928,7 +929,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     expect(read('pages/commander/cashier.js')).toContain('onMirrorDisplay={emitCustomerDisplay}');
     expect(read('pages/commander/cashier.js')).toContain('if (!member)');
     expect(read('pages/commander/cashier.js')).toContain('user_id: member.user_id || null');
-    expect(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx')).toContain('cashier-rapid-reg-toggle');
+    expect(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx')).toContain('onNextPlayer={handleNextPlayer}');
     expect(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx')).toContain('entry?.entry_id || entry?.id');
     expect(read('src/components/commander/td/TdQrActionBar.jsx')).toContain('td-rapid-reg-toggle');
     expect(read('src/components/commander/td/TdQrActionBar.jsx')).toContain('entry?.entry_id || entry?.id');

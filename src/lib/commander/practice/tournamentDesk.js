@@ -3,6 +3,7 @@ import { roundMoney } from '../cageReport';
 import { extractSatelliteVoucherToken } from '../hardwareWedge';
 import { normalizeCashTxPaymentMethod } from '../paymentMethods';
 import { entryPayoutStatus, isEntryPaid } from '../payoutPayments';
+import { liveTournamentRows } from '../liveTournaments';
 import { MEMBER_ID_RE, nameOf, notInPractice, ok, refuseCoded } from './answers';
 
 const LIVE = new Set(['registered', 'seated', 'active', 'bagged']);
@@ -165,6 +166,14 @@ export function tournamentDesk(room) {
     if (method === 'GET' && parts.length === 0) {
       const wanted = !query.status || query.status === 'all' ? null : query.status.split(',');
       return ok({ tournaments: tournaments.filter((t) => !wanted || wanted.includes(t.status)), next_cursor: null, truncated: false });
+    }
+    if (method === 'GET' && parts[0] === 'live-today') {
+      const prizes = new Map(tournaments.map((t) => [t.id, entries.filter((e) => e.tournament_id === t.id && e.payout_amount > 0)]));
+      const nowMs = Date.parse(at());
+      return ok({ business_date: room.today, tournaments: liveTournamentRows(tournaments.map((t) => {
+        const mine = entries.filter((e) => e.tournament_id === t.id && e.status !== 'cancelled');
+        return { ...t, current_entries: mine.length, players_remaining: mine.filter((e) => LIVE.has(e.status)).length };
+      }), prizes, { dayStart: nowMs - 12 * 3600000, dayEnd: nowMs + 12 * 3600000 }) });
     }
     if (method === 'GET' && parts[0] === 'player-entries') {
       const m = findMember(query.member_id);

@@ -32,6 +32,7 @@ test('an expired ID stops a cash buy-in; a manager override sends it once more, 
     if (path === '/membership-plans') return { plans: [] };
     if (path === '/cashier/chip-preorder') return { orders: [], summary: {} };
     if (path === '/tournaments') return { tournaments: [], next_cursor: null };
+    if (path === '/tournaments/live-today') return { tournaments: [] };
     if (path === '/cashier/drawers') return { business_date: '2026-12-22', can_manage: true, drawers: [], room: null };
     return undefined;
   });

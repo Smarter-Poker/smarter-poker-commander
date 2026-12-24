@@ -16,11 +16,12 @@ const own = (...names) => names.map((name) => DIR + name);
 export const CASHIER_WINDOWS = {
   page: ['pages/commander/cashier.js', ...own(
     'cashierPageBasics.js', 'cashierChipActions.js', 'cashierMemberSales.js', 'cashierVoidAction.js',
-    'useCashierPricing.js', 'useCashierLedger.js', 'useCashierDeepLinks.js', 'useCashierPlayerSearch.js',
+    'useCashierPricing.js', 'useCashierLedger.js', 'cashierLedgerBadges.js', 'useCashierDeepLinks.js', 'useCashierPlayerSearch.js',
     'usePlayerHistory.js', 'useCustomerDisplayMirror.js', 'useCashierShortcuts.js',
     'useCashierMoneyAttempts.js', 'cashierMoneyRequest.js', 'useMembershipQuote.js', 'useThermalPrinterLink.js', 'CashierRuntimeEffects.jsx',
     'CashierMessages.jsx', 'CashierCameraView.jsx', 'CashierVoidReasonDialog.jsx', 'CashierStationShell.jsx',
     'CashierSelectedPlayerCard.jsx', 'CageDrawerLoadingShell.jsx', 'CashierPlayerEntries.jsx', 'CashierUnconfirmed.jsx',
+    'CashierLiveTournaments.jsx', 'useLiveTournaments.js', 'useTournamentWindows.js',
     'CashierToolsPanel.jsx', 'CashierPreorderPickupBanner.jsx', 'expiredIdStopClient.js', 'useCashierIdExpiredStop.jsx',
   )],
   secondary: own(
@@ -29,7 +30,7 @@ export const CASHIER_WINDOWS = {
   ),
   registration: own(
     'CashierSeatAndTournamentModal.jsx', 'CashierPlayerLookup.jsx', 'CashierTournamentCard.jsx',
-    'CashierTitle31Notices.jsx', 'CashierWalkUpFields.jsx', 'CashierVoucherBanner.jsx', 'CashierCashSeatPicker.jsx',
+    'CashierTitle31Notices.jsx', 'CashierWalkUpFields.jsx', 'CashierVoucherBanner.jsx', 'CashierEventRoster.jsx',
     'CashierRegistrationSelectedBanner.jsx', 'useRegistrationCatalogAndSearch.js',
     'cashierRegistrationRules.js', 'cashierScanSignal.js', 'useTitle31Watch.js', 'useSatelliteVoucher.js',
     'expiredIdStopClient.js',

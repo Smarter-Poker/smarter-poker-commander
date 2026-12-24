@@ -69,7 +69,7 @@ function desk(page: Page, info: TestInfo, width: number) {
     await shot(name);
   };
   const find = async (name: string) => {
-    await tile('Scan Player Card').click();
+    await page.locator('[data-cashier-action="scan"]').click();
     await dialog('Find Player').getByRole('textbox').last().fill(name);
     await dialog('Find Player').getByRole('button', { name: new RegExp(name) }).first().click();
     await expect(card).toContainText(name);
@@ -191,16 +191,18 @@ for (const width of [390, 1280]) {
       const nightly = sheet.locator('*').filter({ hasText: 'Practice Nightly' }).filter({ has: page.getByTestId('cashier-seat-tourn-register') }).last();
       await nightly.getByTestId('cashier-seat-tourn-register').click();
       await expect(page.getByText(/Registered Penny Practice For Practice Nightly/).first()).toBeVisible();
+      await fits('registered');
+      await sheet.getByRole('button', { name: 'Done', exact: true }).click();
       await expect(dialogs).toHaveCount(0);
       await expect(card.getByText('Practice Nightly')).toBeVisible();
-      await tile('Scan Player Card').click(); await page.keyboard.press('Escape');
+      await page.locator('[data-cashier-action="scan"]').click(); await page.keyboard.press('Escape');
       await card.getByRole('button', { name: 'Cancel Registration For Practice Nightly' }).click();
       await dialog('Cancel A Registration').getByRole('button', { name: 'Wrong Event' }).click();
       await fits('cancel-registration');
       await dialog('Cancel A Registration').getByRole('button', { name: 'Cancel Registration', exact: true }).click();
       await expect(page.getByText('Penny Practice Cancelled. Return $100 To The Player').first()).toBeVisible();
       await page.keyboard.press('Escape');
-      await expect(card.getByText('Practice Nightly')).toHaveCount(0);
+      await expect(card.getByRole('button', { name: 'Cancel Registration For Practice Nightly' })).toHaveCount(0);
       await expect.poll(expected).toBe(2620);
     });
 
@@ -208,8 +210,8 @@ for (const width of [390, 1280]) {
       await find('Winnie');
       await tile('Tournament Cash Out').click();
       const sheet = page.locator('[data-satin-dialog="cashier-tournament-cash-out"]');
-      await sheet.getByRole('combobox', { name: 'Tournament', exact: true }).selectOption({ index: 2 }).catch(() => {});
-      if (!(await sheet.getByRole('button', { name: 'Pay', exact: true }).count())) await sheet.getByRole('combobox', { name: 'Tournament', exact: true }).selectOption({ index: 1 });
+      // Only the event in play is listed: nothing is won in one that has not started.
+      await sheet.getByRole('combobox', { name: 'Tournament', exact: true }).selectOption({ index: 1 });
       await fits('tournament-cash-out');
       await sheet.getByRole('button', { name: 'Pay', exact: true }).click();
       await page.getByRole('button', { name: /Confirm Pay \$150/ }).click();
@@ -240,7 +242,7 @@ for (const width of [390, 1280]) {
 
     await test.step('Open, move, count and close a drawer', async () => {
       await expect(tile('Practice Cashier')).toHaveCount(0);
-      await tile('Cashier Drawers').click();
+      await tile('Open Drawers').click();
       const sheet = dialog('Cashier Drawers');
       await sheet.getByRole('button', { name: 'Open My Drawer' }).click();
       await sheet.getByLabel('Opening Cash').fill('500');
@@ -271,18 +273,15 @@ for (const width of [390, 1280]) {
       await pin();
       await expect(page.getByTestId('cashier-toast').getByText('Printing Is Off In Practice')).toBeVisible();
       await tile('Thermal Print').click();
-      await tile('Seat In Cash Game').click();
-      await fits('seat');
-      await page.keyboard.press('Escape');
     });
 
-    await bar.getByRole('button', { name: 'Tasks 6/16' }).click();
+    await bar.getByRole('button', { name: 'Tasks 6/15' }).click();
     await expect(page.getByTestId('practice-tasks').locator('li[data-done]')).toHaveCount(6);
     await shot('tasks');
 
     await test.step('Start Over is a new room', async () => {
       await bar.getByRole('button', { name: 'Start Over' }).click();
-      await expect(bar.getByRole('button', { name: 'Tasks 0/16' })).toBeVisible();
+      await expect(bar.getByRole('button', { name: 'Tasks 0/15' })).toBeVisible();
       await expect.poll(expected).toBe(2350);
       await expect(page.getByText('No Player Selected')).toBeVisible();
     });
@@ -325,7 +324,7 @@ for (const width of [390, 1280]) {
 
     await test.step('Satellite voucher: an unknown one, then the real one, once', async () => {
       const scan = async (code: string) => {
-        await tile('Scan Player Card').click();
+        await page.locator('[data-cashier-action="scan"]').click();
         await dialog('Find Player').getByRole('textbox').last().fill(code);
         await page.keyboard.press('Enter');
       };
@@ -345,22 +344,8 @@ for (const width of [390, 1280]) {
 
     await tile('More Cashier Tools').click();
 
-    await test.step('Seat In Cash Game', async () => {
-      await find('Penny');
-      await openTool('Seat In Cash Game');
-      const sheet = dialogs.last();
-      await sheet.getByRole('button', { name: /^Table 1/ }).click();
-      await sheet.getByRole('button', { name: 'Seat 4', exact: true }).click();
-      await sheet.getByRole('button', { name: 'Seat Player In Cash Game' }).click();
-      await expect(sheet.getByText('Seat 4 Is Occupied By Gus Guestman')).toBeVisible();
-      await fits('seat-taken');
-      await sheet.getByRole('button', { name: 'Auto Seat' }).click();
-      await sheet.getByRole('button', { name: 'Seat Player In Cash Game' }).click();
-      await expect(page.getByText('Seated Penny Practice At Table 1 Seat 2').first()).toBeVisible();
-      await expect(dialogs).toHaveCount(0);
-    });
-
     await test.step('Chip pre-orders: rack one, deliver it, place one, and hand one over at the window', async () => {
+      await find('Penny');
       const queue = tools.locator('section').filter({ hasText: 'Pre-Order Chips' }).first();
       const rita = queue.locator('div.rounded-xl').filter({ hasText: 'Rita Rehearsal' });
       await rita.getByRole('button', { name: 'Mark Racked' }).click();
@@ -506,23 +491,23 @@ for (const width of [390, 1280]) {
       await fits('member-card');
       await sheet.getByRole('button', { name: 'Close Print Card Modal' }).click();
       await expect(dialogs).toHaveCount(0);
-      await tile('Scan Player Card').click();
+      await page.locator('[data-cashier-action="scan"]').click();
       await dialog('Find Player').getByRole('textbox').last().fill('PRACTICE-PR-1004');
       await page.keyboard.press('Enter');
       await expect(page.getByText(/Revoked \/ Lost Card For Winnie Testwinner/).first()).toBeVisible();
       if (await dialogs.count()) await close();
     });
 
-    await test.step('Full Registration and Close Day stay in practice too', async () => {
-      await tile('Tournament Registration').click();
-      await dialog('Tournament Registration').getByRole('button', { name: 'Full Registration' }).first().click();
+    await test.step('Close Day stays in practice too', async () => {
+      await tile('Daily Cage Drawer').click();
+      await tile('Close Day Reconciliation').click();
       await expect(bar).toContainText('That Opens The Real Room');
       await expect(page).toHaveURL(/\/commander\/cashier\/practice$/);
       await close();
     });
 
-    // voucher, seat, preorder, fill, vault, drop, marker, box, title31, card, and the Buy-In above.
-    expect(await tasks()).toContain('11/16');
+    // voucher, preorder, fill, vault, drop, marker, box, title31, card, and the Buy-In above.
+    expect(await tasks()).toContain('10/15');
     await bar.getByRole('button', { name: /^Tasks/ }).click();
     const list = await page.getByTestId('practice-tasks').evaluate((node) => { const r = node.getBoundingClientRect(); return { left: r.left, right: r.right - innerWidth, bottom: r.bottom - innerHeight, wide: node.scrollWidth - node.clientWidth }; });
     expect(list.left).toBeGreaterThanOrEqual(0);
@@ -572,7 +557,7 @@ for (const width of [390, 1280]) {
     await find('Penny');
     await walk('Penny');
     await info.attach('keys pressed', { body: pressed.join('\n'), contentType: 'text/plain' });
-    for (const name of ['Chip Fills', 'Vault & Markers', 'Cage Tools & Title 31', 'League Escrow & Dues', 'Seat In Cash Game', 'Print New Card', 'Cashier Drawers', 'Table Chip Fill']) expect(pressed).toContain(`Penny: ${name}`);
+    for (const name of ['Chip Fills', 'Vault & Markers', 'Cage Tools & Title 31', 'League Escrow & Dues', 'Print New Card', 'Table Chip Fill']) expect(pressed).toContain(`Penny: ${name}`);
     await expect(bar).toBeVisible();
     await page.waitForTimeout(1_000);
     await keptInside(page, api);

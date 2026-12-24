@@ -9,7 +9,7 @@ import { CLUB_CHANGED, useConfirmationClub } from '../../src/lib/commander/clubC
  * - Cash Game Buy-In, Cash-Out, Table Chip Fill, Table Chip Credit
  * - Add Time (with rate-unavailable guard & fresh balance read)
  * - Update Membership (with pricing-unavailable guard)
- * - Tournament Registration shortcut & Tournament Cash-Out
+ * - Live Tournaments board: register, rebuy or cash out today's events in one press
  * - Type-aware 80mm Thermal Receipt preview & print
  * - Print New Member Card (strictly encodes qr_code || member_number, never UUID)
  * - Atomic PIN-gated Void / Refund via ConfirmDialog & walk-away PIN auto-lock
@@ -33,10 +33,11 @@ import CashierStationShell from '../../src/components/commander/cashier/CashierS
 import CageDrawerLoadingShell from '../../src/components/commander/cashier/CageDrawerLoadingShell';
 import cashierStyles from '../../src/components/commander/cashier/CobaltCashier.module.css';
 const noImageHeader = () => null;
-import { extractErrorMessage, practiceOn, formatCurrency, loadCashierUtils } from '../../src/components/commander/cashier/cashierPageBasics';
+import { extractErrorMessage, practiceOn, formatCurrency } from '../../src/components/commander/cashier/cashierPageBasics';
 import { useCashierPricing } from '../../src/components/commander/cashier/useCashierPricing';
 import { useCashierLedger } from '../../src/components/commander/cashier/useCashierLedger';
 import { useCashierPlayerSearch } from '../../src/components/commander/cashier/useCashierPlayerSearch';
+import { useTournamentWindows } from '../../src/components/commander/cashier/useTournamentWindows';
 import { usePlayerHistory } from '../../src/components/commander/cashier/usePlayerHistory';
 import { useCashierMoneyAttempts } from '../../src/components/commander/cashier/useCashierMoneyAttempts';
 import { cashierSnapshotKey } from '../../src/lib/commander/cashierMirror';
@@ -68,6 +69,7 @@ const CashierSeatAndTournamentModal = dynamic(() => import('../../src/components
 const CashierTournamentCashOutModal = dynamic(() => import('../../src/components/commander/cashier/CashierTournamentCashOutModal'), { ssr: false });
 const CashierDrawersModal = dynamic(() => import('../../src/components/commander/cashier/CashierDrawersModal'), { ssr: false, loading: () => null });
 const CashierToolsPanel = dynamic(() => import('../../src/components/commander/cashier/CashierToolsPanel'), { ssr: false, loading: () => null });
+const CashierLiveTournaments = dynamic(() => import('../../src/components/commander/cashier/CashierLiveTournaments'), { ssr: false, loading: () => null });
 const CashierPlayerEntries = dynamic(() => import('../../src/components/commander/cashier/CashierPlayerEntries'), { ssr: false, loading: () => null });
 const CashierUnconfirmed = dynamic(() => import('../../src/components/commander/cashier/CashierUnconfirmed'), { ssr: false, loading: () => null });
 const CashierVoidReasonDialog = dynamic(() => import('../../src/components/commander/cashier/CashierVoidReasonDialog'), { ssr: false });
@@ -163,6 +165,7 @@ export default function Cashier() {
   const [cancelTarget, setCancelTarget] = useState(null);
   const openCancelRegistration = (target) => { setCancelTarget(target); setShowCancelRegistration(true); };
   const [toolsOpened, setToolsOpened] = useState(false);
+  const tournamentWindows = useTournamentWindows({ seatOrTournMode, setSeatOrTournMode, showTournamentCashOut, setShowTournamentCashOut });
   const {
     showPlayerHistory, setShowPlayerHistory, playerHistory, playerHistoryLoading, loadPlayerHistory,
   } = usePlayerHistory({ venueId, setMessage, selectedPlayer });
@@ -728,12 +731,8 @@ export default function Cashier() {
   const handleReprintFailedReceipt = async () => {
     if (!failedPrintTx || reprintingLastReceipt) return;
     setReprintingLastReceipt(true);
-    try {
-      const { autoPrintThermalReceipt } = await loadCashierUtils();
-      const ok = await autoPrintThermalReceipt(failedPrintTx, { ...receiptOptions, isReprint: true, dedupeKey: '' });
-      if (ok) { setFailedPrintTx(null); setMessage({ type: 'success', text: 'Receipt Reprinted Successfully' }); }
-      else setMessage({ type: 'warning', text: 'Printer Still Unavailable - Check Print Station Connection' });
-    } catch { setMessage({ type: 'error', text: 'Receipt Reprint Failed' }); }
+    try { await (await loadCashierDeviceActions()).reprintFailedReceipt(failedPrintTx, { receiptOptions, setFailedPrintTx, setMessage }); }
+    catch { setMessage({ type: 'error', text: 'Receipt Reprint Failed' }); }
     finally { setReprintingLastReceipt(false); }
   };
 
@@ -904,8 +903,10 @@ export default function Cashier() {
               <CashierUnconfirmed key={unconfirmed.key} venueId={venueId} attempt={unconfirmed} onRecorded={attemptRecorded}
                 onDismiss={() => clearAttempt(unconfirmed.key)} onOpenLog={() => { setToolsOpened(true); setShowMoreTools(true); setShowLog(true); }} />
             )}
+            <CashierLiveTournaments venueId={venueId} refreshKey={`${seatOrTournMode || ''}:${showTournamentCashOut}:${showCancelRegistration}`}
+              {...tournamentWindows.board} {...tournamentWindows.tournamentKeys} />
             <CobaltCashierActions
-              showClubFeatures={showClubFeatures} scanning={scanning}
+              showClubFeatures={showClubFeatures} scanning={scanning} hasPlayer={Boolean(selectedPlayer)}
               onScan={() => { if (scanning) cancelScan(); else openPlayerSearch(); }}
               onAction={openPriorityAction}
               preorderBanner={selectedPlayer && venueId && (
@@ -917,13 +918,13 @@ export default function Cashier() {
                 <CashierSelectedPlayerCard
                   selectedPlayer={selectedPlayer} activeSession={activePlayerSession}
                   showClubFeatures={showClubFeatures} scanFeedback={scanFeedback}
-                  onLoadHistory={loadPlayerHistory} onPrintCard={() => openPrintCardFor(selectedPlayer)}
-                  onSwitchPlayer={() => openPlayerSearch()}
+                  onLoadHistory={loadPlayerHistory}
                   onClearPlayer={() => { setSelectedPlayer(null); emitCustomerDisplay({ clear: true }); }}
                   entriesSlot={(
                     <CashierPlayerEntries venueId={venueId} player={selectedPlayer}
                       refreshKey={`${transactionTotal}:${transactions.filter(tx => tx.voided_at).length}:${showCancelRegistration}:${seatOrTournMode || ''}`}
-                      onCancel={openCancelRegistration} />
+                      onCancel={openCancelRegistration} liveTournaments={tournamentWindows.liveTournaments}
+                      {...tournamentWindows.tournamentKeys} />
                   )}
                 />
               ) : (
@@ -975,14 +976,13 @@ export default function Cashier() {
                   thermalConnected={thermalConnected} onThermalPrint={handleThermalToolbarPrint}
                   onOpenDrawer={() => requestPinFor({ type: 'open_drawer_no_sale' })} actionLoading={actionLoading}
                   scanMode={defaultScanMode} onScanMode={handleChangeScanMode} alertCount={title31AlertCount}
-                  open={{ log: showLog, drawers: showDrawers, fills: showChipFillsDrawer, vault: showVaultMarkersDrawer, compliance: showComplianceDrawer, leagues: showLeagueEscrowPanel }}
+                  open={{ log: showLog, fills: showChipFillsDrawer, vault: showVaultMarkersDrawer, compliance: showComplianceDrawer, leagues: showLeagueEscrowPanel }}
                   on={{
                     chipFill: () => setCageOpMode('chip_fill'), tableCredit: () => setCageOpMode('table_credit'),
                     fills: () => setShowChipFillsDrawer(true), cancelRegistration: () => openCancelRegistration(null),
                     leagues: () => setShowLeagueEscrowPanel((prev) => !prev), log: () => setShowLog((prev) => !prev),
-                    drawers: () => setShowDrawers(true), vault: () => setShowVaultMarkersDrawer(true),
+                    vault: () => setShowVaultMarkersDrawer(true),
                     compliance: () => setShowComplianceDrawer(true), printCard: () => openPrintCardFor(selectedPlayer),
-                    seatCash: () => setSeatOrTournMode('seat_cash'),
                   }}
                 />
               )}
@@ -1093,7 +1093,7 @@ export default function Cashier() {
 
         {seatOrTournMode && (
           <CashierSeatAndTournamentModal
-            showClubFeatures={showClubFeatures} mode={seatOrTournMode} onChangeMode={setSeatOrTournMode}
+            showClubFeatures={showClubFeatures} focusTournamentId={tournamentWindows.focus?.id} intent={tournamentWindows.focus?.intent}
             venueId={venueId} businessDate={businessDate} selectedPlayer={selectedPlayer}
             initialVoucherToken={pendingVoucherToken} onClearVoucher={() => setPendingVoucherToken('')}
             onSelectPlayer={selectMember} onClearPlayer={() => setSelectedPlayer(null)}
@@ -1106,7 +1106,7 @@ export default function Cashier() {
         {idStop.dialog}
 
         {showTournamentCashOut && (
-          <CashierTournamentCashOutModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer}
+          <CashierTournamentCashOutModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer} initialEventId={tournamentWindows.cashOutEventId}
             onClose={() => setShowTournamentCashOut(false)} onNotify={setMessage} onPaid={fetchData}
             onMirrorDisplay={emitCustomerDisplay} onOpenTaxConsole={() => { if (!window.__cashierPractice?.outside()) router.push('/commander/reports/tax-compliance'); }} />
         )}

@@ -20,7 +20,7 @@ function tournamentLabel(tournament) {
   return [tournament.name || 'Tournament', date, status].filter(Boolean).join(' · ');
 }
 
-export default function CashierTournamentCashOutModal({ venueId, selectedPlayer, onClose, onNotify, onPaid, onMirrorDisplay = null, onOpenTaxConsole = null }) {
+export default function CashierTournamentCashOutModal({ venueId, selectedPlayer, initialEventId = '', onClose, onNotify, onPaid, onMirrorDisplay = null, onOpenTaxConsole = null }) {
   const [events, setEvents] = useState([]);
   const [eventsLoading, setEventsLoading] = useState(true);
   const [eventsError, setEventsError] = useState('');
@@ -50,7 +50,8 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
         if (apiFailed(response, json) || !Array.isArray(data.tournaments)) {
           throw new Error(extractErrorMessage(json, 'Could Not Load Tournaments'));
         }
-        rows.push(...data.tournaments.filter(event => event?.id && event.status !== 'cancelled'));
+        // Nothing can be won before play starts, so an event that has not started is not listed.
+        rows.push(...data.tournaments.filter(event => event?.id && !['cancelled', 'scheduled', 'registration'].includes(event.status)));
         if (!data.next_cursor) break;
         if (typeof data.next_cursor !== 'string' || data.next_cursor <= (params.get('after') || '')) {
           throw new Error('Could Not Read The Complete Tournament List');
@@ -69,13 +70,13 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
 
   useEffect(() => {
     const controller = new AbortController();
-    setSelectedEventId('');
+    setSelectedEventId(String(initialEventId || ''));
     setEvents([]);
     setPayouts({ venueId: null, eventId: null, rows: [] });
     setShowAllPlayers(false);
     if (venueId) loadEvents(controller.signal);
     return () => { controller.abort(); eventsRequest.current += 1; payoutRequest.current += 1; };
-  }, [venueId, loadEvents]);
+  }, [venueId, initialEventId, loadEvents]);
 
   const loadPayouts = useCallback(async (signal) => {
     if (!venueId || !selectedEventId) return;

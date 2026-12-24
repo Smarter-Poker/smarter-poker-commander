@@ -393,10 +393,10 @@ describe('3. Table Tablets Fleet Console, Telemetry & Modals', () => {
 });
 
 describe('4. Cage, TD & Settings Tablet Ops Hardening', () => {
-  it('CashierSeatAndTournamentModal initializes toggle from venue setting, respects Off, passes venueName + thermalReceipts, and scans all tournaments', () => {
+  it('CashierSeatAndTournamentModal prints the seat ticket by the venue setting alone, passes venueName + thermalReceipts, and scans all tournaments', () => {
     const src = readCashierWindow('registration');
-    expect(src).toContain('userToggledSeatCardRef');
-    expect(src).toContain('const venueAutoPrint = payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true;');
+    expect(src).toContain('setAutoPrintSeatTicket(payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true);');
+    expect(src).not.toContain('userToggledSeatCardRef');
     expect(src).toContain('buildBuyinThermalPayload');
     expect(src).toContain('venueName: resolvedVenueName');
     expect(src).not.toContain('tournaments.slice(0, 4)');

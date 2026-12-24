@@ -9,7 +9,7 @@ import { scanSignal } from './cashierScanSignal';
 import { extractErrorMessage } from './cashierUtils';
 
 export function useSatelliteVoucher({
-  mode, onChangeMode, venueId, selectedPlayer, initialVoucherToken, onClearVoucher, onMirrorDisplay, onNotify,
+  venueId, selectedPlayer, initialVoucherToken, onClearVoucher, onMirrorDisplay, onNotify,
   submitting, setSubmitting, setErrorMsg, setSuccessMsg, tournaments, voucherToken, setVoucherToken,
   playerDisplayName,
 }) {
@@ -71,14 +71,11 @@ export function useSatelliteVoucher({
       const tok = parsed.token || parsed.code || parsed.raw;
       if (!tok) return;
       event.preventDefault();
-      if (mode !== 'register_tournament' && typeof onChangeMode === 'function') {
-        onChangeMode('register_tournament');
-      }
       lookupSatelliteVoucher(tok);
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [venueId, mode, onChangeMode, lookupSatelliteVoucher]);
+  }, [venueId, lookupSatelliteVoucher]);
 
   const handleRedeemSatelliteVoucher = async () => {
     if (!voucherInfo?.ticket || !voucherToken || submitting) return;

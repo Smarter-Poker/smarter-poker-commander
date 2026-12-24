@@ -1,25 +1,4 @@
 /** Who is being registered, for which event, and under which retry key. No React, no network. */
-import { REGISTRATION_STATUSES, registrationRefusal } from '../../../lib/commander/registrationWindow';
-
-/** A paused event stays on the list while late registration is open; one bagged for the night long after it does not. */
-export const takesEntries = (t) => (t?.status === 'paused' ? !registrationRefusal(t) : REGISTRATION_STATUSES.includes(String(t?.status || '').toLowerCase()));
-// Ask the API for open tournaments only. Unfiltered, it returns the venue's 50
-// OLDEST tournaments, so a room with a long history never saw today's event.
-export const OPEN_REG_QUERY = 'status=scheduled,registration,running,paused&limit=500';
-export const STATUS_RANK = { running: 0, paused: 0, registration: 1, registering: 1, scheduled: 2 };
-
-/** Events taking entries now come first; scheduled ones follow, nearest start first. */
-export function sortOpenTournaments(list, now = Date.now()) {
-  const startGap = (t) => {
-    const ts = Date.parse(t?.scheduled_start || '');
-    return Number.isFinite(ts) ? Math.abs(ts - now) : Number.MAX_SAFE_INTEGER;
-  };
-  return [...list].sort((a, b) => {
-    const rank = (STATUS_RANK[String(a.status || '').toLowerCase()] ?? 3) - (STATUS_RANK[String(b.status || '').toLowerCase()] ?? 3);
-    return rank !== 0 ? rank : startGap(a) - startGap(b);
-  });
-}
-
 export const WALK_UP_NAME_MIN_CHARS = 2;
 export const NAME_SEARCH_DEBOUNCE_MS = 300;
 export const NAME_SEARCH_MIN_CHARS = 2;
@@ -93,3 +72,20 @@ export function initialsFor(name) {
   const parts = String(name || 'M').trim().split(/\s+/);
   return `${parts[0]?.charAt(0) || ''}${parts[1]?.charAt(0) || ''}`.toUpperCase() || 'M';
 }
+
+/** What the registration window warns about: who may not play. Balances, comps and tiers are other windows' business. */
+const NOT_ABOUT_REGISTERING = new Set(['NO_TIME', 'LOW_TIME', 'COMP_READY', 'VIP']);
+export const registrationAlerts = (alerts) => (alerts || []).filter((alert) => !NOT_ABOUT_REGISTERING.has(alert.code));
+
+/**
+ * One key per rebuy or add-on until the server has answered it, so a press after
+ * a lost answer is replayed instead of charged again. Kept outside the window,
+ * which may be closed and opened again in between.
+ */
+const chargeKeys = new Map();
+export function chargeKeyFor(kind, entryId) {
+  const slot = `${kind}:${entryId}`;
+  if (!chargeKeys.has(slot)) chargeKeys.set(slot, makeIdemKey(kind, entryId));
+  return chargeKeys.get(slot);
+}
+export const settleChargeKey = (kind, entryId) => { chargeKeys.delete(`${kind}:${entryId}`); };
