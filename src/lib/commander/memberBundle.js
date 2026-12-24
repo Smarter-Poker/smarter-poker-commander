@@ -112,6 +112,7 @@ export function quickRenewCompliance({ member, idSecurity, todayKey }) {
     id_expired: idExpired,
     waiver_outdated: waiverOutdated,
     needs_rescan: idExpired || waiverOutdated,
+    waiver_method: idSecurity?.waiver_method || 'both',
     waiver_version: clubVersion,
     signed_waiver_version: signedVersion || null,
   };

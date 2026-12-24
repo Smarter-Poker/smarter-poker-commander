@@ -62,7 +62,7 @@ export function validatePrefillSignature(raw) {
 /**
  * What the desk gets back for a consumed pre-fill row (staff-authenticated only).
  * - no pre-signed waiver on the row  -> null
- * - club no longer requires a waiver -> { status: 'not_required' } (signature dropped)
+ * - club wants no waiver, or paper   -> { status: 'not_required' } (signature dropped)
  * - version changed since signing    -> { status: 'stale', ... } (signature dropped)
  * - signature unreadable           -> { status: 'unverified', ... } (signature dropped)
  * - otherwise                        -> { status: 'signed', version, signed_at, signature }
@@ -78,7 +78,7 @@ export function deskWaiverFromPrefillRow(row, settingsRow) {
     current_version: current.version,
     current_text: current.text,
   };
-  if (!current.required) return { status: 'not_required', ...base };
+  if (!current.required || current.method === 'paper') return { status: 'not_required', ...base };
   if (base.version !== current.version) return { status: 'stale', ...base };
   const check = validatePrefillSignature(row.waiver_signature_data);
   if (!check.ok) return { status: 'unverified', ...base };

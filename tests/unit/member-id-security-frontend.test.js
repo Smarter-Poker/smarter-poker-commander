@@ -233,7 +233,7 @@ describe('5. Lazy-Loaded IdSecuritySettingsPanel.jsx & Settings Integration', ()
     expect(panelSrc).toContain('ID Access Audit Trail');
     expect(panelSrc).toContain('Keep While Active');
     expect(panelSrc).toContain('Require Front &amp; Back ID Scan');
-    expect(panelSrc).toContain('Require Digital Waiver Signature On Enrollment');
+    expect(panelSrc).toContain('Require A Signed Agreement On Enrollment');
   });
 });
 

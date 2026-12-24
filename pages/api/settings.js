@@ -1667,6 +1667,9 @@ export default async function handler(req, res) {
             if (incomingIdSecurity.require_waiver_on_enroll !== undefined) {
               pickedIdSecurity.require_waiver_on_enroll = Boolean(incomingIdSecurity.require_waiver_on_enroll);
             }
+            if (incomingIdSecurity.waiver_method !== undefined) {
+              pickedIdSecurity.waiver_method = incomingIdSecurity.waiver_method;
+            }
             if (incomingIdSecurity.waiver_version !== undefined) {
               pickedIdSecurity.waiver_version = incomingIdSecurity.waiver_version === null
                 ? 'v1'
@@ -1675,7 +1678,7 @@ export default async function handler(req, res) {
             if (incomingIdSecurity.waiver_text !== undefined) {
               pickedIdSecurity.waiver_text = incomingIdSecurity.waiver_text === null
                 ? ''
-                : String(incomingIdSecurity.waiver_text).slice(0, 4000);
+                : String(incomingIdSecurity.waiver_text);
             }
             if (incomingIdSecurity.id_retention_days !== undefined) {
               pickedIdSecurity.id_retention_days = (incomingIdSecurity.id_retention_days === null || incomingIdSecurity.id_retention_days === '')

@@ -76,6 +76,9 @@ async function open(context: BrowserContext, baseURL: string | undefined, desk: 
           ? { id: OLD_MEMBER, first_name: 'Casey', last_name: 'Lane', member_number: 'FPR-00007', membership_status: 'expired', membership_tier: 'monthly', membership_expires: '2026-10-01T00:00:00Z' } : null,
       });
     }
+    if (path === '/members/membership-form') {
+      return answer({ club: { name: 'Fixture Poker Room', city: 'Louisville', state: 'KY' }, minimum_age: 18, waiver: { version: SECURITY.waiver_version, text: SECURITY.waiver_text }, plans: [{ id: PLAN, name: 'Monthly Club', price_monthly: 40 }] });
+    }
     if (path === '/membership-plans') return answer({ plans: [{ id: PLAN, name: 'Monthly Club', tier: 'monthly', price_monthly: 40, is_active: true, sort_order: 1 }] });
     if (path === '/settings') {
       return answer({ venue_profile: { id: VENUE_ID, name: 'Fixture Poker Room' }, desk_customization: { id_security: SECURITY }, time_billing_rate: 10, bulk_time_packages: [{ name: '5 Hour Package', hours: 5, price: 45 }] });
@@ -231,6 +234,39 @@ for (const width of [390, 1280]) {
     expect(JSON.stringify(filed?.body)).toContain(String(desk.waiver?.signature).slice(-60));
   });
 }
+
+test('a player signs the printed form: it prints filled in, and the sale says paper', async ({ page, context, baseURL }) => {
+  const desk = newDesk();
+  await open(context, baseURL, desk);
+  await context.addInitScript(() => { window.print = () => { document.title = `printed ${document.title}`; }; });
+  const dialog = await addMember(page, 'Jordan', 'River');
+  const next = dialog.getByRole('button', { name: /Next/i });
+  await next.click();
+  await dialog.getByTestId('lobby-prefill-code-input').fill('ABC234');
+  await dialog.getByTestId('lobby-prefill-apply-button').click();
+  await next.click();
+  await dialog.getByTestId('membership-plan-option-monthly').click();
+  await dialog.getByRole('button', { name: 'Sign On Paper' }).click();
+  await expect(dialog.getByTestId('waiver-signature-canvas')).toHaveCount(0);
+  await expect(next).toBeDisabled();
+
+  const popup = context.waitForEvent('page');
+  await dialog.getByRole('button', { name: 'Print Form For This Player' }).click();
+  const form = await popup;
+  await expect(form.getByRole('heading', { name: 'Membership Agreement' })).toBeVisible();
+  await expect(form.locator('body')).toContainText('Jordan River');
+  await expect(form.locator('body')).toContainText('version v2');
+  await form.emulateMedia({ media: 'print' });
+  await form.close();
+
+  await dialog.getByTestId('paper-agreement-signed').check();
+  await next.click();
+  await dialog.getByLabel('Employee PIN').fill('1234');
+  await dialog.getByRole('button', { name: /Confirm Payment/ }).click();
+  await expect.poll(() => enrollments(desk).length).toBe(1);
+  expect(enrollments(desk)[0]).toMatchObject({ waiver_accepted: true, waiver_method: 'paper', waiver_version: 'v2', waiver_signer_name: 'Jordan River' });
+  expect(enrollments(desk)[0].waiver_presigned).toBeUndefined();
+});
 
 test('membership plus a tournament entry, and a waiver the club just changed is signed again', async ({ page, context, baseURL }) => {
   const desk = newDesk();

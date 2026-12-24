@@ -95,6 +95,7 @@ function buildPinOverrideHeaders(verifiedStaff) {
 
 const MemberLoyaltyPanel = dynamic(() => import('../../../src/components/commander/members/MemberLoyaltyPanel'), { ssr: false });
 const MembershipLifecyclePanel = dynamic(() => import('../../../src/components/commander/members/MembershipLifecyclePanel'), { ssr: false });
+const MembershipFormButton = dynamic(() => import('../../../src/components/commander/members/MembershipFormButton'), { ssr: false });
 const MemberCard = dynamic(() => import('../../../src/components/commander/members/MemberCard'), { ssr: false });
 const LinkedPlayerAccountCard = dynamic(() => import('../../../src/components/commander/members/LinkedPlayerAccountCard'), { ssr: false });
 const PlayerAiInsightsCard = dynamic(() => import('../../../src/components/commander/members/PlayerAiInsightsCard'), { ssr: false });
@@ -2687,6 +2688,7 @@ function MemberProfileView({ id, staffSession }) {
                           value={`Signed ${formatSafeDate(m.waiver_signed_at)}${m.waiver_version ? ` (${m.waiver_version})` : ''}`}
                         />
                       )}
+                      <div className="pt-1"><MembershipFormButton member={m} /></div>
                       {m.membership_expires && <InfoRow label="Membership Expires" value={new Date(m.membership_expires).toLocaleDateString()} />}
                       {m.last_edited_by && (
                         <InfoRow

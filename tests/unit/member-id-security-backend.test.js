@@ -822,7 +822,7 @@ describe('5. GET /api/members Filters (missing_id, unlinked), POST /api/members/
       { minimum_age: true },
       { require_front_and_back: 'yes' },
       { waiver_version: 'v'.repeat(33) },
-      { waiver_text: 'x'.repeat(4001) },
+      { waiver_text: 'x'.repeat(12001) },
       { id_retention_days: 15 },
       { id_retention_days: 4000 },
       { id_retention_days: 90.5 },
@@ -856,6 +856,7 @@ describe('5. GET /api/members Filters (missing_id, unlinked), POST /api/members/
       minimum_age: 18,
       require_front_and_back: true,
       require_waiver_on_enroll: true,
+      waiver_method: 'both',
       waiver_version: 'v2',
       waiver_text: 'I agree to follow all Club JAQK house rules.',
       id_retention_days: 180,
@@ -984,6 +985,21 @@ describe('6. Security Review Hardening Regressions (H1-H7, M1-M8, L1-L3)', () =>
       .slice(writesBeforeTd1)
       .filter((w) => w.table === 'commander_members' && w.op === 'update');
     expect(postRpcMemberUpdates).toHaveLength(0);
+
+    // 2026-12-24: a club that signs on paper refuses a screen signature before
+    // any sale, takes the printed form, and the sale's record says which it was.
+    const idSecurityRow = db.tables.commander_venue_settings[0].desk_customization.id_security;
+    idSecurityRow.waiver_method = 'paper';
+    capturedRpcMember = null;
+    const onScreen = await call(enrollHandler, { method: 'POST', headers: cashierHdr, body: baseBody({ id_type: 'id_card', id_number: 'TD1998878' }) });
+    expect(onScreen.statusCode).toBe(409);
+    expect(onScreen.body).toMatchObject({ code: 'WAIVER_METHOD_CHANGED', waiver: { method: 'paper' } });
+    expect(capturedRpcMember).toBeNull();
+    logActionMock.mockClear();
+    const onPaper = await call(enrollHandler, { method: 'POST', headers: cashierHdr, body: baseBody({ id_type: 'id_card', id_number: 'TD1998878', waiver_method: 'paper' }) });
+    expect(onPaper.statusCode).toBe(201);
+    expect(capturedRpcMember.waiver_version).toBe(V2);
+    expect(logActionMock.mock.calls.map((c) => c[1]?.metadata?.waiverMethod)).toContain('paper');
   });
 
   it('H2 + M2 + M4: cashier cannot overwrite existing signed waiver, id_number exact-match oracle is closed, and DELETE ?side=front preserves sibling columns', async () => {
