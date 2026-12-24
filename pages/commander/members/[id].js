@@ -2275,9 +2275,9 @@ function MemberProfileView({ id, staffSession }) {
                     className="bg-[#0A1829] border border-[#1054AE]/60 rounded-xl p-3.5 space-y-2.5"
                   >
                     <div className="flex items-start gap-2.5">
-                      <AlertTriangle className="w-4 h-4 text-[#FDE68A] flex-shrink-0 mt-0.5" aria-hidden="true" />
+                      <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" aria-hidden="true" />
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#FDE68A]">
+                        <p className="text-xs font-bold text-[#F2F7FF]">
                           Previous Adjustment Unconfirmed - Retry Safely With Same Key Or Discard
                         </p>
                         <p className="text-[11px] text-[#BDD0E2] mt-0.5">
@@ -2326,7 +2326,7 @@ function MemberProfileView({ id, staffSession }) {
                           timeAdjustMode === 'deduct'
                             ? 'text-[#EF4444]'
                             : isHighValueAdd
-                              ? 'px-2 py-0.5 rounded-md bg-[#1054AE]/15 border border-[#1054AE]/60 text-[#FDE68A]'
+                              ? 'px-2 py-0.5 rounded-md bg-[#1054AE]/15 border border-[#1054AE]/60 text-[#F2F7FF]'
                               : 'text-[#F2F7FF]'
                         }`}
                       >
@@ -2422,8 +2422,8 @@ function MemberProfileView({ id, staffSession }) {
                         className="rounded-xl bg-[#040D18] border border-[#1054AE]/60 p-3 space-y-2"
                       >
                         <div className="flex items-start gap-2">
-                          <AlertTriangle className="w-4 h-4 text-[#FDE68A] flex-shrink-0 mt-0.5" aria-hidden="true" />
-                          <p className="text-xs font-bold text-[#FDE68A]">
+                          <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" aria-hidden="true" />
+                          <p className="text-xs font-bold text-[#F2F7FF]">
                             Previous Adjustment Unconfirmed - Retry Safely With Same Key Or Discard
                           </p>
                         </div>

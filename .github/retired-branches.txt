@@ -23,3 +23,33 @@ codex/director-floor-and-bounty-20261213 c7a81eff9a52dc4311b691cdff4c86291671979
 fix/firetv-instant-broadcast 0f168195110f0a6a37516b35e9a6cf749f940af8 replaced by #514, #516, #808, #839
 agent/laneG/global-header-every-route dfbe02365916091b00700bc89bd4424477f19a7e header rules decided on main, #452
 agent/laneF/baby-blue-to-add-table-blue c03e182c196e9176d70eb8bdc30c9b31a0f60da0 colour standard settled by #703, #743
+agent/01a26d11/seat-open-delivery 78d181615e3782f5f7256cfc1c117196ae352d6c closed by the owner 2026-12-19: Prelude removed, Twilio kept (#493)
+agent/01a26d11/tv-credential-renewal d828c92cc7c6ddae29f5ff7108fdf4782bcd4175 work is on main, compared line by line 2026-12-24; what differs was rewritten since
+agent/id-stop/expired-id-title31-stop 1e49d6be01c5e92dd6a0759cbc9d38f6c57f783c shipped in #827
+agy/tablets-w4-integration 89a52a7c0833338c894b95dfa992edd8eaa276f0 work is on main, compared line by line 2026-12-24; what differs was rewritten since
+bookmark/commander-qa-20261207 925d5002e17bd5b98b098ded8e61ea04a857f9ab work is on main, compared line by line 2026-12-24; what differs was rewritten since
+claude/practice-full 48df5b4c590c7d6624ee7409fee4faa7c587955c shipped in #868
+claude/satin-type 544d589307ad7b45838b4db359f247be61ee56c4 shipped in #868
+claude/security-staff-mfa-audit-2026-12-10 f78b6f51adffa2e01c8a95a8e94249202ee41720 shipped in #345
+claude/tv-screens-hardening bc8fe44eee9faedebb9f8daffcf09937bdbef735 shipped in #394
+codex/report-windows-and-w2g-2026 01b65e35cfadfe2ef5c55dbb01d950a9d0972e1f work is on main, compared line by line 2026-12-24; what differs was rewritten since
+feat/leagues-season-operations 18f3604055d4f45a6ace5b50177d0b5d30dae0f5 work is on main, compared line by line 2026-12-24; what differs was rewritten since
+feat/member-onboarding-enhancements-20261213 8990caf0bae9d53244216e449e12d37bc7211b7a work is on main, compared line by line 2026-12-24; what differs was rewritten since
+feat/offline-desk-20261213 7300a160176d7389b3b1e2928393cdda159e951f shipped in #868
+feat/phase3-p2-membership-lifecycle 3e8b5c627443b86dab1ffcf31981075e6a2f3afa shipped in #648
+feat/phase3-p4a-floor-host d84c0bc4ebde5ef94498efeb0060fb8305ea0378 shipped in #649
+feat/phase3-p4b-kiosk-player 495ac23abb65979c45a5ba5af81e513b570eff0f shipped in #649
+feat/phase3-p4c-staff-tools 30acda75ce2bad88cddfbd396c12d7436f818911 shipped in #649
+feat/phase3-p5a-messaging-safety 3acc5b6bb94ad68b85064a3d6e4d0e08335da3b6 shipped in #649
+feat/phase3-p5b-reports-events 8122b44c057a4b4c8ed8d38acff9ef9d1a76a624 shipped in #649
+feat/tv-always-desktop-and-shell 09d2ab90f7f2933d8cc201b60a57eb05eb2fdb4c work is on main, compared line by line 2026-12-24; what differs was rewritten since
+fix/cashier-business-window 237b5213a36be0f1123f5d7aa3a1706e4959f1df shipped in #321
+fix/dealer-rotations-dealer-details 491db5dac3e027c729e3b5c615cb5eb13413bc91 shipped in #823
+preview/cashier-hardening-wave2 50d6beaa69d7b55b4b2ae6d3376f881a04592654 work is on main, compared line by line 2026-12-24; what differs was rewritten since
+sec/wave3-cmd-security-hardening c9f90c7123c6c0c7fc8ae2eb499bbf7d98ebd809 shipped in #432
+sec/wave3-cmd-security-hardening-v2 bab48bc6cadf5facaa1f63f192ff7a1192efb7fb shipped in #432
+wip/leagues-close-public-reads 31ef38b41183ee7889b1cf39175662d43ac098c0 shipped in #646
+wip/security-cmd-c-tournaments-2026-12-10 4cc3f8bcca9258851afc7e2cac8bab5a999a3022 shipped through wip/security-cmd-integration-2026-12-10
+wip/security-cmd-d-waitlist-reports-displays-2026-12-10 b328f41e4ada40aadab4521d0a3f03da44e6e22d shipped through wip/security-cmd-integration-2026-12-10
+wip/security-cmd-e-reports-admin-homegames-2026-12-10 5060a4718306ebc3987164556111c6709de329fc shipped through wip/security-cmd-integration-2026-12-10
+wip/security-cmd-f-dealer-games-waitlist-writes-2026-12-10 3cec2f9648769c584689e722f70821f221fa3b53 shipped through wip/security-cmd-integration-2026-12-10
