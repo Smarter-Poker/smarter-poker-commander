@@ -1,5 +1,5 @@
 /** Add Time and Update Membership: the sale, the card change and the receipt settle together. */
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { readJson, apiData } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { busEmit } from '../../../engine/EventBus';

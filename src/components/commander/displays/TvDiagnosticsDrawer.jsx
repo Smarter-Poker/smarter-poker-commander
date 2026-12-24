@@ -349,7 +349,7 @@ export default function TvDiagnosticsDrawer({
               disabled={busy || capturingProof}
               data-testid="tv-diag-capture-proof-btn"
               onClick={() => onCaptureProof?.(device)}
-              className="min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+              className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <Camera className="w-3.5 h-3.5" aria-hidden="true" />
               {capturingProof ? 'Capturing...' : 'Capture Live Proof'}
@@ -361,7 +361,7 @@ export default function TvDiagnosticsDrawer({
               disabled={busy}
               data-testid="tv-diag-hard-repair-btn"
               onClick={() => onHardRepair?.(device)}
-              className="min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+              className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
               Hard Repair Cache
@@ -373,7 +373,7 @@ export default function TvDiagnosticsDrawer({
               disabled={busy}
               data-testid="tv-diag-replace-stick-btn"
               onClick={() => onReplaceStick?.(device)}
-              className="min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+              className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               Replace Stick
@@ -387,7 +387,7 @@ export default function TvDiagnosticsDrawer({
                 data-testid="tv-diag-remove-btn"
                 aria-label={`Remove ${name}`}
                 onClick={() => onRemove(device)}
-                className="min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                 Remove TV
@@ -399,7 +399,7 @@ export default function TvDiagnosticsDrawer({
             size="sm"
             type="button"
             onClick={onClose}
-            className="min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
             Done

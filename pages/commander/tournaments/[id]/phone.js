@@ -293,7 +293,8 @@ export default function TournamentClockPhone() {
                   pressed={alertsOn}
                   onClick={toggleResumeAlerts}
                   data-testid="phone-resume-alert-toggle"
-                  style={{ minHeight: 40, padding: '6px 12px', fontSize: 12, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  className="min-h-[44px] sm:min-h-[40px]"
+                  style={{ padding: '6px 12px', fontSize: 12, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 6 }}
                 >
                   {alertsOn ? <BellRing size={14} aria-hidden="true" /> : <Bell size={14} aria-hidden="true" />}
                   {alertsOn ? tr('Alerts On') : tr('Alert Me Before Resume')}
@@ -304,7 +305,8 @@ export default function TournamentClockPhone() {
                   data-testid="phone-lang-toggle"
                   aria-label="Toggle Language Between English And Spanish"
                   onClick={() => setLocale((prev) => (prev === 'es' ? 'en' : 'es'))}
-                  style={{ minHeight: 40, padding: '6px 12px', fontSize: 12, fontWeight: 800 }}
+                  className="min-h-[44px] sm:min-h-[40px]"
+                  style={{ padding: '6px 12px', fontSize: 12, fontWeight: 800 }}
                 >
                   {locale === 'es' ? 'ES / EN' : 'EN / ES'}
                 </SatinButton>
@@ -364,7 +366,8 @@ export default function TournamentClockPhone() {
                   size="sm"
                   aria-label="Dismiss Resume Alert"
                   onClick={() => setResumeBanner(null)}
-                  style={{ minHeight: 38, padding: '6px 10px', flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  className="min-h-[44px] sm:min-h-[38px]"
+                  style={{ padding: '6px 10px', flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 4 }}
                 >
                   <X size={14} aria-hidden="true" />
                   {tr('Dismiss')}

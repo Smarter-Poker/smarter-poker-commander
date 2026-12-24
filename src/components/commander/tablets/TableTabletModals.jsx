@@ -616,7 +616,7 @@ export default function TableTabletModals({
                                 type="button"
                                 onClick={() => { haptic('heavy'); restoreTournamentEntry(restoreConfirm.tournament_id, restoreConfirm.entry_id, restoreConfirm.player_name, true); }}
                                 disabled={playerActionLoading}
-                                style={{ flex: 1, padding: '13px', borderRadius: 12, background: '#EF4444', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
+                                style={{ flex: 1, padding: '13px', borderRadius: 12, background: '#DC2626', border: 'none', color: '#FFFFFF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
                             >
                                 Undo Anyway
                             </button>
@@ -1143,8 +1143,8 @@ export default function TableTabletModals({
                                 width: '100%',
                                 padding: '14px',
                                 borderRadius: 12,
-                                background: pinValue.length === 4 ? '#EF4444' : '#2A4560',
-                                color: '#F2F7FF',
+                                background: pinValue.length === 4 ? '#DC2626' : '#2A4560',
+                                color: '#FFFFFF',
                                 border: 'none',
                                 fontSize: 16,
                                 fontWeight: 700,

@@ -17,49 +17,30 @@ import crypto from 'node:crypto';
 import { businessDateKey, businessDayRange } from '../businessDate';
 import { fetchVenueBusinessContext } from '../venueTimeZone';
 import { hasRole, MANAGER_ROLES } from '../roleGuard';
-import { isCashTxPaymentMethod, normalizeCashTxPaymentMethod } from '../paymentMethods';
 import { readSnapshotRows } from '../cageReport';
 import { PROMO_PAYOUT_PREFIX } from '../cageTags';
-import { memberTagFor, placeMemberTag, stripMemberTags } from '../cashMemberTag';
+import { memberTagFor } from '../cashMemberTag';
 import { redeemMemberComp, undoCompRedemption } from './cashierCompLedger';
 import { readCashierStaffAttribution } from '../cashierReceiptDetails.server';
 import { broadcastTableSync } from '../tableTabletAuth';
 import { logAction } from '../audit';
 import {
   evaluateMemberExclusionRecord,
-  evaluateMemberSelfExclusionNotes,
   exclusionAppliesToVenue,
 } from '../selfExclusionGuard';
+import {
+  INFLOW_RG_TYPES, attachCompDeductedTag, evaluateMemberStatusOrNotes, highDollarCashOutRefusal, refusal,
+  resolvePayoutDualCustodyThreshold, roundMoney, validateSplitTenderInput,
+} from './cashierSaleRules';
 
-export const DEFAULT_PAYOUT_DUAL_CUSTODY_THRESHOLD = 5000;
-export const INFLOW_RG_TYPES = new Set(['buy_in', 'add_on', 'time_purchase', 'membership']);
+// The pure half lives in cashierSaleRules.js, which the practice cashier shares.
+export {
+  DEFAULT_PAYOUT_DUAL_CUSTODY_THRESHOLD, INFLOW_RG_TYPES, attachCompDeductedTag, resolvePayoutDualCustodyThreshold,
+  roundMoney, stripForgedCompTags, validateSplitTenderInput,
+} from './cashierSaleRules';
 
 const GLOBAL_EXCLUSION_SCOPES = new Set(['network', 'global', 'all']);
-const COMP_DEDUCTED_TAG_GLOBAL_RE = /\[COMP_DEDUCTED:[^\]]*\]/gi;
-const MEMBER_TAG_PARSE_RE = /\[MEMBER:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]/i;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export function roundMoney(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 0;
-  const rounded = Math.round((n + Number.EPSILON) * 100) / 100;
-  return Object.is(rounded, -0) ? 0 : rounded;
-}
-
-export function stripForgedCompTags(notes) {
-  if (typeof notes !== 'string') return null;
-  const cleaned = notes.replace(COMP_DEDUCTED_TAG_GLOBAL_RE, '').replace(/\s{2,}/g, ' ').trim();
-  return cleaned || null;
-}
-
-export function attachCompDeductedTag(notes, deductedAmount) {
-  const compTag = `[COMP_DEDUCTED:${roundMoney(deductedAmount).toFixed(2)}]`;
-  const memberMatch = String(notes || '').match(MEMBER_TAG_PARSE_RE);
-  const memberTag = memberMatch ? memberTagFor(memberMatch[1].toLowerCase()) : '';
-  const baseBody = stripForgedCompTags(stripMemberTags(notes));
-  const combinedBody = baseBody ? `${baseBody} ${compTag}` : compTag;
-  return memberTag ? placeMemberTag(combinedBody, memberTag) : combinedBody;
-}
 
 function classifyTxForSpend(tx) {
   if (!tx) return 'buy_in';
@@ -219,15 +200,6 @@ export async function notifyPrepaidActiveTables(supabase, venueId, prepaidMember
   }
 }
 
-export function resolvePayoutDualCustodyThreshold(settingsRow) {
-  const raw = settingsRow?.desk_customization?.tc_config?.payout_dual_custody_threshold;
-  if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') {
-    return DEFAULT_PAYOUT_DUAL_CUSTODY_THRESHOLD;
-  }
-  const stored = Number(raw);
-  return Number.isFinite(stored) && stored >= 0 ? stored : DEFAULT_PAYOUT_DUAL_CUSTODY_THRESHOLD;
-}
-
 export async function refuseHighDollarCashOut(supabase, res, { venueId, amount, actorStaff }) {
   const { data: settingsRow, error } = await supabase
     .from('commander_venue_settings')
@@ -244,15 +216,10 @@ export async function refuseHighDollarCashOut(supabase, res, { venueId, amount, 
     return true;
   }
   const threshold = resolvePayoutDualCustodyThreshold(settingsRow);
-  const amt = Number(amount) || 0;
-  const requiresApproval = threshold === 0 ? amt > 0 : amt >= threshold;
-  if (!requiresApproval) return false;
   if (hasRole(actorStaff, MANAGER_ROLES)) return false;
-  res.status(403).json({
-    success: false,
-    code: 'MANAGER_APPROVAL_REQUIRED',
-    error: `Manager Or Owner PIN Required For Cash-Out Payouts At Or Above $${threshold.toLocaleString('en-US')}`,
-  });
+  const refused = highDollarCashOutRefusal(amount, threshold);
+  if (!refused) return false;
+  res.status(refused.status).json(refused.body);
   return true;
 }
 
@@ -266,31 +233,8 @@ function exclusionAppliesToVenueOrGlobal(row, venueId) {
   return exclusionAppliesToVenue(row, venueId);
 }
 
-function refusal(status, code, error) {
-  return {
-    ok: false,
-    status,
-    body: { success: false, ...(code ? { code } : {}), error },
-  };
-}
-
 function rgUnavailableResult() {
   return refusal(503, 'EXCLUSION_CHECK_UNAVAILABLE', 'Could Not Verify Responsible Gaming Eligibility. Please Retry.');
-}
-
-function evaluateMemberStatusOrNotes(member, nowMs) {
-  if (!member || typeof member !== 'object') return null;
-  const status = String(member.membership_status || '').trim().toLowerCase();
-  if (status === 'banned') return refusal(403, 'MEMBER_BANNED', 'Member Is Banned From This Venue');
-  if (status === 'suspended') return refusal(403, 'MEMBER_SUSPENDED', 'Member Account Is Suspended');
-  if (status === 'self_excluded' || status === 'excluded' || member.is_self_excluded === true) {
-    return refusal(403, 'SELF_EXCLUDED', 'Active Self-Exclusion On File');
-  }
-  const noteVerdict = evaluateMemberSelfExclusionNotes(member, nowMs);
-  if (noteVerdict.excluded) {
-    return refusal(403, 'SELF_EXCLUDED', 'Active Self-Exclusion On File');
-  }
-  return null;
 }
 
 async function queryTableByIds(supabase, table, selectPrimary, selectFallback, column, ids, { allowMissingColumn = false } = {}) {
@@ -496,32 +440,6 @@ export async function guardCashierMemberInflow(supabase, res, params, { afterThe
     return { answered: true, flag: null };
   }
   return { answered: false, flag: verdict.ok ? null : (verdict.body?.code || 'RG_REFUSED') };
-}
-
-/**
- * Item 5: Validate and execute atomic two-leg split_tender on `buy_in` / `add_on`.
- */
-export function validateSplitTenderInput(rawSplitTender, totalAmount, type, maxTxnAmount) {
-  if (type !== 'buy_in' && type !== 'add_on') {
-    return refusal(400, 'UNBALANCED_SPLIT_TENDER', 'Split Tender Is Supported Only For Buy-Ins And Add-Ons');
-  }
-  const splitErr = () => refusal(400, 'UNBALANCED_SPLIT_TENDER', 'Split Tender Amounts Must Match The Transaction Total');
-  if (!Array.isArray(rawSplitTender) || rawSplitTender.length !== 2) return splitErr();
-
-  const parsedLegs = [];
-  for (const leg of rawSplitTender) {
-    if (!leg || typeof leg !== 'object' || Array.isArray(leg)) return splitErr();
-    if (!isCashTxPaymentMethod(leg.method)) return splitErr();
-    const method = normalizeCashTxPaymentMethod(leg.method);
-    const rawAmt = typeof leg.amount === 'number' || typeof leg.amount === 'string' ? Number(leg.amount) : NaN;
-    const amt = roundMoney(rawAmt);
-    if (!Number.isFinite(rawAmt) || amt <= 0 || amt > maxTxnAmount) return splitErr();
-    parsedLegs.push({ method, amount: amt });
-  }
-
-  if (parsedLegs[0].method === parsedLegs[1].method) return splitErr();
-  if (roundMoney(parsedLegs[0].amount + parsedLegs[1].amount) !== roundMoney(totalAmount)) return splitErr();
-  return { ok: true, legs: parsedLegs };
 }
 
 async function replaySplitTenderIfPresent(supabase, res, {

@@ -5,6 +5,7 @@ import { buildCageZReport, openingBankForDay, readCageTransactions, readSnapshot
  * GET   /api/commander/shift-handoff - List handoffs for venue (+ optional live_preview & staff_roster)
  * PATCH /api/commander/shift-handoff - Acknowledge handoff (with optional 4-digit PIN counter-signature; 409 on duplicate)
  */
+import { readAttemptKey } from '../../src/lib/commander/attemptKey';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { readDrawers } from '../../src/lib/commander/cashierDrawersRead';
 import { guardStaff, verifyPin } from '../../src/lib/commander/auth';
@@ -547,6 +548,30 @@ export default async function handler(req, res) {
   }
 }
 
+/** One handoff of this room by id, or null. */
+async function findHandoff(supabase, venueId, id) {
+  const { data, error } = await supabase
+    .from('commander_shift_handoffs').select('*').eq('id', id).eq('venue_id', venueId).maybeSingle();
+  if (error) throw error;
+  return data || null;
+}
+
+/**
+ * A sign-off on a handoff that is no longer pending (2026-12-18). The person who
+ * signed it gets the answer they lost; anybody else is told who signed.
+ */
+async function answerSignedHandoff(res, supabase, venueId, handoffId, staffId) {
+  const signed = await findHandoff(supabase, venueId, handoffId);
+  if (signed?.status === 'acknowledged' && signed.incoming_staff_id && String(signed.incoming_staff_id) === String(staffId)) {
+    return res.status(200).json({ success: true, replayed: true, data: { handoff: normalizeHandoff(signed) } });
+  }
+  const by = signed?.acknowledged_at && signed.incoming_staff_name ? ` By ${signed.incoming_staff_name}` : '';
+  return res.status(409).json({
+    success: false,
+    error: { code: 'ALREADY_ACKNOWLEDGED', message: `Handoff Already Acknowledged${by}` },
+  });
+}
+
 async function createHandoff(req, res, staff) {
   const {
     venue_id,
@@ -581,6 +606,15 @@ async function createHandoff(req, res, staff) {
 
   try {
     const supabase = getSupabase();
+
+    // 2026-12-18: the press carries the new row's id. Sent again after a lost
+    // answer it finds its own row; the primary key refuses a second one even
+    // when both requests run at once.
+    const attemptKey = readAttemptKey(req);
+    if (attemptKey) {
+      const filed = await findHandoff(supabase, effectiveVenueId, attemptKey);
+      if (filed) return res.status(200).json({ success: true, replayed: true, data: { handoff: normalizeHandoff(filed) } });
+    }
 
     // SH-P0-5: Always use verified staff session UUID (works for PIN terminals AND owner logins) — NEVER zero-UUID!
     const outgoingStaffId = staff.id || staff.user_id || staff.linked_user_id || null;
@@ -629,6 +663,7 @@ async function createHandoff(req, res, staff) {
     }
 
     const insertRow = {
+      ...(attemptKey ? { id: attemptKey } : {}),
       venue_id: effectiveVenueId,
       outgoing_staff_id: outgoingStaffId,
       outgoing_staff_name: outgoingName,
@@ -654,6 +689,10 @@ async function createHandoff(req, res, staff) {
       .select()
       .maybeSingle();
 
+    if (error && attemptKey && String(error.code) === '23505') {
+      const filed = await findHandoff(supabase, effectiveVenueId, attemptKey);
+      if (filed) return res.status(200).json({ success: true, replayed: true, data: { handoff: normalizeHandoff(filed) } });
+    }
     if (error) throw error;
 
     await recordStaffAction({
@@ -688,6 +727,16 @@ async function listHandoffs(req, res, staff) {
 
   try {
     const supabase = getSupabase();
+
+    // "Was it recorded?" (2026-12-18): one handoff by its own id, when the
+    // answer to filing it or signing it never arrived.
+    if (req.query.attempt_key !== undefined) {
+      const attemptKey = readAttemptKey({ body: { idempotency_key: req.query.attempt_key } });
+      if (!attemptKey) return res.status(400).json({ success: false, error: { code: 'INVALID_ATTEMPT_KEY', message: 'Invalid Attempt Key' } });
+      const filed = await findHandoff(supabase, effectiveVenueId, attemptKey);
+      return res.status(200).json({ success: true, data: { recorded: Boolean(filed), handoff: normalizeHandoff(filed) } });
+    }
+
     let query = supabase
       .from('commander_shift_handoffs')
       .select('*')
@@ -782,14 +831,6 @@ async function acknowledgeHandoff(req, res, staff) {
 
   if (denyCrossVenue(res, staff, target, 'Shift Handoff')) return;
 
-  // SH-P0-4: Explicitly reject duplicate Acknowledge with 409 Conflict
-  if (target.status !== 'pending') {
-    return res.status(409).json({
-      success: false,
-      error: { code: 'ALREADY_ACKNOWLEDGED', message: 'Handoff Already Acknowledged' },
-    });
-  }
-
   try {
     // SH-P0-5 + SH-P1-2: the acknowledger is the PIN counter-signer when a PIN
     // is given, else the verified session itself. 2026-12-09: the request may
@@ -833,6 +874,12 @@ async function acknowledgeHandoff(req, res, staff) {
       });
     }
 
+    // SH-P0-4: a duplicate Acknowledge is a 409 Conflict, checked after the PIN
+    // so the one who signed can be told so.
+    if (target.status !== 'pending') {
+      return await answerSignedHandoff(res, supabase, target.venue_id, handoff_id, verifiedIncomingId);
+    }
+
     const { data: handoff, error } = await supabase
       .from('commander_shift_handoffs')
       .update({
@@ -850,12 +897,7 @@ async function acknowledgeHandoff(req, res, staff) {
     if (error) throw error;
 
     // Atomic race protection: if another terminal acknowledged simultaneously, return 409 (never fake 200!)
-    if (!handoff) {
-      return res.status(409).json({
-        success: false,
-        error: { code: 'ALREADY_ACKNOWLEDGED', message: 'Handoff Already Acknowledged' },
-      });
-    }
+    if (!handoff) return await answerSignedHandoff(res, supabase, target.venue_id, handoff_id, verifiedIncomingId);
 
     await recordStaffAction({
       staff,

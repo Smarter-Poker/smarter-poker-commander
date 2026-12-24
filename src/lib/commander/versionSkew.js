@@ -70,15 +70,26 @@ export function installVersionSkewRecovery({
     return triggerSafeReload(window.sessionStorage, () => window.location.reload());
   };
 
-  const onError = (event) => {
-    if (isChunkLoadError(event?.error || event?.message)) {
-      attemptReload();
+  // A file also fails to load when the internet is down, and a reload then swaps
+  // the working page, with what staff typed in it, for the browser's "No
+  // Internet" screen (2026-12-24). Reload only once the server has answered:
+  // any answer will do, and the next press asks for the file again anyway.
+  const recoverMissingFile = async () => {
+    if (window.navigator?.onLine === false) return;
+    try {
+      await fetch(COMMANDER_HEALTH_PATH, { cache: 'no-store' });
+    } catch {
+      return;
     }
+    attemptReload();
+  };
+  const onError = (event) => {
+    if (isChunkLoadError(event?.error || event?.message)) return recoverMissingFile();
+    return undefined;
   };
   const onRejection = (event) => {
-    if (isChunkLoadError(event?.reason)) {
-      attemptReload();
-    }
+    if (isChunkLoadError(event?.reason)) return recoverMissingFile();
+    return undefined;
   };
 
   let timer = null;

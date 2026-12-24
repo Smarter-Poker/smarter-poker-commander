@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { Tag, Clock, Phone } from 'lucide-react';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData, readJson, extractErrorMessage } from '../../../lib/commander/apiShape';
+import { apiData, asArray, readJson, extractErrorMessage } from '../../../lib/commander/apiShape';
 import { GRACE_HOUR_CHOICES } from '../../../lib/commander/membershipLifecycle';
 
 const KIND_LABELS = { percent: '% Off', amount: '$ Off', price: 'Fixed Price' };
@@ -49,7 +49,7 @@ export default function MembershipLifecycleAdmin({ venueId, plans = [], canManag
         commanderFetch(`/api/commander/memberships/lifecycle?venue_id=${encodeURIComponent(venueId)}&view=expiring`, {}),
       ]);
       const [cJson, eJson] = await Promise.all([readJson(cRes), readJson(eRes)]);
-      if (cRes.ok) setCodes(Array.isArray(apiData(cJson)) ? apiData(cJson) : []);
+      if (cRes.ok) setCodes(asArray(cJson?.data));
       if (eRes.ok) {
         const raw = apiData(eJson);
         setExpiring({

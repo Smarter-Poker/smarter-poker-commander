@@ -56,7 +56,7 @@ export default function RestrictedLeagueEscrowCard({ escrow, periodLabel = 'Sele
           variant="secondary"
           size="sm"
           onClick={() => router.push('/commander/leagues')}
-          className="min-h-[40px] px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+          className="min-h-[44px] sm:min-h-[40px] px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
         >
           <Trophy className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
           Open Leagues Console

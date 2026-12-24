@@ -86,9 +86,11 @@ tests/e2e/floor-call-screen.spec.ts
 tests/e2e/cashier-every-window.spec.ts
 tests/e2e/pin-pads-fast-typing.spec.ts
 tests/e2e/cashier-practice.spec.ts
+tests/e2e/close-day-and-handoff.spec.ts
 tests/e2e/cashier-station-check.spec.ts
 tests/e2e/cage-down-screens.spec.ts
 tests/e2e/expired-id-stop.spec.ts
 tests/e2e/alternates-in-order.spec.ts
 tests/e2e/promo-id-expired.spec.ts
 tests/e2e/tournament-deal.spec.ts
+tests/e2e/offline-desk.spec.ts

@@ -1663,7 +1663,7 @@ export default function TournamentPublic() {
                   size="sm"
                   type="submit"
                   data-testid="public-generate-prereg-qr-btn"
-                  className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+                  className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
                 >
                   Generate Fast-Track Pre-Reg QR
                 </SatinButton>
@@ -2008,7 +2008,7 @@ export default function TournamentPublic() {
                         type="button"
                         pressed={Boolean(isSelected)}
                         onClick={() => loadPlayerCareerStats(entry)}
-                        className="min-h-[36px] px-3 text-xs font-bold"
+                        className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-bold"
                       >
                         {getName(entry)}
                       </SatinButton>
@@ -2142,7 +2142,7 @@ export default function TournamentPublic() {
               type="button"
               data-testid="public-download-win-loss-csv-btn"
               onClick={handleDownloadAnnualWinLossCsv}
-              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#F2F7FF]"
+              className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl text-xs font-extrabold text-[#F2F7FF]"
             >
               Download Annual Win/Loss CSV
             </SatinButton>
@@ -2240,7 +2240,7 @@ export default function TournamentPublic() {
               type="button"
               data-testid="public-wallet-pass-download-btn"
               onClick={handleDownloadWalletPass}
-              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+              className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
             >
               Download Apple / Google Wallet Pass (.json)
             </SatinButton>
@@ -2280,7 +2280,7 @@ export default function TournamentPublic() {
               type="button"
               data-testid="public-finisher-copy-btn"
               onClick={handleCopyFinisherShare}
-              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+              className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
             >
               {finisherCopied ? 'Share Text Copied!' : 'Copy Share Text'}
             </SatinButton>
@@ -2333,7 +2333,8 @@ export default function TournamentPublic() {
                           data-testid={`pulse-${cat.key}-star-${star}`}
                           aria-label={`Rate ${cat.label} ${star} Out Of 5`}
                           onClick={() => { cat.setValue(star); setPulseSubmitted(false); }}
-                          style={{ flex: 1, minHeight: 34, padding: '4px 6px', fontSize: 12, fontWeight: 900 }}
+                          className="min-h-[44px] sm:min-h-[34px]"
+                          style={{ flex: 1, padding: '4px 6px', fontSize: 12, fontWeight: 900 }}
                         >
                           {star}★
                         </SatinButton>
@@ -2349,7 +2350,7 @@ export default function TournamentPublic() {
               type="button"
               data-testid="public-satisfaction-submit-btn"
               onClick={handleSubmitSatisfactionPulse}
-              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+              className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
             >
               {pulseSubmitted ? 'Rating Recorded · Tap To Submit Another' : 'Submit 1-Tap Rating'}
             </SatinButton>
@@ -2721,7 +2722,7 @@ export default function TournamentPublic() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#DC2626',
           color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

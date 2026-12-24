@@ -754,7 +754,7 @@ export default function PublicFreerollStandingsPage() {
                 size="sm"
                 data-testid="public-lang-toggle"
                 onClick={() => setManualLang(lang === 'es' ? 'en' : 'es')}
-                className="min-h-[38px] px-3 py-1.5 text-xs font-extrabold"
+                className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 text-xs font-extrabold"
               >
                 {lang === 'es' ? 'ES / EN' : 'EN / ES'}
               </SatinButton>
@@ -763,7 +763,7 @@ export default function PublicFreerollStandingsPage() {
                 variant="secondary"
                 size="sm"
                 onClick={handleShare}
-                className="min-h-[38px] px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
+                className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 {copied ? (
                   <CheckCircle2 className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />

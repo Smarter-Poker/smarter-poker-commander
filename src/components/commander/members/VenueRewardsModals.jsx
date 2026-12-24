@@ -196,7 +196,7 @@ export function RewardsPosterDialog({ open, onClose, venueId, venueName = '', ru
           variant="ghost"
           size="sm"
           onClick={onClose}
-          className="min-h-[36px] min-w-[36px] p-1.5"
+          className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1.5"
           aria-label="Close Rewards Poster Modal"
         >
           <X className="w-5 h-5" />
@@ -363,7 +363,7 @@ export function RewardsImpactPreviewDialog({ open, onClose, venueId, candidateRu
           size="sm"
           disabled={Boolean(saving)}
           onClick={onClose}
-          className="min-h-[36px] min-w-[36px] p-1.5"
+          className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1.5"
           aria-label="Close Impact Preview Modal"
         >
           <X className="w-5 h-5" />
@@ -551,7 +551,7 @@ export function MemberRewardAdjustmentDialog({
           size="sm"
           disabled={submitting}
           onClick={onClose}
-          className="min-h-[36px] min-w-[36px] p-1.5"
+          className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1.5"
           aria-label="Close Rewards Adjustment Modal"
         >
           <X className="w-5 h-5" />

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { asArray, asNumber } from '../../../lib/commander/apiShape';
 import { SatinButton, SatinPanel } from '../shared/Satin';
+import LostAnswerNotice from '../shared/LostAnswer';
 import { SatinInput, SatinSelect, SatinTextarea } from '../shared/SatinForms';
 import { describePausedTournamentStatus } from './shiftHandoffUtils';
 
@@ -110,7 +111,7 @@ export function ShiftHandoffLiveRoomPreview({
               {Number(livePreview.tv_fleet.hdmi_off) > 0 ? ` · ${livePreview.tv_fleet.hdmi_off} HDMI Off` : ''}
             </span>
           </div>
-          <a href="/commander/displays" className="underline text-[#F2F7FF] font-semibold">
+          <a href="/commander/displays" className="min-h-[44px] inline-flex items-center underline text-[#F2F7FF] font-semibold">
             Manage TVs
           </a>
         </div>
@@ -181,6 +182,7 @@ export default function ShiftHandoffCreateSection({
   setVipAlerts,
   pendingActions,
   setPendingActions,
+  lostFiling,
   submitting,
   onSubmit,
 }) {
@@ -283,6 +285,7 @@ export default function ShiftHandoffCreateSection({
         />
       </SatinPanel>
 
+      {lostFiling && <LostAnswerNotice lost={lostFiling} />}
       <SatinButton
         variant="primary"
         size="lg"

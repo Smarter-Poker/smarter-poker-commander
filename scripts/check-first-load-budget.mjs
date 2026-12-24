@@ -58,6 +58,16 @@ function walk(dir) {
   return out;
 }
 
+/** Client files holding exactly the same code: name -> every path that has it. */
+export function duplicateChunks(files, read = (f) => readFileSync(f, 'utf8')) {
+  const byCode = new Map();
+  for (const f of files) {
+    const code = read(f);
+    byCode.set(code, [...(byCode.get(code) || []), f]);
+  }
+  return [...byCode.values()].filter((copies) => copies.length > 1);
+}
+
 function main() {
   const manifestPath = join(NEXT, 'build-manifest.json');
   if (!existsSync(manifestPath)) {
@@ -89,7 +99,13 @@ function main() {
     }
   }
   if (!process.argv.includes('--print')) {
-    for (const file of walk(join(NEXT, 'static/chunks'))) {
+    const chunks = walk(join(NEXT, 'static/chunks'));
+    // Each copy is another entry in the chunk list every page downloads first.
+    // Page files are entries, not copies: two redirect pages may match. (2026-12-24)
+    for (const copies of duplicateChunks(chunks.filter((f) => !f.includes('/chunks/pages/')))) {
+      failures.push(`the same code is in ${copies.length} client files (${copies.map((f) => f.slice(NEXT.length + 1)).join(', ')}); see webpack() in next.config.js`);
+    }
+    for (const file of chunks) {
       if (hasCryptoPolyfill(readFileSync(file, 'utf8'))) failures.push(`crypto-browserify polyfill in client chunk ${file.slice(NEXT.length + 1)}`);
     }
   }

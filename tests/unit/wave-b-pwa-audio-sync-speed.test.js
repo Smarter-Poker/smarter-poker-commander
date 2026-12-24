@@ -192,7 +192,7 @@ describe('Wave B — offlineQueue.js (enqueue, TTL, flush 2xx/4xx/5xx, clear)', 
 
     const result = await flushOfflineQueue(mockFetch);
     expect(mockFetch).toHaveBeenCalledTimes(4);
-    expect(result).toEqual({ flushed: 1, failed: 3, remaining: 2 });
+    expect(result).toEqual({ flushed: 1, failed: 3, held: 0, signInRequired: false, remaining: 2 });
 
     const remainingUrls = getPendingOfflineActions().map((x) => x.url);
     expect(remainingUrls).toEqual(['/api/commander/server-503', '/api/commander/net-err']);
@@ -348,7 +348,8 @@ describe('Wave B — PWA Service Worker & Offline Status Pill', () => {
     const host = read('src/components/commander/shared/CommanderPowerHost.jsx');
     expect(host).toContain('flushOfflineQueue');
     expect(host).toContain('currentClubOfflineActions');
-    expect(host).toContain('Entries Queue And Send On Reconnect');
+    expect(host).toContain('<OfflineDeskBanner');
+    expect(read('src/components/commander/shared/OfflineDeskBanner.jsx')).toContain('Offline: Changes Will Sync When Reconnected');
     expect(host).toContain("window.addEventListener('offline'");
   });
 });

@@ -279,7 +279,7 @@ export default function PinLockoutBanner({ staffSession, onCleared, onLockoutAle
             size="sm"
             onClick={() => handleClear(null)}
             disabled={clearingId !== null}
-            className="min-h-[40px] px-3.5 inline-flex items-center justify-center gap-1.5 text-xs font-semibold flex-shrink-0"
+            className="min-h-[44px] sm:min-h-[40px] px-3.5 inline-flex items-center justify-center gap-1.5 text-xs font-semibold flex-shrink-0"
           >
             {clearingId === 'ALL' ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -307,7 +307,7 @@ export default function PinLockoutBanner({ staffSession, onCleared, onLockoutAle
             size="sm"
             onClick={() => setAlertNotice('')}
             aria-label="Dismiss Lockout Alert"
-            className="min-h-[28px] min-w-[28px] p-1 flex-shrink-0"
+            className="min-h-[44px] sm:min-h-[28px] min-w-[28px] p-1 flex-shrink-0"
           >
             <X className="w-3.5 h-3.5" aria-hidden="true" />
           </SatinButton>
@@ -365,7 +365,7 @@ export default function PinLockoutBanner({ staffSession, onCleared, onLockoutAle
                 size="sm"
                 onClick={() => handleClear(item.id)}
                 disabled={clearingId !== null}
-                className="min-h-[40px] px-3.5 inline-flex items-center justify-center gap-1.5 text-xs font-semibold flex-shrink-0"
+                className="min-h-[44px] sm:min-h-[40px] px-3.5 inline-flex items-center justify-center gap-1.5 text-xs font-semibold flex-shrink-0"
               >
                 {isBusy ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />

@@ -130,7 +130,7 @@ function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, busy = false,
               title: `Felt Photo Proof - ${highHand.profiles?.display_name || highHand.player_name || 'Player'}`,
               subtitle: description,
             })}
-            className="min-h-[36px] px-2 text-xs inline-flex items-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[36px] px-2 text-xs inline-flex items-center gap-1.5"
           >
             <img
               src={highHand.proof_photo_url}

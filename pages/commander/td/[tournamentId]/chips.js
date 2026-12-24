@@ -945,7 +945,7 @@ ${unseatedBlock}
           status={`${allPlayers.length} Player${allPlayers.length === 1 ? '' : 's'} Across ${tables.length} Table${tables.length === 1 ? '' : 's'}${baggedCount > 0 ? `, ${baggedCount} Bagged` : ''}${unseatedLivePlayers.length - baggedCount > 0 ? `, ${unseatedLivePlayers.length - baggedCount} Not Seated` : ''}${changedCount > 0 ? `, ${changedCount} Unsaved` : ''}`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
             <SatinButton variant="secondary"
               onClick={() => handlePrintBagTags(allPlayers)}
               disabled={allPlayers.length === 0}
@@ -1346,7 +1346,7 @@ ${unseatedBlock}
                     const seatedBagProof = resolveBagPhotoProof(player);
                     const isHighlighted = highlightedEntryId && String(player.entry_id) === highlightedEntryId;
                     return (
-                      <div key={player.entry_id} className={`px-4 py-3 flex items-center gap-3 ${isHighlighted ? 'bg-[#1054AE]/20' : ''}`}>
+                      <div key={player.entry_id} className={`px-4 py-3 flex flex-wrap sm:flex-nowrap items-center gap-3 ${isHighlighted ? 'bg-[#1054AE]/20' : ''}`}>
                         <span className="w-9 h-9 rounded-full bg-[#0C55C0]/20 text-[#F2F7FF] flex items-center justify-center text-sm font-bold flex-shrink-0">
                           {player.seat_number ?? '-'}
                         </span>
@@ -1375,7 +1375,7 @@ ${unseatedBlock}
                             </p>
                           )}
                         </div>
-                        <div className="flex items-center gap-2 flex-shrink-0">
+                        <div className="flex items-center justify-end gap-2 flex-shrink-0 w-full sm:w-auto">
                           {state === 'saving' && <Loader2 className="w-4 h-4 text-[#F2F7FF] animate-spin" />}
                           {state === 'saved' && <Check className="w-4 h-4 text-[#F2F7FF]" />}
                           {state === 'failed' && <AlertTriangle className="w-4 h-4 text-[#EF4444]" />}
@@ -1570,7 +1570,7 @@ ${unseatedBlock}
         <div style={{
           position: 'fixed', bottom: 88, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#DC2626',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

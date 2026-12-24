@@ -117,7 +117,7 @@
 .metricLabel { font-size: clamp(10px,.9vw,14px); font-weight: 600; }
 .dataStatus { grid-row: 3; grid-column: 1; display: flex; align-items: center; gap: 6px; padding: 4px 10px; color: #d8edf8; font-size: 12px; line-height: 1.15; font-weight: 650; }
 .dataStatus svg { color: #1054AE; flex: none; }
-.dataStatus svg.lucide-circle-alert { color: #ffd287; }
+.dataStatus svg.lucide-circle-alert { color: #F2F7FF; }
 .moreToggle { grid-row: 3; grid-column: 2; display: inline-flex; align-self: center; min-height: 30px; margin: 3px 5px; padding: 3px 8px; white-space: nowrap; }
 .operations { grid-column: 1/-1; grid-row: 4; border-top: 1px solid #305a7d; }
 .operations[hidden] { display: none !important; }

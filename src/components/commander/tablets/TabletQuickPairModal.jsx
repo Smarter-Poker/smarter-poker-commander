@@ -506,7 +506,8 @@ export default function TabletQuickPairModal({
             size="sm"
             data-testid="pre-mount-test-chime-btn"
             onClick={() => triggerTabletScanFeedback('success')}
-            style={{ marginLeft: 'auto', minHeight: 34, padding: '2px 10px', fontSize: 11 }}
+            className="min-h-[44px] sm:min-h-[34px]"
+            style={{ marginLeft: 'auto', padding: '2px 10px', fontSize: 11 }}
           >
             Test Chime
           </SatinButton>

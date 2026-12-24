@@ -184,7 +184,7 @@ export const SATIN_DIALOG_IDS = {
   'marketplace-book-dealer': 'pages/commander/marketplace.js',
   'marketplace-list-equipment': 'pages/commander/marketplace.js',
   'room-economics-winback-confirm': 'src/components/commander/analytics/RoomEconomicsWinBackPanel.jsx',
-  'close-day-reopen-pin': 'pages/commander/close-day.js',
+  'close-day-reopen-pin': 'src/components/commander/close-day/ReopenDayDialog.jsx',
   'admin-api-keys': 'pages/commander/admin/index.js',
   'admin-venue-settings': 'pages/commander/admin/index.js',
   'admin-venue-detail': 'pages/commander/admin/index.js',

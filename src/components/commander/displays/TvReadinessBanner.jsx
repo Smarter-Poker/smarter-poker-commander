@@ -74,7 +74,7 @@ export default function TvReadinessBanner({
                 variant="secondary"
                 size="sm"
                 onClick={() => onFocusDevice?.((summary.commissionedOfflineWhileOpen[0] || summary.hdmiDisconnectedTvs[0]).device_id)}
-                className="min-h-[36px] px-3 text-xs font-semibold"
+                className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-semibold"
               >
                 Inspect TV
               </SatinButton>
@@ -117,7 +117,7 @@ export default function TvReadinessBanner({
                   variant="secondary"
                   size="sm"
                   onClick={() => onFilterStatus?.('offline')}
-                  className="min-h-[28px] px-2 text-[11px] font-semibold"
+                  className="min-h-[44px] sm:min-h-[28px] px-2 text-[11px] font-semibold"
                 >
                   Filter
                 </SatinButton>
@@ -127,7 +127,7 @@ export default function TvReadinessBanner({
                     size="sm"
                     data-testid="readiness-remove-offline-btn"
                     onClick={() => onOpenBulkRemove?.()}
-                    className="min-h-[28px] px-2 text-[11px] font-semibold inline-flex items-center gap-1"
+                    className="min-h-[44px] sm:min-h-[28px] px-2 text-[11px] font-semibold inline-flex items-center gap-1"
                   >
                     <Trash2 className="w-3 h-3" aria-hidden="true" />
                     Clean Up
@@ -145,7 +145,7 @@ export default function TvReadinessBanner({
                   variant="secondary"
                   size="sm"
                   onClick={() => onFocusDevice?.(summary.hdmiDisconnectedTvs[0].device_id)}
-                  className="min-h-[28px] px-2 text-[11px] font-semibold"
+                  className="min-h-[44px] sm:min-h-[28px] px-2 text-[11px] font-semibold"
                 >
                   Inspect
                 </SatinButton>
@@ -162,7 +162,7 @@ export default function TvReadinessBanner({
                   variant="secondary"
                   size="sm"
                   onClick={() => onFocusDevice?.(summary.audioLockedTvs[0].device_id)}
-                  className="min-h-[28px] px-2 text-[11px] font-semibold"
+                  className="min-h-[44px] sm:min-h-[28px] px-2 text-[11px] font-semibold"
                 >
                   Fix Audio
                 </SatinButton>
@@ -179,7 +179,7 @@ export default function TvReadinessBanner({
                   variant="secondary"
                   size="sm"
                   onClick={() => onCommissionNext?.(summary.uncommissionedTvs[0])}
-                  className="min-h-[28px] px-2 text-[11px] font-semibold"
+                  className="min-h-[44px] sm:min-h-[28px] px-2 text-[11px] font-semibold"
                 >
                   Commission Next
                 </SatinButton>
@@ -197,7 +197,7 @@ export default function TvReadinessBanner({
                   size="sm"
                   disabled={reloadingOutdated}
                   onClick={() => onReloadOutdated?.()}
-                  className="min-h-[28px] px-2 text-[11px] font-semibold"
+                  className="min-h-[44px] sm:min-h-[28px] px-2 text-[11px] font-semibold"
                 >
                   {reloadingOutdated ? 'Reloading...' : 'Reload All'}
                 </SatinButton>
@@ -213,7 +213,7 @@ export default function TvReadinessBanner({
                   variant="secondary"
                   size="sm"
                   onClick={() => onScrollToApkGuide?.()}
-                  className="min-h-[28px] px-2 text-[11px] font-semibold"
+                  className="min-h-[44px] sm:min-h-[28px] px-2 text-[11px] font-semibold"
                 >
                   APK Guide
                 </SatinButton>

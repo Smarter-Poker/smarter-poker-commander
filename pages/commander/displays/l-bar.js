@@ -399,7 +399,7 @@ export default function SportsLBarDisplay() {
                   size="sm"
                   data-tv-fullscreen-trigger="1"
                   onClick={() => requestElementFullscreen(document.documentElement)}
-                  className="min-h-[40px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
+                  className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
                 >
                   <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
                   Fullscreen

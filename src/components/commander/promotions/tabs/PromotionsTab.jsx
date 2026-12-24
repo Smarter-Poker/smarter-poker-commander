@@ -237,21 +237,15 @@ export default function PromotionsTab({ ctx }) {
                       Pay Out BBJ
                     </button>
                   </div>
-                  <button
-                    type="button"
+                  <SatinButton
+                    size="sm"
                     disabled={jackpotBusy || !canCloseJackpot}
                     title={canCloseJackpot ? undefined : reasonFor('jackpot.close')}
                     onClick={() => handleCloseJackpot(jp)}
-                    style={{
-                      marginTop: 10, padding: 0, background: 'none', border: 'none',
-                      color: '#9FB3C8', fontSize: 12, fontWeight: 600,
-                      cursor: canCloseJackpot ? 'pointer' : 'not-allowed',
-                      opacity: !canCloseJackpot ? 0.5 : 1,
-                      textDecoration: 'underline',
-                    }}
+                    className="mt-2.5"
                   >
                     Close This Pool
-                  </button>
+                  </SatinButton>
                 </div>
               ))}
             </div>

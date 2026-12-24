@@ -95,6 +95,22 @@ if ! OPEN_PR_HEADS=$(gh pr list --repo "$REPO" --state open --limit 200 \
   say "::error::the token needs pull-requests: read. Without the list this sweep cannot tell stranded from proposed, so it reports nothing rather than everything."
   exit 1
 fi
+# RETIRED BRANCHES (2026-12-24). The report always said "or state that it is
+# abandoned" and there was nowhere to state it, so fourteen July branches whose
+# work had long been on main were reported every run and buried the live ones.
+# .github/retired-branches.txt is that place: "<branch> <commit> <reason>". The
+# commit must still be the tip, so anything pushed to the branch later is
+# reported again.
+RETIRED_FILE="${RETIRED_FILE:-.github/retired-branches.txt}"
+is_retired() {
+  [ -f "$RETIRED_FILE" ] || return 1
+  awk -v b="$1" -v c="$2" '$1 == b && $2 == c && NF >= 3 { hit = 1 } END { exit !hit }' "$RETIRED_FILE"
+}
+# MERGED PULL REQUESTS (2026-12-24). A squash merge leaves the branch ahead of
+# main for good, and the tree test below only matches when main had not moved.
+# A branch whose tip is the very commit a merged pull request ended on has
+# shipped. A list that fails only means more is reported, never less.
+MERGED_TIPS=$(gh pr list --repo "$REPO" --state merged --limit 1000 --json headRefOid --jq '.[].headRefOid' 2>/dev/null || true)
 MAIN_TREES=$(git log -200 --format=%T origin/main 2>/dev/null || true)
 while read -r BR LAST_EPOCH LAST; do
   [ -z "${BR:-}" ] && continue
@@ -107,12 +123,15 @@ while read -r BR LAST_EPOCH LAST; do
   if [ -n "$TREE" ] && printf '%s\n' "$MAIN_TREES" | grep -qxF "$TREE"; then
     continue  # this exact tree is on main: the content shipped under another sha
   fi
+  TIP=$(git rev-parse "origin/$BR" 2>/dev/null || echo "")
+  [ -n "$TIP" ] && printf '%s\n' "$MERGED_TIPS" | grep -qxF "$TIP" && continue
+  is_retired "$BR" "$TIP" && continue
   [ "${LAST_EPOCH:-0}" -eq 0 ] && continue
   [ "$LAST_EPOCH" -gt "$CUTOFF" ] && continue   # author may still be working
   COUNT=$((COUNT+1))
   say "stranded: branch $BR ($AHEAD ahead, last touched $LAST, no PR)"
   ORPHANS="$ORPHANS
-- **Branch \`$BR\`** is $AHEAD commit(s) ahead of main with **no pull request**, last touched $LAST. Nothing will ever merge it. Open a PR (\`gh pr create --head $BR\`) or state that it is abandoned."
+- **Branch \`$BR\`** is $AHEAD commit(s) ahead of main with **no pull request**, last touched $LAST. Nothing will ever merge it. Open a PR (\`gh pr create --head $BR\`) or retire it with a reason in .github/retired-branches.txt."
 done <<EOF_BRANCHES
 $(git for-each-ref refs/remotes/origin --format='%(refname:lstrip=3) %(committerdate:unix) %(committerdate:iso-strict)' 2>/dev/null)
 EOF_BRANCHES
@@ -243,7 +262,9 @@ $ORPHANS
 # Failures speak: swallowing stderr here is how 249 stranded pieces went
 # unreported with a green step beside them.
 if [ -n "${EXISTING:-}" ]; then
-  ERR=$(gh issue comment "$EXISTING" --repo "$REPO" --body "$BODY" 2>&1 >/dev/null) \
+  # The body is replaced, not commented on: 703 comments had piled up under a
+  # list from September, which is the list a reader saw (2026-12-24).
+  ERR=$(gh issue edit "$EXISTING" --repo "$REPO" --body "$BODY" 2>&1 >/dev/null) \
     && say "updated #$EXISTING ($COUNT stranded: $PR_COUNT PR(s), $COUNT_BRANCHES branch(es))" \
     || say "::error::could not update the orphan-work issue ($ERR) - $COUNT piece(s) of work are stranded and nobody was told."
 else

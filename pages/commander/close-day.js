@@ -19,8 +19,9 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinDialog, SatinPanel } from '../../src/components/commander/shared/Satin';
-import { SatinInput } from '../../src/components/commander/shared/SatinForms';
+import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
+import LostAnswerNotice, { useLostAnswer } from '../../src/components/commander/shared/LostAnswer';
+import { createMoneyAttempts } from '../../src/lib/commander/moneyAttempt';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -29,6 +30,8 @@ import useClientNow, { formatClientDate } from '../../src/hooks/useClientNow';
 import { apiData, asArray, asObject, asNumber, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import { MANAGER_ROLES, hasRole } from '../../src/lib/commander/roleGuard';
 import { formatDateKey } from '../../src/lib/commander/businessDate';
+import ReopenDayDialog from '../../src/components/commander/close-day/ReopenDayDialog';
+import { useDayAdjustment } from '../../src/components/commander/close-day/useDayAdjustment';
 import { usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import {
   DEFAULT_VARIANCE_THRESHOLD_USD,
@@ -48,6 +51,7 @@ import {
   evaluateBlindCageCount,
   extractErrorMessage,
   formatMoney,
+  windowHasKeyboard,
 } from '../../src/components/commander/close-day/closeDayShared';
 
 export { evaluateBlindCageCount };
@@ -116,32 +120,19 @@ export default function CloseDay() {
   const [actualCashCount, setActualCashCount] = useState('');
   const [varianceThreshold, setVarianceThreshold] = useState(DEFAULT_VARIANCE_THRESHOLD_USD);
   const [varianceReason, setVarianceReason] = useState('');
+  // The server asked for a reason this screen did not know was needed.
+  const [reasonDemanded, setReasonDemanded] = useState(false);
+  // A refused close, shown on whatever step the refusal sends staff back to.
+  const [closeRefusal, setCloseRefusal] = useState('');
   const [notes, setNotes] = useState('');
 
   const [periodLock, setPeriodLock] = useState(null);
-  const [showAdjustmentPanel, setShowAdjustmentPanel] = useState(false);
-  const [adjCloseDate, setAdjCloseDate] = useState('');
-  const [adjCategory, setAdjCategory] = useState('cash_count_correction');
-  const [adjDelta, setAdjDelta] = useState('');
-  const [adjReason, setAdjReason] = useState('');
-  const [savingAdjustment, setSavingAdjustment] = useState(false);
-  const [adjustmentError, setAdjustmentError] = useState('');
-  const adjustmentFormRef = useRef(null);
-  const adjDeltaInputRef = useRef(null);
-
-  const openAdjustmentForm = useCallback((targetDate = '') => {
-    setAdjustmentError('');
-    if (targetDate) setAdjCloseDate(targetDate);
-    setShowAdjustmentPanel(true);
-    setTimeout(() => {
-      if (adjustmentFormRef.current && typeof adjustmentFormRef.current.scrollIntoView === 'function') {
-        adjustmentFormRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-      if (adjDeltaInputRef.current && typeof adjDeltaInputRef.current.focus === 'function') {
-        adjDeltaInputRef.current.focus();
-      }
-    }, 50);
-  }, []);
+  const [toast, setToast] = useState(null);
+  // What "was it recorded?" asks, for a close or an adjusting entry whose answer was lost.
+  const attemptUrl = useCallback((key) => `/api/commander/close-day?venue_id=${encodeURIComponent(venueId)}&attempt_key=${key}`, [venueId]);
+  const statusRef = useRef(null);
+  const adjustment = useDayAdjustment({ venueId, setToast, attemptUrl, refresh: () => statusRef.current?.() });
+  const { showAdjustmentPanel, setAdjCloseDate, lostAdjustment } = adjustment;
 
   const [blindMode, setBlindMode] = useState(false);
   const [blindDenomCounts, setBlindDenomCounts] = useState({});
@@ -174,8 +165,17 @@ export default function CloseDay() {
   const [digestPhone, setDigestPhone] = useState('');
   const [sendingDigest, setSendingDigest] = useState(false);
   const [digestPreview, setDigestPreview] = useState('');
-  const [toast, setToast] = useState(null);
   const [currencyRefresh, setCurrencyRefresh] = useState(0);
+
+  // One key per press, kept until its answer is known: what is filed is dated and
+  // never twice, so unlike a cash amount the same entry later is the same entry.
+  const attemptsRef = useRef(null);
+  if (!attemptsRef.current) attemptsRef.current = createMoneyAttempts(() => crypto.randomUUID(), () => 0);
+  // What each unanswered close was when first sent: closing the day, or amending a closed one.
+  const sentClosesRef = useRef(new Map());
+  const lost = useLostAnswer();
+  const askLost = lost.ask;
+  const clearLost = lost.clear;
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -322,7 +322,8 @@ export default function CloseDay() {
       setStatusVersion((v) => v + 1);
       setRefreshing(false);
     }
-  }, [venueId]);
+  }, [venueId, setAdjCloseDate]);
+  statusRef.current = fetchStatus;
 
   useEffect(() => {
     if (!venueId) return undefined;
@@ -341,7 +342,8 @@ export default function CloseDay() {
   const todayClose = todayKey ? closeHistory.find((c) => c.close_date === todayKey) : null;
   const isDayLocked = Boolean(todayClose && !roomOpen);
 
-  const parsedStartingBank = startingBankInput.trim() === ''
+  // The server reconciles against the bank recorded at Open Day, so this does too.
+  const parsedStartingBank = cageStats.opening_bank_recorded || startingBankInput.trim() === ''
     ? asNumber(cageStats.opening_bank, 0)
     : (Number.isFinite(Number(startingBankInput)) ? Number(startingBankInput) : asNumber(cageStats.opening_bank, 0));
   const parsedActualCash = actualCashCount.trim() === '' ? null : Number(actualCashCount);
@@ -356,8 +358,12 @@ export default function CloseDay() {
   });
   const expectedDrawer = cageReconciliation.expected_closing_cash;
   const cashVariance = cageReconciliation.variance;
+  useEffect(() => { setReasonDemanded(false); }, [actualCashCount]);
+  if (reasonDemanded) cageReconciliation.requires_reason = true;
   const varianceReasonMissing = Boolean(cageReconciliation.requires_reason && !varianceReason.trim());
   const blindPhysicalTotal = calculateDenominationTotal(blindDenomCounts);
+  // A blind count is only blind if no part of the page shows what it should come to.
+  const expectedHidden = blindMode && !blindSubmitted;
   const blindBlocked = blindMode && (!blindSubmitted || (Boolean(blindResult?.requiresManagerSignoff) && !blindManagerCoSign));
 
   const clearBlindReveal = () => {
@@ -426,7 +432,7 @@ export default function CloseDay() {
       setToast({ type: 'success', text: summaryParts.length > 0 ? `Room Force Closed: ${summaryParts.join(', ')}` : 'Room Force Closed Successfully' });
       broadcastChange('tables'); broadcastChange('games'); broadcastChange('waitlist'); broadcastChange('settings'); broadcastChange('cashier');
       await fetchStatus();
-    } catch (err) { console.warn('[CloseDay] Force close error:', err); setToast({ type: 'error', text: 'Force Close Failed. Please Check Your Connection And Try Again.' }); }
+    } catch (err) { console.warn('[CloseDay] Force close error:', err); setToast({ type: 'error', text: 'No Answer From The Server. Check The Room Below Before Trying Again.' }); fetchStatus(); }
     finally { forceClosingRef.current = false; setClosing(false); }
   };
 
@@ -441,7 +447,7 @@ export default function CloseDay() {
       if (apiFailed(res, json)) { setToast({ type: 'error', text: extractErrorMessage(json, 'Failed To Clock Out Remaining Staff') }); return; }
       setToast({ type: 'success', text: `Clocked Out ${asNumber(apiData(json).staff_clocked_out, 0)} Staff Member(s)` });
       broadcastChange('staff'); await fetchStatus();
-    } catch { setToast({ type: 'error', text: 'Could Not Clock Out Staff. Please Try Again.' }); }
+    } catch { setToast({ type: 'error', text: 'No Answer From The Server. Check The Staff List Below Before Trying Again.' }); fetchStatus(); }
     finally { clockingOutStaffRef.current = false; setClockingOutStaff(false); }
   };
 
@@ -472,7 +478,7 @@ export default function CloseDay() {
       setRestoreOffer(null);
       setToast({ type: 'success', text: `Room Restored: ${c.games_reopened || 0} Games, ${c.seats_restored || 0} Players, ${c.waitlist_restored || 0} On The Waitlist` });
       broadcastChange('tables'); broadcastChange('waitlist'); await fetchStatus();
-    } catch { setToast({ type: 'error', text: 'Connection Error. Please Try Again.' }); }
+    } catch { setToast({ type: 'error', text: 'No Answer From The Server. Check The Room Below Before Trying Again.' }); fetchStatus(); }
     finally { restoringRef.current = false; setRestoring(false); }
   };
 
@@ -480,7 +486,28 @@ export default function CloseDay() {
     if (loadError || loading) return;
     if (checklistBlocking > 0) return;
     if (pin.length !== 4 || verifying) return;
-    setVerifying(true); setPinError('');
+    setVerifying(true); setPinError(''); setCloseRefusal(''); clearLost();
+    const attempts = attemptsRef.current;
+    let sentKey = null;
+    const closed = ({ close: filedClose, room_open: stillOpen }) => {
+      const close = asObject(filedClose);
+      if (stillOpen) {
+        // That close was filed, and an owner has reopened the room since.
+        setPin(''); setPinError('This Close Was Filed And The Room Was Reopened After It. Confirm With An Owner PIN To Amend It.');
+        fetchStatus();
+        return;
+      }
+      if (close.id || close.close_date) setLastClose(close);
+      setRoomOpen(false); setPin(''); setPinError(''); setReasonDemanded(false); setStep(4);
+      broadcastChange('settings'); broadcastChange('cashier'); broadcastChange('tables'); broadcastChange('games'); broadcastChange('waitlist');
+      busEmit.sessionEnd('commander-close-day'); busEmit.celebration('confetti');
+      fetchStatus();
+    };
+    const answerLost = () => askLost({
+      label: 'Close The Business Day',
+      url: attemptUrl(sentKey),
+      onRecorded: (found) => { attempts.confirm(sentKey); closed(found); },
+    });
     try {
       const res = await commanderFetch('/api/commander/staff/verify-pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin_code: pin, venue_id: venueId }) });
       const json = await readJson(res);
@@ -499,7 +526,11 @@ export default function CloseDay() {
         const msg = 'Owner Or Manager PIN Required To Close The Day';
         setPinError(msg); setToast({ type: 'error', text: msg }); setPin(''); return;
       }
-      if (todayClose && pinRole !== 'owner') {
+      const key = attempts.key([venueId, todayKey, hasActualCash ? parsedActualCash : null, parsedStartingBank, varianceReason.trim(), notes.trim()]);
+      // Confirming the close whose answer was lost is not an amendment of it.
+      const repeated = sentClosesRef.current.has(key);
+      const amending = repeated ? sentClosesRef.current.get(key) : Boolean(todayClose);
+      if (todayClose && pinRole !== 'owner' && !repeated) {
         const msg = 'Business Day Already Closed. Owner PIN Required To Amend.';
         setPinError(msg); setToast({ type: 'error', text: msg }); setPin(''); return;
       }
@@ -509,12 +540,14 @@ export default function CloseDay() {
         expected_cash_drawer: expectedDrawer,
         ...(hasActualCash ? { actual_cash_count: parsedActualCash, cash_variance: cashVariance } : {}),
       };
+      sentKey = key;
+      sentClosesRef.current.set(key, amending);
       const saveRes = await commanderFetch('/api/commander/close-day', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
         body: JSON.stringify({
           venue_id: venueId, closed_by_name: pinStaff.display_name || pinStaff.name || null,
           override_staff_session: pinStaff && pinStaff.sig ? pinStaff : undefined, closed_by_role: pinRole,
-          override_owner_pin: todayClose ? pin : undefined, shift_notes: notes.trim() || null,
+          override_owner_pin: amending && pinRole === 'owner' ? pin : undefined, shift_notes: notes.trim() || null,
           starting_bank: parsedStartingBank, counted_cash: hasActualCash ? parsedActualCash : null,
           variance_reason: varianceReason.trim() || null, actual_cash_count: hasActualCash ? parsedActualCash : null,
           cash_variance: cashVariance,
@@ -529,52 +562,35 @@ export default function CloseDay() {
         }),
       });
       const saveJson = await readJson(saveRes);
-      if (apiFailed(saveRes, saveJson)) {
+      const refused = apiFailed(saveRes, saveJson);
+      if (!attempts.settle(saveRes.status, !refused, key)) { answerLost(); return; }
+      if (refused) {
         const msg = extractErrorMessage(saveJson, `Could Not Save Day Close (${saveRes.status})`);
+        const code = saveJson?.error?.code;
         setPinError(msg); setToast({ type: 'error', text: msg }); setPin('');
-        if (saveJson?.error?.code === 'ROOM_NOT_CLEAR') fetchStatus();
+        // The server looked for this press before saying the day is locked: it is not on file
+        // and cannot be now, so the next press is a new one (an owner's amendment).
+        if (code === 'PERIOD_LOCKED') attempts.confirm(key);
+        if (code === 'VARIANCE_REASON_REQUIRED') setReasonDemanded(true);
+        // These are answered on an earlier step: go there and say why. The count stays.
+        if (['VARIANCE_REASON_REQUIRED', 'COUNTED_CASH_REQUIRED', 'INVALID_CASH_COUNT', 'INVALID_STARTING_BANK'].includes(code)) { setCloseRefusal(msg); setStep(2); }
+        if (code === 'ROOM_NOT_CLEAR') { setCloseRefusal(msg); setStep(1); }
+        // What this screen showed is out of date, or the server would have agreed.
+        if (saveRes.status !== 403 && saveRes.status !== 429) fetchStatus();
         return;
       }
-      const savedClose = asObject(apiData(saveJson).close);
-      if (savedClose.id || savedClose.close_date) setLastClose(savedClose);
-      setRoomOpen(false); setPin(''); setStep(4);
-      broadcastChange('settings'); broadcastChange('cashier'); broadcastChange('tables'); broadcastChange('games'); broadcastChange('waitlist');
-      busEmit.sessionEnd('commander-close-day'); busEmit.celebration('confetti');
-      fetchStatus();
+      closed(apiData(saveJson));
     } catch (err) {
       console.warn('[CloseDay] Submit close error:', err);
-      setToast({ type: 'error', text: 'Could Not Save The Day Close. Please Check Your Connection And Try Again.' });
+      if (sentKey) { attempts.unanswered(sentKey); answerLost(); }
+      else setPinError('Connection Error. The Day Was Not Closed. Please Try Again.');
     } finally { setVerifying(false); }
   }, [
-    loadError, loading, checklistBlocking, pin, verifying, venueId, todayClose, dayStats, cageStats, expectedDrawer,
+    loadError, loading, checklistBlocking, pin, verifying, venueId, todayKey, todayClose, dayStats, cageStats, expectedDrawer,
     parsedStartingBank, varianceReason, hasActualCash, parsedActualCash, cashVariance, notes, openTables.length,
     activeSessions.length, waitlistCount, activeTournaments.length, clockedInStaff.length, openFloorCalls.length,
-    pendingHandoffs.length, blindMode, blindManagerCoSign, cardTimeAdjustments, fetchStatus,
+    pendingHandoffs.length, blindMode, blindManagerCoSign, cardTimeAdjustments, fetchStatus, askLost, clearLost, attemptUrl,
   ]);
-
-  const handleSubmitAdjustment = async (e) => {
-    e.preventDefault();
-    if (!venueId || savingAdjustment) return;
-    setAdjustmentError('');
-    const trimmedReason = adjReason.trim();
-    const delta = Number(adjDelta);
-    if (!adjCloseDate) { setAdjustmentError('Select A Closed Business Date'); return; }
-    if (!Number.isFinite(delta) || delta === 0) { setAdjustmentError('Enter A Non-Zero Dollar Delta'); return; }
-    if (trimmedReason.length < 10) { setAdjustmentError('Adjusting Entry Reason Must Be At Least 10 Characters'); return; }
-    setSavingAdjustment(true);
-    try {
-      const res = await commanderFetch('/api/commander/close-day', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, action: 'record_adjustment', close_date: adjCloseDate, category: adjCategory, amount_delta: delta, reason: trimmedReason }),
-      });
-      const json = await readJson(res);
-      if (apiFailed(res, json)) { setAdjustmentError(extractErrorMessage(json, 'Could Not Record Adjusting Entry')); return; }
-      setAdjDelta(''); setAdjReason(''); setShowAdjustmentPanel(false);
-      setToast({ type: 'success', text: `Manager Adjusting Entry Recorded For ${adjCloseDate}` });
-      await fetchStatus();
-    } catch { setAdjustmentError('Connection Error. Please Try Again.'); }
-    finally { setSavingAdjustment(false); }
-  };
 
   useEffect(() => {
     if ((step === 2 || step === 3) && !loading && !loadError && !allClear) {
@@ -585,7 +601,7 @@ export default function CloseDay() {
 
   usePinPadKeys({
     active: step === 3 && !showReopenModal && !showVaultMarkersDrawer && !showAdjustmentPanel && !showHistory,
-    busy: verifying,
+    get busy() { return verifying || windowHasKeyboard(); },
     digits: pin,
     onDigits: (next) => { setPinError(''); setPin(next); },
     onSubmit: () => { if (!(checklistBlocking > 0)) submitClose(); },
@@ -626,6 +642,7 @@ export default function CloseDay() {
         membershipSales: t.membership_revenue ?? dayStats.membership_revenue ?? 0,
         voidsTotal: t.void_total ?? cageStats.void_total ?? 0,
         expectedDrawer: t.expected_cash_drawer ?? expectedDrawer,
+        counted: record ? t.actual_cash_count != null : hasActualCash,
         actualDrawer: t.actual_cash_count ?? (hasActualCash ? parsedActualCash : expectedDrawer),
         variance: t.cash_variance ?? (hasActualCash ? cashVariance : 0),
         notes: record?.shift_notes || notes || '',
@@ -705,10 +722,8 @@ export default function CloseDay() {
     handleVerifyBlindManagerPin, blindManagerPin, setBlindManagerError, setBlindManagerPin, blindManagerBusy,
     blindManagerError, statusVersion, setChecklistBlocking, CloseoutChecklist, showPreCloseRadar, setShowPreCloseRadar,
     AnomalyRadarPanel, pinError, pin, submitClose, verifying, checklistBlocking, todayKey, now, loadError, isDayLocked,
-    periodLock, showAdjustmentPanel, setShowAdjustmentPanel, openAdjustmentForm, adjCloseDate, setAdjCloseDate,
-    setReopenPin, setReopenError, setShowReopenModal, closeHistory, adjustmentFormRef, handleSubmitAdjustment,
-    adjCategory, setAdjCategory, adjDeltaInputRef, adjDelta, setAdjDelta, adjReason, setAdjReason, adjustmentError,
-    savingAdjustment, restoreOffer, setRestoreOffer, restoring, handleRestoreRoom, showHistory, setShowHistory,
+    periodLock, ...adjustment,
+    setReopenPin, setReopenError, setShowReopenModal, closeHistory, lost, restoreOffer, setRestoreOffer, restoring, handleRestoreRoom, showHistory, setShowHistory,
   };
 
   return (
@@ -747,6 +762,9 @@ export default function CloseDay() {
 
         <main className="p-4 max-w-2xl mx-auto space-y-4">
           {loadError && <LoadError message={loadError} onRetry={() => fetchStatus()} />}
+          {closeRefusal && step < 3 && <p role="alert" data-testid="close-refusal" className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-sm text-[#EF4444] font-semibold">{closeRefusal}</p>}
+          {step !== 3 && <LostAnswerNotice lost={lost} />}
+          {!(showAdjustmentPanel && closeHistory.length > 0) && <LostAnswerNotice lost={lostAdjustment} />}
           <SatinPanel
             depth="raised"
             data-testid="close-day-cage-reconciliation-banner"
@@ -767,8 +785,8 @@ export default function CloseDay() {
                 <h2 className="text-sm font-extrabold text-[#F2F7FF]">Daily Cage Drawer Reconciliation</h2>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#BDD0E2] mt-1">
                   <span>Opening Bank: <strong className="text-[#F2F7FF] font-mono">{formatMoney(parsedStartingBank)}</strong></span>
-                  <span>Net Drop: <strong className="text-[#F2F7FF] font-mono">{formatMoney(cageStats.net_drop)}</strong></span>
-                  <span>Expected Cash Drawer: <strong className="text-[#F2F7FF] font-mono">{formatMoney(expectedDrawer)}</strong></span>
+                  <span>Net Drop: <strong className="text-[#F2F7FF] font-mono">{expectedHidden ? 'Hidden' : formatMoney(cageStats.net_drop)}</strong></span>
+                  <span>Expected Cash Drawer: <strong className="text-[#F2F7FF] font-mono">{expectedHidden ? 'Hidden' : formatMoney(expectedDrawer)}</strong></span>
                 </div>
               </div>
             </div>
@@ -797,30 +815,10 @@ export default function CloseDay() {
         </main>
       </div>
 
-      <SatinDialog
-        id="close-day-reopen-pin"
-        open={Boolean(!loadError && showReopenModal)}
-        onDismiss={() => { if (!reopening) setShowReopenModal(false); }}
-        disableEscape={reopening}
-        labelledBy="close-day-reopen-title"
-        sheetClassName="w-full max-w-sm p-5 space-y-4"
-      >
-        <h3 id="close-day-reopen-title" className="text-lg font-bold text-white">Reopen Locked Business Day</h3>
-        <p className="text-sm text-[#BDD0E2]">Enter A 4-Digit Owner PIN To Reopen The Room For Live Play.</p>
-        {reopenError && <div className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">{reopenError}</div>}
-        <SatinInput
-          type="password" inputMode="numeric" maxLength={4} value={reopenPin}
-          onChange={(e) => setReopenPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-          placeholder="4-Digit Owner PIN" aria-label="4-Digit Owner PIN"
-          className="w-full px-4 py-3 text-center text-lg tracking-widest"
-        />
-        <div className="flex gap-2">
-          <SatinButton variant="secondary" disabled={reopening} onClick={() => setShowReopenModal(false)} className="flex-1 min-h-[44px] py-2.5 text-sm font-semibold">Cancel</SatinButton>
-          <SatinButton variant="primary" disabled={reopening || reopenPin.length !== 4} onClick={handleReopenRoom} className="flex-1 min-h-[44px] py-2.5 text-sm font-semibold">
-            {reopening ? 'Unlocking...' : 'Unlock Room'}
-          </SatinButton>
-        </div>
-      </SatinDialog>
+      <ReopenDayDialog
+        open={Boolean(!loadError && showReopenModal)} busy={reopening} error={reopenError} pin={reopenPin}
+        onPin={setReopenPin} onSubmit={handleReopenRoom} onClose={() => setShowReopenModal(false)}
+      />
 
       {showVaultMarkersDrawer && (
         <CageVaultMarkersDrawer venueId={venueId} venueName={staff?.venue_name || ''} initialTab="drop" onClose={() => setShowVaultMarkersDrawer(false)} onNotify={setToast} />
@@ -830,11 +828,11 @@ export default function CloseDay() {
       {toast && (
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999, padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#1054AE' : '#EF4444', color: '#fff', fontSize: 13, fontWeight: 600,
+          background: toast.type === 'success' ? '#1054AE' : '#DC2626', color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', gap: 8, maxWidth: 380,
         }}>
           <span>{toast.text}</span>
-          <SatinButton variant="ghost" size="sm" onClick={() => setToast(null)} aria-label="Dismiss Notification" className="ml-2 min-h-[32px] min-w-[32px] p-1 text-white text-sm leading-none">
+          <SatinButton variant="ghost" size="sm" onClick={() => setToast(null)} aria-label="Dismiss Notification" className="ml-2 min-h-[44px] min-w-[44px] p-1 text-white text-sm leading-none">
             x
           </SatinButton>
         </div>

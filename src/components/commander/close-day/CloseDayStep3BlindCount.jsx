@@ -18,6 +18,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
+import LostAnswerNotice from '../shared/LostAnswer';
 import { formatDateKey } from '../../../lib/commander/businessDate';
 import { PIN_PAD_KEYS } from '../../../lib/commander/usePinPadKeys';
 import { formatClientDate } from '../../../hooks/useClientNow';
@@ -267,6 +268,7 @@ export default function CloseDayStep3BlindCount({ ctx }) {
     AnomalyRadarPanel,
     todayClose,
     pinError,
+    lost,
     setPinError,
     pin,
     setPin,
@@ -433,6 +435,8 @@ export default function CloseDayStep3BlindCount({ ctx }) {
             {pinError}
           </div>
         )}
+
+        <LostAnswerNotice lost={lost} />
 
         <div className="flex justify-center gap-3 my-4">
           {[0, 1, 2, 3].map((i) => (

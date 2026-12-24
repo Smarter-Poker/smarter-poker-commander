@@ -136,7 +136,7 @@ export default function PlayerTableLeaguesDrawer({ venueId, lang = 'en', onClose
                 if (selectedId) loadStandings(selectedId);
               }}
               aria-label={es ? 'Actualizar Ligas' : 'Refresh Leagues'}
-              className="min-h-[40px] min-w-[40px] p-2 flex items-center justify-center"
+              className="min-h-[44px] sm:min-h-[40px] min-w-[40px] p-2 flex items-center justify-center"
             >
               <RefreshCw
                 className={`w-4 h-4 text-[#F2F7FF] ${loadingList || loadingBoard ? 'animate-spin' : ''}`}
@@ -148,7 +148,7 @@ export default function PlayerTableLeaguesDrawer({ venueId, lang = 'en', onClose
               size="sm"
               onClick={onClose}
               aria-label={es ? 'Cerrar Ligas' : 'Close Poker Leagues'}
-              className="min-h-[40px] min-w-[40px] p-2 flex items-center justify-center"
+              className="min-h-[44px] sm:min-h-[40px] min-w-[40px] p-2 flex items-center justify-center"
             >
               <X className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
             </SatinButton>
@@ -182,7 +182,7 @@ export default function PlayerTableLeaguesDrawer({ venueId, lang = 'en', onClose
                       key={lg.id}
                       selected={String(lg.id) === String(selectedId)}
                       onClick={() => setSelectedId(lg.id)}
-                      className="min-h-[40px] px-3.5 py-1.5 text-xs font-bold whitespace-nowrap"
+                      className="min-h-[44px] sm:min-h-[40px] px-3.5 py-1.5 text-xs font-bold whitespace-nowrap"
                     >
                       {lg.name}
                     </SatinChip>

@@ -2112,7 +2112,7 @@ function MemberProfileView({ id, staffSession }) {
                           setTab('overview');
                           handleRequestIdCapture();
                         }}
-                        className="min-h-[40px] px-3 text-xs font-semibold shrink-0"
+                        className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold shrink-0"
                       >
                         <ScanLine className="w-3.5 h-3.5" /> Scan / Update ID
                       </SatinButton>
@@ -2275,9 +2275,9 @@ function MemberProfileView({ id, staffSession }) {
                     className="bg-[#0A1829] border border-[#1054AE]/60 rounded-xl p-3.5 space-y-2.5"
                   >
                     <div className="flex items-start gap-2.5">
-                      <AlertTriangle className="w-4 h-4 text-[#FDE68A] flex-shrink-0 mt-0.5" aria-hidden="true" />
+                      <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" aria-hidden="true" />
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#FDE68A]">
+                        <p className="text-xs font-bold text-[#F2F7FF]">
                           Previous Adjustment Unconfirmed - Retry Safely With Same Key Or Discard
                         </p>
                         <p className="text-[11px] text-[#BDD0E2] mt-0.5">
@@ -2326,7 +2326,7 @@ function MemberProfileView({ id, staffSession }) {
                           timeAdjustMode === 'deduct'
                             ? 'text-[#EF4444]'
                             : isHighValueAdd
-                              ? 'px-2 py-0.5 rounded-md bg-[#1054AE]/15 border border-[#1054AE]/60 text-[#FDE68A]'
+                              ? 'px-2 py-0.5 rounded-md bg-[#1054AE]/15 border border-[#1054AE]/60 text-[#F2F7FF]'
                               : 'text-[#F2F7FF]'
                         }`}
                       >
@@ -2422,8 +2422,8 @@ function MemberProfileView({ id, staffSession }) {
                         className="rounded-xl bg-[#040D18] border border-[#1054AE]/60 p-3 space-y-2"
                       >
                         <div className="flex items-start gap-2">
-                          <AlertTriangle className="w-4 h-4 text-[#FDE68A] flex-shrink-0 mt-0.5" aria-hidden="true" />
-                          <p className="text-xs font-bold text-[#FDE68A]">
+                          <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" aria-hidden="true" />
+                          <p className="text-xs font-bold text-[#F2F7FF]">
                             Previous Adjustment Unconfirmed - Retry Safely With Same Key Or Discard
                           </p>
                         </div>
@@ -3461,7 +3461,7 @@ function MemberProfileView({ id, staffSession }) {
           style={{
             position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
             padding: '12px 20px', borderRadius: 12,
-            background: toast.type === 'success' ? '#1054AE' : '#EF4444',
+            background: toast.type === 'success' ? '#1054AE' : '#DC2626',
             color: '#fff', fontSize: 13, fontWeight: 600,
             boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
             display: 'flex', alignItems: 'center', gap: 10,

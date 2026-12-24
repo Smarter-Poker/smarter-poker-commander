@@ -742,7 +742,7 @@ export default function LeaderboardBuilder() {
                   key={pill.key}
                   type="button"
                   onClick={() => setStatusFilter(pill.key)}
-                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold border transition-colors ${
+                  className={`min-h-[44px] sm:min-h-[40px] px-4 rounded-xl text-xs font-bold border transition-colors ${
                     statusFilter === pill.key
                       ? 'text-white border-[#1054AE]'
                       : 'text-[#BDD0E2] border-[#2A4560] hover:border-[#445E77]'
@@ -895,7 +895,7 @@ export default function LeaderboardBuilder() {
                               key={game}
                               type="button"
                               onClick={() => toggleEligibleGame(game)}
-                              className={`min-h-[36px] px-3 rounded-lg text-xs font-bold border ${
+                              className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-xs font-bold border ${
                                 selected
                                   ? 'text-white border-[#1054AE]'
                                   : 'text-[#BDD0E2] border-[#2A4560]'
@@ -967,7 +967,7 @@ export default function LeaderboardBuilder() {
                                 ...prev,
                                 prizes: prev.prizes.filter((_, i) => i !== idx),
                               }))}
-                              className="min-w-[40px] min-h-[40px] rounded-lg text-[#EF4444] flex items-center justify-center"
+                              className="min-w-[40px] min-h-[44px] sm:min-h-[40px] rounded-lg text-[#EF4444] flex items-center justify-center"
                               aria-label="Remove Prize Tier"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -1224,7 +1224,7 @@ export default function LeaderboardBuilder() {
                                               disabled={rowBusy || !canEditEntries}
                                               title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                                               onClick={() => handleAdjustEntry(board.id, entry, 10)}
-                                              className="min-w-[36px] min-h-[36px] px-2 rounded-lg border border-[#1054AE]/35 text-[#F2F7FF] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
+                                              className="min-w-[36px] min-h-[44px] sm:min-h-[36px] px-2 rounded-lg border border-[#1054AE]/35 text-[#F2F7FF] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
                                               aria-label="Add 10 Points"
                                             >
                                               <Plus className="w-3.5 h-3.5" />10
@@ -1234,7 +1234,7 @@ export default function LeaderboardBuilder() {
                                               disabled={rowBusy || !canEditEntries}
                                               title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                                               onClick={() => handleAdjustEntry(board.id, entry, -10)}
-                                              className="min-w-[36px] min-h-[36px] px-2 rounded-lg border border-[#2A4560] text-[#BDD0E2] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
+                                              className="min-w-[36px] min-h-[44px] sm:min-h-[36px] px-2 rounded-lg border border-[#2A4560] text-[#BDD0E2] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
                                               aria-label="Subtract 10 Points"
                                             >
                                               <Minus className="w-3.5 h-3.5" />10
@@ -1244,7 +1244,7 @@ export default function LeaderboardBuilder() {
                                               disabled={rowBusy || !canEditEntries}
                                               title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                                               onClick={() => handleDeleteEntry(board.id, entry)}
-                                              className="min-w-[36px] min-h-[36px] rounded-lg border border-[#EF4444]/35 text-[#EF4444] inline-flex items-center justify-center disabled:opacity-50"
+                                              className="min-w-[36px] min-h-[44px] sm:min-h-[36px] rounded-lg border border-[#EF4444]/35 text-[#EF4444] inline-flex items-center justify-center disabled:opacity-50"
                                               aria-label="Remove Entry"
                                             >
                                               <Trash2 className="w-3.5 h-3.5" />

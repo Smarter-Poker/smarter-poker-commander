@@ -23,7 +23,7 @@ import { offlineWriteContext } from './offlineContext';
 let offlineQueueModule = null;
 export function loadOfflineQueue() {
   if (!offlineQueueModule) {
-    offlineQueueModule = import('./offlineEnqueue').catch((err) => {
+    offlineQueueModule = import(/* webpackChunkName: "queue" */ './offlineEnqueue').catch((err) => {
       offlineQueueModule = null;
       throw err;
     });
@@ -186,7 +186,7 @@ export async function resilientWrite(url, init = {}, meta = {}) {
       queuedOffline: Boolean(mutation),
       conflict: false,
       mutation,
-      data: { success: true, queued_offline: true, mutation },
+      data: { success: Boolean(mutation), queued_offline: Boolean(mutation), mutation },
       error: mutation ? null : 'Unable To Queue Offline Action',
     };
   };

@@ -64,6 +64,8 @@ import {
 import { playToneSequence } from '../../../lib/commander/soundEngine';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch } from '../../../lib/commander/cageFetch';
+import { ATTEMPT_UNKNOWN_TEXT } from '../../../lib/commander/moneyAttempt';
 import { getStaffData } from '../../../lib/commander/clientAuth';
 import { hasRole, PRINT_QUEUE_ROLES } from '../../../lib/commander/roleGuard';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
@@ -1906,7 +1908,7 @@ export default function AddMemberModal({
         requestFingerprint.current = fingerprint;
       }
 
-      const res = await commanderFetch('/api/commander/members/enroll', {
+      const res = await cageFetch('/api/commander/members/enroll', {
         method: 'POST',
         headers: { 'Idempotency-Key': `membership_${requestId.current}` },
         body: JSON.stringify({
@@ -2088,7 +2090,8 @@ export default function AddMemberModal({
         printOutcome,
       });
     } catch (err) {
-      setError(err?.message || 'Failed To Confirm Payment & Create Member');
+      // No answer: it may be recorded. The same press again carries the same ID.
+      setError(err?.name === 'TypeError' ? ATTEMPT_UNKNOWN_TEXT : err?.message || 'Failed To Confirm Payment & Create Member');
     } finally {
       saving.current = false;
       setSubmitting(false);
@@ -2633,7 +2636,7 @@ export default function AddMemberModal({
                         disabled={resendingInvite}
                         onClick={handleResendInvite}
                         data-testid="resend-invite-button"
-                        className="w-full min-h-[38px] justify-center text-xs"
+                        className="w-full min-h-[44px] sm:min-h-[38px] justify-center text-xs"
                       >
                         {resendingInvite ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
                         {resendingInvite ? 'Sending Invite...' : 'Resend Smarter.Poker Invite'}
@@ -2666,7 +2669,7 @@ export default function AddMemberModal({
                         disabled={retryingIdUpload}
                         onClick={handleRetryIdImagesUpload}
                         data-testid="retry-id-image-upload-button"
-                        className="w-full min-h-[40px] justify-center text-xs"
+                        className="w-full min-h-[44px] sm:min-h-[40px] justify-center text-xs"
                       >
                         {retryingIdUpload ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
                         {retryingIdUpload
@@ -2710,7 +2713,7 @@ export default function AddMemberModal({
                     size="sm"
                     onClick={handleCopyDigitalPassLink}
                     data-testid="copy-digital-pass-link-button"
-                    className="min-h-[38px] px-4 text-xs mx-auto"
+                    className="min-h-[44px] sm:min-h-[38px] px-4 text-xs mx-auto"
                   >
                     {copiedPassLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedPassLink ? 'Digital Pass Link Copied' : 'Copy Digital Pass Link'}
@@ -3444,7 +3447,7 @@ export default function AddMemberModal({
                                 type="button"
                                 data-testid="open-existing-member-button"
                                 onClick={openOneTapRenewal}
-                                className="w-full min-h-[40px] justify-center text-xs font-semibold"
+                                className="w-full min-h-[44px] sm:min-h-[40px] justify-center text-xs font-semibold"
                               >
                                 <CreditCard className="w-3.5 h-3.5" /> Renew Membership
                               </SatinButton>
@@ -3454,7 +3457,7 @@ export default function AddMemberModal({
                                 type="button"
                                 data-testid="view-existing-member-profile-button"
                                 onClick={openExistingProfile}
-                                className="w-full min-h-[40px] justify-center text-xs font-semibold"
+                                className="w-full min-h-[44px] sm:min-h-[40px] justify-center text-xs font-semibold"
                               >
                                 <UserCheck className="w-3.5 h-3.5" /> View Member Profile
                               </SatinButton>
@@ -3466,7 +3469,7 @@ export default function AddMemberModal({
                               type="button"
                               data-testid="open-existing-member-button"
                               onClick={openExistingProfile}
-                              className="w-full min-h-[40px] justify-center text-xs font-semibold"
+                              className="w-full min-h-[44px] sm:min-h-[40px] justify-center text-xs font-semibold"
                             >
                               <UserCheck className="w-3.5 h-3.5" /> View Member Profile
                             </SatinButton>
@@ -3705,7 +3708,7 @@ export default function AddMemberModal({
                         disabled={prefillLoading || !prefillCode.trim()}
                         onClick={handleApplyPrefillCode}
                         data-testid="lobby-prefill-apply-button"
-                        className="min-h-[40px] px-3 text-xs shrink-0"
+                        className="min-h-[44px] sm:min-h-[40px] px-3 text-xs shrink-0"
                       >
                         {prefillLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Apply Code'}
                       </SatinButton>

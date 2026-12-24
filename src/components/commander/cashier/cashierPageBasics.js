@@ -1,7 +1,7 @@
 /** Small helpers the Cashier page and its actions share. Everything heavy stays behind a lazy import. */
 import { extractErrorMessage as apiMessage } from '../../../lib/commander/apiShape';
 
-export const loadResilientWrite = () => import('../../../lib/commander/resilientWrite');
+export const loadResilientWrite = () => import(/* webpackChunkName: "write" */ '../../../lib/commander/resilientWrite');
 
 export const loadCashierUtils = () => import('./cashierUtils');
 

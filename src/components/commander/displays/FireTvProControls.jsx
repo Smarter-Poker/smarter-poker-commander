@@ -368,7 +368,7 @@ export function PairTvByCodeBar({
           size="sm"
           type="button"
           onClick={() => onCopy?.(tvShortUrl, 'Short TV Pairing URL Copied')}
-          className="min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+          className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
         >
           <Copy className="w-3.5 h-3.5" aria-hidden="true" />
           Copy /tv Link
@@ -477,7 +477,7 @@ export function PairTvByCodeBar({
           variant="primary"
           type="submit"
           disabled={busy || !venueId || needsEvent || replacementMissing}
-          className="min-h-[40px] px-4 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+          className="min-h-[44px] sm:min-h-[40px] px-4 text-xs font-bold inline-flex items-center justify-center gap-1.5"
         >
           <Tv className="w-4 h-4" aria-hidden="true" />
           {busy ? 'Pairing...' : 'Pair TV Now'}
@@ -526,7 +526,7 @@ export function PairTvByCodeBar({
             size="sm"
             data-testid="pair-use-replace-btn"
             onClick={() => selectReplacementTv(duplicateOfflineMatch.device_id)}
-            className="min-h-[32px] px-3 text-xs font-semibold"
+            className="min-h-[44px] sm:min-h-[32px] px-3 text-xs font-semibold"
           >
             Replace Existing TV
           </SatinButton>
@@ -545,7 +545,7 @@ export function PairTvByCodeBar({
             variant="primary"
             size="sm"
             onClick={() => onCommission(lastPairedDevice)}
-            className="min-h-[38px] px-3.5 text-xs font-bold"
+            className="min-h-[44px] sm:min-h-[38px] px-3.5 text-xs font-bold"
           >
             Commission TV Now
           </SatinButton>
@@ -661,7 +661,7 @@ export function FireTvSetupAndQuickStartPanel({ onCopy, devices = [], venueId = 
                 size="sm"
                 type="button"
                 onClick={() => copyText('apk', apkUrl, 'Kiosk APK URL Copied')}
-                className="min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 {copiedKey === 'apk' ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 Copy APK URL
@@ -714,7 +714,7 @@ export function FireTvSetupAndQuickStartPanel({ onCopy, devices = [], venueId = 
               size="sm"
               type="button"
               onClick={() => copyText('adb', adbCmd, 'ADB Provisioning Command Copied')}
-              className="min-h-[40px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
               {copiedKey === 'adb' ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               Copy Provision Command
@@ -740,7 +740,7 @@ export function FireTvSetupAndQuickStartPanel({ onCopy, devices = [], venueId = 
                 size="sm"
                 type="button"
                 onClick={handlePrintGuide}
-                className="flex-1 min-h-[40px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                className="flex-1 min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
               >
                 <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                 Print Quick-Start Sheet
@@ -752,7 +752,7 @@ export function FireTvSetupAndQuickStartPanel({ onCopy, devices = [], venueId = 
                   type="button"
                   data-testid="tv-print-av-labels-btn"
                   onClick={handlePrintAvLabels}
-                  className="flex-1 min-h-[40px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                  className="flex-1 min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                 >
                   <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
                   Print AV Rack Labels
@@ -786,7 +786,7 @@ export function FireTvSetupAndQuickStartPanel({ onCopy, devices = [], venueId = 
                 variant="secondary"
                 size="sm"
                 onClick={() => copyText('tizen', 'tizen package -t wgt -- apps/smart-tv-kiosk/tizen', 'Samsung Tizen Build Command Copied')}
-                className="min-h-[36px] px-2.5 text-[11px] font-semibold"
+                className="min-h-[44px] sm:min-h-[36px] px-2.5 text-[11px] font-semibold"
               >
                 {copiedKey === 'tizen' ? 'Copied' : 'Copy Tizen Command'}
               </SatinButton>
@@ -801,7 +801,7 @@ export function FireTvSetupAndQuickStartPanel({ onCopy, devices = [], venueId = 
                 variant="secondary"
                 size="sm"
                 onClick={() => copyText('webos', 'ares-package apps/smart-tv-kiosk/webos', 'LG webOS Build Command Copied')}
-                className="min-h-[36px] px-2.5 text-[11px] font-semibold"
+                className="min-h-[44px] sm:min-h-[36px] px-2.5 text-[11px] font-semibold"
               >
                 {copiedKey === 'webos' ? 'Copied' : 'Copy webOS Command'}
               </SatinButton>
@@ -816,7 +816,7 @@ export function FireTvSetupAndQuickStartPanel({ onCopy, devices = [], venueId = 
                 variant="secondary"
                 size="sm"
                 onClick={() => copyText('roku', 'cd apps/smart-tv-kiosk/roku && zip -r commander-roku-companion.zip manifest source/Main.brs', 'Roku Companion Package Command Copied')}
-                className="min-h-[36px] px-2.5 text-[11px] font-semibold"
+                className="min-h-[44px] sm:min-h-[36px] px-2.5 text-[11px] font-semibold"
               >
                 {copiedKey === 'roku' ? 'Copied' : 'Copy Roku Command'}
               </SatinButton>

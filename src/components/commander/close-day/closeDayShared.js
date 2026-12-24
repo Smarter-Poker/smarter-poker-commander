@@ -5,6 +5,13 @@ import { asNumber, asObject } from '../../../lib/commander/apiShape';
 import { formatDateKey } from '../../../lib/commander/businessDate';
 import { formatClientDate } from '../../../hooks/useClientNow';
 
+/**
+ * Read at each key of the sign-off pad. That pad is on the page itself, so while
+ * a window (the help, for one) has the keyboard, its digits are not a PIN and its
+ * Enter is not a close.
+ */
+export const windowHasKeyboard = () => Boolean(document.activeElement?.closest('[role=dialog]'));
+
 export const CHIP_DENOMINATIONS = [
   { key: 'chip_1', value: 1, label: '$1 Chip' },
   { key: 'chip_5', value: 5, label: '$5 Chip' },
