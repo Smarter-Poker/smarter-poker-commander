@@ -458,6 +458,9 @@ describe('4. Unified Room-Wide Floor Audit Trail API (/api/floor/audit) + CSV Ex
     expect(MAX_FLOOR_AUDIT_LIMIT).toBe(200);
     expect(FLOOR_AUDIT_ACTION_TYPES).toContain('dealer_swap');
     expect(FLOOR_AUDIT_ACTION_TYPES).toContain('table_maintenance');
+    expect(FLOOR_AUDIT_ACTION_TYPES).toContain('dealer_scan');
+    expect(classifyFloorAuditAction('dealer_scan_in', 'staff')).toBe('dealer_scan');
+    expect(classifyFloorAuditAction('dealer_scan_refused', 'staff')).toBe('dealer_scan');
     expect(classifyFloorAuditAction('dealer_undo_push')).toBe('dealer_undo_push');
     expect(classifyFloorAuditAction('tablet_revoked')).toBe('tablet_revoked');
 

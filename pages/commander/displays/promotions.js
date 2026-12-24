@@ -12,7 +12,7 @@ import DisplayPreviewBackButton from '../../../src/components/commander/displays
 import CobaltDisplayPreviewTools from '../../../src/components/commander/displays/CobaltDisplayPreviewTools';
 import portrait from '../../../src/components/commander/displays/CobaltDisplayPortrait.module.css';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
-import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
+import { BoardTicker, BoardDots, boardKitStyles as kit } from '../../../src/components/commander/displays/DisplayBoardKit';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import { getVenueId } from '../../../src/lib/commander/clientAuth';
@@ -42,7 +42,6 @@ import { useTvRealtime, broadcastTvSignal } from '../../../src/lib/commander/tvR
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 import { displayPlayerName } from '../../../src/lib/commander/displayPrivacy';
 import { resolveSmartTvQr } from '../../../src/lib/commander/tvSmartQr';
-import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import {
   saveTvBoardSnapshot,
   loadTvBoardSnapshot,
@@ -457,6 +456,8 @@ export default function PromotionsDisplay() {
   }, [slides.length, currentIndex, currentSlideDurationMs]);
 
   const goFullscreen = () => {
+    // A staff preview is worked with the mouse; only a room TV goes fullscreen on a click.
+    if (isPreview) return;
     requestElementFullscreen(document.documentElement);
   };
 
@@ -517,6 +518,17 @@ export default function PromotionsDisplay() {
         onClick={goFullscreen}
         className={`h-screen relative bg-black text-white font-sans select-none overflow-hidden flex flex-col ${portrait.preview}`}
       >
+        {/* STAFF BAR: only a staff preview shows it; a room TV never does. */}
+        <div className={kit.staffBar} data-display-staff-bar onClick={(e) => e.stopPropagation()}>
+          {isPreview && (
+            <CobaltDisplayPreviewTools title="Promotions Display" manageHref="/commander/promotions" manageLabel="Manage Promotions">
+              <DisplayPreviewBackButton />
+            </CobaltDisplayPreviewTools>
+          )}
+          <span className={kit.staffSpacer} />
+          <span className={kit.staffLabel}>Staff Preview</span>
+        </div>
+
         {/* CLUB BRANDING HEADER */}
         <div className={`cmd-tv-header-stack ${portrait.header}`} style={{
           background: 'var(--sd-cobalt, #1054AE)',
@@ -524,15 +536,11 @@ export default function PromotionsDisplay() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          gap: '12px 32px',
           borderBottom: '3px solid rgba(255,255,255,0.15)',
           flexShrink: 0,
         }}>
           <div className={`${portrait.identity} ${portrait.heading}`} style={{ display: 'flex', alignItems: 'center', gap: 'var(--cobalt-preview-brand-gap, 16px)' }}>
-            {isPreview && (
-              <CobaltDisplayPreviewTools title="Promotions Display" manageHref="/commander/promotions" manageLabel="Manage Promotions">
-                <DisplayPreviewBackButton />
-              </CobaltDisplayPreviewTools>
-            )}
             <div style={{
               width: 54, height: 54, borderRadius: 14,
               background: 'rgba(255,255,255,0.15)',
@@ -567,6 +575,7 @@ export default function PromotionsDisplay() {
               borderRadius: 14,
               padding: '8px 20px',
               textAlign: 'center',
+              minWidth: 0,
             }}>
               <div style={{ fontSize: 'var(--cobalt-preview-label, 18px)', fontWeight: 800, color: '#F2F7FF', letterSpacing: 2, textTransform: 'uppercase' }}>
                 {tr('BAD BEAT JACKPOT')}
@@ -577,7 +586,7 @@ export default function PromotionsDisplay() {
             </div>
           )}
 
-          <div style={{ textAlign: 'right' }}>
+          <div style={{ textAlign: 'right', marginLeft: 'auto', whiteSpace: 'nowrap' }}>
             <p style={{ fontSize: 'var(--cobalt-preview-time, 38px)', fontWeight: 700, color: '#fff', margin: 0, fontFamily: "var(--font-orbitron), monospace", letterSpacing: '2px', fontVariantNumeric: 'tabular-nums' }}>
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
             </p>
@@ -719,23 +728,19 @@ export default function PromotionsDisplay() {
           ) : null}
         </div>
 
-        {/* Interactive Pagination Dots */}
-        {slides.length > 1 && (
-          <div className={`flex justify-center gap-3 pb-3 flex-shrink-0 ${portrait.slideControls}`}>
-            {slides.map((s, i) => (
-              <SatinButton variant={i === currentIndex ? 'primary' : 'secondary'}
-                key={s.id || i}
-                onClick={(e) => { e.stopPropagation(); setCurrentIndex(i); }}
-                aria-label={`Slide ${i + 1}`}
-                className={`h-3 rounded-full transition-all cursor-pointer border-0 ${i === currentIndex ? 'w-10' : 'w-3 hover:bg-white/50'}`}
-              />
-            ))}
-          </div>
-        )}
+        {/* Slide position: a click selects that slide, the live one fills over its time */}
+        <BoardDots
+          className={`pb-3 flex-shrink-0 ${portrait.slideControls}`}
+          items={slides.map((sl, i) => ({ id: sl.id || i, title: `Slide ${i + 1}` }))}
+          activeIndex={currentIndex}
+          onSelect={setCurrentIndex}
+          durationMs={currentSlideDurationMs}
+          label="Promotion Slides"
+        />
 
         {/* DEALER TICKER */}
         <div className="flex-shrink-0">
-          <DealerTicker
+          <BoardTicker
             accentColor="#1054AE"
             bgColor="rgba(0,0,0,0.95)"
             fontSize={22}

@@ -20,11 +20,13 @@
  * No response carries member_number, dealer employee id or skill rating;
  * member_id goes to staff sessions only.
  */
+import { normalizeDownMinutes } from '../../../src/lib/commander/dealerDownAlerts';
 import { normalizeToolSwitches } from '../../../src/lib/commander/tournamentToolSwitches';
 import { tabletBackground } from '../../../src/lib/commander/tabletBackground';
 import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
 import { tableVenuePolicy, tableMemberColumns, tableMembershipFields, cashTableClockFields, tableTournamentDetails } from '../../../src/lib/commander/tableVenuePolicy';
 import { tableProfileAvatars } from '../../../src/lib/commander/tableProfileAvatars';
+import { dealerPortraitUrl } from '../../../src/lib/commander/dealerPortrait';
 import { DEALER_REQUESTS, OPEN_REQUESTS } from '../../../src/lib/commander/dealerRequests';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -42,8 +44,11 @@ import {
 import { createSeatSlipReference } from '../../../src/lib/commander/seatSlipReference';
 import { resolveEarnedTierBadges } from '../../../src/lib/commander/earnedTierBadges';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readTabletFeederStatus } from '../../../src/lib/commander/tabletFeederRead';
+import { cachedRoomGameCatalog, roomGameTitle } from '../../../src/lib/commander/roomGameNames';
 import { filterActiveDirectivesForTable } from '../floor/directives';
 import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
+import { isTableSeatPaid } from '../../../src/lib/commander/tournamentEntryPaid';
 import {
     isTournamentTableRow,
     extractEntryVerificationFields,
@@ -107,6 +112,49 @@ const SESSION_COLUMNS = [
     'current_chips', 'last_chip_count_at'
 ].join(', ');
 
+const TABLET_VENUE_SETTINGS_SELECT = [
+    'venue_type',
+    'time_billing_rate',
+    'auto_comp_rate',
+    'call_timeout_minutes',
+    'club_logo_url',
+    'tablet_ops:desk_customization->tablet_ops',
+    'table_house_rules:desk_customization->tc_config->table_house_rules',
+    'tc_tablet_pings:desk_customization->tc_config->tablet_pings',
+    'legacy_tablet_pings:desk_customization->tablet_pings',
+    'floor_directives:desk_customization->floor_directives',
+    'tournament_tools:desk_customization->tournament_tools',
+    // The room's saved dealer down length, so the tablet's dealer timer turns
+    // red at the same minute Dealer Rotation calls the push late.
+    'dealer_rotation:desk_customization->dealer_rotation',
+].join(', ');
+
+function extractTabletDeskProjection(venueSettings) {
+    if (!venueSettings || typeof venueSettings !== 'object') return null;
+    const legacyDesk =
+        venueSettings.desk_customization &&
+        typeof venueSettings.desk_customization === 'object' &&
+        !Array.isArray(venueSettings.desk_customization)
+            ? venueSettings.desk_customization
+            : null;
+    const legacyTc =
+        legacyDesk?.tc_config &&
+        typeof legacyDesk.tc_config === 'object' &&
+        !Array.isArray(legacyDesk.tc_config)
+            ? legacyDesk.tc_config
+            : null;
+    return {
+        tablet_ops: venueSettings.tablet_ops ?? legacyDesk?.tablet_ops ?? null,
+        tablet_pings: venueSettings.legacy_tablet_pings ?? legacyDesk?.tablet_pings ?? null,
+        floor_directives: venueSettings.floor_directives ?? legacyDesk?.floor_directives ?? null,
+        tournament_tools: venueSettings.tournament_tools ?? legacyDesk?.tournament_tools ?? null,
+        tc_config: {
+            table_house_rules: venueSettings.table_house_rules ?? legacyTc?.table_house_rules ?? null,
+            tablet_pings: venueSettings.tc_tablet_pings ?? legacyTc?.tablet_pings ?? null,
+        },
+    };
+}
+
 const ANNOUNCEMENT_PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 };
 const OUTGOING_MOVE_WINDOW_MS = 15 * 60 * 1000;
 const RUNNER_REQUEST_TYPES = new Set(['rebuy_runner', 'addon_runner']);
@@ -119,7 +167,6 @@ const APP_VERSION_RE = /^[a-zA-Z0-9._+-]{1,32}$/;
 export const DEFAULT_TABLET_OPS = Object.freeze({
     default_tablet_language: 'en',
     idle_tablet_dim_minutes: 15,
-    allow_freeroll_tablet_walkup_reg: false,
     auto_print_seat_ticket: false,
     unverified_alert_minutes: 10,
 });
@@ -148,7 +195,6 @@ export function normalizeTabletOps(deskCustomization) {
         table_theme: tabletTheme(raw.table_theme),
         default_tablet_language: lang === 'es' ? 'es' : 'en',
         idle_tablet_dim_minutes: clampBoundedInt(raw.idle_tablet_dim_minutes, 5, 120, DEFAULT_TABLET_OPS.idle_tablet_dim_minutes),
-        allow_freeroll_tablet_walkup_reg: raw.allow_freeroll_tablet_walkup_reg === true,
         auto_print_seat_ticket: raw.auto_print_seat_ticket === true,
         unverified_alert_minutes: clampBoundedInt(raw.unverified_alert_minutes, 3, 60, DEFAULT_TABLET_OPS.unverified_alert_minutes),
     };
@@ -642,7 +688,7 @@ export default async function handler(req, res) {
               : undefined;
           const todayStartIso = businessDayStartISO(new Date(), venueTimeZone);
 
-          const [
+          let [ // eslint-disable-line prefer-const
               venueSettingsRes,
               sessionsRes,
               rotationRes,
@@ -666,7 +712,7 @@ export default async function handler(req, res) {
               resolvedVenueId
                   ? getSupabase()
                       .from('commander_venue_settings')
-                      .select('venue_type, time_billing_rate, auto_comp_rate, call_timeout_minutes, desk_customization, club_logo_url')
+                      .select(TABLET_VENUE_SETTINGS_SELECT)
                       .eq('venue_id', resolvedVenueId)
                       .maybeSingle()
                   : Promise.resolve(noRows),
@@ -697,7 +743,7 @@ export default async function handler(req, res) {
               hasLinkedTournament
                   ? getSupabase()
                       .from('commander_tournaments')
-                      .select('id, name, buyin_amount, buyin_fee, settings, tournament_type')
+                      .select('id, name, buyin_amount, buyin_fee, bounty_amount, settings, tournament_type')
                       .eq('id', tableData.tournament_id)
                       .eq('venue_id', resolvedVenueId)
                       .maybeSingle()
@@ -722,7 +768,7 @@ export default async function handler(req, res) {
               hasLinkedTournament
                   ? getSupabase()
                       .from('commander_tournament_entries')
-                      .select('id, player_name, player_id, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken, bounties_collected')
+                      .select('id, player_name, player_id, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken, bounties_collected, payment_method, cashier_staff_id')
                       .eq('tournament_id', tableData.tournament_id)
                       .eq('table_number', tableNum)
                       // SEAT OCCUPANCY: LIVE_SEAT_STATUSES ('registered', 'seated', 'active')
@@ -735,7 +781,7 @@ export default async function handler(req, res) {
                   ? (() => {
                       const q = getSupabase()
                           .from('commander_tournament_entries')
-                          .select('id, player_name, table_number, seat_number, status, metadata')
+                          .select('id, player_name, table_number, seat_number, status, metadata, payment_method, cashier_staff_id')
                           .eq('tournament_id', tableData.tournament_id)
                           .in('status', LIVE_SEAT_STATUSES);
                       const filtered = typeof q?.not === 'function'
@@ -783,11 +829,13 @@ export default async function handler(req, res) {
               resolvedVenueId && !isTournamentTable && tableData?.id
                   ? getSupabase()
                       .from('commander_games')
-                      .select('id, is_must_move, parent_game_id')
+                      // This table's games, and every feeder game of the room: enough to tell, with no
+                      // further read, whether this table is a feeder or a table that feeders move to.
+                      .select('id, table_id, is_must_move, parent_game_id')
                       .eq('venue_id', resolvedVenueId)
-                      .eq('table_id', tableData.id)
+                      .or(`table_id.eq.${tableData.id},parent_game_id.not.is.null`)
                       .in('status', ['waiting', 'running'])
-                      .limit(5)
+                      .limit(80)
                   : Promise.resolve(noRows),
               resolvedVenueId && hasLinkedTournament
                   ? getSupabase()
@@ -860,6 +908,13 @@ export default async function handler(req, res) {
           const requestedRoster = isTournamentTable ? hasLinkedTournament : Boolean(resolvedVenueId);
           if (roster.error || (requestedRoster && !Array.isArray(roster.data))) {
               return unavailable(roster.error);
+          }
+          // Only a paid player holds a seat on the tablet. If the event itself could not
+          // be read, nobody is judged unpaid on a guess.
+          if (hasLinkedTournament && tournamentRes.data) {
+              const paid = (entry) => isTableSeatPaid(entry, tournamentRes.data);
+              tournamentEntriesRes = { ...tournamentEntriesRes, data: (tournamentEntriesRes.data || []).filter(paid) };
+              outgoingMovesRes = { ...outgoingMovesRes, data: (outgoingMovesRes.data || []).filter(paid) };
           }
 
           const sessions = sessionsRes.data || [];
@@ -974,17 +1029,28 @@ export default async function handler(req, res) {
 
                   const dealerName = rotation.dealer_name || dealerDetails?.name || null;
 
+                  // The signed-in dealer's picture travels with every tablet read,
+                  // so a refresh never puts the placeholder portrait back.
+                  // A signed-in staff screen or a paired table tablet gets it; the
+                  // anonymous public view never does.
+                  const dealerPhotoUrl = trusted && rotation.dealer_id
+                      ? await dealerPortraitUrl(getSupabase(), { venueId: resolvedVenueId, dealerId: rotation.dealer_id })
+                      : null;
+
                   // Never the employee id or skill rating: no tablet shows them.
                   dealer = trusted
                       ? {
                           id: rotation.dealer_id,
                           name: dealerName,
+                          photo_url: dealerPhotoUrl,
                           started_at: rotation.started_at,
-                          rotation_id: rotation.id
+                          rotation_id: rotation.id,
+                          down_minutes: normalizeDownMinutes(venueSettingsRes.data?.dealer_rotation?.down_minutes)
                       }
                       : {
                           name: dealerName ? shortDisplayName(dealerName, 'Dealer') : null,
-                          started_at: rotation.started_at
+                          started_at: rotation.started_at,
+                          down_minutes: normalizeDownMinutes(venueSettingsRes.data?.dealer_rotation?.down_minutes)
                       };
               }
           } catch (e) {
@@ -1178,7 +1244,8 @@ export default async function handler(req, res) {
               const callTimeoutMin = Number(venueSettings?.call_timeout_minutes) > 0
                   ? Number(venueSettings.call_timeout_minutes)
                   : 5;
-              const tableGamesList = Array.isArray(tableGamesRes.data) ? tableGamesRes.data : [];
+              const tableGamesList = (Array.isArray(tableGamesRes.data) ? tableGamesRes.data : [])
+                  .filter((g) => g && String(g.table_id) === String(tableData?.id));
               const tableGameIds = new Set(tableGamesList.map((g) => String(g.id)));
               const seenHoldKeys = new Set();
 
@@ -1301,7 +1368,7 @@ export default async function handler(req, res) {
           }
 
           // 8. Ping request & active floor-to-table directives (staff or table-bound tablet only; never lobby kiosks)
-          const deskCustomization = venueSettings?.desk_customization || null;
+          const deskCustomization = extractTabletDeskProjection(venueSettings);
           const tabletOps = normalizeTabletOps(deskCustomization);
           const hydratedHouseRules = await hydrateTableHouseRules(
               getSupabase(),
@@ -1330,6 +1397,18 @@ export default async function handler(req, res) {
               }))
               : [];
 
+          // The feeder line, for staff and this table's own paired tablet only (never the public view).
+          const feederStatus = isTableScopedCaller && resolvedVenueId && !isTournamentTable && tableData?.id
+              ? await readTabletFeederStatus(getSupabase(), resolvedVenueId, tableNum, {
+                  roomGames: Array.isArray(tableGamesRes.data) ? tableGamesRes.data : [],
+                  tableId: tableData.id,
+              })
+              : null;
+
+          const gameTitle = tableData?.game_type && !isTournamentTable && resolvedVenueId
+              ? roomGameTitle(await cachedRoomGameCatalog(getSupabase(), resolvedVenueId), tableData.game_type, tableData.stakes)
+              : '';
+
           const baseTable = tableData || {
               table_number: tableNum,
               max_seats: 9,
@@ -1348,6 +1427,8 @@ export default async function handler(req, res) {
                       ...baseTable,
                       ...(tournamentRes.data?.tournament_type === 'mystery_bounty' ? { tournament_type: 'mystery_bounty' } : {}),
                       house_rules: hydratedHouseRules,
+                      // The room's own name for a cash game ("PLO 2/5/10"), as the desk and the board show it.
+                      ...(gameTitle ? { game_title: gameTitle } : {}),
                   },
                   players: allPlayers.map((p) => shapePlayerForView(p, view)),
                   dealer: dealer,
@@ -1367,6 +1448,8 @@ export default async function handler(req, res) {
                   high_hand_ticker: highHandTicker,
                   waitlist_count: waitlistCount,
                   outgoing_move_orders: outgoingMoveOrders,
+                  // { feeder, main } when this table is in a must-move chain (src/lib/commander/feederDisplay.js).
+                  ...(feederStatus ? { feeder_status: feederStatus } : {}),
                   runner_requests: runnerRequests,
                   incoming_holds: incomingHolds,
                   next_tournament: nextTournament,

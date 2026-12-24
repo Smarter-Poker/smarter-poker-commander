@@ -73,7 +73,7 @@ describe('push-due timing across midnight', () => {
   it('the fall-back hour does not hide or invent a push', () => {
     const down = new Date('2026-11-01T06:20:00Z');            // 1:20 AM CDT
     const sameWallLater = new Date('2026-11-01T07:10:00Z');   // 1:10 AM CST, 50 minutes later
-    expect(floorAttentionRows(dealers, slot(down), false, sameWallLater.getTime())[0].detail).toBe('Dee · 50 Min On Table');
+    expect(floorAttentionRows(dealers, slot(down), false, sameWallLater.getTime())[0].detail).toBe('Dee · 20 Min Late');
   });
 });
 

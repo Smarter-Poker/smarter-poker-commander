@@ -21,6 +21,7 @@
  *
  * Auth: STAFF - any floor staff at the tournament's venue.
  */
+import { issueTournamentTicket } from '../../../../src/lib/commander/tournamentTicketToken';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -241,6 +242,9 @@ export default async function handler(req, res) {
         player_id: row.player_id,
         player_name: who,
         entry_id: entry?.id || null,
+        seat_ticket: result.body?.data?.seat_ticket || (entry?.id
+          ? issueTournamentTicket({ venueId: tournament.venue_id, tournamentId, entryId: entry.id })
+          : null),
         already_registered: alreadyIn || undefined,
         is_alternate: result.body?.data?.is_alternate || undefined,
         table_number: result.body?.data?.seat_assignment?.table_number ?? entry?.table_number ?? null,

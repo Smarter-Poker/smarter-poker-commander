@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, RefreshCw, X } from 'lucide-react';
-import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
+import { CheckCircle2, ExternalLink, Loader2, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
 import CagePayoutsCard from '../tournaments/CagePayoutsCard';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData, apiFailed, extractErrorMessage, readJson } from '../../../lib/commander/apiShape';
+import { apiData, apiFailed, asArray, extractErrorMessage, readJson } from '../../../lib/commander/apiShape';
 import { cashierPayoutBelongsToPlayer, cashierTournamentPayoutRows } from '../../../lib/commander/cashierTournamentPayouts';
+import { POKER_TOURNAMENT_NET_THRESHOLD, isReportable, backupWithholdingAmount } from '../../../lib/commander/w2gRules';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import useTournamentRealtime from '../../../hooks/useTournamentRealtime';
+import { signCashierReceiptUrl } from './cashierUtils';
+import { practiceOn } from './cashierPageBasics';
+import { staysInPractice } from './staysInPractice';
 import styles from './CobaltCashier.module.css';
 
 function tournamentLabel(tournament) {
@@ -16,7 +20,7 @@ function tournamentLabel(tournament) {
   return [tournament.name || 'Tournament', date, status].filter(Boolean).join(' · ');
 }
 
-export default function CashierTournamentCashOutModal({ venueId, selectedPlayer, onClose, onNotify, onPaid }) {
+export default function CashierTournamentCashOutModal({ venueId, selectedPlayer, onClose, onNotify, onPaid, onMirrorDisplay = null, onOpenTaxConsole = null }) {
   const [events, setEvents] = useState([]);
   const [eventsLoading, setEventsLoading] = useState(true);
   const [eventsError, setEventsError] = useState('');
@@ -25,6 +29,7 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showAllPlayers, setShowAllPlayers] = useState(false);
+  const [w2gConfirmedEventId, setW2gConfirmedEventId] = useState('');
   const eventsRequest = useRef(0);
   const payoutRequest = useRef(0);
   const activeScope = useRef({ venueId, selectedEventId });
@@ -110,18 +115,68 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
     loadPayouts(controller.signal);
     return () => { controller.abort(); payoutRequest.current += 1; };
   }, [loadPayouts]);
-  useTournamentRealtime(selectedEventId || null, () => loadPayouts());
+  // A practice event exists in this tab only: nothing to subscribe to.
+  useTournamentRealtime(practiceOn() ? null : selectedEventId || null, () => loadPayouts());
 
   const allRows = payouts.venueId === venueId && payouts.eventId === selectedEventId ? payouts.rows : [];
   const rows = useMemo(() => selectedPlayer && !showAllPlayers
     ? allRows.filter(row => cashierPayoutBelongsToPlayer(row, selectedPlayer))
     : allRows, [allRows, selectedPlayer, showAllPlayers]);
 
+  const w2gUnpaidRows = useMemo(() => rows
+    .filter((row) => !row.paid && !row.projected && Number(row.amount) > 0)
+    .map((row) => {
+      const gross = Number(row.amount) || 0;
+      const invested = Number(row.invested) || 0;
+      const net = Math.max(0, Math.round((gross - invested) * 100) / 100);
+      return {
+        ...row,
+        net,
+        reportable: isReportable('tournament_win', net),
+        backupWithholding: backupWithholdingAmount('tournament_win', gross, net),
+      };
+    })
+    .filter((row) => row.reportable), [rows]);
+
+  const w2gConfirmed = w2gUnpaidRows.length === 0 || w2gConfirmedEventId === String(selectedEventId);
+  const w2gHeldIds = useMemo(() => new Set(w2gUnpaidRows.map((r) => String(r.entry_id))), [w2gUnpaidRows]);
+  const displayRows = useMemo(() => (w2gConfirmed
+    ? rows
+    : rows.map((row) => (w2gHeldIds.has(String(row.entry_id)) ? { ...row, projected: true, w2g_hold: true } : row))),
+  [rows, w2gConfirmed, w2gHeldIds]);
+
   const refreshAfterPayment = async () => {
+    const beforePaidIds = new Set(allRows.filter((r) => r.paid).map((r) => String(r.entry_id)));
     await loadPayouts();
     broadcastChange('tournaments');
     broadcastChange('cashier');
     await onPaid?.();
+    if (onMirrorDisplay && venueId) {
+      try {
+        const txRes = await commanderFetch(`/api/commander/cashier?venue_id=${encodeURIComponent(venueId)}&date=today&limit=5`, {});
+        const txJson = await readJson(txRes);
+        const recentCashOut = txRes.ok && !apiFailed(txRes, txJson)
+          ? asArray(txJson?.data).find((t) => t && t.type === 'cash_out' && !t.voided_at)
+          : null;
+        const newlyPaid = rows.find((r) => !beforePaidIds.has(String(r.entry_id))) || rows[0] || null;
+        const receiptVerificationUrl = recentCashOut?.id
+          ? await signCashierReceiptUrl(commanderFetch, recentCashOut.id, venueId)
+          : null;
+        onMirrorDisplay({
+          title: 'Tournament Payout Complete',
+          playerName: recentCashOut?.player_name || newlyPaid?.player_name || selectedPlayer?.player_name || 'Finisher',
+          items: [{
+            label: newlyPaid?.tournament_name ? `${newlyPaid.tournament_name} Payout` : 'Tournament Prize Payout',
+            amount: Number(recentCashOut?.amount ?? newlyPaid?.amount ?? 0) || undefined,
+          }],
+          total: Number(recentCashOut?.amount ?? newlyPaid?.amount ?? 0) || '',
+          status: 'completed',
+          ...(receiptVerificationUrl ? { receiptVerificationUrl } : {}),
+        });
+      } catch {
+        /* non-blocking customer display projection */
+      }
+    }
   };
 
   return (
@@ -163,8 +218,69 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
                 ? 'No Recorded Payout Matches This Player In This Tournament.'
                 : 'No Payouts Have Been Recorded For This Tournament.'}
             </SatinPanel>
-              : <CagePayoutsCard key={`${venueId}:${selectedEventId}:${showAllPlayers ? 'all' : selectedPlayer?.id || 'all'}`}
-                tournamentId={selectedEventId} rows={rows} onRefresh={refreshAfterPayment} setToast={onNotify} title="Recorded Tournament Payouts" />}
+              : <>
+                {w2gUnpaidRows.length > 0 && (
+                  <SatinPanel
+                    depth="inset"
+                    role="alert"
+                    data-testid="cashier-w2g-tax-hold-banner"
+                    className="mb-3 p-3.5 grid gap-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-3 flex-wrap">
+                      <div className="flex items-start gap-2.5">
+                        <ShieldAlert size={18} className="shrink-0 mt-0.5 text-[#EF4444]" aria-hidden="true" />
+                        <div className="grid gap-1">
+                          <strong className="text-sm">
+                            {`IRS Form W-2G Tax Hold ($${POKER_TOURNAMENT_NET_THRESHOLD.toLocaleString()}+ Net Winnings)`}
+                          </strong>
+                          <p className="text-xs text-[#BDD0E2]">
+                            Collect Form W-9 / Taxpayer ID Before Disbursing Prize Cash. If TIN Is Refused, 24% Federal Backup Withholding Applies To Gross Winnings.
+                          </p>
+                        </div>
+                      </div>
+                      <SatinButton
+                        size="sm"
+                        variant="secondary"
+                        className="px-3 py-1.5 shrink-0"
+                        data-testid="cashier-open-w2g-console"
+                        onClick={() => {
+                          if (staysInPractice()) return;
+                          onClose?.();
+                          if (typeof onOpenTaxConsole === 'function') onOpenTaxConsole();
+                          else if (typeof window !== 'undefined') window.location.assign('/commander/reports/tax-compliance');
+                        }}
+                      >
+                        <ExternalLink size={14} aria-hidden="true" /> Open W-2G Tax Console
+                      </SatinButton>
+                    </div>
+                    <div className="grid gap-1 text-xs">
+                      {w2gUnpaidRows.map((w) => (
+                        <div key={`w2g-${w.entry_id}`} className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold">{w.player_name}</span>
+                          <span>
+                            {`Gross $${Math.round(w.amount).toLocaleString()} · Buy-In $${Math.round(w.invested).toLocaleString()} · Net $${Math.round(w.net).toLocaleString()} · 24% Backup If Refused: $${Math.round(w.backupWithholding).toLocaleString()}`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+                      <SatinChip
+                        selected={w2gConfirmed}
+                        onClick={() => setW2gConfirmedEventId((prev) => (prev === String(selectedEventId) ? '' : String(selectedEventId)))}
+                        data-testid="cashier-w2g-confirm-toggle"
+                        className="px-3 py-2 text-xs font-bold"
+                      >
+                        {w2gConfirmed && <CheckCircle2 size={14} aria-hidden="true" />}
+                        {w2gConfirmed
+                          ? 'W-9 / TIN Clearance Confirmed (Payouts Unlocked)'
+                          : 'Confirm W-9 / TIN Verified Or 24% Backup Withholding Recorded'}
+                      </SatinChip>
+                    </div>
+                  </SatinPanel>
+                )}
+                <CagePayoutsCard key={`${venueId}:${selectedEventId}:${showAllPlayers ? 'all' : selectedPlayer?.id || 'all'}:${w2gConfirmed ? 'clr' : 'hold'}`}
+                  tournamentId={selectedEventId} rows={displayRows} onRefresh={refreshAfterPayment} setToast={onNotify} title="Recorded Tournament Payouts" />
+              </>}
       </>}
     </SatinDialog>
   );

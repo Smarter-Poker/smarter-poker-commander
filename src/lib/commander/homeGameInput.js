@@ -22,7 +22,9 @@ export const HOME_GROUP_RULES = Object.freeze({
   typical_buyin_min: MONEY,
   typical_buyin_max: MONEY,
   max_players: SEATS,
-  typical_day: { type: 'text', max: 20 },
+  // Several nights are stored as full names joined by commas; all seven days
+  // are 56 characters. The old cap of 20 refused most three-night groups.
+  typical_day: { type: 'text', max: 60 },
   typical_time: { type: 'text', max: 20 },
   frequency: { type: 'text', max: 40 },
   settings: SETTINGS,

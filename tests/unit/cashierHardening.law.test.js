@@ -53,7 +53,7 @@ const CASHIER_PAGE = 'pages/commander/cashier.js';
 const CASHIER_MESSAGES = 'src/components/commander/cashier/CashierMessages.jsx';
 const CASHIER_COMPONENTS = files('src/components/commander/cashier', /\.(js|jsx)$/);
 // The flow module and the dialog rules split out of it (cashierDialogRules.js) are both scanned.
-const CASHIER_CLIENT = [CASHIER_PAGE, 'src/lib/commander/cashierFlow.js', 'src/lib/commander/cashierDialogRules.js', ...CASHIER_COMPONENTS];
+const CASHIER_CLIENT = [CASHIER_PAGE, 'src/lib/commander/cashierFlow.js', 'src/lib/commander/cashierFlowDeferred.js', 'src/lib/commander/cashierDialogRules.js', ...CASHIER_COMPONENTS];
 const CASHIER_API = [
   'pages/api/cashier.js',
   ...files('pages/api/cashier', /\.js$/),
@@ -443,7 +443,9 @@ describe('4. the registration dialog never chooses its own job', () => {
 /* 5. A FAILED LOAD IS NOT AN EMPTY LIST                                  */
 /* ====================================================================== */
 
-const RESPONSE_CHECK = /\.ok\b|\bapiFailed\(|\??\.success\b|\.status\s*(?:===|!==|>=|<)/;
+// `return { res, json: await readJson(res) }` is the answer handed to
+// sendMoneyAttempt (moneyAttempt.js), which decides ok / refused / unknown.
+const RESPONSE_CHECK = /return \{ res, json: await readJson\(res\) \}|\.ok\b|\bapiFailed\(|\??\.success\b|\.status\s*(?:===|!==|>=|<)/;
 
 /** The text from `at` to the end of the block that encloses it. */
 function restOfBlock(src, at) {

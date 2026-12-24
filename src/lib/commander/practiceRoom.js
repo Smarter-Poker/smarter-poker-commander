@@ -14,6 +14,8 @@
  */
 import { buildCageZReport, classifyCashTxType, roundMoney } from './cageReport';
 import { memberTagFor, placeMemberTag } from './cashMemberTag';
+import { countsTowardTitle31, decideExpiredIdStop, readIdExpiredOverrideReason, withIdExpiredOverrideMarker } from './expiredIdRules';
+import { isIdExpired } from './memberIdExpiry';
 import { DUAL_CUSTODY, PRACTICE_VENUE_ID, nameOf, notInPractice, ok, refuseCoded } from './practice/answers';
 import { cashDesk } from './practice/cashDesk';
 import { chipBoxes } from './practice/chipBoxes';
@@ -36,10 +38,11 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
   const opened = new Date(now());
   const today = `${opened.getFullYear()}-${String(opened.getMonth() + 1).padStart(2, '0')}-${String(opened.getDate()).padStart(2, '0')}`;
 
-  const openingBank = 2000;
+  let openingBank = 2000;
   const ledger = [];
   const drawers = [];
   const done = new Set(); // the tasks PracticeCashier.jsx ticks off
+  const bonusDone = new Set(); // and its compliance drills
   const set = setUpRoom({ newId, at });
   const { cashier, members, tournaments, entries } = set;
 
@@ -52,6 +55,8 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     ledger.unshift(saved);
     return saved;
   };
+
+  const managerSigned = (headers, body) => Boolean(headers['x-staff-override'] || body.override_staff_session);
 
   /** What every area works with. Areas share this and never import one another. */
   const room = {
@@ -66,8 +71,23 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     findMember: (id) => members.find((m) => m.id === String(id || '').toLowerCase()),
     keyOf: (headers) => { const k = String(headers['x-idempotency-key'] || '').trim(); return KEY_RE.test(k) ? k : null; },
     // The terminal is signed in as a cashier; the PIN pad answers as a manager.
-    needsManager: (headers, body, amount, what) => (Number(amount) > DUAL_CUSTODY && !(headers['x-staff-override'] || body.override_staff_session)
+    managerSigned,
+    needsManager: (headers, body, amount, what) => (Number(amount) > DUAL_CUSTODY && !managerSigned(headers, body)
       ? `Manager Or Owner PIN Required For ${what} Over ${DUAL_CUSTODY}` : ''),
+    /** Ticks the manager drill once work over the threshold went through with the PIN. */
+    countManager: (headers, body, amount) => { if (Number(amount) > DUAL_CUSTODY && managerSigned(headers, body)) bonusDone.add('dual_custody'); },
+    /**
+     * The expired-ID stop for Title 31 cash (expiredIdRules.js, the server's own decision):
+     * { status, code, message } to refuse with, or null and `mark` for the row's note.
+     */
+    idStop: (m, { type, methods, body, headers }) => {
+      const verdict = decideExpiredIdStop({
+        counts: countsTowardTitle31({ type, paymentMethods: methods }), memberId: m?.id, idExpired: isIdExpired(m?.id_expiry, today),
+        approvingStaff: { role: managerSigned(headers, body) ? 'manager' : 'cashier' }, override: readIdExpiredOverrideReason(body),
+      });
+      const overridden = verdict.action === 'override';
+      return { refused: verdict.action === 'refuse' ? verdict : null, mark: (note) => (overridden ? withIdExpiredOverrideMarker(note) : note) };
+    },
     summary: () => {
       const z = buildCageZReport(ledger, openingBank);
       return { ...z, net_cash_flow: roundMoney(z.expected_cash_drawer - openingBank) };
@@ -77,6 +97,9 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
       if (!done.has('title31') && records.reachedTitle31()) done.add('title31');
       onChange();
     },
+    finishBonus: (drill) => { bonusDone.add(drill); room.finish(); },
+    openingBank: () => openingBank,
+    setOpeningBank: (bank) => { openingBank = bank; },
   };
   const records = recordsDesk(room);
   const cash = cashDesk(room);
@@ -111,13 +134,13 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     'POST cashier': ({ body, headers }) => cash.sell(body, headers),
     'POST cashier/prepaid': ({ body, headers }) => cash.sellTime(body, headers),
     'POST cashier/membership': ({ body, headers }) => cash.sellMembership(body, headers),
-    'PATCH cashier': ({ path, body, headers }) => cash.voidSale(path, body, headers),
+    'PATCH cashier': ({ path, body, headers }) => (body.action === 'set_opening_bank' ? cash.saveOpeningBank(body, headers) : cash.voidSale(path, body, headers)),
     'PATCH cashier/prepaid': ({ path, body, headers }) => cash.voidSale(path, body, headers),
     'PATCH cashier/membership': ({ path, body, headers }) => cash.voidSale(path, body, headers),
     'GET cashier/drawers': () => drawer.readDrawers(),
     'POST cashier/drawers': ({ body, headers }) => drawer.workDrawer(body, headers),
     'GET cashier/vault-markers': () => vault.readVault(),
-    'POST cashier/vault-markers': ({ body }) => vault.workVault(body),
+    'POST cashier/vault-markers': ({ body, headers }) => vault.workVault(body, headers),
     'GET cashier/player-boxes': () => boxes.readBoxes(),
     'POST cashier/player-boxes': ({ body, headers }) => boxes.workBoxes(body, headers),
     'GET cashier/fills': ({ query }) => chips.readFills(query),
@@ -152,8 +175,9 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
       // A copy, as from a server: a screen can never hold the room's own rows.
       return { status: answer.status, body: JSON.parse(JSON.stringify(answer.body)) };
     },
-    done,
-    ledger, drawers, moves: room.moves, openingBank, summary: room.summary, members, tournaments, entries, drawerCash: drawer.drawerCash,
+    done, bonusDone,
+    get openingBank() { return openingBank; },
+    ledger, drawers, moves: room.moves, summary: room.summary, members, tournaments, entries, drawerCash: drawer.drawerCash,
     vault: vault.vault, boxes: boxes.boxes, tickets: chips.tickets, vouchers: set.vouchers, sessions: set.sessions,
   };
 }

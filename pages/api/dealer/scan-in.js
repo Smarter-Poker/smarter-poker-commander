@@ -26,15 +26,19 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import {
   resolveStaffByQrScan,
   isDealerEligibleRole,
-  matchActiveDealerRow,
 } from '../../../src/lib/commander/staffQrResolver';
+import { ensureDealerRosterEntryForScan } from '../../../src/lib/commander/dealerRosterSync';
+import { dealerPortraitUrl } from '../../../src/lib/commander/dealerPortrait';
+import { dealerScanRefusalMessage, finishDealerScan, runAuditedDealerScan } from '../../../src/lib/commander/dealerScan';
 import { escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import {
   resolveTableTabletCaller,
   denyWrongDeviceTable,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
 import { computePushStringMismatch, computeOutgoingDealerNextAssignment } from '../../../src/lib/commander/dealerString';
+import { BREAK_TABLE_BREAK_MINUTES, breakTableAssignment, isBreakTable, sendRelievedDealerToBreak } from '../../../src/lib/commander/dealerBreakTable';
 import { isGuestDealerPassToken, verifyGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
 import {
   isFloorRequestId,
@@ -55,6 +59,10 @@ function getSupabase() {
 }
 
 export default async function handler(req, res) {
+  return runAuditedDealerScan(req, res, scanDealerIn);
+}
+
+async function scanDealerIn(req, res, scan) {
   try {
       res.setHeader('Cache-Control', 'private, no-store');
       if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
@@ -99,13 +107,17 @@ export default async function handler(req, res) {
           if (denyWrongDeviceTable(res, caller, tableNum)) return;
       }
 
+      if (!isDryRun) {
+          Object.assign(scan, { caller, supabase: getSupabase(), venueId: resolvedVenueId, tableNumber: tableNum, scanSource });
+      }
+
       try {
           // Verify table exists at this venue (skipped on read-only desk dry_run badge check)
           let tableRow = null;
           if (!isDryRun) {
               const { data: foundTable, error: tableErr } = await getSupabase()
                   .from('commander_tables')
-                  .select('id, venue_id')
+                  .select('id, venue_id, features')
                   .eq('venue_id', resolvedVenueId)
                   .eq('table_number', tableNum)
                   .maybeSingle();
@@ -148,6 +160,7 @@ export default async function handler(req, res) {
                   allowLegacyEmployeeMember: true,
               });
               if (!resolved.ok) {
+                  scan.member = resolved.member || null;
                   // If a STAFF- badge wasn't found in this room, check whether it belongs to another venue
                   const rawTrim = String(qr_code || '').trim();
                   if (resolved.status === 404 && /^STAFF-/i.test(rawTrim)) {
@@ -170,9 +183,7 @@ export default async function handler(req, res) {
                   return res.status(resolved.status).json({
                       success: false,
                       ...(resolved.code ? { code: resolved.code } : {}),
-                      error: resolved.status === 404
-                          ? 'Employee Not Found. QR Code Not Recognized.'
-                          : resolved.error,
+                      error: dealerScanRefusalMessage(resolved, { mayNamePerson: caller.access === 'staff' }),
                   });
               }
 
@@ -181,16 +192,14 @@ export default async function handler(req, res) {
               staffMatchSource = resolved.matchSource || null;
           }
 
+          scan.staff = staffBadge;
+          scan.member = member;
+
           if (staffBadge) {
-              const scannedNorm = String(qr_code || '').trim().toUpperCase();
-              const currentBadgeNorm = staffBadge.qr_code ? String(staffBadge.qr_code).trim().toUpperCase() : '';
-              if (staffBadge.badge_revoked === true || (scannedNorm.startsWith('STAFF-') && currentBadgeNorm && currentBadgeNorm !== scannedNorm)) {
-                  return res.status(403).json({
-                      success: false,
-                      code: 'BADGE_REVOKED',
-                      error: 'This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge.',
-                  });
-              }
+              // A reissued or revoked STAFF- badge is refused by resolveStaffByQrScan
+              // (403 BADGE_REVOKED above). Do not compare the scanned text with the
+              // staff badge code here: an employee who scans a club card or types a
+              // club number that starts with STAFF- is the same verified employee.
               if (!isDealerEligibleRole(staffBadge.role)) {
                   return res.status(403).json({
                       success: false,
@@ -233,71 +242,39 @@ export default async function handler(req, res) {
           );
           const venueId = resolvedVenueId;
 
-          // Resolve the dealer record in commander_dealers (FK target).
-          // Match by staff id, linked user_id, employee_id, exact name, or non-empty
-          // first+last name parts — preferring active roster rows.
-          let dealerId = null;
-          const { data: venueDealers, error: venueDealersErr } = await getSupabase()
-              .from('commander_dealers')
-              .select('id, user_id, name, employee_id, is_active')
-              .eq('venue_id', venueId)
-              .eq('is_active', true)
-              .limit(500);
-          if (venueDealersErr) throw venueDealersErr;
-
-          const activeDealers = (venueDealers || []).filter((d) => d.is_active !== false);
-          const matchedDealer = matchActiveDealerRow(activeDealers, { staff: staffBadge, member });
-          if (matchedDealer?.id) {
-              dealerId = matchedDealer.id;
-          } else if (guestPass) {
-              if (isDryRun) {
-                  return res.status(200).json({
-                      success: true,
-                      data: {
-                          dry_run: true,
-                          verified: true,
-                          dealer: {
-                              id: null,
-                              name: dealerName,
-                              role: 'dealer',
-                              is_guest_pass: true,
-                              match_source: 'guest_pass',
-                          },
-                      },
-                  });
-              }
-              const { data: createdGuestDealer, error: guestDealerErr } = await getSupabase()
-                  .from('commander_dealers')
-                  .insert({
-                      venue_id: venueId,
-                      name: dealerName,
-                      is_active: true,
-                      current_status: 'available',
-                  })
-                  .select('id')
-                  .maybeSingle();
-              if (guestDealerErr || !createdGuestDealer?.id) {
-                  return res.status(422).json({
-                      success: false,
-                      code: 'DEALER_RECORD_NOT_FOUND',
-                      error: 'Could Not Register Guest Series Dealer On Active Roster.',
-                  });
-              }
-              dealerId = createdGuestDealer.id;
-          } else {
-              // Recognized venue employee/staff badge, but not yet added to the
-              // active dealer roster. Return an actionable 422 instead of a
-              // misleading 404 "QR Code Not Recognized".
-              return res.status(422).json({
+          // Resolve the dealer record in commander_dealers (FK target). The staff
+          // list is the authority: a verified, dealer-eligible employee who has no
+          // roster row yet is enrolled here by the one shared helper.
+          const roster = await ensureDealerRosterEntryForScan(getSupabase(), {
+              venueId,
+              staff: staffBadge?._is_guest_pass ? null : staffBadge,
+              member: member?._is_staff_badge ? null : member,
+              dealerName,
+              dryRun: isDryRun,
+          });
+          if (!roster.ok) {
+              const readFailed = roster.reason === 'read_failed';
+              return res.status(readFailed ? 503 : 422).json({
                   success: false,
-                  code: 'DEALER_RECORD_NOT_FOUND',
-                  error: 'Dealer Record Not Found In Active Roster - Add This Employee In Dealers First.',
+                  code: readFailed ? 'ROSTER_CHECK_FAILED' : 'DEALER_RECORD_NOT_FOUND',
+                  error: readFailed
+                      ? 'Unable To Read The Dealer Roster. Please Try Again.'
+                      : 'Could Not Add This Employee To The Dealer Roster. Please Try Again.',
               });
           }
-
-          if (!dealerId) {
-              return res.status(500).json({ success: false, error: 'Could Not Resolve Dealer Record' });
-          }
+          const dealerId = roster.dealerId;
+          const matchedDealer = roster.dealer;
+          scan.dealerId = dealerId;
+          // The picture the tablet shows for this dealer (staff photo, then the
+          // employee's Smarter.Poker profile picture, then the club member photo).
+          const dealerPhotoUrl = isDryRun
+              ? null
+              : await dealerPortraitUrl(getSupabase(), {
+                  venueId,
+                  dealerId: roster.dealerId,
+                  staff: staffBadge?._is_guest_pass ? null : staffBadge,
+                  member: member?._is_staff_badge ? null : member,
+              });
 
           if (isDryRun) {
               return res.status(200).json({
@@ -312,9 +289,14 @@ export default async function handler(req, res) {
                           certified_games: matchedDealer?.certified_games || [],
                           is_guest_pass: Boolean(guestPass),
                           match_source: staffMatchSource || (guestPass ? 'guest_pass' : 'staff_badge'),
+                          ...(roster.willEnroll ? { will_enroll: true } : {}),
                       },
                   },
               });
+          }
+
+          if (!dealerId) {
+              return res.status(500).json({ success: false, error: 'Could Not Resolve Dealer Record' });
           }
 
           // Check outgoing dealer rotation & guard against same-dealer 60s double-scans
@@ -326,6 +308,7 @@ export default async function handler(req, res) {
           const nowIso = new Date(nowMs).toISOString();
           let previousDealerEnded = null;
           let outgoingDealerId = null;
+          let outgoingRotationId = null;
           const { data: prevRot, error: prevRotErr } = await getSupabase()
               .from('commander_dealer_rotations')
               .select('id, dealer_id, dealer_name, started_at')
@@ -352,7 +335,7 @@ export default async function handler(req, res) {
                       data: {
                           dealer: {
                               name: dealerName,
-                              photo_url: staffBadge?.photo_url || member?.photo_url || null,
+                              photo_url: dealerPhotoUrl,
                               started_at: activeRow.started_at,
                           },
                           rotation_id: activeRow.id,
@@ -430,6 +413,7 @@ export default async function handler(req, res) {
                   if (isDifferentDealer && !previousDealerEnded) {
                       previousDealerEnded = row.dealer_name || null;
                       outgoingDealerId = row.dealer_id || null;
+                      outgoingRotationId = row.id;
                   }
               }
           }
@@ -551,7 +535,19 @@ export default async function handler(req, res) {
                   .eq('table_id', tableRow.id)
                   .in('status', ['waiting', 'running']), 'dealer/scan-in:commander_games.update');
           }
-          if (outgoingDealerId && String(outgoingDealerId) !== String(dealerId)) {
+          // A break table sends the dealer who was just relieved on a timed
+          // break (src/lib/commander/dealerBreakTable.js). Anywhere else, or if the
+          // break could not be recorded, they go back to available as before.
+          let relievedBreak = { onBreak: false, break_ends_at: null };
+          if (outgoingDealerId && String(outgoingDealerId) !== String(dealerId) && isBreakTable(tableRow)) {
+              relievedBreak = await sendRelievedDealerToBreak(getSupabase(), {
+                  venueId,
+                  dealerId: outgoingDealerId,
+                  rotationId: outgoingRotationId,
+              });
+              if (relievedBreak.onBreak) outgoingNextAssignment = breakTableAssignment(relievedBreak.break_ends_at);
+          }
+          if (outgoingDealerId && String(outgoingDealerId) !== String(dealerId) && !relievedBreak.onBreak) {
               const { data: stillOpenOut, error: stillOpenOutErr } = await getSupabase()
                   .from('commander_dealer_rotations')
                   .select('id')
@@ -571,7 +567,8 @@ export default async function handler(req, res) {
           }
           noteWrite(await getSupabase()
               .from('commander_dealers')
-              .update({ current_status: 'dealing' })
+              // Signing into a table ends a break, timed or not.
+              .update({ current_status: 'dealing', break_started_at: null })
               .eq('id', dealerId)
               .eq('venue_id', venueId), 'dealer/scan-in:commander_dealers.incoming');
 
@@ -588,27 +585,28 @@ export default async function handler(req, res) {
                   .eq('venue_id', venueId), 'dealer/scan-in:commander_members.update');
           }
 
-          // Non-fatal time-clock check: let the tablet prompt 1-tap Clock In if dealer forgot
-          let clockedIn = true;
-          if (staffBadge?.id) {
-              const { data: openShift, error: shiftErr } = await getSupabase()
-                  .from('commander_time_clock')
-                  .select('id')
-                  .eq('venue_id', venueId)
-                  .eq('staff_id', staffBadge.id)
-                  .is('clock_out', null)
-                  .limit(1)
-                  .maybeSingle();
-              if (!shiftErr) {
-                  clockedIn = Boolean(openShift?.id);
-              }
-          }
+          // Put the dealer on the clock and remember their club card. If the
+          // clock-in could not be written, `clocked_in: false` still makes the
+          // tablet say so and point the dealer to the Time Clock.
+          const { clockedIn, autoClockedIn, linkedMember } = await finishDealerScan(getSupabase(), {
+              venueId,
+              staff: staffBadge,
+              member,
+              matchSource: staffMatchSource,
+              scanSource,
+              nowIso,
+          });
+          scan.previousDealer = previousDealerEnded;
+          scan.linkedMember = linkedMember;
 
           broadcastTableSync({
               venueId,
               tableNumber: tableNum,
               reason: 'dealer_scan_in',
           });
+          // Wall TVs: the same change, on the channel they listen to. Awaited (2 s cap):
+          // a serverless function can stop as soon as its handler returns.
+          await broadcastTvDealerRotation({ venueId, reason: 'dealer_scan_in' });
 
           const responseData = {
               // 2026-07-28 audit fix: minimum the screen needs. Dropped id,
@@ -616,7 +614,7 @@ export default async function handler(req, res) {
               // reads them. The tablets render only name, photo_url, started_at.
               dealer: {
                   name: dealerName,
-                  photo_url: staffBadge?.photo_url || member?.photo_url || null,
+                  photo_url: dealerPhotoUrl,
                   started_at: rotation.started_at
               },
               rotation_id: rotation.id,
@@ -624,6 +622,7 @@ export default async function handler(req, res) {
               started_at: rotation.started_at,
               rotation_completed: true,
               clocked_in: clockedIn,
+              auto_clocked_in: autoClockedIn,
               ...(staffBadge?.id ? { staff_id: staffBadge.id } : {}),
               previous_dealer_ended: previousDealerEnded,
               ...(scanSource ? { scan_source: scanSource } : {}),
@@ -631,7 +630,7 @@ export default async function handler(req, res) {
               ...(guestPass ? { guest_series_pass: { series_name: guestPass.seriesName, expires_at: guestPass.expiresAt } } : {}),
               ...(pushStringWarning ? { push_string_warning: pushStringWarning } : {}),
               message: previousDealerEnded
-                  ? `${dealerName} Replaced ${previousDealerEnded} At Table ${tableNum}`
+                  ? `${dealerName} Replaced ${previousDealerEnded} At Table ${tableNum}${relievedBreak.onBreak ? `. ${previousDealerEnded} Is On Break For ${BREAK_TABLE_BREAK_MINUTES} Minutes` : ''}`
                   : `${dealerName} Is Now Dealing At Table ${tableNum}`
           };
 

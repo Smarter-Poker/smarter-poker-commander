@@ -172,7 +172,7 @@ async function attachWave4Context(
   };
   const tabletOps = {
     default_tablet_language: 'en', idle_tablet_dim_minutes: 15,
-    allow_freeroll_tablet_walkup_reg: false, auto_print_seat_ticket: false, unverified_alert_minutes: 10,
+    auto_print_seat_ticket: false, unverified_alert_minutes: 10,
     ...(opts.tableTheme ? { table_theme: opts.tableTheme } : {}),
   };
   const tournament = {
@@ -847,7 +847,7 @@ async function fillAndSubmitScanCode(page: Page, qrCode: string) {
 }
 
 test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
-  test('1. Two-device Cage vs Dealer Seat 3 race (409 SEAT_OCCUPIED) + Move-Order Banner & Incoming Move Verify', async ({
+  test('1. Only the cage fills Seat 3 + Move-Order Banner & Incoming Move Verify', async ({
     browser,
     baseURL,
   }) => {
@@ -868,8 +868,9 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
       ]);
       await expect(tabletPage.getByText(/Wave 4 Championship/i).first()).toBeVisible({ timeout: 25_000 });
 
-      // Dealer opens Seat 3 QR scan modal on tabletPage while Cage simultaneously claims Table 4 Seat 3
-      await openEmptySeatScanner(tabletPage, 3);
+      // An open tournament seat offers nothing to the dealer: only the cage fills it.
+      await expect(tabletPage.locator('[data-seat="3"]').first()).toBeVisible({ timeout: 20_000 });
+      await expect(tabletPage.getByRole('button', { name: /^Seat 3 Open/ })).toHaveCount(0);
       const cageRes = await cagePage.evaluate(async ({ tid }) => {
         const r = await fetch(`/api/commander/tournaments/${tid}/register`, {
           method: 'POST',
@@ -880,14 +881,6 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
       }, { tid: TOURNAMENT_ID });
       expect(cageRes.status).toBe(201);
 
-      // Dealer submits conflicting QR scan onto Seat 3 -> server enforces single winner with 409 SEAT_OCCUPIED
-      await fillAndSubmitScanCode(tabletPage, 'CMD-RACE-QR-003');
-      await expect.poll(() => state.scanInCalls.length, { timeout: 10_000 }).toBe(1);
-      expect(state.scanInCalls[0].status).toBe(409);
-      await expect(tabletPage.getByText(/Seat 3 At Table 4 Is Occupied By Dana Cage/i).first()).toBeVisible({ timeout: 10_000 });
-
-      // Close modal & verify winning Cage seat is intact (not corrupted by the failed scan)
-      await tabletPage.keyboard.press('Escape');
       expect(state.t4Players).toHaveLength(1);
       expect(state.t4Players[0].player_name).toBe('Dana Cage');
 

@@ -29,7 +29,8 @@ import {
   setCardCr80PhotoPref,
   resolvePrintableCardPhotoUrl,
 } from './cashierUtils';
-import { useDialogFocus } from '../shared/Satin';
+import { SatinDialog } from '../shared/Satin';
+import dlg from './CashierDialogs.module.css';
 
 function splitClubLines(venueName) {
   const words = String(venueName || 'Club Commander').trim().split(/\s+/).filter(Boolean);
@@ -47,8 +48,6 @@ export default function PrintMemberCardModal({
   onClose,
   onNotify,
 }) {
-  // The page owns Escape: it closes the windows in order.
-  const sheetRef = useDialogFocus({ disableEscape: true });
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searchError, setSearchError] = useState(false);
@@ -83,7 +82,7 @@ export default function PrintMemberCardModal({
         return;
       }
       const d = apiData(json);
-      const updatedMember = d.member || { ...selectedMember, qr_code: d.qr_code || selectedMember.qr_code, card_version: d.card_version ?? ((selectedMember.card_version || 1) + 1) };
+      const updatedMember = d.member || { ...selectedMember, qr_code: d.new_qr || null, card_version: d.card_version ?? ((selectedMember.card_version || 1) + 1) };
       if (oldQr) invalidateMemberScanCache(venueId, oldQr);
       invalidateMemberScanCache(venueId, updatedMember.qr_code);
       // The details loaded earlier carry the revoked code; left in place they were put back on the card.
@@ -425,8 +424,15 @@ export default function PrintMemberCardModal({
     : '';
 
   return (
-    <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={onClose}>
-      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Reprint Or Print Member Card" tabIndex={-1} className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
+    <SatinDialog
+      id="cashier-print-member-card"
+      onDismiss={onClose}
+      disableEscape
+      label="Reprint Or Print Member Card"
+      className={`fixed inset-0 ${dlg.scrim} ${dlg.scrimCover}`}
+      sheetClassName={`${dlg.sheet} ${dlg.sheetMedium}`}
+    >
+      <div className="p-5">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold text-[#F2F7FF] flex items-center gap-2">
             <Printer className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" /> Reprint / Print Member Card
@@ -808,6 +814,6 @@ export default function PrintMemberCardModal({
           );
         })()}
       </div>
-    </div>
+    </SatinDialog>
   );
 }

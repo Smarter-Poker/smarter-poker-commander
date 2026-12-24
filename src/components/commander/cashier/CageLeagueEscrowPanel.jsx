@@ -10,7 +10,7 @@ import { Trophy, Loader2, RefreshCw, ExternalLink, ShieldCheck, X } from 'lucide
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, asArray, asNumber, readJson } from '../../../lib/commander/apiShape';
-import { staysInPractice } from './cashierPageBasics';
+import { staysInPractice } from './staysInPractice';
 import { getScoringLabel, parseLeagueConfig } from '../../../lib/commander/leagueConfig';
 
 function fmtDollars(amount) {

@@ -12,9 +12,6 @@ export function extractErrorMessage(payload, fallback = 'Transaction Failed') {
 /** This page is the practice cashier (practiceWall.js): an imaginary room, and nothing leaves the tab. */
 export const practiceOn = () => typeof window !== 'undefined' && Boolean(window.__cashierPractice);
 
-/** True, with a line on the practice bar, when a key would open a screen of the real room: practice stays put. */
-export const staysInPractice = () => practiceOn() && window.__cashierPractice.outside();
-
 export const CAGE_OPERATION_LABELS = { cash_out: 'Cash-Out', chip_fill: 'Chip Fill', table_credit: 'Table Credit' };
 
 export function generateCashierUuid() {

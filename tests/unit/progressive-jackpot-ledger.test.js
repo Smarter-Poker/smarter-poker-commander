@@ -251,6 +251,30 @@ describe('the Promotions Ledger lists progressive rows', () => {
     expect(res.body.data.report.jackpot_paid_without_cage_row).toBe(4000);
   });
 
+  it('a payout split into one cage row per recipient is counted once; a share with no cage row counts from the ledger', async () => {
+    const now = new Date().toISOString();
+    const cageRow = (part, amount) => ({ id: `c-${part}`, venue_id: VENUE, type: 'cash_out', payment_method: 'cash', amount, notes: '[PROMO PAYOUT] Bad Beat Jackpot', idempotency_key: `promo-payout:bbj:jp:7:${part}`, created_at: now });
+    seed({
+      commander_jackpot_ledger: [
+        { id: 'p7', venue_id: VENUE, pool_key: 'progressive:jp', entry_type: 'payout', amount_cents: 400000, balance_after_cents: 0, notes: 'Split | Cage Ref bbj:jp:7', created_by: 'M', created_at: now },
+      ],
+      commander_cash_transactions: [cageRow('loser', 2000), cageRow('winner', 1000), cageRow('table', 1000)],
+    });
+    const all = await call(ledger, { method: 'GET', headers: await staffHeader(FLOOR) });
+    expect(all.body.data.report.jackpot_paid_without_cage_row).toBe(0);
+    expect(all.body.data.report.jackpot_paid_out).toBe(4000);
+    // The table share's row never made it: only that share counts from the ledger.
+    seed({
+      commander_jackpot_ledger: [
+        { id: 'p7', venue_id: VENUE, pool_key: 'progressive:jp', entry_type: 'payout', amount_cents: 400000, balance_after_cents: 0, notes: 'Split | Cage Ref bbj:jp:7', created_by: 'M', created_at: now },
+      ],
+      commander_cash_transactions: [cageRow('loser', 2000), cageRow('winner', 1000)],
+    });
+    const part = await call(ledger, { method: 'GET', headers: await staffHeader(FLOOR) });
+    expect(part.body.data.report.jackpot_paid_without_cage_row).toBe(1000);
+    expect(part.body.data.report.jackpot_paid_out).toBe(4000);
+  });
+
   it('says from which day drops are itemized: the first row ever, else today', async () => {
     seed({
       commander_jackpot_ledger: [

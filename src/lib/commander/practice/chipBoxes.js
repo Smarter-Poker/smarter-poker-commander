@@ -44,6 +44,10 @@ export function chipBoxes(room) {
       return matches ? ok(all({ box, replayed: true, idempotency_key: key, receipt }), { replayed: true }) : refuse(409, 'Idempotency Key Was Already Used For A Different Vault Transaction', 'IDEMPOTENCY_KEY_CONFLICT');
     }
     let box = boxes.find((b) => (box_id && b.id === String(box_id)) || same(b)) || null;
+    // A closed box belongs to nobody: a deposit opens it again for the player named here.
+    const reopened = action === 'deposit' && box?.status === 'closed' ? box : null;
+    if (reopened && !player) return refuse(400, 'This Box Is Closed. Enter The New Holder\'s Name To Open It', 'BOX_CLOSED');
+    if (reopened) box = null;
     let memberId = null;
     if (action === 'deposit' && body.member_id) {
       memberId = String(body.member_id).trim().toLowerCase();
@@ -55,16 +59,18 @@ export function chipBoxes(room) {
     const unclaimed = Boolean(box) && !box.member_id && (action !== 'deposit' || Boolean(memberId));
     if (unclaimed && body.identity_confirmed !== true) return refuse(409, 'This Box Has A Name Only. Confirm The Player\'s Identity First.', 'IDENTITY_CONFIRMATION_REQUIRED');
     if (!box && action !== 'deposit') return refuse(404, 'Player Box Not Found');
-    if (!box && (!number || !player)) return refuse(400, 'Box Number And Player Name Are Required');
+    if (!box && !reopened && (!number || !player)) return refuse(400, 'Box Number And Player Name Are Required');
     if (action === 'withdraw' && amount > box.balance) return refuse(400, 'Insufficient Box Balance');
-    if (!box) {
+    const previous_holder = reopened?.player_name;
+    if (reopened) box = Object.assign(reopened, { player_name: player, member_id: memberId, opened_at: at(), closed_at: null });
+    else if (!box) {
       box = { id: newId(), box_number: number, player_name: player, member_id: memberId, balance: 0, status: 'active', opened_at: at(), chips_breakdown: null, history: [] };
       boxes.push(box);
     } else if (action === 'deposit' && !box.member_id) Object.assign(box, { player_name: player || box.player_name, member_id: memberId });
     if (action === 'close') amount = box.balance;
     const chips_breakdown = sanitizeBreakdown(body.chips_breakdown);
     const receipt = {
-      at: at(), action, amount, actor, note: text(body.note, 300) || (action === 'close' ? 'Box Closed' : ''), chips_breakdown,
+      at: at(), action, ...(reopened ? { reopened_for: player, previous_holder } : {}), amount, actor, note: text(body.note, 300) || (action === 'close' ? 'Box Closed' : ''), chips_breakdown,
       ...(key ? { idempotency_key: key } : {}), ...(unclaimed ? { identity_confirmed_by: actor } : {}),
     };
     box.history.push(receipt);

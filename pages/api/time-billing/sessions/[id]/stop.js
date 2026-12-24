@@ -8,6 +8,7 @@
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import * as commanderAuth from '../../../../../src/lib/commander/auth';
 import { guardWriteStaff } from '../../../../../src/lib/commander/auth';
+import { closeDepartedPlayerSessions } from '../../../../../src/lib/commander/playerSessionClose';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
@@ -25,6 +26,7 @@ import { resolveEffectiveMemberPerks } from '../../../../../src/lib/commander/re
 import { awardSessionBonus } from '../../../../../src/lib/commander/loyaltyAwards';
 import { readMemberPlayRewards } from '../../../../../src/lib/commander/sisterClubs';
 import { syncTierAndAlert } from '../../../../../src/lib/commander/hostAlerts';
+import { planSessionSettlement, returnUnusedPrepaidMinutes } from '../../../../../src/lib/commander/sessionSettlement';
 
 let _supabase = null;
 function getSupabase() {
@@ -115,6 +117,16 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Session Is Not Active' });
       }
 
+      // What the member already paid for (sessionSettlement.js): a prepaid
+      // session is not billed by the clock, and its unused minutes go back.
+      const endedAt = new Date();
+      const duration = computeSessionBillableDuration(session, endedAt);
+      const settlement = await planSessionSettlement(getSupabase(), session, duration);
+      if (settlement.error) {
+        console.error('[time-billing/stop] added minutes lookup failed:', settlement.error.message || settlement.error);
+        return res.status(503).json({ success: false, error: 'Could Not Read The Prepaid Minutes, Try Again' });
+      }
+
       // Null-safe hourly rate fallback (TB-P0-3: prevents NaN or $0 when dealer tablet created session with null/0 rate).
       // Preserve an intentional $0/hr rate when the member holds a 100% seat-fee discount perk.
       const rawRate = session.rate_per_hour;
@@ -131,7 +143,7 @@ export default async function handler(req, res) {
           }
         } catch { /* fail safe to venue default rate if perks lookup is unavailable */ }
       }
-      if (!Number.isFinite(ratePerHour) || (ratePerHour <= 0 && !intentionalZeroRate)) {
+      if (!settlement.prepaid && (!Number.isFinite(ratePerHour) || (ratePerHour <= 0 && !intentionalZeroRate))) {
         const { data: settings, error: settingsErr } = await getSupabase()
           .from('commander_venue_settings')
           .select('time_billing_rate')
@@ -145,13 +157,11 @@ export default async function handler(req, res) {
         ratePerHour = Number.isFinite(venueRate) && venueRate >= 0 ? venueRate : 0;
       }
 
-      const endedAt = new Date();
-      const duration = computeSessionBillableDuration(session, endedAt);
       const finalTotalPausedMinutes = duration.totalPausedMinutes;
       const billableMs = duration.billableMs;
       const hours = billableMs / 3600000;
       const halfHours = hours > 0 ? Math.ceil(hours * 2) : 0;
-      const totalCharge = Math.round(((halfHours / 2) * ratePerHour) * 100) / 100;
+      const totalCharge = settlement.prepaid ? 0 : Math.round(((halfHours / 2) * ratePerHour) * 100) / 100;
       const durationMinutes = duration.billableMinutes;
       const endedAtIso = duration.endedAtIso;
 
@@ -167,7 +177,7 @@ export default async function handler(req, res) {
           ended_at: endedAtIso,
           paused_at: null,
           total_paused_minutes: finalTotalPausedMinutes,
-          rate_per_hour: ratePerHour,
+          rate_per_hour: Number.isFinite(ratePerHour) ? ratePerHour : null,
           total_charge: totalCharge,
           duration_minutes: durationMinutes,
           ended_by: endedBy,
@@ -183,6 +193,11 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
       if (!updated) return res.status(409).json({ success: false, error: 'Session Already Stopped' });
+
+      // Stopping the clock is how a player with no seat record leaves the table.
+      await closeDepartedPlayerSessions(getSupabase(), {
+        venueId: session.venue_id, playerIds: [session.player_id], memberIds: [session.member_id], nowIso: endedAtIso,
+      });
 
       // Auto-Comp Accrual On Seat-Time Stop (idempotent, non-blocking).
       // A room member's comps live on commander_members.comp_balance and its
@@ -216,6 +231,13 @@ export default async function handler(req, res) {
         }
       }
       const cashCompEligible = !isTournamentSession && tableModeVerified;
+
+      // This request ended the session, so this request returns the minutes.
+      const minutesReturn = await returnUnusedPrepaidMinutes(getSupabase(), {
+        session, plan: settlement, route: 'time-billing/sessions/[id]/stop',
+        tableMode: isTournamentSession ? 'tournament' : tableModeVerified ? 'cash' : 'unverified',
+        staffId: (staff && staff !== true && staff.id) || null, actorName: staff?.display_name || null,
+      });
 
       if (cashCompEligible && (session.member_id || session.player_id) && billableMinutes > 0) {
         try {
@@ -378,6 +400,9 @@ export default async function handler(req, res) {
           },
           auto_comp_awarded: autoCompAwarded,
           session_comp_awarded: sessionCompAwarded,
+          prepaid: settlement.prepaid,
+          unused_minutes_returned: minutesReturn.returned,
+          ...(minutesReturn.failed > 0 ? { unused_minutes_not_returned: minutesReturn.failed } : {}),
         },
       });
     } catch (err) {

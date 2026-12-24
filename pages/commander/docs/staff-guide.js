@@ -299,11 +299,12 @@ export default function StaffGuidePage() {
                 </SatinButton>
               ))}
             </div>
-            <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
-              <div className="relative flex-1 sm:w-64">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+              <div className="relative w-full sm:w-64">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#BDD0E2]" />
                 <input
                   type="text"
+                  aria-label="Search Staff Guide"
                   placeholder="Search Staff Guide..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
@@ -435,7 +436,7 @@ export default function StaffGuidePage() {
                       <button
                         type="button"
                         onClick={() => setActiveSection(filteredSections[currentIndex - 1].id)}
-                        className="flex items-center gap-2 text-sm text-[#BDD0E2] hover:text-white transition-colors"
+                        className="min-h-11 flex items-center gap-2 text-sm text-[#BDD0E2] hover:text-white transition-colors"
                       >
                         <ChevronLeft className="w-4 h-4" />
                         <span>{filteredSections[currentIndex - 1].title}</span>
@@ -448,7 +449,7 @@ export default function StaffGuidePage() {
                       <button
                         type="button"
                         onClick={() => setActiveSection(filteredSections[currentIndex + 1].id)}
-                        className="flex items-center gap-2 text-sm text-[#F2F7FF] hover:text-white transition-colors"
+                        className="min-h-11 flex items-center gap-2 text-sm text-[#F2F7FF] hover:text-white transition-colors"
                       >
                         <span>{filteredSections[currentIndex + 1].title}</span>
                         <ChevronRight className="w-4 h-4" />

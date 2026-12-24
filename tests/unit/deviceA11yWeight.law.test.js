@@ -111,7 +111,18 @@ describe('the checks run on every pull request', () => {
   it('in the device job the required build check needs', () => {
     expect(ci).toMatch(/^ {4}needs: \[verify, postgres, browser, device\]$/m);
     expect(device).toMatch(/runs-on: ubuntu-24\.04/);
-    expect(device).toContain('npx playwright install --with-deps chromium webkit');
+    // The installer has a time limit and a second server (2026-12-22: a slow
+    // Ubuntu mirror used up the whole job twice before any test ran).
+    expect(device).toContain('bash scripts/ci/install-playwright-browsers.sh chromium webkit');
+    const installer = read('scripts/ci/install-playwright-browsers.sh');
+    expect(installer).toMatch(/timeout --kill-after=15 "\$1" npx playwright install --with-deps/);
+    expect(installer).toContain('http://archive.ubuntu.com/ubuntu');
+    expect(installer.trimEnd().endsWith('exit 1')).toBe(true);
+    const seconds = [...installer.matchAll(/LIMIT_SECONDS:-(\d+)/g)].map((m) => Number(m[1]));
+    const jobMinutes = Number(/^ {4}timeout-minutes: (\d+)$/m.exec(device)[1]);
+    expect(seconds).toHaveLength(2);
+    // Both attempts must leave the tests at least 8 minutes of the job.
+    expect(seconds[0] + seconds[1]).toBeLessThanOrEqual((jobMinutes - 8) * 60);
     for (const spec of ['device-coverage', 'staff-accessibility', 'tablet-scroll']) {
       expect(device).toContain(`tests/e2e/${spec}.spec.ts`);
     }

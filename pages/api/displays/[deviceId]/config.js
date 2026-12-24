@@ -200,13 +200,16 @@ async function handleGet(req, res, deviceId, staff) {
     evaluated.low_bandwidth_mode = false;
     const { data: vSettings, error: vSetErr } = await getSupabase()
       .from('commander_venue_settings')
-      .select('room_open, desk_customization')
+      .select('room_open, tv_automation:desk_customization->tc_config->tv_automation')
       .eq('venue_id', display.venue_id)
       .maybeSingle();
     if (vSetErr) {
       console.warn('[displays/config] venue settings lookup warning:', vSetErr.message || vSetErr);
     } else if (vSettings) {
-      const tvAuto = vSettings?.desk_customization?.tc_config?.tv_automation;
+      const tvAuto =
+        vSettings?.tv_automation !== undefined
+          ? vSettings.tv_automation
+          : vSettings?.desk_customization?.tc_config?.tv_automation;
       if (!evaluated.dimmed && vSettings.room_open === false && tvAuto?.auto_dim_when_room_closed === true) {
         evaluated.dimmed = true;
         evaluated.auto_dimmed_by_room_close = true;

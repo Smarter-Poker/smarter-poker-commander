@@ -46,6 +46,14 @@ const TASK_GROUPS = Object.freeze([
 ]);
 const TASKS = TASK_GROUPS.flatMap(([, tasks]) => tasks);
 
+/** Advanced drills practiceRoom.js reports in `room.bonusDone`. */
+const BONUS_DRILLS = Object.freeze([
+  ['add_time', 'Add Table Time To A Member Card'],
+  ['membership', 'Sell Or Renew A Membership Plan'],
+  ['payout', 'Pay A Tournament Prize'],
+  ['dual_custody', 'Authorize Over Threshold With Manager PIN'],
+]);
+
 /** Rendered after the Cashier, so its cleanup runs after every cashier cleanup. */
 function TakeWallDown({ wall }) {
   useEffect(() => () => { wall.current?.(); wall.current = null; }, [wall]);
@@ -59,6 +67,7 @@ export default function PracticeCashier({ Cashier }) {
   const bar = useRef(null);
   const [run, setRun] = useState(0);
   const [done, setDone] = useState([]);
+  const [bonus, setBonus] = useState([]);
   const [note, setNote] = useState('');
   const [showTasks, setShowTasks] = useState(false);
 
@@ -69,9 +78,15 @@ export default function PracticeCashier({ Cashier }) {
       // The practice room's own slots on this device (drafts, unconfirmed keys).
       Object.keys(sessionStorage).filter((key) => key.includes('practice')).forEach((key) => sessionStorage.removeItem(key));
     } catch { /* storage unavailable: nothing was kept either */ }
-    const room = createPracticeRoom({ onChange: () => setDone([...room.done]) });
+    const room = createPracticeRoom({
+      onChange: () => {
+        setDone([...room.done]);
+        setBonus([...room.bonusDone]);
+      },
+    });
     wall.current = installPracticeWall({ room, note: setNote });
     setDone([]);
+    setBonus([]);
     setNote('');
     setShowTasks(false);
     setRun((n) => n + 1);
@@ -137,6 +152,18 @@ export default function PracticeCashier({ Cashier }) {
                 </ul>
               </section>
             ))}
+            <section role="group" aria-label="Bonus Compliance Drills" data-testid="practice-bonus-drills">
+              <h2><span>Bonus Compliance Drills</span> <span>{`(${bonus.length}/${BONUS_DRILLS.length})`}</span></h2>
+              {BONUS_DRILLS.map(([id, label]) => {
+                const ticked = bonus.includes(id);
+                return (
+                  <div key={id} className={styles.bonusItem} data-done={ticked || undefined}>
+                    {ticked ? <CheckCircle2 size={18} aria-hidden="true" /> : <Circle size={18} aria-hidden="true" />}
+                    <span>{label}</span>{ticked && <span className="sr-only">Done</span>}
+                  </div>
+                );
+              })}
+            </section>
           </SatinPanel>
         )}
       </section>

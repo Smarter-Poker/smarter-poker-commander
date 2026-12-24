@@ -29,7 +29,7 @@ function resolveOffPeakSchedule(fr) {
 function isOffPeakWindowActive(fr, nowIso) {
   const mult = resolveOffPeakMultiplier(fr);
   if (mult <= 1) return false;
-  return isWithinOffPeakWindow(nowIso, resolveOffPeakSchedule(fr));
+  return isWithinOffPeakWindow(nowIso, resolveOffPeakSchedule(fr), fr?.venue_time_zone);
 }
 
 function resolvePrizePool(fr) {

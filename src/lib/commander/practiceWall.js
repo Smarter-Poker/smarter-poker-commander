@@ -75,7 +75,7 @@ export function installPracticeWall({ room, note = () => {} }) {
   };
   // The printer code asks for this answer instead of printing (escposPrinter.js, receiptTemplates.js).
   handler.printOff = () => { note(PRINT_OFF); return { ok: false, printed: false, kicked: false, connected: false, fallback: false, error: PRINT_OFF }; };
-  // A cashier key that opens another screen asks this first (staysInPractice, cashierPageBasics.js).
+  // A cashier key that opens another screen asks this first (staysInPractice.js).
   handler.outside = () => { note(OUTSIDE); return true; };
 
   const undo = [];
@@ -89,6 +89,10 @@ export function installPracticeWall({ room, note = () => {} }) {
   };
   wrap(window, 'fetch', (real) => function practiceFetch(input, init) {
     return !standing || practiceAllowsFetch(input, init, window.location.href) ? real.call(window, input, init) : Promise.resolve(refusal());
+  });
+  // A beacon is a request nobody waits for; a copy of the fetch rule decides it.
+  wrap(window.navigator, 'sendBeacon', (real) => function practiceBeacon(url, data) {
+    return standing && !practiceAllowsFetch(url, { method: 'POST' }, window.location.href) ? false : real.call(window.navigator, url, data);
   });
   wrap(window, 'print', (real) => function practicePrint() { if (standing) handler.printOff(); else real.call(window); });
   // A window of its own prints with its own print(), which the line above cannot see.

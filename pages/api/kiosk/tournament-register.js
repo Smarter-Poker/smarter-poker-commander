@@ -9,6 +9,7 @@
  *
  * Auth: STAFF (kiosk device HMAC staff session via `guardStaff` + `denyCrossVenue`)
  */
+import { registrationRefusal } from '../../../src/lib/commander/registrationWindow';
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -30,23 +31,6 @@ function getSupabase() {
   return _supabase;
 }
 
-// Database statuses (CHECK on commander_tournaments.status). 'registration' is
-// the open-for-registration state; an earlier list used 'registering', which the
-// database never stores, so open tournaments were hidden from the kiosk.
-const REGISTERABLE_STATUSES = new Set(['scheduled', 'registration', 'running']);
-
-/** Play-level number (breaks skipped) for a zero-based blind structure index. */
-function playLevelNumber(blindStructure, currentLevelIdx) {
-  const rows = Array.isArray(blindStructure) ? blindStructure : [];
-  const idx = Number(currentLevelIdx) || 0;
-  if (rows.length === 0) return idx + 1;
-  let level = 0;
-  for (let i = 0; i <= idx && i < rows.length; i++) {
-    if (!rows[i]?.is_break) level += 1;
-  }
-  return level;
-}
-
 /**
  * Pure validator determining whether a tournament can accept a new kiosk registration.
  */
@@ -54,20 +38,8 @@ export function evaluateTournamentKioskEligibility(tournament) {
   if (!tournament || typeof tournament !== 'object') {
     return { eligible: false, reason: 'Tournament Not Found' };
   }
-  const status = String(tournament.status || '').toLowerCase();
-  if (!REGISTERABLE_STATUSES.has(status)) {
-    return { eligible: false, reason: 'Registration Is Closed For This Tournament' };
-  }
-  if (status === 'running') {
-    // Same cutoff the staff registration route enforces: late registration is
-    // open while the current play level is within late_registration_levels.
-    // (The late_reg_open column is never maintained, so it cannot be trusted.)
-    const lateLevels = Number(tournament.late_registration_levels) || 0;
-    const playLevel = playLevelNumber(tournament.blind_structure, tournament.current_level);
-    if (playLevel > lateLevels) {
-      return { eligible: false, reason: 'Late Registration Has Closed' };
-    }
-  }
+  const refusal = registrationRefusal(tournament);
+  if (refusal) return { eligible: false, reason: refusal.message };
   const maxEntries = Number(tournament.max_entries) || 0;
   const currentEntries = Number(tournament.current_entries) || 0;
   if (maxEntries > 0 && currentEntries >= maxEntries) {
@@ -112,10 +84,10 @@ export default async function handler(req, res) {
       const { data: tournaments, error } = await supabase
         .from('commander_tournaments')
         .select(
-          'id, venue_id, name, status, scheduled_start, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, current_entries, max_entries, late_registration_levels, blind_structure, current_level, tournament_type, variant'
+          'id, venue_id, name, status, scheduled_start, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, current_entries, max_entries, late_registration_levels, late_reg_open, blind_structure, current_level, tournament_type, variant'
         )
         .eq('venue_id', venueId)
-        .in('status', ['scheduled', 'registration', 'running'])
+        .in('status', ['scheduled', 'registration', 'running', 'paused'])
         .order('scheduled_start', { ascending: true })
         .limit(40);
 

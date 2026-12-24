@@ -1,6 +1,9 @@
 /** The cash ledger of the practice room: sales, voids, time and memberships. */
 import { classifyCashTxType, roundMoney } from '../cageReport';
 import { memberTagOf, stripMemberTags } from '../cashMemberTag';
+import {
+  INFLOW_RG_TYPES, attachCompDeductedTag, evaluateMemberStatusOrNotes, highDollarCashOutRefusal, stripForgedCompTags, validateSplitTenderInput,
+} from '../cashier/cashierSaleRules';
 import { isCashTxPaymentMethod, normalizeCashTxPaymentMethod } from '../paymentMethods';
 import { DAY_MS, MAX_AMOUNT, amountOf, nameOf, ok, refuse } from './answers';
 
@@ -8,7 +11,8 @@ const MONEY_IN = ['buy_in', 'cash_out', 'add_on', 'time_purchase', 'membership',
 const TERMS = { daily: 1, monthly: 30, yearly: 365 };
 
 export function cashDesk(room) {
-  const { ledger, sales, answered, plans, now, today, newId, summary, present, dealers, findMember, keyOf, needsManager, write, voidRow, tagged, finish } = room;
+  const { ledger, sales, answered, plans, now, today, newId, summary, present, dealers, findMember, keyOf, managerSigned, needsManager, countManager, idStop, write, voidRow, tagged, finish, finishBonus } = room;
+  const comps = new Map(); // cash row id -> what it took from a member's comps, so a void gives it back
 
   function readLedger(query) {
     if (query.attempt_key !== undefined) {
@@ -24,7 +28,9 @@ export function cashDesk(room) {
     const list = query.player_name ? rows.filter((r) => r.player_name === query.player_name) : rows;
     const offset = Number(query.offset) || 0;
     const limit = Number(query.limit) || 100;
-    return ok(list.slice(offset, offset + limit).map(present), { total_count: list.length, business_date: today, business_today: today, summary: summary() });
+    return ok(list.slice(offset, offset + limit).map(present), {
+      total_count: list.length, business_date: today, business_today: today, day_closed: false, room_open: true, summary: summary(),
+    });
   }
 
   function sell(body, headers) {
@@ -43,7 +49,11 @@ export function cashDesk(room) {
     if (['buy_in', 'cash_out', 'chip_fill', 'table_credit'].includes(type) && amount <= 0) return refuse(400, 'Amount Must Be Greater Than Zero');
     const unapproved = tableOp && needsManager(headers, body, amount, type === 'chip_fill' ? 'A Chip Fill' : 'A Table Credit');
     if (unapproved) return refuse(403, unapproved, 'MANAGER_APPROVAL_REQUIRED');
-    if (body.member_id && !findMember(body.member_id)) return refuse(404, 'Member Not Found For This Room', 'MEMBER_NOT_FOUND');
+    const bigPayout = type === 'cash_out' && !managerSigned(headers, body) && highDollarCashOutRefusal(amount);
+    if (bigPayout) return bigPayout;
+    const m = !tableOp && body.member_id ? findMember(body.member_id) : null;
+    if (body.member_id && !tableOp && !m) return refuse(404, 'Member Not Found For This Room', 'MEMBER_NOT_FOUND');
+    if (body.split_tender) return sellSplit(body, headers, { key, type, amount: roundMoney(amount), player, m });
     const before = answered.get(key)?.row;
     if (before) {
       if (classifyCashTxType(before) !== type || Number(before.amount) !== roundMoney(amount) || before.player_name !== player) {
@@ -51,19 +61,75 @@ export function cashDesk(room) {
       }
       return ok(present(before), { replayed: true });
     }
+    const method = normalizeCashTxPaymentMethod(body.payment_method, tableOp ? 'chips' : 'cash');
+    const comp = method === 'comp' && (type === 'buy_in' || type === 'add_on');
+    const stop = idStop(m, { type, methods: [method], body, headers });
+    const barred = refuseSale(m, { type, stop, comp: comp ? roundMoney(amount) : 0 });
+    if (barred) return barred;
     if (type === 'table_credit' && !dealers.get(table)) return refuse(409, 'Record The Previous Dealer Rotation For This Table Before Posting A Table Credit', 'PREVIOUS_DEALER_UNCONFIRMED');
-    let notes = stripMemberTags(body.notes) || '';
+    let notes = stripForgedCompTags(stripMemberTags(body.notes)) || '';
     if (tableOp) {
       const prefix = type === 'chip_fill' ? '[CHIP FILL]' : '[TABLE CREDIT]';
       notes = `${prefix} Table #${table}${notes ? ` - ${notes}` : ''}`;
-    } else notes = tagged(notes, body.member_id);
+    } else notes = stop.mark(tagged(notes, m?.id));
+    if (comp) notes = attachCompDeductedTag(notes, amount);
     const row = write({
-      player_name: player, type, amount: roundMoney(amount), payment_method: normalizeCashTxPaymentMethod(body.payment_method, tableOp ? 'chips' : 'cash'), notes: notes || null,
+      player_name: player, type, amount: roundMoney(amount), payment_method: method, notes: notes || null,
       table_number: table > 0 ? table : null, ...(type === 'table_credit' ? { receipt_previous_dealer: { dealer_name: dealers.get(table) } } : {}),
     });
+    if (comp) takeComps(m, row);
     answered.set(key, { row });
+    countManager(headers, body, amount);
     finish(type === 'buy_in' || type === 'cash_out' ? type : null);
-    return ok(present(row), {}, 201);
+    return ok({ ...present(row), ...(comp ? { comp_balance_after: m.comp_balance } : {}) }, {}, 201);
+  }
+
+  function takeComps(m, row) {
+    m.comp_balance = roundMoney(m.comp_balance - row.amount);
+    comps.set(row.id, m);
+  }
+
+  /** Why this member may not be sold this, in the order the real route asks: the ID, the comps, the member's standing. */
+  function refuseSale(m, { type, stop, comp = 0 }) {
+    if (stop.refused) return refuse(stop.refused.status, stop.refused.message, stop.refused.code);
+    if (comp && !m) return refuse(400, 'Select A Member Card Before Redeeming Comps', 'COMP_REQUIRES_MEMBER');
+    const barred = INFLOW_RG_TYPES.has(type) && evaluateMemberStatusOrNotes(m, now());
+    if (barred) return barred;
+    return comp > (m?.comp_balance || 0) ? refuse(409, 'Insufficient Comp Balance For This Transaction', 'INSUFFICIENT_COMP_BALANCE') : null;
+  }
+
+  /** One buy-in paid two ways: two rows, together or not at all. */
+  function sellSplit(body, headers, { key, type, amount, player, m }) {
+    const checked = validateSplitTenderInput(body.split_tender, amount, type, MAX_AMOUNT);
+    if (!checked.ok) return checked;
+    const { legs } = checked;
+    const told = (rows, extra, status) => ok({ ...present(rows[0]), ...(rows.some((r) => comps.has(r.id)) ? { comp_balance_after: m.comp_balance } : {}) }, { ...extra, split_transactions: rows.map(present) }, status);
+    const before = answered.get(key);
+    if (before) {
+      const same = before.legs?.length === 2 && before.legs.every((r, i) => r.type === type && r.player_name === player && r.amount === legs[i].amount && r.payment_method === legs[i].method);
+      return same ? told(before.legs, { replayed: true }, 200) : refuse(409, 'Idempotency Key Was Already Used For A Different Transaction', 'IDEMPOTENCY_KEY_REUSED');
+    }
+    const stop = idStop(m, { type, methods: legs.map((leg) => leg.method), body, headers });
+    const barred = refuseSale(m, { type, stop, comp: legs.find((leg) => leg.method === 'comp')?.amount || 0 });
+    if (barred) return barred;
+    const notes = stop.mark(tagged(stripForgedCompTags(stripMemberTags(body.notes)) || '', m?.id));
+    const rows = legs.map((leg) => write({
+      player_name: player, type, amount: leg.amount, payment_method: leg.method, notes: (leg.method === 'comp' ? attachCompDeductedTag(notes, leg.amount) : notes) || null,
+    }));
+    rows.filter((row) => row.payment_method === 'comp').forEach((row) => takeComps(m, row));
+    answered.set(key, { row: rows[0], legs: rows });
+    finish(type === 'buy_in' ? type : null);
+    return told(rows, {}, 201);
+  }
+
+  function saveOpeningBank(body, headers) {
+    if (!managerSigned(headers, body)) return refuse(403, 'Manager Or Owner PIN Required For Opening Bank', 'MANAGER_APPROVAL_REQUIRED');
+    const bank = amountOf(body.opening_bank);
+    if (!Number.isFinite(bank) || bank < 0 || bank > 10000000) return refuse(400, 'Opening Bank Must Be Between $0 And $10,000,000', 'INVALID_OPENING_BANK');
+    if (body.business_date && String(body.business_date).trim() !== today) return refuse(409, 'Business Day Changed, Refresh Before Saving Opening Bank', 'BUSINESS_DATE_CHANGED');
+    room.setOpeningBank(roundMoney(bank));
+    finishBonus('dual_custody');
+    return ok({ business_date: today, opening_bank: room.openingBank() });
   }
 
   /** The reversal a database settlement writes beside a voided card sale. */
@@ -85,7 +151,13 @@ export function cashDesk(room) {
     if (sale?.kind === 'membership' && sale.member.membership_expires !== sale.expires) return refuse(409, 'The Membership Changed After This Sale. No Refund Was Posted.', 'MEMBERSHIP_NOT_POSTED');
     if (sale?.kind === 'time' && sale.member.time_balance_minutes < sale.minutes) return refuse(409, 'Insufficient Card Time'); // already played
     voidRow(row, reason);
+    countManager(headers, body, row.amount);
     let extra = {};
+    if (comps.has(row.id)) {
+      const m = comps.get(row.id);
+      m.comp_balance = roundMoney(m.comp_balance + row.amount);
+      extra = { comp_restored_member_id: m.id, comp_restored_balance: m.comp_balance };
+    }
     if (sale) {
       const data = { ...present(row), void_transaction_id: reversal(row).id };
       const m = sale.member;
@@ -112,11 +184,15 @@ export function cashDesk(room) {
     const settled = { prepaid_settled: true, prepaid_member_id: m.id };
     const before = answered.get(key)?.row;
     if (before) return ok(present(before), { ...settled, prepaid_balance: m.time_balance_minutes, replayed: true });
-    const row = write({ player_name: nameOf(m), type: 'time_purchase', amount: roundMoney(amount), payment_method: normalizeCashTxPaymentMethod(body.payment_method), notes: tagged(`Time Purchase: ${minutes} Minutes`, m.id), prepaid_receipt_id: newId() });
+    const method = normalizeCashTxPaymentMethod(body.payment_method);
+    const stop = idStop(m, { type: 'time_purchase', methods: [method], body, headers });
+    const barred = refuseSale(m, { type: 'time_purchase', stop });
+    if (barred) return barred;
+    const row = write({ player_name: nameOf(m), type: 'time_purchase', amount: roundMoney(amount), payment_method: method, notes: stop.mark(tagged(`Time Purchase: ${minutes} Minutes`, m.id)), prepaid_receipt_id: newId() });
     m.time_balance_minutes += minutes;
     sales.push({ kind: 'time', row, member: m, minutes });
     answered.set(key, { row });
-    finish();
+    finishBonus('add_time');
     return ok(present(row), { ...settled, prepaid_balance: m.time_balance_minutes }, 201);
   }
 
@@ -158,21 +234,26 @@ export function cashDesk(room) {
     const key = keyOf(headers);
     const m = findMember(body.member_id);
     const plan = plans.find((p) => p.id === body.plan_id);
-    if (body.type !== 'membership' || !m || !plan || key !== `membership_${body.operation_id}` || !isCashTxPaymentMethod(body.payment_method)) return refuse(400, 'Invalid Membership Purchase');
+    // A refusal given before the sale is posted says so: the cashier may then choose again.
+    const notPosted = { not_posted: true };
+    if (body.type !== 'membership' || !m || !plan || key !== `membership_${body.operation_id}` || !isCashTxPaymentMethod(body.payment_method)) return refuse(400, 'Invalid Membership Purchase', undefined, notPosted);
     const answer = (row, extra, status) => ok(present(row), { membership_settled: true, membership_member_id: m.id, membership: card(m), membership_plan_name: plan.name, membership_expires_at: m.membership_expires, ...extra }, status);
     const before = answered.get(key)?.row;
     if (before) return answer(before, { replayed: true }, 200);
-    if (body.promo_code) return refuse(409, 'Promo Code Not Found', 'MEMBERSHIP_NOT_POSTED');
+    if (body.promo_code) return refuse(409, 'Promo Code Not Found', 'MEMBERSHIP_NOT_POSTED', notPosted);
+    const stop = idStop(m, { type: 'membership', methods: [normalizeCashTxPaymentMethod(body.payment_method)], body, headers });
+    const barred = refuseSale(m, { type: 'membership', stop });
+    if (barred) return { ...barred, body: { ...barred.body, ...notPosted } };
     const quote = priceMembership(m, plan);
-    if (Math.abs(amountOf(body.amount) - quote.final_price) > 0.01) return refuse(409, 'Membership Price Changed Or Is Unavailable. Refresh Pricing.', 'MEMBERSHIP_NOT_POSTED');
+    if (Math.abs(amountOf(body.amount) - quote.final_price) > 0.01) return refuse(409, 'Membership Price Changed Or Is Unavailable. Refresh Pricing.', 'MEMBERSHIP_NOT_POSTED', notPosted);
     const prior = card(m);
-    const row = write({ player_name: nameOf(m), type: 'membership', amount: quote.final_price, payment_method: body.payment_method, notes: tagged(`Membership: ${plan.name}`, m.id) });
+    const row = write({ player_name: nameOf(m), type: 'membership', amount: quote.final_price, payment_method: body.payment_method, notes: stop.mark(tagged(`Membership: ${plan.name}`, m.id)) });
     Object.assign(m, { membership_tier: plan.tier, membership_status: 'active', membership_expires: quote.expires_at });
     sales.push({ kind: 'membership', row, member: m, before: prior, plan, expires: quote.expires_at });
     answered.set(key, { row });
-    finish();
+    finishBonus('membership');
     return answer(row, { membership_sale_kind: quote.kind, membership_upgrade_credit: quote.upgrade_credit, membership_promo_discount: 0 }, 201);
   }
 
-  return { readLedger, sell, voidSale, sellTime, quoteMembership, sellMembership };
+  return { readLedger, sell, saveOpeningBank, voidSale, sellTime, quoteMembership, sellMembership };
 }

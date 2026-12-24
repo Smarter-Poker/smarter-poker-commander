@@ -17,6 +17,8 @@ import {
 } from '../../../../src/lib/home-games/publicGroupBoundary';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { respondToHomeGamesDbError } from '../../../../src/lib/home-games/homeGamesDbError';
+import { joinCodeAccountCaller, joinCodeAddressCaller, joinCodeLookupAllowed } from '../../../../src/lib/home-games/joinCodeGuessBudget';
+import { requestAsRelayedClient } from '../../../../src/lib/home-games/relayClientAddress';
 
 let _supabase = null;
 function getSupabase() {
@@ -32,7 +34,9 @@ export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
   if (req.method === 'GET') {
-      if (!applyRateLimit(req, res, LIMITS.read)) return;
+      // A lookup relayed by smarter.poker is counted on the caller's address
+      // the relay vouches for, never on smarter.poker's own.
+      if (!applyRateLimit(requestAsRelayedClient(req), res, LIMITS.read)) return;
     } else if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -99,14 +103,25 @@ async function getClubByCode(req, res, code) {
       .eq('is_active', true)
       .maybeSingle();
 
-    if (error || !group) {
+    if (error) {
+      return res.status(404).json({ error: 'Club Not Found. Check The Code And Try Again.' });
+    }
+    // Wrong codes are counted in Postgres, and a locked caller is refused
+    // before it learns whether this code exists
+    // (src/lib/home-games/joinCodeGuessBudget.js). A signed-in person is
+    // counted by account, so people sharing one address (a card room,
+    // smarter.poker's relay) never share an allowance; a signed-out one by
+    // their address, which smarter.poker vouches for when it relays.
+    const user = await getUser(req, res);
+    const caller = (user && joinCodeAccountCaller(user.id)) || joinCodeAddressCaller(req);
+    if (!(await joinCodeLookupAllowed(getSupabase(), res, { caller, found: Boolean(group) }))) return;
+    if (!group) {
       return res.status(404).json({ error: 'Club Not Found. Check The Code And Try Again.' });
     }
 
     // Check if user is already a member (if logged in)
     let myMembership = null;
 
-    const user = await getUser(req, res);
     if (user) {
       const { data: membership, error: membershipError } = await getSupabase()
         .from('commander_home_members')
@@ -162,7 +177,13 @@ async function joinClubByCode(req, res, code) {
       .eq('is_active', true)
       .maybeSingle();
 
-    if (groupError || !group) {
+    if (groupError) {
+      return res.status(404).json({ error: 'Club Not Found. Check The Code And Try Again.' });
+    }
+    // The same wrong-code budget as the lookup above, counted on the verified
+    // account: signing in is not a way around it.
+    if (!(await joinCodeLookupAllowed(getSupabase(), res, { caller: joinCodeAccountCaller(user.id), found: Boolean(group) }))) return;
+    if (!group) {
       return res.status(404).json({ error: 'Club Not Found. Check The Code And Try Again.' });
     }
 

@@ -1662,7 +1662,7 @@ export default function TablesDisplay() {
         className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
       >
         {/* Header */}
-        <div className="cmd-device-band bg-[#0C55C0] px-8 py-4 flex items-center justify-between flex-shrink-0">
+        <div className="cmd-device-band cmd-table-status bg-[#0C55C0] px-8 py-4 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-6">
             {isPreview && <DisplayPreviewBackButton />}
             <h1 className="text-3xl font-bold tracking-wide">{tr('TABLE STATUS')}</h1>

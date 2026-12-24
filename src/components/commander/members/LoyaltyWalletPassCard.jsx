@@ -394,7 +394,7 @@ export default function LoyaltyWalletPassCard({
                   maxLength={64}
                   value={clubArenaHandle}
                   onChange={(e) => setClubArenaHandle(e.target.value)}
-                  placeholder="Enter Club Arena Username"
+                  placeholder="Club Arena Username"
                   className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1054AE]"
                 />
               </div>

@@ -4,12 +4,15 @@
  *
  * Public rate-limited endpoint allowing players on the public clock page
  * to register a Web Push subscription (or browser notification ack) for
- * 2-minute break-ending alerts.
+ * 2-minute break-ending alerts (sent by src/lib/commander/breakEndingPush.js),
+ * or to take it off again (`enabled: false`).
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError, withApiErrorHandler } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { isBrowserPushEndpoint } from '../../../../src/lib/commander/pushEndpoint';
+import { pushDeviceToken } from '../../../../src/lib/commander/pushDeviceToken';
 
 const ACTIVE_TOURNAMENT_STATUSES = new Set([
   'scheduled',
@@ -74,7 +77,7 @@ async function handler(req, res) {
       cleanEndpoint = typeof sub.endpoint === 'string' ? sub.endpoint.trim() : '';
       const p256dh = typeof sub.keys?.p256dh === 'string' ? sub.keys.p256dh.trim() : '';
       const auth = typeof sub.keys?.auth === 'string' ? sub.keys.auth.trim() : '';
-      if (!cleanEndpoint.startsWith('https://') || cleanEndpoint.length > 2048 || !p256dh || !auth) {
+      if (!isBrowserPushEndpoint(cleanEndpoint) || !p256dh || !auth) {
         return res.status(400).json({
           success: false,
           error: { code: 'VALIDATION_ERROR', message: 'Web Push Subscription Requires HTTPS Endpoint And Encryption Keys' },
@@ -117,11 +120,12 @@ async function handler(req, res) {
         keys: cleanKeys,
         tournament_id: tournament.id,
         lead_minutes: 2,
+        locale: body.locale === 'es' ? 'es' : 'en',
       };
 
       const { data: existingSub, error: lookupErr } = await supabase
         .from('commander_push_subscriptions')
-        .select('id')
+        .select('id, user_id, subscription_data')
         .eq('venue_id', tournament.venue_id)
         .eq('endpoint', cleanEndpoint)
         .maybeSingle();
@@ -132,6 +136,22 @@ async function handler(req, res) {
           success: false,
           error: { code: 'DB_ERROR', message: 'Failed To Save Break Alert Subscription' },
         });
+      }
+
+      if (body.enabled === false) {
+        // Off for this event only. A phone that also gets the player's own alerts keeps those.
+        if (existingSub?.subscription_data?.tournament_id === tournament.id) {
+          const { tournament_id: _off, ...kept } = existingSub.subscription_data;
+          const { error: offErr } = await supabase
+            .from('commander_push_subscriptions')
+            .update({ subscription_data: kept, ...(existingSub.user_id ? {} : { is_active: false }), updated_at: nowIso })
+            .eq('id', existingSub.id);
+          if (offErr) {
+            console.warn('[break-alert] turn off error:', offErr.message || offErr);
+            return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Turn Off Break Alerts' } });
+          }
+        }
+        return res.status(200).json({ success: true, data: { subscribed: false } });
       }
 
       if (existingSub?.id) {
@@ -159,6 +179,7 @@ async function handler(req, res) {
           .insert({
             venue_id: tournament.venue_id,
             endpoint: cleanEndpoint,
+            device_token: pushDeviceToken(cleanEndpoint),
             subscription_data: subscriptionData,
             device_type: 'web',
             device_name: 'Tournament Break Alert',
@@ -179,7 +200,7 @@ async function handler(req, res) {
     return res.status(200).json({
       success: true,
       data: {
-        subscribed: true,
+        subscribed: Boolean(sub) && body.enabled !== false,
         leadMinutes: 2,
       },
     });

@@ -19,6 +19,7 @@ import {
   TOURNAMENT_TOOL_KEYS,
   fetchTournamentToolSwitches,
   isToolOn,
+  storedSwitch,
 } from '../../../src/lib/commander/tournamentToolSwitches';
 
 let _supabase = null;
@@ -63,11 +64,10 @@ export default async function handler(req, res) {
       if (!TOURNAMENT_TOOL_KEYS.includes(key) || typeof body.enabled !== 'boolean') {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'A Known Tool Key And enabled true Or false Are Required' } });
       }
-      // Only OFF is stored; switching back on removes the key.
       const write = await setDeskKey(getSupabase(), {
         venueId,
         path: ['tournament_tools', key],
-        value: body.enabled ? null : false,
+        value: storedSwitch(key, body.enabled),
         updatedBy: staff.id,
       });
       if (write.error || !write.ok) {

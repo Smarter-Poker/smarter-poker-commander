@@ -2,6 +2,7 @@
  * Self-Serve Distribution Health, Atomic Club Page Sync & Fill-This-Table Panel
  * Lazy-loaded inside /commander/system-info via next/dynamic({ ssr: false }).
  */
+import { copyText } from '../../lib/commander/copyText';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import {
@@ -190,12 +191,10 @@ export default function DistributionHealthCard() {
     const html = data?.embed?.html || '';
     if (!html) return;
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(html);
-        setCopiedEmbed(true);
-        setTimeout(() => setCopiedEmbed(false), 2500);
-        setNotice({ type: 'success', text: 'Embed Widget HTML Copied To Clipboard!' });
-      }
+      if (!await copyText(html)) throw new Error('Clipboard Unavailable');
+      setCopiedEmbed(true);
+      setTimeout(() => setCopiedEmbed(false), 2500);
+      setNotice({ type: 'success', text: 'Embed Widget HTML Copied To Clipboard!' });
     } catch {
       setNotice({ type: 'error', text: 'Unable To Copy Embed Code Automatically' });
     }
@@ -509,12 +508,11 @@ export default function DistributionHealthCard() {
                   <button
                     type="button"
                     onClick={async () => {
-                      if (!navigator?.clipboard?.writeText) return;
                       try {
-                        await navigator.clipboard.writeText(customHtml);
+                        if (!await copyText(customHtml)) throw new Error('Clipboard Unavailable');
                         setCopiedPnmWidget(true);
                         setTimeout(() => setCopiedPnmWidget(false), 2000);
-                      } catch { /* clipboard unavailable */ }
+                      } catch { setNotice({ type: 'error', text: 'Could Not Copy To Clipboard' }); }
                     }}
                     className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-xs font-semibold text-white flex items-center gap-1.5"
                   >
@@ -632,12 +630,11 @@ export default function DistributionHealthCard() {
                     <button
                       type="button"
                       onClick={async () => {
-                        if (!navigator?.clipboard?.writeText) return;
                         try {
-                          await navigator.clipboard.writeText(data.embed.pnm_public_url);
+                          if (!await copyText(data.embed.pnm_public_url)) throw new Error('Clipboard Unavailable');
                           setCopiedPnmPublic(true);
                           setTimeout(() => setCopiedPnmPublic(false), 2000);
-                        } catch { /* clipboard unavailable */ }
+                        } catch { setNotice({ type: 'error', text: 'Could Not Copy To Clipboard' }); }
                       }}
                       className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
                     >
@@ -655,12 +652,11 @@ export default function DistributionHealthCard() {
                     <button
                       type="button"
                       onClick={async () => {
-                        if (!navigator?.clipboard?.writeText) return;
                         try {
-                          await navigator.clipboard.writeText(data.embed.waitlist_qr_url);
+                          if (!await copyText(data.embed.waitlist_qr_url)) throw new Error('Clipboard Unavailable');
                           setCopiedWaitlistQr(true);
                           setTimeout(() => setCopiedWaitlistQr(false), 2000);
-                        } catch { /* clipboard unavailable */ }
+                        } catch { setNotice({ type: 'error', text: 'Could Not Copy To Clipboard' }); }
                       }}
                       className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
                     >
@@ -685,12 +681,11 @@ export default function DistributionHealthCard() {
               <button
                 type="button"
                 onClick={async () => {
-                  if (!navigator?.clipboard?.writeText) return;
                   try {
-                    await navigator.clipboard.writeText(data.embed.calendar_feed_url);
+                    if (!await copyText(data.embed.calendar_feed_url)) throw new Error('Clipboard Unavailable');
                     setCopiedCalendar(true);
                     setTimeout(() => setCopiedCalendar(false), 2000);
-                  } catch { /* clipboard unavailable */ }
+                  } catch { setNotice({ type: 'error', text: 'Could Not Copy To Clipboard' }); }
                 }}
                 className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
               >

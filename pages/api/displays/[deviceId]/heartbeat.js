@@ -14,6 +14,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { resolveFloorCaller, renewTvHeartbeatCredential } from '../../../../src/lib/commander/deviceCredential';
+import { ensureReconnectKey } from '../../../../src/lib/commander/tvReconnect';
 import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { DISPLAY_SCREENS } from '../../../../src/lib/commander/displayRegistration';
@@ -170,6 +171,9 @@ export default async function handler(req, res) {
         audio_unlocked: body.audio_unlocked,
         voice_pa_enabled: body.voice_pa_enabled,
         announcer_voice: body.announcer_voice,
+        frame_gap_ms: body.frame_gap_ms,
+        motion: body.motion,
+        gpu: body.gpu,
         last_announcement_at: body.last_announcement_at,
         fullscreen_recovery_required: body.fullscreen_recovery_required,
         data_age_sec: body.data_age_sec,
@@ -235,6 +239,13 @@ export default async function handler(req, res) {
         delete mergedTelemetry.degraded_reason;
       }
 
+      // A paired TV keeps a reconnect key so lost browser storage never unpairs it (tvReconnect.js).
+      const boundTvId = caller.kind === 'device' && caller.device.table_number == null
+        ? (caller.device.kind === 'tv' ? caller.device.device_id : (caller.device.kind === 'kiosk' && String(caller.device.pairing_id || '').startsWith('tv-') ? caller.device.pairing_id : null))
+        : null;
+      const setReconnectCookie = boundTvId === deviceId
+        ? ensureReconnectKey(req, { deviceId, venueId: venueId, telemetry: mergedTelemetry, now: Date.parse(now) || Date.now() })
+        : null;
       const { data: rpcData, error } = await getSupabase().rpc('fn_commander_display_heartbeat_telemetry', {
         p_venue_id: Number(venueId),
         p_device_id: deviceId,
@@ -258,6 +269,7 @@ export default async function handler(req, res) {
           error: { code: 'NOT_FOUND', message: 'Display Not Registered' }
         });
       }
+      if (setReconnectCookie) setReconnectCookie(res);
 
       const baseCfg = rpcData.config && typeof rpcData.config === 'object' && !Array.isArray(rpcData.config)
         ? rpcData.config

@@ -1,9 +1,9 @@
 /**
  * The rules of the cage vault count and of player markers. Pure: no I/O.
- * Moved out of pages/api/cashier/vault-markers.js (2026-12-18) so the server
- * and the practice cashier (practice/) obey one copy.
+ * Moved out of pages/api/cashier/vault-markers.js and cashier/vaultMarkersHelpers.js
+ * so the server and the practice cashier (practice/) obey one copy. Loaded in the
+ * browser: nothing here may import a Node module.
  */
-import { roundMoney } from './cageReport';
 import { DEFAULT_VAULT_DENOMINATIONS } from './cageVault';
 
 export const MAX_DROP_RECONCILIATIONS = 200;
@@ -18,14 +18,21 @@ export const MAX_MARKER_AMOUNT_USD = 1000000;
 export const MAX_OPEN_MARKERS = MAX_PLAYER_MARKERS;
 export const DEFAULT_MEMBER_MARKER_LIMIT_USD = 5000;
 
-function parsePolicyLimit(raw) {
+export function roundMoney(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  const rounded = Math.round((n + Number.EPSILON) * 100) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+export function parsePolicyLimit(raw) {
   if (raw === undefined || raw === null || raw === '') return null;
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) return null;
   return roundMoney(Math.min(n, MAX_MARKER_AMOUNT_USD));
 }
 
-export const MARKER_PAYMENT_METHODS = new Set(['cash', 'chips', 'wire', 'check']);
+export const VALID_PAYMENT_METHODS = new Set(['cash', 'chips', 'wire', 'check']);
 const VALID_DENOM_KEYS = new Set(DEFAULT_VAULT_DENOMINATIONS.map((d) => String(d.denom)));
 
 export function normalizeLookupName(value) {

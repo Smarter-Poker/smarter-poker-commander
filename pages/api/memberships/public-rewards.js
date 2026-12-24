@@ -14,6 +14,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { getUser } from '../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -110,8 +111,7 @@ export default async function handler(req, res) {
   }
   if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-  const fwd = req.headers['x-forwarded-for'];
-  const ip = fwd ? String(fwd).split(',')[0].trim() : req.socket?.remoteAddress || '0';
+  const ip = trustedClientAddress(req);
   const rl = checkMemoryRateLimit(`pubrew:${ip}`, 20, 60000);
   if (!rl?.allowed) {
     return res.status(429).json({ success: false, error: 'Too Many Requests' });

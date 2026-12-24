@@ -25,6 +25,8 @@ import {
   publicClockQuery,
   publicClockView,
 } from '../../../../src/lib/commander/clockPublicView';
+import { registerBreakAlert } from '../../../../src/lib/commander/breakAlertClient';
+import { browserPushSubscription } from '../../../../src/lib/commander/webPushClient';
 import { formatClockChips, formatClockMoney } from '../../../../src/lib/commander/clockLayout';
 import styles from '../../../../styles/ClockPhone.module.css';
 
@@ -39,6 +41,9 @@ const PHONE_ES_OVERRIDES = Object.freeze({
   'resume alert': 'Alerta De Reanudacion',
   'alert me before resume': 'Avisarme Antes De Reanudar',
   'alerts on': 'Alertas Activas',
+  'this phone could not be registered for alerts': 'No Se Pudo Registrar Este Telefono Para Las Alertas',
+  'this phone will get the alert even if you close this page': 'Este Telefono Recibira La Alerta Aunque Cierre Esta Pagina',
+  'keep this page open to get the alert': 'Mantenga Esta Pagina Abierta Para Recibir La Alerta',
   'resumes in': 'Reanuda En',
   'awaiting td resume': 'Esperando Al Director',
   'dismiss': 'Cerrar',
@@ -79,7 +84,9 @@ export default function TournamentClockPhone() {
   const [allPayouts, setAllPayouts] = useState(false);
   const [locale, setLocale] = useState('en');
   const [alertsOn, setAlertsOn] = useState(false);
+  const [pushOn, setPushOn] = useState(false); // the server sends it, so the page may be closed
   const [resumeBanner, setResumeBanner] = useState(null);
+  const [registerFailed, setRegisterFailed] = useState(false);
   const [colorUpDetails, setColorUpDetails] = useState(null);
   const eventRef = useRef(null);
   const tilesRef = useRef(null);
@@ -89,11 +96,11 @@ export default function TournamentClockPhone() {
 
   useEffect(() => {
     if (!id || typeof window === 'undefined') return;
-    try {
-      setAlertsOn(window.localStorage.getItem(`commander_phone_alert_${id}`) === '1');
-    } catch {
-      setAlertsOn(false);
-    }
+    let saved = false;
+    try { saved = window.localStorage.getItem(`commander_phone_alert_${id}`) === '1'; } catch { /* storage blocked */ }
+    setAlertsOn(saved);
+    // Permission was given last time: say whether the page may be closed, without asking again.
+    if (saved) browserPushSubscription().then((subscription) => setPushOn(Boolean(subscription))).catch(() => {});
   }, [id]);
 
   useEffect(() => {
@@ -165,30 +172,25 @@ export default function TournamentClockPhone() {
         else window.localStorage.removeItem(`commander_phone_alert_${id}`);
       } catch { /* storage blocked */ }
     }
+    setRegisterFailed(false);
+    setPushOn(false);
     if (next) {
       if (typeof Notification !== 'undefined' && typeof Notification.requestPermission === 'function' && Notification.permission === 'default') {
         try { await Notification.requestPermission(); } catch { /* ignore */ }
       }
-      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof window !== 'undefined' && 'PushManager' in window && id) {
-        try {
-          const registration = await navigator.serviceWorker.ready;
-          const existingSub = await registration?.pushManager?.getSubscription?.();
-          const subJson = existingSub?.toJSON ? existingSub.toJSON() : existingSub || null;
-          const hasValidPushSub = Boolean(subJson?.endpoint && subJson?.keys?.p256dh && subJson?.keys?.auth);
-          await fetch(`/api/commander/tournaments/${encodeURIComponent(id)}/break-alert`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(
-              hasValidPushSub
-                ? { subscription: subJson, locale }
-                : { channel: 'browser', locale }
-            ),
-          }).catch(() => {});
-        } catch { /* gracefully keep local notification + chime fallback */ }
-      }
       playPhoneGentleChime();
+      if (id) {
+        const subscription = await browserPushSubscription().catch(() => null);
+        const registered = await registerBreakAlert({ tournamentId: id, subscription, locale });
+        setRegisterFailed(!registered);
+        setPushOn(Boolean(subscription && registered));
+      }
     } else {
       setResumeBanner(null);
+      if (id) {
+        const subscription = await browserPushSubscription().catch(() => null);
+        if (subscription) await registerBreakAlert({ tournamentId: id, subscription, locale, enabled: false });
+      }
     }
   }, [alertsOn, id, locale]);
 
@@ -340,6 +342,12 @@ export default function TournamentClockPhone() {
               )}
             </header>
 
+            {alertsOn && (
+              // Without a push subscription only this page can raise the alert.
+              <p role="status" className={styles.flag} style={{ margin: 0 }} data-testid="phone-alert-note">
+                {registerFailed ? `${tr('This Phone Could Not Be Registered For Alerts')}. ` : ''}{pushOn ? tr('This Phone Will Get The Alert Even If You Close This Page') : tr('Keep This Page Open To Get The Alert')}
+              </p>
+            )}
             {resumeBanner && (
               <section
                 role="alert"

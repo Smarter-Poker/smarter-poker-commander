@@ -22,6 +22,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { checkCashierMemberInflowEligibility } from '../../../src/lib/commander/cashier/cashierInflowGuards';
 import {
   CHIP_PREORDER_STAGES, MAX_PREORDER_TOTAL, computeDenominationTotal, normalizeDenominations, normalizePreorderMemberId,
   summarizePreorders, validateChipPreorderTransition,
@@ -57,10 +58,6 @@ function getSupabase() {
   }
   return _supabase;
 }
-
-
-
-
 
 export function serializeChipPreorderDescription(meta) {
   return `${PREORDER_PREFIX}${JSON.stringify({
@@ -333,6 +330,18 @@ export default async function handler(req, res) {
         }
       }
 
+      let userId = null;
+      if (body.user_id !== undefined && body.user_id !== null && body.user_id !== '') {
+        userId = normalizePreorderMemberId(body.user_id);
+        if (!userId) {
+          timer.flush();
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Valid User ID Is Required' },
+          });
+        }
+      }
+
       const denominations = normalizeDenominations(body.denominations);
       const computedTotal = computeDenominationTotal(denominations);
       const explicitTotal = Number(body.total_amount) || 0;
@@ -344,6 +353,19 @@ export default async function handler(req, res) {
           success: false,
           error: { code: 'VALIDATION_ERROR', message: 'Valid Chip Denomination Breakdown Or Positive Amount Is Required' },
         });
+      }
+
+      if (memberId || userId) {
+        const rgVerdict = await checkCashierMemberInflowEligibility(supabase, {
+          venueId,
+          memberId,
+          userId,
+          amount: totalAmount,
+        });
+        if (!rgVerdict.ok) {
+          timer.flush();
+          return res.status(rgVerdict.status).json(rgVerdict.body);
+        }
       }
 
       const tableNumber = body.table_number != null && body.table_number !== '' ? parseInt(body.table_number, 10) : 0;
@@ -395,7 +417,7 @@ export default async function handler(req, res) {
       });
     }
 
-    // PATCH — stage transition
+    // PATCH - stage transition
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const orderId = String(body.id || body.order_id || '').trim();
     const nextStage = String(body.stage || '').trim().toLowerCase();

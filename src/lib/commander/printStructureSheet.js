@@ -23,6 +23,7 @@ import {
 } from './tournamentOperationsWave5';
 import { generateQrSvg } from './qrSvg';
 import { getGameVariantLabel } from '../../components/commander/tournaments/tournamentTemplates';
+import { isReportable } from './w2gRules';
 
 function esc(v) {
   return String(v ?? '')
@@ -383,7 +384,7 @@ export function buildPrintableDealSheetHtml(
       : (totalChips > 0 ? ((chips / totalChips) * 100).toFixed(2) : '0.00');
     const agreed = Math.round(Number(p?.dealAmount ?? p?.agreedPayout ?? p?.amount ?? 0));
     const netProfit = agreed - buyinCost;
-    const requiresW2G = netProfit > 5000;
+    const requiresW2G = isReportable('tournament_win', netProfit);
     if (requiresW2G) anyW2G = true;
     return `<tr>
       <td><strong>#${idx + 1}</strong></td>
@@ -1160,7 +1161,7 @@ export function buildPrintableExpressPayoutPassHtml(
   const netWinnings = p.net_winnings != null
     ? Math.max(0, Number(p.net_winnings) || 0)
     : Math.max(0, grossPayout - buyinBasis);
-  const w2gRequired = p.w2g_required !== undefined ? Boolean(p.w2g_required) : netWinnings > 5000;
+  const w2gRequired = p.w2g_required !== undefined ? Boolean(p.w2g_required) : isReportable('tournament_win', netWinnings);
   const passCode = p.pass_code || p.code || `PAY-${String(Date.now()).slice(-6)}`;
   const issuedDisplay = safeFormatDateTime(p.issued_at);
   const baseOrigin = safeOrigin(origin);

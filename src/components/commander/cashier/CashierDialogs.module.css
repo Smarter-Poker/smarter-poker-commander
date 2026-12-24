@@ -18,7 +18,10 @@
    Cash-Out, Transaction History over Update Membership) covers it fully, as
    the full-screen panel it replaces did. */
 .scrimCover { background: var(--sd-ink, #040d18); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.scrimCover.scrimCover { background: var(--sd-ink, #040d18); backdrop-filter: none; -webkit-backdrop-filter: none; }
 .scrimKeypad { background: rgba(2, 8, 16, .72); }
+.scrimKeypad.scrimKeypad { background: rgba(2, 8, 16, .72); }
+.scrimDrawer.scrimDrawer { align-items: stretch; justify-content: flex-end; padding: 0; }
 
 /* ── Sheet ── */
 .sheet {
@@ -36,6 +39,19 @@
 .sheetNarrow { max-width: 372px; }
 .sheetMedium { max-width: 640px; }
 .sheetWide { max-width: 560px; }
+.sheetDrawer.sheetDrawer {
+  max-width: 42rem;
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  padding: 0;
+  border-radius: 16px 0 0 16px;
+  border-right: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sheetDrawerNarrow.sheetDrawerNarrow { max-width: 36rem; }
 
 .head {
   position: sticky;
@@ -61,6 +77,16 @@
   background-image: var(--sd-control);
   box-shadow: var(--sd-key-depth);
   color: var(--sd-text, #f2f7ff);
+}
+.headArt {
+  display: block;
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
+  object-fit: contain;
+  mix-blend-mode: screen;
+  pointer-events: none;
+  user-select: none;
 }
 .title {
   display: flex;
@@ -257,7 +283,11 @@
 .eventActions { display: flex; flex-wrap: wrap; gap: 8px; }
 .eventPrimary { flex: 1 1 180px; min-height: 46px; padding: 8px 14px; font-size: 16px; }
 .eventSecondary { flex: 0 1 auto; min-height: 46px; padding: 8px 14px; font-size: 13px; font-weight: 700; }
-.footRow { display: flex; justify-content: flex-end; padding-top: 14px; border-top: 1px solid var(--sd-border, #2f4a64); }
+/* Keys in a foot row never touch: a gap, and they wrap on a narrow sheet. */
+.footRow { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; padding-top: 14px; border-top: 1px solid var(--sd-border, #2f4a64); }
+/* A foot row of equal choices (not Cancel / Confirm): equal widths, one column when narrow. */
+.footChoices { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.footChoices > * { width: 100%; justify-content: center; }
 .footKey { min-height: 48px; padding: 8px 18px; font-size: 15px; font-weight: 700; gap: 10px; }
 .camera { position: relative; overflow: hidden; border: 1px solid #46627d; border-radius: 12px; background: #000; box-shadow: var(--sd-field-depth); }
 .camera video { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
@@ -283,6 +313,45 @@
 .successAmount { margin: 0; font: 700 48px/1 var(--font-rajdhani), sans-serif; color: var(--sd-text, #f2f7ff); }
 .successDetail { margin: 0; font-size: 15px; color: var(--sd-silver, #bdd0e2); }
 .successBalance { margin: 6px 0 0; padding: 8px 16px; font-size: 14px; font-weight: 700; color: var(--sd-text, #f2f7ff); }
+
+/* ── Transaction Log Filter Toolbar ── */
+.logToolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.logToolbarSearch {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.logSelect {
+  min-height: 38px;
+  padding: 6px 32px 6px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.logSearch {
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+@media (min-width: 720px) {
+  .logToolbar {
+    grid-template-columns: 168px 148px minmax(0, 1fr);
+    align-items: center;
+  }
+  .logToolbarSearch {
+    grid-column: auto;
+    flex-wrap: nowrap;
+  }
+}
 
 /* ── Wide screens: two columns where a dialog has a choice and a payment side ── */
 @media (min-width: 900px) {
@@ -319,6 +388,9 @@
   .title { font-size: 24px; }
   .body { padding: 16px 16px max(20px, env(safe-area-inset-bottom, 0px)); }
   .scrimKeypad { align-items: center; padding: 16px; }
+  .scrimKeypad.scrimKeypad { align-items: center; padding: 16px; }
+  .scrimDrawer.scrimDrawer { align-items: stretch; justify-content: flex-end; padding: 0; }
+  .sheetDrawer.sheetDrawer { max-width: 100%; border-radius: 0; padding-bottom: 0; }
   .sheetKeypad { max-width: 360px; }
   .eventSecondary { flex: 1 1 auto; }
   .footKey { width: 100%; }

@@ -32,7 +32,9 @@ import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
 import { canDo } from '../../src/lib/commander/promotionRoles';
-import { enqueuePendingAction, isNetworkWriteError, retryPendingAction } from '../../src/lib/commander/offlineActionQueue';
+import { retryPendingAction } from '../../src/lib/commander/offlineActionQueue';
+import { sendCompRequest } from '../../src/lib/commander/compRequest';
+import { ATTEMPT_UNKNOWN_TEXT } from '../../src/lib/commander/moneyAttempt';
 import { isConcurrentModificationResponse, concurrentModificationMessage } from '../../src/lib/commander/optimisticConcurrencyClient';
 import {
   COMP_CATEGORIES,
@@ -91,6 +93,8 @@ const AutomationPauseBanner = dynamic(
   () => import('../../src/components/commander/shared/AutomationPauseBanner'),
   { ssr: false }
 );
+
+const COMP_SAVED_OFFLINE = 'Connection Failed. Saved Offline. Tap Retry Now Or Try Again.';
 
 const TABS = [
   { key: 'dashboard', label: 'Dashboard', icon: BarChart3, description: 'Balances, Awards & Liability' },
@@ -437,11 +441,10 @@ export default function CompSystem() {
 
   const openPinModal = (mode, payload = null) => {
     setPinCode(''); setPinError('');
-    const targetKey = selectedMember?.id || payload?.logEntry?.id || payload?.id || 'op';
-    setPinContext({ mode, payload, idempotencyKey: `${mode}_${targetKey}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` });
+    setPinContext({ mode, payload });
   };
 
-  const executeAwardComp = async (authorizer, authorizerName, stableIdempotencyKey) => {
+  const executeAwardComp = async (authorizer, authorizerName) => {
     if (!selectedMember || !selectedCategory) return;
     if (String(selectedMember.id || '').startsWith('wl-')) {
       const msg = 'Waitlist Guest Must Be Registered As A Member Before Receiving Comps';
@@ -453,7 +456,6 @@ export default function CompSystem() {
     const isFreeTime = selectedCategory === 'free_time';
     const durationLabel = isMembership ? (MEMBERSHIP_DURATIONS.find(d => d.key === compAmount)?.label || `${compAmount} Days`) : null;
     const numericAmount = isMembership ? (parseFloat(membershipCost) || 0) : isFreeTime ? (parseFloat(compAmount) || 0) : parseFloat(compAmount);
-    const idempotencyKey = stableIdempotencyKey || `award_${selectedMember.id}_${Date.now()}`;
     const body = {
       member_id: selectedMember.id,
       amount: numericAmount,
@@ -468,16 +470,16 @@ export default function CompSystem() {
       authorized_by: authorizerName,
       authorized_pin: true,
       override_staff_session: authorizer,
-      idempotency_key: idempotencyKey,
     };
     if (isMembership) body.membership_days = parseInt(compAmount, 10);
     if (isFreeTime && timeMinutes) body.time_minutes = parseInt(timeMinutes, 10);
-    const reqHeaders = { ...buildOverrideHeaders(authorizer), 'Idempotency-Key': idempotencyKey };
     try {
-      const res = await commanderFetch('/api/commander/comps/balances', { method: 'POST', headers: reqHeaders, body: JSON.stringify(body) });
-      const json = await readJson(res);
-      if (!res.ok || !json?.success) {
-        const msg = extractError(json, `Failed To Issue Comp (${res.status})`);
+      const { ok, known, status, json, savedOffline } = await sendCompRequest({
+        venueId: getVenueId(), url: '/api/commander/comps/balances', headers: buildOverrideHeaders(authorizer), body,
+        offlineLabel: `Issue $${numericAmount.toFixed(2)} ${catLabel} To ${selectedMember.first_name || ''} ${selectedMember.last_name || ''}`.trim(),
+      });
+      if (!ok) {
+        const msg = savedOffline ? COMP_SAVED_OFFLINE : known ? extractError(json, `Failed To Issue Comp (${status})`) : ATTEMPT_UNKNOWN_TEXT;
         setAwardError(msg); setToast({ type: 'error', text: msg }); return;
       }
       const d = apiData(json);
@@ -496,26 +498,11 @@ export default function CompSystem() {
       setSelectedMember(prev => prev ? { ...prev, comp_balance: receiptData.newBalance, time_balance_minutes: d.new_time_balance ?? prev.time_balance_minutes } : prev);
     } catch (err) {
       console.warn('Award comp error:', err);
-      const vid = getVenueId();
-      if (vid && isNetworkWriteError(err)) {
-        enqueuePendingAction(vid, {
-          url: '/api/commander/comps/balances',
-          method: 'POST',
-          headers: reqHeaders,
-          body,
-          idempotencyKey,
-          label: `Issue $${numericAmount.toFixed(2)} ${catLabel} To ${selectedMember.first_name || ''} ${selectedMember.last_name || ''}`.trim(),
-        });
-        const msg = 'Connection Failed. Saved Offline. Tap Retry Now Or Try Again.';
-        setAwardError(msg); setToast({ type: 'error', text: msg });
-      } else {
-        const msg = 'Network Error. Please Try Again.';
-        setAwardError(msg); setToast({ type: 'error', text: msg });
-      }
+      setAwardError('Network Error. Please Try Again.'); setToast({ type: 'error', text: 'Network Error. Please Try Again.' });
     } finally { setAwarding(false); }
   };
 
-  const executeRedeemComp = async (authorizer, authorizerName, stableIdempotencyKey) => {
+  const executeRedeemComp = async (authorizer, authorizerName) => {
     if (!selectedMember || !redeemCategory) return;
     if (String(selectedMember.id || '').startsWith('wl-')) {
       const msg = 'Waitlist Guest Must Be Registered As A Member Before Redeeming Comps';
@@ -524,7 +511,6 @@ export default function CompSystem() {
     setRedeeming(true); setRedeemError('');
     const parsedAmount = parseFloat(redeemAmount);
     const venueId = getVenueId();
-    const idempotencyKey = stableIdempotencyKey || `redeem_${selectedMember.id}_${Date.now()}`;
     // Omit client-computed time_minutes on cash_time so /api/comps/redeem authoritatively computes earned minutes.
     const body = {
       venue_id: venueId,
@@ -536,14 +522,14 @@ export default function CompSystem() {
       authorized_by: authorizerName,
       authorized_pin: true,
       override_staff_session: authorizer,
-      idempotency_key: idempotencyKey,
     };
-    const reqHeaders = { ...buildOverrideHeaders(authorizer), 'Idempotency-Key': idempotencyKey };
     try {
-      const res = await commanderFetch('/api/commander/comps/redeem', { method: 'POST', headers: reqHeaders, body: JSON.stringify(body) });
-      const json = await readJson(res);
-      if (!res.ok || !json?.success) {
-        const msg = extractError(json, `Redemption Failed (${res.status})`);
+      const { ok, known, status, json, savedOffline } = await sendCompRequest({
+        venueId, url: '/api/commander/comps/redeem', headers: buildOverrideHeaders(authorizer), body,
+        offlineLabel: `Redeem $${Number.isFinite(parsedAmount) ? parsedAmount.toFixed(2) : '0.00'} For ${selectedMember.first_name || ''} ${selectedMember.last_name || ''}`.trim(),
+      });
+      if (!ok) {
+        const msg = savedOffline ? COMP_SAVED_OFFLINE : known ? extractError(json, `Redemption Failed (${status})`) : ATTEMPT_UNKNOWN_TEXT;
         setRedeemError(msg); setToast({ type: 'error', text: msg }); return;
       }
       const voucher = apiData(json);
@@ -560,21 +546,7 @@ export default function CompSystem() {
       broadcastChange('members');
     } catch (err) {
       console.warn('Redeem comp error:', err);
-      if (venueId && isNetworkWriteError(err)) {
-        enqueuePendingAction(venueId, {
-          url: '/api/commander/comps/redeem',
-          method: 'POST',
-          headers: reqHeaders,
-          body,
-          idempotencyKey,
-          label: `Redeem $${Number.isFinite(parsedAmount) ? parsedAmount.toFixed(2) : '0.00'} For ${selectedMember.first_name || ''} ${selectedMember.last_name || ''}`.trim(),
-        });
-        const msg = 'Connection Failed. Saved Offline. Tap Retry Now Or Try Again.';
-        setRedeemError(msg); setToast({ type: 'error', text: msg });
-      } else {
-        const msg = 'Network Error. Please Try Again.';
-        setRedeemError(msg); setToast({ type: 'error', text: msg });
-      }
+      setRedeemError('Network Error. Please Try Again.'); setToast({ type: 'error', text: 'Network Error. Please Try Again.' });
     } finally { setRedeeming(false); }
   };
 
@@ -715,8 +687,8 @@ export default function CompSystem() {
         }
       }
       const ctx = pinContext; setPinContext(null); setPinCode('');
-      if (ctx.mode === 'award') await executeAwardComp(authorizer, authorizerName, ctx.idempotencyKey);
-      else if (ctx.mode === 'redeem') await executeRedeemComp(authorizer, authorizerName, ctx.idempotencyKey);
+      if (ctx.mode === 'award') await executeAwardComp(authorizer, authorizerName);
+      else if (ctx.mode === 'redeem') await executeRedeemComp(authorizer, authorizerName);
       else if (ctx.mode === 'void') await executeVoidComp(ctx.payload, authorizer, authorizerName);
       else if (ctx.mode === 'rate_save') await executeSaveRate(ctx.payload, authorizer);
       else if (ctx.mode === 'rate_toggle') await executeToggleRate(ctx.payload, authorizer);

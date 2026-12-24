@@ -5,6 +5,7 @@ import clockStyles from '../../../styles/ClockGallery.module.css';
  * Configure, pair, and launch TV displays for wireless HDMI transmitters
  * Table Captain 1:1+ TV Device Pairing, Live Heartbeat Monitor & Remote Rotation Manager
  */
+import { copyText } from '../../../src/lib/commander/copyText';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
@@ -14,7 +15,7 @@ import {
   Megaphone, Loader2, Timer, Plus, Trash2, RefreshCw,
   LayoutGrid, Sparkles, Sliders, Radio, XCircle, RotateCw, ShieldAlert,
   Volume2, Globe, Eye, Play, Pause, Search, Camera, RotateCcw,
-  Minimize2, Maximize2
+  Minimize2, Maximize2, ArrowLeft
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -32,6 +33,8 @@ import { tableDisplayName } from '../../../src/lib/commander/tableLabel';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { takeoverMsLeft } from '../../../src/lib/commander/takeoverExpiry';
 import TvFleetCards, { TvFloorPlan } from '../../../src/components/commander/displays/TvFleetCards';
+import LiveTvHome from '../../../src/components/commander/displays/LiveTvHome';
+import { fleetStatus } from '../../../src/lib/commander/tvFleetStatus';
 import { SendToTvControl, modeLabel } from '../../../src/components/commander/displays/TvDeviceControls';
 import { isTvDevice } from '../../../src/lib/commander/tvSchedule';
 import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
@@ -160,7 +163,7 @@ const DISPLAY_STEPS = [
   },
   {
     title: 'Pair Room TVs',
-    body: 'Use Pair TV Device To Search For Waiting Smart TVs On Your Room Network, Connect By 6-Character TV Code, Cast Wirelessly To Chromecast Or Google TV, Or Scan A One-Time QR Code.',
+    body: 'Use Pair TV Device To Search For Waiting Fire Sticks On Your Room Network, Connect By 6-Character TV Code, Or Scan A One-Time QR Code.',
   },
   {
     title: 'Send A Screen To A TV',
@@ -250,6 +253,8 @@ export default function DisplayManagement() {
   const [paMessage, setPaMessage] = useState('');
   const [paBusy, setPaBusy] = useState(false);
   const [highlightedDeviceId, setHighlightedDeviceId] = useState('');
+  // The everyday view is LiveTvHome. Every other control on this page is behind its Settings button.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [serverVersion, setServerVersion] = useState('');
   const [reloadingOutdated, setReloadingOutdated] = useState(false);
   const [showLiveWallPreviews, setShowLiveWallPreviews] = useState(false);
@@ -468,18 +473,16 @@ export default function DisplayManagement() {
   };
 
   const copyUrl = async (url, successText = 'Clean TV URL Copied To Clipboard') => {
-    try {
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
-        setCopied(url);
-        setToast({ type: 'success', text: successText });
-        setTimeout(() => setCopied(null), 2000);
-        return;
-      }
-      throw new Error('Clipboard Unavailable');
-    } catch {
-      setToast({ type: 'error', text: 'Clipboard Blocked On Non-HTTPS Origin - Copy URL Manually' });
+    const ok = await copyText(url);
+    if (ok) {
+      setCopied(url);
+      setToast({ type: 'success', text: successText });
+      setTimeout(() => setCopied(null), 2000);
+    } else {
+      setCopied(null);
+      setToast({ type: 'error', text: 'Clipboard Unavailable. Copy Manually.' });
     }
+    return ok;
   };
 
   const openDisplay = (path) => {
@@ -917,11 +920,100 @@ export default function DisplayManagement() {
     }
   };
 
+  // Rebind a TV that lost its pairing to its existing record: same name, screen and settings.
+  const handleReconnectTv = async (dev, code) => {
+    if (!venueId || !dev?.device_id) return false;
+    try {
+      const res = await commanderFetch('/api/commander/displays/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          code,
+          device_id: `tv-${String(code).toLowerCase()}`,
+          device_name: dev.device_name || '',
+          replace_device_id: dev.device_id,
+          inherit_replaced_settings: true,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Could Not Reconnect This TV. Check The Code On The TV And Try Again.') });
+        if (res.status === 409) await fetchData();
+        return false;
+      }
+      setToast({ type: 'success', text: 'TV Reconnected. Its Screen Opens In A Few Seconds.' });
+      broadcastChange('displays');
+      broadcastTvSignal(venueId, 'config', { pair_code: code });
+      await fetchData();
+      return true;
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Reconnecting TV' });
+      return false;
+    }
+  };
+
+  // Add A TV: the code on the TV plus the channel it should show.
+  const handleAddTv = async ({ code, mode, eventId, name, screens }) => {
+    if (!venueId) return false;
+    const taken = new Set(devices.map((d) => String(d.device_name || '').trim().toLowerCase()));
+    let label = name;
+    for (let n = 2; taken.has(label.toLowerCase()); n += 1) label = `${name} ${n}`;
+    try {
+      const res = await commanderFetch('/api/commander/displays/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          code,
+          device_id: `tv-${code.toLowerCase()}`,
+          device_name: label,
+          display_mode: mode,
+          ...(mode === 'clock' && eventId ? { clock_tournament_id: eventId } : {}),
+          ...(mode === 'rotation' && screens ? { rotation_screens: screens } : {}),
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'That Code Did Not Work. Check The TV And Try Again.') });
+        return false;
+      }
+      setToast({ type: 'success', text: 'TV Added. It Turns On In A Few Seconds.' });
+      clearPairingQueryParams();
+      broadcastChange('displays');
+      broadcastTvSignal(venueId, 'config', { pair_code: code });
+      await fetchData();
+      return true;
+    } catch {
+      setToast({ type: 'error', text: 'No Connection. Try Again.' });
+      return false;
+    }
+  };
+
+  const handleChangeChannel = (dev, mode, eventId = null, screens = null) => handleUpdateDeviceConfig(
+    dev.device_id,
+    {
+      display_mode: mode,
+      clock_tournament_id: mode === 'clock' ? eventId : null,
+      // Rotating always says what it rotates: the mode alone replayed whatever short list was saved.
+      ...(mode === 'rotation' && screens ? { rotation_screens: screens } : {}),
+    },
+    'Channel Changed'
+  );
+
+  // A command only reaches a TV that is checking in. Say so instead of reporting it sent.
+  const tvIsReachable = (dev) => fleetStatus(dev, screenFeed.unavailable, timeZone).state !== 'Offline';
+  const NOT_REACHABLE_TEXT = 'This TV Is Not Connected, So Nothing Was Sent. Open Commander TV On Its Fire Stick, Or Press Reconnect And Enter The Code On The TV.';
+
   const handleForceReloadTv = async (dev) => {
+    if (!tvIsReachable(dev)) {
+      setToast({ type: 'error', text: NOT_REACHABLE_TEXT });
+      return;
+    }
     await handleUpdateDeviceConfig(
       dev.device_id,
       { force_reload: true },
-      `Force Reload Sent To ${dev.device_name || dev.device_id}`
+      `Reloading ${dev.device_name || dev.device_id} Now`
     );
   };
 
@@ -1004,6 +1096,10 @@ export default function DisplayManagement() {
   };
 
   const handleIdentifyTv = async (dev) => {
+    if (!tvIsReachable(dev)) {
+      setToast({ type: 'error', text: NOT_REACHABLE_TEXT });
+      return;
+    }
     await handleUpdateDeviceConfig(
       dev.device_id,
       { identify: true },
@@ -1128,18 +1224,28 @@ export default function DisplayManagement() {
 
   const focusDeviceCard = (deviceId) => {
     if (typeof document === 'undefined' || !deviceId) return;
+    setAdvancedOpen(true);
     setSelectedZoneFilter('');
     setDeviceTypeFilter('all');
     setStatusFilter('all');
     setDeviceSearch('');
     setHighlightedDeviceId(deviceId);
-    requestAnimationFrame(() => {
+    // Two frames: the folded section has to open before its card can be scrolled to.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
       const el = document.getElementById(`tv-card-${deviceId}`);
       if (el && typeof el.scrollIntoView === 'function') {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
-    });
+    }));
   };
+
+  const wantsAdvanced = router.query.advanced === '1' || Boolean(focusDeviceParam);
+  useEffect(() => {
+    if (wantsAdvanced || lastRemovedDevice) { setAdvancedOpen(true); return; }
+    // Links to one of the detailed sections open Settings; the TV list itself is the everyday view.
+    const hash = typeof window !== 'undefined' ? window.location.hash : '';
+    if (hash.startsWith('#display-') && hash !== '#display-devices') setAdvancedOpen(true);
+  }, [wantsAdvanced, lastRemovedDevice]);
 
   // A schedule save answers its own editor (inline result) as well as a toast.
   const patchDeviceQuiet = async (deviceId, updates) => {
@@ -1273,6 +1379,13 @@ export default function DisplayManagement() {
       resetInFlight.current = false;
       setTakeoverBusy(null);
     }
+  };
+
+  const closeSettings = () => {
+    setLastRemovedDevice(null);
+    setAdvancedOpen(false);
+    window.scrollTo(0, 0);
+    router.replace('/commander/displays', undefined, { shallow: true }).catch(() => {});
   };
 
   const clearPairingQueryParams = useCallback(() => {
@@ -1671,6 +1784,8 @@ export default function DisplayManagement() {
     },
   });
 
+  const simpleView = !clockOnly && !advancedOpen;
+
   return (
     <CommanderLayout title={clockOnly ? 'Tournament Clocks' : 'TV Displays'} backHref={clockOnly ? '/commander/dashboard?card=tournaments' : '/commander/dashboard?card=displays'}>
       <SEOHead
@@ -1678,9 +1793,23 @@ export default function DisplayManagement() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <CobaltWorkspace section="displays" navigation={!clockOnly} className={cobaltStyles.workspace}>
+      <CobaltWorkspace section="displays" navigation={!clockOnly && advancedOpen} className={cobaltStyles.workspace}>
+        {simpleView && (
+          <LiveTvHome devices={tvList} events={activeTournaments} timeZone={timeZone} loading={loading}
+            unavailable={screenFeed.unavailable} busy={Boolean(updatingDeviceId)} editable={canManageDisplays}
+            initialCode={claimTvCode || queryPairCode}
+            onChannel={handleChangeChannel} onAdd={handleAddTv} onReconnect={handleReconnectTv}
+            onSettings={() => { setAdvancedOpen(true); window.scrollTo(0, 0); }} onAddClosed={clearPairingQueryParams} />
+        )}
+        {!clockOnly && !simpleView && (
+          <div className="px-4 pt-2">
+            <SatinButton variant="primary" size="lg" className="inline-flex min-h-[52px] items-center gap-2 px-5 text-base font-bold" onClick={closeSettings}>
+              <ArrowLeft size={20} aria-hidden="true" /> Back To Live TVs
+            </SatinButton>
+          </div>
+        )}
 
-        <PageBar
+        {!simpleView && <PageBar
           title={clockOnly ? "Tournament Clocks" : "Display Management"}
           summary={clockOnly ? 'Create Clock Presets, Preview Events And Manage Tournament Screens.' : 'Choose A Screen, Preview It, Or Copy Its TV Link. Pair A Device To Control It Remotely.'}
           steps={clockOnly ? CLOCK_STEPS : DISPLAY_STEPS}
@@ -1698,7 +1827,7 @@ export default function DisplayManagement() {
               </a>
             ))}
           </nav>}
-        </PageBar>
+        </PageBar>}
 
         {toast && (
           <div className="fixed top-24 right-4 left-4 sm:left-auto sm:max-w-sm z-[9999]">
@@ -1712,6 +1841,7 @@ export default function DisplayManagement() {
           </div>
         )}
 
+        {!simpleView && <>
         {!clockOnly && <>
         {(activeEmergency?.id || activeTakeover?.id) && <a href="#display-automation" className="block px-4 pb-3 font-semibold">{activeEmergency?.id ? 'Emergency Notice Active' : 'Takeover Active'} · Room-Wide TV Controls</a>}
         {/* Connected TVs & Devices — Table Captain Device Pairing & Remote Playlist Manager */}
@@ -1813,13 +1943,13 @@ export default function DisplayManagement() {
             tables={tables} timeZone={timeZone} unavailable={screenFeed.unavailable} busy={Boolean(updatingDeviceId)}
             manager={MANAGER_ROLES.includes(staffRole)} editable={canManageDisplays} formatSeen={formatSeen}
             focus={focusDeviceCard} identify={handleIdentifyTv} diagnose={setDiagnosticsDeviceId}
-            capture={handleRequestLiveProof} update={handleUpdateDeviceConfig} swap={swapScreens} />}
+            capture={handleRequestLiveProof} update={handleUpdateDeviceConfig} swap={swapScreens}
+            reload={handleForceReloadTv} reconnect={handleReconnectTv} />}
           {!loading && !screenFeed.unavailable && tvList.length < 2 && (
             <p className="text-sm mb-3 text-[#BDD0E2]">Missing A TV? A Standalone Clock Link Does Not Pair A Fire Stick. Open Commander TV Or commander.smarter.poker/tv On That Stick And Pair Its Own Code.</p>
           )}
-          <div id="display-settings" className="scroll-mt-24">
-            <TvFloorPlan devices={tvList} tables={tables} focus={focusDeviceCard} />
-          </div>
+          <section id="display-settings" data-testid="tv-advanced" className="scroll-mt-24 mb-3" aria-label="Advanced TV Settings">
+          <TvFloorPlan devices={tvList} tables={tables} focus={focusDeviceCard} />
           <details className="cmd-hub-group mb-3" data-testid="tv-tools">
             <summary className="cursor-pointer py-2 font-semibold text-sm">Wall Previews &amp; Device Tools</summary>
             <div className="flex flex-wrap items-center gap-2">
@@ -2269,7 +2399,7 @@ export default function DisplayManagement() {
                   onMoveOrder={handleReorderDevice}
                   onRequestLiveProof={handleRequestLiveProof}
                   onCommission={(d) => setCommissioningDevice(d)}
-                  onConnectCast={(d) => {
+                  onConnect={(d) => {
                     setPairTargetDevice(d);
                     setShowPairForm(true);
                   }}
@@ -2294,6 +2424,7 @@ export default function DisplayManagement() {
           )}
 
           <TvRecentActivityPanel venueId={venueId} formatSeen={formatSeen} />
+          </section>
         </div>
 
         {/* Room-Wide TV Takeover & Fleet Control */}
@@ -2843,7 +2974,7 @@ export default function DisplayManagement() {
                   value={paMessage}
                   disabled={!venueId || paBusy || !canOperateTakeovers}
                   onChange={(e) => setPaMessage(e.target.value)}
-                  placeholder="Type A Floor Announcement To Speak Over Room TVs..."
+                  placeholder="Announcement For Room TVs"
                   className="flex-1 min-w-[220px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF] min-h-[44px]"
                 />
                 <SatinButton
@@ -2907,12 +3038,15 @@ export default function DisplayManagement() {
           </details>
         </div>
 
-        <TvWallZonesPanel
-          venueId={venueId}
-          tvList={tvList}
-          onUpdated={fetchData}
-          onToast={setToast}
-        />
+        <details className="cmd-hub-group px-4 pb-3" data-testid="tv-wall-zones-group" open>
+          <summary className="cursor-pointer py-2 font-semibold text-sm">Multi-TV Wall Zones</summary>
+          <TvWallZonesPanel
+            venueId={venueId}
+            tvList={tvList}
+            onUpdated={fetchData}
+            onToast={setToast}
+          />
+        </details>
 
         <FireTvSetupAndQuickStartPanel onCopy={copyUrl} devices={devices} venueId={venueId} baseUrl={getBaseUrl()} />
 
@@ -3527,6 +3661,7 @@ export default function DisplayManagement() {
 
         {/* Public Website Embed Widget & Promo Links */}
         <PublicEmbedSnippetCard venueId={venueId} origin={getBaseUrl()} copied={copied} onCopy={copyUrl} />
+        </>}
         </>}
       </CobaltWorkspace>
       {showDistanceSim && (

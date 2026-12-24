@@ -19,6 +19,8 @@ import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../../../src/lib/commander/sdPalette';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { setDeskKey } from '../../../../../src/lib/commander/deskCustomizationWrite';
+import { clearVenueSettingsCache } from '../../../../../src/lib/commander/venueSettingsCache';
+import { clearVenueRolloverCache } from '../../../../../src/lib/commander/venueTimeZone';
 import { restrictSettingsRoomOpening } from '../../../../../src/lib/commander/roomOpening';
 import {
   HARD_STOP_CHARITY_ONLY_ERROR,
@@ -258,6 +260,8 @@ export default async function handler(req, res) {
 
       if (error) return res.status(500).json({ success: false, error: 'Failed To Update Settings' });
       if (!data) return res.status(500).json({ success: false, error: 'Failed To Update Settings' });
+      clearVenueSettingsCache(id);
+      clearVenueRolloverCache(id);
       const redacted = redactVenueSettingsRow(data);
       const settingsOut = hardStopAllowed ? redacted : maskHardStopFields(redacted);
       return res.status(200).json({

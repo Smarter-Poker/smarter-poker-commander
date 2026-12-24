@@ -90,6 +90,56 @@ describe('the practice room keeps honest books', () => {
     expect(balanced()).toBe(start - 125.5);
     expect(ask('PATCH', 'cashier', { body: { transaction_id: sold.body.data.id, void_reason: 'Again' } }).status).toBe(400);
     expect([...room.done]).toEqual(['buy_in', 'cash_out', 'refund']);
+    expect([...room.bonusDone]).toEqual(['add_time', 'membership']);
+  });
+
+  it('updates openingBank via PATCH set_opening_bank, rejects invalid banks, and records all four bonus compliance drills', () => {
+    const initial = ask('GET', 'cashier');
+    expect(initial.body).toMatchObject({ day_closed: false, room_open: true });
+    expect(room.bonusDone.size).toBe(0);
+
+    // Without manager PIN override -> 403
+    expect(ask('PATCH', 'cashier', { body: { action: 'set_opening_bank', opening_bank: 3000 }, headers: { 'x-staff-override': '' } }))
+      .toMatchObject({ status: 403, body: { code: 'MANAGER_APPROVAL_REQUIRED' } });
+    // Invalid / negative / out-of-range / non-numeric banks -> 400 INVALID_OPENING_BANK
+    for (const bad of [-1, -0.01, 10000001, 'abc', '', '   ', null, undefined, true, false, [500]]) {
+      expect(ask('PATCH', 'cashier', { body: { action: 'set_opening_bank', opening_bank: bad } }), String(bad))
+        .toMatchObject({ status: 400, body: { code: 'INVALID_OPENING_BANK' } });
+    }
+    // Mismatched business_date -> 409 BUSINESS_DATE_CHANGED
+    expect(ask('PATCH', 'cashier', { body: { action: 'set_opening_bank', opening_bank: 3000, business_date: '1999-01-01' } }))
+      .toMatchObject({ status: 409, body: { code: 'BUSINESS_DATE_CHANGED' } });
+    expect(room.openingBank).toBe(2000);
+
+    // Over-threshold chip_fill (> $500) with manager PIN records dual_custody
+    const freshRoom = createPracticeRoom();
+    const askFresh = (method, path, { query = {}, body = {}, headers = {}, key } = {}) => freshRoom.answer({
+      method, path, query: method === 'GET' ? { venue_id: 'practice', ...query } : query, body: method === 'GET' ? {} : { venue_id: 'practice', ...body },
+      headers: { ...override, ...headers, ...(key ? { 'x-idempotency-key': key } : {}) },
+    });
+    expect(askFresh('POST', 'cashier', { key: 'cashier_fill_over_500', body: { type: 'chip_fill', amount: 750, table_number: 1, player_name: 'Table #1' } }).status).toBe(201);
+    expect([...freshRoom.bonusDone]).toEqual(['dual_custody']);
+
+    // Valid opening bank update ($0 and $3,250.50) updates summary & expected_cash_drawer cleanly
+    expect(ask('PATCH', 'cashier', { body: { action: 'set_opening_bank', opening_bank: 0 } }).body.data.opening_bank).toBe(0);
+    expect(balanced()).toBe(350);
+    const savedBank = ask('PATCH', 'cashier', { body: { action: 'set_opening_bank', opening_bank: 3250.5 } });
+    expect(savedBank).toMatchObject({ status: 200, body: { success: true, data: { opening_bank: 3250.5 } } });
+    expect(room.openingBank).toBe(3250.5);
+    expect(balanced()).toBe(3600.5);
+    expect(room.bonusDone.has('dual_custody')).toBe(true);
+
+    // Remaining three bonus drills: add_time, membership, payout
+    expect(ask('POST', 'cashier/prepaid', { key: 'prepaid_bonus-01', body: { type: 'time_purchase', amount: 50, payment_method: 'cash', prepaid_card: { member_id: penny().id, minutes: 300, operation_id: 'bonus-01' } } }).status).toBe(201);
+    const plan = ask('GET', 'membership-plans').body.data.plans.find((p) => p.tier === 'daily');
+    const quote = ask('GET', 'memberships/lifecycle', { query: { member_id: penny().id, plan_id: plan.id } }).body.data.quote;
+    expect(ask('POST', 'cashier/membership', { key: 'membership_bonus-02', body: { type: 'membership', member_id: penny().id, plan_id: plan.id, operation_id: 'bonus-02', amount: quote.final_price, payment_method: 'cash' } }).status).toBe(201);
+    const [, turbo] = room.tournaments;
+    const winner = room.entries.find((e) => e.payout_amount);
+    expect(ask('POST', `tournaments/${turbo.id}/entries/${winner.id}/pay`, { body: { amount: 150 } }).status).toBe(200);
+
+    expect([...room.bonusDone].sort()).toEqual(['add_time', 'dual_custody', 'membership', 'payout']);
+    expect([...room.done]).toEqual([]);
   });
 
   it('registers, refuses a duplicate, refunds a cancelled entry and pays a prize once', () => {
@@ -315,16 +365,26 @@ describe('the practice page', () => {
     expect(window.__cashierPractice).toBeUndefined();
   });
 
-  it('Start Over is a new room behind the same wall', async () => {
+  it('Start Over is a new room behind the same wall, and Bonus Compliance Drills sit beside the 16 tasks', async () => {
     const { host, root } = await mount();
     const sell = () => commanderFetch('/api/commander/cashier', { method: 'POST', headers: { 'X-Idempotency-Key': 'cashier_again' }, body: JSON.stringify({ venue_id: 'practice', type: 'buy_in', amount: 10, player_name: 'Walk-Up' }) });
+    const setBank = () => commanderFetch('/api/commander/cashier', { method: 'PATCH', headers: { 'x-staff-override': '{"sig":"practice"}' }, body: JSON.stringify({ venue_id: 'practice', action: 'set_opening_bank', opening_bank: 2500 }) });
     const count = async () => (await (await commanderFetch('/api/commander/cashier?venue_id=practice', {})).json()).total_count;
-    await act(async () => { await sell(); });
+    await act(async () => { await sell(); await setBank(); });
     expect(await count()).toBe(5);
     expect(host.textContent).toContain('Tasks 1/16');
+    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Tasks 1/16')).click(); });
+    const panel = host.querySelector('[data-testid="practice-tasks"]');
+    expect(panel.querySelectorAll('li')).toHaveLength(16);
+    expect(panel.textContent).toContain('Bonus Compliance Drills (1/4)');
+    const bonusGroup = panel.querySelector('[role="group"][aria-label="Bonus Compliance Drills"]');
+    expect(bonusGroup).toBeTruthy();
+    expect(bonusGroup.querySelectorAll('[data-done]')).toHaveLength(1);
     await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Start Over')).click(); });
     expect(await count()).toBe(4);
     expect(host.textContent).toContain('Tasks 0/16');
+    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Tasks 0/16')).click(); });
+    expect(host.querySelector('[data-testid="practice-tasks"]').textContent).toContain('Bonus Compliance Drills (0/4)');
     await act(async () => { root.unmount(); });
   });
 

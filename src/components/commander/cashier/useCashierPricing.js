@@ -16,6 +16,7 @@ export function useCashierPricing({ venueId, venueName }) {
   const receiptOptions = receiptBrand?.venueId === venueId ? receiptBrand : { venueName };
 
   const [dualCustodyThreshold, setDualCustodyThreshold] = useState(500);
+  const [payoutDualCustodyThreshold, setPayoutDualCustodyThreshold] = useState(5000);
 
   // Dynamic pricing from Time Billing settings & Membership Plans
   const [timeBillingRate, setTimeBillingRate] = useState(0);
@@ -58,6 +59,8 @@ export function useCashierPricing({ venueId, venueName }) {
         setTimePricingUnavailable(rate <= 0 && pkgs.length === 0);
         const dcThreshold = Number(settings.dual_custody_threshold);
         if (Number.isFinite(dcThreshold) && dcThreshold >= 0) setDualCustodyThreshold(dcThreshold);
+        const payoutDc = Number(settings?.tc_config?.payout_dual_custody_threshold ?? settings?.payout_dual_custody_threshold);
+        if (Number.isFinite(payoutDc) && payoutDc >= 0) setPayoutDualCustodyThreshold(payoutDc);
       } else {
         setTimeBillingRate(0);
         setBulkTimePackages([]);
@@ -128,7 +131,7 @@ export function useCashierPricing({ venueId, venueName }) {
   const MEMBERSHIP_TIERS = membershipPricingUnavailable ? [] : membershipPlans;
 
   return {
-    venueConfiguration, venueMode, showClubFeatures, receiptOptions, dualCustodyThreshold,
+    venueConfiguration, venueMode, showClubFeatures, receiptOptions, dualCustodyThreshold, payoutDualCustodyThreshold,
     timePricingUnavailable, membershipPricingUnavailable, pricingLoading, loadPricing, TIME_OPTIONS,
     MEMBERSHIP_TIERS,
   };

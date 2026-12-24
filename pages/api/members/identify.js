@@ -9,6 +9,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 const PUBLIC_FIELDS = 'id,first_name,last_name,member_number,membership_status,membership_tier,membership_expires,time_balance_minutes,comp_balance';
 const COLUMNS = PUBLIC_FIELDS + ',id_number,id_state,date_of_birth';
 const LIMIT = 50;
+const CANDIDATES = 10;
 const unavailable = 'Member Lookup Failed. Search The Directory Or Scan Again.';
 const ambiguous = 'ID Match Needs Review. Search The Directory Before Adding A Member.';
 const token = value => String(value || '').replace(/[\s-]+/g, '').toUpperCase();
@@ -35,10 +36,13 @@ export default async function handler(req, res) {
     }
     db ??= createClient();
     const candidates = () => db.from('commander_members').select(COLUMNS).eq('venue_id', venue).limit(LIMIT + 1);
-    const review = () => res.status(409).json({ success: false, error: ambiguous });
-    const respondWithMatch = row => res.status(200).json({ success: true, data: { member: row ? Object.fromEntries(
-      PUBLIC_FIELDS.split(',').map(field => [field, row[field]])
-    ) : null } });
+    const publicRow = row => Object.fromEntries(PUBLIC_FIELDS.split(',').map(field => [field, row[field]]));
+    // The records that could be this person, for staff to choose from. Same
+    // public fields as a match: never the ID number or date of birth.
+    const review = (rows = []) => res.status(409).json({
+      success: false, error: ambiguous, data: { candidates: rows.slice(0, CANDIDATES).map(publicRow) },
+    });
+    const respondWithMatch = row => res.status(200).json({ success: true, data: { member: row ? publicRow(row) : null } });
     if (doc) {
       // Legacy numbers include arbitrary spaces and dashes. Quote each character
       // for PostgreSQL's regexp and anchor both ends to match the whole number.
@@ -49,16 +53,16 @@ export default async function handler(req, res) {
       if (error || !Array.isArray(data)) throw new Error(unavailable);
       if (data.length > LIMIT) return review();
       const sameIssuer = data.filter(row => !state || !row.id_state || token(row.id_state) === state);
-      if (sameIssuer.length > 1) return review();
+      if (sameIssuer.length > 1) return review(sameIssuer);
       if (sameIssuer.length === 1) {
         const row = sameIssuer[0];
-        if (dob && row.date_of_birth && row.date_of_birth !== dob) return review();
+        if (dob && row.date_of_birth && row.date_of_birth !== dob) return review([row]);
         const nameConflicts = first && last && row.first_name && row.last_name &&
           (text(row.first_name).toLowerCase() !== first.toLowerCase() ||
            text(row.last_name).toLowerCase() !== last.toLowerCase());
         const issuerConfirmed = state && token(row.id_state) === state;
         const birthConfirmed = dob && row.date_of_birth === dob;
-        if (nameConflicts && !(issuerConfirmed && birthConfirmed)) return review();
+        if (nameConflicts && !(issuerConfirmed && birthConfirmed)) return review([row]);
         return respondWithMatch(row);
       }
     }
@@ -74,7 +78,7 @@ export default async function handler(req, res) {
         // Never pick a namesake or turn conflicting information into a walk-in.
         if (matching.length > 1 || !dob || row.date_of_birth !== dob ||
             (doc && row.id_number && token(row.id_number) !== doc) ||
-            (state && row.id_state && token(row.id_state) !== state)) return review();
+            (state && row.id_state && token(row.id_state) !== state)) return review(matching);
         return respondWithMatch(row);
       }
     }

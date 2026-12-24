@@ -62,19 +62,3 @@ export async function globalSendAllowed(client) {
   }
   return 'ok';
 }
-
-/** Prelude anti-fraud signals: the platform-set address and the user agent. */
-export function preludeSignalsFor(req) {
-  const h = req?.headers || {};
-  let ip = typeof h['x-real-ip'] === 'string' ? h['x-real-ip'].trim() : '';
-  if (!ip && typeof h['x-forwarded-for'] === 'string') {
-    const parts = h['x-forwarded-for'].split(',');
-    ip = parts[parts.length - 1].trim();
-  }
-  if (!ip) ip = req?.socket?.remoteAddress || '';
-  const ua = typeof h['user-agent'] === 'string' ? h['user-agent'].trim().slice(0, 512) : '';
-  const signals = {};
-  if (ip) signals.ip = ip;
-  if (ua) signals.user_agent = ua;
-  return signals;
-}

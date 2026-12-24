@@ -890,7 +890,7 @@ export default function NotificationCenter() {
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder={activeTab === 'notifications' ? 'Search Notifications Or Delivery Errors...' : 'Search TV Announcements...'}
+              placeholder={activeTab === 'notifications' ? 'Messages Or Errors' : 'TV Announcements'}
               aria-label={activeTab === 'notifications' ? 'Search Notifications' : 'Search TV Announcements'}
               className="cmd-input w-full pl-10 text-sm"
             />

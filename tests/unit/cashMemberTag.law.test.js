@@ -266,8 +266,11 @@ describe('2. every cage writer goes through cashMemberTag.js', () => {
 
   it('a writer that imports the helper uses it to decide or clean the tag', () => {
     for (const file of SOURCES.filter((f) => cashWriters(read(f)).length > 0 && IMPORTS_HELPER.test(read(f)))) {
-      expect(read(file), file).toMatch(/\b(resolveMemberCashTag|placeMemberTag|stripMemberTags)\(/);
+      expect(read(file), file).toMatch(/\b(resolveMemberCashTag|placeMemberTag|stripMemberTags|attachCompDeductedTag)\(/);
     }
+    // The comp writer keeps the tag through attachCompDeductedTag, which is built on the helper.
+    const rules = read('src/lib/commander/cashier/cashierSaleRules.js');
+    expect(rules.slice(rules.indexOf('export function attachCompDeductedTag'))).toMatch(/stripMemberTags\([\s\S]{0,200}placeMemberTag\(/);
   });
 });
 

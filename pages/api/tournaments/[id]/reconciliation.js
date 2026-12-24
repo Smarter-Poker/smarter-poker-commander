@@ -76,6 +76,10 @@ import {
   computeTournamentStaffTokePool,
   formatTournamentCurrencyAndFx,
 } from '../../../../src/lib/commander/tournamentOperationsWave8';
+import { DEALER_BONUS_NOTE, dealerBonusFiled, entryMoneyDue } from '../../../../src/lib/commander/tournamentBuyInSettlement';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { isReportable } from '../../../../src/lib/commander/w2gRules';
 
 let _supabase = null;
 function getSupabase() {
@@ -196,7 +200,7 @@ export function closeoutStandings(entries) {
     .filter(entry => Number(entry.finish_position) > 0 || Number(entry.payout_amount) > 0)
     .map(entry => ({
       entry_id: entry.id,
-      player_name: entry.profiles?.display_name || entry.player_name || 'Player',
+      player_name: entryPlayerName(entry),
       finish_position: Number(entry.finish_position) || null,
       payout_amount: money(entry.payout_amount),
       paid: isPaidOut(entry)
@@ -260,7 +264,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const live = allEntries.filter(e => !CANCELLED_STATUSES.includes(e.status));
   const cancelled = allEntries.filter(e => CANCELLED_STATUSES.includes(e.status));
   const entryById = new Map(allEntries.map(e => [String(e.id), e]));
-  const nameOf = (e) => e?.profiles?.display_name || e?.player_name || 'Player';
+  const nameOf = (e) => entryPlayerName(e);
 
   const totalEntries = live.length;
   const totalRebuys = live.reduce((s, e) => s + (Number(e.rebuy_count) || 0), 0);
@@ -288,19 +292,26 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const rebuyAmount = Math.max(0, Number(tournament.rebuy_amount) || 0);
   const addonAmount = Math.max(0, Number(tournament.addon_amount) || 0);
 
-  const expectedBuyins = money(totalEntries * (buyinAmount + buyinFee));
+  // What the field would pay at the listed price, and what each entry actually
+  // owed the cage after its discount or seat voucher (tournamentBuyInSettlement.js).
+  const listedBuyins = money(totalEntries * (buyinAmount + buyinFee));
+  const expectedBuyins = money(live.reduce((s, e) => s + entryMoneyDue(e, tournament), 0));
+  const paidEntryCount = live.filter(e => entryMoneyDue(e, tournament) > 0).length;
+  const expectedDealerBonus = money(live.reduce((s, e) => s + dealerBonusFiled(e), 0));
   const expectedRebuys = money(totalRebuys * rebuyAmount);
   const expectedAddons = money(totalAddons * addonAmount);
-  const expectedInTotal = money(expectedBuyins + expectedRebuys + expectedAddons);
+  const expectedInTotal = money(expectedBuyins + expectedRebuys + expectedAddons + expectedDealerBonus);
+  const listedInTotal = money(listedBuyins + expectedRebuys + expectedAddons);
 
-  const counts = { entries: totalEntries, rebuys: totalRebuys, addons: totalAddons };
+  // The cash above includes an alternate's money while they wait; the pool does not.
+  const counts = prizePoolCounts(live);
   const collectedPool = money(collectedPrizePool(tournament, counts));
   const bountyPool = money(collectedBountyPool(tournament, counts));
   const houseFees = money(totalEntries * buyinFee);
   const prizePool = money(effectivePrizePool(tournament, collectedPool));
   const overlay = money(Math.max(0, (Number(tournament.guaranteed_pool) || 0) - collectedPool));
 
-  const payoutTable = buildPayoutTable(tournament, prizePool, totalEntries);
+  const payoutTable = buildPayoutTable(tournament, prizePool, counts.entries);
   const paidPlaces = payoutTable.rows.filter(r => Number(r.amount) > 0).length;
 
   // ── Cash transactions ────────────────────────────────────────────────────
@@ -363,18 +374,27 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   // a price is configured so the bounty exceeds the buy-in and the shared
   // helper is clamping it, which would silently hide money.
   const sliceSum = money(collectedPool + bountyPool + houseFees);
-  if (Math.abs(sliceSum - expectedInTotal) > VARIANCE_EPSILON) {
+  if (Math.abs(sliceSum - listedInTotal) > VARIANCE_EPSILON) {
     add('PRIZE_SLICE_MISMATCH', 'error',
-      `Prize Pool Plus Bounty Pool Plus House Fees Is ${sliceSum.toLocaleString()} But The Gross Charge Is ${expectedInTotal.toLocaleString()}. Check The Bounty Amount Against The Buy-In.`,
-      { expected: expectedInTotal, actual: sliceSum, difference: money(sliceSum - expectedInTotal) });
+      `Prize Pool Plus Bounty Pool Plus House Fees Is ${sliceSum.toLocaleString()} But The Gross Charge Is ${listedInTotal.toLocaleString()}. Check The Bounty Amount Against The Buy-In.`,
+      { expected: listedInTotal, actual: sliceSum, difference: money(sliceSum - listedInTotal) });
   }
 
   // Buy-in row count against the field.
+  // An entry paid in several ways has a row for each, all naming that entry: the
+  // rows its own settlement wrote are one buy-in. A row beyond those is extra.
   const buyinRows = inRows.filter(t => t.kind === 'buyin');
-  if (buyinRows.length !== totalEntries) {
-    add('BUYIN_COUNT_MISMATCH', buyinRows.length < totalEntries ? 'error' : 'warning',
-      `${totalEntries} Entr${totalEntries === 1 ? 'y' : 'ies'} Recorded But ${buyinRows.length} Buy-In Cash Transaction${buyinRows.length === 1 ? '' : 's'} Found.`,
-      { expected: totalEntries, actual: buyinRows.length });
+  const rowsByEntry = new Map();
+  for (const t of buyinRows) if (t.entry_id) rowsByEntry.set(t.entry_id, (rowsByEntry.get(t.entry_id) || 0) + 1);
+  let buyinCount = buyinRows.length;
+  for (const [entryId, rows] of rowsByEntry) {
+    const legs = (entryById.get(entryId)?.metadata?.buyin_settlement?.legs || []).filter(leg => leg.kind === 'entry').length || 1;
+    buyinCount -= Math.min(rows, legs) - 1;
+  }
+  if (buyinCount !== paidEntryCount) {
+    add('BUYIN_COUNT_MISMATCH', buyinCount < paidEntryCount ? 'error' : 'warning',
+      `${paidEntryCount} Entr${paidEntryCount === 1 ? 'y' : 'ies'} Recorded But ${buyinCount} Buy-In Cash Transaction${buyinCount === 1 ? '' : 's'} Found.`,
+      { expected: paidEntryCount, actual: buyinCount });
   }
 
   const rebuyRows = inRows.filter(t => t.kind === 'rebuy');
@@ -523,11 +543,11 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
 
   if (w2gCandidates.length > 0) {
     add('W2G_REQUIRED', 'warning',
-      `${w2gCandidates.length} Finisher${w2gCandidates.length === 1 ? '' : 's'} Net More Than ${(5000).toLocaleString()} And Require A W-2G. Collect The Taxpayer Identification Number Before They Leave.`,
+      `${w2gCandidates.length} Finisher${w2gCandidates.length === 1 ? '' : 's'} Net ${(5000).toLocaleString()} Or More And Require A W-2G. Collect The Taxpayer Identification Number Before They Leave.`,
       { count: w2gCandidates.length });
   }
 
-  // Flagged W-2G payouts using IRS net profit > $5,000 rule (payout_amount - buyin_cost > 5000)
+  // Flagged W-2G payouts using the one W-2G rule (w2gRules.js)
   const w2gFlaggedPayouts = live
     .filter(e => Number(e.payout_amount) > 0)
     .map(e => {
@@ -545,7 +565,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
         payout_amount: gross,
         buyin_cost: buyinCost,
         net_profit: netProfit,
-        w2g_required: netProfit > 5000
+        w2g_required: isReportable('tournament_win', netProfit)
       };
     })
     .filter(r => r.w2g_required)
@@ -850,9 +870,10 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
         dealer_bonus_count: dealerBonusCount
       },
       expected_in: {
-        buyins: { count: totalEntries, unit: money(buyinAmount + buyinFee), amount: expectedBuyins },
+        buyins: { count: totalEntries, unit: money(buyinAmount + buyinFee), amount: expectedBuyins, listed: listedBuyins },
         rebuys: { count: totalRebuys, unit: money(rebuyAmount), amount: expectedRebuys },
         addons: { count: totalAddons, unit: money(addonAmount), amount: expectedAddons },
+        dealer_bonus: expectedDealerBonus,
         total: expectedInTotal
       },
       derivation: {
@@ -914,6 +935,8 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       wave5_chip_inventory: wave5ChipInventory,
       wave5_overlay_forecast: wave5OverlayForecast,
       wave5_owner_pnl: wave5OwnerPnl,
+      // What the room typed, so the form reopens with it (the two above are results).
+      wave5_saved_inputs: { cage_shift: shiftCfg, owner_pnl: pnlCfg },
       wave6_audit_binder: wave6AuditBinder,
       wave6_bsf_forfeitures: wave6BsfForfeitures,
       wave6_integrity_anomalies: wave6IntegrityAnomalies,
@@ -1000,6 +1023,7 @@ async function loadTransactions(tournament, tournamentId, entryById) {
     let kind = row.type;
     if (/^Tournament Rebuy/i.test(noteBody(notes))) kind = 'rebuy';
     else if (/^Tournament Add-?on/i.test(noteBody(notes))) kind = 'addon';
+    else if (noteBody(notes).startsWith(DEALER_BONUS_NOTE)) kind = 'dealer_bonus';
     else if (row.type === 'buy_in') kind = 'buyin';
     else if (row.type === 'add_on') kind = 'addon';
     else if (row.type === 'cash_out') kind = 'payout';

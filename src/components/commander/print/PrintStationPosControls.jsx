@@ -11,6 +11,7 @@
  *  4. Failed-Receipt Recovery Queue & Local Print Audit History with *** REPRINT ***
  *  5. Collapsible First-Time Star TSP100IIIW Wi-Fi Setup Guide
  */
+import { copyText } from '../../../lib/commander/copyText';
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import {
@@ -267,8 +268,16 @@ export default function PrintStationPosControls({
   const checkDeskRoutes = async () => {
     setCheckingDesks(true);
     try {
-      const hosts = [...new Set(deskRoutes.map(({ host }) => host).filter(Boolean))];
-      const statuses = await Promise.all(hosts.map(async (host) => [host, await getLanPrinterStatus(host)]));
+      // An empty desk override means the default station (including Bluetooth).
+      const hosts = [...new Set(deskRoutes.map(({ host }) => host))];
+      const statuses = await Promise.all(hosts.map(async host => {
+        try {
+          const status = await getLanPrinterStatus(host, host === printerInfo?.host ? printerInfo.port : undefined);
+          return [host, status || { ok: false }];
+        } catch {
+          return [host, { ok: false }];
+        }
+      }));
       setDeskHealth(Object.fromEntries(statuses));
     } finally {
       setCheckingDesks(false);
@@ -411,12 +420,10 @@ export default function PrintStationPosControls({
   const handleCopyDiagnosticReport = async () => {
     try {
       const report = await buildSanitizedPrintDiagnostics({ includeLiveProbe: true, includeNetworkDiag: true });
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
-        setCopiedReport(true);
-        onToast?.({ type: 'success', text: 'Sanitized Printer Diagnostic Report Copied (Zero PII).' });
-        setTimeout(() => setCopiedReport(false), 2500);
-      }
+      if (!await copyText(JSON.stringify(report, null, 2))) throw new Error('Clipboard Unavailable');
+      setCopiedReport(true);
+      onToast?.({ type: 'success', text: 'Sanitized Printer Diagnostic Report Copied (Zero PII).' });
+      setTimeout(() => setCopiedReport(false), 2500);
     } catch {
       onToast?.({ type: 'error', text: 'Could Not Copy Printer Diagnostic Report.' });
     }
@@ -461,16 +468,18 @@ export default function PrintStationPosControls({
       });
       const json = await res.json().catch(() => null);
       const cpUrl = apiData(json)?.cloudprnt_url;
-      if (res.ok && cpUrl) {
+      if (res.ok && json?.success === true && cpUrl) {
         setCloudPrntUrl(cpUrl);
         updatePosSetting({ cloudPrntEnabled: true });
-        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText(cpUrl).catch(() => {});
-        }
-        onToast?.({ type: 'success', text: 'Star CloudPRNT URL Generated And Copied.' });
+        const copied = await copyText(cpUrl);
+        onToast?.(copied
+          ? { type: 'success', text: 'Star CloudPRNT URL Generated And Copied.' }
+          : { type: 'error', text: 'URL Generated. Copy Blocked. Select The URL Below.' });
       } else {
         onToast?.({ type: 'error', text: json?.error?.message || json?.error || 'Manager Permission Required For CloudPRNT Setup.' });
       }
+    } catch {
+      onToast?.({ type: 'error', text: 'Could Not Confirm CloudPRNT Setup. Check The Printer Before Retrying.' });
     } finally {
       setCloudPrntBusy(false);
     }
@@ -1368,7 +1377,7 @@ export default function PrintStationPosControls({
               {checkingDesks ? 'Checking Desk Printers...' : 'Check Desk Printers'}
             </SatinButton>
           </div>
-          <ul className="space-y-1 text-xs">
+          <ul aria-live="polite" className="space-y-1 text-xs">
             {deskRoutes.map(({ role, label, host }) => {
               const status = deskHealth[host];
               const attention = status?.paperOut || status?.paperLow || status?.coverOpen || status?.cutterError;
@@ -1377,7 +1386,7 @@ export default function PrintStationPosControls({
                   <span>{label} · {host || printerInfo?.name || 'Browser Print Service'}</span>
                   <span className={attention || (status?.ok && status.online === false) ? 'text-[#FCA5A5]' : 'text-[#BDD0E2]'}>
                     {attention ? 'Printer Needs Attention' : (status?.ok && status.online === false) ? 'Printer Offline'
-                      : status?.online ? 'Printer Online' : 'Hardware Status Unverified'}
+                      : status?.ok && status.online ? 'Printer Online' : status ? 'Printer Check Unavailable' : 'Hardware Status Unverified'}
                   </span>
                 </li>
               );
@@ -1557,7 +1566,7 @@ export default function PrintStationPosControls({
                   maxLength={280}
                   value={disclaimerDraft}
                   onChange={(e) => setDisclaimerDraft(e.target.value)}
-                  placeholder="Management Reserves The Right To Modify Or Cancel This Event."
+                  placeholder="Enter Event Terms"
                   className="w-full rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                 />
               </div>
@@ -1571,7 +1580,7 @@ export default function PrintStationPosControls({
                   maxLength={280}
                   value={mediaReleaseDraft}
                   onChange={(e) => setMediaReleaseDraft(e.target.value)}
-                  placeholder="Player Consents To Event Photography And Video Coverage."
+                  placeholder="Enter Consent Text"
                   className="w-full rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                 />
               </div>

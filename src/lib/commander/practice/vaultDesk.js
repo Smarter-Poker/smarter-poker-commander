@@ -3,15 +3,15 @@
  * markers (the rules of pages/api/cashier/vault-markers.js). As in the real
  * cage a marker and its repayment move the vault's receivables, not the ledger.
  */
-import { roundMoney } from '../cageReport';
 import {
   DEFAULT_DROP_TOLERANCE_USD, DEFAULT_MARKER_DUAL_SIGNOFF_USD, DEFAULT_VAULT_DENOMINATIONS,
   calculateVaultBalance, computeMarkerAgeing, evaluateMarkerRequest, reconcileDropBox,
 } from '../cageVault';
 import {
-  MARKER_PAYMENT_METHODS, MAX_DROP_RECONCILIATIONS, MAX_MARKER_AMOUNT_USD, MAX_MONEY_USD, MAX_OPEN_MARKERS, boundedMoney,
-  findPlayerOutstandingUsd, isOpenMarker, normalizeLookupName, resolveServerMarkerLimit, sanitizeChipCounts, trimMarkerLedger,
+  VALID_PAYMENT_METHODS, MAX_DROP_RECONCILIATIONS, MAX_MARKER_AMOUNT_USD, MAX_MONEY_USD, MAX_OPEN_MARKERS, boundedMoney,
+  findPlayerOutstandingUsd, isOpenMarker, normalizeLookupName, roundMoney, resolveServerMarkerLimit, sanitizeChipCounts, trimMarkerLedger,
 } from '../markerRules';
+import { VAULT_KEYED_ACTIONS, findVaultReplay, readVaultRequestKey, stampVaultRequest } from '../cashier/vaultRequestKeys';
 import { evaluateMemberExclusionRecord } from '../selfExclusionGuard';
 import { DAY_MS, PRACTICE_MANAGER, PRACTICE_PIN, PRACTICE_VENUE_ID, nameOf, ok, refuse, text } from './answers';
 
@@ -135,7 +135,7 @@ export function vaultDesk(room) {
     if (amount > marker.remaining_usd) return refuse(400, 'Repayment Amount Exceeds Remaining Marker Balance');
     const method = String(body.payment_method ?? 'cash').trim().toLowerCase();
     const repayment = {
-      id: newId(), amount_usd: amount, payment_method: MARKER_PAYMENT_METHODS.has(method) ? method : 'cash', business_date: today, recorded_by: actor, recorded_at: at(), note: text(body.note, 300),
+      id: newId(), amount_usd: amount, payment_method: VALID_PAYMENT_METHODS.has(method) ? method : 'cash', business_date: today, recorded_by: actor, recorded_at: at(), note: text(body.note, 300),
       ...(marker.member_id ? {} : { identity_confirmed_by: actor }),
     };
     marker.repaid_usd = roundMoney(marker.repaid_usd + amount);
@@ -146,7 +146,19 @@ export function vaultDesk(room) {
   }
 
   const actions = { update_vault: saveCount, reconcile_drop: recordDrop, issue_marker: issueMarker, repay_marker: repayMarker };
-  const workVault = (body) => (Object.hasOwn(actions, body.action) ? actions[body.action](body) : refuse(400, 'Invalid Vault Or Marker Action'));
+  /** One press is one record: the key is kept on the record it made, as the real route keeps it (vaultRequestKeys.js). */
+  function workVault(body, headers) {
+    const { action } = body;
+    const { key, invalid } = readVaultRequestKey({ headers, body });
+    if (invalid || (VAULT_KEYED_ACTIONS.has(action) && !key)) return refuse(400, 'Refresh The Cashier Before Recording This', 'IDEMPOTENCY_KEY_REQUIRED');
+    const before = findVaultReplay({ key, action, body, drops: state.drops, markers: state.markers });
+    if (before && !before.same) return refuse(409, 'This Request Was Already Used For Another Vault Entry', 'IDEMPOTENCY_KEY_REUSED');
+    if (before) return ok({ venue_id: PRACTICE_VENUE_ID, business_date: today, ...snapshot(), ...before.record }, { replayed: true });
+    if (!Object.hasOwn(actions, action)) return refuse(400, 'Invalid Vault Or Marker Action');
+    const answer = actions[action](body);
+    if (answer.body.success) stampVaultRequest({ key, action, body, nextDrops: state.drops, nextMarkers: state.markers, responseExtras: answer.body.data });
+    return answer;
+  }
 
   return { readVault, workVault, vault: state };
 }

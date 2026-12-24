@@ -4,6 +4,7 @@
  * ledger moves only when the cashier records the fill or the sale itself.
  */
 import { roundMoney } from '../cageReport';
+import { evaluateMemberStatusOrNotes } from '../cashier/cashierSaleRules';
 import { ledgerNameKey, memberNamesToMatch } from '../cageTitle31';
 import {
   DUAL_SIGNOFF_THRESHOLD, MAX_STORED_TICKETS, MAX_TICKET_AMOUNT, MIN_TICKET_AMOUNT, VALID_TICKET_TYPES, advanceFillTicket, sanitizeBreakdown,
@@ -17,7 +18,7 @@ const SEAL = 'practice-seal-not-real';
 const STATUS = { requested: 'pending', racked: 'acknowledged', delivered: 'resolved', cancelled: 'cancelled' };
 
 export function chipTickets(room) {
-  const { members, cashier, dealers, at, newId, findMember, finish } = room;
+  const { members, cashier, dealers, now, at, newId, findMember, finish } = room;
   const actor = cashier.display_name;
   const state = { tickets: [], orders: [] };
   const newest = (rows) => [...rows].sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -143,6 +144,8 @@ export function chipTickets(room) {
     const denominations = normalizeDenominations(body.denominations);
     const total = computeDenominationTotal(denominations) || Number(body.total_amount) || 0;
     if (!(total > 0 && total <= MAX_PREORDER_TOTAL)) return refuseCoded(400, 'VALIDATION_ERROR', 'Valid Chip Denomination Breakdown Or Positive Amount Is Required');
+    const barred = evaluateMemberStatusOrNotes(member, now());
+    if (barred) return barred;
     const table = Number.parseInt(body.table_number, 10);
     const seat = Number.parseInt(body.seat_number, 10);
     const order = newOrder(player, member, denominations, { total_amount: total, table_number: table > 0 ? table : 0, seat_number: seat > 0 ? seat : null, notes: text(body.notes, 180), priority: total >= 1000 ? 'urgent' : 'high' });

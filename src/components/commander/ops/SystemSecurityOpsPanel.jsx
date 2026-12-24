@@ -188,7 +188,7 @@ export default function SystemSecurityOpsPanel() {
 
       {/* 1. First-Party Web Vitals & Slow-API Telemetry */}
       <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
-        <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-3">
+        <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-[#1054AE]/10 rounded-lg flex items-center justify-center">
               <Activity className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
@@ -202,14 +202,14 @@ export default function SystemSecurityOpsPanel() {
             <button
               type="button"
               onClick={refreshPerf}
-              className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-white hover:border-[#1054AE] inline-flex items-center gap-1.5"
+              className="min-h-11 px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-white hover:border-[#1054AE] inline-flex items-center gap-1.5"
             >
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> Refresh
             </button>
             <button
               type="button"
               onClick={() => setPerf(clearPerfSnapshot())}
-              className="px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#BDD0E2] hover:text-white"
+              className="min-h-11 px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#BDD0E2] hover:text-white"
             >
               Clear
             </button>

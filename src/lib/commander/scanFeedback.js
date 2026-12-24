@@ -444,7 +444,11 @@ function scanOwner(staff) {
   return staff?.venue_id && id ? JSON.stringify([String(staff.venue_id), String(id)]) : null;
 }
 
-export function stashPendingAamvaMember(fields, staff) {
+/**
+ * `pictures` is a flatbed read: the ID photo and portrait travel in memory with
+ * the details, so nobody has to scan the same card twice.
+ */
+export function stashPendingAamvaMember(fields, staff, pictures = null) {
   clearPendingId();
   const owner = scanOwner(staff);
   if (typeof window === 'undefined' || !fields || !owner) return false;
@@ -453,15 +457,32 @@ export function stashPendingAamvaMember(fields, staff) {
     'id_expiry', 'address_street', 'address_city', 'address_state', 'address_zip']) {
     if (typeof fields[key] === 'string') form[key] = fields[key];
   }
-  pendingId = { owner, fields: form, expiresAt: Date.now() + PENDING_AAMVA_TTL_MS };
+  pendingId = { owner, fields: form, pictures: pictures?.images ? pictures : null, expiresAt: Date.now() + PENDING_AAMVA_TTL_MS };
   expiryTimer = setTimeout(clearPendingId, PENDING_AAMVA_TTL_MS);
   return true;
 }
 
-export function consumePendingAamvaMember(staff) {
+/** The whole waiting scan, as Add Member's `initialIdData`, once. */
+export function consumePendingIdScan(staff) {
   const pending = pendingId;
   clearPendingId();
-  return pending && pending.owner === scanOwner(staff) && pending.expiresAt > Date.now() ? pending.fields : null;
+  if (!pending || pending.owner !== scanOwner(staff) || pending.expiresAt <= Date.now()) return null;
+  const pictures = pending.pictures;
+  return {
+    fields: pending.fields,
+    meta: {},
+    source: 'scanner',
+    ...(pictures ? {
+      idImages: pictures.images,
+      portraitPhotoUrl: pictures.portraitPhotoUrl || null,
+      portraitQuality: pictures.portraitQuality || null,
+      flatbedSide: pictures.sideKey || null,
+    } : {}),
+  };
+}
+
+export function consumePendingAamvaMember(staff) {
+  return consumePendingIdScan(staff)?.fields || null;
 }
 
 let pendingWorldHubProfile = null;
@@ -564,6 +585,7 @@ export default {
   evaluateMemberScanAlerts,
   stashPendingAamvaMember,
   consumePendingAamvaMember,
+  consumePendingIdScan,
   stashPendingWorldHubProfile,
   consumePendingWorldHubProfile,
   recordScanTelemetry,

@@ -23,7 +23,10 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, deriveSessionSubkey } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessRole, DISPLAY_ROLES } from '../../../src/lib/commander/roleGuard';
-import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { applyRateLimit, LIMITS, provenCallerKey } from '../../../src/lib/apiRateLimit';
+import { countedCaller } from '../../../src/lib/requestPace/sharedAddressRoom.mjs';
+import { TV_PAIR_POLL_LIMIT, TV_PAIR_POLL_ROOM_LIMIT } from '../../../src/lib/requestPace/publicRoomBudget.mjs';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { logAction } from '../../../src/lib/commander/audit';
@@ -156,18 +159,13 @@ function timingSafeHexEqual(a, b) {
 }
 
 export function extractClientIp(req) {
-  const xff = req?.headers?.['x-forwarded-for'];
-  let raw = '';
-  if (typeof xff === 'string' && xff.trim()) {
-    raw = xff.split(',')[0].trim();
-  } else if (Array.isArray(xff) && xff.length > 0) {
-    raw = String(xff[0]).split(',')[0].trim();
-  } else if (typeof req?.headers?.['x-real-ip'] === 'string' && req.headers['x-real-ip'].trim()) {
-    raw = req.headers['x-real-ip'].trim();
-  } else if (typeof req?.socket?.remoteAddress === 'string') {
-    raw = req.socket.remoteAddress.trim();
-  }
-  return raw.replace(/^::ffff:/i, '').toLowerCase();
+  // The limiter's rule: x-real-ip, else the rightmost forwarded hop. The
+  // leftmost X-Forwarded-For value is whatever the caller wrote, and a TV
+  // beacon is unauthenticated: reading it let a caller choose which room's
+  // network its beacon appeared to be on.
+  const raw = trustedClientAddress(req);
+  if (!raw || raw === 'unknown') return '';
+  return String(raw).trim().replace(/^::ffff:/i, '').toLowerCase();
 }
 
 export function computeNetworkHash(req) {
@@ -1453,13 +1451,21 @@ async function handleRedeemInvite(req, res, body) {
   });
 }
 
+/** The TV pairing poll's cap: one proven caller at one TV's pace, anyone else by address at a room of TVs. */
+function applyTvPairPollLimit(req, res) {
+  const caller = countedCaller(req, { limit: TV_PAIR_POLL_LIMIT, roomLimit: TV_PAIR_POLL_ROOM_LIMIT }, provenCallerKey(req));
+  return applyRateLimit(caller.request, res, caller.limit);
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
   try {
     if (req.method === 'GET') {
       if (req.query.code !== undefined || req.query.device_id !== undefined) {
-        if (!applyRateLimit(req, res, LIMITS.auth)) return;
+        // A waiting TV polls every TV_PAIR_POLL_MS; a room powers on many at
+        // once behind one address (src/lib/requestPace/publicRoomBudget.mjs).
+        if (!applyTvPairPollLimit(req, res)) return;
         return await handlePollGet(req, res);
       }
       if (!applyRateLimit(req, res, LIMITS.read)) return;
@@ -1470,8 +1476,9 @@ export default async function handler(req, res) {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const action = String(body.action || '').trim().toLowerCase();
       if (action) {
-        // Poll runs every 3s on a waiting TV, so use read limit for poll and write limit for mutations.
-        if (!applyRateLimit(req, res, action === 'poll' ? LIMITS.read : LIMITS.write)) return;
+        // Poll runs every TV_PAIR_POLL_MS on a waiting TV and shares the GET
+        // poll's cap; every other action is a write.
+        if (action === 'poll' ? !applyTvPairPollLimit(req, res) : !applyRateLimit(req, res, LIMITS.write)) return;
 
         if (action === 'announce') return await handleAnnounce(req, res, body);
         if (action === 'poll') return await handlePoll(req, res, body);

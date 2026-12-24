@@ -710,7 +710,7 @@ export default function ScannerHardwarePanel() {
                 disabled={directSerialStatus === 'connecting'}
                 onClick={handleToggleDirectSerial}
               >
-                {directSerialStatus === 'connected' ? 'Disconnect Serial' : 'Connect Serial Scanner'}
+                {directSerialStatus === 'connected' ? 'Disconnect Serial' : directSerialStatus === 'connecting' ? 'Connecting Scanner' : 'Connect Serial Scanner'}
               </SatinButton>
             )}
           </div>

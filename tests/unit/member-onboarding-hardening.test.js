@@ -1059,7 +1059,8 @@ describe('6. AddMemberModal.jsx & pages/commander/members.js Hardening Contracts
     expect(modalSrc).not.toMatch(/meta\?\.via\s*!==\s*'face'/);
     expect(modalSrc).toMatch(/AUTHORITATIVE_BARCODE_FIELDS/);
     expect(modalSrc).toMatch(/Front ID Photo Captured\. Using Verified Back Barcode Details\./);
-    expect(modalSrc).toMatch(/decoded\.orientation\s*===\s*'rotated180'\s*&&\s*rendered\.rotated180Canvas/);
+    expect(modalSrc).toContain('readFlatbedId(flatbed');
+    expect(readRepo('src/lib/commander/flatbedIdScan.js')).toMatch(/rotated && rendered\.rotated180Canvas/);
     expect(modalSrc).toMatch(/if\s*\(enrollmentCompleteRef\.current\s*\|\|\s*stepRef\.current\s*!==\s*1\)\s*return;/);
     expect(modalSrc).toMatch(/useDebounce\(profileQuery,\s*250\)/);
     expect(modalSrc).toMatch(/Phone Number Must Be 15 Digits Or Fewer/);
@@ -1069,7 +1070,7 @@ describe('6. AddMemberModal.jsx & pages/commander/members.js Hardening Contracts
   });
 
   it('pages/commander/members.js uses rotated180Canvas on flatbed, wires onPrepareIdCapture/onReleaseFaceReader to MemberDetailPanel, and syncs enrolled members immediately', () => {
-    expect(membersPageSrc).toMatch(/decoded\.orientation\s*===\s*'rotated180'\s*&&\s*rendered\.rotated180Canvas/);
+    expect(membersPageSrc).toContain('readFlatbedId(flatbed');
     expect(membersPageSrc).toMatch(/onPrepareIdCapture=\{handlePrepareIdCapture\}/);
     expect(membersPageSrc).toMatch(/onReleaseFaceReader=\{handleReleaseFaceReader\}/);
     expect(membersPageSrc).toMatch(/onMemberSynced=\{handleMemberSynced\}/);

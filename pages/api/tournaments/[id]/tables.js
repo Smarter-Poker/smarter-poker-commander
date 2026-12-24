@@ -30,6 +30,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { notifySeatTables } from '../../../../src/lib/commander/seatTableSync';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import {
   planZoneAwareTableBreakOrder,
@@ -461,6 +462,8 @@ async function handleAssign(req, res, tournament, venueId, staff) {
     req
   });
 
+  notifySeatTables({ venueId, tournamentId: tournament.id, tables: updated.map(t => t.table_number), reason: 'table_assigned' });
+
   const shortfall = requested > 0 && totalAssigned < requested;
   return res.status(200).json({
     success: errors.length === 0,
@@ -594,6 +597,8 @@ async function handleRelease(req, res, tournament, venueId, staff) {
       console.warn(`[tournaments/tables] Seat cleanup for table ${tableNumber} failed:`, seatErr.message);
     }
   }
+
+  notifySeatTables({ venueId, tournamentId: tournament.id, tables: released, reason: 'table_released' });
 
   const remaining = mine.length - released.length;
 

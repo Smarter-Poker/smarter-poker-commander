@@ -63,6 +63,12 @@ export async function reverseTransaction(txId, type, details, actionLabel, staff
             setSelectedPlayer(prev => prev?.id === patchJson.prepaid_member_id ? { ...prev, time_balance_minutes: patchJson.prepaid_balance } : prev);
           }
         } else {
+          if (patchJson.comp_restored_member_id && Number.isFinite(Number(patchJson.comp_restored_balance))) {
+            setSelectedPlayer(prev => prev?.id === patchJson.comp_restored_member_id ? { ...prev, comp_balance: Number(patchJson.comp_restored_balance) } : prev);
+          }
+          if (patchJson.time_returned_member_id) {
+            setSelectedPlayer(prev => prev?.id === patchJson.time_returned_member_id ? { ...prev, time_balance_minutes: Number(patchJson.time_returned_balance) || 0 } : prev);
+          }
           // 2. ONLY AFTER PATCH succeeded: write the void audit record
           const voidRes = await commanderFetch('/api/commander/cashier', {
             method: 'POST',
@@ -137,6 +143,7 @@ export async function reverseTransaction(txId, type, details, actionLabel, staff
           status: 'voided',
         });
         fetchData();
+        broadcastChange('cashier');
         broadcastChange('members');
       } catch (err) {
         console.warn('Void error:', err);

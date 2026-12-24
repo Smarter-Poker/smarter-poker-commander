@@ -8,11 +8,9 @@
  * read-then-write pattern that put duplicate seat assignments into production
  * in the first place. Use claimOpenSeat().
  *
- * promoteNextAlternate(supabase, tournament, options):
- *   Seats the longest-waiting alternate into an open seat. Returns the
- *   promoted entry (with table/seat) or null when there is no alternate or
- *   no open seat. Used by eliminate.js to auto-fill a freed seat while
- *   registration is still open, TableCaptain-waitlist style.
+ * REMOVED 2026-12-23: promoteNextAlternate(). A bust or a cancellation seated the
+ * next alternate by itself. The Tournament Director seats alternates, from the
+ * ordered list, through entries/[entryId]/promote. See alternateQueue.js.
  */
 
 /**
@@ -73,43 +71,6 @@ export async function claimOpenSeat(supabase, tournamentId, entryId, expectedSta
   const row = Array.isArray(data) ? data[0] : data;
   if (!row || row.table_number == null || row.seat_number == null) return null;
   return { table_number: row.table_number, seat_number: row.seat_number };
-}
-
-export async function promoteNextAlternate(supabase, tournament) {
-  const { data: alternates, error: altErr } = await supabase
-    .from('commander_tournament_entries')
-    .select('id, player_id, player_name, registered_at, created_at')
-    .eq('tournament_id', tournament.id)
-    .eq('status', 'alternate')
-    .order('registered_at', { ascending: true, nullsFirst: false })
-    .order('created_at', { ascending: true })
-    .limit(1);
-
-  if (altErr) {
-    console.warn('[tournamentSeating] Alternate lookup failed:', altErr.message || altErr);
-    return null;
-  }
-
-  const next = alternates && alternates[0];
-  if (!next) return null;
-
-  // Atomic claim: status is checked and the seat is taken in one statement,
-  // so a second promotion racing this one gets a different seat (or nothing).
-  const seat = await claimOpenSeat(supabase, tournament.id, next.id, 'alternate');
-  if (!seat) return null;
-
-  const { data: promoted, error: promotedErr } = await supabase
-    .from('commander_tournament_entries')
-    .select()
-    .eq('id', next.id)
-    .maybeSingle();
-
-  if (promotedErr) {
-    console.warn('[tournamentSeating] Promoted entry readback failed:', promotedErr.message || promotedErr);
-    return null;
-  }
-
-  return promoted || null;
 }
 
 // The Director seat picker posts the physical table ID from the room map.

@@ -34,7 +34,7 @@ import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
 import { useTvScreen } from '../../src/lib/commander/tvScreen';
 import { requestElementFullscreen } from '../../src/lib/commander/tvViewportFit';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinBadge } from '../../src/components/commander/shared/Satin';
 
 const GAMES_PER_PAGE = 6;
 
@@ -348,14 +348,14 @@ export default function LobbyDisplay() {
         className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col">
 
         {/* Header */}
-        <div className="cmd-device-band bg-[#0C55C0] px-8 py-4 flex items-center justify-between flex-shrink-0">
+        <div className="cmd-device-band bg-[#0C55C0] px-3 py-3 md:px-8 md:py-4 flex flex-col md:flex-row md:items-center gap-2 justify-between flex-shrink-0">
           <div className="flex items-center gap-4">
             {isPreview && <DisplayPreviewBackButton />}
             {logoUrl && (
               <img src={logoUrl} alt={clubName || 'Club Logo'} className="w-12 h-12 rounded-xl object-contain bg-white/10 p-1" />
             )}
             <div>
-              <h1 className="text-3xl font-bold tracking-tight text-white">
+              <h1 className="text-xl md:text-3xl font-bold tracking-tight text-white break-words">
                 {clubName && clubName !== 'Poker Room'
                   ? `${clubName} - ${t(lang, 'nowPlaying', 'Now Playing')}`
                   : t(lang, 'liveLobby', 'Live Lobby')}
@@ -372,7 +372,7 @@ export default function LobbyDisplay() {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-4 justify-between">
             <div
               role="group"
               aria-label="Language Selector"
@@ -395,7 +395,7 @@ export default function LobbyDisplay() {
                 </SatinButton>
               ))}
             </div>
-            <p className="text-4xl font-mono font-bold tabular-nums text-white">
+            <p className="text-2xl md:text-4xl font-mono font-bold tabular-nums text-white">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
             </p>
           </div>
@@ -410,10 +410,10 @@ export default function LobbyDisplay() {
         )}
 
         {/* Main Content */}
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden">
 
           {/* Left: Running Games */}
-          <div className="flex-1 p-6 overflow-y-auto" tabIndex={0} role="region" aria-label="Lobby Board">
+          <div className="shrink-0 md:flex-1 p-3 md:p-6 md:overflow-y-auto" tabIndex={0} role="region" aria-label="Lobby Board">
             {loading ? (
               <div className="h-full flex items-center justify-center">
                 <div className="text-center">
@@ -424,7 +424,7 @@ export default function LobbyDisplay() {
             ) : visibleGameGroups.length === 0 ? (
               <div className="h-full flex items-center justify-center">
                 <div className="text-center">
-                  <p className="text-4xl font-bold text-[#A9BDD1] mb-2">{t(lang, 'noGamesRunning', 'No Games Running')}</p>
+                  <p className="text-xl md:text-4xl font-bold text-[#A9BDD1] mb-2">{t(lang, 'noGamesRunning', 'No Games Running')}</p>
                   <p className="text-lg text-[#BDD0E2]/60">{t(lang, 'checkBackSoon', 'Check Back Soon Or Join The Waitlist At The Kiosk')}</p>
                 </div>
               </div>
@@ -436,7 +436,7 @@ export default function LobbyDisplay() {
                   return (
                     <div key={gameName} className="rounded-xl border border-[#445E77]/60 bg-[#0A1829] overflow-hidden">
                       {/* Game Header */}
-                      <div className="px-6 py-3 flex items-center justify-between"
+                      <div className="px-3 md:px-6 py-3 flex flex-wrap items-center justify-between"
                         style={{ backgroundColor: `${color}22` }}>
                         <div className="flex items-center gap-3">
                           <div className="w-4 h-4 rounded-full" style={{ backgroundColor: color }} />
@@ -493,7 +493,7 @@ export default function LobbyDisplay() {
           </div>
 
           {/* Right Sidebar: High Hand + Waitlist + Tournaments + Scan-To-Join QR */}
-          <div className="w-88 border-l border-[#445E77]/60 bg-[#0A1829]/80 flex flex-col justify-between overflow-y-auto" style={{ width: 340 }}>
+          <div className="shrink-0 w-full md:w-[340px] md:border-l border-[#445E77]/60 bg-[#0A1829]/80 flex flex-col justify-between md:overflow-y-auto">
             <div>
               {/* Live High Hand Banner */}
               <div className="p-4 border-b border-[#445E77]/60 bg-[#0C55C0]/15">
@@ -556,9 +556,9 @@ export default function LobbyDisplay() {
                         <div key={item.id} className="bg-[#040D18] border border-[#445E77]/40 rounded-lg p-3" data-testid={`lobby-tournament-${item.id}`}>
                           <p className="text-sm font-semibold text-white truncate">{item.name}</p>
                           <div className="flex items-center justify-between gap-2 mt-1.5 flex-wrap">
-                            <SatinChip selected={true} tone={badge.tone} className="min-h-[26px] px-2.5 py-0.5 text-[11px] font-bold pointer-events-none">
+                            <SatinBadge tone={badge.tone} className="min-h-[26px] px-2.5 py-0.5 text-[11px] font-bold pointer-events-none">
                               {badge.label}
-                            </SatinChip>
+                            </SatinBadge>
                             {item.buyin_amount && (
                               <span className="text-xs text-[#BDD0E2]">${item.buyin_amount}+${item.buyin_fee || 0}</span>
                             )}

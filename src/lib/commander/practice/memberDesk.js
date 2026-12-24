@@ -1,12 +1,15 @@
 /** Cards, search, seats and the station settings of the practice room. */
+import { isIdExpired } from '../memberIdExpiry';
 import { tableMembershipFields } from '../tableVenuePolicy';
 import { DUAL_CUSTODY, MEMBER_ID_RE, PRACTICE_PIN, PRACTICE_ROOM_NAME, PRACTICE_VENUE_ID, nameOf, notInPractice, ok, refuse } from './answers';
 
 const CARD_SETTINGS = ['member_card_theme', 'member_card_default_copies'];
+/** What the Scan Or Enter ID window saves about an ID. */
+const ID_DETAILS = ['id_type', 'id_number', 'id_state', 'id_expiry', 'date_of_birth', 'first_name', 'last_name', 'address'];
 const BANNED = 'Member Is Banned From This Venue';
 
 export function memberDesk(room) {
-  const { members, cashier, tables, sessions, now, at, newId, findMember, finish } = room;
+  const { members, cashier, tables, sessions, now, today, at, newId, findMember, finish } = room;
   const cardSettings = {};
   const seatOf = (m) => sessions.find((s) => s.member_id === m.id) || null;
 
@@ -78,6 +81,19 @@ export function memberDesk(room) {
     const m = findMember(id);
     if (!m) return MEMBER_ID_RE.test(id) ? refuse(404, 'Member Not Found') : notInPractice();
     if (method === 'GET' && !action) return ok({ member: { ...m } });
+    // Capture Updated ID. A picture taken here is of a real ID: it is dropped, never kept.
+    if (method === 'POST' && action === 'id-images' && (body.front || body.back)) {
+      return ok({ member_id: m.id, has_front: Boolean(body.front), has_back: Boolean(body.back) });
+    }
+    if (method === 'PUT' && !action) {
+      const keys = Object.keys(body).filter((key) => key !== 'venue_id');
+      if (!keys.length || keys.some((key) => !ID_DETAILS.includes(key))) return notInPractice();
+      if (body.id_expiry && isIdExpired(body.id_expiry, today)) return refuse(403, 'This ID Is Expired. An Owner Or Supervisor Must Save It.', 'ID_EXPIRED_OVERRIDE_REQUIRED');
+      keys.forEach((key) => { m[key] = body[key]; });
+      m.id_expired = isIdExpired(m.id_expiry, today);
+      finish();
+      return ok({ member: { ...m } });
+    }
     if (method === 'POST' && action === 'rotate-qr') {
       if (m.is_banned) return refuse(403, `Cannot Issue Replacement Card: ${BANNED}`, 'MEMBER_BANNED');
       const revoked_qr = m.qr_code;

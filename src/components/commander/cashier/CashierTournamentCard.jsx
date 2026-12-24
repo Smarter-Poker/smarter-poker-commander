@@ -1,7 +1,7 @@
 /** One open tournament: enter, re-enter, rebuy, add on, or open full registration. */
 import { Loader2, Trophy, ExternalLink, RefreshCw, PlusCircle } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
-import { staysInPractice } from './cashierPageBasics';
+import { staysInPractice } from './staysInPractice';
 import dlg from './CashierDialogs.module.css';
 
 export default function CashierTournamentCard({

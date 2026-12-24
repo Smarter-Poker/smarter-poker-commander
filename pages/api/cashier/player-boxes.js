@@ -330,7 +330,16 @@ export default async function handler(req, res) {
     // venue, and a later request cannot change or clear it. A box with no
     // member carries a name only: money leaves it, and a member is attached to
     // it, only after the cashier says they confirmed whose box it is.
-    const existingBox = matchIndex >= 0 ? currentBoxes[matchIndex] : null;
+    //
+    // A closed box belongs to nobody (2026-12-23). Its last holder was paid out,
+    // so a deposit opens it again for the player named in THIS request; it used
+    // to credit the previous holder.
+    const foundBox = matchIndex >= 0 ? currentBoxes[matchIndex] : null;
+    const reopening = action === 'deposit' && String(foundBox?.status || '').toLowerCase() === 'closed';
+    if (reopening && !cleanPlayerName) {
+      return res.status(400).json({ success: false, code: 'BOX_CLOSED', error: 'This Box Is Closed. Enter The New Holder\'s Name To Open It' });
+    }
+    const existingBox = reopening ? null : foundBox;
     const existingMemberId = toUuidOrNull(existingBox?.member_id);
     const identityConfirmed = req.body?.identity_confirmed === true;
     const offeredMember = member_id !== undefined && member_id !== null && String(member_id).trim() !== '';
@@ -383,10 +392,11 @@ export default async function handler(req, res) {
     if (action === 'deposit') {
       if (matchIndex >= 0) {
         const existing = nextBoxes[matchIndex];
-        const nextBalance = roundMoney((Number(existing.balance) || 0) + parsedAmount);
+        const nextBalance = roundMoney((reopening ? 0 : Number(existing.balance) || 0) + parsedAmount);
         newEntry = {
           at: nowIso,
           action: 'deposit',
+          ...(reopening ? { reopened_for: cleanPlayerName, previous_holder: existing.player_name || null } : {}),
           amount: parsedAmount,
           actor,
           note: cleanNote,
@@ -400,6 +410,7 @@ export default async function handler(req, res) {
           member_id: existingMemberId || requestMemberId || null,
           balance: nextBalance,
           status: 'active',
+          ...(reopening ? { opened_at: nowIso, closed_at: null } : {}),
           chips_breakdown: cleanBreakdown || existing.chips_breakdown || null,
           updated_at: nowIso,
           updated_by: actor,
@@ -573,6 +584,7 @@ export default async function handler(req, res) {
           holder_name: dedicatedBoxPayload.holder_name,
           deposit_balance_cents: dedicatedBoxPayload.deposit_balance_cents,
           status: dedicatedBoxPayload.status,
+          ...(reopening ? { opened_at: nowIso } : {}),
           updated_at: nowIso,
         }
       );

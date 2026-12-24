@@ -14,8 +14,8 @@
 .tasks { position: absolute; top: 100%; right: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 10px 22px; width: min(680px, calc(100vw - 24px)); max-height: calc(100dvh - var(--practice-bar, 0px) - 24px); overflow-y: auto; margin: 8px 0 0; padding: 14px 16px; }
 .tasks h2 { margin: 0; font: 700 15px/1.2 var(--font-rajdhani), sans-serif; color: var(--sd-text, #f2f7ff); }
 .tasks ul { margin: 0; padding: 0; list-style: none; }
-.tasks li { display: flex; align-items: center; gap: 10px; min-height: 30px; font-size: 14px; color: var(--sd-silver, #bdd0e2); }
-.tasks li[data-done] { color: var(--sd-text, #f2f7ff); font-weight: 600; }
+.tasks li, .bonusItem { display: flex; align-items: center; gap: 10px; min-height: 30px; font-size: 14px; color: var(--sd-silver, #bdd0e2); }
+.tasks li[data-done], .bonusItem[data-done] { color: var(--sd-text, #f2f7ff); font-weight: 600; }
 @media (max-width: 640px) {
   .copy { justify-content: space-between; width: 100%; column-gap: 10px; font-size: 12px; }
   .copy strong { width: 100%; }

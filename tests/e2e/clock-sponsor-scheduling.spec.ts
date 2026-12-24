@@ -64,7 +64,7 @@ async function installDisplaysHub(context: BrowserContext, baseURL: string | und
 test('sponsor share of rotation, active dates and time windows save, edit and show on Displays', async ({ page, context, baseURL }) => {
   const hub = await installDisplaysHub(context, baseURL);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
   const panel = page.getByTestId('tv-sponsor-manager-panel');
   await expect(panel).toBeVisible({ timeout: 60000 });
   await expect(panel.getByText('No Sponsors Yet')).toBeVisible();
@@ -122,7 +122,7 @@ test('sponsor share of rotation, active dates and time windows save, edit and sh
 test('owners open the Sponsor Report by date range and export it as CSV', async ({ page, context, baseURL }) => {
   const hub = await installDisplaysHub(context, baseURL);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
   const panel = page.getByTestId('tv-sponsor-manager-panel');
   await expect(panel).toBeVisible({ timeout: 60000 });
   await panel.getByTestId('open-sponsor-report').click();
@@ -160,7 +160,7 @@ test('owners open the Sponsor Report by date range and export it as CSV', async 
 
 test('a floor supervisor does not see the Sponsor Report key', async ({ page, context, baseURL }) => {
   await installDisplaysHub(context, baseURL, 'floor');
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
   const panel = page.getByTestId('tv-sponsor-manager-panel');
   await expect(panel).toBeVisible({ timeout: 60000 });
   await expect(panel.getByTestId('open-sponsor-report')).toHaveCount(0);

@@ -10,6 +10,8 @@ import { structureRejection, normalizeStructure } from '../../../src/lib/command
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
+import { DESK_VERSION_COLUMNS, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
+import { applyTournamentSettingsPatch } from '../../../src/lib/commander/tournamentSettingsPatch';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
 import {
@@ -491,46 +493,42 @@ async function createTemplate(req, res, staff) {
                 if (srcTErr) throw srcTErr;
                 if (srcTourney) {
                     if (denyCrossVenue(res, staff, srcTourney, 'Tournament')) return;
-                    const prevTS = (srcTourney.settings && typeof srcTourney.settings === 'object' && !Array.isArray(srcTourney.settings))
-                        ? srcTourney.settings
-                        : {};
-                    const nextTLog = [...(Array.isArray(prevTS.issued_cross_venue_vouchers) ? prevTS.issued_cross_venue_vouchers : []), logRecord].slice(-200);
-                    const { error: tLogErr } = await getSupabase()
-                        .from('commander_tournaments')
-                        .update({ settings: { ...prevTS, issued_cross_venue_vouchers: nextTLog } })
-                        .eq('id', srcTourney.id)
-                        .eq('venue_id', srcTourney.venue_id);
-                    if (tLogErr) {
-                        console.warn('[templates] source tournament voucher log warning:', tLogErr.message || tLogErr);
-                    } else {
-                        loggedTo = 'tournament';
-                    }
+                    // The running event's settings hold its clock: only this list changes.
+                    const logged = await applyTournamentSettingsPatch(getSupabase(), {
+                        tournamentId: srcTourney.id,
+                        venueId: srcTourney.venue_id,
+                        computePatch: (fresh) => ({
+                            issued_cross_venue_vouchers: [...(Array.isArray(fresh.issued_cross_venue_vouchers) ? fresh.issued_cross_venue_vouchers : []), logRecord].slice(-200),
+                        }),
+                    });
+                    if (logged.ok) loggedTo = 'tournament';
+                    else console.warn('[templates] source tournament voucher log warning:', logged.error?.message || 'conflict');
                 }
             }
 
             if (!loggedTo) {
                 const { data: vsRow, error: vsErr } = await getSupabase()
                     .from('commander_venue_settings')
-                    .select('venue_id, desk_customization')
+                    .select(DESK_VERSION_COLUMNS)
                     .eq('venue_id', sourceVenueId)
                     .maybeSingle();
-                if (vsErr) {
-                    console.warn('[templates] venue settings voucher log lookup warning:', vsErr.message || vsErr);
-                } else if (vsRow) {
-                    const prevDesk = (vsRow.desk_customization && typeof vsRow.desk_customization === 'object' && !Array.isArray(vsRow.desk_customization))
-                        ? vsRow.desk_customization
-                        : {};
-                    const nextVLog = [...(Array.isArray(prevDesk.issued_cross_venue_vouchers) ? prevDesk.issued_cross_venue_vouchers : []), logRecord].slice(-200);
-                    const { error: vsUpdErr } = await getSupabase()
-                        .from('commander_venue_settings')
-                        .update({ desk_customization: { ...prevDesk, issued_cross_venue_vouchers: nextVLog } })
-                        .eq('venue_id', sourceVenueId);
-                    if (vsUpdErr) {
-                        console.warn('[templates] venue settings voucher log update warning:', vsUpdErr.message || vsUpdErr);
-                    } else {
-                        loggedTo = 'venue_settings';
-                    }
-                }
+                if (vsErr) throw vsErr;
+                const issued = vsRow?.desk_customization?.issued_cross_venue_vouchers;
+                const saved = await patchDeskKeyIfUnchanged(getSupabase(), {
+                    venueId: sourceVenueId,
+                    readRow: vsRow,
+                    path: 'issued_cross_venue_vouchers',
+                    value: [...(Array.isArray(issued) ? issued : []), logRecord].slice(-200),
+                });
+                if (saved.ok) loggedTo = 'venue_settings';
+            }
+            // The cage redeems a voucher from this record. One that was not
+            // recorded is worth nothing, so it is never handed out.
+            if (!loggedTo) {
+                return res.status(503).json({
+                    success: false,
+                    error: { code: 'VOUCHER_NOT_RECORDED', message: 'The Voucher Could Not Be Recorded. Nothing Was Issued, Please Try Again.' },
+                });
             }
 
             return res.status(201).json({

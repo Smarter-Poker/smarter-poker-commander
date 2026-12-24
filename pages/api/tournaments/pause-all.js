@@ -11,11 +11,22 @@ import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError, withApiErrorHandler } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { closeOpenPauseHistory } from './[id]/clock';
 import { sanitizePauseReason } from '../../../src/lib/commander/announcementVoices';
 
 const BULK_CLOCK_ROLES = ['owner', 'manager', 'floor', 'td', 'director'];
 const VALID_ACTIONS = new Set(['pause_all', 'resume_all', 'sync_break']);
-const ACTIVE_QUERY_STATUSES = ['running', 'paused', 'break'];
+// 'final_table' and 'hand_for_hand' are live events exactly like 'running'
+// (RUNNING_STATES in [id]/clock.js). Leaving them out let a final table play on
+// through an emergency pause.
+const LIVE_STATUSES = ['running', 'final_table', 'hand_for_hand'];
+const ACTIVE_QUERY_STATUSES = [...LIVE_STATUSES, 'paused', 'break'];
+
+/** What an event goes back to when play resumes. */
+function statusBeforePause(status, clockState) {
+  if (LIVE_STATUSES.includes(status)) return status;
+  return LIVE_STATUSES.includes(clockState.pre_break_status) ? clockState.pre_break_status : 'running';
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -127,16 +138,17 @@ async function handler(req, res) {
           pause_started_at: prevClock.pause_started_at || nowIso,
           pausedDuration: Number(prevClock.pausedDuration) || 0,
           pause_reason: reason,
-          pre_break_status: prevClock.pre_break_status || (t.status === 'running' ? 'running' : 'running'),
+          pre_break_status: statusBeforePause(t.status, prevClock),
         };
       } else if (action === 'resume_all') {
-        if (t.status === 'running' && prevClock.isRunning === true && !prevClock.is_paused && !prevClock.on_break) {
+        if (LIVE_STATUSES.includes(t.status) && prevClock.isRunning === true && !prevClock.is_paused && !prevClock.on_break) {
           continue;
         }
         const pausedMs = prevClock.pausedAt
           ? Math.max(0, nowMs - new Date(prevClock.pausedAt).getTime())
           : 0;
-        nextStatus = 'running';
+        nextStatus = statusBeforePause(t.status, prevClock);
+        const closedPause = closeOpenPauseHistory(prevClock, nowMs);
         nextClock = {
           ...prevClock,
           isRunning: true,
@@ -145,6 +157,9 @@ async function handler(req, res) {
           pausedAt: null,
           pause_started_at: null,
           pause_reason: null,
+          pause_history: closedPause.pause_history,
+          total_paused_ms: closedPause.total_paused_ms,
+          estimated_resume_at: null,
           pausedDuration: (Number(prevClock.pausedDuration) || 0) + (Number.isFinite(pausedMs) ? pausedMs : 0),
           on_break: false,
           break_started_at: null,
@@ -169,7 +184,7 @@ async function handler(req, res) {
           break_minutes: breakMinutes,
           break_ends_at: breakEndsAt,
           sync_break_at: nowIso,
-          pre_break_status: prevClock.pre_break_status || (t.status === 'running' ? 'running' : 'running'),
+          pre_break_status: statusBeforePause(t.status, prevClock),
         };
       }
 

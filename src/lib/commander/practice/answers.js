@@ -16,6 +16,6 @@ export const refuse = (status, error, code, extra = {}) => ({ status, body: { su
 // The tournament, drawer and pre-order routes answer with { error: { code, message } }.
 export const refuseCoded = (status, code, message, extra = {}) => ({ status, body: { success: false, error: { code, message }, ...extra } });
 export const notInPractice = () => refuseCoded(403, 'PRACTICE_ONLY', PRACTICE_REFUSAL);
-export const amountOf = (value) => (value === null || value === undefined || value === '' || typeof value === 'boolean' ? NaN : Number(value));
+export const amountOf = (value) => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '') ? Number(value) : NaN);
 export const nameOf = (m) => `${m.first_name} ${m.last_name}`;
 export const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');

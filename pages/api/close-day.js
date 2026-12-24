@@ -8,14 +8,17 @@ import { createClient } from '../../src/lib/supabaseServerClient';
 import { hasRecordedRoomOpening, OPEN_DAY_REQUIRED } from '../../src/lib/commander/roomOpening';
 import { guardStaff, guardManager, verifyPin } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { isForgottenShift } from '../../src/lib/commander/staffShift';
 import { openPinGate, sendPinRefusal } from '../../src/lib/commander/pinGuessBudget';
 import { logAudit } from '../../src/lib/commander/audit';
+import { planSessionSettlement, returnUnusedPrepaidMinutes } from '../../src/lib/commander/sessionSettlement';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { sweepSessionBonuses } from '../../src/lib/commander/loyaltyAwards';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { parseBreakMeta, encodeNotesWithBreak, computeNetHoursWorked } from './time-clock';
+import { closeAllPlayerSessions } from '../../src/lib/commander/playerSessionClose';
 import { releaseAllTableSeatsForVenue } from '../../src/lib/commander/tableSeatMirror';
 import { noteWrite } from '../../src/lib/commander/writeGuard';
 import { captureRoomSnapshot, findRestorableSnapshot, restoreRoomSnapshot, summarizeSnapshot, SNAPSHOT_ACTION } from '../../src/lib/commander/roomSnapshot';
@@ -44,6 +47,7 @@ import {
   validateAdjustingEntry,
   summarizeDayCloseAdjustments,
 } from '../../src/lib/commander/accountingPeriodLock';
+import { broadcastDealerRotationSync } from '../../src/lib/commander/dealerRotationSync';
 
 async function runWithConcurrency(items, concurrency, worker) {
   const list = Array.isArray(items) ? items : [];
@@ -614,6 +618,26 @@ async function forceCloseRoom(req, res, staff) {
     if (gamesErr) throw gamesErr;
     counts.games_closed = (closedGames || []).length;
 
+    // 1b. End open dealer downs and return those dealers to the string. Left
+    // open, a down keeps accruing minutes overnight and the dealer starts the
+    // next day shown as dealing at a table with no game. Before the tables are
+    // released: releasing a table ends its down too, and this is the count.
+    const { data: endedDowns, error: downsErr } = await supabase
+      .from('commander_dealer_rotations')
+      .update({ ended_at: nowIso })
+      .eq('venue_id', venueId)
+      .is('ended_at', null)
+      .select('id');
+    if (downsErr) throw downsErr;
+    counts.dealer_downs_ended = (endedDowns || []).length;
+
+    const { error: dealersErr } = await supabase
+      .from('commander_dealers')
+      .update({ current_status: 'available', break_started_at: null })
+      .eq('venue_id', venueId)
+      .in('current_status', ['dealing', 'on_break']);
+    if (dealersErr) throw dealersErr;
+
     // 2. Release all open/reserved tables to valid status='available' (never invalid 'closed')
     const { data: releasedTables, error: tablesErr } = await supabase
       .from('commander_tables')
@@ -717,62 +741,40 @@ async function forceCloseRoom(req, res, staff) {
     };
 
     const sessionEndResults = await runWithConcurrency(openSessions || [], 8, async (session) => {
-      const totalAllocatedMinutes = (Number(session.time_allocated_minutes) || 0) + (Number(session.time_added_minutes) || 0);
-      const isPrepaid = totalAllocatedMinutes > 0 && ['active', 'paused', 'meal_break'].includes(session.status);
-
       const duration = computeSessionBillableDuration(session, now);
       const finalPaused = duration.totalPausedMinutes;
+      const settlement = await planSessionSettlement(supabase, session, duration);
+      if (settlement.error) throw settlement.error;
 
-      if (isPrepaid) {
-        // Prepaid session (active, paused, or meal_break): refund unused minutes and NEVER bill as post-paid
-        const effectiveElapsedSeconds = duration.billableSeconds;
-        const unusedMinutes = Math.floor(Math.max(0, totalAllocatedMinutes * 60 - effectiveElapsedSeconds) / 60);
-
-        let endedPrepaid = false;
-        const { data: endedSession, error: rpcErr } = await supabase
-          .rpc('commander_end_table_session', { p_session_id: session.id, p_ended_by: staffId });
-
-        if (!rpcErr && endedSession && endedSession.id) {
-          endedPrepaid = true;
-        } else {
-          // Direct prepaid completion fallback (e.g. for paused / meal_break sessions not accepted by RPC)
-          const { data: updatedPrepaid, error: prepaidErr } = await supabase
-            .from('commander_table_sessions')
-            .update({
-              status: 'ended',
-              ended_at: nowIso,
-              paused_at: null,
-              total_paused_minutes: finalPaused,
-              total_charge: 0,
-              duration_minutes: duration.billableMinutes,
-              ended_by: staffId,
-            })
-            .eq('id', session.id)
-            .eq('venue_id', venueId)
-            .in('status', ['active', 'paused', 'meal_break'])
-            .select('id')
-            .maybeSingle();
-          if (prepaidErr) throw prepaidErr;
-          if (updatedPrepaid?.id) endedPrepaid = true;
-        }
-
-        if (endedPrepaid) {
-          if (session.member_id && unusedMinutes > 0) {
-            const { error: refundErr } = await supabase.rpc('commander_adjust_member_balances', {
-              p_member_id: session.member_id,
-              p_comp_delta: 0,
-              p_time_delta: unusedMinutes,
-              p_earned_delta: 0,
-              p_redeemed_delta: 0,
-            });
-            if (refundErr) {
-              console.warn('[close-day/force_close] refund warning:', refundErr.message || refundErr);
-            }
-          }
-          await awardForceClosedSessionComps(session, duration.billableMinutes);
-          return 1;
-        }
-        return 0;
+      if (settlement.prepaid) {
+        // Prepaid session (active, paused, or meal_break): never billed as
+        // post-paid. Whoever moves it to ended returns the unused minutes.
+        const { data: endedPrepaid, error: prepaidErr } = await supabase
+          .from('commander_table_sessions')
+          .update({
+            status: 'ended',
+            ended_at: nowIso,
+            paused_at: null,
+            total_paused_minutes: finalPaused,
+            total_charge: 0,
+            duration_minutes: duration.billableMinutes,
+            ended_by: staffId,
+          })
+          .eq('id', session.id)
+          .eq('venue_id', venueId)
+          .in('status', ['active', 'paused', 'meal_break'])
+          .select('id')
+          .maybeSingle();
+        if (prepaidErr) throw prepaidErr;
+        if (!endedPrepaid?.id) return 0;
+        const tableMeta = tableMetaByNumber.get(String(session.table_number)) || null;
+        await returnUnusedPrepaidMinutes(supabase, {
+          session, plan: settlement, route: 'close-day/force_close', staffId, actorName: staff.display_name || null,
+          tableMode: tableMeta?.mode === 'tournament' || tableMeta?.table_purpose === 'tournament' || tableMeta?.tournament_id
+            ? 'tournament' : 'cash',
+        });
+        await awardForceClosedSessionComps(session, duration.billableMinutes);
+        return 1;
       }
 
       // Post-paid session: compute billable duration & mark completed.
@@ -853,6 +855,10 @@ async function forceCloseRoom(req, res, staff) {
     const { error: tableSeatsErr } = await releaseAllTableSeatsForVenue(supabase, venueId);
     if (tableSeatsErr) throw tableSeatsErr;
 
+    // Everyone has left, so every open visit ends with the day.
+    const visits = await closeAllPlayerSessions(supabase, { venueId, nowIso });
+    counts.player_visits_closed = visits.closed;
+
     // 4b-3. Resolve floor calls nobody closed. Left open, last night's call
     // greets the morning shift as a day-old priority alert on every screen.
     const { data: resolvedCalls, error: callsErr } = await supabase
@@ -863,25 +869,6 @@ async function forceCloseRoom(req, res, staff) {
       .select('id');
     if (callsErr) throw callsErr;
     counts.floor_calls_resolved = (resolvedCalls || []).length;
-
-    // 4c. End open dealer downs and return those dealers to the string. Left
-    // open, a down keeps accruing minutes overnight and the dealer starts the
-    // next day shown as dealing at a table with no game.
-    const { data: endedDowns, error: downsErr } = await supabase
-      .from('commander_dealer_rotations')
-      .update({ ended_at: nowIso })
-      .eq('venue_id', venueId)
-      .is('ended_at', null)
-      .select('id');
-    if (downsErr) throw downsErr;
-    counts.dealer_downs_ended = (endedDowns || []).length;
-
-    const { error: dealersErr } = await supabase
-      .from('commander_dealers')
-      .update({ current_status: 'available', break_started_at: null })
-      .eq('venue_id', venueId)
-      .in('current_status', ['dealing', 'on_break']);
-    if (dealersErr) throw dealersErr;
 
     // 5. Optional: clock out remaining open time-clock entries
     if (clock_out_staff) {
@@ -898,6 +885,8 @@ async function forceCloseRoom(req, res, staff) {
         updated_by: staffId,
       }, { onConflict: 'venue_id' });
     if (roomCloseErr) throw roomCloseErr;
+
+    await broadcastDealerRotationSync({ venueId, reason: 'room_closed' });
 
     await logAudit({
       venueId,
@@ -929,7 +918,9 @@ async function performClockOutAll(supabase, venueId, now) {
     .limit(200);
   if (error) throw error;
 
-  const results = await runWithConcurrency(openEntries || [], 8, async (entry) => {
+  // A forgotten shift is left for a manager: closing it now would pay for every hour since.
+  const working = (openEntries || []).filter((entry) => !isForgottenShift(entry, now.getTime()));
+  const results = await runWithConcurrency(working, 8, async (entry) => {
     const meta = parseBreakMeta(entry);
     let totalBreakMins = meta.break_minutes;
     if (meta.on_break && meta.break_start) {
@@ -1541,6 +1532,7 @@ async function closeDay(req, res, staff) {
           updated_by: verifiedCloserId,
         }, { onConflict: 'venue_id' });
       if (roomCloseErr) throw roomCloseErr;
+      await closeAllPlayerSessions(supabase, { venueId });
       resultingRoomOpen = false;
     }
 
@@ -1734,7 +1726,7 @@ async function listCloses(req, res, staff) {
       const serverVarianceThreshold = resolveServerVarianceThreshold(venueSettingsRes.data || null);
 
       // Enrich clocked-in staff names (real column is display_name, not name)
-      const openClocks = clockOpenRes.data || [];
+      const openClocks = (clockOpenRes.data || []).filter((c) => !isForgottenShift(c));
       let staffMap = {};
       if (openClocks.length > 0) {
         const sIds = [...new Set(openClocks.map((c) => c.staff_id).filter(Boolean))];

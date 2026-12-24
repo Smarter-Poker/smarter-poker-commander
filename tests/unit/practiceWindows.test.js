@@ -10,7 +10,7 @@ import { rawLedgerDrawer } from '../../src/lib/commander/cageReconciliationCheck
 import { classifyCashTxType } from '../../src/lib/commander/cageReport';
 import { PRACTICE_PIN, PRACTICE_REFUSAL, createPracticeRoom } from '../../src/lib/commander/practiceRoom';
 import { installPracticeWall } from '../../src/lib/commander/practiceWall';
-import { staysInPractice } from '../../src/components/commander/cashier/cashierPageBasics';
+import { staysInPractice } from '../../src/components/commander/cashier/staysInPractice';
 import { summarizeCashierDay } from '../../pages/api/cashier';
 
 let room;
@@ -22,7 +22,7 @@ const key = () => { seq += 1; return `random_key_${seq}`; };
 const member = (name) => room.members.find((m) => m.first_name === name);
 const code = (answer) => answer.body.code || answer.body.error?.code;
 const said = (answer) => answer.body.error?.message || answer.body.error;
-const vaultDesk = (body) => ask('POST', 'cashier/vault-markers', { body });
+const vaultDesk = (body, k = key()) => ask('POST', 'cashier/vault-markers', { body, key: k });
 const box = (body, k) => ask('POST', 'cashier/player-boxes', { body, key: k });
 const fill = (body) => ask('POST', 'cashier/fills', { body });
 const buyIn = (who, amount, extra = {}) => ask('POST', 'cashier', { key: key(), body: { type: 'buy_in', amount, player_name: `${who.first_name} ${who.last_name}`, member_id: who.id, ...extra } });
@@ -73,6 +73,77 @@ describe('every cage window works', () => {
     expect(code(repay(nameOnly.id, 50))).toBe('IDENTITY_CONFIRMATION_REQUIRED');
     expect(repay(nameOnly.id, 50, { identity_confirmed: true }).body.data.marker.remaining_usd).toBe(150);
     expect(vaultDesk({ action: 'constructor' }).status).toBe(400);
+  });
+
+  it('one press in the vault is one record: a repeat gets the first answer back', () => {
+    const chip = member('Chip');
+    const issue = { action: 'issue_marker', player_name: 'Chip Stackwell', member_id: chip.id, requested_amount_usd: 100 };
+    const first = vaultDesk(issue, 'vault_key_1').body.data.marker;
+    expect(vaultDesk(issue, 'vault_key_1').body).toMatchObject({ replayed: true, data: { marker: { id: first.id } } });
+    expect(code(vaultDesk({ ...issue, requested_amount_usd: 200 }, 'vault_key_1'))).toBe('IDEMPOTENCY_KEY_REUSED');
+    const repay = { action: 'repay_marker', marker_id: first.id, amount_usd: 40 };
+    vaultDesk(repay, 'vault_key_2');
+    expect(vaultDesk(repay, 'vault_key_2').body.data.marker.remaining_usd).toBe(60);
+    expect(code(ask('POST', 'cashier/vault-markers', { body: repay }))).toBe('IDEMPOTENCY_KEY_REQUIRED');
+  });
+
+  it('cash for an expired ID stops, until the ID is captured or a manager overrides once with a reason', () => {
+    const oldie = member('Oldie');
+    const [nightly] = room.tournaments;
+    const buy = (extra, signed = true) => ask('POST', 'cashier', { key: key(), signed, body: { type: 'buy_in', amount: 100, player_name: 'Oldie Expired-Card', member_id: oldie.id, ...extra } });
+    const rows = room.ledger.length;
+    const reason = { id_expired_override_reason: 'Passport Seen' };
+    expect(code(buy())).toBe('ID_EXPIRED_UPDATE_REQUIRED');
+    expect(code(buy({ type: 'cash_out' }))).toBe('ID_EXPIRED_UPDATE_REQUIRED');
+    expect(code(ask('POST', `tournaments/${nightly.id}/register`, { body: { member_id: oldie.id } }))).toBe('ID_EXPIRED_UPDATE_REQUIRED');
+    expect(code(ask('POST', 'cashier/prepaid', { key: 'prepaid_op-00009', body: { type: 'time_purchase', amount: 50, prepaid_card: { member_id: oldie.id, minutes: 300, operation_id: 'op-00009' } } }))).toBe('ID_EXPIRED_UPDATE_REQUIRED');
+    expect(code(buy({ id_expired_override_reason: 'x' }))).toBe('ID_EXPIRED_OVERRIDE_REASON_REQUIRED');
+    expect(code(buy(reason, false)), 'a cashier cannot override').toBe('MANAGER_APPROVAL_REQUIRED');
+    expect(room.ledger).toHaveLength(rows);
+    expect(buy({ payment_method: 'card' }).status, 'a card sale is not Title 31 cash').toBe(201);
+    expect(buy(reason).body.data.notes).toContain('[ID EXPIRED OVERRIDE]');
+    expect(code(buy()), 'the override was for one sale').toBe('ID_EXPIRED_UPDATE_REQUIRED');
+    const save = (id_expiry) => ask('PUT', `members/${oldie.id}`, { body: { id_type: 'passport', id_expiry } });
+    expect(code(save('2021-01-01'))).toBe('ID_EXPIRED_OVERRIDE_REQUIRED');
+    expect(ask('POST', `members/${oldie.id}/id-images`, { body: { front: 'data:image/png;base64,AAAA' } }).body.data).toEqual({ member_id: oldie.id, has_front: true, has_back: false });
+    expect(JSON.stringify(room.members), 'the picture is not kept').not.toContain('base64');
+    expect(save('2098-01-01').body.data.member.id_expired).toBe(false);
+    expect(buy().status).toBe(201);
+    expect(ask('PUT', `members/${oldie.id}`, { body: { comp_balance: 1000 } }).status).toBe(403);
+  });
+
+  it('comps and split tender: two rows at once, the balance moves, and a void gives the comps back', () => {
+    const penny = member('Penny');
+    const split = (comp, cash, k, extra) => ask('POST', 'cashier', { key: k, body: { type: 'buy_in', amount: 100, player_name: 'Penny Practice', member_id: penny.id, split_tender: [{ method: 'comp', amount: comp }, { method: 'cash', amount: cash }], ...extra } });
+    const start = room.summary().expected_cash_drawer;
+    expect(code(split(10, 80, 'split_key_0'))).toBe('UNBALANCED_SPLIT_TENDER');
+    expect(code(split(20, 80, 'split_key_0'))).toBe('INSUFFICIENT_COMP_BALANCE');
+    expect(code(split(10, 90, 'split_key_0', { member_id: undefined }))).toBe('COMP_REQUIRES_MEMBER');
+    expect(room.ledger.length).toBe(4);
+    const sold = split(10, 90, 'split_key_1').body;
+    expect(sold.split_transactions.map((r) => [r.payment_method, r.amount])).toEqual([['comp', 10], ['cash', 90]]);
+    expect([sold.data.comp_balance_after, penny.comp_balance, room.summary().expected_cash_drawer - start]).toEqual([5, 5, 90]);
+    expect(split(10, 90, 'split_key_1').body.replayed).toBe(true);
+    expect(code(split(5, 95, 'split_key_1'))).toBe('IDEMPOTENCY_KEY_REUSED');
+    expect([room.ledger.length, penny.comp_balance]).toEqual([6, 5]);
+    expect(ask('PATCH', 'cashier', { body: { transaction_id: sold.data.id, void_reason: 'Wrong Player' } }).body.comp_restored_balance).toBe(15);
+  });
+
+  it('a cash-out of $5,000 needs a manager, and a banned member buys nothing', () => {
+    const out = (amount, signed) => ask('POST', 'cashier', { key: key(), signed, body: { type: 'cash_out', amount, player_name: 'Walk-Up' } });
+    expect([out(4999.99, false).status, code(out(5000, false)), out(5000, true).status]).toEqual([201, 'MANAGER_APPROVAL_REQUIRED', 201]);
+    const barry = member('Barry');
+    expect(code(buyIn(barry, 20))).toBe('MEMBER_BANNED');
+    expect(code(ask('POST', 'cashier/chip-preorder', { body: { player_name: 'Barry Banned-Example', member_id: barry.id, denominations: { 25: 4 } } }))).toBe('MEMBER_BANNED');
+  });
+
+  it('a closed box opens again for the player named in the deposit, never for its last holder', () => {
+    const nora = room.boxes[1];
+    box({ action: 'close', box_id: nora.id, identity_confirmed: true });
+    expect(code(box({ action: 'deposit', box_number: '7', amount: 30 }))).toBe('BOX_CLOSED');
+    const rita = member('Rita');
+    expect(box({ action: 'deposit', box_number: '7', player_name: 'Rita Rehearsal', member_id: rita.id, amount: 30 }).body.data.box).toMatchObject({ player_name: 'Rita Rehearsal', member_id: rita.id, balance: 30, status: 'active' });
+    expect(nora.history.at(-1)).toMatchObject({ reopened_for: 'Rita Rehearsal', previous_holder: 'Nora Name-Only' });
   });
 
   it('a chip fill over $1,000 needs a second person, a credit needs the last dealer, and the custody scan knows its own token', () => {
@@ -211,7 +282,11 @@ describe('the books hold through random work', () => {
     const boxes = ask('GET', 'cashier/player-boxes').body.data;
     expect(cents(boxes.total_vault_balance), at('boxes')).toBe(expected.boxes);
     for (const b of boxes.boxes) expect(b.history.reduce((sum, h) => sum + (h.action === 'deposit' ? 1 : -1) * cents(h.amount), 0), at(`box ${b.box_number}`)).toBe(cents(b.balance));
-    for (const m of room.members) expect(m.time_balance_minutes, at('card time')).toBeGreaterThanOrEqual(0);
+    for (const m of room.members) {
+      expect(m.time_balance_minutes, at('card time')).toBeGreaterThanOrEqual(0);
+      const spent = room.ledger.filter((r) => r.payment_method === 'comp' && !r.voided_at && String(r.notes).toLowerCase().includes(m.id)).reduce((sum, r) => sum + cents(r.amount), 0);
+      expect(cents(m.comp_balance) + spent, at('comps')).toBe(cents({ Penny: 15, Winnie: 40 }[m.first_name] || 0));
+    }
   }
 
   it.each([1, 7, 42, 2026, 90210, 31337])('seed %i: 400 operations, valid and refused, and the books agree after each one', (seed) => {
@@ -232,6 +307,7 @@ describe('the books hold through random work', () => {
     const work = {
       sale: () => { const type = pick(['buy_in', 'cash_out', 'add_on']); const m = who(); return took(ask('POST', 'cashier', { key: key(), body: { type, player_name: name(m), member_id: m.id, ...pay(money(4000)) } }), (b) => cash(b.data, type === 'cash_out' ? -1 : 1)); },
       chips: () => took(ask('POST', 'cashier', { key: key(), signed: signed(), body: { type: pick(['chip_fill', 'table_credit']), table_number: pick([1, 2, 3]), amount: money(900) } }), () => {}),
+      split: () => { const m = who(); const card = money(60); const comp = money(4); return took(ask('POST', 'cashier', { key: key(), body: { type: 'buy_in', player_name: name(m), member_id: m.id, amount: (cents(card) + cents(comp)) / 100, split_tender: [{ method: 'comp', amount: comp }, { method: 'cash', amount: card }], ...pick([{}, { id_expired_override_reason: 'Passport Seen' }]) } }), (b) => b.split_transactions.forEach((r) => cash(r, 1))); },
       repeat: () => { const k = key(); const body = { type: 'buy_in', player_name: 'Walk-Up', ...pay(money(100)) }; took(ask('POST', 'cashier', { key: k, body }), (b) => cash(b.data, 1)); return took(ask('POST', 'cashier', { key: k, body }), () => { throw new Error('sold twice'); }); },
       time: () => { const op = `op-${key()}`; return took(ask('POST', 'cashier/prepaid', { key: `prepaid_${op}`, body: { type: 'time_purchase', ...pay(50), prepaid_card: { member_id: who().id, minutes: 300, operation_id: op } } }), (b) => cash(b.data, 1)); },
       membership: () => {
@@ -296,7 +372,7 @@ describe('law: practice teaches the real rules', () => {
 
   it('every refusal a trainee reads is the sentence the real server sends', () => {
     const sources = ['pages/api/cashier.js', 'pages/api/cashier', 'pages/api/custody/sign-ticket.js', 'pages/api/receipts/sign-cashier.js', 'pages/api/dealer/player-scan-in.js', 'pages/api/tournaments/satellite-voucher.js',
-      'pages/api/tournaments/[id]/entries/[entryId]', 'pages/api/leagues/[id]/standings.js', 'pages/api/members/[id]', 'pages/api/members/wallet-pass.js', 'src/lib/commander/memberQrLookup.js', 'src/lib/commander/venueScope.js',
+      'pages/api/tournaments/[id]/entries/[entryId]', 'pages/api/leagues/[id]/standings.js', 'pages/api/members/[id]', 'pages/api/members/wallet-pass.js', 'src/lib/commander/memberQrLookup.js', 'src/lib/commander/venueScope.js', 'src/lib/commander/cashier', 'src/lib/commander/memberIdRules.js',
       'supabase/migrations/20261213160000_commander_adjust_card_minutes_replayed_and_user_id.sql'];
     const read = (path) => (/\.\w+$/.test(path) ? readFileSync(path, 'utf8') : readdirSync(path).map((name) => read(`${path}/${name}`)).join('\n'));
     // Names and amounts inside a sentence are compared as gaps.
@@ -312,6 +388,24 @@ describe('law: practice teaches the real rules', () => {
     expect(missing).toEqual([]);
   });
 
+  it('the server decides with the very functions practice uses, not with a copy', async () => {
+    const pairs = [
+      ['cageTitle31', import('../../src/lib/commander/cageTitle31'), import('../../pages/api/cashier/title31'), ['aggregateAsOnePlayer', 'cageTitle31Tier', 'ledgerNameKey', 'memberNamesToMatch']],
+      ['markerRules', import('../../src/lib/commander/markerRules'), import('../../pages/api/cashier/vault-markers'), ['findPlayerOutstandingUsd', 'resolveServerMarkerLimit', 'trimMarkerLedger']],
+      ['markerRules', import('../../src/lib/commander/markerRules'), import('../../src/lib/commander/cashier/vaultMarkersHelpers'), ['boundedMoney', 'isOpenMarker', 'roundMoney', 'sanitizeChipCounts']],
+      ['chipPreorderRules', import('../../src/lib/commander/chipPreorderRules'), import('../../pages/api/cashier/chip-preorder'), ['computeDenominationTotal', 'normalizeDenominations', 'validateChipPreorderTransition']],
+      ['chipFillRules', import('../../src/lib/commander/chipFillRules'), import('../../pages/api/cashier/fills'), ['advanceFillTicket']],
+      ['expiredIdRules', import('../../src/lib/commander/expiredIdRules'), import('../../src/lib/commander/expiredIdStop'), ['countsTowardTitle31', 'decideExpiredIdStop', 'readIdExpiredOverrideReason', 'withIdExpiredOverrideMarker']],
+      ['cashier/cashierSaleRules', import('../../src/lib/commander/cashier/cashierSaleRules'), import('../../src/lib/commander/cashier/cashierInflowGuards'), ['attachCompDeductedTag', 'resolvePayoutDualCustodyThreshold', 'validateSplitTenderInput']],
+    ];
+    for (const [rules, sharedRules, server, names] of pairs) {
+      const [shared, real] = [await sharedRules, await server];
+      for (const name of names) expect(real[name], `${rules} ${name}`).toBe(shared[name]);
+      // Loaded in the browser with the practice page.
+      expect(readFileSync(`src/lib/commander/${rules}.js`, 'utf8'), rules).not.toMatch(/from '(node:|crypto'|[^']*(supabase|\.server|\/auth'|audit'))/);
+    }
+  });
+
   it('the practice cashier sends nothing the room does not answer', () => {
     // Every address a cashier file asks for, with the method where the file names one.
     const dir = 'src/components/commander/cashier/';
@@ -324,8 +418,11 @@ describe('law: practice teaches the real rules', () => {
     const [nightly] = room.tournaments;
     const real = (path) => path.replace(/tournaments\/\$\{[^}]*\}/, `tournaments/${nightly.id}`).replace(/entries\/\$\{[^}]*\}/, `entries/${room.entries[0].id}`).replace(/leagues\/\$\{[^}]*\}/, `leagues/${ask('GET', 'leagues').body.data.leagues[0].id}`).replace(/members\/\$\{[^}]*\}/, `members/${room.members[0].id}`);
     const closed = [...asked].filter((path) => ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].every((method) => said(ask(method, real(path))) === PRACTICE_REFUSAL));
-    // Reached only by a card sent to a Print Station, and nothing prints in practice.
-    expect(closed).toEqual(['print-jobs']);
+    // Never asked in practice: print-jobs goes to a Print Station, cage-down is a page of its own whose
+    // key is not shown, and the ledger hook asks session-totals only outside practice.
+    expect(readFileSync(`${dir}CashierToolsPanel.jsx`, 'utf8')).toMatch(/window\.__cashierPractice \? \[\] : \[\{ label: 'Cage Down Slips'/);
+    expect(readFileSync(`${dir}useCashierLedger.js`, 'utf8')).toMatch(/if \(!venueId \|\| practiceOn\(\) \|\| !memberId\) \{[\s\S]{0,400}session-totals/);
+    expect(closed.sort()).toEqual(['cashier/cage-down', 'cashier/session-totals', 'print-jobs']);
   });
 });
 
@@ -345,6 +442,22 @@ describe('nothing opens the real room or a printer', () => {
     expect(opened).toHaveBeenCalledTimes(1);
   });
 
+  it('a beacon does not leave the tab, and a practice event is not subscribed to', () => {
+    down();
+    const sent = vi.fn(() => true);
+    navigator.sendBeacon = sent;
+    down = installPracticeWall({ room, note });
+    expect(navigator.sendBeacon('/api/commander/activity', '{}')).toBe(false);
+    expect(sent).not.toHaveBeenCalled();
+    down();
+    expect(navigator.sendBeacon('/api/commander/activity', '{}')).toBe(true);
+    delete navigator.sendBeacon;
+    const dir = 'src/components/commander/cashier/';
+    for (const file of readdirSync(dir).filter((name) => /\.jsx?$/.test(name))) {
+      for (const [, first] of readFileSync(dir + file, 'utf8').matchAll(/\buse(?:TournamentRealtime|CommanderSync)\(\s*([^,]+),/g)) expect(first, file).toMatch(/^practiceOn\(\) \? null :/);
+    }
+  });
+
   it('the member card window goes on as if the card printed', async () => {
     const { autoPrintMemberCard } = await import('../../src/lib/commander/memberCardPrint');
     expect(await autoPrintMemberCard(room.members[0])).toMatchObject({ printed: true, method: 'practice', error: '' });
@@ -357,9 +470,9 @@ describe('nothing opens the real room or a printer', () => {
     expect(staysInPractice()).toBe(false);
     // Every way out in the cashier's own files asks first.
     const dir = 'src/components/commander/cashier/';
-    for (const file of ['pages/commander/cashier.js', ...readdirSync(dir).filter((name) => /\.jsx?$/.test(name) && !/^(PracticeCashier|CashierToolsPanel)/.test(name)).map((name) => dir + name)]) {
+    for (const file of ['pages/commander/cashier.js', ...readdirSync(dir).filter((name) => /\.jsx?$/.test(name) && !/^(PracticeCashier|CashierToolsPanel|CageDownSlip)/.test(name)).map((name) => dir + name)]) {
       const source = readFileSync(file, 'utf8');
-      for (const way of source.matchAll(/router\.push\(|window\.location\.assign\(|href=\{/g)) expect(source.slice(Math.max(0, way.index - 130), way.index + 180), `${file}: ${source.slice(way.index, way.index + 60)}`).toContain('staysInPractice()');
+      for (const way of source.matchAll(/router\.push\(|window\.location\.assign\(|href=\{/g)) expect(source.slice(Math.max(0, way.index - 260), way.index + 180), `${file}: ${source.slice(way.index, way.index + 60)}`).toMatch(/staysInPractice\(\)|__cashierPractice\?\.outside\(\)/);
     }
   });
 });

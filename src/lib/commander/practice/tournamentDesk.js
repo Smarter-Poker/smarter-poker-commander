@@ -10,14 +10,15 @@ const PRE_START = new Set(['scheduled', 'registration', 'registering']);
 const OPEN = new Set([...PRE_START, 'running']);
 
 export function tournamentDesk(room) {
-  const { ledger, entries, tournaments, vouchers, answered, cashier, at, newEntry: entry, findMember, needsManager, write, voidRow, buyInNote, tagged, finish } = room;
+  const { ledger, entries, tournaments, vouchers, answered, cashier, at, newEntry: entry, findMember, needsManager, countManager, idStop, write, voidRow, buyInNote, tagged, finish, finishBonus } = room;
+  const stopped = ({ refused }) => (refused ? refuseCoded(refused.status, refused.code, refused.message) : null);
   const entryRows = (e) => ledger.filter((r) => (r.type === 'buy_in' || r.type === 'add_on') && !r.voided_at && String(r.notes).includes(`(ID: ${e.id})`));
   const entryFor = (t, memberId) => {
     const mine = entries.filter((e) => e.tournament_id === t.id && e.metadata.member_id === memberId && e.status !== 'cancelled');
     return mine.find((e) => LIVE.has(e.status)) || mine[mine.length - 1] || null;
   };
 
-  function register(t, body) {
+  function register(t, body, headers) {
     const key = String(body.idempotency_key || '');
     const seated = (e) => (e.table_number ? { table_number: e.table_number, seat_number: e.seat_number } : undefined);
     const before = key && answered.get(`register:${t.id}:${key}`)?.entry;
@@ -30,13 +31,16 @@ export function tournamentDesk(room) {
     const held = m ? entryFor(t, m.id) : null;
     if (held && LIVE.has(held.status)) return refuseCoded(400, 'ALREADY_REGISTERED', 'Already Registered');
     if (body.reentry_of && held?.id !== body.reentry_of) return refuseCoded(400, 'INVALID_REENTRY', 'That Entry Cannot Be Re-Entered');
+    const method = normalizeCashTxPaymentMethod(body.payment_method);
+    const stop = idStop(m, { type: 'buy_in', methods: [method], body, headers });
+    if (stop.refused) return stopped(stop);
     const running = t.status === 'running';
     const taken = new Set(entries.filter((e) => e.tournament_id === t.id && LIVE.has(e.status)).map((e) => e.seat_number));
     const seat = [1, 2, 3, 4, 5, 6, 7, 8, 9].find((n) => !taken.has(n));
     const e = entry(t, m || player, running && seat ? { status: 'seated', table_number: 7, seat_number: seat, current_chips: t.starting_chips } : { current_chips: t.starting_chips });
     if (body.reentry_of) Object.assign(e.metadata, { is_reentry: true, reentry_of: body.reentry_of });
     entries.push(e);
-    const row = write({ player_name: player, type: 'buy_in', amount: t.buyin_amount + t.buyin_fee, payment_method: normalizeCashTxPaymentMethod(body.payment_method), notes: tagged(buyInNote(t, e), m?.id), tournament_id: t.id });
+    const row = write({ player_name: player, type: 'buy_in', amount: t.buyin_amount + t.buyin_fee, payment_method: method, notes: stop.mark(tagged(buyInNote(t, e), m?.id)), tournament_id: t.id });
     if (key) answered.set(`register:${t.id}:${key}`, { row, entry: e });
     finish('register');
     return ok({ entry: e, seat_assignment: seated(e), is_reentry: Boolean(body.reentry_of) || undefined, message: 'Registered.' }, {}, 201);
@@ -55,11 +59,12 @@ export function tournamentDesk(room) {
       const unapproved = needsManager(headers, body, total, 'Refunding A Buy-In');
       if (unapproved) return refuseCoded(403, 'MANAGER_APPROVAL_REQUIRED', unapproved);
       rows.forEach((r) => voidRow(r, `Registration Cancelled: ${String(body.reason || '').trim()}`));
+      countManager(headers, body, total);
       refund = { voided_count: rows.length, refunded_amount: total };
     }
     Object.assign(e, { status: 'cancelled', table_number: null, seat_number: null });
     finish('cancel');
-    return ok({ message: 'Registration Cancelled', refund, buy_in_kept: keep, promoted_alternate: null });
+    return ok({ message: 'Registration Cancelled', refund, buy_in_kept: keep });
   }
 
   function payEntry(t, e, body, headers) {
@@ -72,7 +77,10 @@ export function tournamentDesk(room) {
     if (body.action === 'receipt') return row ? ok(receipt(row)) : refuseCoded(404, 'PAID_RECEIPT_UNAVAILABLE', 'No Verified Current Payment Receipt Was Found.');
     if (body.action === 'void') {
       if (!row && !isEntryPaid(e)) return refuseCoded(409, 'NOT_PAID', `${e.player_name} Has No Payment To Void.`);
-      if (row) voidRow(row, String(body.reason || 'Payment Voided').trim());
+      if (row) {
+        voidRow(row, String(body.reason || 'Payment Voided').trim());
+        countManager(headers, body, row.amount);
+      }
       Object.assign(e, { payout_status: 'voided', paid_at: null });
       delete e.metadata.payout_transaction_id;
       finish('refund');
@@ -83,20 +91,24 @@ export function tournamentDesk(room) {
     const amount = body.amount === undefined ? e.payout_amount : roundMoney(body.amount);
     if (!(amount > 0)) return refuseCoded(400, 'VALIDATION_ERROR', 'amount Must Be A Positive Number');
     if (amount > e.payout_amount) return refuseCoded(400, 'AMOUNT_EXCEEDS_OWED', `${e.payout_amount} Is Recorded For ${e.player_name} But ${amount} Was Entered. The Most This Entry Can Be Paid Is ${e.payout_amount}.`);
+    const method = normalizeCashTxPaymentMethod(body.payment_method);
+    const stop = idStop(findMember(e.metadata.member_id), { type: 'cash_out', methods: [method], body, headers });
+    if (stop.refused) return stopped(stop);
     if (row) {
       const unapproved = needsManager(headers, body, row.amount, 'Re-Paying A Prize');
       if (unapproved) return refuseCoded(403, 'MANAGER_APPROVAL_REQUIRED', unapproved);
+      countManager(headers, body, row.amount);
       voidRow(row, 'Re-Paid');
     }
-    const paid = write({ player_name: e.player_name, type: 'cash_out', amount, payment_method: normalizeCashTxPaymentMethod(body.payment_method), notes: tagged(`Tournament Payout: ${e.player_name} (ID: ${e.id}) | Place ${e.payout_position} | Event: ${t.name}`, e.metadata.member_id), tournament_id: t.id });
+    const paid = write({ player_name: e.player_name, type: 'cash_out', amount, payment_method: method, notes: stop.mark(tagged(`Tournament Payout: ${e.player_name} (ID: ${e.id}) | Place ${e.payout_position} | Event: ${t.name}`, e.metadata.member_id)), tournament_id: t.id });
     Object.assign(e, { payout_status: 'paid', paid_at: paid.created_at });
     e.metadata.payout_transaction_id = paid.id;
-    finish();
+    finishBonus('payout');
     return ok(receipt(paid, { entry: e, variance: roundMoney(amount - e.payout_amount), replayed: false, message: `${e.player_name} Paid ${amount}.` }));
   }
 
   /** A rebuy or an add-on: the chips and the cash row together, once per key. */
-  function chargeEntry(t, e, kind, body) {
+  function chargeEntry(t, e, kind, body, headers) {
     const rebuy = kind === 'rebuy';
     if (['completed', 'cancelled'].includes(t.status)) return refuseCoded(409, 'TOURNAMENT_CLOSED', `Cannot Process ${rebuy ? 'Rebuy' : 'Add-On'} For A Completed Or Cancelled Tournament`);
     if (!(rebuy ? t.allows_rebuys : t.allows_addon)) return rebuy ? refuseCoded(400, 'REBUYS_NOT_ALLOWED', 'Rebuys Not Allowed In This Tournament') : refuseCoded(400, 'ADDONS_NOT_ALLOWED', 'Add-Ons Not Allowed In This Tournament');
@@ -110,6 +122,8 @@ export function tournamentDesk(room) {
       if (!['active', 'seated'].includes(e.status)) return refuseCoded(400, 'PLAYER_NOT_ACTIVE', 'Player Must Be Active To Take Add-On');
       if (e.addon_taken) return refuseCoded(400, 'ADDON_ALREADY_TAKEN', 'Player Has Already Taken Their Add-On');
     }
+    const stop = idStop(findMember(e.metadata.member_id), { type: 'buy_in', methods: ['cash'], body, headers });
+    if (stop.refused) return stopped(stop);
     const row = write({ player_name: e.player_name, type: rebuy ? 'buy_in' : 'add_on', amount: rebuy ? t.rebuy_amount : t.addon_amount, notes: tagged(`Tournament ${rebuy ? 'Rebuy' : 'Add-On'}: ${e.player_name} (ID: ${e.id})`, e.metadata.member_id), tournament_id: t.id });
     e.current_chips += t.starting_chips;
     if (rebuy) e.rebuy_count += 1; else e.addon_taken = true;
@@ -167,11 +181,11 @@ export function tournamentDesk(room) {
     const [, what, entryId, action] = parts;
     if (method === 'GET' && !what) return ok({ tournament: t });
     if (method === 'GET' && what === 'entries' && !entryId) return ok({ entries: entries.filter((e) => e.tournament_id === t.id) });
-    if (method === 'POST' && what === 'register' && !entryId) return register(t, body);
+    if (method === 'POST' && what === 'register' && !entryId) return register(t, body, headers);
     if (method === 'DELETE' && what === 'entries' && !entryId) return cancelEntry(t, body, headers);
     if (method === 'POST' && what === 'entries' && (action === 'rebuy' || action === 'addon')) {
       const e = entries.find((x) => x.id === entryId && x.tournament_id === t.id);
-      return e ? chargeEntry(t, e, action, body) : refuseCoded(404, 'NOT_FOUND', 'Entry Not Found');
+      return e ? chargeEntry(t, e, action, body, headers) : refuseCoded(404, 'NOT_FOUND', 'Entry Not Found');
     }
     if (method === 'POST' && what === 'entries' && action === 'pay') {
       const e = entries.find((x) => x.id === entryId && x.tournament_id === t.id);

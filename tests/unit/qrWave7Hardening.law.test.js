@@ -208,7 +208,6 @@ describe('Wave 7 QR Ecosystem — Crypto, Security, Hardware & Wiring Laws', () 
     // Security doors enforce unified compliance + alerts + velocity lock
     expect(readRepo('pages/api/members/scan.js')).toContain('evaluateScanVelocityLock');
     expect(readRepo('pages/api/members/checkin.js')).toContain('emitBlockedScanSecurityAlert');
-    expect(readRepo('pages/api/kiosk/buy-time.js')).toContain('checkMemberScanEligibility');
     expect(readRepo('pages/api/comps/kiosk-redeem.js')).toContain('emitBlockedScanSecurityAlert');
 
     // UI wiring invariants

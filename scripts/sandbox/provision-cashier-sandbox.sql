@@ -93,8 +93,14 @@ BEGIN
   WHERE NOT EXISTS (SELECT 1 FROM public.commander_dealer_rotations r
     WHERE r.venue_id = v_id AND r.table_number = 1 AND r.ended_at IS NOT NULL);
 
+  -- 2026-12-22: the probe takes one paid rebuy and one paid add-on and
+  -- retries each (the 12-17 replay regression). max_rebuys = 1 so a retry
+  -- that is not recognised as a replay is refused, which is the failure the
+  -- check exists to see; no rebuy window so the event never closes it.
   UPDATE public.commander_tournaments
-  SET settings = coalesce(settings, '{}'::jsonb) || '{"cashier_probe_extended": true}'::jsonb
+  SET settings = coalesce(settings, '{}'::jsonb) || '{"cashier_probe_extended": true}'::jsonb,
+      allows_rebuys = true, rebuy_amount = 10, rebuy_chips = 10000, max_rebuys = 1, rebuy_end_level = NULL,
+      allows_addon = true, addon_amount = 5, addon_chips = 5000
   WHERE venue_id = v_id AND settings->>'cashier_probe' = 'true';
   IF NOT FOUND THEN
     RAISE EXCEPTION 'The cashier probe tournament does not exist. Run provision-cashier-sandbox.sql instead.';

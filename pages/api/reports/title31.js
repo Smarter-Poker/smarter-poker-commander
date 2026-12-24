@@ -9,7 +9,9 @@
  *   - Structuring Review: a side of $8,000 to $10,000 built from 2+ transactions
  * Each CTR player is recorded once in commander_ctr_filings (idempotent per
  * venue, day and player) so the 15-day filing deadline is tracked until a
- * manager records the BSA ID (POST /api/commander/reports/ctr-filings).
+ * manager records the BSA ID (POST /api/commander/reports/ctr-filings). The
+ * nightly job records them too (src/lib/commander/ctrTracking.js), so a day
+ * nobody opened is not a day without a record.
  *
  * Auth: manager session, own venue only. Cash names are PII: private, no-store.
  * A failed ledger read is a 500, never a day of zeros.
@@ -21,10 +23,9 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
-import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
+import { readTitle31Day, recordCtrsForDay, shapeCtrFiling } from '../../../src/lib/commander/ctrTracking';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
-  evaluateTitle31DailyCash,
   ctrDueDate,
   TITLE31_MTL_THRESHOLD,
   TITLE31_CTR_THRESHOLD,
@@ -50,26 +51,7 @@ export function resolveTitle31BusinessDate(raw, timeZone, rolloverHour, now = ne
   return null;
 }
 
-/** Public shape of one CTR tracking row. */
-export function shapeCtrFiling(row, todayKey) {
-  if (!row || !row.id) return null;
-  const due = row.due_date || ctrDueDate(row.business_date);
-  const filed = Boolean(row.filed_at);
-  return {
-    id: row.id,
-    business_date: row.business_date,
-    player_key: row.player_key,
-    player_name: row.player_name,
-    total_cash_in: Number(row.total_cash_in) || 0,
-    total_cash_out: Number(row.total_cash_out) || 0,
-    due_date: due,
-    filed_at: row.filed_at || null,
-    filed_by_name: row.filed_by_name || null,
-    bsa_id: row.bsa_id || null,
-    notes: row.notes || null,
-    status: filed ? 'filed' : (todayKey && due && due < todayKey ? 'overdue' : 'open'),
-  };
-}
+export { shapeCtrFiling };
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -96,34 +78,15 @@ export default async function handler(req, res) {
     const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
 
     // Throws on a failed page: the whole report fails rather than undercount.
-    const rows = await readSnapshotRows(() => supabase
-      .from('commander_cash_transactions')
-      .select('id, player_name, type, amount, payment_method, notes, voided_at, created_at')
-      .eq('venue_id', venueId)
-      .is('voided_at', null)
-      .gte('created_at', bounds.start)
-      .lt('created_at', bounds.end));
-
-    const day = evaluateTitle31DailyCash(rows);
+    const day = await readTitle31Day(supabase, { venueId, bounds });
     const flagged = day.players.filter((p) => p.ctr || p.mtl || p.structuring_review);
 
     // Record every CTR player for the day (idempotent). A failure here does not
     // hide the flags: the response says tracking is unavailable.
     let ctrTracking = { ok: true, filings: [] };
-    const candidates = day.ctr_entries.map((p) => ({
-      player_key: p.player_key,
-      player_name: p.player_name,
-      total_cash_in: p.cash_in_usd,
-      total_cash_out: p.cash_out_usd,
-    }));
     try {
-      const { data, error } = await supabase.rpc('commander_record_ctr_candidates', {
-        p_venue_id: Number(venueId),
-        p_business_date: businessDate,
-        p_candidates: candidates,
-      });
-      if (error) throw error;
-      ctrTracking.filings = (Array.isArray(data) ? data : []).map((r) => shapeCtrFiling(r, todayKey)).filter(Boolean);
+      const data = await recordCtrsForDay(supabase, { venueId, businessDate, day });
+      ctrTracking.filings = data.map((r) => shapeCtrFiling(r, todayKey)).filter(Boolean);
     } catch (err) {
       console.warn('[API Error /reports/title31] CTR tracking:', err?.message || err);
       ctrTracking = { ok: false, filings: [], error: 'CTR Tracking Unavailable' };

@@ -7,12 +7,13 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
-import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbErrors';
+import { countCollisions } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
-import { runInBatches } from '../../../../src/lib/commander/batchAsync';
+import { executeSeatMoves } from '../../../../src/lib/commander/executeSeatMoves';
+import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -61,10 +62,13 @@ export default async function handler(req, res) {
 
     try {
 
-      const { moves } = req.body || {};
-      if (!Array.isArray(moves) || moves.length === 0) {
+      const { moves: requested } = req.body || {};
+      if (!Array.isArray(requested) || requested.length === 0) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'moves Array Required' } });
       }
+      // Both columns are whole numbers. A string would slip past the seat checks below.
+      const wholeOrMissing = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 && v !== null ? Number(v) : undefined);
+      const moves = requested.map((m) => ({ ...m, to_table: wholeOrMissing(m?.to_table), to_seat: wholeOrMissing(m?.to_seat) }));
 
       // This route never loaded the tournament at all - it wrote entries
       // scoped only by .eq('tournament_id', tournamentId), taken from the URL.
@@ -146,9 +150,7 @@ export default async function handler(req, res) {
         });
       }
 
-      // Pre-load moving entries so in-batch seat swaps (e.g., A->B and B->A)
-      // can safely release their current seats to NULL before writing destinations
-      // without triggering 23505 on uq_commander_entries_live_seat.
+      // The rows as they are now. Every write below matches them.
       const validMoves = moves.filter(m => m.entry_id && m.to_table !== undefined && m.to_seat !== undefined);
       const movingIds = validMoves.map(m => m.entry_id);
       const { data: movingRows, error: movingReadErr } = movingIds.length > 0
@@ -167,95 +169,42 @@ export default async function handler(req, res) {
       }
 
       const movingById = new Map((movingRows || []).map(r => [String(r.id), r]));
-      const destKeySet = new Set(validMoves.map(m => `${m.to_table}-${m.to_seat}`));
-      const toPreRelease = (movingRows || [])
-        .filter(r =>
-          LIVE_SEAT_STATUSES.includes(r.status) &&
-          r.table_number != null &&
-          r.seat_number != null &&
-          destKeySet.has(`${r.table_number}-${r.seat_number}`)
-        )
-        .map(r => r.id);
-
-      if (toPreRelease.length > 0) {
-        const { error: parkErr } = await getSupabase()
-          .from('commander_tournament_entries')
-          .update({ table_number: null, seat_number: null })
-          .eq('tournament_id', tournamentId)
-          .in('id', toPreRelease);
-        if (parkErr) {
-          console.error('[tournaments/balance-execute] pre-release failed', {
-            tournamentId, code: parkErr.code, message: parkErr.message
-          });
-        }
-      }
-
-      const moveOutcomes = await runInBatches(moves, 10, async (move) => {
+      const plan = [];
+      for (const move of moves) {
         if (!move.entry_id || move.to_table === undefined || move.to_seat === undefined) {
-          return { ok: false, error: { entry_id: move.entry_id, error: 'Missing to_table Or to_seat' } };
+          errors.push({ entry_id: move.entry_id, error: 'Missing to_table Or to_seat' });
+          continue;
         }
-
         const entry = movingById.get(String(move.entry_id));
         if (!entry) {
-          return { ok: false, error: { entry_id: move.entry_id, error: 'Entry Not Found' } };
+          errors.push({ entry_id: move.entry_id, error: 'Entry Not Found' });
+          continue;
         }
         // Only live players holding a seat can be balanced. Matches
         // balance-suggest.js (LIVE_SEAT_STATUSES: 'registered', 'seated', 'active')
         // so pre-start or newly-registered seated players are accepted cleanly.
         if (!LIVE_SEAT_STATUSES.includes(entry.status)) {
-          return { ok: false, error: { entry_id: move.entry_id, error: `Player Is Not Active (Status: ${entry.status})` } };
+          errors.push({ entry_id: move.entry_id, player_name: entry.player_name, error: `Player Is Not Active (Status: ${entry.status})` });
+          continue;
         }
-
-        const { error: uErr } = await getSupabase()
-          .from('commander_tournament_entries')
-          .update({
-            table_number: move.to_table,
-            seat_number: move.to_seat,
-            metadata: {
-              ...(entry.metadata || {}),
-              last_moved_at: timestamp,
-              last_moved_from: { table: entry.table_number, seat: entry.seat_number },
-              move_reason: move.reason || 'balance'
-            }
-          })
-          .eq('id', move.entry_id)
-          // Scope to this tournament so a stray entry_id cannot be moved.
-          .eq('tournament_id', tournamentId);
-
-        if (uErr) {
-          // A single collision must not abort the batch: the other moves are
-          // legitimate and the floor still wants them applied.
-          // uq_commander_entries_live_seat rejects a destination chair that was
-          // filled after the pre-flight conflict read above.
-          return {
-            ok: false,
-            error: rowConflict(uErr, {
-              entryId: move.entry_id,
-              playerName: entry.player_name,
-              tableNumber: move.to_table,
-              seatNumber: move.to_seat,
-              action: 'Table Balance'
-            })
-          };
+        // When the plan says where the player was, it must still be true.
+        if ((move.from_table != null && Number(move.from_table) !== entry.table_number)
+          || (move.from_seat != null && Number(move.from_seat) !== entry.seat_number)) {
+          errors.push({ entry_id: move.entry_id, player_name: entry.player_name, code: 'ENTRY_CHANGED', error: 'This Player Changed On Another Device' });
+          continue;
         }
-
-        return {
-          ok: true,
-          result: {
-            entry_id: move.entry_id,
-            player_name: entry.player_name,
-            from_table: entry.table_number,
-            from_seat: entry.seat_number,
-            to_table: move.to_table,
-            to_seat: move.to_seat
-          }
-        };
-      });
-
-      for (const outcome of moveOutcomes) {
-        if (outcome.ok) results.push(outcome.result);
-        else errors.push(outcome.error);
+        plan.push({ entry, table: move.to_table, seat: move.to_seat, metadata: { move_reason: move.reason || 'balance' } });
       }
+
+      const outcome = await executeSeatMoves(getSupabase(), {
+        tournamentId,
+        plan,
+        actor: _g.display_name || _g.name || 'Staff',
+        at: timestamp,
+        action: 'Table Balance',
+      });
+      results.push(...outcome.moved);
+      errors.push(...outcome.errors);
 
       const collided = countCollisions(errors);
 
@@ -324,6 +273,13 @@ export default async function handler(req, res) {
         }
       }
 
+      notifySeatTables({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tables: [...tablesOfMoves(results), tableReleased],
+        reason: 'table_balance',
+      });
+
       return res.status(200).json({
         success: errors.length === 0,
         data: {
@@ -332,10 +288,11 @@ export default async function handler(req, res) {
           seat_collisions: collided,
           table_released: tableReleased,
           moves: results,
+          players_left_unseated: outcome.unseated.length > 0 ? outcome.unseated.map((p) => p.player_name || p.entry_id) : undefined,
           errors: errors.length > 0 ? errors : undefined,
           message: errors.length === 0
             ? `${results.length} Move${results.length === 1 ? '' : 's'} Applied.`
-            : `${results.length} Move${results.length === 1 ? '' : 's'} Applied, ${errors.length} Failed${collided > 0 ? `, ${collided} Because The Destination Seat Was Already Taken` : ''}. Re-Run Balance After Refreshing The Table Map.`
+            : `${results.length} Move${results.length === 1 ? '' : 's'} Applied, ${errors.length} Failed${collided > 0 ? `, ${collided} Because The Destination Seat Was Already Taken` : ''}.${outcome.unseated.length > 0 ? ` Seat ${outcome.unseated.map((p) => p.player_name || 'Player').join(', ')} By Hand Now, They Have No Chair.` : ''} Re-Run Balance After Refreshing The Table Map.`
         }
       });
     } catch (err) {

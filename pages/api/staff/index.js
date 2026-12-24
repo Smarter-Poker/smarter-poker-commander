@@ -5,9 +5,13 @@
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaffSecondFactor, verifyManagerSession } from '../../../src/lib/commander/auth';
+import {
+  guardStaffSecondFactor,
+  invalidateCommanderStaffCache,
+  verifyManagerSession,
+} from '../../../src/lib/commander/auth';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
-import { isDealerEligibleRole } from '../../../src/lib/commander/staffQrResolver';
+import { isDealerEligibleRole, normalizePhoneDigits } from '../../../src/lib/commander/staffQrResolver';
 import { syncStaffDealerLifecycle } from '../../../src/lib/commander/dealerRosterSync';
 import { escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -15,7 +19,19 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
 import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { attachLinkedMemberNumbers } from '../../../src/lib/commander/staffMemberLinks';
 import { signGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
+
+/** False when the card carries an account, email or phone that is someone else's. */
+export function cardFitsNewStaff(card, { user_id, email, phone } = {}) {
+  if (card?.user_id && user_id && String(card.user_id) !== String(user_id)) return false;
+  const cardEmail = String(card?.email || '').trim().toLowerCase();
+  const newEmail = String(email || '').trim().toLowerCase();
+  if (cardEmail && newEmail && cardEmail !== newEmail) return false;
+  const cardPhone = normalizePhoneDigits(card?.phone);
+  const newPhone = normalizePhoneDigits(phone);
+  return !(cardPhone && newPhone && cardPhone !== newPhone);
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -114,62 +130,8 @@ async function handleGet(req, res) {
       });
     }
 
-    // Best-effort enrichment: attach linked player/member club number so managers
-    // can see at a glance which staff have a linked player card for tablet & time-clock scans.
-    const staffRows = Array.isArray(staff) ? staff : [];
-    const memberById = new Map();
-    const memberByUserId = new Map();
-    const memberByEmail = new Map();
-    if (staffRows.length > 0) {
-      try {
-        const { data: venueMembers, error: memErr } = await getSupabase()
-          .from('commander_members')
-          .select('id, user_id, email, member_number, member_type')
-          .eq('venue_id', venue_id)
-          .limit(500);
-        if (memErr) {
-          console.warn('[staff] linked member_number enrichment warning:', memErr.message || memErr);
-        } else if (Array.isArray(venueMembers)) {
-          for (const m of venueMembers) {
-            if (!m?.member_number) continue;
-            if (m.id) memberById.set(String(m.id), m);
-            // Prefer personal player card over employee-only row when user_id has both
-            if (m.user_id) {
-              const prev = memberByUserId.get(String(m.user_id));
-              if (!prev || (prev.member_type === 'employee' && m.member_type !== 'employee')) {
-                memberByUserId.set(String(m.user_id), m);
-              }
-            }
-            if (m.email && typeof m.email === 'string') {
-              const key = m.email.trim().toLowerCase();
-              if (key) {
-                const prev = memberByEmail.get(key);
-                if (!prev || (prev.member_type === 'employee' && m.member_type !== 'employee')) {
-                  memberByEmail.set(key, m);
-                }
-              }
-            }
-          }
-        }
-      } catch (enrichErr) {
-        console.warn('[staff] linked member enrichment exception (non-fatal):', enrichErr?.message || enrichErr);
-      }
-    }
-
-    const enriched = staffRows.map((row) => {
-      const sanitized = sanitizeStaffRow(row);
-      const uid = row.user_id || row.linked_user_id;
-      const emailKey = typeof row.email === 'string' ? row.email.trim().toLowerCase() : '';
-      const matchedMember =
-        (uid ? memberByUserId.get(String(uid)) : null) ||
-        (row.member_id ? memberById.get(String(row.member_id)) : null) ||
-        (emailKey ? memberByEmail.get(emailKey) : null) ||
-        null;
-      return {
-        ...sanitized,
-        linked_member_number: matchedMember?.member_number || null,
-      };
-    });
+    const staffRows = (Array.isArray(staff) ? staff : []).map((row) => sanitizeStaffRow(row));
+    const enriched = await attachLinkedMemberNumbers(getSupabase(), staffRows, venue_id);
 
     return res.status(200).json({
       success: true,
@@ -448,6 +410,34 @@ async function handlePost(req, res) {
         }
       }
 
+      // A person who already plays here keeps the card they have. Without an
+      // account or email to go by, one card with the same full name counts only
+      // if nothing on it contradicts what was entered.
+      if (!memberId && display_name) {
+        const [firstPart, ...restParts] = String(display_name).trim().split(/\s+/);
+        if (firstPart && restParts.length > 0) {
+          const { data: sameName, error: sameNameErr } = await getSupabase()
+            .from('commander_members')
+            .select('id, user_id, email, phone')
+            .eq('venue_id', venue_id)
+            .ilike('first_name', escapeIlikeExact(firstPart))
+            .ilike('last_name', escapeIlikeExact(restParts.join(' ')))
+            .limit(2);
+          if (sameNameErr) {
+            console.warn('[staff] existing member name check warning:', sameNameErr.message || sameNameErr);
+          } else if (sameName?.length === 1 && cardFitsNewStaff(sameName[0], { user_id, email, phone })) {
+            const { data: takenBy, error: takenErr } = await getSupabase()
+              .from('commander_staff')
+              .select('id')
+              .eq('venue_id', venue_id)
+              .eq('member_id', sameName[0].id)
+              .limit(1);
+            if (takenErr) console.warn('[staff] card owner check warning:', takenErr.message || takenErr);
+            else if (!takenBy?.length) memberId = sameName[0].id;
+          }
+        }
+      }
+
       if (!memberId) {
         const prefix = (venue?.name || 'CLUB').replace(/[^A-Za-z]/g, '').substring(0, 4).toUpperCase();
         const { count, error: countErr } = await getSupabase()
@@ -528,6 +518,12 @@ async function handlePost(req, res) {
         error: { code: 'DATABASE_ERROR', message: 'Failed To Add Staff Member' }
       });
     }
+
+    invalidateCommanderStaffCache({
+      staffId: staff?.id,
+      userId: user_id || staff?.user_id || staff?.linked_user_id,
+      venueId: venue_id,
+    });
 
     // Unified Staff -> commander_dealers lifecycle sync (create/reactivate/link employee_id)
     if (staff && isDealerEligibleRole(role) && display_name) {
@@ -618,6 +614,11 @@ async function handlePatch(req, res) {
       .select('id, display_name, qr_code')
       .maybeSingle();
     if (updErr) throw updErr;
+
+    invalidateCommanderStaffCache({
+      staffId: existing.id,
+      venueId,
+    });
 
     await logAction(
       { action: 'staff_qr_rotated', category: 'staff' },
