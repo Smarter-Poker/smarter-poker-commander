@@ -5,6 +5,8 @@
 -- Voiding the cash row of a rebuy or an add-on returned the money and left the
 -- seat and the chips. commander_void_tournament_charge does both or neither. The
 -- rebuy and the add-on now record what that undo needs; what they do is unchanged.
+-- As installed, the two tables' REVOKE lines did not name service_role; 20261225015056
+-- made production match what is written here.
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '10s';
@@ -20,7 +22,7 @@ CREATE TABLE IF NOT EXISTS public.commander_print_stations (
   PRIMARY KEY (venue_id, station_key)
 );
 ALTER TABLE public.commander_print_stations ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.commander_print_stations FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.commander_print_stations FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.commander_print_stations TO service_role;
 
 -- Add-on cash the dealer took and a cashier has since received.
@@ -32,7 +34,7 @@ CREATE TABLE IF NOT EXISTS public.commander_table_cash_received (
 );
 CREATE INDEX IF NOT EXISTS idx_commander_table_cash_received_venue ON public.commander_table_cash_received (venue_id, received_at DESC);
 ALTER TABLE public.commander_table_cash_received ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.commander_table_cash_received FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.commander_table_cash_received FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.commander_table_cash_received TO service_role;
 
 CREATE OR REPLACE FUNCTION public.commander_txn_tournament_rebuy(p_entry_id uuid, p_tournament_id uuid, p_chips integer, p_max_rebuys integer, p_level integer DEFAULT 0, p_venue_id integer DEFAULT NULL::integer, p_amount numeric DEFAULT 0, p_player_name text DEFAULT NULL::text, p_processed_by uuid DEFAULT NULL::uuid, p_idempotency_key text DEFAULT NULL::text, p_payment_method text DEFAULT 'cash'::text, p_reseat boolean DEFAULT false)
