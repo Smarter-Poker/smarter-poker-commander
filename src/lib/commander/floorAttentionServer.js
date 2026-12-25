@@ -36,6 +36,7 @@ import {
   unverifiedTournamentSeatRows,
 } from './floorAttention';
 import { sanitizeFloorRoleOverrides } from './floorPermissions';
+import { eventNeedsResultRows, roomLeftOpenRows } from './roomOpening';
 import { readAllPages } from './pagedRead';
 import {
   canViewAnomalyAlerts,
@@ -450,6 +451,31 @@ async function readSystemHeartbeatAlerts(sb, venueId, now) {
   }
 }
 
+// A day nobody closed and an event nobody finished. Read fresh, not from the settings cache.
+async function readUnclosedWork(sb, venueId, now) {
+  const [rooms, events] = await Promise.all([
+    rowsOf(sb.from('commander_venue_settings')
+      .select('room_open, desk_customization').eq('venue_id', venueId).limit(1)),
+    rowsOf(sb.from('commander_tournaments')
+      .select('id, name, status, settings, actual_start, scheduled_start')
+      .eq('venue_id', venueId).in('status', ['running', 'paused', 'final_table']).limit(200)),
+  ]);
+  return [...roomLeftOpenRows(rooms[0], now), ...eventNeedsResultRows(events, now)];
+}
+
+/** The operations alerts a manager sees: unclosed work first, then missed heartbeats. */
+async function readSystemAlerts(sb, venueId, now) {
+  const [heartbeats, unclosed] = await Promise.all([
+    readSystemHeartbeatAlerts(sb, venueId, now),
+    readUnclosedWork(sb, venueId, now).catch(() => null),
+  ]);
+  if (heartbeats.unavailable || unclosed === null) {
+    // Never hide the alert that could be read behind the one that could not.
+    return unclosed?.length ? { rows: unclosed } : { unavailable: true };
+  }
+  return { rows: [...unclosed, ...heartbeats.rows] };
+}
+
 /**
  * Build the combined answer. deps.reads = { pushString, mustMove } are the
  * route reads (handleGet) of dealers/push-string and games/must-move-status.
@@ -462,7 +488,7 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
     loadVenueSettings(venueId, sb),
     readVenueDeskCustomization(sb, venueId),
     includeExecutiveAlerts ? readAnomalyAlerts(sb, venueId, now) : Promise.resolve(null),
-    includeExecutiveAlerts ? readSystemHeartbeatAlerts(sb, venueId, now) : Promise.resolve(null),
+    includeExecutiveAlerts ? readSystemAlerts(sb, venueId, now) : Promise.resolve(null),
   ]);
   const tcConfig = deskCustomization?.tc_config && typeof deskCustomization.tc_config === 'object'
     ? deskCustomization.tc_config
