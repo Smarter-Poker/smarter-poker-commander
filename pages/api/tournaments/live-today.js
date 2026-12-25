@@ -6,9 +6,11 @@
  * prize still owed. The rules are src/lib/commander/liveTournaments.js.
  *
  * Response: { success, data: { business_date, tournaments: [row + play_level,
- *   registration_open, registration_message, rebuy_open, addon_open,
- *   unpaid_prizes (null when prizes could not be read)] } }
+ *   registration_open, registration_message, rebuy_open, reentry_open,
+ *   unpaid_prizes (null when prizes could not be read), just_busted, buy_back_closes],
+ *   table_cash, room_printer { online, waiting }, receipt_copies } }
  */
+import { readCashierFloor } from '../../../src/lib/commander/cashierFloor';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -91,7 +93,15 @@ export default async function handler(req, res) {
       }
     }
 
-    return res.status(200).json({ success: true, data: { business_date: businessDate, tournaments: liveTournamentRows(rows, payouts, day) } });
+    const [floor, settings] = await Promise.all([
+      readCashierFloor(getSupabase(), venueId, rows),
+      getSupabase().from('commander_venue_settings').select('receipt_copies:desk_customization->receipt_copies').eq('venue_id', venueId).maybeSingle(),
+    ]);
+    if (settings.error) console.error('[tournaments/live-today] settings read failed:', settings.error.message || settings.error);
+    const tournaments = liveTournamentRows(rows, payouts, day).map((t) => ({ ...t, just_busted: floor.busted[t.id] || [], buy_back_closes: floor.closes[t.id] || null }));
+    return res.status(200).json({ success: true, data: {
+      business_date: businessDate, tournaments, table_cash: floor.table_cash, room_printer: floor.room_printer, receipt_copies: settings.data?.receipt_copies ?? null,
+    } });
   } catch (err) {
     try { reportApiError(err, req); } catch (loggingErr) { console.warn('[App] Handled exception:', loggingErr?.message || loggingErr); }
     console.error('[tournaments/live-today]', err);

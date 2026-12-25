@@ -216,8 +216,10 @@ describe('LAW: all Club Commander SMS paths work via World Hub signed Twilio rel
     expect(verifySrc).toContain("'twilio_account_unavailable'");
 
     const promoteSrc = fs.readFileSync(path.join(root, 'pages/api/tournaments/[id]/entries/[entryId]/promote.js'), 'utf8');
-    expect(promoteSrc).toContain('await sendSeatNotification(');
-    expect(promoteSrc).not.toMatch(/\(async \(\) => \{[\s\S]*?sendSeatNotification/);
+    expect(promoteSrc).toContain('await tellPlayerTheirSeat(');
+    const noticeSrc = fs.readFileSync(path.join(root, 'src/lib/commander/playerSeatNotice.js'), 'utf8');
+    expect(noticeSrc).toContain('await sendSeatNotification(');
+    expect(noticeSrc).not.toMatch(/\(async \(\) => \{[\s\S]*?sendSeatNotification/);
 
     const twilioSrc = fs.readFileSync(path.join(root, 'vendor/commander-shared/src/lib/commander/twilio.js'), 'utf8');
     expect(twilioSrc).toContain('`${base}/api/webhooks/twilio-status`');

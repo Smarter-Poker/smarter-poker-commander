@@ -17,9 +17,9 @@
  * charge for that entry. Each row is then voided through the Cashier void, the
  * path the probe uses for the buy-in, and the books must be as they were.
  *
- * The rebuy is taken first: commander_txn_tournament_rebuy puts the entry in
- * play, which is what an add-on needs. The voided rebuy leaves
- * that status and the counters on an entry the run then cancels.
+ * The rebuy is taken first: it puts the entry in play, at a table when the
+ * event has any, which an add-on needs. The add-on is voided first, then the
+ * rebuy, and each void must leave the entry as that charge found it (2026-12-24).
  *
  * The probe tournament must allow both. A tournament that does not is a
  * failure that says what to set (CHARGE_SETTINGS_REQUIRED), never a skip:
@@ -65,7 +65,7 @@ export function chargeCheck({ db, invoke, staff, config, memberTag, step, skip, 
     .select('id, allows_rebuys, rebuy_amount, max_rebuys, rebuy_end_level, allows_addon, addon_amount')
     .eq('id', config.tournamentId).maybeSingle());
   const readEntry = async (entryId) => single(db.from('commander_tournament_entries')
-    .select('id, status, rebuy_count, addon_taken').eq('id', entryId).maybeSingle());
+    .select('id, status, rebuy_count, addon_taken, table_number, seat_number, current_chips').eq('id', entryId).maybeSingle());
   const rowsByKey = async (key) => await single(db.from('commander_cash_transactions')
     .select('id, venue_id, tournament_id, type, amount, payment_method, processed_by, notes, voided_at, void_reason')
     .eq('venue_id', config.venueId).eq('idempotency_key', key)) || [];
@@ -81,6 +81,7 @@ export function chargeCheck({ db, invoke, staff, config, memberTag, step, skip, 
     const body = { tournament_id: config.tournamentId, entry_id: entryId, idempotency_key: key };
     return {
       key,
+      ids: async () => (await rowsByKey(key)).filter((r) => !r.voided_at).map((r) => r.id),
       async send() {
         const res = await route(staff, body);
         if (!answeredOk(res)) return refusedStep(res, 'CHARGE_FAILED');
@@ -148,15 +149,20 @@ export function chargeCheck({ db, invoke, staff, config, memberTag, step, skip, 
           ? { ok: false, detail: failed.join('; '), code: 'VOID_FAILED' }
           : { detail: `voided through the cashier void${live.length > 1 ? ` (${live.length} rows)` : ''}` };
       },
-      async undoConfirm(liveIds, drawerDelta) {
+      async undoConfirm(liveIds, drawerDelta, was) {
         const rows = await rowsByKey(key);
         const problems = [...await booksNow({ liveIds, drawerDelta })];
         if (rows.some((r) => !r.voided_at)) problems.push('the cash row is still live');
         else if (rows.some((r) => r.void_reason !== PROBE_VOID_REASON)) problems.push('the void has another reason');
-        return verdict(problems, 'UNDO_INCOMPLETE', 'voided, the books as before');
+        // The void gives the seat, the chips and the count back with the money.
+        if (was !== undefined && was !== null && seatOf(await readEntry(entryId)) !== was) problems.push('the entry is not as it was before the charge');
+        return verdict(problems, 'UNDO_INCOMPLETE', 'voided, the books and the entry as before');
       },
     };
   }
+
+  /** The entry as the rebuy found it: status, seat, chips and rebuys, for the undo to be held to. */
+  const seatOf = (e) => JSON.stringify([e?.status, e?.table_number ?? null, e?.seat_number ?? null, Number(e?.current_chips) || 0, Number(e?.rebuy_count) || 0, e?.addon_taken === true]);
 
   async function run(entryId, buyInId, buyInTotal) {
     const settings = await step('charge_settings', async () => {
@@ -166,57 +172,83 @@ export function chargeCheck({ db, invoke, staff, config, memberTag, step, skip, 
     const t = settings.value;
     const base = { liveIds: [buyInId], drawerDelta: buyInTotal };
 
-    // The rebuy.
-    let restored = true;
-    let inPlay = false;
     const rebuyProblems = chargeSettingsProblems('rebuy', t);
     if (!settings.ok) {
       skip('rebuy', 'not started: the probe tournament could not be read', 'STOPPED');
-    } else if (rebuyProblems.length) {
+      skip('addon', 'not started: the probe tournament could not be read', 'STOPPED');
+      return true;
+    }
+    if (rebuyProblems.length) {
       await step('rebuy', async () => ({
         ok: false,
         detail: `the probe tournament cannot take a paid rebuy (${rebuyProblems.join('; ')}); set ${CHARGE_SETTINGS_REQUIRED.rebuy}`,
         code: 'PROBE_TOURNAMENT_NOT_CONFIGURED',
       }));
-    } else {
-      const amount = Number(t.rebuy_amount);
-      const c = charge('rebuy', entryId, amount);
-      const sent = await step('rebuy', () => c.send());
-      if (sent.ok) {
-        inPlay = true;
-        await step('rebuy_retry', () => c.retry());
-        await step('rebuy_confirm', () => c.confirm(base.liveIds, base.drawerDelta + amount));
-      }
-      await step('rebuy_undo', () => c.undo(sent.ok));
-      restored = (await step('rebuy_undo_confirm', () => c.undoConfirm(base.liveIds, base.drawerDelta))).ok;
     }
 
-    // The add-on, on an entry the rebuy put in play.
+    // The rebuy. It stays while the add-on is taken: an add-on needs an entry in play.
+    let before = null;
+    let rebuy = null;
+    let sent = { ok: false };
+    let twice = false;
+    const rebuyAmount = Number(t?.rebuy_amount);
+    if (!rebuyProblems.length) {
+      rebuy = charge('rebuy', entryId, rebuyAmount);
+      sent = await step('rebuy', async () => { before = seatOf(await readEntry(entryId)); return rebuy.send(); });
+      if (sent.ok) {
+        await step('rebuy_retry', async () => { const r = await rebuy.retry(); twice = r.code === 'RETRY_NOT_REPLAYED'; return r; });
+        await step('rebuy_confirm', () => rebuy.confirm(base.liveIds, base.drawerDelta + rebuyAmount));
+        await step('rebuy_seat', () => rebuySeat(entryId));
+      }
+    }
+
     const addonProblems = chargeSettingsProblems('addon', t);
-    if (!settings.ok) {
-      skip('addon', 'not started: the probe tournament could not be read', 'STOPPED');
-    } else if (addonProblems.length) {
+    let restored = true;
+    if (addonProblems.length) {
       await step('addon', async () => ({
         ok: false,
         detail: `the probe tournament cannot take a paid add-on (${addonProblems.join('; ')}); set ${CHARGE_SETTINGS_REQUIRED.addon}`,
         code: 'PROBE_TOURNAMENT_NOT_CONFIGURED',
       }));
-    } else if (!restored) {
-      skip('addon', 'not started: the rebuy was not undone', 'STOPPED');
-    } else if (!inPlay) {
+    } else if (!sent.ok) {
       skip('addon', 'not started: an add-on needs an entry in play, and the rebuy that puts it there did not land', 'STOPPED');
+    } else if (twice) {
+      skip('addon', 'not started: the rebuy was charged twice, and nothing is stacked on those books', 'STOPPED');
     } else {
       const amount = Number(t.addon_amount);
+      const withRebuy = { ...base };
+      let played = null;
       const c = charge('addon', entryId, amount);
-      const sent = await step('addon', () => c.send());
-      if (sent.ok) {
+      // Every read sits inside a step: one that fails is reported, never thrown out of the run.
+      const addon = await step('addon', async () => {
+        Object.assign(withRebuy, { liveIds: [...base.liveIds, ...await rebuy.ids()], drawerDelta: base.drawerDelta + rebuyAmount });
+        played = seatOf(await readEntry(entryId));
+        return c.send();
+      });
+      if (addon.ok) {
         await step('addon_retry', () => c.retry());
-        await step('addon_confirm', () => c.confirm(base.liveIds, base.drawerDelta + amount));
+        await step('addon_confirm', () => c.confirm(withRebuy.liveIds, withRebuy.drawerDelta + amount));
       }
-      await step('addon_undo', () => c.undo(sent.ok));
-      restored = (await step('addon_undo_confirm', () => c.undoConfirm(base.liveIds, base.drawerDelta))).ok && restored;
+      await step('addon_undo', () => c.undo(addon.ok));
+      restored = (await step('addon_undo_confirm', () => c.undoConfirm(withRebuy.liveIds, withRebuy.drawerDelta, played))).ok;
+    }
+    if (rebuy) {
+      await step('rebuy_undo', () => rebuy.undo(sent.ok));
+      restored = (await step('rebuy_undo_confirm', () => rebuy.undoConfirm(base.liveIds, base.drawerDelta, before))).ok && restored;
     }
     return restored;
+  }
+
+  /** With tables open the rebuy must have found a chair at one of them (2026-12-24). */
+  async function rebuySeat(entryId) {
+    const entry = await readEntry(entryId);
+    const tables = await single(db.from('commander_tables').select('table_number, max_seats').eq('venue_id', config.venueId).eq('tournament_id', config.tournamentId));
+    const open = tables || [];
+    if (!open.length) return { detail: 'the probe tournament has no tables, so no seat was expected' };
+    const mine = open.find((row) => Number(row.table_number) === Number(entry?.table_number));
+    const ok = entry?.status === 'seated' && mine && Number(entry.seat_number) >= 1 && Number(entry.seat_number) <= Number(mine.max_seats || 9);
+    return ok ? { detail: `seated at table ${entry.table_number}, seat ${entry.seat_number}` }
+      : { ok: false, code: 'REBUY_NOT_SEATED', detail: `the rebuy left the entry ${entry?.status} at table ${entry?.table_number ?? 'none'}, seat ${entry?.seat_number ?? 'none'}` };
   }
 
   return { run };

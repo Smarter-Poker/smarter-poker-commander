@@ -1,3 +1,5 @@
+import AddOnBoard from '../../../../src/components/commander/td/AddOnBoard';
+import { useRoomReceiptCopies } from '../../../../src/hooks/useRoomReceiptCopies';
 import { overIssuedText } from '../../../../src/lib/commander/chipsIssued';
 import { useDirectorTables } from '../../../../src/hooks/useDirectorTables';
 import styles from '../../../../styles/Director.module.css';
@@ -576,6 +578,7 @@ export default function TDPlayers() {
     router.replace(`/commander/td/${encodeURIComponent(tournamentId)}/players`, undefined, { shallow: true });
   }, [knockoutId, floor, loadError, tournamentId, mysteryEvent, confirmEliminate, router]);
 
+  useRoomReceiptCopies();
   const [chargePaidWith, setChargePaidWith] = useState('cash');
   const confirmRebuy = (player) => {
     setChargePaidWith('cash');
@@ -593,7 +596,7 @@ export default function TDPlayers() {
       playerName: player.player_name || 'Player', playerId: player.member_number || player.user_id || '',
     });
     const { where } = await printRebuyReceipt(rebuyReceiptFields(saved, base, floor?.tournament), {
-      role: 'tournament', tournamentId, fetchImpl: commanderFetch, dedupeKey: saved?.replayed ? '' : dedupeKey,
+      role: 'tournament', tournamentId, fetchImpl: commanderFetch, dedupeKey,
     });
     return { type: where === 'none' ? 'error' : 'success', text: `Rebuy Recorded For ${player.player_name}. ${rebuySeatText(saved)}. ${where === 'none' ? 'The Receipt Did Not Print' : REBUY_PRINT_TEXT[where]}.` };
   };
@@ -738,8 +741,19 @@ export default function TDPlayers() {
     finally { setActionLoading(null); }
   };
 
-  // One-tap re-entry directly from an eliminated player row
-  const performQuickReentry = async (player) => {
+  // A full-price entry for a player who is out: cash or chips is asked, never assumed.
+  const confirmReentry = (player) => {
+    setBustBridgeState(null);
+    setChargePaidWith('cash');
+    const t = floor?.tournament || {};
+    setConfirmAction({
+      type: 'reentry', player, message: `Re-Enter ${player.player_name}?`, color: '#F2F7FF',
+      detail: `Full Buy-In: $${((Number(t.buyin_amount) || 0) + (Number(t.buyin_fee) || 0)).toLocaleString()}, Chips: ${formatChips(t.starting_chips)}`,
+    });
+  };
+
+  // Re-entry directly from an eliminated player row
+  const performQuickReentry = async (player, paidWith) => {
     if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
     setActionLoading('reentry');
     try {
@@ -750,7 +764,7 @@ export default function TDPlayers() {
         body: JSON.stringify({
           player_id: player.user_id || null,
           player_name: player.player_name,
-          is_reentry: true, registration_id: attempt.id,
+          is_reentry: true, registration_id: attempt.id, payment_method: paidWith,
           reentry_of: player.entry_id
         })
       });
@@ -925,6 +939,9 @@ export default function TDPlayers() {
         } else {
           setToast({ type: 'error', text: extractErrorMessage(res.error, 'Rebuy Failed.') });
         }
+      } else if (type === 'reentry') {
+        // performQuickReentry handles toast, refetch, and closing the sheet itself
+        await performQuickReentry(player, chargePaidWith);
       } else if (type === 'restore_force') {
         // performRestore handles toast, refetch, and closing the sheet itself
         await performRestore(player, true);
@@ -1460,6 +1477,8 @@ export default function TDPlayers() {
           </div>
         )}
 
+        <AddOnBoard tournament={floor?.tournament} entries={allPlayers} />
+
         {/* Player List */}
         <div className={styles.roster}>
           {(filtered.length > WINDOW_ACTIVATION_THRESHOLD
@@ -1676,7 +1695,7 @@ export default function TDPlayers() {
                         onClick={() => handleRebuy(selectedPlayer)} />
                       : <ActionBtn icon={RotateCcw} label="Quick Re-Enter Now" color="#F2F7FF"
                         loading={actionLoading === 'reentry'}
-                        onClick={() => performQuickReentry(selectedPlayer)} />}
+                        onClick={() => confirmReentry(selectedPlayer)} />}
                     <ActionBtn icon={UserPlus} label="Re-Enter With Payment Options" color="#F2F7FF"
                       onClick={() => navigateTo(`/register?reentry=${selectedPlayer.entry_id}`)} />
                     <ActionBtn icon={Undo2} label="Undo Elimination" color="#F2F7FF"
@@ -1852,7 +1871,7 @@ export default function TDPlayers() {
                 <h3 className="text-lg font-bold text-white">{confirmAction.message}</h3><p className="normal-case">{club.name}</p>
                 <p className="text-sm text-[#BDD0E2] mt-1">{confirmAction.detail}</p>
               </div>
-              {confirmAction.type === 'rebuy' && (
+              {['rebuy', 'reentry'].includes(confirmAction.type) && (
                 <CashOrChips value={chargePaidWith} onChange={setChargePaidWith} disabled={Boolean(actionLoading)} className="justify-center mb-4" />
               )}
               {confirmAction.type === 'eliminate' && (mysteryEvent || floor?.stats?.bounty_per_entry > 0) && (
@@ -1916,7 +1935,7 @@ export default function TDPlayers() {
           serverOffer={bustBridgeState?.serverOffer}
           lateRegOpen={Boolean(floor?.stats?.late_reg_open)}
           venueId={floor?.tournament?.venue_id}
-          onQuickReentry={performQuickReentry}
+          onQuickReentry={confirmReentry}
           onToast={setToast}
         />
 

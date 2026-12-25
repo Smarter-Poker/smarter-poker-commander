@@ -1648,6 +1648,15 @@
       "player_name",
       "table_id"
     ],
+    "commander_print_stations": [
+      "station_key",
+      "venue_id"
+    ],
+    "commander_table_cash_received": [
+      "received_by",
+      "transaction_id",
+      "venue_id"
+    ],
     "diamond_transactions": [
       "amount",
       "type",

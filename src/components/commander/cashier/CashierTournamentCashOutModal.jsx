@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ExternalLink, Loader2, RefreshCw, ShieldAlert, X } from 'lucide-react';
 import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
+import CashierClosingCheck from './CashierClosingCheck';
 import CagePayoutsCard from '../tournaments/CagePayoutsCard';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, asArray, extractErrorMessage, readJson } from '../../../lib/commander/apiShape';
@@ -203,6 +204,7 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
             </label>}
 
       {selectedEventId && <>
+        <CashierClosingCheck tournamentId={selectedEventId} />
         <div className={styles.sheetTools}>
           {selectedPlayer ? <div>
             <p>{showAllPlayers ? 'Showing All Players' : `Selected Player: ${selectedPlayer.player_name || 'Player'}`}</p>

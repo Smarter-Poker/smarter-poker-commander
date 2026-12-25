@@ -70,6 +70,7 @@ export default function CashierSeatAndTournamentModal({
   // The one event this window was opened for ('' lists every live one), and why.
   focusTournamentId = '',
   intent = 'register',
+  focusEntry = null,
   venueId,
   businessDate = '',
   selectedPlayer: pagePlayer = null,
@@ -91,7 +92,7 @@ export default function CashierSeatAndTournamentModal({
 }) {
   const rebuying = intent === 'rebuy' && Boolean(focusTournamentId);
   // A player picked from the event's own list. A walk-up there has no card, so the page cannot hold them.
-  const [rosterPick, setRosterPick] = useState(null);
+  const [rosterPick, setRosterPick] = useState(() => (focusEntry ? { entry: focusEntry, player: rosterPlayer(focusEntry) } : null));
   const selectedPlayer = rosterPick?.player || pagePlayer;
   const playerKey = rosterPick ? `entry:${rosterPick.entry.id}` : String(pagePlayer?.id || '');
   const [submitting, setSubmitting] = useState(false);
@@ -357,10 +358,10 @@ export default function CashierSeatAndTournamentModal({
   });
 
   /** The rebuy's paper, printed here or at the room printer; the window says which, and prints it again on request. */
-  const printRebuy = async (rebuy, dedupeKey = '') => {
+  const printRebuy = async (rebuy, dedupeKey, { isReprint = false } = {}) => {
     const base = receiptBase(rebuy.tournament, rebuy.entrant);
-    const { where } = await printRebuyReceipt(rebuyReceiptFields(rebuy.saved, base, rebuy.tournament), { tournamentId: rebuy.tournament.id, fetchImpl: commanderFetch, dedupeKey });
-    setRebuyReceipt({ ...rebuy, where });
+    const { where } = await printRebuyReceipt(rebuyReceiptFields(rebuy.saved, base, rebuy.tournament), { tournamentId: rebuy.tournament.id, fetchImpl: commanderFetch, dedupeKey, isReprint });
+    setRebuyReceipt({ ...rebuy, dedupeKey, where, printed: rebuy.printed || where === 'here' });
     return { printed: where === 'here' };
   };
 
@@ -570,7 +571,7 @@ export default function CashierSeatAndTournamentModal({
       broadcastChange('members');
       const actionLabel = 'Tournament Registration';
       // A rebuy always prints, also when this answer is a replay of one already recorded.
-      const printRebuyEntry = (saved) => printRebuy({ tournament, saved, entrant: entrantName }, replayed ? '' : `cage-buyin:${saved?.entry?.id}`);
+      const printRebuyEntry = (saved) => printRebuy({ tournament, saved, entrant: entrantName }, `cage-buyin:${saved?.entry?.id}`);
       if (hasAssignedSeat) {
         const ticketPayload = {
           venueName: venueDisplayName || d?.venue_name || selectedPlayer?.venue_name || 'Poker Room',
@@ -676,7 +677,7 @@ export default function CashierSeatAndTournamentModal({
       broadcastChange('tournaments');
       broadcastChange('tables');
       setEntryLookupVersion((v) => v + 1);
-      await printRebuy({ tournament, saved, entrant: playerDisplayName }, saved?.replayed ? '' : `cage-rebuy:${entryId}:${saved?.rebuy_number}`);
+      await printRebuy({ tournament, saved, entrant: playerDisplayName }, `cage-rebuy:${entryId}:${saved?.rebuy_number}`);
     } catch {
       playScanTone('error');
       setErrorMsg('No Answer From The Server. The Rebuy May Have Been Recorded. Press It Again To Confirm. It Will Not Be Charged Twice.');
@@ -770,7 +771,7 @@ export default function CashierSeatAndTournamentModal({
         successMsg={successMsg}
         lastSeatTicket={lastSeatTicket}
         rebuyReceipt={rebuyReceipt}
-        onReprintRebuy={() => printRebuy(rebuyReceipt)}
+        onReprintRebuy={() => printRebuy(rebuyReceipt, rebuyReceipt.dedupeKey, { isReprint: rebuyReceipt.printed })}
         printingSeatTicket={printingSeatTicket}
         handlePrintSeatTicket={handlePrintSeatTicket}
         onNextPlayer={handleNextPlayer}

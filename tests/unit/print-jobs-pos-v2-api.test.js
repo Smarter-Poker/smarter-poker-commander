@@ -59,7 +59,7 @@ beforeEach(() => {
         status: 'queued',
         title: 'Buy-In Receipt, Phil Ivey',
         receipt_count: 1,
-        created_at: '2026-12-13T16:00:00Z',
+        created_at: new Date(Date.now() - 60000).toISOString(),
         payload: {
           receipts: [
             {
@@ -252,7 +252,7 @@ describe('/api/print-jobs/cloudprnt (Star Micronics CloudPRNT Protocol)', () => 
     const jobs = harness.db.tables.commander_print_jobs;
     jobs.unshift({
       id: 'stale-slip', venue_id: 42, tournament_id: 't-9', status: 'queued', source: 'tournament_bust_payout', job_type: 'payout',
-      created_at: '2020-01-01T00:00:00Z', payload: { receipts: [], tournament_bust_payout: { entry_id: 'gone' } },
+      created_at: new Date(Date.now() - 3600000).toISOString(), payload: { receipts: [], tournament_bust_payout: { entry_id: 'gone' } },
     });
     harness.db.tables.commander_tournament_entries = [];
     const poll = await call(cloudprntHandler, { method: 'POST', query: { venue_id: '42', token: VALID_TOKEN } });
@@ -407,6 +407,7 @@ describe('Mystery bounty player voucher', () => {
     expect((await station('recover_copy', { copy_index: 0 })).statusCode).toBe(409);
     const recovered = await station('recover_copy', { copy_index: 0, confirmed_missing: true });
     expect(recovered.statusCode).toBe(200);
+    for (const row of harness.db.tables.commander_print_jobs) row.created_at ||= new Date().toISOString(); // the column's own default
     expect(getPrintJobRole(recovered.body.data.job)).toBe('tournament');
     const copy = await cloud('GET', await poll());
     expect(copy.statusCode).toBe(200);

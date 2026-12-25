@@ -20,6 +20,8 @@
  *  - Refuses all requests unless `pos_print_settings.cloudPrntEnabled === true`.
  *  - Rate-limited and never exposes sensitive venue settings.
  */
+import { OLD_PRINT_JOB_MS } from '../../../src/lib/commander/roomPrinter';
+import { recordPrintStation } from '../../../src/lib/commander/roomPrinterStatus';
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -194,6 +196,7 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
+      await recordPrintStation(supabase, { venueId, key: 'cloudprnt', name: 'CloudPRNT Printer', autoPrint: true });
       // A paper-out interruption may be followed by a poll carrying the
       // previous job token, without a DELETE. Resume only its active claim.
       const resume = claimPattern.exec(req.body?.jobToken || '');
@@ -213,6 +216,7 @@ export default async function handler(req, res) {
           .select('id, venue_id, tournament_id, source, created_at, payload')
           .eq('venue_id', venueId)
           .eq('status', 'queued')
+          .gte('created_at', new Date(Date.now() - OLD_PRINT_JOB_MS).toISOString())
           .order('created_at', { ascending: true })
           .limit(1);
         if (qErr) throw qErr;

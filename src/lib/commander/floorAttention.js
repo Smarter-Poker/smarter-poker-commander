@@ -347,16 +347,10 @@ export function unverifiedTournamentSeatRows(data, now = Date.now(), options = {
     const tableNum = Number(entry.table_number);
     if (!Number.isInteger(tableNum) || tableNum < 1) continue;
 
-    const regMs = entry.registered_at ? Date.parse(entry.registered_at) : NaN;
-    const startMs = tournament.actual_start ? Date.parse(tournament.actual_start) : NaN;
-    let sinceMs = NaN;
-    if (Number.isFinite(regMs) && Number.isFinite(startMs)) {
-      sinceMs = Math.max(regMs, startMs);
-    } else if (Number.isFinite(regMs)) {
-      sinceMs = regMs;
-    } else if (Number.isFinite(startMs)) {
-      sinceMs = startMs;
-    }
+    // Counted from when they were given this seat, not from the first buy-in: a rebuy or
+    // an alternate an hour into the event was reported the moment they were seated (2026-12-24).
+    const sinceMs = Math.max(...[entry.registered_at, tournament.actual_start, meta.last_rebuy_at, meta.seated_from_alternates_at, meta.moved_at, meta.last_moved_at]
+      .map((at) => Date.parse(at || '')).filter(Number.isFinite));
     if (!Number.isFinite(sinceMs)) continue;
 
     const elapsedMinutes = Math.floor((now - sinceMs) / 60000);

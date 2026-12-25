@@ -7,8 +7,8 @@ import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { ArrowDownLeft, ClipboardList, Coins, GraduationCap, Layers, ListOrdered, MonitorCheck, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
-import { setPosPrintSettings } from '../../../lib/commander/escposPrinter';
-import { FINANCIAL_RECEIPT_COPIES, MIN_RECEIPT_COPIES, resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
+import { useRoomReceiptCopies } from '../../../hooks/useRoomReceiptCopies';
+import { FINANCIAL_RECEIPT_COPIES, MIN_RECEIPT_COPIES } from '../../../lib/commander/receiptCopyPolicy';
 import styles from './CobaltCashier.module.css';
 
 const ChipPreorderQueuePanel = dynamic(() => import('./ChipPreorderQueuePanel'), { ssr: false, loading: () => null });
@@ -37,13 +37,8 @@ export default function CashierToolsPanel({
   scanMode, onScanMode, alertCount, open, on,
 }) {
   const [checking, setChecking] = useState(false);
-  const [copies, setCopies] = useState(() => resolveConfiguredReceiptCopies('cashier').length);
-  // One choice for every receipt this computer prints: registrations, rebuys, buy-ins and cash-outs.
-  const saveCopies = (event) => {
-    const count = Number(event.target.value);
-    setPosPrintSettings({ receiptCopyCount: { tournament: count, cashier: count } });
-    setCopies(resolveConfiguredReceiptCopies('cashier').length);
-  };
+  // One choice for the room: registrations, rebuys, buy-ins and cash-outs on every computer.
+  const { copies, save, saving, error: copiesError } = useRoomReceiptCopies();
   return (
     <>
       <ChipPreorderQueuePanel venueId={venueId} member={selectedPlayer} />
@@ -87,12 +82,13 @@ export default function CashierToolsPanel({
         </select>
       </SatinPanel>
       <SatinPanel depth="inset" className={styles.scanPreference}>
-        <label htmlFor="cashier-receipt-copies">Receipt Copies To Print</label>
-        <select id="cashier-receipt-copies" data-testid="cashier-receipt-copies" value={copies} className="px-3 py-2 text-sm" onChange={saveCopies}>
+        <label htmlFor="cashier-receipt-copies">Receipt Copies To Print In This Room</label>
+        <select id="cashier-receipt-copies" data-testid="cashier-receipt-copies" value={copies} className="px-3 py-2 text-sm" disabled={saving} onChange={(event) => save(Number(event.target.value))}>
           {FINANCIAL_RECEIPT_COPIES.map((_, i) => i + 1 >= MIN_RECEIPT_COPIES && (
             <option key={i} value={i + 1}>{COPIES_TEXT[i + 1]}</option>
           ))}
         </select>
+        {copiesError && <p role="alert">{copiesError}</p>}
       </SatinPanel>
     </>
   );

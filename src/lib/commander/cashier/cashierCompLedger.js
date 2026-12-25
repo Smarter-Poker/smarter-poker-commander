@@ -8,6 +8,7 @@
  * the balance and writes the line in one transaction, under the cash row's own
  * id, and a void is that line's paired entry.
  */
+import { noteBody } from '../cashMemberTag';
 import { recordFinancialRollbackFailure } from '../rollbackAudit';
 
 const COMP_DEDUCTED_PARSE_RE = /\[COMP_DEDUCTED:([0-9]+(?:\.[0-9]{1,2})?)\]/i;
@@ -186,6 +187,32 @@ export async function voidLedgerRow(supabase, { row, actor, reason }) {
     ok: true,
     transaction: data,
     extras: comp ? { comp_restored_member_id: comp.memberId, comp_restored_balance: comp.newBalance } : {},
+  };
+}
+
+/** The cash row of a tournament rebuy or add-on. */
+export const isTournamentCharge = (row) => row?.type === 'buy_in' && Boolean(row.tournament_id)
+  && /^Tournament (Rebuy|Add-?on):/i.test(noteBody(row.notes));
+
+/**
+ * Voids a rebuy or an add-on: the money, and the seat, the chips and the finishing
+ * place that came with it, in one transaction or not at all (2026-12-24).
+ */
+export async function voidTournamentCharge(supabase, { row, actor, reason }) {
+  const { data, error } = await supabase.rpc('commander_void_tournament_charge', { p_venue: row.venue_id, p_tx: row.id, p_actor: actor.id, p_reason: reason });
+  if (error?.code === 'P0409') return refusal(409, 'ALREADY_VOIDED', 'Transaction Already Voided');
+  if (error?.code === 'P0001') return refusal(409, 'CHARGE_NOT_VOIDED', error.message);
+  if (error || !data?.transaction) {
+    console.error('[cashier] tournament charge void failed:', error?.message || error || 'no answer');
+    return refusal(503, 'VOID_UNCONFIRMED', 'The Void Could Not Be Confirmed. Check The Original Transaction, Then Try Again');
+  }
+  return {
+    ok: true,
+    transaction: data.transaction,
+    extras: { tournament_charge: {
+      kind: data.kind, undone: data.undone === true, tournament_id: row.tournament_id, player_name: data.entry?.player_name || row.player_name || 'Player',
+      status: data.entry?.status || null, table_number: data.entry?.table_number ?? null, seat_number: data.entry?.seat_number ?? null,
+    } },
   };
 }
 

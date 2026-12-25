@@ -11,17 +11,16 @@
  * or the ID when they sit down. An unpaid alternate is refused: the tablet
  * would not show them, and the chair would look empty with someone in it.
  */
+import { enqueueSeatChangeReceipts } from '../../../../../../src/lib/commander/printQueue';
+import { issueTournamentTicket } from '../../../../../../src/lib/commander/tournamentTicketToken';
+import { roomPrinterOnline } from '../../../../../../src/lib/commander/roomPrinterStatus';
+import { tellPlayerTheirSeat } from '../../../../../../src/lib/commander/playerSeatNotice';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { logAction } from '../../../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
-import {
-  sendPushNotification,
-  isOneSignalConfigured
-} from '../../../../../../src/lib/commander/pushNotifications';
 import { claimOpenSeat } from '../../../../../../src/lib/commander/tournamentSeating';
-import { sendSeatNotification } from '../../../../../../src/lib/commander/twilio';
 import { seatConflictResponse, isUniqueViolation, conflictError } from '../../../../../../src/lib/commander/dbErrors';
 import { notifyNextAlternates } from '../../../../../../src/lib/commander/alternateNotifications';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
@@ -243,15 +242,20 @@ export default async function handler(req, res) {
       reason: 'promote_alternate',
     });
 
-    if (promoted.player_id && isOneSignalConfigured()) {
-      sendPushNotification({
-        externalUserIds: [promoted.player_id],
-        title: 'Your Seat Is Ready',
-        message: `You Are In! Table ${tableNumber}, Seat ${seatNumber}, ${tournament.name}.`,
-        url: `/hub/commander/tournament/${tournamentId}/my-status`,
-        data: { type: 'alternate_seated', tournament_id: tournamentId }
-      }).catch(err => console.warn('[promote.js] Push failed:', err.message));
-    }
+    // Their rebuy or registration receipt had no seat on it, so a slip with one prints
+    // where the Table Break slips do (2026-12-24).
+    const slip = await enqueueSeatChangeReceipts(getSupabase(), {
+      venueId: tournament.venue_id,
+      tournamentId,
+      source: 'alternate_seated',
+      createdBy: staff.id,
+      receipts: [{
+        tournament_name: tournament.name, player_name: entry.player_name || 'Player', to_table: tableNumber, to_seat: seatNumber,
+        chips: Number(promoted.current_chips) || null, timestamp: new Date().toISOString(),
+        seat_ticket: issueTournamentTicket({ venueId: tournament.venue_id, tournamentId, entryId }) || '',
+      }],
+    });
+    const printerOnline = slip ? await roomPrinterOnline(getSupabase(), tournament.venue_id) : null;
 
     // The queue just moved up by one. Everyone behind this player is now in a
     // different position and nobody would otherwise be told. Fire and forget:
@@ -269,38 +273,14 @@ export default async function handler(req, res) {
     });
 
 
-    // SMS notification when the player has a phone number on the entry.
-    // Awaited inside a non-fatal try/catch so Vercel serverless never freezes
-    // before the relay HTTP request completes, while a Twilio outage still
-    // cannot fail the seating itself.
-    if (promoted.player_phone) {
-      try {
-        const { data: venue, error: venueErr } = await getSupabase()
-          .from('poker_venues')
-          .select('name')
-          .eq('id', tournament.venue_id)
-          .maybeSingle();
-        if (venueErr) {
-          console.error('[promote.js] Venue lookup error for SMS:', venueErr.message || venueErr);
-        }
-        await sendSeatNotification(
-          promoted.player_phone,
-          venue?.name || 'Your Poker Room',
-          `${tournament.name} (Table ${tableNumber}, Seat ${seatNumber})`,
-          { timeout: 5 }
-        );
-      } catch (err) {
-        console.warn('[promote.js] SMS notification failed:', err?.message || err);
-      }
-    }
-
-
+    await tellPlayerTheirSeat(getSupabase(), { tournament, entry: promoted, table: tableNumber, seat: seatNumber });
 
     return res.status(200).json({
       success: true,
       data: {
         entry: promoted,
-        message: `${entry.player_name || 'Alternate'} Seated At Table ${tableNumber}, Seat ${seatNumber}. The Dealer Verifies Them When They Sit Down.`
+        slip_queued: Boolean(slip),
+        message: `${entry.player_name || 'Alternate'} Seated At Table ${tableNumber}, Seat ${seatNumber}. ${!slip ? 'The Seat Slip Could Not Be Printed.' : printerOnline === false ? 'The Seat Slip Is Waiting: The Room Printer Is Not On.' : 'The Seat Slip Is Printing.'} The Dealer Verifies Them When They Sit Down.`
       }
     });
   } catch (err) {

@@ -74,9 +74,10 @@ export function installTaggedRebuyAddon(db) {
     if (!entry) return err('P0002', 'entry not found');
     if ((Number(entry.rebuy_count) || 0) >= (a.p_max_rebuys ?? 999)) return err('P0001', 'maximum rebuys reached');
     const txn = charge(a, 'Rebuy', entry);
+    const from = { status: entry.status, current_chips: entry.current_chips, table_number: entry.table_number ?? null, seat_number: entry.seat_number ?? null };
     Object.assign(entry, {
       current_chips: Number(a.p_chips), rebuy_count: (Number(entry.rebuy_count) || 0) + 1, status: 'active', table_number: null, seat_number: null,
-      metadata: { ...(entry.metadata || {}), last_rebuy_at: new Date().toISOString(), last_rebuy_level: a.p_level ?? 0 },
+      metadata: { ...(entry.metadata || {}), last_rebuy_at: new Date().toISOString(), last_rebuy_level: a.p_level ?? 0, rebuy_from: from },
     });
     return { data: { replayed: false, entry: { ...entry }, transaction: txn || null }, error: null };
   };
@@ -88,8 +89,20 @@ export function installTaggedRebuyAddon(db) {
     if (entry.addon_taken) return err('P0001', 'add-on already taken');
     if (!['active', 'seated'].includes(entry.status)) return err('P0001', `entry must be active (status ${entry.status})`);
     const txn = charge(a, 'Add-on', entry);
-    Object.assign(entry, { current_chips: (Number(entry.current_chips) || 0) + Number(a.p_chips), addon_taken: true, metadata: { ...(entry.metadata || {}), addon_at: new Date().toISOString() } });
+    Object.assign(entry, { current_chips: (Number(entry.current_chips) || 0) + Number(a.p_chips), addon_taken: true, metadata: { ...(entry.metadata || {}), addon_at: new Date().toISOString(), addon_chips: Number(a.p_chips) } });
     return { data: { replayed: false, entry: { ...entry }, transaction: txn || null }, error: null };
+  };
+  // commander_void_tournament_charge: the money, and the entry as that charge found it.
+  db.rpcHandlers.commander_void_tournament_charge = (a) => {
+    const row = cash().find((t) => t.id === a.p_tx && t.venue_id === a.p_venue);
+    if (!row) return err('P0002', 'Transaction Not Found');
+    if (row.voided_at) return err('P0409', 'Transaction Already Voided');
+    const kind = /Tournament Rebuy:/.test(row.notes) ? 'rebuy' : 'addon';
+    const entry = entries().find((e) => row.notes.includes(`(ID: ${e.id})`));
+    Object.assign(row, { voided_at: new Date().toISOString(), void_reason: a.p_reason, voided_by: a.p_actor });
+    if (entry && kind === 'addon') Object.assign(entry, { addon_taken: false, current_chips: Math.max(0, entry.current_chips - (entry.metadata?.addon_chips || 0)) });
+    else if (entry?.metadata?.rebuy_from) Object.assign(entry, entry.metadata.rebuy_from, { rebuy_count: Math.max(0, entry.rebuy_count - 1) });
+    return { data: { transaction: { ...row }, entry: entry ? { ...entry } : null, kind, undone: Boolean(entry) }, error: null };
   };
   return db;
 }

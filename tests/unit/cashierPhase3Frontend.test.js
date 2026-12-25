@@ -201,23 +201,12 @@ describe('Phase 3 Cashier Station Frontend Hardening & Money-Integrity Guards', 
   });
 
   it('7. CashierTournamentCashOutModal enforces IRS Form W-2G ($5,000+ Net Winnings) tax hold until W-9 / TIN clearance is confirmed', async () => {
-    commanderFetchMock
-      .mockResolvedValueOnce(jsonResponse({
-        success: true,
-        data: { tournaments: [{ id: 't-1', venue_id: 'v1', name: 'Main Event', buyin_amount: 500, buyin_fee: 60, status: 'completed' }] },
-      }))
-      .mockResolvedValueOnce(jsonResponse({
-        success: true,
-        data: { tournament: { id: 't-1', venue_id: 'v1', name: 'Main Event', buyin_amount: 500, buyin_fee: 60 } },
-      }))
-      .mockResolvedValueOnce(jsonResponse({
-        success: true,
-        data: {
-          entries: [
-            { id: 'e-1', player_name: 'Champion Pat', finish_position: 1, payout_amount: 7560, total_invested: 560, payout_status: null, paid_at: null },
-          ],
-        },
-      }));
+    // Answered by address: the money check beside the payouts asks its own question.
+    commanderFetchMock.mockImplementation(async (url) => jsonResponse({ success: true, data:
+      String(url).includes('/reconciliation') ? { variance: { cash_in: { variance: 0 } } }
+        : String(url).includes('/entries') ? { entries: [{ id: 'e-1', player_name: 'Champion Pat', finish_position: 1, payout_amount: 7560, total_invested: 560, payout_status: null, paid_at: null }] }
+          : String(url).includes('/tournaments/t-1') ? { tournament: { id: 't-1', venue_id: 'v1', name: 'Main Event', buyin_amount: 500, buyin_fee: 60 } }
+            : { tournaments: [{ id: 't-1', venue_id: 'v1', name: 'Main Event', buyin_amount: 500, buyin_fee: 60, status: 'completed' }] } }));
 
     render(h(CashierTournamentCashOutModal, {
       venueId: 'v1',
@@ -240,7 +229,7 @@ describe('Phase 3 Cashier Station Frontend Hardening & Money-Integrity Guards', 
     await waitFor(() => expect(screen.getByRole('button', { name: /^Pay$/i })).toBeTruthy());
   });
 
-  it('8, 13 & 17. CashierStationShell & CashierSelectedPlayerCard render printer status, Reprint Last Receipt, Retry Same Attempt, and active Table/Seat session totals', () => {
+  it('8, 13 & 17. CashierStationShell & CashierSelectedPlayerCard render printer status, Reprint Last Receipt, Retry Same Attempt, and active Table/Seat session totals', async () => {
     const onReprint = vi.fn();
     const onRetry = vi.fn();
 
@@ -267,7 +256,7 @@ describe('Phase 3 Cashier Station Frontend Hardening & Money-Integrity Guards', 
     ));
 
     expect(screen.getByTestId('cashier-printer-status-pill').textContent).toContain('Printer Ready');
-    expect(screen.getByTestId('cashier-reprint-recovery-banner')).toBeTruthy();
+    expect(await screen.findByTestId('cashier-reprint-recovery-banner')).toBeTruthy();
     expect(screen.getByTestId('cashier-network-recovery-banner')).toBeTruthy();
     expect(screen.getByTestId('cashier-player-active-session').textContent).toContain('Table #6 · Seat #9');
     expect(screen.getByTestId('cashier-player-active-session').textContent).toContain('$500');

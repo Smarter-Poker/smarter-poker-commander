@@ -199,6 +199,9 @@ function inWindow(ms, nowMs, windowMs) {
   return Number.isFinite(ms) && ms >= nowMs - windowMs && ms <= nowMs + 5 * 60 * 1000;
 }
 
+/** A jam or a lost slip explains one or two; five by one person in a day is worth a look. */
+export const REPRINT_BURST_COUNT = 5;
+
 /**
  * Pure deterministic unified floor, cage, promo & jackpot anomaly detector.
  *
@@ -245,6 +248,35 @@ export function detectUnifiedAnomalies({
   const effectiveTimeZone = timeZone || DEFAULT_TIME_ZONE;
 
   const anomalies = [];
+
+  // ── 0. Receipt Reprints (>= REPRINT_BURST_COUNT by the same person in 24h, 2026-12-24) ──
+  const reprintsByActor = new Map();
+  for (const log of safeAudit) {
+    if (log.action !== 'receipt_reprint') continue;
+    const ms = parseMs(log.created_at, nowMs);
+    if (enforceRecentWindow && !inWindow(ms, nowMs, DAY_MS)) continue;
+    const actor = resolveActor({ ...log, actor_name: log.actor_name || log.metadata?.actor_name });
+    if (!reprintsByActor.has(actor)) reprintsByActor.set(actor, []);
+    reprintsByActor.get(actor).push({ ms, iso: log.created_at });
+  }
+  for (const [actor, events] of reprintsByActor) {
+    const sorted = [...events].sort((a, b) => a.ms - b.ms);
+    let best = 0;
+    let last = fallbackDetectedAt;
+    for (let i = 0, j = 0; j < sorted.length; j += 1) {
+      while (sorted[j].ms - sorted[i].ms > DAY_MS) i += 1;
+      if (j - i + 1 > best) { best = j - i + 1; last = sorted[j].iso; }
+    }
+    if (best < REPRINT_BURST_COUNT) continue;
+    anomalies.push({
+      id: `receipt_reprints:${actor}`, alert_key: 'receipt_reprints', category: 'receipt_reprints',
+      severity: best >= REPRINT_BURST_COUNT * 2 ? 'critical' : 'warning',
+      title: 'Repeated Receipt Reprints Detected',
+      detail: `${actor} Reprinted ${best} Receipts Within 24 Hours.`,
+      recommended_action: 'Check The Reprinted Receipts Against The Transaction Log',
+      detected_at: last, metrics: { actor, top_actor: actor, count_24h: best, top_actor_count: best },
+    });
+  }
 
   // ── 1. Void / Refund / Cancellation Spikes (>= 3 by same staff in 24h OR >= $1,000 in 24h) ──
   const voidEvents = [];

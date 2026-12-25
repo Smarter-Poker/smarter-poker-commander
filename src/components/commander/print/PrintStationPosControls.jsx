@@ -11,6 +11,7 @@
  *  4. Failed-Receipt Recovery Queue & Local Print Audit History with *** REPRINT ***
  *  5. Collapsible First-Time Star TSP100IIIW Wi-Fi Setup Guide
  */
+import { useRoomReceiptCopies } from '../../../hooks/useRoomReceiptCopies';
 import { copyText } from '../../../lib/commander/copyText';
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
@@ -83,7 +84,7 @@ function ThermalPaperPreview({ templateId, venueName, venueLogoUrl, posSettings 
   const customMedia = posSettings?.customMediaRelease || labels.mediaReleaseFor(venue);
   const show1d = Boolean(posSettings?.show1dBarcode);
   const barcodePreviewSrc = show1d ? buildCode128DataUrl(templateId === 'championship-mspt' ? '471' : '88', { barHeight: 28, moduleWidth: 1.5, quietModules: 6 }) : '';
-  const dualBadge = `${posSettings?.receiptCopyCount?.tournament || 2}x Copies`;
+  const dualBadge = `${resolveConfiguredReceiptCopies('tournament').length}x Copies`;
   const paperBoxClass = `rounded-lg border border-[#CBD5E1] bg-white text-black shadow-inner leading-snug select-none mx-auto transition-all ${
     is58 ? 'max-w-[210px] px-2.5 py-2 text-[10px]' : 'w-full px-3.5 py-3 text-[11px]'
   }`;
@@ -243,6 +244,7 @@ export default function PrintStationPosControls({
   desktopLanSupported = false,
   onToast,
 }) {
+  const roomCopies = useRoomReceiptCopies();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
   const [selectedTemplate, setSelectedTemplate] = useState(() => getTournamentReceiptTemplate());
   const [posSettings, setPosSettingsState] = useState(() => getPosPrintSettings());
@@ -1308,25 +1310,18 @@ export default function PrintStationPosControls({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {[
-            { kind: 'tournament', label: 'Tournament Receipt Copies' },
-            { kind: 'cashier', label: 'Cashier Receipt Copies' },
-          ].map(({ kind, label }) => (
-            <label key={kind} className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 space-y-2">
-              <span className="block text-xs font-bold text-[#F2F7FF]">{label}</span>
-              <select
-                className="w-full rounded border border-[#445E77] bg-[#0A1829] p-2 text-sm text-white"
-                value={posSettings.receiptCopyCount?.[kind] ?? 2}
-                onChange={(event) => updatePosSetting(
-                  { receiptCopyCount: { [kind]: Number(event.target.value) } },
-                  `${label} Updated.`
-                )}
-              >
-                <option value="2">2 · Player + Dealer</option>
-                <option value="3">3 · Player + Dealer + Cashier / Casino</option>
-              </select>
-            </label>
-          ))}
+          <label className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 space-y-2">
+            <span className="block text-xs font-bold text-[#F2F7FF]">Receipt Copies To Print In This Room</span>
+            <select
+              className="w-full rounded border border-[#445E77] bg-[#0A1829] p-2 text-sm text-white"
+              value={roomCopies.copies} disabled={roomCopies.saving}
+              onChange={(event) => roomCopies.save(Number(event.target.value))}
+            >
+              <option value="2">2 · Player + Dealer</option>
+              <option value="3">3 · Player + Dealer + Cashier / Casino</option>
+            </select>
+            {roomCopies.error && <p role="alert" className="text-xs text-[#EF4444]">{roomCopies.error}</p>}
+          </label>
 
           <div className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">

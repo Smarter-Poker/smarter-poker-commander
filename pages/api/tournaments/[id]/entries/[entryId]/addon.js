@@ -4,6 +4,7 @@
  * Processes an add-on for a tournament player
  * Adds chips, sets addon_taken flag (one-time only)
  */
+import { roomPrinterOnline } from '../../../../../../src/lib/commander/roomPrinterStatus';
 import { isReplayedTournamentCharge } from '../../../../../../src/lib/commander/tournamentChargeReplay';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../../src/lib/commander/auth';
@@ -247,7 +248,10 @@ export default async function handler(req, res) {
       const receipt = await enqueueAddonReceipt(getSupabase(), {
         tournament, entry: { ...entry, ...updatedEntry }, chips: addonChips, amount: tournament.addon_amount || 0,
         paymentMethod: result?.transaction?.payment_method || paymentMethod, staff: _g,
+        // One receipt per sale: an add-on voided and sold again prints again.
+        saleId: result?.transaction?.id || updatedEntry.metadata?.addon_at || '',
       });
+      const printerOnline = receipt ? await roomPrinterOnline(getSupabase(), tournament.venue_id) : null;
 
       // Advisory only. Computed AFTER the sale so a bad structure can never
       // stop chips reaching a player who has already paid.
@@ -269,6 +273,7 @@ export default async function handler(req, res) {
           cost: tournament.addon_amount || 0, // 2026-07-25 audit fix: real column
           replayed: result?.replayed === true,
           receipt_queued: Boolean(receipt),
+          room_printer_online: printerOnline,
           ...(windowAdvisory || {})
         }
       });

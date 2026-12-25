@@ -5,6 +5,7 @@
  * player QR card on the TD Control Center immediately pulls up their entry with
  * 1-tap Register, Re-Entry, Rebuy, Eliminate, or Thermal Seat Card Print.
  */
+import { useRoomReceiptCopies } from '../../../hooks/useRoomReceiptCopies';
 import useClubBranding from '../../../lib/commander/useClubBranding';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
@@ -36,6 +37,7 @@ export default function TdQrActionBar({
 }) {
   const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   const router = useRouter();
+  useRoomReceiptCopies();
   const [scannedMember, setScannedMember] = useState(null);
   const [entry, setEntry] = useState(null);
   const [paidWith, setPaidWith] = useState('cash');
@@ -280,7 +282,7 @@ export default function TdQrActionBar({
         });
         const { where } = await printRebuyReceipt(rebuyReceiptFields(d, base, tournament), {
           role: 'tournament', tournamentId, fetchImpl: commanderFetch,
-          dedupeKey: d.replayed ? '' : `td-${kind}:${d.entry?.id || entryId}:${d.rebuy_number || ''}`,
+          dedupeKey: `td-${kind}:${d.entry?.id || entryId}:${d.rebuy_number || ''}`,
         });
         if (!mountedRef.current) return;
         if (where === 'none') setErrorMsg('The Receipt Did Not Print. Check The Printer, Then Press Print Seat Card');

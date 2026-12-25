@@ -6,6 +6,7 @@
  * receipt. With no chair open the player is next on the alternates list. A player whose
  * bust was never recorded gives up the old chair in the same step.
  */
+import { tellPlayerTheirSeat } from '../../../../../../src/lib/commander/playerSeatNotice';
 import { isReplayedTournamentCharge } from '../../../../../../src/lib/commander/tournamentChargeReplay';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../../src/lib/commander/auth';
@@ -247,6 +248,7 @@ export default async function handler(req, res) {
         for (const tableNumber of new Set([updatedEntry.table_number ?? null, entry.table_number ?? null])) {
           broadcastTableSync({ venueId: tournament.venue_id, tournamentId, tableNumber, reason: 'tournament_rebuy' });
         }
+        await tellPlayerTheirSeat(getSupabase(), { tournament, entry: updatedEntry, table: updatedEntry.table_number, seat: updatedEntry.seat_number });
       }
 
       const seated = updatedEntry.table_number != null && updatedEntry.seat_number != null;

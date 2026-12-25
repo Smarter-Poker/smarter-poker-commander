@@ -88,6 +88,8 @@ function invokers(db, fail = {}) {
   };
   const voidRow = (body) => {
     const row = t.commander_cash_transactions.find((r) => r.id === body.transaction_id);
+    // A rebuy or add-on goes back through its own function, which puts the entry back too.
+    if (!row.voided_at && !fail.entryKept) row.undo?.();
     Object.assign(row, { voided_at: '2026-12-18T00:00:00Z', void_reason: body.void_reason, void_drawer_id: row.drawer_id ?? null });
     if (row.before) Object.assign(memberRow(), row.before);
     return { status: 200, body: { success: true, data: row } };
@@ -143,6 +145,9 @@ function invokers(db, fail = {}) {
       // fail.chargeTwice: a route that dropped the key, so the database could not replay it.
       voided_at: null, idempotency_key: stored ? null : body.idempotency_key, created_at: new Date().toISOString(),
     });
+    const charged = t.commander_cash_transactions.at(-1);
+    const was = { status: entry.status, rebuy_count: entry.rebuy_count || 0, addon_taken: entry.addon_taken || false };
+    charged.undo = () => Object.assign(entry, was);
     if (kind === 'rebuy') Object.assign(entry, { rebuy_count: (entry.rebuy_count || 0) + 1, status: 'active' });
     else {
       entry.addon_taken = true;
@@ -383,9 +388,9 @@ const CAGE_CALLS = [
   'sellTime', 'voidTime', 'sellMembership', 'voidMembership',
 ];
 // The paid rebuy and add-on, each sent twice with one key, then voided (cashierProbeCharges.mjs).
-const CHARGE_CALLS = ['rebuy', 'rebuy', 'void', 'addon', 'addon', 'void'];
+const CHARGE_CALLS = ['rebuy', 'rebuy', 'addon', 'addon', 'void', 'void'];
 const ADOPTION_STEPS = ['adoption_check', 'adoption_undo'];
-const CHARGE_STEPS = ['charge_settings', ...['rebuy', 'addon'].flatMap((n) => [n, `${n}_confirm`, `${n}_undo`, `${n}_undo_confirm`])];
+const CHARGE_STEPS = ['charge_settings', 'rebuy', 'rebuy_confirm', 'rebuy_seat', 'addon', 'addon_confirm', 'addon_undo', 'addon_undo_confirm', 'rebuy_undo', 'rebuy_undo_confirm'];
 const PAYOUT_STEPS = ['payout_record', 'payout_pay', 'payout_pay_again', 'payout_confirm', 'payout_undo_read', 'payout_undo_void', 'payout_undo_clear', 'payout_undo_confirm'];
 const DRAWER_STEPS = [
   'drawer_day', 'drawer_open', 'drawer_buy_in', 'drawer_buy_in_confirm', 'drawer_buy_in_undo', 'drawer_buy_in_undo_confirm',
@@ -549,21 +554,20 @@ describe('cashier probe: each failing step', () => {
     const db = seed();
     const invoke = invokers(db, { void: true });
     const report = await run(db, invoke);
-    // The rebuy's void is refused first; the add-on is not stacked on books it left wrong.
-    expect(report.failures.map((f) => f.name)).toEqual(['rebuy_undo', 'rebuy_undo_confirm', 'undo_void_cash_row', 'confirm_undo', 'books_after_registration']);
-    expect(report.skipped.map((s) => s.code)).toEqual(Array(12).fill('STOPPED'));
-    expect(report.skipped[0]).toMatchObject({ name: 'addon', detail: expect.stringMatching(/rebuy was not undone/) });
-    expect(report.failures[2].code).toBe('MANAGER_APPROVAL_REQUIRED');
-    expect(report.failures[3].detail).toMatch(/still live/);
-    expect(invoke.calls).toEqual(['scan', 'register', 'rebuy', 'rebuy', 'void', 'void', 'cancel']);
+    // The add-on goes back first, then the rebuy; both refusals are reported.
+    expect(report.failures.map((f) => f.name)).toEqual(['addon_undo', 'addon_undo_confirm', 'rebuy_undo', 'rebuy_undo_confirm', 'undo_void_cash_row', 'confirm_undo', 'books_after_registration']);
+    expect(report.skipped.map((s) => s.code)).toEqual(Array(11).fill('STOPPED'));
+    expect(report.failures[4].code).toBe('MANAGER_APPROVAL_REQUIRED');
+    expect(report.failures[5].detail).toMatch(/still live/);
+    expect(invoke.calls).toEqual(['scan', 'register', 'rebuy', 'rebuy', 'addon', 'addon', 'void', 'void', 'void', 'cancel']);
   });
 
   it('cancel fails: reported, and confirm_undo names the live entry', async () => {
     const db = seed();
     const report = await run(db, invokers(db, { cancel: true }));
     expect(report.failures.map((f) => f.name)).toEqual(['undo_cancel_entry', 'confirm_undo']);
-    // The probe's paid rebuy put the entry in play before the cancel was refused.
-    expect(report.failures[1].detail).toMatch(/entry is active/);
+    // The void of the probe's paid rebuy put the entry back to registered before the cancel was refused.
+    expect(report.failures[1].detail).toMatch(/entry is registered/);
   });
 
   it('a live entry left by an earlier run fails the run and is undone first', async () => {
@@ -883,6 +887,20 @@ describe('cashier probe: rebuy and add-on replays', () => {
     expect(names.slice(0, 3)).toEqual(['rebuy_retry RETRY_NOT_REPLAYED', 'rebuy_confirm CHARGE_WRONG', 'rebuy_undo_confirm UNDO_INCOMPLETE']);
     expect(report.failures[1].detail).toMatch(/3 new live ledger row\(s\), expected 2/);
     expect(report.skipped).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'addon', code: 'STOPPED' })]));
+  });
+
+  it('a void that gives back the money and not the seat is caught (2026-12-24)', async () => {
+    const db = seed();
+    const report = await run(db, invokers(db, { entryKept: true }));
+    expect(report.failures.map((f) => `${f.name} ${f.code}`)).toEqual(['addon_undo_confirm UNDO_INCOMPLETE', 'rebuy_undo_confirm UNDO_INCOMPLETE']);
+    expect(report.failures[0].detail).toMatch(/entry is not as it was/);
+  });
+
+  it('with tables open, a rebuy left without a chair at one of them is caught (2026-12-24)', async () => {
+    const db = seed();
+    (db.tables.commander_tables ||= []).push({ id: 't2', venue_id: VENUE, tournament_id: TOURNEY, table_number: 2, max_seats: 9 });
+    const report = await run(db, invokers(db));
+    expect(report.failures.map((f) => `${f.name} ${f.code}`)).toEqual(['rebuy_seat REBUY_NOT_SEATED']);
   });
 
   it('a charge row without the member tag fails the confirm', async () => {

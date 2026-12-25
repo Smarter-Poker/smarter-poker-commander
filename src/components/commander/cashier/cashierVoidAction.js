@@ -6,6 +6,16 @@ import { readJson, apiData } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { formatCurrency, buildStaffOverrideHeaders, extractErrorMessage } from './cashierPageBasics';
 
+/** What happened to the player when a rebuy or an add-on was voided, for the Director to know too. */
+export function tournamentUndoText(charge) {
+  if (!charge) return '';
+  const who = charge.player_name;
+  if (charge.kind === 'addon') return charge.undone ? `${who}'s Add-On Chips Must Come Off The Table` : '';
+  if (!charge.undone) return `${who} Has Played On Since. Only The Money Was Returned`;
+  if (charge.status === 'eliminated') return `${who} Is Out Of The Tournament Again. Pick Up The Stack`;
+  return charge.table_number ? `${who} Is At Table ${charge.table_number}, Seat ${charge.seat_number} With The Stack From Before` : `${who} Has The Stack From Before The Rebuy`;
+}
+
 // Prepaid and membership refunds post both receipts and the card change in one request.
 export async function reverseTransaction(txId, type, details, actionLabel, staff, reason, {
   club, requestConfirm, venueId, venueName, receiptOptions, setMessage, actionLoading, setActionLoading,
@@ -128,7 +138,7 @@ export async function reverseTransaction(txId, type, details, actionLabel, staff
             dedupeKey: `void-slip:${txId}`,
           });
         } catch { /* non-blocking thermal void slip */ }
-        setMessage({ type: 'success', text: `${actionLabel} Processed, ${formatCurrency(voidAmount)}` });
+        setMessage({ type: 'success', text: [`${actionLabel} Processed, ${formatCurrency(voidAmount)}`, tournamentUndoText(patchJson.tournament_charge)].filter(Boolean).join('. ') });
         playSuccessSound();
         showSuccessPopup({
           title: `${actionLabel} Processed`,

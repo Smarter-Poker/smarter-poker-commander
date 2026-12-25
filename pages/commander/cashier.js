@@ -1049,7 +1049,7 @@ export default function Cashier() {
 
         {seatOrTournMode && (
           <CashierSeatAndTournamentModal
-            showClubFeatures={showClubFeatures} focusTournamentId={tournamentWindows.focus?.id} intent={tournamentWindows.focus?.intent}
+            showClubFeatures={showClubFeatures} focusTournamentId={tournamentWindows.focus?.id} intent={tournamentWindows.focus?.intent} focusEntry={tournamentWindows.focus?.entry}
             venueId={venueId} businessDate={businessDate} selectedPlayer={selectedPlayer}
             initialVoucherToken={pendingVoucherToken} onClearVoucher={() => setPendingVoucherToken('')}
             onSelectPlayer={selectMember} onClearPlayer={() => setSelectedPlayer(null)}

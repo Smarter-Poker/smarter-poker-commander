@@ -46,7 +46,7 @@ import {
   stripForgedCompTags,
 } from '../../src/lib/commander/cashier/cashierInflowGuards';
 import {
-  isSessionPayment, redeemMemberComp, undoCompRedemption, voidLedgerRow, voidSessionPayment,
+  isSessionPayment, isTournamentCharge, redeemMemberComp, undoCompRedemption, voidLedgerRow, voidSessionPayment, voidTournamentCharge,
 } from '../../src/lib/commander/cashier/cashierCompLedger';
 import {
   MEMBER_HISTORY_COLUMNS, memberTagFor, normalizeMemberId, resolveLinkedMembers,
@@ -54,6 +54,8 @@ import {
 } from './cashier/title31';
 import { cageDownNote, stripCageDownMarkers } from '../../src/lib/commander/cashier/cageDownSlip';
 import { openCageDownRow } from '../../src/lib/commander/cashier/cageDownGuards.server';
+import { readTableCash } from '../../src/lib/commander/cashierFloor';
+import { broadcastTableSync } from '../../src/lib/commander/tableTabletAuth';
 import { gateCashierRowOnExpiredId } from '../../src/lib/commander/expiredIdStop';
 
 const { guardStaff, guardCageSecondFactor } = commanderAuth;
@@ -429,6 +431,10 @@ async function handleGet(req, res, staff) {
     // count showed a variance equal to the bank. With no recorded bank the
     // bank counts as 0, as in buildCageZReport.
     summary.expected_cash_drawer = roundMoney((Number(summary.opening_bank) || 0) + summary.net_cash_flow);
+    // Add-on cash a dealer holds is taken but not in the drawer yet (2026-12-24).
+    if (dayKey && dayKey === todayKey) {
+      try { summary.cash_at_tables = (await readTableCash(getSupabase(), venue_id)).total; } catch (err) { console.error('[cashier] table cash not read:', err?.message || err); }
+    }
 
     return res.status(200).json({
       success: true,
@@ -1151,7 +1157,7 @@ export async function handlePatch(req, res, staff, operation) {
 
     const { data: existing, error: fetchErr } = await getSupabase()
       .from('commander_cash_transactions')
-      .select('id, voided_at, venue_id, type, created_at, amount, session_id, notes, idempotency_key, prepaid_receipt_id, prepaid_void_receipt_id')
+      .select('id, voided_at, venue_id, type, created_at, amount, session_id, tournament_id, player_name, notes, idempotency_key, prepaid_receipt_id, prepaid_void_receipt_id')
       .eq('id', transaction_id)
       .maybeSingle();
 
@@ -1227,9 +1233,13 @@ export async function handlePatch(req, res, staff, operation) {
     }
 
     // What the sale took goes back with it, or nothing is voided.
-    const voidRow = isSessionPayment(existing) ? voidSessionPayment : voidLedgerRow;
+    const voidRow = isSessionPayment(existing) ? voidSessionPayment : isTournamentCharge(existing) ? voidTournamentCharge : voidLedgerRow;
     const voided = await voidRow(getSupabase(), { row: existing, actor: actorStaff, reason: void_reason });
     if (!voided.ok) return res.status(voided.status).json(voided.body);
+    if (voided.extras?.tournament_charge) {
+      // The tablet shows the seat as it is now.
+      broadcastTableSync({ venueId: existing.venue_id, tournamentId: existing.tournament_id, tableNumber: voided.extras.tournament_charge.table_number, reason: 'tournament_charge_voided' });
+    }
 
     await logAction({ action: 'cashier_void', category: 'cashier' }, {
       venueId: existing.venue_id,

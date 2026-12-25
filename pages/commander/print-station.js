@@ -9,7 +9,7 @@
  * - 80mm Thermal Print Test Receipt diagnostic & Web Audio new-job chime
  * - Quick Print Suite: Cash Game Seat Slip, Member Club Card w/ QR, IRS Form W-2G Receipt
  */
-import { stationPrintsJobType } from '../../src/lib/commander/roomPrinter';
+import { isOldPrintJob, stationPrintsJobType } from '../../src/lib/commander/roomPrinter';
 import {
   buildMemberCardPrintHtml,
   buildBatchMemberCardsHtml,
@@ -121,6 +121,18 @@ const PrintStationQrBar = dynamic(
 );
 
 const POLL_INTERVAL = 15000;
+
+/** This browser's own station, so two stations in a room are two. */
+function printStationKey() {
+  const KEY = 'commander_print_station_key';
+  try {
+    const saved = localStorage.getItem(KEY);
+    if (saved) return saved;
+    const made = `station-${crypto.randomUUID()}`;
+    localStorage.setItem(KEY, made);
+    return made;
+  } catch { return 'station'; }
+}
 const AUTO_PRINT_KEY = 'commander_print_station_autoprint';
 const CHIME_KEY = 'commander_print_station_chime';
 const STATION_KEY = 'commander_print_station_config';
@@ -1074,7 +1086,8 @@ export default function PrintStation() {
     const s = stationRef.current;
     const filterActive = s.tables.length > 0 || s.jobTypes.length > 0;
 
-    const stationParams = new URLSearchParams({ status: 'queued', limit: '100' });
+    // The key and Auto-Print tell the room whether its printer is on (roomPrinterStatus.js).
+    const stationParams = new URLSearchParams({ status: 'queued', limit: '100', station_key: printStationKey(), auto_print: autoPrintRef.current && !popupBlockedRef.current ? '1' : '0' });
     if (s.name) stationParams.set('station', s.name);
     if (s.tables.length > 0) {
       stationParams.set('table_numbers', s.tables.join(','));
@@ -1440,6 +1453,7 @@ export default function PrintStation() {
         if (followMeHoldRef.current && isSensitive) {
           continue;
         }
+        if (isOldPrintJob(job)) continue;
         if (attemptedRef.current.has(job.id)) continue;
         attemptedRef.current.add(job.id);
         // One job that fails must not stop the ones behind it. A throw here
@@ -1583,6 +1597,17 @@ export default function PrintStation() {
     } finally {
       setBusyId(null);
     }
+  };
+
+  const oldSlips = queued.filter((job) => isOldPrintJob(job, nowTick));
+  const closeOldSlips = async () => {
+    setBusyId('old-slips');
+    let failed = 0;
+    try {
+      for (const job of oldSlips) if (!(await act(job.id, 'void', { claimed_at: job.claimed_at ?? null })).ok) failed += 1;
+      setToast(failed ? { type: 'error', text: 'Some Old Slips Could Not Be Closed. Try Again' } : { type: 'success', text: 'Old Slips Closed' });
+      await fetchJobs();
+    } finally { setBusyId(null); }
   };
 
   /* ─── Quick Print Suite Actions ────────────────────────────── */
@@ -3504,6 +3529,13 @@ export default function PrintStation() {
                 </SatinButton>
               ))}
             </div>
+
+            {tab === 'queue' && oldSlips.length > 0 && (
+              <div role="status" data-testid="print-station-old-slips" className="rounded-xl px-4 py-3 text-sm text-[#F2F7FF] bg-[#1054AE]/15 border border-[#1054AE]/40 flex flex-wrap items-center justify-between gap-3">
+                <span>{`Old Slips Held: ${oldSlips.length}`}. Slips More Than 6 Hours Old Never Print By Themselves. Print Any You Still Need, Then Close The Rest</span>
+                <SatinButton variant="secondary" size="sm" disabled={Boolean(busyId)} onClick={closeOldSlips} className="min-h-[44px]">Close Old Slips</SatinButton>
+              </div>
+            )}
 
             {/* List */}
             {loading ? (
