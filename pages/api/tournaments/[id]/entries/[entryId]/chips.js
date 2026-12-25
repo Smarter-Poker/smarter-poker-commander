@@ -17,6 +17,7 @@ import { matchEntrySnapshot, rejectChangedEntry } from '../../../../../../src/li
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { chipTotals } from '../../../../../../src/lib/commander/chipsIssued';
+import { chipCountRefusal, overrideMarker } from '../../../../../../src/lib/commander/chipCountRefusal';
 import { LIVE_SEAT_STATUSES } from '../../../../../../src/lib/commander/tournamentSeating';
 import {
   resolveTableTabletCaller,
@@ -84,7 +85,7 @@ export default async function handler(req, res) {
       // another room's tournament. See src/lib/commander/venueScope.js.
       if (denyCrossVenue(res, { venue_id: caller.venueId }, tournament)) return;
 
-      const { chips, chip_count, expected_chips } = req.body || {};
+      const { chips, chip_count, expected_chips, override_reason } = req.body || {};
       const rawChips = chips !== undefined ? chips : chip_count;
       // 2026-07-28 audit fix: `chips === undefined || chips < 0` let non-numeric
       // values through - "abc" < 0 is false - and the raw value was written to
@@ -147,12 +148,15 @@ export default async function handler(req, res) {
       const priorCorrections = Array.isArray(entry.metadata?.chip_corrections)
         ? entry.metadata.chip_corrections
         : [];
+      // Only staff may save a count that cannot be true, and only with a reason.
+      const override = caller.access === 'staff' ? overrideMarker(override_reason, actorBy) : {};
       const correction = {
         from: previousChips,
         to: parsedChips,
         delta,
         by: actorBy,
-        at: correctedAt
+        at: correctedAt,
+        ...(override.chip_override ? { reason: override.chip_override.reason } : {})
       };
       const chipCorrections = [...priorCorrections, correction].slice(-MAX_CHIP_CORRECTIONS);
 
@@ -165,7 +169,8 @@ export default async function handler(req, res) {
             chip_updated_at: correctedAt,
             previous_chips: previousChips,
             updated_by: actorBy,
-            chip_corrections: chipCorrections
+            chip_corrections: chipCorrections,
+            ...override
           }
         })
         .eq('id', entryId).eq('tournament_id', tournamentId);
@@ -175,6 +180,8 @@ export default async function handler(req, res) {
       write = entry.current_chips == null ? write.is('current_chips', null) : write.eq('current_chips', entry.current_chips);
       const { data: updated, error: uErr } = await matchEntrySnapshot(write, entry).select('id').maybeSingle();
 
+      const refusal = uErr && chipCountRefusal(uErr, { mayGiveReason: caller.access === 'staff' });
+      if (refusal) return res.status(409).json(refusal);
       if (uErr) {
         console.error('[tournaments/entries/chips] chip write failed', {
           tournamentId, entryId, code: uErr.code, message: uErr.message, details: uErr.details,
@@ -210,6 +217,7 @@ export default async function handler(req, res) {
           previous_chips: previousChips,
           new_chips: parsedChips,
           delta,
+          ...(override.chip_override ? { override_reason: override.chip_override.reason } : {}),
           entry_status: entry.status,
           actor_access: caller.access,
           ...(caller.access === 'device'
@@ -252,8 +260,9 @@ export default async function handler(req, res) {
         reason: 'chip_count_updated',
       });
 
-      // Do the stacks still fit the chips that exist? The count is saved either
-      // way: mid-count the total runs high until every table is done.
+      // How do the stacks compare with the chips that exist? A count that cannot
+      // be true was refused above; mid-count the whole total still runs high
+      // until every table is done.
       let chipCheck = null;
       try {
         const { issued, inPlay } = await chipTotals(supabase, tournament);

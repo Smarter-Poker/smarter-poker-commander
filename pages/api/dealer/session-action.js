@@ -28,6 +28,7 @@ import {
   isTournamentTableRow,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { chipCountRefusal, overrideMarker } from '../../../src/lib/commander/chipCountRefusal';
 
 const MAX_CHIPS = 2000000000;
 const MAX_CHIP_CORRECTIONS = 20;
@@ -87,7 +88,7 @@ export default async function handler(req, res) {
           }
           if (denyTableStaff(res, caller.staff)) return;
 
-          const { tournament_id, entry_id, chip_count } = body;
+          const { tournament_id, entry_id, chip_count, override_reason } = body;
           const parsedChips = (typeof chip_count === 'number' || typeof chip_count === 'string')
               ? Number(chip_count)
               : NaN;
@@ -136,12 +137,14 @@ export default async function handler(req, res) {
               const correctedAt = new Date().toISOString();
               const priorMeta = targetEntry.metadata && typeof targetEntry.metadata === 'object' ? targetEntry.metadata : {};
               const priorCorrections = Array.isArray(priorMeta.chip_corrections) ? priorMeta.chip_corrections : [];
+              const override = overrideMarker(override_reason, caller.staffId || caller.staff?.id);
               const correction = {
                   from: previousChips,
                   to: parsedChips,
                   delta,
                   by: caller.staffId || caller.staff?.id || null,
                   at: correctedAt,
+                  ...(override.chip_override ? { reason: override.chip_override.reason } : {}),
               };
               const chipCorrections = [...priorCorrections, correction].slice(-MAX_CHIP_CORRECTIONS);
 
@@ -155,12 +158,15 @@ export default async function handler(req, res) {
                           previous_chips: previousChips,
                           updated_by: caller.staffId || caller.staff?.id || null,
                           chip_corrections: chipCorrections,
+                          ...override,
                       },
                   })
                   .eq('id', entry_id)
                   .eq('tournament_id', tournament_id)
                   .select('id, player_name, current_chips, table_number')
                   .maybeSingle();
+              const refusal = eErr && chipCountRefusal(eErr, { mayGiveReason: true });
+              if (refusal) return res.status(409).json(refusal);
               if (eErr) throw eErr;
               if (!entry) {
                   return res.status(404).json({ success: false, error: 'Tournament Entry Not Found' });
@@ -198,6 +204,7 @@ export default async function handler(req, res) {
                           previous_chips: previousChips,
                           new_chips: parsedChips,
                           delta,
+                          ...(override.chip_override ? { override_reason: override.chip_override.reason } : {}),
                           entry_status: targetEntry.status,
                           source: 'dealer_session_action',
                       },

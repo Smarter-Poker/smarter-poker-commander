@@ -13,6 +13,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { guardUser } from '../../../../src/lib/commander/auth';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { chipCountRefusal } from '../../../../src/lib/commander/chipCountRefusal';
 
 // Matches entries/[entryId]/chips.js: the staff-side writer of the same column.
 const MAX_CHIPS = 2000000000;
@@ -186,6 +187,8 @@ export default async function handler(req, res) {
               })
               .eq('id', entry.id);
 
+          const refusal = updateErr && chipCountRefusal(updateErr);
+          if (refusal) return res.status(409).json(refusal);
           if (updateErr) {
               console.warn('Update chips error:', updateErr);
               return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Update Chips' } });

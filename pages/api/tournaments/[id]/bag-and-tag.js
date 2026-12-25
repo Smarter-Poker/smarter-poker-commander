@@ -47,6 +47,7 @@ import {
   denyWrongDeviceTable,
   broadcastTableSync,
 } from '../../../../src/lib/commander/tableTabletAuth';
+import { chipCountRefusal, overrideMarker } from '../../../../src/lib/commander/chipCountRefusal';
 
 let _supabase = null;
 function getSupabase() {
@@ -361,6 +362,8 @@ async function handleBagPhotoProof(req, res, tournamentId) {
     dual_pin_verified: dualPinVerified,
     bag_verified: Boolean(dualPinVerified || bagPhotoProof.dealer_badge),
     bag_photo_proof: bagPhotoProof,
+    ...(hasExplicitChips ? { chip_updated_at: capturedAt } : {}),
+    ...(caller.access === 'staff' ? overrideMarker(req.body?.override_reason, caller.staff?.id) : {}),
   };
 
   const updatePayload = {
@@ -376,6 +379,8 @@ async function handleBagPhotoProof(req, res, tournamentId) {
     .select('id, player_id, player_name, current_chips, status, metadata')
     .maybeSingle();
 
+  const refusal = updErr && chipCountRefusal(updErr, { mayGiveReason: caller.access === 'staff' });
+  if (refusal) return res.status(409).json(refusal);
   if (updErr) {
     console.error('[bag-and-tag] bag_photo_proof update failed', {
       tournamentId, entryId: entry.id, code: updErr.code, message: updErr.message,
