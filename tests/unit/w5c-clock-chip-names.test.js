@@ -75,6 +75,12 @@ describe('GET /api/tournaments/[id]/clock?include=chips', () => {
     expect(names(res)).toEqual(['Patricia Longname', 'Robert Quinn']);
   });
 
+  it('legitimate: a wall TV paired to the room sees full names, another room\'s TV does not', async () => {
+    const tv = (venue_id) => ({ 'x-device-credential': signDeviceCredential({ kind: 'tv', venue_id, device_id: 'rail-tv', version: 0 }) });
+    expect(names(await get(tv(12)))).toEqual(['Patricia Longname', 'Robert Quinn']);
+    expect(names(await get(tv(34)))).toEqual(['Patricia L.', 'Robert Q.']);
+  });
+
   it('legitimate: without include=chips nothing changes and the clock still answers', async () => {
     const res = await call(clock, { method: 'GET', query: { id: 't-1' } });
     expect(res.statusCode).toBe(200);

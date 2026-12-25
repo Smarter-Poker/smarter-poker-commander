@@ -886,7 +886,10 @@ export default function ClockDisplay() {
         const fallbackStartMs = Date.now();
         const [tRes, cRes] = await Promise.all([
           fetch(`/api/commander/tournaments/${id}`, fetchOpts).then(r => r.json()).catch(() => null),
-          fetch(`/api/commander/tournaments/${id}/clock?include=chips,payouts,preset${tvPresetRef.current ? `&tv_preset=${encodeURIComponent(tvPresetRef.current)}` : ''}`, fetchOpts).then(r => {
+          // commanderFetch, not fetch: a paired TV is refused the staff feed above, and its pairing
+          // credential is what earns it the full player names here. Without it the chip leaders
+          // scroll as "First L.", the alias a stranger gets.
+          commanderFetch(`/api/commander/tournaments/${id}/clock?include=chips,payouts,preset${tvPresetRef.current ? `&tv_preset=${encodeURIComponent(tvPresetRef.current)}` : ''}`, fetchOpts).then(r => {
             missingEvent = r.status === 404;
             return r.json();
           }).catch(() => null),
