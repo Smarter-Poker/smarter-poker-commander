@@ -122,6 +122,28 @@ for (const contrast of ['standard', 'high']) test(`the light clock for slow TVs 
   expect(await faces(true)).toEqual(full);
 });
 
+for (const paired of [true, false]) test(`the chip leaders scroll ${paired ? 'full first and last names on a paired TV' : 'aliases on an unpaired screen'}`, async ({ page, context, baseURL }) => {
+  const { device } = await screens(context, baseURL, true);
+  device.clock_tournament_id = b;
+  if (paired) await context.addInitScript(() => localStorage.setItem('commander_tv_credential_v1', JSON.stringify({
+    active: 'rail-tv', byId: { 'rail-tv': { token: 'paired-tv-token', source: 'tv_pair', device_id: 'rail-tv', venue_id: '990001', expires_at: null } } })));
+  // The server's rule (clockCallerSeesFullNames): the room's own device credential earns full names.
+  await page.route('**/tournaments/' + b + '/clock?*', route => {
+    const full = route.request().headers()['x-device-credential'] === 'paired-tv-token';
+    const names = full ? ['Maximiliano Featherstonehaugh', 'Naomi Walsh', 'Lucas Rivera'] : ['Maximiliano F.', 'Naomi W.', 'Lucas R.'];
+    return route.fulfill({ json: { success: true, data: { tournament: { ...events[1], venue_name: 'Screen Test Room' }, server_now_ms: Date.now(),
+      clock: { isPaused: true, timeRemaining: 43 }, currentBlind: { smallBlind: 75, bigBlind: 150, ante: 150, duration: 12 },
+      preset: { id: 'navy', theme: { text: '#86DAFF' }, display_options: {} },
+      chips: { players: names.map((player_name, i) => ({ player_name, chips: 85200 - i * 1000 })) } } } });
+  });
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('/commander/tournaments/' + b + '/clock-display?venue_id=990001&device_id=rail-tv');
+  const first = page.locator('[data-clock-ticker="x"] strong').first();
+  await expect(first).toHaveText(paired ? 'Maximiliano Featherstonehaugh' : 'Maximiliano F.');
+  // The whole name is drawn: nothing clips or ellipsizes it.
+  expect(await first.evaluate(el => el.scrollWidth <= el.clientWidth + 1 || getComputedStyle(el).overflow === 'visible')).toBe(true);
+});
+
 test('a Fire TV that measures itself slow still scrolls both lists without page jumps', async ({ page, context, baseURL }) => {
   test.setTimeout(90000);
   await asFireStick(page);
