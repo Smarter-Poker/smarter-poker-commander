@@ -30,6 +30,8 @@ import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { auditChipsInPlay } from '../../../../src/lib/commander/tournamentAnalytics';
 import { detectMilestoneQualifiers } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { openPrintReport } from '../../../../src/lib/commander/reportExport';
+import { asksForReason } from '../../../../src/lib/commander/chipCountRefusal';
+import ChipReasonDialog from '../../../../src/components/commander/td/ChipReasonDialog';
 import { milestoneSeatNextStep } from '../../../../src/lib/commander/milestoneSeat';
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
@@ -125,6 +127,8 @@ export default function TDChipCounts() {
   const unbaggedIdsRef = useRef(unbaggedIds);
   unbaggedIdsRef.current = unbaggedIds;
   const [toast, setToast] = useState(null);
+  // A count that cannot be true: what the server said, and the counts still to save.
+  const [refused, setRefused] = useState(null);
 
   useEffect(() => {
     if (!toast) return;
@@ -615,7 +619,7 @@ export default function TDChipCounts() {
     });
   };
 
-  const savePlayerList = async (playersToSave) => {
+  const savePlayerList = async (playersToSave, reason = '') => {
     let saved = 0;
     let failed = 0;
     let lastErr = '';
@@ -632,7 +636,7 @@ export default function TDChipCounts() {
           {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chips })
+            body: JSON.stringify({ chips, ...(reason ? { override_reason: reason } : {}) })
           }
         );
         const json = await readJson(res);
@@ -644,6 +648,11 @@ export default function TDChipCounts() {
             delete next[player.entry_id];
             return next;
           });
+        } else if (asksForReason(res, json)) {
+          // Stop here: every count after this one would be refused for the same total.
+          setRowState(prev => ({ ...prev, [player.entry_id]: 'failed' }));
+          setRefused({ message: json.error.message, rest: playersToSave.slice(playersToSave.indexOf(player)) });
+          return { saved, failed, lastErr, waiting: true };
         } else {
           failed += 1;
           lastErr = extractError(json, 'Save Failed');
@@ -667,10 +676,11 @@ export default function TDChipCounts() {
       return;
     }
     setSavingTable(table.table_number);
-    const { saved, failed, lastErr } = await savePlayerList(players);
+    const { saved, failed, lastErr, waiting } = await savePlayerList(players);
     setSavingTable(null);
     await fetchFloor();
     broadcastChange('tournaments');
+    if (waiting) return;
 
     setToast({
       type: failed > 0 ? 'error' : 'success',
@@ -685,16 +695,35 @@ export default function TDChipCounts() {
     const changedPlayers = allPlayers.filter(isChanged);
     if (changedPlayers.length === 0 || savingAll || savingTable !== null) return;
     setSavingAll(true);
-    const { saved, failed, lastErr } = await savePlayerList(changedPlayers);
+    const { saved, failed, lastErr, waiting } = await savePlayerList(changedPlayers);
     setSavingAll(false);
     await fetchFloor();
     broadcastChange('tournaments');
+    if (waiting) return;
 
     setToast({
       type: failed > 0 ? 'error' : 'success',
       text: failed > 0
         ? `Saved ${saved}, ${failed} Failed${lastErr ? ` (${lastErr})` : ''}`
         : `All Tables Saved: ${saved} Chip Count${saved === 1 ? '' : 's'} Updated`
+    });
+  };
+
+  // The reason covers the counts that were still to be saved, and nothing later.
+  const handleSaveWithReason = async (reason) => {
+    if (!refused || savingAll) return;
+    setSavingAll(true);
+    const { saved, failed, lastErr, waiting } = await savePlayerList(refused.rest, reason);
+    setSavingAll(false);
+    if (!waiting) setRefused(null);
+    await fetchFloor();
+    broadcastChange('tournaments');
+    if (waiting) return;
+    setToast({
+      type: failed > 0 ? 'error' : 'success',
+      text: failed > 0
+        ? `Saved ${saved}, ${failed} Failed${lastErr ? ` (${lastErr})` : ''}`
+        : `${saved} Chip Count${saved === 1 ? '' : 's'} Saved With Your Reason`
     });
   };
 
@@ -1564,6 +1593,8 @@ ${unseatedBlock}
           </div>
         </nav>
       </div>
+
+      <ChipReasonDialog message={refused?.message} busy={savingAll} onRecount={() => setRefused(null)} onSave={handleSaveWithReason} />
 
       {/* TOAST */}
       {toast && (

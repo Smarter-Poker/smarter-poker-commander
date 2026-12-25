@@ -1,6 +1,8 @@
 import AddOnBoard from '../../../../src/components/commander/td/AddOnBoard';
 import { useRoomReceiptCopies } from '../../../../src/hooks/useRoomReceiptCopies';
 import { overIssuedText } from '../../../../src/lib/commander/chipsIssued';
+import { asksForReason } from '../../../../src/lib/commander/chipCountRefusal';
+import ChipReasonDialog from '../../../../src/components/commander/td/ChipReasonDialog';
 import { useDirectorTables } from '../../../../src/hooks/useDirectorTables';
 import styles from '../../../../styles/Director.module.css';
 import { DirectorNav, PhotoKey } from '../../../../src/components/commander/td/DirectorUI';
@@ -165,6 +167,7 @@ export default function TDPlayers() {
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [actionLoading, setActionLoading] = useState(null);
   const [chipModal, setChipModal] = useState(null);
+  const [chipRefusal, setChipRefusal] = useState('');
   const [chipValue, setChipValue] = useState('');
   const [ticketName, setTicketName] = useState(null);
   const [rapidKoMode, setRapidKoMode] = useState(false);
@@ -959,7 +962,7 @@ export default function TDPlayers() {
   const handleEliminate = (player) => confirmEliminate(player);
   const handleRebuy = (player) => confirmRebuy(player);
 
-  const handleUpdateChips = async () => {
+  const handleUpdateChips = async (reason = '') => {
     if (!chipModal || chipValue === '') return;
     const parsedChips = Number(chipValue);
     if (!Number.isInteger(parsedChips) || parsedChips < 0) {
@@ -971,11 +974,12 @@ export default function TDPlayers() {
       const res = await safety.write(`/api/commander/tournaments/${tournamentId}/entries/${chipModal.entry_id}/chips`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chips: parsedChips, expected_chips: chipModal.current_chips ?? null })
+        body: JSON.stringify({ chips: parsedChips, expected_chips: chipModal.current_chips ?? null, ...(reason ? { override_reason: reason } : {}) })
       });
       const json = await readJson(res);
       if (res.ok && json?.success) {
         const playerName = chipModal.player_name;
+        setChipRefusal('');
         setChipModal(null);
         setChipValue('');
         setSelectedPlayer(null);
@@ -983,7 +987,10 @@ export default function TDPlayers() {
         setToast(overIssued ? { type: 'error', text: overIssued } : { type: 'success', text: `Updated ${playerName} To ${parsedChips.toLocaleString()} Chips.` });
         await fetchFloor();
         broadcastChange('tournaments');
+      } else if (asksForReason(res, json)) {
+        setChipRefusal(json.error.message);
       } else {
+        setChipRefusal('');
         setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Update Chips.') });
         if (res.status === 409) {
           setChipModal(null);
@@ -1770,7 +1777,7 @@ export default function TDPlayers() {
               <div className="flex gap-3">
                 <SatinButton variant="secondary" onClick={() => setChipModal(null)}
                   className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
-                <SatinButton variant="primary" onClick={handleUpdateChips}
+                <SatinButton variant="primary" onClick={() => handleUpdateChips()}
                   disabled={!chipValue || actionLoading === 'chips'}
                   className="flex-1 py-3 rounded-xl text-white font-medium active:bg-[#0A4AA8] disabled:opacity-50">
                   {actionLoading === 'chips' ? 'Saving...' : 'Save'}
@@ -1778,6 +1785,8 @@ export default function TDPlayers() {
               </div>
           </DirectorActionSheet>
         )}
+
+        <ChipReasonDialog message={chipRefusal} busy={actionLoading === 'chips'} onRecount={() => setChipRefusal('')} onSave={handleUpdateChips} />
 
         {/* ===== MOVE PLAYER MODAL ===== */}
         {moveModal && (

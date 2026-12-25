@@ -108,6 +108,7 @@ export const SATIN_DIALOG_IDS = {
   'tournament-manager-details': 'pages/commander/tournaments/index.js',
   'league-season-console': 'src/components/commander/leagues/LeagueSeasonConsole.jsx',
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',
+  'chip-count-reason': 'src/components/commander/td/ChipReasonDialog.jsx',
   'staff-pin-verify': 'src/components/commander/shared/StaffPinModal.jsx',
   'accounting-account-map': 'src/components/commander/exports/AccountingConnections.jsx',
   'report-kpi-drilldown': 'src/components/commander/reports/KpiDrillDownDialog.jsx',

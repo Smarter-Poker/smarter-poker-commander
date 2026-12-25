@@ -641,6 +641,47 @@ describe('1. player-scan-in.js concurrency guards, 23505->409, already_registere
   });
 });
 
+describe('A count the database says cannot be true', () => {
+  const refusedOnce = () => {
+    const real = harness.client.bind(harness);
+    const sentence = 'The Players Counted So Far Hold 260,700 Chips, But Only 211,400 Were Issued. Recount, Or Give A Reason To Save It.';
+    const writes = [];
+    const answer = Promise.resolve({ data: null, error: { code: 'PT409', message: sentence, details: '{"code":"CHIP_TOTAL_MISMATCH","issued":211400,"counted":260700}' } });
+    const chain = new Proxy(function () {}, { get: (_t, k) => (k === 'then' ? answer.then.bind(answer) : () => chain) });
+    return { sentence, writes, spy: vi.spyOn(harness, 'client').mockImplementation(() => {
+      const c = real();
+      return new Proxy(c, { get: (t, k) => (k !== 'from' ? t[k] : (name) => {
+        const table = t.from(name);
+        if (name !== 'commander_tournament_entries') return table;
+        return new Proxy(table, { get: (q, m) => (m === 'update' ? (row) => { writes.push(row); return row.metadata?.chip_override ? q.update(row) : chain; } : typeof q[m] === 'function' ? q[m].bind(q) : q[m]) });
+      }) });
+    }) };
+  };
+
+  it('staff are told why and may save it with a reason; a tablet is sent to the floor', async () => {
+    vi.resetModules();
+    const { spy, sentence, writes } = refusedOnce();
+    try {
+      const { default: handler } = await import('../../pages/api/tournaments/[id]/entries/[entryId]/chips.js');
+      seedLane2Room();
+      const put = (headers, body) => call(handler, { method: 'PUT', query: { id: TOURN_UUID, entryId: ENTRY_ACTIVE_T3 }, headers, body });
+      const staff = await put(await staffHeader(FLOOR_STAFF), { chips: 125000 });
+      expect(staff.statusCode).toBe(409);
+      expect(staff.body).toMatchObject({ error: { code: 'CHIP_TOTAL_MISMATCH', message: sentence }, may_give_reason: true });
+
+      const tablet = await put({ 'x-device-credential': mintTablet(VENUE_A, 3, 1) }, { chips: 125000, override_reason: 'Trust me on this' });
+      expect(tablet.statusCode).toBe(409);
+      expect(tablet.body).toMatchObject({ error: { message: expect.stringContaining('Ask The Floor To Check It.') }, may_give_reason: false });
+
+      logActionSpy.mockClear();
+      const reasoned = await put(await staffHeader(FLOOR_STAFF), { chips: 125000, override_reason: 'Two rebuys were not entered' });
+      expect(reasoned.statusCode).toBe(200);
+      expect(writes.at(-1).metadata.chip_override).toMatchObject({ reason: 'Two rebuys were not entered', by: REAL_FLOOR_UUID });
+      expect(logActionSpy.mock.calls[0][1].metadata.override_reason).toBe('Two rebuys were not entered');
+    } finally { spy.mockRestore(); }
+  });
+});
+
 describe('2. Paired Device Auth Parity & Method Checks (chips, dealer/scan, dealer/seat, player-unseat, sessions/[id]/end)', () => {
   it('chips.js checks method BEFORE auth (405 + Allow: PUT), enables table-locked paired tablet auth, blocks cross-table & bagged/unseated (403), validates chip count, uses resolveAuditActor, and broadcasts', async () => {
     const db = seedLane2Room();
