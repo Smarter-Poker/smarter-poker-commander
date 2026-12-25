@@ -69,6 +69,21 @@ export const money = (n) => Math.round((Number(n) || 0) * 100) / 100;
  * buy_in cash row plus the chip/count update, refused for eliminated entries,
  * past the rebuy cap, or a second add-on.
  */
+const PLAYING = ['registered', 'seated', 'active'];
+/** The first open chair at another table, else at the same one, as commander_claim_open_seat picks with p_avoid_table. */
+function reseat(db, entry) {
+  const from = entry.table_number ?? entry.metadata?.seat_at_bust?.table ?? null;
+  const live = (db.tables.commander_tournament_entries || []).filter((e) => e !== entry && e.tournament_id === entry.tournament_id && PLAYING.includes(e.status));
+  const tables = (db.tables.commander_tables || []).filter((t) => t.tournament_id === entry.tournament_id)
+    .sort((a, b) => Number(a.table_number === from) - Number(b.table_number === from) || a.table_number - b.table_number);
+  for (const t of tables) {
+    for (let seat = 1; seat <= (t.max_seats || 9); seat += 1) {
+      if (!live.some((e) => e.table_number === t.table_number && e.seat_number === seat)) return { status: 'seated', table_number: t.table_number, seat_number: seat };
+    }
+  }
+  return { status: tables.length ? 'alternate' : 'active', table_number: null, seat_number: null };
+}
+
 export function installRebuyAddon(db) {
   const cashRows = () => (db.tables.commander_cash_transactions = db.tables.commander_cash_transactions || []);
   const entryRows = () => db.tables.commander_tournament_entries || [];
@@ -94,12 +109,12 @@ export function installRebuyAddon(db) {
     const { txn, replay } = charge(a, 'Rebuy');
     if (replay) return { data: { replayed: true, entry: { ...entry }, transaction: replay }, error: null };
     if (!entry) return err('P0002', 'entry not found');
-    if (entry.status === 'eliminated') return err('P0001', 'entry is eliminated');
     if ((Number(entry.rebuy_count) || 0) >= (a.p_max_rebuys ?? 999)) return err('P0001', 'maximum rebuys reached');
     Object.assign(entry, {
-      current_chips: (Number(entry.current_chips) || 0) + Number(a.p_chips),
+      ...reseat(db, entry),
+      current_chips: Number(a.p_chips),
       rebuy_count: (Number(entry.rebuy_count) || 0) + 1,
-      status: 'active',
+      finish_position: null,
       metadata: { ...(entry.metadata || {}), last_rebuy_at: new Date().toISOString(), last_rebuy_level: a.p_level ?? 0 },
     });
     return { data: { replayed: false, entry: { ...entry }, transaction: txn }, error: null };

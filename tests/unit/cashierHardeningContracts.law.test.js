@@ -348,7 +348,7 @@ describe('7. contract fields are the same word on both sides', () => {
     ]) {
       for (const column of moneyReads(read(file))) read_.push({ file, column });
     }
-    expect(read_.map((r) => r.column)).toEqual(expect.arrayContaining(['addon_amount', 'rebuy_amount', 'buyin_amount']));
+    expect(read_.map((r) => r.column)).toEqual(expect.arrayContaining(['rebuy_amount', 'buyin_amount']));
     expect(read_.filter((r) => !columns.has(r.column))).toEqual([]);
     // Staff get `*`; the public column list must name them too, or a signed-out display reads undefined.
     for (const column of new Set(read_.map((r) => r.column))) {
@@ -414,7 +414,7 @@ describe('7. contract fields are the same word on both sides', () => {
     const list = stripComments(read('src/lib/commander/liveTournaments.js'));
     const dialog = stripComments(readCashierWindow('registration'));
     const flow = stripComments(`${read('src/lib/commander/cashierFlow.js')}\n${read('src/lib/commander/cashierDialogRules.js')}`);
-    for (const flag of ['registration_open', 'registration_message', 'rebuy_open', 'addon_open']) {
+    for (const flag of ['registration_open', 'registration_message']) {
       expect(list, flag).toMatch(new RegExp(`\\b${flag}:`));
       expect(dialog, flag).toMatch(new RegExp(`\\.${flag}\\b`));
     }

@@ -49,11 +49,20 @@ function playLevel(t) {
     : displayPlayLevelNumber(t.blind_structure, index);
 }
 
+/** Somebody is paid for each knockout, so a busted player only comes back as a new entry, with a new bounty. */
+export const hasKnockoutPrize = (t) => ['bounty', 'pko', 'mystery_bounty'].includes(String(t?.tournament_type || '').trim().toLowerCase());
+
 /** The rebuy route's own window (it stays the authority): a level cap of null is no cap, 0 is never. */
 export function rebuyIsOpen(t) {
-  if (!inProgress(t) || !t.allows_rebuys || (t.max_rebuys != null && Number(t.max_rebuys) <= 0)) return false;
+  if (!inProgress(t) || hasKnockoutPrize(t) || !t.allows_rebuys || (t.max_rebuys != null && Number(t.max_rebuys) <= 0)) return false;
   return t.rebuy_end_level == null || playLevel(t) <= Number(t.rebuy_end_level);
 }
+
+/** The two ways back in, each open or not. A re-entry is a new entry while late registration lasts. */
+export const buyBackWindows = (t) => ({
+  rebuy_open: rebuyIsOpen(t),
+  reentry_open: inProgress(t) && !registrationRefusal(t) && t.settings?.allows_reentry !== false,
+});
 
 /** `payouts` are this event's entries with a recorded prize, or null when they could not be read. */
 export function liveTournamentRow(t, payouts) {
@@ -64,8 +73,7 @@ export function liveTournamentRow(t, payouts) {
     play_level: inProgress(t) ? playLevel(t) : null,
     registration_open: !refusal,
     registration_message: refusal?.message || '',
-    rebuy_open: rebuyIsOpen(t),
-    addon_open: inProgress(t) && Boolean(t.allows_addon),
+    ...buyBackWindows(t),
     unpaid_prizes: payouts ? payouts.filter((e) => Number(e.payout_amount) > 0 && e.status !== 'cancelled' && !isEntryPaid(e)).length : null,
   };
 }
@@ -80,6 +88,23 @@ export function liveTournamentRows(tournaments, payoutsById, day) {
     .filter((t) => t.status !== 'completed' || t.unpaid_prizes !== 0)
     .sort((a, b) => (RANK[a.status] - RANK[b.status]) || ((ms(a.scheduled_start) ?? 0) - (ms(b.scheduled_start) ?? 0)));
 }
+
+const CAN_REBUY = ['registered', 'seated', 'active', 'eliminated'];
+
+/**
+ * How this player buys back in, or null when they cannot: `rebuy` at the rebuy price
+ * while the event sells them, else `reentry`, a new entry at the full buy-in, for a
+ * player who is out. The cashier presses one key, Rebuy, either way.
+ */
+export function buyBack(t, entry) {
+  const status = String(entry?.status || '').toLowerCase();
+  if (!t || !CAN_REBUY.includes(status)) return null;
+  const left = t.max_rebuys == null || (Number(entry.rebuy_count) || 0) < Number(t.max_rebuys);
+  if (t.rebuy_open && left) return { kind: 'rebuy', price: Number(t.rebuy_amount) || 0 };
+  return t.reentry_open && status === 'eliminated' ? { kind: 'reentry', price: totalBuyIn(t) } : null;
+}
+/** The event is selling a way back in, for somebody. */
+export const sellsBuyBack = (t) => Boolean(t?.rebuy_open || t?.reentry_open);
 
 export const totalBuyIn = (t) => (Number(t?.buyin_amount) || 0) + (Number(t?.buyin_fee) || 0);
 export const dollars = (n) => `$${(Number(n) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;

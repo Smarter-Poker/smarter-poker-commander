@@ -53,7 +53,7 @@ describe('digital customer receipts panel', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.queryByRole('option', { name: 'Comps Only' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'View Receipts' }));
-    expect(await screen.findByText('CUSTOMER COPY')).toBeTruthy();
+    expect(await screen.findByText('PLAYER COPY')).toBeTruthy();
     expect(screen.getByText('$42.15')).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith('/api/commander/player/my-receipts?venue_id=42', expect.objectContaining({
       cache: 'no-store', headers: { Authorization: 'Bearer player-token' },
@@ -75,7 +75,7 @@ describe('digital customer receipts panel', () => {
       resolveFetch(response);
     });
     expect(signal.aborted).toBe(true);
-    expect(screen.queryByText('CUSTOMER COPY')).toBeNull();
+    expect(screen.queryByText('PLAYER COPY')).toBeNull();
     expect(screen.queryByRole('button', { name: 'View Receipts' })).toBeNull();
   });
 });

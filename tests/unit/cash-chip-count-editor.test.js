@@ -244,7 +244,7 @@ describe('Fleet cash player menu parity', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Update Chip Count' }));
         expect(props.setChipCountInput).toHaveBeenCalledWith('');
         expect(screen.queryByRole('form', { name: 'Cash Chip Count' })).toBeNull();
-        for (const name of ['Move Player (This Table)', 'Move To Another Table', 'Bust Player', 'Rebuy', 'Add-On']) {
+        for (const name of ['Move Player (This Table)', 'Move To Another Table', 'Bust Player', 'Add-On']) {
             expect(screen.getByRole('button', { name })).toBeTruthy();
         }
     });

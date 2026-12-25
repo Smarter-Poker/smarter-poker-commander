@@ -146,12 +146,7 @@ export default function FloorDesk({ tournament, task, onClose, onChange, Sheet =
         latest.buyin_amount !== receipt.buyin_amount || latest.buyin_fee !== receipt.buyin_fee) {
       throw new Error('Receipt Changed. Reopen To Review.');
     }
-    const cfg = tournament.settings?.receipts || {};
-    const copies = resolveConfiguredReceiptCopies('tournament', [
-      ...(cfg.player !== false ? ['CUSTOMER COPY'] : []), ...(cfg.dealer !== false ? ['DEALER COPY'] : []),
-      ...(cfg.cage !== false ? ['CASINO COPY'] : []),
-    ]);
-    if (!copies.length) throw new Error('No Receipt Copies Enabled');
+    const copies = resolveConfiguredReceiptCopies('tournament');
     const receipts = copies.map(copyLabel => ({ ...latest, copyLabel, venue_name: brand.venueName || tournament.venue_name || club.name,
       venue_logo_url: brand.venueLogoUrl || tournament.venue_logo_url }));
     const title = 'Reprint ' + latest.receipt_num;

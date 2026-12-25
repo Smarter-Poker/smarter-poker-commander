@@ -26,6 +26,7 @@ import { capitalizeReceiptLine, capitalizeReceiptText, isLiteralReceiptValue } f
 import { configuredReceiptLogo, DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
 import { PREPARED_PRINT_COPY } from './printDeliveryReview';
 import { resolveConfiguredReceiptCopies } from './receiptCopyPolicy';
+import { REBUY_RECEIPT } from './rebuyReceipt';
 import { SEAT_SLIP_HASH_KEY, SEAT_SLIP_REFERENCE_PATTERN } from './seatSlipLink';
 import { qrSymbol } from './qrSymbol';
 import { buildCode128Svg } from './code128Svg';
@@ -395,6 +396,12 @@ function resolveReceiptLang(explicitLang) {
   return 'en';
 }
 
+/** A rebuy reads as one, not as a buy-in. */
+const REBUY_LABELS = {
+  en: { receiptTitle: 'TOURNAMENT REBUY RECEIPT', buyIn: 'Rebuy', totalBuyInAmount: 'Total Rebuy Amount' },
+  es: { receiptTitle: 'RECIBO DE RECOMPRA DE TORNEO', buyIn: 'Recompra', totalBuyInAmount: 'Total De La Recompra' },
+};
+
 export function getReceiptLabels(langArg) {
   const lang = resolveReceiptLang(langArg);
   if (lang === 'es') {
@@ -427,9 +434,9 @@ export function getReceiptLabels(langArg) {
       disclaimer:
         'La administración se reserva el derecho de modificar, suspender o cancelar esta promoción a su entera discreción y sin previo aviso.',
       copies: {
-        'CUSTOMER COPY': 'COPIA DEL CLIENTE',
+        'PLAYER COPY': 'COPIA DEL JUGADOR',
         'HOUSE COPY': 'COPIA DE LA CASA',
-        'CASINO COPY': 'COPIA DEL CASINO',
+        'CASHIER / CASINO COPY': 'COPIA DE CAJA / CASINO',
         'DEALER COPY': 'COPIA DEL CRUPIER',
         'CAGE COPY': 'COPIA DE CAJA',
         'RE-ENTRY COPY': 'COPIA DE REINGRESO',
@@ -465,9 +472,9 @@ export function getReceiptLabels(langArg) {
     disclaimer:
       'Management reserves the right to modify, suspend, or cancel this promotion at its sole discretion and without prior notice.',
     copies: {
-      'CUSTOMER COPY': 'CUSTOMER COPY',
+      'PLAYER COPY': 'PLAYER COPY',
       'HOUSE COPY': 'HOUSE COPY',
-      'CASINO COPY': 'CASINO COPY',
+      'CASHIER / CASINO COPY': 'CASHIER / CASINO COPY',
       'DEALER COPY': 'DEALER COPY',
       'CAGE COPY': 'CAGE COPY',
       'RE-ENTRY COPY': 'RE-ENTRY COPY',
@@ -539,16 +546,17 @@ body { font-family: 'Times New Roman', Georgia, serif; margin: 0; padding: 0; ba
 }
 
 const COPY_LABEL_MAP = {
-  'PLAYER COPY': 'CUSTOMER COPY',
+  // Receipts queued or saved before 2026-12-24 carry the old names.
+  'CUSTOMER COPY': 'PLAYER COPY',
   'DEALER COPY': 'DEALER COPY',
   'CASHIER COPY': 'CAGE COPY',
   'HOUSE COPY': 'HOUSE COPY',
-  'CASINO COPY': 'CASINO COPY',
+  'CASINO COPY': 'CASHIER / CASINO COPY',
   'RE-ENTRY COPY': 'RE-ENTRY COPY',
 };
 
 function resolveCopyLabel(copyLabel, labels) {
-  const raw = String(copyLabel || 'CUSTOMER COPY').toUpperCase();
+  const raw = String(copyLabel || 'PLAYER COPY').toUpperCase();
   const canonical = COPY_LABEL_MAP[raw] || raw;
   if (labels?.copies && labels.copies[canonical]) {
     return labels.copies[canonical];
@@ -562,7 +570,8 @@ function normalizeBuyinFields(receipt, copyLabel, options = {}) {
   const pos = readStoredPosSettings();
   const paperWidth = options.paperWidth || r.paperWidth || r.paper_width || pos.paperWidth || '80mm';
   const density = options.density || r.density || pos.density || 'normal';
-  const labels = getReceiptLabels(options.lang || r.lang);
+  const base = getReceiptLabels(options.lang || r.lang);
+  const labels = r.receipt_kind === REBUY_RECEIPT ? { ...base, ...REBUY_LABELS[base.lang === 'es' ? 'es' : 'en'] } : base;
 
   const buyinAmount = Number(r.buyinAmount ?? r.buyin_amount ?? 0) || 0;
   const buyinFee = Number(r.buyinFee ?? r.buyin_fee ?? r.houseFee ?? r.house_fee ?? 0) || 0;
@@ -882,11 +891,9 @@ function tournamentCopiesForReceipt(receipt, options) {
   if (copyLabel) return [copyLabel];
   if (Array.isArray(options.copies) && options.copies.length) return options.copies;
   if (options.isReprint || options.disableDualCopy || receipt?.isReprint || receipt?.is_reprint) {
-    return ['CUSTOMER COPY'];
+    return ['PLAYER COPY'];
   }
-  const legacy = readStoredPosSettings().dualCopyTournament
-    ? ['CUSTOMER COPY', 'HOUSE COPY'] : ['CUSTOMER COPY'];
-  return resolveConfiguredReceiptCopies('tournament', legacy);
+  return resolveConfiguredReceiptCopies('tournament');
 }
 
 export function buildBuyinReceiptsHtml(receipts, options = {}) {
@@ -935,7 +942,7 @@ export function buildSampleTournamentReceipt({
     table_number: '51',
     seat_number: '3',
     staff_name: staffName || 'Cage Desk',
-    copy_label: 'CUSTOMER COPY',
+    copy_label: 'PLAYER COPY',
     // Right size and shape for a print test. The signature is not real, so a
     // table refuses it.
     seat_ticket: SAMPLE_SEAT_TICKET,
@@ -1866,6 +1873,10 @@ export function buildJobHtml(job) {
     case 'table_break':
       return buildSeatChangeCardsHtml(receipts, { title });
     case 'buyin':
+    case 'rebuy':
+      if (job.job_type === 'rebuy' && receipts[0]?.receipt_kind !== REBUY_RECEIPT) {
+        return buildActionReceiptsHtml(receipts.map(r => ({ actionType: 'rebuy', ...r })), { title });
+      }
       return buildBuyinReceiptsHtml(receipts, { title, disableDualCopy: true });
     case 'payout':
       // A payout job is one of three things: the end-of-event cash drawer
@@ -2323,6 +2334,10 @@ export function buildThermalReceiptsForJob(job, options = {}) {
       return out;
     }
     case 'buyin':
+    case 'rebuy':
+      if (job.job_type === 'rebuy' && receipts[0]?.receipt_kind !== REBUY_RECEIPT) {
+        return receipts.map((r) => buildActionThermalPayload({ venue_name: fallbackVenue, ...r }, 'rebuy'));
+      }
       return receipts.flatMap((receipt) => tournamentCopiesForReceipt(receipt, options).map((label) =>
         buildBuyinThermalPayload({ venue_name: fallbackVenue, ...receipt }, label, {
           ...options,
@@ -2827,7 +2842,7 @@ export async function autoPrintReceipt({
     !thermalList[0]?.copyLabel
   ) {
     thermalList = [
-      { ...thermalList[0], copyLabel: 'CUSTOMER COPY' },
+      { ...thermalList[0], copyLabel: 'PLAYER COPY' },
       { ...thermalList[0], copyLabel: 'HOUSE COPY' },
     ];
   } else if (
@@ -2837,7 +2852,7 @@ export async function autoPrintReceipt({
     receiptKind === 'buyin' &&
     posSettings.dualCopyTournament
   ) {
-    const firstCopy = String(thermalList[0]?.copyLabel || 'CUSTOMER COPY');
+    const firstCopy = String(thermalList[0]?.copyLabel || 'PLAYER COPY');
     const isSpanishCopy = /CLIENTE|CASA|CRUPIER|CAJA|REINGRESO/i.test(firstCopy);
     const secondCopy = isSpanishCopy ? 'COPIA DE LA CASA' : 'HOUSE COPY';
     thermalList = [

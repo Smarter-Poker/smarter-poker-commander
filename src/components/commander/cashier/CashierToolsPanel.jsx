@@ -7,11 +7,15 @@ import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { ArrowDownLeft, ClipboardList, Coins, GraduationCap, Layers, ListOrdered, MonitorCheck, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
+import { setPosPrintSettings } from '../../../lib/commander/escposPrinter';
+import { FINANCIAL_RECEIPT_COPIES, MIN_RECEIPT_COPIES, resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
 import styles from './CobaltCashier.module.css';
 
 const ChipPreorderQueuePanel = dynamic(() => import('./ChipPreorderQueuePanel'), { ssr: false, loading: () => null });
 const CashierStationCheckModal = dynamic(() => import('./CashierStationCheckModal'), { ssr: false, loading: () => null });
 const CageLeagueEscrowPanel = dynamic(() => import('./CageLeagueEscrowPanel'), { ssr: false, loading: () => null });
+
+const COPIES_TEXT = { 2: '2 · Player Copy And Dealer Copy', 3: '3 · Player, Dealer And Cashier / Casino Copy' };
 
 function ToolGroup({ title, tools }) {
   return (
@@ -33,6 +37,13 @@ export default function CashierToolsPanel({
   scanMode, onScanMode, alertCount, open, on,
 }) {
   const [checking, setChecking] = useState(false);
+  const [copies, setCopies] = useState(() => resolveConfiguredReceiptCopies('cashier').length);
+  // One choice for every receipt this computer prints: registrations, rebuys, buy-ins and cash-outs.
+  const saveCopies = (event) => {
+    const count = Number(event.target.value);
+    setPosPrintSettings({ receiptCopyCount: { tournament: count, cashier: count } });
+    setCopies(resolveConfiguredReceiptCopies('cashier').length);
+  };
   return (
     <>
       <ChipPreorderQueuePanel venueId={venueId} member={selectedPlayer} />
@@ -73,6 +84,14 @@ export default function CashierToolsPanel({
           <option value="register_tournament">Tournament Registration</option>
           <option value="buy_in">Cash Game Buy-In</option>
           <option value="cash_out">Chip Cash-Out</option>
+        </select>
+      </SatinPanel>
+      <SatinPanel depth="inset" className={styles.scanPreference}>
+        <label htmlFor="cashier-receipt-copies">Receipt Copies To Print</label>
+        <select id="cashier-receipt-copies" data-testid="cashier-receipt-copies" value={copies} className="px-3 py-2 text-sm" onChange={saveCopies}>
+          {FINANCIAL_RECEIPT_COPIES.map((_, i) => i + 1 >= MIN_RECEIPT_COPIES && (
+            <option key={i} value={i + 1}>{COPIES_TEXT[i + 1]}</option>
+          ))}
         </select>
       </SatinPanel>
     </>

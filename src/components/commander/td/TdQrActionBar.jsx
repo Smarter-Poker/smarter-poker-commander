@@ -3,13 +3,13 @@
  *
  * Dynamically loaded (ssr: false) on /commander/td/[tournamentId] so scanning any
  * player QR card on the TD Control Center immediately pulls up their entry with
- * 1-tap Register, Re-Entry, Rebuy, Add-On, Eliminate, or Thermal Seat Card Print.
+ * 1-tap Register, Re-Entry, Rebuy, Eliminate, or Thermal Seat Card Print.
  */
 import useClubBranding from '../../../lib/commander/useClubBranding';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import {
-  CheckCircle2, ExternalLink, Loader2, PlusCircle, Printer, QrCode, RefreshCw,
+  CheckCircle2, ExternalLink, Loader2, Printer, QrCode, RefreshCw,
   Skull, Trophy, X,
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -23,6 +23,8 @@ import {
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 import { ticketRefusal, ticketSummary } from '../../../lib/commander/ticketScan';
 import { tournamentChargeBody } from '../../../lib/commander/tournamentChargeKey';
+import { buyBack, dollars } from '../../../lib/commander/liveTournaments';
+import { printRebuyReceipt, REBUY_PRINT_TEXT, rebuyReceiptFields, rebuySeatText, tournamentReceiptBase } from '../../../lib/commander/rebuyReceipt';
 import { SatinButton, SatinChip } from '../shared/Satin';
 import CashOrChips from '../shared/CashOrChips';
 
@@ -204,6 +206,7 @@ export default function TdQrActionBar({
   const photoUrl = scannedMember?.photo_url || scannedMember?.avatar_url || null;
   const entryStatus = String(entry?.status || '').toLowerCase();
   const isEliminated = entryStatus === 'eliminated';
+  const back = buyBack(tournament, entry);
   const isActive = Boolean(entry && !isEliminated && entryStatus !== 'cancelled' && entryStatus !== 'voided');
 
   const runAction = async (kind) => {
@@ -234,9 +237,6 @@ export default function TdQrActionBar({
       } else if (kind === 'rebuy' && entryId) {
         url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/entries/${encodeURIComponent(entryId)}/rebuy`;
         body = tournamentChargeBody('rebuy', entry, paidWith);
-      } else if (kind === 'addon' && entryId) {
-        url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/entries/${encodeURIComponent(entryId)}/addon`;
-        body = tournamentChargeBody('addon', entry, paidWith);
       } else if (kind === 'eliminate' && entryId) {
         // A scan identifies the busted entry only. Confirm the same-table
         // winner against the full roster before submitting a mystery bust.
@@ -264,17 +264,28 @@ export default function TdQrActionBar({
       const d = apiData(json);
       playScanTone('success');
       if (d.entry) setEntry(d.entry);
-      else if (kind === 'rebuy') setEntry((prev) => prev ? { ...prev, rebuy_count: d.rebuy_number ?? (Number(prev.rebuy_count) || 0) + 1 } : prev);
-      else if (kind === 'addon') setEntry((prev) => prev ? { ...prev, addon_taken: true } : prev);
+      else if (kind === 'rebuy') setEntry((prev) => prev ? { ...prev, status: d.status || prev.status, table_number: d.seat_assignment?.table_number ?? null, seat_number: d.seat_assignment?.seat_number ?? null, rebuy_count: d.rebuy_number ?? (Number(prev.rebuy_count) || 0) + 1 } : prev);
       else if (kind === 'eliminate') setEntry((prev) => prev ? { ...prev, status: 'eliminated' } : prev);
       const labels = {
         register: `Registered ${fullName}`,
-        reentry: `Re-Entered ${fullName}`,
-        rebuy: `${d.replayed ? 'Rebuy Was Already Recorded' : 'Rebuy Recorded'} For ${fullName}`,
-        addon: `${d.replayed ? 'Add-On Was Already Recorded' : 'Add-On Recorded'} For ${fullName}`,
+        reentry: `Rebuy Recorded For ${fullName}. ${rebuySeatText(d)}`,
+        rebuy: `${d.replayed ? 'Rebuy Was Already Recorded' : 'Rebuy Recorded'} For ${fullName}. ${rebuySeatText(d)}`,
         eliminate: `Eliminated ${fullName}`,
       };
       setStatusMsg(labels[kind] || 'Updated');
+      if (kind === 'rebuy' || kind === 'reentry') {
+        const base = tournamentReceiptBase({
+          tournament, venueName: receiptClubName, venueLogoUrl: receiptClubLogo, playerName: fullName,
+          playerId: scannedMember.member_number || scannedMember.id || '', paidWith,
+        });
+        const { where } = await printRebuyReceipt(rebuyReceiptFields(d, base, tournament), {
+          role: 'tournament', tournamentId, fetchImpl: commanderFetch,
+          dedupeKey: d.replayed ? '' : `td-${kind}:${d.entry?.id || entryId}:${d.rebuy_number || ''}`,
+        });
+        if (!mountedRef.current) return;
+        if (where === 'none') setErrorMsg('The Receipt Did Not Print. Check The Printer, Then Press Print Seat Card');
+        else setStatusMsg(`${labels[kind]}. ${REBUY_PRINT_TEXT[where]}`);
+      }
       if (kind === 'register' || kind === 'reentry') {
         if (rapidReg) {
           setRapidRegCount((c) => c + 1);
@@ -393,7 +404,7 @@ export default function TdQrActionBar({
               {isActive
                 ? `Active Entry · ${entry.table_number ? `Table ${entry.table_number} Seat ${entry.seat_number || '-'}` : 'Unassigned Seat'}`
                 : isEliminated
-                  ? 'Eliminated Entry - Ready For Re-Entry'
+                  ? 'Out Of This Tournament'
                   : scannedMember
                     ? 'Not Yet Registered In This Tournament'
                     : ''}
@@ -415,18 +426,17 @@ export default function TdQrActionBar({
                   </SatinButton>
                 )}
                 {isEliminated && (
-                  <SatinButton type="button" variant="primary" size="sm" disabled={busy} onClick={() => runAction('reentry')}>
-                    <RefreshCw className="w-3.5 h-3.5 mr-1 inline" /> Confirm Re-Entry
+                  <SatinButton type="button" variant="primary" size="sm" disabled={busy || !back} onClick={() => runAction(back.kind)}>
+                    <RefreshCw className="w-3.5 h-3.5 mr-1 inline" /> {back ? `Rebuy · ${dollars(back.price)}` : 'Rebuys Are Closed'}
                   </SatinButton>
                 )}
                 {isActive && (
                   <>
-                    <SatinButton type="button" variant="primary" size="sm" disabled={busy} onClick={() => runAction('rebuy')}>
-                      <RefreshCw className="w-3.5 h-3.5 mr-1 inline" /> Rebuy
-                    </SatinButton>
-                    <SatinButton type="button" variant="primary" size="sm" disabled={busy} onClick={() => runAction('addon')}>
-                      <PlusCircle className="w-3.5 h-3.5 mr-1 inline" /> Add-On
-                    </SatinButton>
+                    {back && (
+                      <SatinButton type="button" variant="primary" size="sm" disabled={busy} onClick={() => runAction('rebuy')}>
+                        <RefreshCw className="w-3.5 h-3.5 mr-1 inline" /> {`Rebuy · ${dollars(back.price)}`}
+                      </SatinButton>
+                    )}
                     <SatinButton type="button" variant="secondary" size="sm" disabled={busy} onClick={handlePrintSeatCard}>
                       <Printer className="w-3.5 h-3.5 mr-1 inline" /> Print Seat Card
                     </SatinButton>

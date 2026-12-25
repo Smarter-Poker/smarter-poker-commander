@@ -11,7 +11,7 @@ vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMIT
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 
 const { default: handler } = await import('../../pages/api/tournaments/live-today.js');
-const { isLiveToday, liveTournamentRow, liveTournamentRows, liveTournamentStatus, rebuyIsOpen } = await import('../../src/lib/commander/liveTournaments.js');
+const { buyBack, isLiveToday, liveTournamentRow, liveTournamentRows, liveTournamentStatus, rebuyIsOpen } = await import('../../src/lib/commander/liveTournaments.js');
 const { rosterPlayer, rosterRows } = await import('../../src/lib/commander/eventRosterRules.js');
 
 const HOUR = 3600000;
@@ -44,7 +44,9 @@ describe('live today', () => {
 
   it('says what can be sold now, by the same rules the routes refuse with', () => {
     const running = ev({ status: 'running', blind_structure: levels, current_level: 3, late_registration_levels: 2, allows_rebuys: true, rebuy_end_level: 3, allows_addon: true });
-    expect(liveTournamentRow(running, [])).toMatchObject({ play_level: 3, registration_open: false, registration_message: 'Late Registration Is Closed', rebuy_open: true, addon_open: true });
+    expect(liveTournamentRow(running, [])).toMatchObject({ play_level: 3, registration_open: false, registration_message: 'Late Registration Is Closed', rebuy_open: true, reentry_open: false });
+    // A knockout pays somebody: the player comes back as a new entry, never a rebuy.
+    expect(rebuyIsOpen({ ...running, tournament_type: 'mystery_bounty' })).toBe(false);
     expect(liveTournamentRow(running, [])).not.toHaveProperty('blind_structure');
     expect(rebuyIsOpen({ ...running, current_level: 4 })).toBe(false);
     expect(rebuyIsOpen({ ...running, max_rebuys: 0 })).toBe(false);
@@ -63,9 +65,18 @@ describe('the event roster', () => {
     { id: 'e5', player_name: 'Di', status: 'cancelled' },
   ];
   it('lists who can still buy: a busted entry only while it can re-enter, once', () => {
-    expect(rosterRows(entries).map((e) => e.id)).toEqual(['e4', 'e1']);
-    expect(rosterRows(entries, { reentryOpen: true }).map((e) => e.id)).toEqual(['e2', 'e4', 'e1']);
-    expect(rosterRows(entries, { filter: 'ze' }).map((e) => e.id)).toEqual(['e1']);
+    const ids = (tournament, filter) => rosterRows(entries, { tournament, filter }).map((e) => e.id);
+    expect(ids({ rebuy_open: true })).toEqual(['e2', 'e4', 'e1']); // the players who are out come first
+    expect(ids({ reentry_open: true })).toEqual(['e2']); // a full-price entry is only for a player who is out
+    expect(ids({})).toEqual([]);
+    expect(ids({ rebuy_open: true }, 'ze')).toEqual(['e1']);
+  });
+  it('sells the rebuy at its price, then a new entry once the rebuys are used', () => {
+    const t = { rebuy_open: true, reentry_open: true, rebuy_amount: 40, max_rebuys: 1, buyin_amount: 100, buyin_fee: 20 };
+    expect(buyBack(t, { status: 'eliminated', rebuy_count: 0 })).toEqual({ kind: 'rebuy', price: 40 });
+    expect(buyBack(t, { status: 'eliminated', rebuy_count: 1 })).toEqual({ kind: 'reentry', price: 120 });
+    expect(buyBack(t, { status: 'seated', rebuy_count: 1 })).toBeNull();
+    expect(buyBack(t, { status: 'alternate' })).toBeNull();
   });
   it('carries the ids the entry was made with', () => {
     expect(rosterPlayer(entries[0])).toMatchObject({ id: 'm1', member_id: 'm1', user_id: 'u1', player_name: 'Zed' });

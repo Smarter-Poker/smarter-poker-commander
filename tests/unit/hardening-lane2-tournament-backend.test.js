@@ -187,7 +187,7 @@ function seedLane2Room(overrides = {}) {
         venue_id: VENUE_A,
         name: 'Lane 2 Deepstack',
         status: 'running',
-        tournament_type: 'bounty',
+        tournament_type: 'freezeout',
         buyin_amount: 100,
         buyin_fee: 20,
         bounty_amount: 25,

@@ -334,12 +334,8 @@ function readCashierPosSettingsSafe() {
 export function resolveCashierReceiptCopies(options = {}) {
   if (Array.isArray(options.copies) && options.copies.length > 0) return options.copies;
   if (options.copyLabel) return [options.copyLabel];
-  const customerCopy = ['CUSTOMER COPY'];
-  if (options.disableDualCopy) return customerCopy;
-  const legacyCopies = readCashierPosSettingsSafe().dualCopyCashier && !options.isReprint
-    ? [...customerCopy, 'HOUSE COPY']
-    : customerCopy;
-  return resolveConfiguredReceiptCopies('cashier', legacyCopies);
+  if (options.disableDualCopy) return ['PLAYER COPY'];
+  return resolveConfiguredReceiptCopies('cashier');
 }
 
 /** How the sale was paid: one method, or both payments of a split with their own amounts. */

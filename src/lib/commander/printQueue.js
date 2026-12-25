@@ -48,7 +48,7 @@ export async function enqueuePrintJob(supabase, job) {
       payload: { receipts, ...(job.meta || {}) },
       receipt_count: receipts.length,
       source: job.source || null,
-      table_number: Number.isFinite(Number(job.tableNumber)) ? Number(job.tableNumber) : null,
+      table_number: job.tableNumber != null && Number.isFinite(Number(job.tableNumber)) ? Number(job.tableNumber) : null,
       created_by: job.createdBy || null
     };
 
@@ -91,5 +91,45 @@ export async function enqueueSeatChangeReceipts(supabase, {
     tableNumber: brokenTable || null,
     createdBy: createdBy || null,
     meta: { broken_table: brokenTable || null }
+  });
+}
+
+/**
+ * The receipt of an add-on the dealer took at the table, for the room printer
+ * (owner, 2026-12-24). One per add-on: sent again with the same entry it answers
+ * with the slip already queued, so a retry after a lost answer prints nothing
+ * twice and a slip that never got queued is queued then. Null when it could not
+ * be queued, which the tablet tells the dealer.
+ */
+export async function enqueueAddonReceipt(supabase, { tournament, entry, chips, amount, paymentMethod, staff }) {
+  try {
+    const { data, error } = await supabase.from('commander_print_jobs').select('id, status')
+      .eq('venue_id', tournament.venue_id).eq('tournament_id', tournament.id).eq('job_type', 'addon')
+      .eq('payload->>entry_id', String(entry.id)).limit(1).maybeSingle();
+    if (error) console.error('[printQueue] add-on receipt lookup failed:', error.message || error);
+    else if (data) return data;
+  } catch (err) {
+    console.warn('[printQueue] add-on receipt lookup exception:', err?.message || err);
+  }
+  return enqueuePrintJob(supabase, {
+    venueId: tournament.venue_id,
+    tournamentId: tournament.id,
+    jobType: 'addon',
+    title: `Add-On, ${entry.player_name || 'Player'}`,
+    source: 'table_addon',
+    tableNumber: entry.table_number ?? null,
+    createdBy: staff?.id || null,
+    meta: { entry_id: String(entry.id) },
+    receipts: [{
+      tournament_name: tournament.name || 'Tournament',
+      player_name: entry.player_name || 'Player',
+      table_number: entry.table_number ?? '',
+      seat_number: entry.seat_number ?? '',
+      cost: Number(amount) || 0,
+      chips: Number(chips) || 0,
+      lines: [{ label: 'Paid With', value: paymentMethod === 'chips' ? 'Chips' : 'Cash' }],
+      staff_name: staff?.display_name || '',
+      timestamp: new Date().toISOString(),
+    }],
   });
 }

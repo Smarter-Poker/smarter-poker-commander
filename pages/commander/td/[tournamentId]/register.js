@@ -758,13 +758,7 @@ export default function TDRegisterPlayer() {
         seatTicket = '',
         settlement = null,
     }) => {
-        const cfg = tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
-        const copies = resolveConfiguredReceiptCopies('tournament', [
-            ...(cfg.player !== false ? ['CUSTOMER COPY'] : []),
-            ...(cfg.dealer !== false ? ['DEALER COPY'] : []),
-            ...(cfg.cage !== false ? ['CASINO COPY'] : []),
-        ]);
-        if (copies.length === 0) return [];
+        const copies = resolveConfiguredReceiptCopies('tournament');
 
         let staff = {};
         try { staff = getStaffData() || {}; } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
@@ -850,7 +844,7 @@ export default function TDRegisterPlayer() {
 
         const html = buildBuyinReceiptsHtml(receipts, {
             title: `Buy-In Receipt, ${result.playerName || 'Player'}`,
-            copies: ['CUSTOMER COPY'],
+            copies: ['PLAYER COPY'],
         });
         const thermalReceipts = buildThermalReceiptsForJob({
             job_type: 'buyin',
@@ -1182,7 +1176,7 @@ export default function TDRegisterPlayer() {
                 if (allReceipts.length > 0) {
                     const html = buildBuyinReceiptsHtml(allReceipts, {
                         title: `Buy-In Receipts (${resData.converted.length})`,
-                        copies: ['CUSTOMER COPY'],
+                        copies: ['PLAYER COPY'],
                     });
                     const thermalReceipts = buildThermalReceiptsForJob({
                         job_type: 'buyin',

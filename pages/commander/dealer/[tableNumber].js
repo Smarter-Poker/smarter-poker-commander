@@ -446,7 +446,7 @@ export default function DealerTablet() {
   // ── Tournament Director surface (the tablet IS the TD console for this table) ──
   const [levelRemaining, setLevelRemaining] = useState(null); // ticks locally, resyncs each fetch
   const clockAnchorRef = useRef({ remaining: null, at: 0, running: false });
-  const [tdBusy, setTdBusy] = useState(''); // '' | 'rebuy' | 'addon' | 'move' | 'promote' | 'restore'
+  const [tdBusy, setTdBusy] = useState(''); // '' | 'addon' | 'move' | 'promote' | 'restore'
   const [movePlayerFor, setMovePlayerFor] = useState(null); // player being moved to another table/seat
   const [tdNotice, setTdNotice] = useState(null); // { title, lines: [] }
   const [lastBusted, setLastBusted] = useState(null); // { entry_id, player_name, seat_number }
@@ -2737,40 +2737,9 @@ export default function DealerTablet() {
     finally { setBustingOut(null); }
   };
 
-  // Tournament: Rebuy for a seated player
+  // Rebuys are paid at the cashier, which gives the player a new seat. The dealer takes add-ons.
   const [chargePaidWith, setChargePaidWith] = useState('cash');
   useEffect(() => { setChargePaidWith('cash'); }, [tournamentActionPlayer]);
-  const rebuyPlayer = async (player) => {
-    if (isPreview || !tournamentMode) return;
-    const entryId = player.entry_id || player.id;
-    setTdBusy('rebuy');
-    try {
-      const res = await createDealerFetch()(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${entryId}/rebuy`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(tournamentChargeBody('rebuy', player, chargePaidWith))
-      });
-      const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
-        if (maybePromptStaffPinOnAuthError(res, json, 'Process Rebuy')) return;
-        setToast({ type: 'error', text: apiMessage(json, 'Rebuy Failed.') });
-        return;
-      }
-      const d = json?.data || {};
-      const who = d.replayed ? `${player.player_name} (Already Recorded)` : player.player_name;
-      setToast({
-        type: 'success',
-        text: `Rebuy ${Number(d.rebuy_number || 1).toLocaleString()} For ${who}, Now ${Number(d.total_chips || 0).toLocaleString()} Chips.`
-      });
-      setTournamentActionPlayer(null);
-      await fetchTable();
-      broadcastChange('tables');
-      broadcastChange('tournaments');
-      broadcastChange('cashier');
-    } catch (err) { console.warn('Rebuy error:', err); setToast({ type: 'error', text: 'Rebuy Failed. Please Check Your Connection And Try Again.' }); }
-    finally { setTdBusy(''); }
-  };
-
   // Tournament: Add-On for a seated player (one time only, enforced server-side)
   const addonPlayer = async (player) => {
     if (isPreview || !tournamentMode) return;
@@ -2791,8 +2760,8 @@ export default function DealerTablet() {
       const d = json?.data || {};
       const who = d.replayed ? `${player.player_name} (Already Recorded)` : player.player_name;
       setToast({
-        type: 'success',
-        text: `Add-On For ${who}, Now ${Number(d.total_chips || 0).toLocaleString()} Chips.`
+        type: d.receipt_queued === false ? 'error' : 'success',
+        text: `Add-On For ${who}, Now ${Number(d.total_chips || 0).toLocaleString()} Chips. ${d.receipt_queued === false ? 'The Receipt Could Not Be Sent To The Room Printer. Call The Floor.' : 'Receipt Sent To The Room Printer.'}`
       });
       setTournamentActionPlayer(null);
       await fetchTable();
@@ -6631,17 +6600,15 @@ export default function DealerTablet() {
                       <DollarSign className="w-6 h-6" /> Enter Chip Count
                     </SatinButton>
 
-                    <CashOrChips value={chargePaidWith} onChange={setChargePaidWith} disabled={busy} />
-                    <div className="grid grid-cols-2 gap-3">
-                      <SatinButton variant="primary" onClick={() => rebuyPlayer(p)} disabled={busy}
-                        className="py-4 rounded-xl text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-50">
-                        {tdBusy === 'rebuy' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Coins className="w-5 h-5" />} Rebuy
-                      </SatinButton>
-                      <button onClick={() => addonPlayer(p)} disabled={busy}
-                        className="cmd-device-key py-4 rounded-xl text-base font-semibold flex items-center justify-center gap-2 active:bg-[#1054AE]/25 disabled:opacity-50">
-                        {tdBusy === 'addon' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5" />} Add-On
-                      </button>
-                    </div>
+                    {tournamentMode?.allows_addon !== false && !p.addon_taken && !isEliminated && (
+                      <>
+                        <CashOrChips value={chargePaidWith} onChange={setChargePaidWith} disabled={busy} />
+                        <SatinButton variant="primary" onClick={() => addonPlayer(p)} disabled={busy}
+                          className="w-full py-4 rounded-xl text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-50">
+                          {tdBusy === 'addon' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5" />} Add-On
+                        </SatinButton>
+                      </>
+                    )}
 
                     {(tournamentMode?.allows_rebuys !== false || tournamentMode?.allows_addon !== false) && (
                       <div className="grid grid-cols-2 gap-2">

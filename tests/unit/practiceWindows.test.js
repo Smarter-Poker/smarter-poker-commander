@@ -225,7 +225,7 @@ describe('every cage window works', () => {
     const start = room.summary().expected_cash_drawer;
     charge('rebuy', 'r1'); charge('rebuy', 'r1'); charge('addon', 'a1');
     expect([code(charge('rebuy', 'r2')), code(charge('addon', 'a2'))]).toEqual(['MAX_REBUYS_REACHED', 'ADDON_ALREADY_TAKEN']);
-    expect([room.summary().expected_cash_drawer - start, entry.current_chips]).toEqual([60, 60000]);
+    expect([room.summary().expected_cash_drawer - start, entry.current_chips]).toEqual([60, 40000]); // a rebuy is a new stack, the add-on is on top
   });
 
   it('a lost card stops working the moment it is replaced, a receipt is signed for a live sale only, and leagues show what is held', () => {

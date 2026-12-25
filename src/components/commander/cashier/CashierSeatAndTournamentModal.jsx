@@ -25,6 +25,8 @@ import { classifyHardwareScan, extractSatelliteVoucherToken } from '../../../lib
 import { ticketSummary } from '../../../lib/commander/ticketScan';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { BUY_IN_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
+import { buyBack } from '../../../lib/commander/liveTournaments';
+import { printRebuyReceipt, rebuyReceiptFields, rebuySeatText, tournamentReceiptBase } from '../../../lib/commander/rebuyReceipt';
 import { tournamentChargeBody } from '../../../lib/commander/tournamentChargeKey';
 import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
 import { formatSeatAssignmentSlip, autoPrintReceipt } from '../../../lib/commander/receiptTemplates';
@@ -36,7 +38,7 @@ import {
 import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
 import dlg from './CashierDialogs.module.css';
 import CashierPlayerLookup from './CashierPlayerLookup';
-import CashierTournamentCard, { canCharge, canEnter } from './CashierTournamentCard';
+import CashierTournamentCard, { canEnter } from './CashierTournamentCard';
 import CashierEventRoster from './CashierEventRoster';
 import CashierRegistrationSelectedBanner from './CashierRegistrationSelectedBanner';
 import {
@@ -120,6 +122,8 @@ export default function CashierSeatAndTournamentModal({
 
   const [payMethod, setPayMethod] = useState('cash');
   const [lastSeatTicket, setLastSeatTicket] = useState(null);
+  // The last rebuy and where its receipt came out: 'here', 'room' or 'none'.
+  const [rebuyReceipt, setRebuyReceipt] = useState(null);
   const [printingSeatTicket, setPrintingSeatTicket] = useState(false);
   const [voucherToken, setVoucherToken] = useState(initialVoucherToken || '');
 
@@ -176,6 +180,7 @@ export default function CashierSeatAndTournamentModal({
   useEffect(() => {
     if (!playerKey) return;
     setLastSeatTicket(null);
+    setRebuyReceipt(null);
     setErrorMsg('');
     setSuccessMsg('');
   }, [playerKey]);
@@ -291,6 +296,7 @@ export default function CashierSeatAndTournamentModal({
     setRosterPick(null);
     setChangingPlayer(false);
     setLastSeatTicket(null);
+    setRebuyReceipt(null);
     setErrorMsg('');
     setSuccessMsg('');
     if (pagePlayer) {
@@ -345,6 +351,19 @@ export default function CashierSeatAndTournamentModal({
     return () => clearTimeout(t);
   }, [scanningCode, scanInput, lookupByCode, lookupSatelliteVoucher]);
 
+  const receiptBase = (tournament, entrantName) => tournamentReceiptBase({
+    tournament, venueName: venueDisplayName || selectedPlayer?.venue_name, venueLogoUrl: venueReceiptLogo,
+    playerName: entrantName, playerId: selectedPlayer?.member_number || selectedPlayer?.id || '', paidWith: payMethod,
+  });
+
+  /** The rebuy's paper, printed here or at the room printer; the window says which, and prints it again on request. */
+  const printRebuy = async (rebuy, dedupeKey = '') => {
+    const base = receiptBase(rebuy.tournament, rebuy.entrant);
+    const { where } = await printRebuyReceipt(rebuyReceiptFields(rebuy.saved, base, rebuy.tournament), { tournamentId: rebuy.tournament.id, fetchImpl: commanderFetch, dedupeKey });
+    setRebuyReceipt({ ...rebuy, where });
+    return { printed: where === 'here' };
+  };
+
   const maybePrintBuyinReceipt = async (tournament, entryData, actionLabel, entrantName = playerDisplayName) => {
     try {
       const {
@@ -352,29 +371,12 @@ export default function CashierSeatAndTournamentModal({
         buildBuyinReceiptsHtml,
         buildBuyinThermalPayload,
       } = await import('../../../lib/commander/receiptTemplates');
-      let staffMeta = {};
-      let venueMeta = {};
-      try { staffMeta = JSON.parse(localStorage.getItem('commander_staff') || '{}') || {}; } catch { /* ignore */ }
-      try { venueMeta = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
       const seatAssign = entryData?.seat_assignment || entryData?.entry || entryData || {};
       const entryRow = entryData?.entry || {};
-      const resolvedVenueName = venueDisplayName || staffMeta.venue_name || venueMeta.name || entryData?.venue_name || selectedPlayer?.venue_name || 'Poker Room';
-      const copies = resolveConfiguredReceiptCopies('tournament', ['CUSTOMER COPY']);
+      const copies = resolveConfiguredReceiptCopies('tournament');
       const receiptData = {
-        venue_name: resolvedVenueName,
-        venueName: resolvedVenueName,
-        venueLogoUrl: venueReceiptLogo || venueMeta.logo_url || staffMeta.venue_logo_url || '',
-        venueCity: staffMeta.venue_city || venueMeta.city || '',
-        venueState: staffMeta.venue_state || venueMeta.state || '',
-        tournament_name: tournament.name || 'Tournament',
-        tournamentName: tournament.name || 'Tournament',
-        flightName: tournament.flight_label || tournament.flight_name || '',
-        scheduledStart: tournament.scheduled_start || null,
+        ...receiptBase(tournament, entrantName),
         startingChips: Number(tournament.starting_chips) || 0,
-        player_name: entrantName,
-        playerName: entrantName,
-        player_id: selectedPlayer?.member_number || selectedPlayer?.id || '',
-        playerId: selectedPlayer?.member_number || selectedPlayer?.id || '',
         table_number: seatAssign.table_number || entryData?.table_number || '',
         tableNumber: seatAssign.table_number || entryData?.table_number || '',
         seat_number: seatAssign.seat_number || entryData?.seat_number || '',
@@ -387,8 +389,6 @@ export default function CashierSeatAndTournamentModal({
         buyin_fee: Number(tournament.buyin_fee) || 0,
         buyinFee: Number(tournament.buyin_fee) || 0,
         dealerAddon: Number(tournament.dealer_addon || tournament.staff_bonus) || 0,
-        buyinMethod: String(payMethod || 'CASH').toUpperCase(),
-        staffName: staffMeta.name || staffMeta.display_name || '',
         seatTicket: entryData?.seat_ticket || '',
         timestamp: new Date().toISOString(),
       };
@@ -430,6 +430,7 @@ export default function CashierSeatAndTournamentModal({
     setErrorMsg('');
     setSuccessMsg('');
     setLastSeatTicket(null);
+    setRebuyReceipt(null);
     try {
       // Only send Supabase auth user_id as player_id (never commander_members.id for walk-ins).
       // A waitlist-only search result (wl-...) has no member card, so it registers by name and phone.
@@ -522,8 +523,9 @@ export default function CashierSeatAndTournamentModal({
       const assignedTable = d?.seat_assignment?.table_number ?? d?.entry?.table_number ?? d?.table_number;
       const assignedSeat = d?.seat_assignment?.seat_number ?? d?.entry?.seat_number ?? d?.seat_number;
       const hasAssignedSeat = Boolean(assignedTable && assignedSeat);
-      const verb = reentryOf ? 'Re-Entered' : (isWalkUp ? 'Registered Walk-Up' : 'Registered');
-      const text = replayed
+      const verb = isWalkUp ? 'Registered Walk-Up' : 'Registered';
+      const text = reentryOf ? `${replayed ? 'Rebuy Was Already Recorded' : 'Rebuy Recorded'} For ${entrantName}. ${rebuySeatText(d)}`
+        : replayed
         ? (hasAssignedSeat
           ? `Already Registered - Entry Confirmed: ${entrantName} In ${tName}, Table ${assignedTable}, Seat ${assignedSeat}`
           : `Already Registered - Entry Confirmed: ${entrantName} In ${tName}`)
@@ -546,7 +548,7 @@ export default function CashierSeatAndTournamentModal({
       }
       const totalBuyin = Number(tournament.buyin_amount || 0) + Number(tournament.buyin_fee || 0);
       onMirrorDisplay?.({
-        title: reentryOf ? 'Tournament Re-Entry Confirmed' : 'Tournament Registration Confirmed',
+        title: reentryOf ? 'Tournament Rebuy Confirmed' : 'Tournament Registration Confirmed',
         playerName: entrantName,
         total: totalBuyin > 0 ? totalBuyin : undefined,
         compBalance: selectedPlayer?.comp_balance || 0,
@@ -566,7 +568,9 @@ export default function CashierSeatAndTournamentModal({
       broadcastChange('tournaments');
       broadcastChange('tables');
       broadcastChange('members');
-      const actionLabel = reentryOf ? 'Tournament Re-Entry' : 'Tournament Registration';
+      const actionLabel = 'Tournament Registration';
+      // A rebuy always prints, also when this answer is a replay of one already recorded.
+      const printRebuyEntry = (saved) => printRebuy({ tournament, saved, entrant: entrantName }, replayed ? '' : `cage-buyin:${saved?.entry?.id}`);
       if (hasAssignedSeat) {
         const ticketPayload = {
           venueName: venueDisplayName || d?.venue_name || selectedPlayer?.venue_name || 'Poker Room',
@@ -585,7 +589,7 @@ export default function CashierSeatAndTournamentModal({
         setLastSeatTicket(ticketPayload);
         // A replay prints nothing by itself: no second buy-in receipt, no second seat card.
         // The buy-in receipt prints whether or not the room prints seat tickets.
-        const buyinPrintRes = replayed ? { printed: false, method: 'replay' } : await maybePrintBuyinReceipt(tournament, d, actionLabel, entrantName);
+        const buyinPrintRes = reentryOf ? await printRebuyEntry(d) : replayed ? { printed: false, method: 'replay' } : await maybePrintBuyinReceipt(tournament, d, actionLabel, entrantName);
         // The seat ticket follows the room's Auto-Print Seat Ticket setting.
         const shouldAutoPrintSeatCard = Boolean(
           autoPrintSeatTicket
@@ -596,6 +600,8 @@ export default function CashierSeatAndTournamentModal({
         if (!replayed && shouldAutoPrintSeatCard && buyinPrintRes?.method !== 'browser') {
           await handlePrintSeatTicket(ticketPayload, { silent: true }).catch(() => {});
         }
+      } else if (reentryOf) {
+        await printRebuyEntry(d);
       } else if (!replayed) {
         await maybePrintBuyinReceipt(tournament, d, actionLabel, entrantName);
       }
@@ -616,7 +622,8 @@ export default function CashierSeatAndTournamentModal({
     }
   };
 
-  const handleEntryRebuyOrAddon = async (tournament, entry, kind, idOverride = null) => {
+  /** A rebuy that sells for the rebuy price: a new stack in a new chair, and its receipt, every time. */
+  const handleEntryRebuy = async (tournament, entry, idOverride = null) => {
     const entryId = entry?.entry_id || entry?.id;
     if (!entryId || submitting || registerInFlightRef.current) return;
     if (cageOffline()) { setErrorMsg(OFFLINE_CAGE_TEXT); return; }
@@ -624,61 +631,55 @@ export default function CashierSeatAndTournamentModal({
     setSubmitting(true);
     setErrorMsg('');
     setSuccessMsg('');
+    setRebuyReceipt(null);
     try {
-      const endpoint = kind === 'addon'
-        ? `/api/commander/tournaments/${encodeURIComponent(tournament.id)}/entries/${encodeURIComponent(entryId)}/addon`
-        : `/api/commander/tournaments/${encodeURIComponent(tournament.id)}/entries/${encodeURIComponent(entryId)}/rebuy`;
-      const res = await commanderFetch(endpoint, {
+      const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournament.id)}/entries/${encodeURIComponent(entryId)}/rebuy`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(idOverride?.staff?.sig ? { 'x-staff-override': JSON.stringify(idOverride.staff) } : {}) },
-        body: JSON.stringify({ ...tournamentChargeBody(kind, entry, payMethod), ...idExpiredOverrideFields(idOverride) }),
+        body: JSON.stringify({ ...tournamentChargeBody('rebuy', entry, payMethod), ...idExpiredOverrideFields(idOverride) }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
         playScanTone('error');
-        setErrorMsg(extractErrorMessage(json, kind === 'addon' ? 'Add-On Failed' : 'Rebuy Failed'));
+        setErrorMsg(extractErrorMessage(json, 'Rebuy Failed'));
         if (isIdExpiredStop(json) && onIdExpiredStop) {
           onIdExpiredStop({
             memberId: selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') ? selectedPlayer.id : null,
             memberName: playerDisplayName,
-            retry: (override) => handleEntryRebuyOrAddon(tournament, entry, kind, override),
+            retry: (override) => handleEntryRebuy(tournament, entry, override),
           });
         }
         return;
       }
       const saved = apiData(json);
-      const replayed = Boolean(json?.replayed || saved?.replayed);
-      // The list this player was picked from is older than this charge: the next rebuy needs the new count.
-      setRosterPick((pick) => (pick && String(pick.entry.id) === String(entryId)
-        ? { ...pick, entry: { ...pick.entry, ...(kind === 'addon' ? { addon_taken: true } : { rebuy_count: saved?.rebuy_number ?? (Number(entry.rebuy_count) || 0) + 1 }) } }
-        : pick));
-      const label = `${kind === 'addon' ? 'Add-On' : 'Rebuy'} ${replayed ? 'Was Already Recorded' : 'Recorded'}`;
-      const text = `${label} For ${playerDisplayName} In ${tournament.name || 'Tournament'}`;
-      const amt = kind === 'addon' ? Number(tournament.addon_amount || 0) : Number(tournament.rebuy_amount || 0);
+      const seat = saved?.seat_assignment;
+      const text = `${saved?.replayed ? 'Rebuy Was Already Recorded' : 'Rebuy Recorded'} For ${playerDisplayName}. ${rebuySeatText(saved)}`;
+      const amt = Number(saved?.cost ?? tournament.rebuy_amount) || 0;
       playScanTone('success');
-      recordScanTelemetry({
-        venueId,
-        eventType: `cashier_qr_${kind}`,
-        message: text,
-        memberId: selectedPlayer?.id || null,
-        metadata: { tournament_id: tournament.id, entry_id: entryId },
-      });
+      if (!saved?.replayed) {
+        recordScanTelemetry({
+          venueId, eventType: 'cashier_qr_rebuy', message: text, memberId: selectedPlayer?.id || null,
+          metadata: { tournament_id: tournament.id, entry_id: entryId },
+        });
+      }
       onMirrorDisplay?.({
-        title: kind === 'addon' ? 'Tournament Add-On Confirmed' : 'Tournament Rebuy Confirmed',
+        title: 'Tournament Rebuy Confirmed',
         playerName: playerDisplayName,
         total: amt > 0 ? amt : undefined,
         compBalance: selectedPlayer?.comp_balance || 0,
         timeRemainingMinutes: showClubFeatures ? selectedPlayer?.time_balance_minutes ?? null : null,
-        items: [{ label: `${tournament.name || 'Tournament'} (${kind === 'addon' ? 'Add-On' : 'Rebuy'})`, amount: amt > 0 ? amt : undefined }],
+        items: [{ label: `${tournament.name || 'Tournament'} (${seat ? `Table ${seat.table_number} Seat ${seat.seat_number}` : 'Rebuy'})`, amount: amt > 0 ? amt : undefined }],
         status: 'completed',
       });
       setSuccessMsg(text);
       onNotify?.({ type: 'success', text });
       broadcastChange('tournaments');
+      broadcastChange('tables');
       setEntryLookupVersion((v) => v + 1);
+      await printRebuy({ tournament, saved, entrant: playerDisplayName }, saved?.replayed ? '' : `cage-rebuy:${entryId}:${saved?.rebuy_number}`);
     } catch {
       playScanTone('error');
-      setErrorMsg(`No Answer From The Server. The ${kind === 'addon' ? 'Add-On' : 'Rebuy'} May Have Been Recorded. Press It Again To Confirm. It Will Not Be Charged Twice.`);
+      setErrorMsg('No Answer From The Server. The Rebuy May Have Been Recorded. Press It Again To Confirm. It Will Not Be Charged Twice.');
     } finally {
       registerInFlightRef.current = false;
       setSubmitting(false);
@@ -707,9 +708,9 @@ export default function CashierSeatAndTournamentModal({
     : t.registration_open || (entryIn(t) && entryIn(t).status !== 'eliminated')));
   const focused = focusTournamentId ? shown[0] || null : null;
   const hasPlayer = Boolean(selectedPlayer || walkUp);
-  const takingPayment = hasPlayer && shown.some((t) => canEnter(t, entryIn(t)) || canCharge(t, entryIn(t)));
+  const takingPayment = hasPlayer && shown.some((t) => canEnter(t, entryIn(t)) || buyBack(t, entryIn(t)));
   const pickingFromEvent = rebuying && focused && (!selectedPlayer || changingPlayer);
-  const title = rebuying ? 'Rebuy Or Add-On' : 'Tournament Registration';
+  const title = rebuying ? 'Tournament Rebuy' : 'Tournament Registration';
 
   return (
     <SatinDialog
@@ -768,6 +769,8 @@ export default function CashierSeatAndTournamentModal({
         handleRedeemSatelliteVoucher={handleRedeemSatelliteVoucher}
         successMsg={successMsg}
         lastSeatTicket={lastSeatTicket}
+        rebuyReceipt={rebuyReceipt}
+        onReprintRebuy={() => printRebuy(rebuyReceipt)}
         printingSeatTicket={printingSeatTicket}
         handlePrintSeatTicket={handlePrintSeatTicket}
         onNextPlayer={handleNextPlayer}
@@ -834,7 +837,7 @@ export default function CashierSeatAndTournamentModal({
               <CashierTournamentCard key={t.id}
                 t={t} onlyOne={shown.length === 1} entry={entryIn(t)} selectedPlayer={selectedPlayer} walkUp={walkUp}
                 submitting={submitting} handleQuickRegisterTournament={handleQuickRegisterTournament}
-                handleEntryRebuyOrAddon={handleEntryRebuyOrAddon}
+                handleEntryRebuy={handleEntryRebuy}
               />
             ))}
           </div>

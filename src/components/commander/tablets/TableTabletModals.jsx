@@ -51,7 +51,6 @@ export default function TableTabletModals({
     setCrossTableMoveFor,
     requestConfirm,
     bustTournamentPlayer,
-    rebuyTournamentPlayer,
     addonTournamentPlayer,
     restoreTournamentEntry,
     updateTournamentChipCount,
@@ -335,8 +334,8 @@ export default function TableTabletModals({
                                         },
                                     },
                                     { label: 'Update Chip Count', icon: React.createElement(Coins, { size: iconSize }), color: '#F2F7FF', action: () => { setChipCountInput(''); } },
-                                    { label: 'Rebuy', icon: React.createElement(Coins, { size: iconSize }), color: '#F2F7FF', action: async () => { if (entryId && tournId) { await rebuyTournamentPlayer(tournId, taken, pName, paidWith); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
-                                    { label: 'Add-On', icon: React.createElement(Coins, { size: iconSize }), color: '#F2F7FF', action: async () => { if (entryId && tournId) { await addonTournamentPlayer(tournId, taken, pName, paidWith); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
+                                    // Rebuys are paid at the cashier. The dealer takes the add-on, once per entry.
+                                    ...(taken?.addon_taken ? [] : [{ label: 'Add-On', icon: React.createElement(Coins, { size: iconSize }), color: '#F2F7FF', action: async () => { if (entryId && tournId) { await addonTournamentPlayer(tournId, taken, pName, paidWith); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } }]),
                                     ...(lastBustedEntry && lastBustedEntry.tournament_id === tournId
                                         ? [{ label: `Undo Bust, ${lastBustedEntry.player_name}`, icon: React.createElement(Clock, { size: iconSize }), color: '#9FB3C8', action: async () => { await restoreTournamentEntry(lastBustedEntry.tournament_id, lastBustedEntry.entry_id, lastBustedEntry.player_name); } }]
                                         : []),
@@ -473,7 +472,7 @@ export default function TableTabletModals({
                                         )}
                                         {actions.map((btn, i) => (
                                             <React.Fragment key={i}>
-                                                {isTournMenu && btn.label === 'Rebuy' && (
+                                                {isTournMenu && btn.label === 'Add-On' && (
                                                     <CashOrChips value={paidWith} onChange={setPaidWith} disabled={playerActionLoading} className="col-span-full" />
                                                 )}
                                                 <button

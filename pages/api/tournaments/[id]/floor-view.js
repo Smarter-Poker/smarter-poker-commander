@@ -1,3 +1,4 @@
+import { buyBackWindows } from '../../../../src/lib/commander/liveTournaments';
 import { withChipsIssued } from '../../../../src/lib/commander/chipsIssued';
 import { lateRegistrationIsOpen } from '../../../../src/lib/commander/registrationWindow';
 import { clockMysteryInventory } from '../../../../src/lib/commander/clockMysteryInventory';
@@ -60,7 +61,7 @@ function getSupabase() {
 // each entry's current_chips.
 const TOURNAMENT_COLUMNS = [
   'id', 'venue_id', 'name', 'status', 'tournament_type', 'buyin_amount', 'buyin_fee',
-  'starting_chips', 'total_chips_in_play', 'players_remaining', 'current_entries', 'updated_at', 'allows_rebuys', 'rebuy_amount', 'rebuy_chips', 'rebuy_end_level',
+  'starting_chips', 'total_chips_in_play', 'players_remaining', 'current_entries', 'updated_at', 'allows_rebuys', 'rebuy_amount', 'rebuy_chips', 'rebuy_end_level', 'max_rebuys', 'late_reg_open',
   'allows_addon', 'addon_amount', 'addon_chips', 'late_registration_levels',
   'guaranteed_pool', 'actual_start', 'scheduled_start', 'payout_structure',
   'bounty_amount', 'actual_prizepool', 'paying_places', 'max_entries',
@@ -790,6 +791,10 @@ export default async function handler(req, res) {
             allows_rebuys: tournament.allows_rebuys,
             // 2026-07-25 audit fix: alias keys kept for clients, sourced from real columns
             rebuy_cost: tournament.rebuy_amount,
+            rebuy_amount: tournament.rebuy_amount,
+            max_rebuys: tournament.max_rebuys ?? null,
+            // Which way a busted player can come back right now (liveTournaments.js).
+            ...buyBackWindows(tournament),
             rebuy_chips: tournament.rebuy_chips,
             rebuy_levels: tournament.rebuy_end_level,
             rebuy_end_level: tournament.rebuy_end_level,

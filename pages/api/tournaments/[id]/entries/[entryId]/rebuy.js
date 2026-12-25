@@ -1,8 +1,10 @@
 /**
  * Tournament Rebuy API
  * POST /api/commander/tournaments/[id]/entries/[entryId]/rebuy
- * Processes a rebuy for a tournament player
- * Increments rebuy_count, adds chips, validates rebuy eligibility
+ * A rebuy puts a busted player back in the event (owner, 2026-12-24): a fresh stack in
+ * an open chair, at another table whenever one has room. The dealer there checks the
+ * receipt. With no chair open the player is next on the alternates list. A player whose
+ * bust was never recorded gives up the old chair in the same step.
  */
 import { isReplayedTournamentCharge } from '../../../../../../src/lib/commander/tournamentChargeReplay';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
@@ -12,6 +14,9 @@ import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { refuseIfDayClosed } from '../../../../../../src/lib/commander/closedDayGuard';
 import { refuseTournamentChargeIfIdExpired } from '../../../../../../src/lib/commander/expiredIdStop';
+import { hasKnockoutPrize } from '../../../../../../src/lib/commander/liveTournaments';
+import { dayIsBagged } from '../../../../../../src/lib/commander/registrationWindow';
+import { issueTournamentTicket } from '../../../../../../src/lib/commander/tournamentTicketToken';
 import { BUY_IN_PAYMENT_TEXT, buyInPaymentMethod } from '../../../../../../src/lib/commander/paymentMethods';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { parseBlindStructure, displayPlayLevelNumber } from '../../../../../../src/lib/parseBlindStructure';
@@ -73,7 +78,7 @@ export default async function handler(req, res) {
       // columns - use rebuy_amount/rebuy_end_level; clock state lives in settings.
       const { data: tournament, error: tournamentErr } = await getSupabase()
         .from('commander_tournaments')
-        .select('id, venue_id, status, allows_rebuys, rebuy_amount, rebuy_chips, rebuy_end_level, max_rebuys, current_level, blind_structure, starting_chips')
+        .select('id, venue_id, name, status, tournament_type, bounty_amount, buyin_amount, settings, day_end_chip_counts, allows_rebuys, rebuy_amount, rebuy_chips, rebuy_end_level, max_rebuys, current_level, blind_structure, starting_chips')
         .eq('id', tournamentId)
         .maybeSingle();
       if (tournamentErr) {
@@ -145,14 +150,23 @@ export default async function handler(req, res) {
       }
       if (!entry) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Entry Not Found' } });
 
-      if (!isReplay && entry.status === 'eliminated') {
-        return res.status(400).json({ success: false, error: { code: 'PLAYER_ELIMINATED', message: 'Player Is Eliminated. Use Re-Entry Instead.' } });
+      // A bounty was paid for this player's knockout: coming back is a new entry,
+      // with a new bounty on it. And a bounty is only paid if the bust is recorded.
+      if (!isReplay && hasKnockoutPrize(tournament)) {
+        return res.status(400).json({ success: false, error: entry.status === 'eliminated'
+          ? { code: 'BOUNTY_REENTRY', message: 'This Is A Bounty Tournament. The Player Comes Back As A New Entry.' }
+          : { code: 'BUST_NOT_RECORDED', message: 'Record The Bust At The Table First, So The Bounty Is Paid.' } });
       }
-      // Only a live entry can rebuy. 'eliminated' was the only status blocked, so
-      // a cancelled, cashed, bagged or winner entry could still be charged for
-      // chips and take money from the drawer against a dead seat.
-      if (!isReplay && !['registered', 'seated', 'active', 'alternate'].includes(entry.status)) {
+      if (!isReplay && dayIsBagged(tournament)) {
+        return res.status(400).json({ success: false, error: { code: 'DAY_BAGGED', message: 'Stacks Are Bagged. No Rebuys Until Play Resumes.' } });
+      }
+      // Busted, or still shown in play. A cancelled, cashed, bagged or waiting entry never.
+      if (!isReplay && !['registered', 'seated', 'active', 'eliminated'].includes(entry.status)) {
         return res.status(400).json({ success: false, error: { code: 'PLAYER_NOT_ACTIVE', message: `Cannot Rebuy For A Player With Status ${entry.status}` } });
+      }
+
+      if (!isReplay && (Number(entry.payout_amount) > 0 || entry.payout_status === 'paid')) {
+        return res.status(400).json({ success: false, error: { code: 'PRIZE_RECORDED', message: 'A Prize Is Recorded For This Player. The Tournament Director Must Clear It Before A Rebuy.' } });
       }
 
       // MAX REBUYS
@@ -213,12 +227,13 @@ export default async function handler(req, res) {
           p_player_name: entry.player_name,
           p_processed_by: _g.id || null, // staff ID from guardWriteStaff
           p_idempotency_key: idempotencyKey,
-          p_payment_method: paymentMethod
+          p_payment_method: paymentMethod,
+          p_reseat: true
         });
 
       if (uErr) {
         if (uErr.code === 'P0002') return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Entry Not Found' } });
-        if (uErr.code === 'P0001') return res.status(400).json({ success: false, error: { code: 'REBUY_REJECTED', message: uErr.message || 'Rebuy Rejected' } });
+        if (uErr.code === 'P0001') return res.status(400).json({ success: false, error: { code: 'REBUY_REJECTED', message: 'This Player Cannot Rebuy Right Now. Refresh And Check The Entry.' } });
         console.warn('Rebuy RPC error:', uErr);
         return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Process Rebuy' } });
       }
@@ -228,15 +243,13 @@ export default async function handler(req, res) {
       const newChips = updatedEntry.current_chips ?? ((entry.current_chips || 0) + rebuyChips);
 
       if (result?.replayed !== true) {
-        broadcastTableSync({
-          venueId: tournament.venue_id,
-          tournamentId,
-          tableNumber: updatedEntry.table_number ?? entry.table_number ?? null,
-          reason: 'tournament_rebuy',
-        });
+        // Both tablets: the one they join, and the one they were still shown at.
+        for (const tableNumber of new Set([updatedEntry.table_number ?? null, entry.table_number ?? null])) {
+          broadcastTableSync({ venueId: tournament.venue_id, tournamentId, tableNumber, reason: 'tournament_rebuy' });
+        }
       }
 
-      // Response shape unchanged.
+      const seated = updatedEntry.table_number != null && updatedEntry.seat_number != null;
       return res.status(200).json({
         success: true,
         data: {
@@ -247,7 +260,13 @@ export default async function handler(req, res) {
           total_chips: newChips,
           cost: tournament.rebuy_amount || 0, // 2026-07-25 audit fix: real column
           rebuys_remaining: unlimitedRebuys ? null : Math.max(0, maxRebuys - newRebuyCount),
-          replayed: result?.replayed === true
+          replayed: result?.replayed === true,
+          payment_method: result?.transaction?.payment_method || paymentMethod,
+          seat_assignment: seated ? { table_number: updatedEntry.table_number, seat_number: updatedEntry.seat_number } : null,
+          status: updatedEntry.status || entry.status,
+          is_alternate: updatedEntry.status === 'alternate',
+          // Signed QR for the receipt: scanned at the new table it seats this entry.
+          seat_ticket: issueTournamentTicket({ venueId: tournament.venue_id, tournamentId, entryId }) || null,
         }
       });
     } catch (err) {

@@ -144,7 +144,12 @@ function invokers(db, fail = {}) {
       voided_at: null, idempotency_key: stored ? null : body.idempotency_key, created_at: new Date().toISOString(),
     });
     if (kind === 'rebuy') Object.assign(entry, { rebuy_count: (entry.rebuy_count || 0) + 1, status: 'active' });
-    else entry.addon_taken = true;
+    else {
+      entry.addon_taken = true;
+      // The receipt the real route queues for the room printer; fail.noAddonReceipt drops it.
+      const jobs = (t.commander_print_jobs = t.commander_print_jobs || []);
+      if (!fail.noAddonReceipt && !jobs.some((j) => j.payload.entry_id === entry.id)) jobs.push({ id: `job-${entry.id}`, venue_id: VENUE, job_type: 'addon', status: 'queued', payload: { entry_id: entry.id } });
+    }
     return { status: 200, body: { success: true, data: { entry_id: entry.id, replayed: false } } };
   });
   return {

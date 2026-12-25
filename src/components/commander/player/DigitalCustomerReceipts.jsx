@@ -122,7 +122,7 @@ export default function DigitalCustomerReceipts({ venues, userId, resolvePlayerT
                 Receipt {receipt.reference} · {formatClientDateTime(receipt.issued_at)}
                 {receipt.payment_method ? ` · ${cashTxPaymentMethodLabel(receipt.payment_method)}` : ''}
               </p>
-              <p className="mt-2 text-xs font-semibold text-[#BDD0E2]">CUSTOMER COPY</p>
+              <p className="mt-2 text-xs font-semibold text-[#BDD0E2]">PLAYER COPY</p>
             </li>
           ))}
         </ul>

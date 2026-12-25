@@ -1631,76 +1631,12 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
           // Atomic claim: picking and taking the seat in one locked statement
           // stops a registration and an alternate promotion landing in the
           // same chair.
-          const seat = await claimOpenSeat(getSupabase(), tournamentId, entry.id, 'registered');
+          // A player buying back in sits at another table whenever one has room. A bust
+          // clears the chair, so the table they left is the one kept in seat_at_bust.
+          const bustedTable = Number(priorEntry?.metadata?.seat_at_bust?.table ?? priorEntry?.table_number) || null;
+          const seat = await claimOpenSeat(getSupabase(), tournamentId, entry.id, 'registered', bustedTable);
           if (seat) {
             seatAssignment = seat;
-
-            // Re-Entry Same-Table Avoidance: when >= 3 active tables exist and
-            // auto-seat landed on the busted entry's same table, move to an open
-            // seat at another table when available.
-            // A bust clears the chair, so the table they left is the one
-            // eliminate.js kept in seat_at_bust.
-            const bustedTable = Number(priorEntry?.metadata?.seat_at_bust?.table ?? priorEntry?.table_number) || null;
-            if (reentryOf && bustedTable && Number(seat.table_number) === bustedTable) {
-              try {
-                const { data: activeTables, error: atErr } = await getSupabase()
-                  .from('commander_tables')
-                  .select('table_number, max_seats, status')
-                  .eq('venue_id', tournament.venue_id)
-                  .eq('tournament_id', tournamentId)
-                  .limit(100);
-                const usableTables = (!atErr && Array.isArray(activeTables))
-                  ? activeTables.filter((t) => t && t.table_number != null && t.status !== 'maintenance')
-                  : [];
-                if (usableTables.length >= 3) {
-                  const { data: liveSeated, error: lsErr } = await getSupabase()
-                    .from('commander_tournament_entries')
-                    .select('id, table_number, seat_number')
-                    .eq('tournament_id', tournamentId)
-                    .in('status', LIVE_SEAT_STATUSES)
-                    .limit(1000);
-                  if (!lsErr && Array.isArray(liveSeated)) {
-                    const tplCap = Number(tournament.settings?.table_max);
-                    const effCap = Number.isFinite(tplCap) && tplCap >= 2 && tplCap <= 10 ? tplCap : null;
-                    const candidates = usableTables
-                      .filter((t) => Number(t.table_number) !== bustedTable)
-                      .map((t) => {
-                        const tn = Number(t.table_number);
-                        const physMax = Number(t.max_seats) || 9;
-                        const maxSeats = effCap ? Math.min(physMax, effCap) : physMax;
-                        const occupied = new Set(
-                          liveSeated
-                            .filter((e) => Number(e.table_number) === tn && e.seat_number != null)
-                            .map((e) => Number(e.seat_number))
-                        );
-                        let freeSeat = null;
-                        for (let s = 1; s <= maxSeats; s += 1) {
-                          if (!occupied.has(s)) { freeSeat = s; break; }
-                        }
-                        return { table_number: tn, occupiedCount: occupied.size, freeSeat };
-                      })
-                      .filter((c) => c.freeSeat != null)
-                      .sort((a, b) => a.occupiedCount - b.occupiedCount || a.table_number - b.table_number);
-
-                    if (candidates.length > 0) {
-                      const alt = candidates[0];
-                      const { data: moved, error: moveErr } = await getSupabase()
-                        .from('commander_tournament_entries')
-                        .update({ table_number: alt.table_number, seat_number: alt.freeSeat })
-                        .eq('id', entry.id)
-                        .eq('tournament_id', tournamentId)
-                        .select('table_number, seat_number')
-                        .maybeSingle();
-                      if (!moveErr && moved) {
-                        seatAssignment = { table_number: moved.table_number, seat_number: moved.seat_number };
-                      }
-                    }
-                  }
-                }
-              } catch (avoidErr) {
-                console.warn('[register.js] Re-entry same-table avoidance skipped:', avoidErr?.message || avoidErr);
-              }
-            }
 
             const { data: seatedEntry, error: seatedEntryErr } = await getSupabase()
               .from('commander_tournament_entries')

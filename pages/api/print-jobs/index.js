@@ -9,6 +9,7 @@
  * popup, or an action taken on a table tablet, meant players were moved with no
  * seat-change card printed and no record that one was owed.
  */
+import { stationJobTypes } from '../../../src/lib/commander/roomPrinter';
 import { PRINT_CLAIM_TIMEOUT_MS } from '../../../src/lib/commander/printDeliveryReview';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -136,10 +137,11 @@ async function listJobs(req, res, staff) {
   // are delivered to every filtered station unless a station opts out, so a
   // job can never be routed into a hole where nothing sees it.
   const includeUnrouted = String(req.query.include_unrouted || '1') !== '0';
-  const jobTypes = String(req.query.job_types || '')
+  // Add-on receipts go where the Table Break slips go (roomPrinter.js).
+  const jobTypes = stationJobTypes(String(req.query.job_types || '')
     .split(',')
     .map(s => s.trim().toLowerCase())
-    .filter(s => JOB_TYPES.includes(s));
+    .filter(s => JOB_TYPES.includes(s)), JOB_TYPES);
 
   let query = getSupabase()
     .from('commander_print_jobs')

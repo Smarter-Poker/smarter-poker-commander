@@ -550,6 +550,6 @@ describe('8. Registration refusals and the retry key', () => {
     const entries = read('pages/api/tournaments/player-entries.js');
     expect(entries).toContain('entry_id: row.id,');
     expect(client).toContain('const entryIn = (t) => playerEntryByTournament[t.id]');
-    expect(read('src/components/commander/cashier/CashierTournamentCard.jsx')).toContain("reentryOf: isEliminated ? (entry?.entry_id || entry?.id) : null");
+    expect(read('src/components/commander/cashier/CashierTournamentCard.jsx')).toContain("reentryOf: entry.entry_id || entry.id");
   });
 });

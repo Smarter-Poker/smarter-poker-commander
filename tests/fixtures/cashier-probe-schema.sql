@@ -36,7 +36,7 @@ ALTER TABLE public.commander_cash_transactions
 
 CREATE TABLE public.commander_tables (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer REFERENCES public.poker_venues, table_number integer NOT NULL,
-  table_name text, max_seats integer, status text CHECK (status IN ('available','in_use','reserved','maintenance')), mode text
+  tournament_id uuid, table_name text, max_seats integer, status text CHECK (status IN ('available','in_use','reserved','maintenance')), mode text
 );
 CREATE TABLE public.commander_dealers (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer REFERENCES public.poker_venues, name text NOT NULL,
@@ -56,7 +56,15 @@ CREATE TABLE public.commander_tournaments (
   -- What the rebuy and add-on routes read (cashierProbeCharges.mjs, 2026-12-22).
   allows_rebuys boolean DEFAULT false, rebuy_chips integer, max_rebuys integer, rebuy_end_level integer,
   current_level integer DEFAULT 0, blind_structure jsonb, allows_addon boolean DEFAULT false, addon_chips integer,
-  addon_at_break integer
+  addon_at_break integer, day_end_chip_counts jsonb
+);
+-- The add-on's receipt for the room printer (2026-12-24), as production has it.
+CREATE TABLE public.commander_print_jobs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer NOT NULL, tournament_id uuid,
+  job_type text NOT NULL CHECK (job_type IN ('seat_change','table_break','buyin','rebuy','addon','payout','chip_race','custom')),
+  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','printing','printed','voided')), title text,
+  payload jsonb NOT NULL DEFAULT '{}', receipt_count integer NOT NULL DEFAULT 0, source text, table_number integer, created_by uuid,
+  created_at timestamptz NOT NULL DEFAULT now(), claimed_at timestamptz, printed_at timestamptz, printed_by uuid, reprint_of uuid, error text
 );
 CREATE TABLE public.profiles (id uuid PRIMARY KEY, display_name text);
 -- The columns and the payout_status CHECK the payout and pay routes use, as in production.
@@ -67,7 +75,7 @@ CREATE TABLE public.commander_tournament_entries (
   payout_amount numeric, payout_position integer, payout_status text CHECK (payout_status IN ('paid','unpaid','voided')),
   paid_at timestamptz, paid_by uuid,
   -- What commander_txn_tournament_rebuy / _addon and commander_adopt_live_entry write.
-  current_chips integer, table_number integer, seat_number integer
+  current_chips integer, table_number integer, seat_number integer, eliminated_at timestamptz, eliminated_by uuid, registered_at timestamptz DEFAULT now()
 );
 CREATE TABLE public.commander_member_comp_log (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer, type text, amount numeric, created_at timestamptz DEFAULT now()

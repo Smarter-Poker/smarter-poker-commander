@@ -38,7 +38,7 @@ it('reprints selected copies of the authoritative transaction and suppresses a r
   await waitFor(() => expect(reprint.disabled).toBe(false));
   expect(commanderFetch).toHaveBeenCalledOnce();
   expect(screen.getByText('$243.50')).toBeTruthy();
-  fireEvent.click(screen.getByRole('checkbox', { name: 'CUSTOMER COPY' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'PLAYER COPY' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'DEALER COPY' }));
 
   fireEvent.click(reprint);
@@ -46,7 +46,7 @@ it('reprints selected copies of the authoritative transaction and suppresses a r
   expect(autoPrintReceipt).toHaveBeenCalledOnce();
   expect(vi.mocked(autoPrintReceipt).mock.calls[0][0]).toMatchObject({
     isReprint: true,
-    thermalReceipts: [{ copyLabel: 'CASINO COPY', total: '$243.50' }],
+    thermalReceipts: [{ copyLabel: 'CASHIER / CASINO COPY', total: '$243.50' }],
   });
   await act(async () => finishPrint({ printed: true }));
   expect(screen.getByRole('button', { name: 'Reprint Receipt' }).disabled).toBe(false);

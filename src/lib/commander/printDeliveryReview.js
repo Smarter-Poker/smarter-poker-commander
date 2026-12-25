@@ -15,7 +15,7 @@ export function getPrintJobRole(job) {
   if (kind === PREPARED_PRINT_COPY) return job.payload.print_role;
   if (job?.job_type === 'buyin') return 'tournament';
   if (kind === 'cashier_receipt' || kind === 'w2g') return 'cage';
-  if (job?.job_type === 'seat_change' || job?.job_type === 'table_break' || kind === 'cash_seat') return 'floor';
+  if (job?.job_type === 'seat_change' || job?.job_type === 'table_break' || job?.job_type === 'addon' || job?.job_type === 'rebuy' || kind === 'cash_seat') return 'floor';
   return '';
 }
 

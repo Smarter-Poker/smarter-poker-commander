@@ -398,7 +398,7 @@ describe('4. Cage, TD & Settings Tablet Ops Hardening', () => {
     expect(src).toContain('setAutoPrintSeatTicket(payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true);');
     expect(src).not.toContain('userToggledSeatCardRef');
     expect(src).toContain('buildBuyinThermalPayload');
-    expect(src).toContain('venueName: resolvedVenueName');
+    expect(src).toContain('venueName: venueDisplayName');
     expect(src).not.toContain('tournaments.slice(0, 4)');
   });
 

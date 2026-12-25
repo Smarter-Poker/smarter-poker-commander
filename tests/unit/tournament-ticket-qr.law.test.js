@@ -352,7 +352,8 @@ describe('every tournament receipt carries the ticket', () => {
     expect(td).toContain("seatTicket: c.seat_ticket || ''");
     expect(td).toContain("seat_ticket: seatTicket || ''");
     const players = read('pages/commander/td/[tournamentId]/players.js');
-    expect(players).toContain("seat_ticket: d.seat_ticket || ''");
+    expect(players).toContain('printRebuyReceipt(');
+    expect(read('src/lib/commander/rebuyReceipt.js')).toContain("seatTicket: saved?.seat_ticket || ''");
     expect(players).toContain('/seat-ticket`');
     const cage = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
     expect(cage).toContain("seatTicket: entryData?.seat_ticket || ''");

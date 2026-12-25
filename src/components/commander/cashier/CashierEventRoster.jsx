@@ -1,4 +1,4 @@
-/** Who is in this event, for a rebuy, an add-on or a re-entry: a walk-up has no card to scan. */
+/** Who is in this event, for a rebuy: a walk-up has no card to scan. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Search } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
@@ -29,7 +29,7 @@ export default function CashierEventRoster({ tournament, onPick }) {
   }, [tournamentId]);
   useEffect(() => { load(); return () => { request.current += 1; }; }, [load]);
 
-  const rows = rosterRows(entries, { reentryOpen: tournament.registration_open, filter });
+  const rows = rosterRows(entries, { tournament, filter });
   return (
     <div className={dlg.group} data-testid="cashier-event-roster">
       <label htmlFor="cashier-event-roster-filter" className={dlg.labelPlain}>Or Choose A Player In {tournament.name || 'This Tournament'}</label>
