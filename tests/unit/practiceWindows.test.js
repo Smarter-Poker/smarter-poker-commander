@@ -420,10 +420,11 @@ describe('law: practice teaches the real rules', () => {
     const real = (path) => path.replace(/tournaments\/\$\{[^}]*\}/, `tournaments/${nightly.id}`).replace(/entries\/\$\{[^}]*\}/, `entries/${room.entries[0].id}`).replace(/leagues\/\$\{[^}]*\}/, `leagues/${ask('GET', 'leagues').body.data.leagues[0].id}`).replace(/members\/\$\{[^}]*\}/, `members/${room.members[0].id}`);
     const closed = [...asked].filter((path) => ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].every((method) => said(ask(method, real(path))) === PRACTICE_REFUSAL));
     // Never asked in practice: print-jobs goes to a Print Station, cage-down is a page of its own whose
-    // key is not shown, and the ledger hook asks session-totals only outside practice.
+    // key is not shown, and the ledger hook asks session-totals only outside practice. table-cash has no key there: the practice room holds no add-on cash at a table. The money check
+    // (reconciliation) reads the real ledger and is left out of practice.
     expect(readFileSync(`${dir}CashierToolsPanel.jsx`, 'utf8')).toMatch(/window\.__cashierPractice \? \[\] : \[\{ label: 'Cage Down Slips'/);
     expect(readFileSync(`${dir}useCashierLedger.js`, 'utf8')).toMatch(/if \(!venueId \|\| practiceOn\(\) \|\| !memberId\) \{[\s\S]{0,400}session-totals/);
-    expect(closed.sort()).toEqual(['cashier/cage-down', 'cashier/session-totals', 'print-jobs']);
+    expect(closed.sort()).toEqual(['cashier/cage-down', 'cashier/session-totals', 'cashier/table-cash', 'print-jobs', 'tournaments/${encodeURIComponent(tournamentId)}/reconciliation']);
   });
 });
 

@@ -7,7 +7,7 @@ export function useTournamentWindows({ seatOrTournMode, setSeatOrTournMode, show
   const [cashOutEventId, setCashOutEventId] = useState('');
   useEffect(() => { if (!seatOrTournMode) setFocus(null); }, [seatOrTournMode]);
   useEffect(() => { if (!showTournamentCashOut) setCashOutEventId(''); }, [showTournamentCashOut]);
-  const open = (intent) => (t) => { setFocus({ id: t.id, intent }); setSeatOrTournMode('register_tournament'); };
+  const open = (intent) => (t, entry = null) => { setFocus({ id: t.id, intent, entry }); setSeatOrTournMode('register_tournament'); };
   return {
     liveTournaments, focus, cashOutEventId,
     tournamentKeys: { onRegister: open('register'), onRebuy: open('rebuy') },

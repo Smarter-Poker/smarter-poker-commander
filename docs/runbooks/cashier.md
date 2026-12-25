@@ -126,11 +126,26 @@ receipt queued for the room printer; the probe voids it with the charge.
 - Its receipt always prints, a replayed answer included. If this computer's
   printer does not take it, it goes to the room printer as a `rebuy` job. The
   window says which, and `Print Rebuy Receipt` prints it again.
-- Copies: More Cashier Tools, `Receipt Copies To Print`. Two (player, dealer) or
-  three (and cashier / casino). Saved on that computer.
+- Copies: More Cashier Tools, `Receipt Copies To Print In This Room`, one choice for every computer in the room. Two (player, dealer) or
+  three (and cashier / casino). Saved with the room.
 - Add-ons are taken by the dealer on the table's tablet only. The receipt is an
   `addon` print job; it prints at whichever station prints `table_break`. Nothing
   comes out when no such station is open: the job waits in the Print Station queue.
+
+- Voiding a rebuy or an add-on (Transaction Log) also puts the player back: seat,
+  chips, count and finishing place. `CHARGE_NOT_VOIDED` (409): an add-on taken after
+  the rebuy is voided first. `VOID_UNCONFIRMED` (503): look at the original row, then
+  try again. A player who has already busted again keeps that result; only the money
+  goes back, and the message says so.
+- Add-on cash stays under `Add-On Cash At Tables` until a cashier presses Received.
+  Until then it is not in Expected Cash.
+- The room printer is on when a Print Station with Auto Print and Table Break, or
+  CloudPRNT, asked for jobs in the last 150 seconds. Jobs over six hours old never
+  print by themselves.
+- Rehearse it with `tournament-money-practice-run.md`.
+
+The probe takes the add-on while the rebuy stands, then voids the add-on, then the
+rebuy, and each undo must leave the entry as that charge found it.
 
 The probe tournament must allow both, or `rebuy` / `addon` fails with
 `PROBE_TOURNAMENT_NOT_CONFIGURED` (never a skip). Set on the sandbox tournament
@@ -230,8 +245,9 @@ once adds them and marks the room; after that a missing one is a failure.
 | `rebuy`, `addon` (`PROBE_TOURNAMENT_NOT_CONFIGURED`) | The sandbox tournament does not allow a paid rebuy or add-on; the detail says which setting. Set them as above. Any other code is the route's own (`CHARGE_FAILED` when it had none); `FIRST_SEND_REPLAYED`: a new key was answered as a replay. |
 | `rebuy_retry`, `addon_retry` (`MAX_REBUYS_REACHED`, `ADDON_ALREADY_TAKEN`, `RETRY_REFUSED`, `RETRY_NOT_REPLAYED`) | A paid charge sent again with its key was refused or charged again instead of replayed: the 2026-12-17 incident. A double tap can make the cashier collect twice: treat as an incident. Check `src/lib/commander/tournamentChargeReplay.js` reads the note with `noteBody`. |
 | `rebuy_confirm`, `addon_confirm` (`CHARGE_WRONG`) | The charge did not leave exactly one live cash row of the right amount, tagged to the member and naming the entry, or the entry's rebuy count or add-on flag, or the drawer net, is wrong. |
+| `rebuy_seat` (`REBUY_NOT_SEATED`) | The probe tournament has tables and the rebuy left its entry without a seat at one. Check `commander_claim_open_seat` and the tables' `tournament_id`. |
 | `rebuy_undo`, `rebuy_undo_confirm`, `addon_undo`, `addon_undo_confirm` | The charge could not be voided or the books did not come back; the next run voids what is left (its key `cashier-probe:<id>:rebuy` or `:addon` marks it as the probe's). |
-| `rebuy`, `addon` (skipped, `STOPPED`) | Not started: the registration or the books before it were wrong, the rebuy was not undone, or the rebuy that puts the entry in play did not land. See the failing step. |
+| `rebuy`, `addon` (skipped, `STOPPED`) | Not started: the registration or the books before it were wrong, the rebuy was charged twice, or the rebuy that puts the entry in play did not land. See the failing step. |
 | `drawer_open`, `drawer_open_retry`, `drawer_second_open` | A drawer cannot be opened; a repeated press made a second one; one person could hold two. |
 | `drawer_buy_in_confirm`, `drawer_buy_in_undo_confirm` | A sale did not join the open drawer of the person who took it, or its void did not come back out of it. A cashier's count would be wrong: treat as an incident. Check the two triggers on `commander_cash_transactions` (migration 20261218191243). |
 | `drawer_add`, `drawer_add_retry`, `drawer_drop`, `drawer_moves_confirm` | Cash to or from the bank is refused, counted twice or wrong. |

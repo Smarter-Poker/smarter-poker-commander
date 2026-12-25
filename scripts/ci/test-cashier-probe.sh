@@ -49,14 +49,16 @@ grep -q fn_commander_desk_patch "$scratch/desk.sql" || { echo 'fn_commander_desk
 # and seeding adoption, exactly as their migrations define them (2026-12-22).
 fn_from() { awk -v name="FUNCTION public.$1(" 'index($0, name){f=1} f{print} f&&/^\$function\$;/{exit}' "$2"; }
 reseat="$(ls supabase/migrations/*_commander_rebuy_takes_a_new_seat.sql)"
-fn_from commander_txn_tournament_rebuy "$reseat" > "$scratch/rebuy.sql"
+undo="$(ls supabase/migrations/*_commander_tournament_money_undo_and_room_printer.sql)"
+fn_from commander_txn_tournament_rebuy "$undo" > "$scratch/rebuy.sql"
 fn_from commander_claim_open_seat "$reseat" > "$scratch/seat.sql"
-fn_from commander_txn_tournament_addon supabase/migrations/20261224200813_commander_rebuy_paid_in_chips.sql > "$scratch/addon.sql"
+fn_from commander_txn_tournament_addon "$undo" > "$scratch/addon.sql"
+fn_from commander_void_tournament_charge "$undo" > "$scratch/void.sql"
 fn_from commander_adopt_live_entry supabase/migrations/20261218160712_commander_seeding_adopts_live_entry.sql > "$scratch/adopt.sql"
-for f in rebuy seat addon adopt; do
+for f in rebuy seat addon void adopt; do
   grep -q '^\$function\$;' "$scratch/$f.sql" || { echo "$f function not found in its migration" >&2; exit 1; }
 done
-"${psql[@]}" -f "$scratch/tag.sql" -f "$scratch/desk.sql" -f "$scratch/seat.sql" -f "$scratch/rebuy.sql" -f "$scratch/addon.sql" -f "$scratch/adopt.sql"
+"${psql[@]}" -f "$scratch/tag.sql" -f "$scratch/desk.sql" -f "$scratch/seat.sql" -f "$scratch/rebuy.sql" -f "$scratch/addon.sql" -f "$scratch/void.sql" -f "$scratch/adopt.sql"
 
 # The extension refuses to run where there is no cashier sandbox, and writes nothing.
 if "${psql[@]}" -f scripts/sandbox/extend-cashier-sandbox.sql >/dev/null 2>&1; then

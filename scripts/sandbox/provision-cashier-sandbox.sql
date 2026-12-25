@@ -105,6 +105,14 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'The cashier probe tournament does not exist. Run provision-cashier-sandbox.sql instead.';
   END IF;
+
+  -- 2026-12-24: two tables of its own for the probe tournament, so the paid
+  -- rebuy has a seat to find. Table 1 stays out of it: the table credit uses it.
+  INSERT INTO public.commander_tables (venue_id, table_number, table_name, max_seats, status, mode, is_sandbox, tournament_id)
+  SELECT v_id, n, 'Cashier Probe Tournament ' || n, 9, 'in_use', 'tournament', true, t.id
+  FROM public.commander_tournaments t, unnest(array[2, 3]) n
+  WHERE t.venue_id = v_id AND t.settings->>'cashier_probe' = 'true'
+    AND NOT EXISTS (SELECT 1 FROM public.commander_tables x WHERE x.venue_id = v_id AND x.table_number = n);
 END $extend$;
 
 SELECT v.id AS "CASHIER_PROBE_VENUE_ID",

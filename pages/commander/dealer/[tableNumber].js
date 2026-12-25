@@ -13,6 +13,7 @@
  * 
  * Designed for tablet mounted at dealer position
  */
+import { addonReceiptNotice } from '../../../src/lib/commander/roomPrinter';
 import { isToolOn } from '../../../src/lib/commander/tournamentToolSwitches';
 import { tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
 import { seatOccupantKey, timersForSeated } from '../../../src/lib/commander/seatAwayTimer';
@@ -2760,8 +2761,8 @@ export default function DealerTablet() {
       const d = json?.data || {};
       const who = d.replayed ? `${player.player_name} (Already Recorded)` : player.player_name;
       setToast({
-        type: d.receipt_queued === false ? 'error' : 'success',
-        text: `Add-On For ${who}, Now ${Number(d.total_chips || 0).toLocaleString()} Chips. ${d.receipt_queued === false ? 'The Receipt Could Not Be Sent To The Room Printer. Call The Floor.' : 'Receipt Sent To The Room Printer.'}`
+        type: addonReceiptNotice(d).ok ? 'success' : 'error',
+        text: `Add-On For ${who}, Now ${Number(d.total_chips || 0).toLocaleString()} Chips. ${addonReceiptNotice(d).text}.`
       });
       setTournamentActionPlayer(null);
       await fetchTable();

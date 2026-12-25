@@ -37,8 +37,14 @@ describe('receipt copies', () => {
   it('the choice sits in the cashier\'s own settings and offers no single copy', () => {
     const panel = read('src/components/commander/cashier/CashierToolsPanel.jsx');
     expect(panel).toContain('cashier-receipt-copies');
-    expect(panel).toContain('tournament: count, cashier: count');
-    expect(read('src/components/commander/print/PrintStationPosControls.jsx')).not.toContain('<option value="1">1 ·');
+    // One choice for the room, saved with it: never a setting of the computer it was pressed on.
+    for (const file of ['src/components/commander/cashier/CashierToolsPanel.jsx', 'src/components/commander/print/PrintStationPosControls.jsx']) {
+      expect(read(file), file).toContain('useRoomReceiptCopies()');
+      expect(read(file), file).not.toMatch(/<option value="1">1 ·|receiptCopyCount: \{/);
+    }
+    for (const desk of ['pages/commander/td/[tournamentId]/players.js', 'pages/commander/td/[tournamentId]/register.js', 'src/components/commander/td/TdQrActionBar.jsx']) {
+      expect(read(desk), desk).toContain('useRoomReceiptCopies();');
+    }
   });
 });
 
@@ -75,6 +81,12 @@ describe('the rebuy receipt', () => {
     expect(rebuySeatText({ is_alternate: true })).toContain('Alternates List');
     expect(rebuyReceiptFields({ ...SAVED, seat_assignment: null, is_alternate: true }, {}, EVENT)).toMatchObject({ isAlternate: true, tableNumber: '' });
   });
+  it('a second print is a marked reprint wherever a key can press it, and a full-price return asks how it was paid', () => {
+    expect(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx')).toContain('{ isReprint: rebuyReceipt.printed }');
+    const desk = read('pages/commander/td/[tournamentId]/players.js');
+    expect(desk).toContain('payment_method: paidWith,');
+    expect(desk).not.toMatch(/onClick=\{\(\) => performQuickReentry\(|onQuickReentry=\{performQuickReentry\}/);
+  });
   it('every desk that rebuys uses the one receipt, and the server always reseats', () => {
     for (const desk of ['src/components/commander/cashier/CashierSeatAndTournamentModal.jsx', 'src/components/commander/td/TdQrActionBar.jsx', 'pages/commander/td/[tournamentId]/players.js']) {
       expect(read(desk), desk).toContain('printRebuyReceipt(');
@@ -91,7 +103,7 @@ describe('add-ons', () => {
     }
     for (const tablet of ['pages/commander/dealer/[tableNumber].js', 'pages/commander/table-tablets.js']) {
       expect(read(tablet), tablet).toMatch(/\/addon`/);
-      expect(read(tablet), tablet).toContain('receipt_queued === false');
+      expect(read(tablet), tablet).toContain('addonReceiptNotice(d)');
     }
   });
   it('print wherever Table Break prints, and nowhere that Table Break does not', () => {

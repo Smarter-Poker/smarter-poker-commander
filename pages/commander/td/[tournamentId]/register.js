@@ -1,3 +1,4 @@
+import { useRoomReceiptCopies } from '../../../../src/hooks/useRoomReceiptCopies';
 import styles from '../../../../styles/Director.module.css';
 import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
 import { useToolShown } from '../../../../src/hooks/useToolShown';
@@ -108,6 +109,7 @@ function computeLateRegMinutes(blindStructure, currentLevelIdx, remainingSeconds
 export default function TDRegisterPlayer() {
   const club = useConfirmationClub();
     const router = useRouter();
+    useRoomReceiptCopies();
   const [task, setTask] = useState(null);
   const toolSwitches = useTournamentToolSwitches();
   // Tool usage for Tournament Settings (once per device per day while the tool is on).

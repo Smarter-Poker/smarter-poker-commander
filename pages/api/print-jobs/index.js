@@ -9,6 +9,7 @@
  * popup, or an action taken on a table tablet, meant players were moved with no
  * seat-change card printed and no record that one was owed.
  */
+import { recordPrintStation, roomPrinterOnline } from '../../../src/lib/commander/roomPrinterStatus';
 import { stationJobTypes } from '../../../src/lib/commander/roomPrinter';
 import { PRINT_CLAIM_TIMEOUT_MS } from '../../../src/lib/commander/printDeliveryReview';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -143,6 +144,14 @@ async function listJobs(req, res, staff) {
     .map(s => s.trim().toLowerCase())
     .filter(s => JOB_TYPES.includes(s)), JOB_TYPES);
 
+  // A station that prints says it is here, so a tablet can tell the dealer the truth.
+  if (req.query.station_key && status === 'queued') {
+    await recordPrintStation(getSupabase(), {
+      venueId, key: req.query.station_key, name: req.query.station, autoPrint: req.query.auto_print === '1',
+      jobTypes: String(req.query.job_types || '').split(',').map(s => s.trim().toLowerCase()).filter(s => JOB_TYPES.includes(s)),
+    });
+  }
+
   let query = getSupabase()
     .from('commander_print_jobs')
     .select(summaryOnly ? SUMMARY_COLUMNS : '*')
@@ -263,7 +272,7 @@ async function createJob(req, res, staff) {
       payload: { receipts },
       receipt_count: receipts.length,
       source: typeof source === 'string' ? source.slice(0, 60) : 'manual',
-      table_number: Number.isFinite(Number(table_number)) ? Number(table_number) : null,
+      table_number: Number.isInteger(Number(table_number)) && Number(table_number) > 0 ? Number(table_number) : null,
       created_by: staff.id || null
     })
     .select()
@@ -279,6 +288,6 @@ async function createJob(req, res, staff) {
 
   return res.status(201).json({
     success: true,
-    data: { job: data, message: `${receipts.length} Receipt(s) Queued For Printing.` }
+    data: { job: data, room_printer_online: await roomPrinterOnline(getSupabase(), venueId), message: `${receipts.length} Receipt(s) Queued For Printing.` }
   });
 }

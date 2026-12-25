@@ -175,7 +175,7 @@ describe('the extended sandbox', () => {
       'venues', (SELECT count(*) FROM poker_venues), 'members', (SELECT count(*) FROM commander_members WHERE venue_id=${ids.venue}))`);
     await sql(file('extend-cashier-sandbox.sql'));
     const once = await counts();
-    expect(once).toEqual({ settings: 1, plans: 1, tables: 1, dealers: 1, rotations: 1, venues: 3, members: 1 });
+    expect(once).toEqual({ settings: 1, plans: 1, tables: 3, dealers: 1, rotations: 1, venues: 3, members: 1 });
     await sql(file('extend-cashier-sandbox.sql'));
     await sql(file('provision-cashier-sandbox.sql'));
     expect(await counts()).toEqual(once);
@@ -188,6 +188,7 @@ describe('the extended sandbox', () => {
     const report = await probe();
     expect(report.failures).toEqual([]);
     expect(report.skipped).toEqual([]);
+    expect(report.steps.find((s) => s.name === 'rebuy_seat').detail).toMatch(/^seated at table [23], seat \d$/);
     for (const name of OPERATIONS) {
       expect(report.steps.map((s) => s.name)).toEqual(expect.arrayContaining([name, `${name}_confirm`, `${name}_undo`, `${name}_undo_confirm`]));
     }

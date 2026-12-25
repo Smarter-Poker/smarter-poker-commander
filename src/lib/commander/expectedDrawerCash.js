@@ -20,6 +20,7 @@ export function expectedDrawerCash({ openingBank = 0, netCashFlow = 0 } = {}) {
 export function expectedDrawerCashFromSummary(summary) {
   return expectedDrawerCash({
     openingBank: summary?.opening_bank,
-    netCashFlow: summary?.net_cash_flow,
+    // Cash a dealer still holds is the room's, and not in this drawer yet.
+    netCashFlow: (Number(summary?.net_cash_flow) || 0) - (Number(summary?.cash_at_tables) || 0),
   });
 }

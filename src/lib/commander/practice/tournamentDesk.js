@@ -139,6 +139,7 @@ export function tournamentDesk(room) {
     const stop = idStop(findMember(e.metadata.member_id), { type: 'buy_in', methods: [method], body, headers });
     if (stop.refused) return stopped(stop);
     const row = write({ player_name: e.player_name, type: rebuy ? 'buy_in' : 'add_on', amount: rebuy ? t.rebuy_amount : t.addon_amount, payment_method: method, notes: tagged(`Tournament ${rebuy ? 'Rebuy' : 'Add-On'}: ${e.player_name} (ID: ${e.id})`, e.metadata.member_id), tournament_id: t.id });
+    const before = { ...e };
     if (rebuy) {
       // A new stack in another chair, as the real rebuy gives (the practice room has one table).
       const from = e.seat_number;
@@ -146,6 +147,11 @@ export function tournamentDesk(room) {
       const seat = openSeat(t, from);
       Object.assign(e, { current_chips: t.starting_chips, rebuy_count: e.rebuy_count + 1, finish_position: null, status: seat ? 'seated' : 'alternate', table_number: seat ? 7 : null, seat_number: seat || null });
     } else { e.current_chips += t.starting_chips; e.addon_taken = true; }
+    // Voiding the sale puts the player back as they were, as the real room does.
+    (room.undoOf ||= new Map()).set(row.id, () => {
+      if (rebuy) { const { status, table_number, seat_number, finish_position, current_chips } = before; Object.assign(e, { status, table_number, seat_number, finish_position, current_chips, rebuy_count: Math.max(0, e.rebuy_count - 1) }); }
+      else { e.addon_taken = false; e.current_chips = Math.max(0, e.current_chips - t.starting_chips); }
+    });
     answered.set(key, { row });
     finish();
     return ok({ ...chargeAnswer(t, e, row), entry: e, transaction: row });

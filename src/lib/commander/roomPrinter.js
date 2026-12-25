@@ -16,3 +16,21 @@ export function stationJobTypes(stationTypes, allTypes) {
   if (!Array.isArray(stationTypes) || stationTypes.length === 0) return [];
   return allTypes.filter((type) => stationPrintsJobType(stationTypes, type));
 }
+
+/**
+ * A slip still waiting this long is yesterday's paper: a station that is turned
+ * on after a quiet week must not print all of it over the first receipt of the
+ * day. It stays in the queue, to print or close by hand.
+ */
+export const OLD_PRINT_JOB_MS = 6 * 60 * 60 * 1000;
+export const isOldPrintJob = (job, now = Date.now()) => {
+  const at = Date.parse(job?.created_at || '');
+  return Number.isFinite(at) && now - at > OLD_PRINT_JOB_MS;
+};
+
+/** What the dealer is told about an add-on's receipt. `saved` is the add-on route's answer. */
+export function addonReceiptNotice(saved) {
+  if (saved?.receipt_queued === false) return { ok: false, text: 'The Receipt Could Not Be Sent To The Room Printer. Call The Floor' };
+  if (saved?.room_printer_online === false) return { ok: false, text: 'The Room Printer Is Not On. The Receipt Is Waiting For It. Call The Floor' };
+  return { ok: true, text: 'Receipt Sent To The Room Printer' };
+}

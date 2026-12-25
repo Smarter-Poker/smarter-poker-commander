@@ -2,7 +2,10 @@
 import { useEffect } from 'react';
 import { Banknote, RefreshCw, Trophy } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
-import { dollars, liveTournamentStatus, sellsBuyBack, totalBuyIn } from '../../../lib/commander/liveTournaments';
+import { buyBackClosesText, isLastCall } from '../../../lib/commander/cashierFloorText';
+import useClientNow from '../../../hooks/useClientNow';
+import CashierTableCash from './CashierTableCash';
+import { buyBack, dollars, liveTournamentStatus, sellsBuyBack, totalBuyIn } from '../../../lib/commander/liveTournaments';
 import { useLiveTournaments } from './useLiveTournaments';
 import styles from './CashierLiveTournaments.module.css';
 
@@ -16,13 +19,17 @@ function fieldLine(t) {
 
 /** Reads the list and lends it to the page, which puts the same events on the scanned player's card. */
 export default function CashierLiveTournaments({ venueId, refreshKey, onTournaments, ...keys }) {
-  const { tournaments, failed, reload } = useLiveTournaments({ venueId, refreshKey });
+  const { tournaments, floor, failed, reload } = useLiveTournaments({ venueId, refreshKey });
   useEffect(() => { onTournaments(tournaments); }, [tournaments, onTournaments]);
-  return <LiveTournamentBoard tournaments={tournaments} failed={failed} onRetry={reload} {...keys} />;
+  return <LiveTournamentBoard venueId={venueId} tournaments={tournaments} floor={floor} failed={failed} onRetry={reload} {...keys} />;
 }
 
-export function LiveTournamentBoard({ tournaments, failed, onRetry, onRegister, onRebuy, onCashOut }) {
-  if (!tournaments.length && !failed) return null;
+export function LiveTournamentBoard({ venueId, tournaments, floor = null, failed, onRetry, onRegister, onRebuy, onCashOut }) {
+  // The countdown moves between polls.
+  const [now] = useClientNow({ asNumber: true, intervalMs: 20000 });
+  const waiting = Number(floor?.roomPrinter?.waiting) || 0;
+  const cashOut = Number(floor?.tableCash?.total) > 0;
+  if (!tournaments.length && !failed && !waiting && !cashOut) return null;
   return (
     <SatinPanel as="section" depth="raised" className={styles.live} aria-label="Live Tournaments" data-cashier-part="live-tournaments">
       <h2>Live Tournaments</h2>
@@ -32,6 +39,12 @@ export function LiveTournamentBoard({ tournaments, failed, onRetry, onRegister, 
           <SatinButton size="sm" className={styles.key} onClick={onRetry}><RefreshCw size={15} aria-hidden="true" /> Retry</SatinButton>
         </div>
       )}
+      {waiting > 0 && (
+        <p role="alert" className={styles.notice} data-testid="cashier-room-printer">
+          {`Receipts Waiting For The Room Printer: ${waiting}`}. {floor.roomPrinter.online === false ? 'It Is Not On: Open The Print Station' : 'Check Its Paper And The Print Station'}
+        </p>
+      )}
+      {cashOut && <CashierTableCash venueId={venueId} cash={floor.tableCash} onReceived={onRetry} />}
       <ul>
         {tournaments.map((t) => {
           const name = t.name || 'Tournament';
@@ -45,6 +58,7 @@ export function LiveTournamentBoard({ tournaments, failed, onRetry, onRegister, 
                 <strong>{name}</strong>
                 <span>{[liveTournamentStatus(t), `${dollars(totalBuyIn(t))} Buy-In`, fieldLine(t)].join(' · ')}</span>
                 {t.status !== 'completed' && !t.registration_open && <span>{t.registration_message}</span>}
+                {sellsBuyBack(t) && t.buy_back_closes && <span className={isLastCall(t.buy_back_closes, now || Date.now()) ? styles.lastCall : undefined}>{buyBackClosesText(t.buy_back_closes, now || Date.now())}</span>}
               </div>
               <div className={styles.keys}>
                 {t.registration_open && (
@@ -63,6 +77,16 @@ export function LiveTournamentBoard({ tournaments, failed, onRetry, onRegister, 
                   </SatinButton>
                 )}
               </div>
+              {t.just_busted?.length > 0 && (
+                <div className={styles.busted} role="group" aria-label={`Just Busted In ${name}`}>
+                  <span>Just Busted</span>
+                  {t.just_busted.map((e) => (
+                    <SatinButton key={e.id} size="sm" className={styles.bustedKey} data-testid="cashier-just-busted" onClick={() => onRebuy(t, e)}>
+                      <RefreshCw size={14} aria-hidden="true" /> {`${e.player_name || 'Player'} · Rebuy ${dollars(buyBack(t, e)?.price)}`}
+                    </SatinButton>
+                  ))}
+                </div>
+              )}
             </li>
           );
         })}

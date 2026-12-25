@@ -1,3 +1,4 @@
+import { rebuySetupText } from '../../../../src/lib/commander/rebuySetupText';
 import styles from '../../../../styles/Director.module.css';
 import { DirectorNav, PhotoKey, money } from '../../../../src/components/commander/td/DirectorUI';
 /**
@@ -2365,6 +2366,10 @@ export default function TournamentSettings() {
                   </div>
                 )}
               </div>
+
+              <p role="status" data-testid="rebuy-setup-summary" className="text-sm text-[#F2F7FF] px-1">
+                {rebuySetupText({ tournament_type: tournamentType, buyin_amount: buyinAmount, buyin_fee: buyinFee, starting_chips: startingChips, allows_rebuys: rebuyAllowed, rebuy_amount: rebuyCost, rebuy_chips: rebuyChips, rebuy_end_level: rebuyLevels, max_rebuys: maxRebuys !== '' ? parseInt(maxRebuys, 10) : null, late_registration_levels: lateRegLevels, allows_reentry: tournament?.settings?.allows_reentry })}
+              </p>
 
               {/* Add-ons */}
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">

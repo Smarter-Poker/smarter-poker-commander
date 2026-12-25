@@ -24,6 +24,7 @@ const CAGE_ROUTES = [
   'pages/api/sessions/[id]/buyin.js',
   'pages/api/sessions/[id]/checkout.js',
   'pages/api/cashier/fills.js',
+  'pages/api/cashier/table-cash.js',
   'pages/api/cashier/vault-markers.js',
   'pages/api/cashier/player-boxes.js',
   'pages/api/cashier/chip-preorder.js',

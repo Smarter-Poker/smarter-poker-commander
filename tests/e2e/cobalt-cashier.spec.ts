@@ -575,8 +575,48 @@ for (const width of [1280, 390]) {
     await expect(copies.locator('option')).toHaveText(['2 · Player Copy And Dealer Copy', '3 · Player, Dealer And Cashier / Casino Copy']);
     await copies.selectOption('3');
     await expect(copies).toHaveValue('3');
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('commander_pos_print_settings') || '{}').receiptCopyCount)).toEqual({ tournament: 3, cashier: 3 });
+    // The room's choice, not this computer's: every other desk reads the same one.
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('commander_room_receipt_copies'))).toBe('3');
     await copies.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath(`receipt-copies-${width}.png`) });
+  });
+}
+
+for (const width of [1280, 390]) {
+  test(`the floor on the Cashier: who busted, cash at the tables, the room printer, at ${width}px`, async ({ page, context, baseURL }, info) => {
+    await cashierRoom(context, baseURL, { type: 'club' });
+    const wally = { id: 'entry-1', tournament_id: TOURNAMENT_ID, player_name: 'Walk Up Wally', player_id: null, player_phone: null, status: 'eliminated', rebuy_count: 0, metadata: { member_id: null } };
+    const live = { id: TOURNAMENT_ID, name: 'Turbo', status: 'running', buyin_amount: 100, buyin_fee: 20, rebuy_amount: 40, addon_amount: 25,
+      scheduled_start: new Date().toISOString(), play_level: 3, registration_open: false, registration_message: 'Late Registration Is Closed',
+      rebuy_open: true, reentry_open: false, current_entries: 9, players_remaining: 8, unpaid_prizes: 0,
+      just_busted: [wally], buy_back_closes: { level: 6, closes_at: new Date(Date.now() + 8 * 60000).toISOString() } };
+    let cash: Record<string, unknown> | null = { total: 75, ids: ['11111111-1111-4111-8111-111111111111'], tables: [{ table: 2, amount: 25 }, { table: 4, amount: 50 }] };
+    const received: unknown[] = [];
+    await page.route(/\/tournaments\/live-today/, route => route.fulfill({ json: { success: true, data: { tournaments: [live], table_cash: cash, room_printer: { online: false, waiting: 2 }, receipt_copies: 3 } } }));
+    await page.route(/\/cashier\/table-cash/, route => { received.push(route.request().postDataJSON()); cash = { total: 0, ids: [], tables: [] }; return route.fulfill({ json: { success: true, data: { received: 1, total: 75 } } }); });
+    await page.route(new RegExp(`/tournaments/${TOURNAMENT_ID}/entries\\?`), route => route.fulfill({ json: { success: true, data: { entries: [wally] } } }));
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+    await settle(page);
+    await unlockIfGated(page);
+
+    await expect(page.getByText('Last Call: Rebuys Close In 8 Min')).toBeVisible();
+    await expect(page.getByTestId('cashier-room-printer')).toContainText('Receipts Waiting For The Room Printer: 2');
+    await expect(page.getByTestId('cashier-table-cash')).toContainText('Table 2 $25 · Table 4 $50');
+    await page.screenshot({ path: info.outputPath(`cashier-floor-${width}.png`) });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    await page.getByRole('button', { name: 'Received $75' }).click();
+    await expect(page.getByTestId('cashier-table-cash')).toHaveCount(0);
+    expect(received).toHaveLength(1);
+
+    // One press opens the rebuy on the player who just busted, ready to be paid.
+    await page.getByTestId('cashier-just-busted').click();
+    const dialog = page.locator('[data-satin-dialog="cashier-seat-and-tournament"]');
+    await expect(dialog.getByRole('button', { name: 'Rebuy · $40', exact: true })).toBeVisible();
+    await expect(dialog).toContainText('Walk Up Wally');
+    await page.screenshot({ path: info.outputPath(`cashier-just-busted-rebuy-${width}.png`) });
+    // The room's three copies reached this computer with the board.
+    expect(await page.evaluate(() => localStorage.getItem('commander_room_receipt_copies'))).toBe('3');
   });
 }

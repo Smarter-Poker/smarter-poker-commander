@@ -3,8 +3,8 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-24",
-  "tableCount": 172,
-  "rpcCount": 153,
+  "tableCount": 174,
+  "rpcCount": 155,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -3163,6 +3163,14 @@
       "table_id": "string",
       "user_id": "string | null"
     },
+    "commander_print_stations": {
+      "auto_print": "boolean",
+      "job_types": "string[]",
+      "last_seen_at": "string",
+      "station_key": "string",
+      "station_name": "string | null",
+      "venue_id": "number"
+    },
     "commander_rate_limits": {
       "block_reason": "string | null",
       "blocked_until": "string | null",
@@ -3332,6 +3340,12 @@
       "minutes": "number",
       "operation_id": "string",
       "session_id": "string",
+      "venue_id": "number"
+    },
+    "commander_table_cash_received": {
+      "received_at": "string",
+      "received_by": "string",
+      "transaction_id": "string",
       "venue_id": "number"
     }
   },
@@ -4739,6 +4753,21 @@
         "p_venue"
       ],
       "sourceMigration": "20261224033946_commander_session_time_and_payment_settlement.sql"
+    },
+    "commander_void_tournament_charge": {
+      "params": [
+        "p_venue",
+        "p_tx",
+        "p_actor",
+        "p_reason"
+      ]
+    },
+    "commander_receive_table_cash": {
+      "params": [
+        "p_venue",
+        "p_transactions",
+        "p_actor"
+      ]
     }
   }
 }

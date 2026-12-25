@@ -153,6 +153,7 @@ export function cashDesk(room) {
     if (sale?.kind === 'membership' && sale.member.membership_expires !== sale.expires) return refuse(409, 'The Membership Changed After This Sale. No Refund Was Posted.', 'MEMBERSHIP_NOT_POSTED');
     if (sale?.kind === 'time' && sale.member.time_balance_minutes < sale.minutes) return refuse(409, 'Insufficient Card Time'); // already played
     voidRow(row, reason);
+    room.undoOf?.get(row.id)?.();
     countManager(headers, body, row.amount);
     let extra = {};
     if (comps.has(row.id)) {

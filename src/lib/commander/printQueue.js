@@ -96,16 +96,16 @@ export async function enqueueSeatChangeReceipts(supabase, {
 
 /**
  * The receipt of an add-on the dealer took at the table, for the room printer
- * (owner, 2026-12-24). One per add-on: sent again with the same entry it answers
+ * (owner, 2026-12-24). One per sale: sent again it answers
  * with the slip already queued, so a retry after a lost answer prints nothing
  * twice and a slip that never got queued is queued then. Null when it could not
  * be queued, which the tablet tells the dealer.
  */
-export async function enqueueAddonReceipt(supabase, { tournament, entry, chips, amount, paymentMethod, staff }) {
+export async function enqueueAddonReceipt(supabase, { tournament, entry, chips, amount, paymentMethod, staff, saleId = '' }) {
   try {
     const { data, error } = await supabase.from('commander_print_jobs').select('id, status')
       .eq('venue_id', tournament.venue_id).eq('tournament_id', tournament.id).eq('job_type', 'addon')
-      .eq('payload->>entry_id', String(entry.id)).limit(1).maybeSingle();
+      .eq('payload->>entry_id', String(entry.id)).eq('payload->>transaction_id', String(saleId)).limit(1).maybeSingle();
     if (error) console.error('[printQueue] add-on receipt lookup failed:', error.message || error);
     else if (data) return data;
   } catch (err) {
@@ -119,7 +119,7 @@ export async function enqueueAddonReceipt(supabase, { tournament, entry, chips, 
     source: 'table_addon',
     tableNumber: entry.table_number ?? null,
     createdBy: staff?.id || null,
-    meta: { entry_id: String(entry.id) },
+    meta: { entry_id: String(entry.id), transaction_id: String(saleId) },
     receipts: [{
       tournament_name: tournament.name || 'Tournament',
       player_name: entry.player_name || 'Player',

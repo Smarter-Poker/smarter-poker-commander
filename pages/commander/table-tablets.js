@@ -8,6 +8,7 @@
  * - Fullscreen popup when a table is clicked
  * Tapping a table opens a fullscreen overlay with real-time seat data.
  */
+import { addonReceiptNotice } from '../../src/lib/commander/roomPrinter';
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import tableHeading from '../../src/components/commander/tables/TableSessionHeading.module.css';
 import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
@@ -2866,7 +2867,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
             if (json.success) {
                 const d = json.data || {};
                 const who = d.replayed ? `${playerName} (Already Recorded)` : playerName;
-                setToast({ type: d.receipt_queued === false ? 'error' : 'success', text: `Add-On For ${who} · ${Number(d.total_chips || 0).toLocaleString()} Chips · ${d.receipt_queued === false ? 'The Receipt Could Not Be Sent To The Room Printer. Call The Floor' : 'Receipt Sent To The Room Printer'}` });
+                setToast({ type: addonReceiptNotice(d).ok ? 'success' : 'error', text: `Add-On For ${who} · ${Number(d.total_chips || 0).toLocaleString()} Chips · ${addonReceiptNotice(d).text}` });
                 setShowPlayerMenu(null);
                 broadcastChange('tables');
                 broadcastChange('tournaments');

@@ -78,22 +78,24 @@ export function rebuySeatText(saved) {
 export const REBUY_PRINT_TEXT = {
   here: 'Receipt Printed',
   room: 'This Printer Did Not Take The Receipt. It Was Sent To The Room Printer',
+  waiting: 'No Printer Took The Receipt. It Is Waiting For The Room Printer, Which Is Not On',
   none: 'The Receipt Did Not Print. Check The Printer And Press Print Rebuy Receipt',
 };
 
 /**
  * Print every configured copy here, or at the room printer when this desk cannot.
- * @returns {{ where: 'here'|'room'|'none', receipts: object[] }}
+ * A second copy of one already printed says so: `isReprint` stamps it and counts it.
+ * @returns {{ where: 'here'|'room'|'waiting'|'none', receipts: object[] }}
  */
-export async function printRebuyReceipt(fields, { role = 'cage', tournamentId = null, fetchImpl, dedupeKey = '' } = {}) {
-  const receipts = resolveConfiguredReceiptCopies('tournament').map((copyLabel) => ({ ...fields, copyLabel }));
+export async function printRebuyReceipt(fields, { role = 'cage', tournamentId = null, fetchImpl, dedupeKey = '', isReprint = false } = {}) {
+  const receipts = resolveConfiguredReceiptCopies('tournament').map((copyLabel) => ({ ...fields, copyLabel, ...(isReprint ? { isReprint: true } : {}) }));
   const title = `Rebuy - ${fields.playerName || 'Player'}`;
   try {
     const { autoPrintReceipt, buildBuyinReceiptsHtml, buildBuyinThermalPayload } = await import('./receiptTemplates');
     const res = await autoPrintReceipt({
       html: buildBuyinReceiptsHtml(receipts, { title, disableDualCopy: true }),
       thermalReceipts: receipts.map((receipt) => buildBuyinThermalPayload(receipt, receipt.copyLabel)),
-      title, role, receiptKind: 'buyin', disableDualCopy: true, playerName: fields.playerName, dedupeKey,
+      title, role, receiptKind: 'buyin', disableDualCopy: true, playerName: fields.playerName, dedupeKey, isReprint,
     });
     if (res?.printed) return { where: 'here', receipts };
   } catch (err) {
@@ -105,7 +107,7 @@ export async function printRebuyReceipt(fields, { role = 'cage', tournamentId = 
       body: JSON.stringify({ job_type: 'rebuy', tournament_id: tournamentId, receipts, title, source: 'rebuy_desk' }),
     });
     const json = await res.json().catch(() => null);
-    if (res.ok && json?.success) return { where: 'room', receipts };
+    if (res.ok && json?.success) return { where: json.data?.room_printer_online === false ? 'waiting' : 'room', receipts };
   } catch (err) {
     console.warn('[rebuyReceipt] the room printer was not reached:', err?.message || err);
   }
