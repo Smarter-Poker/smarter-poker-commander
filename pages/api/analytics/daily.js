@@ -32,6 +32,15 @@ function getSupabase() {
 }
 
 /**
+ * One session counts for at most one day of play. A session nobody ended is
+ * closed days later (nine, on December 21), and its whole length used to land
+ * on the day it started: 219 hours of play in one day, and an average the
+ * column refuses, so the day was never stored (2026-12-26).
+ */
+export const LONGEST_SESSION_MS = 24 * 3600 * 1000;
+const sessionMinutes = (minutes) => Math.min(Math.max(Number(minutes) || 0, 0), LONGEST_SESSION_MS / 60000);
+
+/**
  * Merge overlapping [startMs, endMs] intervals per table to compute real table-open hours
  * instead of multiplying by seated player count.
  */
@@ -45,6 +54,7 @@ export function computeMergedTableHours(tableSessions, dayEndMs = Date.now()) {
       const allocMins = (Number(s.time_allocated_minutes) || 0) + (Number(s.time_added_minutes) || 0);
       endMs = allocMins > 0 ? Math.min(startMs + allocMins * 60000, dayEndMs) : dayEndMs;
     }
+    endMs = Math.min(endMs, startMs + LONGEST_SESSION_MS);
     if (endMs <= startMs) continue;
     const key = String(s.table_number ?? s.table_id ?? 'unknown');
     if (!byTable.has(key)) byTable.set(key, []);
@@ -359,7 +369,7 @@ export async function rollUpVenueDay(sb, { venueId: venue_id, date: targetDate, 
 
   for (const s of playerSessions) {
     if (s.player_id) uniquePlayerSet.add(`p:${s.player_id}`);
-    const mins = Number(s.total_time_minutes) || 0;
+    const mins = sessionMinutes(s.total_time_minutes);
     totalMinutes += mins;
     totalBuyin += Number(s.total_buyin) || 0;
     if (s.check_in_at) {
@@ -391,7 +401,7 @@ export async function rollUpVenueDay(sb, { venueId: venue_id, date: targetDate, 
         const alloc = (Number(ts.time_allocated_minutes) || 0) + (Number(ts.time_added_minutes) || 0);
         endMs = alloc > 0 ? Math.min(startMs + alloc * 60000, dayEndMs) : dayEndMs;
       }
-      if (endMs > startMs) tableSessionMinutes += (endMs - startMs) / 60000;
+      if (endMs > startMs) tableSessionMinutes += sessionMinutes((endMs - startMs) / 60000);
     }
   }
 

@@ -7,6 +7,7 @@
  * stored day.
  */
 import { describe, expect, it } from 'vitest';
+import { computeMergedTableHours, rollUpVenueDay } from '../../pages/api/analytics/daily';
 import { ACTIVITY_SOURCES, runNightlyAnalyticsRollup } from '../../src/lib/commander/dailyAnalyticsRollup';
 
 const NOW = new Date('2026-12-26T11:10:00Z'); // 05:10 in Chicago on the 26th
@@ -90,5 +91,40 @@ describe('the nightly rollup of commander_analytics_daily', () => {
       { budgetMs: 15, clock: () => (tick += 10) });
     expect(stored).toEqual(['1996 2026-12-25']);
     expect(report.days_left).toBe(2);
+  });
+});
+
+describe('a session nobody ended (2026-12-26, alert 464138)', () => {
+  const START = '2026-12-12T16:00:00.000Z';
+  const table = (id, started_at, ended_at) => ({ id, member_id: id, table_number: 1, started_at, ended_at });
+  const store = async (tables) => {
+    let saved = null;
+    const db = { from(name) {
+      const q = {};
+      for (const m of ['select', 'eq', 'gt', 'gte', 'lt', 'lte', 'or', 'order', 'limit', 'range']) q[m] = () => q;
+      q.gt = () => { q.rest = true; return q; };
+      q.upsert = (row) => { saved = row; return q; };
+      q.maybeSingle = async () => ({ data: saved, error: null });
+      q.then = (ok, no) => Promise.resolve({ data: q.rest ? [] : tables[name] || [], error: null }).then(ok, no);
+      return q;
+    } };
+    await rollUpVenueDay(db, { venueId: 1996, date: '2026-12-12', timeZone: 'America/Chicago', rolloverHour: 5 });
+    return saved;
+  };
+
+  it('counts for one day, so the day fits its columns and is stored', async () => {
+    const late = '2026-12-21T19:14:09.000Z';
+    const byTable = await store({ commander_table_sessions: [table('a', START, late), table('b', START, late)] });
+    expect(byTable).toMatchObject({ total_sessions: 2, total_play_hours: 48, avg_session_hours: 24, table_hours: 24 });
+    const byPlayer = await store({ commander_player_sessions: [
+      { id: 'a', player_id: 'p', check_in_at: START, total_time_minutes: 16438, games_played: ['NLH'] }] });
+    expect(byPlayer).toMatchObject({ total_play_hours: 24, avg_session_hours: 24, nlhe_hours: 24 });
+  });
+
+  it('an ordinary overnight session counts in full', async () => {
+    const end = '2026-12-13T06:30:00.000Z';
+    expect(await store({ commander_table_sessions: [table('a', START, end)] }))
+      .toMatchObject({ total_play_hours: 14.5, avg_session_hours: 14.5, table_hours: 14.5 });
+    expect(computeMergedTableHours([table('a', START, end)])).toBe(14.5);
   });
 });
