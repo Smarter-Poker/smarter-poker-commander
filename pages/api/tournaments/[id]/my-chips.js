@@ -217,7 +217,7 @@ export default async function handler(req, res) {
               data: {
                   previous_chips: authoritativeChips,
                   authoritative_chips: authoritativeChips,
-                  current_chips: selfReportedChips,
+                  current_chips: authoritativeChips,
                   self_reported_chips: selfReportedChips,
                   self_reported_at: selfReportedAt,
                   tournament_name: tournament.name
