@@ -148,14 +148,23 @@ export default function PlayerAiInsightsCard({
     setSendSms(Boolean(memberPhone));
   }, [memberPhone]);
 
+  const validPlayerUuid = useMemo(() => {
+    if (typeof playerId !== 'string') return null;
+    const trimmed = playerId.trim();
+    if (!trimmed || trimmed.startsWith('member:')) return null;
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)
+      ? trimmed
+      : null;
+  }, [playerId]);
+
   const loadInsights = useCallback(async (signal) => {
-    if (!playerId || !venueId) return;
+    if (!validPlayerUuid || !venueId) return;
     setLoading(true);
     setUnavailableReason('');
     try {
       const validSignal = signal && typeof signal === 'object' && 'aborted' in signal ? signal : undefined;
       const json = await commanderFetchJSON(
-        `/api/commander/ai/recommendations/${encodeURIComponent(playerId)}?venue_id=${encodeURIComponent(venueId)}`,
+        `/api/commander/ai/recommendations/${encodeURIComponent(validPlayerUuid)}?venue_id=${encodeURIComponent(venueId)}`,
         validSignal ? { signal: validSignal } : {}
       );
       const payload = apiData(json);
@@ -172,14 +181,14 @@ export default function PlayerAiInsightsCard({
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [playerId, venueId]);
+  }, [validPlayerUuid, venueId]);
 
   useEffect(() => {
-    if (!playerId || !venueId) return;
+    if (!validPlayerUuid || !venueId) return;
     const controller = new AbortController();
     loadInsights(controller.signal);
     return () => controller.abort();
-  }, [playerId, venueId, loadInsights]);
+  }, [validPlayerUuid, venueId, loadInsights]);
 
   const riskKey = useMemo(
     () => inferRiskKey(profile, lastVisit, totalVisits, sessions),
@@ -198,7 +207,7 @@ export default function PlayerAiInsightsCard({
   );
 
   const handleSendComeBackOffer = async () => {
-    if (!venueId || (!playerId && !memberId) || sendingOffer) return;
+    if (!venueId || (!validPlayerUuid && !memberId) || sendingOffer) return;
     const amount = Number(selectedAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
       setOfferFeedback({ type: 'error', text: 'Select A Valid Come-Back Offer Amount' });
@@ -217,7 +226,7 @@ export default function PlayerAiInsightsCard({
         method: 'POST',
         body: JSON.stringify({
           venue_id: venueId,
-          player_id: playerId || memberId,
+          player_id: validPlayerUuid || memberId,
           member_id: memberId || undefined,
           amount,
           description,
@@ -226,7 +235,7 @@ export default function PlayerAiInsightsCard({
 
       let smsDelivered = false;
       const trimmedPhone = String(memberPhone || '').trim();
-      if (sendSms && (trimmedPhone || playerId)) {
+      if (sendSms && (trimmedPhone || validPlayerUuid)) {
         const defaultSms = `Hi ${memberName}, We Added $${amount} In Free Time & Comps To Your Account. Come Back To The Tables Soon!`;
         const messageBody = smsNote.trim()
           ? `${smsNote.trim()} ($${amount} Come-Back Comp Added To Your Account)`
@@ -236,10 +245,12 @@ export default function PlayerAiInsightsCard({
             method: 'POST',
             body: JSON.stringify({
               venue_id: venueId,
-              player_id: playerId || undefined,
-              phone: trimmedPhone || undefined,
+              ...(validPlayerUuid ? { player_id: validPlayerUuid } : {}),
+              ...(trimmedPhone ? { phone: trimmedPhone } : {}),
               type: 'promotion',
-              channels: trimmedPhone ? ['sms', 'in_app'] : ['in_app'],
+              channels: trimmedPhone
+                ? (validPlayerUuid ? ['sms', 'in_app'] : ['sms'])
+                : ['in_app'],
               title: 'Special Come-Back Offer',
               message: messageBody,
               metadata: { source: 'member_ai_come_back_offer', comp_amount: amount },

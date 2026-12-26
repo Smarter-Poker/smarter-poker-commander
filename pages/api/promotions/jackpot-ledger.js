@@ -9,9 +9,14 @@
  */
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff, guardManager } from '../../../src/lib/commander/auth';
+import * as commanderAuth from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnless } from '../../../src/lib/commander/promotionRoles';
+import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
+import { resolveApprovingStaff } from '../../../src/lib/commander/dualCustody';
+import { refusePromoPayoutIfIdExpired } from '../../../src/lib/commander/promoPayoutIdStop';
+
+const { guardStaff, guardManager } = commanderAuth;
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import {
@@ -171,18 +176,27 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff =
+    const terminalStaff =
       req.method === 'GET' ? await guardStaff(req, res) : await guardManager(req, res);
-    if (!staff) return;
+    if (!terminalStaff) return;
+    let staff = terminalStaff;
+    if (req.method !== 'GET') {
+      const resolvedActor = await resolveApprovingStaff(req, terminalStaff);
+      if (resolvedActor.error) {
+        return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
+      }
+      staff = resolvedActor.staff;
+      if (denyUnless(res, staff, 'jackpot.ledger_post')) return;
+    }
     if (req.method === 'GET' && denyUnless(res, staff, 'ledger.view')) return;
 
     const venue_id =
-      (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) || staff.venue_id;
+      (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) || terminalStaff.venue_id;
     if (!venue_id) {
       return res.status(400).json({ success: false, error: 'Venue ID Required' });
     }
 
-    if (denyCrossVenue(res, staff, { venue_id }, 'Jackpot Pool Ledger')) return;
+    if (denyCrossVenue(res, terminalStaff, { venue_id }, 'Jackpot Pool Ledger')) return;
 
     const supabase = getSupabase();
 
@@ -336,6 +350,19 @@ export default async function handler(req, res) {
         resolvedTargetPool = target_pool;
       }
 
+      if (entry_type === 'payout') {
+        if ('guardCageSecondFactor' in commanderAuth
+            && typeof commanderAuth.guardCageSecondFactor === 'function'
+            && !(await commanderAuth.guardCageSecondFactor(req, res, staff))) {
+          await idem.fail();
+          return;
+        }
+        if (await refuseIfDayClosed(supabase, res, venue_id)) {
+          await idem.fail();
+          return;
+        }
+      }
+
       const sourceBalance = roundMoney(Number(currentPools[pool]) || 0);
       if ((entry_type === 'payout' || entry_type === 'transfer') && parsedAmount > sourceBalance) {
         await idem.fail();
@@ -359,6 +386,18 @@ export default async function handler(req, res) {
         }
         resolvedWinnerUserId = eligibility.verdict?.resolved_user_id
           || await resolveMemberUserId(supabase, venue_id, member_id || null, player_id || null);
+
+        const idStop = await refusePromoPayoutIfIdExpired(supabase, req, res, {
+          venueId: venue_id,
+          actorStaff: staff,
+          route: 'jackpot_pool_ledger_payout',
+          winners: [{ memberId: member_id || null, playerId: player_id || null, amount: parsedAmount }],
+          recordedKey: null,
+        });
+        if (!idStop.ok) {
+          await idem.fail();
+          return;
+        }
 
         const dual = await enforcePromoDualCustody(supabase, req, res, {
           venueId: venue_id,

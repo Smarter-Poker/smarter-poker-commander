@@ -35,7 +35,8 @@ import crypto from 'node:crypto';
 import { verifyPin } from './auth';
 import { assertCardMatchesVenue, escapeIlikeExact, parseScanPayload } from './memberQrLookup';
 import { openPinGate, sendPinRefusal } from './pinGuessBudget';
-import { canDo } from './promotionRoles';
+import { canDo, roleOf } from './promotionRoles';
+import { isSameStaffIdentity, refuseWithoutDualCustody } from './dualCustody';
 import { evaluateMemberExclusionRecord, exclusionAppliesToVenue, getExcludedPlayerIdsForVenue } from './selfExclusionGuard';
 import {
   claimFloorReceipt,
@@ -664,6 +665,85 @@ export async function verifyPromoStaffPin(supabase, res, {
   }
 
   return { staff: approver, method: isBadgeScan ? 'staff_badge' : 'pin' };
+}
+
+export async function refuseLoweringPromoDualCustodyThreshold(supabase, req, res, {
+  venueId,
+  actorStaff,
+  terminalStaff = null,
+  nextThreshold,
+} = {}) {
+  const numericNext = roundMoney(Number(nextThreshold));
+  const { data: settingsRow, error: settingsErr } = await supabase
+    .from('commander_venue_settings')
+    .select('desk_customization')
+    .eq('venue_id', venueId)
+    .maybeSingle();
+
+  if (settingsErr && !isMissingTableError(settingsErr)) {
+    console.error('[promotionCompliance] threshold read error:', settingsErr.message || settingsErr);
+    res.status(503).json({
+      success: false,
+      code: 'DUAL_CUSTODY_CHECK_UNAVAILABLE',
+      error: 'Could Not Read Current Promotion Dual Custody Settings',
+    });
+    return true;
+  }
+
+  const current = readPromoComplianceSettings(settingsRow?.desk_customization).dual_custody_promo_threshold;
+  const isLoweringOrDisabling = numericNext === 0 || numericNext < current;
+  if (!isLoweringOrDisabling) return false;
+
+  // Venue owner may lower/disable directly; non-owner managers require a second distinct manager co-sign
+  if (roleOf(actorStaff) === 'owner') return false;
+
+  return await refuseWithoutDualCustody(supabase, res, {
+    venueId,
+    amount: 0,
+    actorStaff,
+    terminalStaff,
+    req,
+    what: 'Lowering Or Disabling The Promotion Dual-Custody Threshold',
+    forceDualCustody: true,
+  });
+}
+
+export async function refuseCompSelfDealing(supabase, req, res, {
+  venueId,
+  actorStaff,
+  terminalStaff = null,
+  targetMember = null,
+  targetPlayerId = null,
+  approvalOut = null,
+} = {}) {
+  const targetDescriptor = {
+    id: targetMember?.id || null,
+    user_id: targetMember?.user_id || targetPlayerId || null,
+  };
+  const staffMemberIds = [actorStaff?.member_id, terminalStaff?.member_id]
+    .filter(Boolean)
+    .map((v) => String(v).trim().toLowerCase());
+  const targetMemberId = targetMember?.id ? String(targetMember.id).trim().toLowerCase() : '';
+
+  const actorIsTarget =
+    isSameStaffIdentity(actorStaff, targetDescriptor)
+    || (terminalStaff && isSameStaffIdentity(terminalStaff, targetDescriptor))
+    || Boolean(targetMemberId && staffMemberIds.includes(targetMemberId));
+
+  if (!actorIsTarget) return false;
+
+  const selfId = actorStaff?.id || actorStaff?.user_id || actorStaff?.linked_user_id || 'self';
+  return await refuseWithoutDualCustody(supabase, res, {
+    venueId,
+    amount: 0,
+    actorStaff,
+    terminalStaff,
+    req,
+    what: 'A Comp Action On Your Own Account',
+    processedBy: String(selfId),
+    forceDualCustody: true,
+    approvalOut,
+  });
 }
 
 export async function enforcePromoDualCustody(supabase, req, res, {

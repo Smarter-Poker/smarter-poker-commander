@@ -29,6 +29,8 @@ export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const staff = await guardStaff(req, res);
@@ -102,14 +104,22 @@ export default async function handler(req, res) {
             updated_at: nowIso,
           })
           .eq('id', id)
-          .eq('venue_id', staff.venue_id)
+          .eq('venue_id', session.venue_id)
+          .eq('status', session.status)
           .select()
           .maybeSingle();
         if (error) {
           console.warn('Pause session error:', error);
           return res.status(500).json({ success: false, error: 'Internal Server Error' });
         }
-        return res.status(200).json({ success: true, data: updated || { ...session, status: 'paused', paused_at: session.paused_at || nowIso } });
+        if (!updated) {
+          return res.status(409).json({
+            success: false,
+            code: 'SESSION_STATE_CHANGED',
+            error: 'Session Status Changed Concurrently. Refresh And Try Again.',
+          });
+        }
+        return res.status(200).json({ success: true, data: updated });
       }
 
       if (action === 'meal_break') {
@@ -124,14 +134,22 @@ export default async function handler(req, res) {
             updated_at: nowIso,
           })
           .eq('id', id)
-          .eq('venue_id', staff.venue_id)
+          .eq('venue_id', session.venue_id)
+          .eq('status', session.status)
           .select()
           .maybeSingle();
         if (error) {
           console.warn('Meal break session error:', error);
           return res.status(500).json({ success: false, error: 'Internal Server Error' });
         }
-        return res.status(200).json({ success: true, data: updated || { ...session, status: 'meal_break', paused_at: session.paused_at || nowIso } });
+        if (!updated) {
+          return res.status(409).json({
+            success: false,
+            code: 'SESSION_STATE_CHANGED',
+            error: 'Session Status Changed Concurrently. Refresh And Try Again.',
+          });
+        }
+        return res.status(200).json({ success: true, data: updated });
       }
 
       if (action === 'resume') {
@@ -151,16 +169,24 @@ export default async function handler(req, res) {
             updated_at: nowIso,
           })
           .eq('id', id)
-          .eq('venue_id', staff.venue_id)
+          .eq('venue_id', session.venue_id)
+          .eq('status', session.status)
           .select()
           .maybeSingle();
         if (error) {
           console.warn('Resume session error:', error);
           return res.status(500).json({ success: false, error: 'Internal Server Error' });
         }
+        if (!updated) {
+          return res.status(409).json({
+            success: false,
+            code: 'SESSION_STATE_CHANGED',
+            error: 'Session Status Changed Concurrently. Refresh And Try Again.',
+          });
+        }
         return res.status(200).json({
           success: true,
-          data: updated || { ...session, status: 'active', paused_at: null, total_paused_minutes: newTotalPaused },
+          data: updated,
         });
       }
 

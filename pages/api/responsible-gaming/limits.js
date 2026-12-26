@@ -36,10 +36,6 @@ function sanitizeId(raw) {
   return String(raw).trim().replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-// 2026-12-10 (CMD-J): limit values had no upper bound. Money limits stop at
-// 10,000,000 (the cage's largest single amount is 100,000) and the time limit
-// at one month of hours.
-// The Responsible Gaming page's manager test (owner, manager, platform admins).
 const LIMIT_READER_ROLES = [...MANAGER_ROLES, 'super_admin', 'platform_admin'];
 
 export const MAX_MONEY_LIMIT = 10000000;
@@ -57,11 +53,111 @@ function parseOptionalLimit(value, fieldLabel, max = MAX_MONEY_LIMIT) {
   return { value: num === 0 ? null : num };
 }
 
-function isLimitRelaxation(existing, nextParsed, nextEnabled) {
-  if (!existing || existing.enabled === false) return false;
+function formatSynchronizedLimits(base, canonicalId, memberId = null) {
+  const sessionVal = base?.session_limit ?? base?.buy_in_limit ?? null;
+  const timeVal = base?.time_limit_hours ?? base?.session_duration_limit ?? null;
+  const enabledVal = base ? base.enabled !== false : false;
+  const alertsVal = base && base.alerts_enabled !== undefined ? Boolean(base.alerts_enabled) : enabledVal;
+  return {
+    ...(base || {}),
+    player_id: base?.player_id || canonicalId,
+    member_id: base?.member_id ?? memberId ?? null,
+    daily_limit: base?.daily_limit ?? null,
+    weekly_limit: base?.weekly_limit ?? null,
+    monthly_limit: base?.monthly_limit ?? null,
+    session_limit: sessionVal,
+    buy_in_limit: sessionVal,
+    loss_limit: base?.loss_limit ?? null,
+    time_limit_hours: timeVal,
+    session_duration_limit: timeVal,
+    enabled: enabledVal,
+    alerts_enabled: alertsVal,
+  };
+}
+
+function aggregateLinkedLimitRows(rows, canonicalId, memberId = null) {
+  const list = (Array.isArray(rows) ? rows : []).filter(Boolean);
+  if (list.length === 0) {
+    return {
+      effective: formatSynchronizedLimits(null, canonicalId, memberId),
+      hasActiveRow: false,
+      latestChangedMs: NaN,
+    };
+  }
+
+  const activeRows = list.filter((r) => r.enabled !== false);
+  const minPositive = (keys) => {
+    const vals = [];
+    for (const r of activeRows) {
+      for (const k of keys) {
+        const n = Number(r[k]);
+        if (Number.isFinite(n) && n > 0) vals.push(n);
+      }
+    }
+    return vals.length > 0 ? Math.min(...vals) : null;
+  };
+
+  let latestChangedMs = NaN;
+  for (const r of list) {
+    const ts = r.updated_at || r.created_at;
+    if (!ts) continue;
+    const ms = new Date(ts).getTime();
+    if (Number.isFinite(ms) && (!Number.isFinite(latestChangedMs) || ms > latestChangedMs)) {
+      latestChangedMs = ms;
+    }
+  }
+
+  if (activeRows.length === 0) {
+    const seed = list[0];
+    return {
+      effective: formatSynchronizedLimits({
+        ...seed,
+        daily_limit: null,
+        weekly_limit: null,
+        monthly_limit: null,
+        session_limit: null,
+        loss_limit: null,
+        time_limit_hours: null,
+        enabled: false,
+        alerts_enabled: seed?.alerts_enabled !== undefined ? Boolean(seed.alerts_enabled) : false,
+      }, canonicalId, memberId),
+      hasActiveRow: false,
+      latestChangedMs,
+    };
+  }
+
+  const sessionLimit = minPositive(['session_limit', 'buy_in_limit']);
+  const timeLimit = minPositive(['time_limit_hours', 'session_duration_limit']);
+  const alertsEnabled = activeRows.some((r) => r.alerts_enabled !== undefined)
+    ? activeRows.some((r) => r.alerts_enabled !== false)
+    : true;
+
+  return {
+    effective: formatSynchronizedLimits({
+      ...activeRows[0],
+      player_id: canonicalId,
+      member_id: memberId || activeRows[0]?.member_id || null,
+      daily_limit: minPositive(['daily_limit']),
+      weekly_limit: minPositive(['weekly_limit']),
+      monthly_limit: minPositive(['monthly_limit']),
+      session_limit: sessionLimit,
+      buy_in_limit: sessionLimit,
+      loss_limit: minPositive(['loss_limit']),
+      time_limit_hours: timeLimit,
+      session_duration_limit: timeLimit,
+      enabled: true,
+      alerts_enabled: alertsEnabled,
+    }, canonicalId, memberId),
+    hasActiveRow: true,
+    latestChangedMs,
+  };
+}
+
+function isLimitRelaxation(strictestActive, hasActiveRow, nextParsed, nextEnabled) {
+  if (!hasActiveRow || !strictestActive || strictestActive.enabled === false) return false;
   if (nextEnabled === false) return true;
   for (const key of LIMIT_FIELDS) {
-    const prevVal = Number(existing[key]);
+    const prevVal = Number(strictestActive[key]);
     if (Number.isFinite(prevVal) && prevVal > 0) {
       const nextVal = nextParsed[key];
       if (nextVal === null || nextVal === undefined || Number(nextVal) > prevVal) {
@@ -70,6 +166,48 @@ function isLimitRelaxation(existing, nextParsed, nextEnabled) {
     }
   }
   return false;
+}
+
+async function fetchLinkedSpendingLimitRows(supabase, candidateIds, linkedMemberIds = []) {
+  const allIds = Array.from(new Set([...(candidateIds || []), ...(linkedMemberIds || [])].filter(Boolean).map(String)));
+  if (allIds.length === 0) return [];
+
+  const [byPlayerRes, byMemberRes] = await Promise.all([
+    supabase.from('commander_spending_limits').select('*').in('player_id', allIds).limit(25),
+    supabase.from('commander_spending_limits').select('*').in('member_id', allIds).limit(25),
+  ]);
+
+  if (byPlayerRes.error && byPlayerRes.error.code !== 'PGRST116') throw byPlayerRes.error;
+  if (
+    byMemberRes.error
+    && byMemberRes.error.code !== 'PGRST116'
+    && String(byMemberRes.error.code || '') !== '42703'
+  ) {
+    throw byMemberRes.error;
+  }
+
+  const seen = new Set();
+  const deduped = [];
+  for (const row of [...(byPlayerRes.data || []), ...(byMemberRes.data || [])]) {
+    if (!row) continue;
+    const key = row.id ? `id:${row.id}` : `pm:${row.player_id || ''}:${row.member_id || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(row);
+  }
+  return deduped;
+}
+
+async function resolvePlayerLinkedMemberIds(supabase, userId) {
+  const safeUid = sanitizeId(userId);
+  if (!safeUid) return [];
+  const { data, error } = await supabase
+    .from('commander_members')
+    .select('id, user_id, venue_id')
+    .eq('user_id', safeUid)
+    .limit(50);
+  if (error && String(error.code || '') !== '42703') throw error;
+  return Array.from(new Set((data || []).map((m) => (m?.id ? String(m.id) : '')).filter(Boolean)));
 }
 
 async function resolveCaller(req, res, { requireManager = false } = {}) {
@@ -135,11 +273,17 @@ async function resolveTargetPlayerIds(supabase, rawTargetId, venueId) {
   }
 
   const candidateIds = Array.from(
-    new Set([member.id, member.user_id, safeId].filter(Boolean).map(String))
+    new Set([
+      ...(members || []).flatMap((m) => [m?.id, m?.user_id]),
+      safeId,
+    ].filter(Boolean).map(String))
   );
-  const canonicalId = member.id;
+  const linkedMemberIds = Array.from(
+    new Set((members || []).map((m) => (m?.id ? String(m.id) : '')).filter(Boolean))
+  );
+  const canonicalId = member.user_id ? String(member.user_id) : String(member.id);
 
-  return { canonicalId, candidateIds, member };
+  return { canonicalId, candidateIds, linkedMemberIds, member };
 }
 
 export default async function handler(req, res) {
@@ -180,14 +324,11 @@ async function handleGet(req, res) {
 
   try {
     let candidateIds = [];
+    let linkedMemberIds = [];
     let canonicalId = null;
+    let primaryMemberId = null;
 
     if (caller.mode === 'staff') {
-      // 2026-12-10 route audit (CMD-J): a member's limits answered any staff
-      // session (a dealer or cashier tablet). The Responsible Gaming page is
-      // the only staff reader and opens for owner and manager; updates
-      // already need a manager. The cage's buy-in check reads the verdict
-      // from responsible-gaming/check, not from here.
       if (denyUnlessRole(res, caller.staff, LIMIT_READER_ROLES, 'Reading Responsible Gaming Limits')) return;
       const staffVenueId = caller.staff?.venue_id ?? null;
       if (req.query.venue_id && denyCrossVenue(res, caller.staff, { venue_id: req.query.venue_id }, 'Venue')) {
@@ -216,31 +357,18 @@ async function handleGet(req, res) {
         });
       }
       candidateIds = resolved.candidateIds;
+      linkedMemberIds = resolved.linkedMemberIds || [];
       canonicalId = resolved.canonicalId;
+      primaryMemberId = resolved.member.id;
     } else {
       canonicalId = caller.user.id;
-      candidateIds = [caller.user.id];
+      linkedMemberIds = await resolvePlayerLinkedMemberIds(supabase, caller.user.id);
+      candidateIds = Array.from(new Set([String(caller.user.id), ...linkedMemberIds]));
+      primaryMemberId = linkedMemberIds[0] || null;
     }
 
-    const { data: limitRows, error } = await supabase
-      .from('commander_spending_limits')
-      .select('*')
-      .in('player_id', candidateIds)
-      .limit(5);
-
-    if (error && error.code !== 'PGRST116') throw error;
-
-    const limits = (limitRows || [])[0] || null;
-    const effectiveLimits = limits || {
-      player_id: canonicalId,
-      daily_limit: null,
-      weekly_limit: null,
-      monthly_limit: null,
-      session_limit: null,
-      loss_limit: null,
-      time_limit_hours: null,
-      enabled: false
-    };
+    const limitRows = await fetchLinkedSpendingLimitRows(supabase, candidateIds, linkedMemberIds);
+    const { effective: effectiveLimits } = aggregateLinkedLimitRows(limitRows, canonicalId, primaryMemberId);
 
     return res.status(200).json({
       success: true,
@@ -262,18 +390,36 @@ async function handleUpdate(req, res) {
   const supabase = getSupabase();
 
   try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const rawSessionInput = body.session_limit !== undefined ? body.session_limit : body.buy_in_limit;
+    const rawTimeInput = body.time_limit_hours !== undefined ? body.time_limit_hours : body.session_duration_limit;
+
+    // If both aliases were sent simultaneously, validate both and keep the stricter (smaller) cap
+    if (body.time_limit_hours !== undefined && body.session_duration_limit !== undefined) {
+      const altTime = parseOptionalLimit(body.session_duration_limit, 'Session Duration Limit', MAX_TIME_LIMIT_HOURS);
+      if (altTime.error) {
+        return res.status(400).json({ success: false, error: { code: 'INVALID_LIMIT', message: altTime.error } });
+      }
+    }
+    if (body.session_limit !== undefined && body.buy_in_limit !== undefined) {
+      const altBuyIn = parseOptionalLimit(body.buy_in_limit, 'Buy-In Limit', MAX_MONEY_LIMIT);
+      if (altBuyIn.error) {
+        return res.status(400).json({ success: false, error: { code: 'INVALID_LIMIT', message: altBuyIn.error } });
+      }
+    }
+
     const fieldSpecs = [
-      ['daily_limit', 'Daily Limit'],
-      ['weekly_limit', 'Weekly Limit'],
-      ['monthly_limit', 'Monthly Limit'],
-      ['session_limit', 'Session Limit'],
-      ['loss_limit', 'Loss Limit'],
-      ['time_limit_hours', 'Time Limit Hours']
+      ['daily_limit', 'Daily Limit', body.daily_limit],
+      ['weekly_limit', 'Weekly Limit', body.weekly_limit],
+      ['monthly_limit', 'Monthly Limit', body.monthly_limit],
+      ['session_limit', 'Session Limit', rawSessionInput],
+      ['loss_limit', 'Loss Limit', body.loss_limit],
+      ['time_limit_hours', 'Time Limit Hours', rawTimeInput]
     ];
 
     const parsed = {};
-    for (const [key, label] of fieldSpecs) {
-      const check = parseOptionalLimit(req.body?.[key], label, key === 'time_limit_hours' ? MAX_TIME_LIMIT_HOURS : MAX_MONEY_LIMIT);
+    for (const [key, label, rawValue] of fieldSpecs) {
+      const check = parseOptionalLimit(rawValue, label, key === 'time_limit_hours' ? MAX_TIME_LIMIT_HOURS : MAX_MONEY_LIMIT);
       if (check.error) {
         return res.status(400).json({
           success: false,
@@ -283,15 +429,34 @@ async function handleUpdate(req, res) {
       parsed[key] = check.value;
     }
 
-    const enabled = req.body?.enabled !== undefined ? Boolean(req.body.enabled) : true;
+    if (body.time_limit_hours !== undefined && body.session_duration_limit !== undefined) {
+      const altVal = parseOptionalLimit(body.session_duration_limit, 'Session Duration Limit', MAX_TIME_LIMIT_HOURS).value;
+      if (altVal !== null && (parsed.time_limit_hours === null || altVal < parsed.time_limit_hours)) {
+        parsed.time_limit_hours = altVal;
+      }
+    }
+    if (body.session_limit !== undefined && body.buy_in_limit !== undefined) {
+      const altVal = parseOptionalLimit(body.buy_in_limit, 'Buy-In Limit', MAX_MONEY_LIMIT).value;
+      if (altVal !== null && (parsed.session_limit === null || altVal < parsed.session_limit)) {
+        parsed.session_limit = altVal;
+      }
+    }
+
+    const enabled = body.enabled !== undefined
+      ? Boolean(body.enabled)
+      : body.alerts_enabled !== undefined
+      ? Boolean(body.alerts_enabled)
+      : true;
+    const alertsEnabled = body.alerts_enabled !== undefined ? Boolean(body.alerts_enabled) : enabled;
 
     let targetPlayerId = null;
     let targetMemberId = null;
     let candidateIds = [];
+    let linkedMemberIds = [];
 
     if (caller.mode === 'staff') {
       const staffVenueId = caller.staff?.venue_id ?? null;
-      if (req.body?.venue_id && denyCrossVenue(res, caller.staff, { venue_id: req.body.venue_id }, 'Limits')) {
+      if (body.venue_id && denyCrossVenue(res, caller.staff, { venue_id: body.venue_id }, 'Limits')) {
         return;
       }
       if (staffVenueId === null || staffVenueId === undefined || staffVenueId === '') {
@@ -301,7 +466,7 @@ async function handleUpdate(req, res) {
         });
       }
 
-      const rawTarget = req.body?.member_id || req.body?.player_id;
+      const rawTarget = body.member_id || body.player_id;
       if (!rawTarget) {
         return res.status(400).json({
           success: false,
@@ -319,27 +484,27 @@ async function handleUpdate(req, res) {
       targetPlayerId = resolved.canonicalId;
       targetMemberId = resolved.member.id;
       candidateIds = resolved.candidateIds;
+      linkedMemberIds = resolved.linkedMemberIds || [];
     } else {
       targetPlayerId = caller.user.id;
-      candidateIds = [caller.user.id];
+      linkedMemberIds = await resolvePlayerLinkedMemberIds(supabase, caller.user.id);
+      candidateIds = Array.from(new Set([String(caller.user.id), ...linkedMemberIds]));
+      targetMemberId = linkedMemberIds[0] || null;
     }
 
-    // Enforce 24-hour cooling-off period on any limit increase or disabling
-    const { data: existingRows, error: existingErr } = await supabase
-      .from('commander_spending_limits')
-      .select('*')
-      .in('player_id', candidateIds)
-      .limit(5);
+    // Enforce 24-hour cooling-off period across ALL linked rows (user.id AND member.id)
+    const existingRows = await fetchLinkedSpendingLimitRows(supabase, candidateIds, linkedMemberIds);
+    const { effective: existingStrictest, hasActiveRow, latestChangedMs } = aggregateLinkedLimitRows(
+      existingRows,
+      targetPlayerId,
+      targetMemberId
+    );
 
-    if (existingErr && existingErr.code !== 'PGRST116') throw existingErr;
-
-    const existing = Array.isArray(existingRows) ? existingRows[0] || null : (existingRows || null);
-    if (existing && isLimitRelaxation(existing, parsed, enabled)) {
-      const lastChangedIso = existing.updated_at || existing.created_at;
-      const lastChangedMs = lastChangedIso ? new Date(lastChangedIso).getTime() : NaN;
+    if (hasActiveRow && isLimitRelaxation(existingStrictest, hasActiveRow, parsed, enabled)) {
       const coolingMs = LIMIT_RELAXATION_COOLING_HOURS * 60 * 60 * 1000;
-      if (Number.isFinite(lastChangedMs) && Date.now() - lastChangedMs < coolingMs) {
-        const remainingHours = Math.max(1, Math.ceil((coolingMs - (Date.now() - lastChangedMs)) / (60 * 60 * 1000)));
+      const effectiveChangedMs = Number.isFinite(latestChangedMs) ? latestChangedMs : Date.now();
+      if (Date.now() - effectiveChangedMs < coolingMs) {
+        const remainingHours = Math.max(1, Math.ceil((coolingMs - (Date.now() - effectiveChangedMs)) / (60 * 60 * 1000)));
         return res.status(400).json({
           success: false,
           error: {
@@ -350,27 +515,69 @@ async function handleUpdate(req, res) {
       }
     }
 
-    const { data: limits, error } = await supabase
-      .from('commander_spending_limits')
-      .upsert({
-        player_id: targetPlayerId,
-        // Room members have no platform profile; the row is tied to the member
-        // (migration 20261207210000_commander_rg_rows_for_room_members.sql).
-        member_id: targetMemberId,
-        ...parsed,
-        enabled,
-        updated_at: new Date().toISOString()
-      }, {
-        onConflict: 'player_id'
-      })
-      .select()
-      .maybeSingle();
+    const nowIso = new Date().toISOString();
+    // Atomically upsert ALL linked player/member keys so a desk-created member.id row
+    // and a linked user.id row can never diverge or bypass each other (C-13).
+    const keysToUpsert = [];
+    const seenUpsertKeys = new Set();
+    const pushKey = (k) => {
+      const clean = k ? String(k).trim() : '';
+      if (clean && !seenUpsertKeys.has(clean)) {
+        seenUpsertKeys.add(clean);
+        keysToUpsert.push(clean);
+      }
+    };
+    const requestedMemberFirst = Boolean(caller.mode === 'staff' && body.member_id && targetMemberId);
+    if (requestedMemberFirst) {
+      pushKey(targetPlayerId);
+      for (const mid of linkedMemberIds) {
+        if (String(mid) !== String(targetMemberId)) pushKey(mid);
+      }
+      for (const ex of existingRows) {
+        if (ex?.player_id && String(ex.player_id) !== String(targetMemberId)) pushKey(ex.player_id);
+      }
+      // Remove and re-push targetMemberId at the tail so the primary requested member upsert runs last
+      const idx = keysToUpsert.indexOf(String(targetMemberId));
+      if (idx >= 0) keysToUpsert.splice(idx, 1);
+      keysToUpsert.push(String(targetMemberId));
+    } else {
+      for (const mid of linkedMemberIds) {
+        if (String(mid) !== String(targetPlayerId)) pushKey(mid);
+      }
+      for (const ex of existingRows) {
+        if (ex?.player_id && String(ex.player_id) !== String(targetPlayerId)) pushKey(ex.player_id);
+      }
+      pushKey(targetPlayerId);
+    }
 
-    if (error) throw error;
+    let limits = null;
+    for (const pidKey of keysToUpsert) {
+      const { data: savedRow, error: upsertErr } = await supabase
+        .from('commander_spending_limits')
+        .upsert({
+          player_id: pidKey,
+          member_id: targetMemberId,
+          ...parsed,
+          enabled,
+          updated_at: nowIso
+        }, {
+          onConflict: 'player_id'
+        })
+        .select()
+        .maybeSingle();
+      if (upsertErr) throw upsertErr;
+      limits = savedRow;
+    }
+
+    const synchronizedResponse = formatSynchronizedLimits(
+      { ...(limits || {}), ...parsed, enabled, alerts_enabled: alertsEnabled },
+      targetPlayerId,
+      targetMemberId
+    );
 
     return res.status(200).json({
       success: true,
-      data: { limits }
+      data: { limits: synchronizedResponse }
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

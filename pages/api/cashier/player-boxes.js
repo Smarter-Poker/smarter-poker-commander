@@ -25,6 +25,7 @@ import {
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
+import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../src/lib/commander/dualCustody';
 
 const VALID_ACTIONS = ['deposit', 'withdraw', 'close'];
 const MIN_BOX_AMOUNT = 0.01;
@@ -183,19 +184,27 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardStaff(req, res);
-    if (!staff) return;
+    const terminalStaff = await guardStaff(req, res);
+    if (!terminalStaff) return;
+    let staff = terminalStaff;
+    if (req.method !== 'GET') {
+      const resolved = await resolveApprovingStaff(req, terminalStaff);
+      if (resolved.error) {
+        return res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
+      }
+      staff = resolved.staff;
+    }
     if (denyUnlessRole(res, staff, CASHIER_ROLES, 'Player Boxes')) return;
     // Cage money asks for the second factor when the role's policy row is ON
     // (all Commander rows installed OFF; 2026-12-11, security lane X3).
     if (req.method !== 'GET' && !(await guardCageSecondFactor(req, res, staff))) return;
 
-    const venue_id = (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) || staff.venue_id;
+    const venue_id = (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) || terminalStaff.venue_id;
     if (!venue_id) {
       return res.status(400).json({ success: false, error: 'Venue ID Required' });
     }
 
-    if (denyCrossVenue(res, staff, { venue_id }, 'Player Chip Vault')) return;
+    if (denyCrossVenue(res, terminalStaff, { venue_id }, 'Player Chip Vault')) return;
 
     const supabase = getSupabase();
 
@@ -381,9 +390,36 @@ export default async function handler(req, res) {
         error: 'This Box Has A Name Only. Confirm The Player\'s Identity First.',
       });
     }
-    const confirmedIdentityTag = nameOnlyBox && identityConfirmed && (movesMoneyOut || attachesMember)
-      ? { identity_confirmed_by: actor }
-      : {};
+    if ((action === 'withdraw' || action === 'close') && matchIndex < 0) {
+      return res.status(404).json({ success: false, error: 'Player Box Not Found' });
+    }
+
+    const mutationAmountForApproval = action === 'close'
+      ? roundMoney(Number(foundBox?.balance) || 0)
+      : parsedAmount;
+    const boxApproval = {};
+    if (await refuseWithoutDualCustody(supabase, res, {
+      venueId: venue_id,
+      amount: mutationAmountForApproval,
+      actorStaff: staff,
+      terminalStaff,
+      req,
+      what: action === 'withdraw'
+        ? 'A Player Box Withdrawal'
+        : action === 'close'
+        ? 'A Player Box Closeout'
+        : 'A Player Box Deposit',
+      inclusive: true,
+      approvalOut: boxApproval,
+    })) return;
+
+    const confirmedIdentityTag = {
+      ...(nameOnlyBox && identityConfirmed && (movesMoneyOut || attachesMember)
+        ? { identity_confirmed_by: actor }
+        : {}),
+      ...(boxApproval.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}),
+      ...(boxApproval.approver_id ? { dual_custody_approver_id: boxApproval.approver_id } : {}),
+    };
     const nextBoxes = [...currentBoxes];
     let updatedBox = null;
     let newEntry = null;
@@ -631,6 +667,8 @@ export default async function handler(req, res) {
           amount: loggedAmount,
           balance_after: updatedBox.balance,
           ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+          ...(boxApproval.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}),
+          ...(boxApproval.approver_id ? { dual_custody_approver_id: boxApproval.approver_id } : {}),
         },
       });
       if (logInsertErr) {

@@ -12,7 +12,8 @@ export const COMP_RATIO_THRESHOLDS = Object.freeze({
 export const ALLOWED_OUTREACH_CHANNELS = Object.freeze(['in_app', 'sms', 'email']);
 export const CHURN_WINBACK_CAMPAIGN_KIND = 'churn_winback';
 export const WINBACK_COOLDOWN_DAYS = 7;
-export const MAX_WINBACK_COMP_AMOUNT = 10000;
+export const MAX_WINBACK_COMP_AMOUNT = 500;
+export const WINBACK_DUAL_CUSTODY_THRESHOLD = 50;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -442,6 +443,7 @@ export default {
   CHURN_WINBACK_CAMPAIGN_KIND,
   WINBACK_COOLDOWN_DAYS,
   MAX_WINBACK_COMP_AMOUNT,
+  WINBACK_DUAL_CUSTODY_THRESHOLD,
   computeCompToRevenueRatio,
   isChurnWinbackRow,
   extractOutreachMemberKeys,

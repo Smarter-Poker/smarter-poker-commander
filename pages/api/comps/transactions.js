@@ -11,6 +11,15 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { canDo } from '../../../src/lib/commander/promotionRoles';
+import {
+  checkPlayerSelfExclusion,
+  evaluateMemberExclusionRecord,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
+import { refuseCompSelfDealing } from '../../../src/lib/commander/promotionCompliance';
+
+const TOMBSTONE_NOTE_RE = /\[LAWFUL-ERASURE-TOMBSTONE:/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 2026-12-10 (lane CMD-C): the same ceiling CMD-B put on one comp award in
 // comps/balances. This route is a second door to the same balance and had none.
@@ -30,6 +39,8 @@ export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const staffAuth = await guardWriteStaff(req, res);
@@ -156,7 +167,14 @@ async function listTransactions(req, res) {
 
 async function createTransaction(req, res, terminalStaff) {
   try {
-    const { venue_id, player_id, amount, description } = req.body || {};
+    const {
+      venue_id,
+      player_id: rawBodyPlayerId,
+      member_id: rawBodyMemberId,
+      amount,
+      description,
+    } = req.body || {};
+    const player_id = rawBodyPlayerId || rawBodyMemberId;
 
     if (!venue_id || !player_id || amount === undefined) {
       return res.status(400).json({ success: false, error: 'Venue ID, Player ID, And Amount Are Required' });
@@ -201,6 +219,83 @@ async function createTransaction(req, res, terminalStaff) {
         success: false,
         error: 'Comp Issuance Requires Owner, Manager, Or Dual Rate Role',
       });
+    }
+
+    // Resolve target member record (if any) at this venue for H-12 RG / tombstone / C-06 self-dealing guards
+    const rawMemberId = req.body?.member_id ? String(req.body.member_id).trim() : '';
+    const cleanPlayerId = String(player_id).trim();
+    let targetMember = null;
+    if (rawMemberId && UUID_RE.test(rawMemberId)) {
+      const { data: mById, error: mByIdErr } = await getSupabase()
+        .from('commander_members')
+        .select('id, venue_id, user_id, first_name, last_name, membership_status, notes')
+        .eq('venue_id', venue_id)
+        .eq('id', rawMemberId)
+        .maybeSingle();
+      if (mByIdErr) throw mByIdErr;
+      targetMember = mById || null;
+    }
+    if (!targetMember && UUID_RE.test(cleanPlayerId)) {
+      const { data: mRows, error: mErr } = await getSupabase()
+        .from('commander_members')
+        .select('id, venue_id, user_id, first_name, last_name, membership_status, notes')
+        .eq('venue_id', venue_id)
+        .or(`id.eq.${cleanPlayerId},user_id.eq.${cleanPlayerId}`)
+        .limit(2);
+      if (mErr && String(mErr.code || '') !== '42703') throw mErr;
+      if (Array.isArray(mRows) && mRows.length > 0) targetMember = mRows[0];
+    }
+
+    if (targetMember) {
+      const notesStr = String(targetMember.notes || '');
+      const isTombstoned = TOMBSTONE_NOTE_RE.test(notesStr)
+        || (String(targetMember.first_name || '').trim().toUpperCase() === 'REDACTED'
+          && String(targetMember.last_name || '').trim().toUpperCase() === 'ERASURE');
+      if (isTombstoned) {
+        return res.status(403).json({
+          success: false,
+          code: 'MEMBER_ERASED',
+          error: 'Cannot Issue Comps To A Lawfully Erased Member Record',
+        });
+      }
+      const memberVerdict = evaluateMemberExclusionRecord({ member: targetMember });
+      if (memberVerdict.excluded) {
+        return res.status(403).json({
+          success: false,
+          code: 'SELF_EXCLUDED',
+          error: 'Cannot Issue Comps To Self-Excluded, Banned, Or Suspended Patron',
+        });
+      }
+    }
+
+    const rgVerdict = await checkPlayerSelfExclusion(getSupabase(), {
+      venueId: venue_id,
+      playerId: targetMember?.user_id || cleanPlayerId,
+      memberId: targetMember?.id || (UUID_RE.test(rawMemberId) ? rawMemberId : null),
+    });
+    if (rgVerdict.unavailable) {
+      return res.status(503).json({
+        success: false,
+        code: 'EXCLUSION_CHECK_UNAVAILABLE',
+        error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+      });
+    }
+    if (rgVerdict.excluded) {
+      return res.status(403).json({
+        success: false,
+        code: 'SELF_EXCLUDED',
+        error: 'Active Self-Exclusion Or Ban On File - Cannot Issue Comps',
+      });
+    }
+
+    if (await refuseCompSelfDealing(getSupabase(), req, res, {
+      venueId: venue_id,
+      actorStaff: staff,
+      terminalStaff: terminalStaff && terminalStaff !== true ? terminalStaff : null,
+      targetMember,
+      targetPlayerId: cleanPlayerId,
+    })) {
+      return;
     }
 
     const { data, error } = await getSupabase().rpc('issue_manual_comp', {

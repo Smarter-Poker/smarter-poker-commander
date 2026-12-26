@@ -25,6 +25,17 @@ function getSupabase() {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TABLE_PREFIX_RE = /^\[Table\s+([^\]]+)\]\s*/i;
 const WITNESSES_TAG_RE = /\n?\[Witnesses:\s*([^\]]+)\]\s*$/i;
+const CSV_FORMULA_PREFIX_RE = /^\s*[=+\-@\t\r]/;
+
+export function escapeCsvCell(val) {
+  if (val === null || val === undefined) return '';
+  const raw = String(val);
+  const safe = CSV_FORMULA_PREFIX_RE.test(raw) ? `'${raw}` : raw;
+  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== raw) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
 export const VALID_INCIDENT_TYPES = [
   'dispute',
   'rules_violation',
@@ -156,15 +167,14 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // H-14: Both reading and filing Incident Reports require INCIDENT_ROLES (floor, security, manager, owner, admin, dualrate)
+    if (denyUnlessRole(res, staff, INCIDENT_ROLES, 'Incident Reports')) return;
 
     const supabase = getSupabase();
 
     try {
       if (req.method === 'GET') {
-        // The Incidents screen is for floor, security and managers; a cashier or
-        // dealer session must not read the incident book through the route.
-        if (denyUnlessRole(res, staff, INCIDENT_ROLES, 'Incident Reports')) return;
-        const { venue_id, status = 'all', limit: rawLimit = '100' } = req.query;
+        const { venue_id, status = 'all', limit: rawLimit = '100', format } = req.query;
         if (venue_id !== undefined && venue_id !== '') {
           if (denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
         }
@@ -186,6 +196,32 @@ export default async function handler(req, res) {
         }
 
         const incidents = await enrichIncidents(supabase, staff.venue_id, data || []);
+        if (String(format || '').toLowerCase() === 'csv') {
+          const csvHeader = [
+            'ID', 'Created At', 'Type', 'Severity', 'Status', 'Table',
+            'Reported By', 'Players Involved', 'Description', 'Action Taken', 'Witnesses',
+          ];
+          const csvLines = [
+            csvHeader.map(escapeCsvCell).join(','),
+            ...incidents.map((inc) => [
+              inc.id || '',
+              inc.created_at || '',
+              inc.incident_type || '',
+              inc.severity || '',
+              inc.incident_status || '',
+              inc.table_number || '',
+              inc.reported_by_name || '',
+              Array.isArray(inc.players_involved) ? inc.players_involved.join('; ') : '',
+              inc.description || '',
+              inc.action_taken || '',
+              inc.witnesses || '',
+            ].map(escapeCsvCell).join(',')),
+          ];
+          res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Content-Disposition', `attachment; filename="incidents_${staff.venue_id}.csv"`);
+          return res.status(200).send(csvLines.join('\n'));
+        }
         return res.status(200).json({ success: true, data: { incidents } });
       }
 

@@ -55,7 +55,7 @@ function getSupabase() {
 const VALID_METHODS = CASH_TX_PAYMENT_METHODS
   .filter((m) => m === 'cash' || m === 'card' || m === 'comp')
   .concat('time_balance');
-const MAX_PAYMENT_AMOUNT = 100000;
+export const MAX_PAYMENT_AMOUNT = 10000;
 const MAX_NOTES_LENGTH = 500;
 
 // Auth: STAFF_WRITE - accepts PIN-authenticated staff terminals and owner JWT sessions
@@ -75,9 +75,16 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
+    // Resolve effective acting staff (after any PIN override) BEFORE running Cage 2FA (H-09)
+    const resolvedActor = await resolveVerifiedActor(req, staff);
+    if (resolvedActor.error) {
+      return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
+    }
+    const actorStaff = resolvedActor.staff;
+
     // Cage money asks for the second factor when the role's policy row is ON
     // (all Commander rows installed OFF; matching cashier/fills/buyin/checkout).
-    if (!(await guardCageSecondFactor(req, res, staff))) return;
+    if (!(await guardCageSecondFactor(req, res, actorStaff))) return;
 
     try {
       const { id } = req.query;
@@ -127,18 +134,16 @@ export default async function handler(req, res) {
       // No time billing writes into a business day Close Day has filed (O-6).
       if (await refuseIfDayClosed(getSupabase(), res, session.venue_id)) return;
 
-      // Derive actor exclusively from verified staff session or signed override (never raw req.body)
-      const resolvedActor = await resolveVerifiedActor(req, staff);
-      if (resolvedActor.error) {
-        return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
+      // H-16: Enforce session paid balance ceiling (<= $10,000)
+      const currentPaidTotal = Number(session.amount_paid) || 0;
+      if (Math.round((currentPaidTotal + parsedAmount) * 100) / 100 > MAX_PAYMENT_AMOUNT) {
+        return res.status(400).json({
+          success: false,
+          code: 'SESSION_BALANCE_CEILING_EXCEEDED',
+          error: `Session Paid Total Cannot Exceed $${MAX_PAYMENT_AMOUNT.toLocaleString()}`,
+        });
       }
-      const actorStaff = resolvedActor.staff;
-      // 2026-12-10 route audit (CMD-B): this takes a payment into the drawer,
-      // or pays the session out of the member's comp balance or prepaid
-      // minutes, and it answered any staff session. Time Billing is a cage
-      // screen (owner, manager, dual rate, cashier), so the route asks for the
-      // roles that may take cage money. The role judged is the person who
-      // approved when a PIN override is sent, as for the cage.
+
       if (!hasRole(actorStaff, CASHIER_ROLES)) {
         return res.status(403).json({ success: false, error: 'Taking A Time Billing Payment Is Not Available For Your Role' });
       }

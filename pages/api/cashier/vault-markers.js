@@ -23,6 +23,7 @@ import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
+import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../src/lib/commander/dualCustody';
 import {
   DEFAULT_MEMBER_MARKER_LIMIT_USD,
   MANAGER_SIGNOFF_ROLES,
@@ -407,21 +408,29 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff =
+    const terminalStaff =
       req.method === 'GET'
         ? await guardStaff(req, res)
         : await guardWriteStaff(req, res);
-    if (!staff) return;
+    if (!terminalStaff) return;
+    let staff = terminalStaff;
+    if (req.method !== 'GET') {
+      const resolved = await resolveApprovingStaff(req, terminalStaff);
+      if (resolved.error) {
+        return res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
+      }
+      staff = resolved.staff;
+    }
     if (denyUnlessRole(res, staff, CASHIER_ROLES, 'The Vault')) return;
     if (req.method !== 'GET' && !(await guardCageSecondFactor(req, res, staff))) return;
 
     const venue_id =
-      (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) || staff.venue_id;
+      (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) || terminalStaff.venue_id;
     if (!venue_id) {
       return res.status(400).json({ success: false, error: 'Venue ID Required' });
     }
 
-    if (denyCrossVenue(res, staff, { venue_id }, 'Vault And Markers')) return;
+    if (denyCrossVenue(res, terminalStaff, { venue_id }, 'Vault And Markers')) return;
 
     const supabase = getSupabase();
     const { timeZone: venueTimeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venue_id);
@@ -506,6 +515,17 @@ export default async function handler(req, res) {
     let responseExtras = {};
 
     if (action === 'update_vault') {
+      const vaultApproval = {};
+      if (await refuseWithoutDualCustody(supabase, res, {
+        venueId: venue_id,
+        amount: 0,
+        actorStaff: staff,
+        terminalStaff,
+        req,
+        what: 'A Main Vault Inventory Overwrite',
+        forceDualCustody: true,
+        approvalOut: vaultApproval,
+      })) return;
       const vaultOut = buildUpdateVaultMutation({
         body,
         venue_id,
@@ -524,7 +544,11 @@ export default async function handler(req, res) {
       auditTargetType = vaultOut.auditTargetType;
       auditTargetId = vaultOut.auditTargetId;
       auditTargetName = vaultOut.auditTargetName;
-      auditMetadata = vaultOut.auditMetadata;
+      auditMetadata = {
+        ...vaultOut.auditMetadata,
+        ...(vaultApproval.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}),
+        ...(vaultApproval.approver_id ? { dual_custody_approver_id: vaultApproval.approver_id } : {}),
+      };
       responseExtras = vaultOut.responseExtras;
     } else if (action === 'reconcile_drop') {
       const dropOut = await buildReconcileDropMutation({
