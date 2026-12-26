@@ -3,7 +3,7 @@
  * End-Of-Shift Signed Scan Reconciliation Report UI (JSON, Signed CSV, Printable PDF).
  * Calls GET /api/commander/reports/scan-reconciliation.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -14,8 +14,11 @@ export default function SignedScanReconciliationPanel({ venueId }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [report, setReport] = useState(null);
+  const reqSeqRef = useRef(0);
 
-  const loadReport = useCallback(async (windowHours = hours) => {
+  const loadReport = useCallback(async (windowHours = hours, signal = undefined) => {
+    const seq = ++reqSeqRef.current;
+    const isCurrent = () => !signal?.aborted && seq === reqSeqRef.current;
     setLoading(true);
     setError('');
     try {
@@ -26,8 +29,12 @@ export default function SignedScanReconciliationPanel({ venueId }) {
         to: to.toISOString(),
         ...(venueId ? { venue_id: String(venueId) } : {}),
       });
-      const res = await commanderFetch(`/api/commander/reports/scan-reconciliation?${qs.toString()}`);
+      const res = await commanderFetch(
+        `/api/commander/reports/scan-reconciliation?${qs.toString()}`,
+        signal ? { signal } : {}
+      );
       const json = await res.json().catch(() => null);
+      if (!isCurrent()) return;
       if (!res.ok || !json?.success) {
         const msg = typeof json?.error === 'string'
           ? json.error
@@ -36,15 +43,18 @@ export default function SignedScanReconciliationPanel({ venueId }) {
         return;
       }
       setReport(json.data || null);
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       setError('Network Error Loading Signed Scan Reconciliation');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [hours, venueId]);
 
   useEffect(() => {
-    loadReport(hours);
+    const ctrl = new AbortController();
+    loadReport(hours, ctrl.signal);
+    return () => ctrl.abort();
   }, [hours, loadReport]);
 
   const handleDownloadCsv = async () => {

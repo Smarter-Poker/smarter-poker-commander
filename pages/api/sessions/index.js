@@ -13,6 +13,10 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { resolveMemberUserId } from '../../../src/lib/commander/resolveMemberUserId';
+import {
+  checkPlayerSelfExclusion,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -92,7 +96,7 @@ async function handleGet(req, res, staff, user) {
       query = query.eq('player_id', user.id);
     }
 
-    if (status) {
+    if (status && status !== 'all') {
       query = query.eq('status', status);
     }
 
@@ -176,6 +180,33 @@ async function handlePost(req, res, staff, user) {
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Either player_id Or player_name Is Required' }
       });
+    }
+
+    // Fail-closed Responsible Gaming self-exclusion gate on BOTH self-service and staff check-ins
+    if (player_id || member_id) {
+      const exclusion = await checkPlayerSelfExclusion(getSupabase(), {
+        venueId: venue_id,
+        playerId: player_id || null,
+        memberId: member_id || null,
+      });
+      if (!exclusion || exclusion.unavailable) {
+        return res.status(503).json({
+          success: false,
+          error: {
+            code: 'EXCLUSION_CHECK_UNAVAILABLE',
+            message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+          },
+        });
+      }
+      if (exclusion.excluded) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'SELF_EXCLUDED',
+            message: 'Session Check-In Blocked By Active Responsible Gaming Self-Exclusion',
+          },
+        });
+      }
     }
 
     // Check if player already has an active session at this venue

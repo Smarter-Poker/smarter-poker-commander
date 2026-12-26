@@ -2148,7 +2148,10 @@ export default function TabletDisplay() {
                             setSeatScanOpen(true);
                         }}
                         onSessionUpdated={() => {
-                            try { broadcastChange('sessions'); } catch { /* non-fatal */ }
+                            try {
+                                broadcastChange('sessions');
+                                broadcastChange('tables');
+                            } catch { /* non-fatal */ }
                             fetchData();
                         }}
                     />

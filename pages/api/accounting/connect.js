@@ -5,11 +5,14 @@
  * this with the staff session header and then sends the browser there; with
  * `redirect=1` the route answers the 302 itself.
  */
+import crypto from 'node:crypto';
 import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { signOAuthState } from '../../../src/lib/commander/accountingTokens';
 import { accountingProviders, isProviderId, sendError, venueIdFrom } from '../../../src/lib/commander/accountingServer';
+
+export const ACCOUNTING_OAUTH_NONCE_COOKIE = 'commander_acct_oauth_nonce';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -32,7 +35,13 @@ export default async function handler(req, res) {
   }
 
   try {
-    const state = signOAuthState({ venueId, provider, staffId: staff.id });
+    const nonce = `cb_${crypto.randomBytes(16).toString('base64url')}`;
+    const state = signOAuthState({ venueId, provider, staffId: staff.id, nonce });
+    const secureFlag = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+    res.setHeader(
+      'Set-Cookie',
+      `${ACCOUNTING_OAUTH_NONCE_COOKIE}=${encodeURIComponent(nonce)}; Path=/api/commander/accounting; Max-Age=600; HttpOnly; SameSite=Lax${secureFlag}`
+    );
     const url = impl.authorizeUrl(state);
     if (String(req.query?.redirect || '') === '1') {
       res.setHeader('Location', url);

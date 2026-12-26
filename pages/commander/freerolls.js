@@ -315,7 +315,7 @@ export default function FreerollsManagement() {
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [staff?.venue_id, freerolls, expandedId, qualifications, showToast]);
+  }, [staff?.venue_id, freerolls, expandedId, qualifications, showToast, fetchQualifications]);
   const [qualsLoadingId, setQualsLoadingId] = useState(null);
   const [rosterErrors, setRosterErrors] = useState({});
   const [offlineCacheBanner, setOfflineCacheBanner] = useState({});
@@ -492,102 +492,6 @@ export default function FreerollsManagement() {
     setExpandedId(match.id);
     fetchQualifications(match.id);
   }, [router.isReady, router.query.freeroll_id, freerolls, fetchQualifications]);
-
-  /* ── Direct Member QR Scan on Freerolls -> Resolve Qualification & PATCH Check-In ── */
-  useEffect(() => {
-    const vid = staff?.venue_id || null;
-    if (!vid) return undefined;
-    const onHardwareScan = async (event) => {
-      if (event?.defaultPrevented) return;
-      const parsed = event?.detail;
-      if (!isMemberCardScan(parsed)) return;
-      const code = parsed.code || parsed.raw;
-      if (!code) return;
-      event.preventDefault();
-      try {
-        const res = await commanderFetch('/api/commander/members/scan', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
-        });
-        const json = await readJson(res);
-        const member = apiData(json).member;
-        if (!res.ok || !json?.success || !member?.id) {
-          playScanTone('error');
-          showToast('error', extractError(json, 'Member Card Not Recognized'));
-          return;
-        }
-        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
-        const targetFr = freerolls.find((f) => f.id === expandedId)
-          || freerolls.find((f) => ['active', 'qualifying', 'upcoming', 'running'].includes(String(f.status || '').toLowerCase()))
-          || freerolls[0];
-        if (!targetFr?.id) {
-          playScanTone('alert');
-          showToast('error', 'No Active Freeroll Found To Check In Player');
-          return;
-        }
-        setExpandedId(targetFr.id);
-
-        let roster = Array.isArray(qualifications[targetFr.id]) ? qualifications[targetFr.id] : null;
-        if (!roster) {
-          const qualsRes = await commanderFetch(
-            `/api/commander/freerolls/${encodeURIComponent(targetFr.id)}/qualifications`
-          );
-          const qualsJson = await readJson(qualsRes);
-          if (!apiFailed(qualsRes, qualsJson)) {
-            roster = asArray(apiData(qualsJson).qualifications);
-            setQualifications((prev) => ({ ...prev, [targetFr.id]: roster }));
-          } else {
-            roster = [];
-          }
-        }
-        const memberUserId = member.user_id != null ? String(member.user_id) : null;
-        const memberId = member.id != null ? String(member.id) : null;
-        const matchedQual = roster.find((q) => {
-          const pid = q?.player_id != null ? String(q.player_id) : null;
-          return Boolean(pid && ((memberUserId && pid === memberUserId) || (memberId && pid === memberId)));
-        });
-        if (!matchedQual?.id) {
-          playScanTone('error');
-          showToast('error', `${fullName} Is Not On The Roster For ${targetFr.name}`);
-          return;
-        }
-
-        const checkRes = await commanderFetch(
-          `/api/commander/freerolls/${encodeURIComponent(targetFr.id)}/qualifications`,
-          {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'kiosk_check_in',
-              qualification_id: matchedQual.id,
-            }),
-          }
-        );
-        const checkJson = await readJson(checkRes);
-        if (!checkRes.ok || !checkJson?.success) {
-          playScanTone('error');
-          showToast('error', extractError(checkJson, `${fullName} Could Not Be Checked Into ${targetFr.name}`));
-          return;
-        }
-        playScanTone('success');
-        recordScanTelemetry({
-          venueId: vid,
-          eventType: 'freeroll_qr_checkin',
-          message: `Freeroll QR Check-In: ${fullName} -> ${targetFr.name}`,
-          memberId: member.id,
-        });
-        broadcastChange('freerolls');
-        showToast('success', `Checked In ${fullName} For ${targetFr.name}`);
-        fetchQualifications(targetFr.id, true);
-      } catch {
-        playScanTone('error');
-        showToast('error', 'Network Error Checking In Freeroll Qualifier');
-      }
-    };
-    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [staff?.venue_id, freerolls, expandedId, qualifications, showToast, fetchQualifications]);
 
   /* ── Member Autocomplete for Add Player ── */
   useEffect(() => {

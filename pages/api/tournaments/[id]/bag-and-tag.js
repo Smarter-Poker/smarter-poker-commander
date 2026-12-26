@@ -48,6 +48,7 @@ import {
   broadcastTableSync,
 } from '../../../../src/lib/commander/tableTabletAuth';
 import { chipCountRefusal, overrideMarker } from '../../../../src/lib/commander/chipCountRefusal';
+import { isEnterableStaffPin } from '../../../../src/lib/commander/staffPinRules';
 
 let _supabase = null;
 function getSupabase() {
@@ -311,7 +312,7 @@ async function handleBagPhotoProof(req, res, tournamentId) {
   }
   const verifiedChips = Math.max(0, Math.round(Number.isFinite(parsedChips) ? parsedChips : 0));
 
-  const rawPhotoRef = body.photo_proof_ref ?? proofObj.photo_proof_ref ?? body.bag_photo_ref ?? proofObj.bag_photo_ref;
+  const rawPhotoRef = body.photo_proof_ref ?? proofObj.photo_proof_ref ?? body.bag_photo_ref ?? proofObj.bag_photo_ref ?? body.photo_data_url ?? proofObj.photo_data_url ?? body.bag_photo_data_url ?? proofObj.bag_photo_data_url;
   const photoProofRef = rawPhotoRef !== undefined && rawPhotoRef !== null && String(rawPhotoRef).trim()
     ? String(rawPhotoRef).trim().slice(0, 500)
     : null;
@@ -324,10 +325,66 @@ async function handleBagPhotoProof(req, res, tournamentId) {
   const playerPinConfirm = Boolean(
     body.player_pin_confirm ?? proofObj.player_pin_confirm ?? body.player_confirmed ?? proofObj.player_confirmed
   );
-  const explicitDualPin = body.dual_pin_verified ?? proofObj.dual_pin_verified;
-  const dualPinVerified = explicitDualPin !== undefined
-    ? Boolean(explicitDualPin)
-    : Boolean(dealerBadge && playerPinConfirm);
+
+  // Server-side staff/dealer PIN verification against commander_staff bcrypt hash (never trust client booleans or "0000")
+  const rawStaffPin = String(
+    body.dealer_pin ?? body.staff_pin ?? proofObj.dealer_pin ?? proofObj.staff_pin ?? ''
+  ).trim();
+  let verifiedPinStaff = null;
+  if (rawStaffPin) {
+    if (!isEnterableStaffPin(rawStaffPin) || rawStaffPin === '0000') {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'INVALID_STAFF_PIN', message: 'Valid Active Venue Staff Or Dealer PIN Is Required' },
+      });
+    }
+    const { data: verifiedStaffId, error: pinRpcErr } = await getSupabase()
+      .rpc('fn_verify_staff_pin', {
+        p_venue_id: String(tournament.venue_id),
+        p_pin: rawStaffPin,
+      });
+    if (pinRpcErr) {
+      console.error('[bag-and-tag] fn_verify_staff_pin error:', pinRpcErr.message || pinRpcErr);
+      return res.status(503).json({
+        success: false,
+        error: { code: 'PIN_VERIFICATION_UNAVAILABLE', message: 'Staff PIN Verification Temporarily Unavailable' },
+      });
+    }
+    if (!verifiedStaffId) {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'INVALID_STAFF_PIN', message: 'Invalid Dealer Or Staff PIN For This Venue' },
+      });
+    }
+    const { data: staffRow, error: staffRowErr } = await getSupabase()
+      .from('commander_staff')
+      .select('id, venue_id, display_name, role, is_active')
+      .eq('id', verifiedStaffId)
+      .eq('venue_id', String(tournament.venue_id))
+      .eq('is_active', true)
+      .maybeSingle();
+    if (staffRowErr) {
+      return res.status(503).json({
+        success: false,
+        error: { code: 'PIN_VERIFICATION_UNAVAILABLE', message: 'Could Not Confirm Staff Record' },
+      });
+    }
+    if (!staffRow) {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'INVALID_STAFF_PIN', message: 'Dealer Or Staff Account Is Not Active At This Venue' },
+      });
+    }
+    verifiedPinStaff = staffRow;
+  } else if (caller.access === 'device') {
+    return res.status(401).json({
+      success: false,
+      error: { code: 'STAFF_PIN_REQUIRED', message: 'Dealer Or Staff PIN Is Required To Certify Bag Photo Proof From A Table Tablet' },
+    });
+  }
+
+  const staffPinVerified = Boolean(verifiedPinStaff || (caller.access === 'staff' && caller.staff?.id));
+  const dualPinVerified = Boolean(staffPinVerified && playerPinConfirm);
 
   const capturedAt = new Date().toISOString();
   const prevMeta = (entry.metadata && typeof entry.metadata === 'object' && !Array.isArray(entry.metadata))
@@ -337,19 +394,28 @@ async function handleBagPhotoProof(req, res, tournamentId) {
     ? prevMeta.bag_photo_proof
     : {};
 
+  const resolvedDealerLabel = verifiedPinStaff?.display_name
+    || dealerBadge
+    || (caller.access === 'staff' ? (caller.staff?.display_name || caller.staff?.name || null) : null);
+
   const bagPhotoProof = {
     ...prevProof,
     bag_seal_number: bagSealNumber ?? prevProof.bag_seal_number ?? null,
     verified_chips: verifiedChips,
     photo_proof_ref: photoProofRef ?? prevProof.photo_proof_ref ?? prevProof.bag_photo_ref ?? null,
     bag_photo_ref: photoProofRef ?? prevProof.bag_photo_ref ?? prevProof.photo_proof_ref ?? null,
-    dealer_badge: dealerBadge ?? prevProof.dealer_badge ?? prevProof.dealer_verified_by ?? null,
-    dealer_verified_by: dealerBadge ?? prevProof.dealer_verified_by ?? prevProof.dealer_badge ?? null,
+    dealer_badge: resolvedDealerLabel ?? prevProof.dealer_badge ?? prevProof.dealer_verified_by ?? null,
+    dealer_verified_by: resolvedDealerLabel ?? prevProof.dealer_verified_by ?? prevProof.dealer_badge ?? null,
+    verified_staff_id: verifiedPinStaff?.id || (caller.access === 'staff' ? (caller.staff?.id || null) : null),
+    verified_staff_role: verifiedPinStaff?.role || (caller.access === 'staff' ? (caller.staff?.role || null) : null),
+    staff_pin_verified: staffPinVerified,
     player_pin_confirm: playerPinConfirm,
     player_confirmed: playerPinConfirm,
     dual_pin_verified: dualPinVerified,
     captured_at: capturedAt,
-    verified_by: caller.access === 'staff' ? (caller.staff?.id || 'staff') : `tablet:${caller.tableNumber}`,
+    verified_by: verifiedPinStaff?.id
+      ? `staff:${verifiedPinStaff.id}`
+      : (caller.access === 'staff' ? (caller.staff?.id || 'staff') : `tablet:${caller.tableNumber}`),
   };
 
   const nextMetadata = {
@@ -443,8 +509,55 @@ export default async function handler(req, res) {
     }
     if (!applyRateLimit(req, res, req.method === 'GET' ? LIMITS.read : LIMITS.write)) return;
 
-    if (req.method === 'POST' && req.body?.action === 'bag_photo_proof') {
-      return handleBagPhotoProof(req, res, req.query?.id);
+    if (req.method === 'POST') {
+      const postBody = req.body && typeof req.body === 'object' ? req.body : {};
+      const rawAction = typeof postBody.action === 'string' ? postBody.action.trim().toLowerCase() : '';
+      if (rawAction === 'bag_photo_proof') {
+        return handleBagPhotoProof(req, res, req.query?.id);
+      }
+      const PHOTO_PROOF_FIELDS = [
+        'entry_id',
+        'verified_chips',
+        'chip_count',
+        'photo_data_url',
+        'bag_photo_data_url',
+        'photo_proof_ref',
+        'bag_photo_ref',
+        'bag_photo_proof',
+        'bag_seal_number',
+        'seal_number',
+        'player_pin_confirm',
+        'player_confirmed',
+        'dual_pin_verified',
+        'dealer_pin',
+        'staff_pin',
+        'dealer_badge',
+      ];
+      const carriesPhotoProofFields = PHOTO_PROOF_FIELDS.some(
+        (k) => Object.hasOwn(postBody, k) && postBody[k] !== undefined && postBody[k] !== null
+      );
+      const isExplicitCloseDay = rawAction === 'close_day';
+      const isVerifiedLegacyCloseDay = rawAction === '' && !carriesPhotoProofFields;
+      if (!isExplicitCloseDay && !isVerifiedLegacyCloseDay) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'AMBIGUOUS_BAG_ACTION',
+            message: rawAction
+              ? `Unsupported Bag-And-Tag Action "${rawAction}". Use "bag_photo_proof" Or "close_day".`
+              : 'Single-Seat Bag Proof Payloads Must Specify action: "bag_photo_proof"; Full End-Of-Day Close Requires action: "close_day".',
+          },
+        });
+      }
+      if (isExplicitCloseDay && carriesPhotoProofFields) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'AMBIGUOUS_BAG_ACTION',
+            message: 'action: "close_day" Cannot Carry Single-Seat Photo Proof Fields',
+          },
+        });
+      }
     }
 
     const staff = await guardStaff(req, res);

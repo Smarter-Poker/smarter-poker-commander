@@ -11,6 +11,7 @@
  * /commander/exports?accounting=<provider>-connected (or -failed).
  * Nothing about the tokens or the code is logged or shown.
  */
+import crypto from 'node:crypto';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { logAction } from '../../../src/lib/commander/audit';
 import { MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
@@ -20,6 +21,32 @@ import {
 } from '../../../src/lib/commander/accountingServer';
 
 const EXPORTS_PATH = '/commander/exports';
+const ACCOUNTING_OAUTH_NONCE_COOKIE = 'commander_acct_oauth_nonce';
+
+function readCookieValue(req, name) {
+  const raw = String(req?.headers?.cookie || '');
+  if (!raw) return '';
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return '';
+}
+
+function clearNonceCookie(res) {
+  const secureFlag = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `${ACCOUNTING_OAUTH_NONCE_COOKIE}=; Path=/api/commander/accounting; Max-Age=0; HttpOnly; SameSite=Lax${secureFlag}`
+  );
+}
 
 function back(res, outcome, reason) {
   const q = new URLSearchParams({ accounting: outcome });
@@ -62,7 +89,18 @@ export default async function handler(req, res) {
 
   const query = req.query || {};
   const verdict = verifyOAuthState(typeof query.state === 'string' ? query.state : '');
+  const cookieNonce = readCookieValue(req, ACCOUNTING_OAUTH_NONCE_COOKIE);
+  clearNonceCookie(res);
   if (!verdict.ok || !isProviderId(verdict.provider)) return back(res, 'connect-failed', verdict.code || 'STATE_TAMPERED');
+  // Browser-binding anti-CSRF check: any state minted by /accounting/connect (`cb_*` nonce) or arriving with the OAuth cookie must match
+  const requiresCookieBinding = String(verdict.nonce || '').startsWith('cb_') || Boolean(cookieNonce);
+  if (requiresCookieBinding) {
+    const expectedBuf = Buffer.from(String(verdict.nonce || ''), 'utf8');
+    const givenBuf = Buffer.from(String(cookieNonce || ''), 'utf8');
+    if (!cookieNonce || expectedBuf.length !== givenBuf.length || !crypto.timingSafeEqual(expectedBuf, givenBuf)) {
+      return back(res, `${verdict.provider}-failed`, 'SESSION_MISMATCH');
+    }
+  }
   const provider = verdict.provider;
   const venueId = parseInt(verdict.venueId, 10);
   if (!Number.isInteger(venueId)) return back(res, `${provider}-failed`, 'STATE_TAMPERED');

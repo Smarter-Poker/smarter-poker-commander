@@ -1266,24 +1266,39 @@ function computeExactIcmShares(stacks, payouts) {
   const n = stacks.length;
   const total = stacks.reduce((s, x) => s + x, 0);
   if (n === 0 || total <= 0) return [];
-  const expected = new Array(n).fill(0);
-  const used = new Array(n).fill(false);
+  const paid = Math.min(payouts.length, n);
+  const size = 1 << n;
+  const f = new Float64Array(size);
+  const chipsIn = new Float64Array(size);
+  const finishedCount = new Uint8Array(size);
+  f[0] = 1;
 
-  function recurse(placeIdx, remainingTotal, prob) {
-    if (placeIdx >= payouts.length || placeIdx >= n || prob < 1e-10) return;
-    for (let i = 0; i < n; i += 1) {
-      if (used[i] || stacks[i] <= 0) continue;
-      const p = prob * (stacks[i] / remainingTotal);
-      expected[i] += p * payouts[placeIdx];
-      if (placeIdx + 1 < payouts.length && placeIdx + 1 < n) {
-        used[i] = true;
-        recurse(placeIdx + 1, remainingTotal - stacks[i], p);
-        used[i] = false;
-      }
-    }
+  for (let mask = 1; mask < size; mask += 1) {
+    const low = mask & -mask;
+    const idx = 31 - Math.clz32(low);
+    const rest = mask ^ low;
+    chipsIn[mask] = chipsIn[rest] + stacks[idx];
+    finishedCount[mask] = finishedCount[rest] + 1;
   }
 
-  recurse(0, total, 1);
+  const expected = new Array(n).fill(0);
+  for (let mask = 0; mask < size; mask += 1) {
+    const prob = f[mask];
+    if (prob === 0) continue;
+    const pos = finishedCount[mask];
+    if (pos >= paid) continue;
+    const rem = total - chipsIn[mask];
+    if (rem <= 0) continue;
+    const prize = payouts[pos] || 0;
+    for (let i = 0; i < n; i += 1) {
+      const bit = 1 << i;
+      if ((mask & bit) || stacks[i] <= 0) continue;
+      const step = prob * (stacks[i] / rem);
+      if (step === 0) continue;
+      expected[i] += step * prize;
+      f[mask | bit] += step;
+    }
+  }
   return expected;
 }
 
@@ -1322,10 +1337,14 @@ export function buildFinalTableDealComparison(rawOpts) {
   const scaleFactor = totalPoolCents > 0 ? (distributableCents / totalPoolCents) : 0;
   const scaledPayouts = payouts.map((p) => p * scaleFactor);
 
-  // Exact ICM for <= 7 players; chip-weighted approximation fallback for > 7
-  const icmRaw = active.length <= 7
+  // Exact subset-DP Malmuth-Harville ICM for <= 18 players; normalized compression fallback for > 18
+  const icmRaw = active.length <= 18
     ? computeExactIcmShares(active.map((p) => toNum(p.chips, 0)), scaledPayouts)
-    : active.map((p) => (totalChips > 0 ? (toNum(p.chips, 0) / totalChips) * fromCents(distributableCents) : 0));
+    : (() => {
+      const weights = active.map((p) => (totalChips > 0 ? Math.pow(toNum(p.chips, 0) / totalChips, 0.85) : 0));
+      const wSum = weights.reduce((a, b) => a + b, 0);
+      return weights.map((w) => (wSum > 0 ? (w / wSum) * fromCents(distributableCents) : 0));
+    })();
 
   const minPayout = (scaledPayouts.length > 0 && scaledPayouts.length >= active.length)
     ? Math.min(...scaledPayouts)

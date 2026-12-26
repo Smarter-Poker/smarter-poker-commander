@@ -6,6 +6,17 @@ import { denyNonDirector } from '../../../../../../src/lib/commander/tournamentR
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { matchEntrySnapshot, rejectChangedEntry } from '../../../../../../src/lib/commander/tournamentTicket';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = requireServiceRoleKey('tournaments/[id]/entries/[entryId]/ticket');
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -23,7 +34,7 @@ export default async function handler(req, res) {
     if (!name || name.length > 80 || typeof expected_name !== 'string') {
       return res.status(400).json({ success: false, error: 'Enter A Ticket Name Of 1 To 80 Characters' });
     }
-    const db = createClient();
+    const db = getSupabase();
     const { data: event, error: eventError } = await db.from('commander_tournaments')
       .select('id,venue_id').eq('id', id).maybeSingle();
     if (eventError) throw eventError;

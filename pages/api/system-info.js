@@ -11,6 +11,7 @@ import pkg from '../../package.json';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
 import { denyUnlessRole, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
+import { logAudit } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
@@ -43,7 +44,8 @@ export default async function handler(req, res) {
 
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    if (req.method !== 'GET') {
+    if (!['GET', 'POST'].includes(req.method)) {
+      res.setHeader('Allow', 'GET, POST');
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
@@ -51,14 +53,70 @@ export default async function handler(req, res) {
     // are strictly scoped to their signed session's venue_id.
     const staff = await guardStaff(req, res);
     if (!staff) return;
-    // 2026-12-10 route audit: this answered any staff session, and the
-    // response carries the room's system log (billing events, the weekly
-    // owner email with its revenue figure, settings changes). The System Info
-    // screen is an owner and manager screen, so the route answers those roles.
     if (denyUnlessRole(res, staff, MANAGER_ROLES, 'System Info')) return;
 
     const venueId = staff.venue_id;
     const supabase = getSupabase();
+
+    // POST action: Owner-only "Seal Production Epoch" (asserts live financial invariants & stamps production_sealed_at)
+    if (req.method === 'POST') {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+      const action = String(req.body?.action || '').trim().toLowerCase();
+      if (action !== 'seal_production_epoch') {
+        return res.status(400).json({ success: false, error: 'Unsupported System Info Action' });
+      }
+      if (String(staff.role || '').toLowerCase() !== 'owner') {
+        return res.status(403).json({ success: false, error: 'Only The Club Owner Can Seal The Production Epoch' });
+      }
+      const { data: inv, error: invErr } = await supabase.rpc('commander_verify_venue_ledger_invariants', {
+        p_venue: venueId,
+      });
+      if (invErr) {
+        return res.status(503).json({ success: false, error: 'Could Not Verify Financial Ledger Invariants' });
+      }
+      if (!inv || inv.healthy !== true) {
+        return res.status(409).json({
+          success: false,
+          code: 'LEDGER_INVARIANT_VIOLATION',
+          error: 'Cannot Seal Production Epoch While Ledger Invariant Violations Exist',
+          data: { ledger_invariants: inv || null },
+        });
+      }
+      const sealedAt = new Date().toISOString();
+      const sealedBy = String(staff.display_name || staff.name || 'Owner').trim().slice(0, 120);
+      const { error: sealErr } = await supabase
+        .from('commander_venue_settings')
+        .upsert(
+          {
+            venue_id: venueId,
+            production_sealed_at: sealedAt,
+            production_sealed_by: sealedBy,
+          },
+          { onConflict: 'venue_id' }
+        );
+      if (sealErr) {
+        return res.status(500).json({ success: false, error: 'Failed To Persist Production Seal' });
+      }
+      await logAudit({
+        venueId,
+        staffId: staff.id || null,
+        userId: staff.user_id || staff.linked_user_id || null,
+        action: 'production_epoch_sealed',
+        actionCategory: 'compliance',
+        targetType: 'venue',
+        targetId: String(venueId),
+        metadata: { sealed_at: sealedAt, sealed_by: sealedBy, ledger_invariants: inv },
+        req,
+      }).catch(() => {});
+      return res.status(200).json({
+        success: true,
+        data: {
+          production_sealed_at: sealedAt,
+          production_sealed_by: sealedBy,
+          ledger_invariants: inv,
+        },
+      });
+    }
 
     try {
       const healthChecks = {};
@@ -212,6 +270,39 @@ export default async function handler(req, res) {
         latency_ms: Math.max(1, Date.now() - reqStart),
       };
 
+      // Live Penny-Exact Financial Ledger Invariants & Production Seal metadata
+      let ledgerInvariants = null;
+      let productionSeal = { sealed_at: null, sealed_by: null };
+      try {
+        const [invRes, sealRes] = await Promise.all([
+          typeof supabase.rpc === 'function'
+            ? supabase.rpc('commander_verify_venue_ledger_invariants', { p_venue: venueId })
+            : Promise.resolve({ data: null, error: null }),
+          supabase
+            .from('commander_venue_settings')
+            .select('production_sealed_at, production_sealed_by')
+            .eq('venue_id', venueId)
+            .maybeSingle(),
+        ]);
+        if (!invRes?.error && invRes?.data) {
+          ledgerInvariants = invRes.data;
+          healthChecks.ledger_invariants = {
+            status: invRes.data.healthy ? 'healthy' : 'error',
+            detail: invRes.data.healthy
+              ? 'Zero Negative Balances Or Orphaned Payouts'
+              : 'Ledger Invariant Alert — Review Required',
+          };
+        }
+        if (!sealRes?.error && sealRes?.data) {
+          productionSeal = {
+            sealed_at: sealRes.data.production_sealed_at || null,
+            sealed_by: sealRes.data.production_sealed_by || null,
+          };
+        }
+      } catch {
+        // Non-fatal in test mocks lacking RPC
+      }
+
       const commitSha =
         process.env.VERCEL_GIT_COMMIT_SHA ||
         process.env.GIT_COMMIT_SHA ||
@@ -259,6 +350,8 @@ export default async function handler(req, res) {
             last_printed_at: lastCompletedPrint?.printed_at || lastCompletedPrint?.created_at || null,
           },
           recent_log: recentLogRes.data || [],
+          ledger_invariants: ledgerInvariants,
+          production_seal: productionSeal,
           server_time: new Date().toISOString(),
           uptime_note: 'Cloud-Hosted - 99.9% Uptime SLA',
         },

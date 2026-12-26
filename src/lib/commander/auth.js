@@ -26,6 +26,7 @@ import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
 import { OVERRIDE_TTL_MS } from '@smarter-poker/commander-shared/lib/commander/staffOverride';
 import { requireServiceRoleKey } from './serviceRoleKey';
+import { trustedClientAddress } from '../trustedClientAddress';
 
 // Constants + pure helpers come from the shared package's client-safe module.
 export {
@@ -968,7 +969,8 @@ export async function getUser(req, res) {
     const headerVal = (req && req.headers && (req.headers.authorization || req.headers.Authorization)) || '';
     const m = typeof headerVal === 'string' ? headerVal.match(/^Bearer\s+(.+)$/i) : null;
     const token = m ? m[1].trim() : '';
-    if (token) {
+    // Do not send cmd_live_* external venue API keys to Supabase GoTrue
+    if (token && !token.startsWith('cmd_live_')) {
       const user = await resolveBearerUserCoalesced(token);
       if (user) return user;
     }
@@ -1170,9 +1172,236 @@ function materializeOwnerSessionStaff(entryValue, sessionData) {
   return { staff };
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Scoped External API Keys (`cmd_live_*`, C-03)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const API_KEY_RATE_WINDOW_MS = 60_000;
+const API_KEY_MAX_BUCKETS = 2048;
+const _apiKeyRateBuckets = new Map();
+
+export function _resetCommanderApiKeyBucketsForTests() {
+  _apiKeyRateBuckets.clear();
+}
+
+export function extractCommanderApiKey(req) {
+  const direct = req?.headers?.['x-commander-api-key'];
+  const rawDirect = Array.isArray(direct) ? direct[0] : direct;
+  if (typeof rawDirect === 'string' && rawDirect.trim()) {
+    return rawDirect.trim();
+  }
+  const authHeader = req?.headers?.authorization || req?.headers?.Authorization || '';
+  if (typeof authHeader === 'string') {
+    const match = authHeader.match(/^Bearer\s+(cmd_live_[A-Za-z0-9]+)$/i);
+    if (match) return match[1].trim();
+  }
+  return '';
+}
+
+/**
+ * Maps an incoming API request URL + HTTP method to its required `commander_api_keys`
+ * permission scope, failing closed (`null`) for cashier/money, staff/PIN, admin,
+ * custody, responsible-gaming, accounting, close-day, and unmapped routes.
+ */
+export function inferApiKeyScopeFromRequest(req) {
+  const rawUrl = String(req?.url || '').split('?')[0].toLowerCase();
+  const path = rawUrl
+    .replace(/^\/api\/commander(?=\/|$)/, '')
+    .replace(/^\/api(?=\/|$)/, '');
+  const method = String(req?.method || 'GET').toUpperCase();
+  const isRead = method === 'GET' || method === 'HEAD';
+
+  // Hard-blocked financial, staff, compliance, and administration domains
+  if (
+    /^\/(admin|staff|staff-session|cashier|comps|memberships|accounting|custody|close-day|responsible-gaming|webhooks|cron|auth|check-subscription|system-info|enterprise)(\/|$)/.test(
+      path
+    )
+  ) {
+    return null;
+  }
+
+  if (/^\/(waitlist)(\/|$)/.test(path)) {
+    return isRead ? 'waitlist:read' : 'waitlist:write';
+  }
+  if (/^\/(games|tables|seats|floor)(\/|$)/.test(path)) {
+    return isRead ? 'games:read' : 'games:write';
+  }
+  if (/^\/(tournaments|freerolls|leagues)(\/|$)/.test(path)) {
+    return isRead ? 'tournaments:read' : 'tournaments:write';
+  }
+  if (/^\/(members)(\/|$)/.test(path)) {
+    return isRead ? 'members:read' : null;
+  }
+  if (/^\/(displays|promotions|leaderboards|announcements)(\/|$)/.test(path)) {
+    return isRead ? 'displays:read' : null;
+  }
+  if (/^\/(reports|analytics)(\/|$)/.test(path)) {
+    // Exclude loss-prevention / tax / FinCEN routes from generic external reporting keys
+    if (/loss-prevention|tax|w2g|ctr/i.test(path)) return null;
+    return isRead ? 'reports:read' : null;
+  }
+
+  return null;
+}
+
+function checkApiKeyRateLimit(keyId, limitPerMinute, now = Date.now()) {
+  const maxPerMin = Math.max(10, Math.min(10_000, Number(limitPerMinute) || 60));
+  const bucketKey = String(keyId);
+  let entry = _apiKeyRateBuckets.get(bucketKey);
+  if (!entry || now - entry.windowStart >= API_KEY_RATE_WINDOW_MS) {
+    if (_apiKeyRateBuckets.size >= API_KEY_MAX_BUCKETS) {
+      for (const [k, b] of _apiKeyRateBuckets) {
+        if (now - b.windowStart >= API_KEY_RATE_WINDOW_MS) _apiKeyRateBuckets.delete(k);
+        if (_apiKeyRateBuckets.size < API_KEY_MAX_BUCKETS) break;
+      }
+      if (_apiKeyRateBuckets.size >= API_KEY_MAX_BUCKETS) {
+        const oldest = _apiKeyRateBuckets.keys().next().value;
+        if (oldest !== undefined) _apiKeyRateBuckets.delete(oldest);
+      }
+    }
+    entry = { windowStart: now, count: 0 };
+    _apiKeyRateBuckets.set(bucketKey, entry);
+  }
+  entry.count += 1;
+  return entry.count <= maxPerMin;
+}
+
+export async function verifyCommanderApiKey(req, explicitScope = null, deps = {}) {
+  const rawKey = extractCommanderApiKey(req);
+  if (!rawKey) {
+    return { error: { status: 401, code: 'AUTH_REQUIRED', message: 'API Key Required' } };
+  }
+  if (!/^cmd_live_[0-9a-f]{64}$/i.test(rawKey)) {
+    return { error: { status: 401, code: 'INVALID_API_KEY', message: 'Invalid Commander API Key Format' } };
+  }
+
+  const requiredScope = explicitScope || inferApiKeyScopeFromRequest(req);
+  if (!requiredScope) {
+    return {
+      error: {
+        status: 403,
+        code: 'API_KEY_SCOPE_FORBIDDEN',
+        message: 'External API Keys Are Not Permitted On This Endpoint',
+      },
+    };
+  }
+
+  const db = deps.db || getAdminClient();
+  const now = deps.now ? deps.now() : Date.now();
+  const keyHash = crypto.createHash('sha256').update(rawKey, 'utf8').digest('hex');
+
+  const { data: keyRow, error: keyErr } = await db
+    .from('commander_api_keys')
+    .select('id, venue_id, name, key_prefix, permissions, rate_limit, allowed_ips, is_active, expires_at, use_count')
+    .eq('key_hash', keyHash)
+    .maybeSingle();
+
+  if (keyErr) {
+    console.error('[commander-auth] API key lookup failed:', keyErr.message || keyErr);
+    return {
+      error: {
+        status: 503,
+        code: 'SESSION_CHECK_UNAVAILABLE',
+        message: 'Could Not Verify API Key Right Now',
+      },
+    };
+  }
+
+  if (!keyRow || keyRow.is_active !== true) {
+    return { error: { status: 401, code: 'INVALID_API_KEY', message: 'Invalid Or Revoked Commander API Key' } };
+  }
+
+  if (keyRow.venue_id === undefined || keyRow.venue_id === null) {
+    return { error: { status: 403, code: 'NO_VENUE', message: 'API Key Is Not Scoped To A Venue' } };
+  }
+
+  if (keyRow.expires_at) {
+    const expMs = new Date(keyRow.expires_at).getTime();
+    if (!Number.isFinite(expMs) || expMs <= now) {
+      return { error: { status: 401, code: 'API_KEY_EXPIRED', message: 'Commander API Key Has Expired' } };
+    }
+  }
+
+  if (Array.isArray(keyRow.allowed_ips) && keyRow.allowed_ips.length > 0) {
+    const addr = trustedClientAddress(req);
+    const clientIp = addr === 'unknown' ? '' : addr;
+    const allowedSet = new Set(keyRow.allowed_ips.map((ip) => String(ip || '').trim()).filter(Boolean));
+    if (allowedSet.size > 0 && !allowedSet.has(clientIp)) {
+      return {
+        error: {
+          status: 403,
+          code: 'API_KEY_IP_RESTRICTED',
+          message: 'Client IP Is Not Authorized For This API Key',
+        },
+      };
+    }
+  }
+
+  const perms = Array.isArray(keyRow.permissions) ? keyRow.permissions : [];
+  const satisfiesScope =
+    perms.includes(requiredScope) ||
+    (requiredScope.endsWith(':read') && perms.includes(requiredScope.replace(/:read$/, ':write')));
+  if (!satisfiesScope) {
+    return {
+      error: {
+        status: 403,
+        code: 'API_KEY_SCOPE_FORBIDDEN',
+        message: `API Key Lacks Required Scope: ${requiredScope}`,
+      },
+    };
+  }
+
+  if (!checkApiKeyRateLimit(keyRow.id, keyRow.rate_limit, now)) {
+    return {
+      error: {
+        status: 429,
+        code: 'API_KEY_RATE_LIMITED',
+        message: 'API Key Per-Minute Rate Limit Exceeded',
+      },
+    };
+  }
+
+  // Best-effort non-blocking usage telemetry update
+  Promise.resolve(
+    db
+      .from('commander_api_keys')
+      .update({
+        last_used_at: new Date(now).toISOString(),
+        use_count: (Number(keyRow.use_count) || 0) + 1,
+      })
+      .eq('id', keyRow.id)
+  ).catch(() => {});
+
+  // Scoped role mapping: tournaments:write endpoints may check manager/TD authority;
+  // inferApiKeyScopeFromRequest already rejects every non-tournament manager endpoint.
+  const syntheticRole =
+    requiredScope === 'tournaments:write'
+      ? 'manager'
+      : requiredScope.endsWith(':write')
+        ? 'floor'
+        : 'brush';
+
+  return {
+    staff: {
+      id: `apikey:${keyRow.id}`,
+      api_key_id: keyRow.id,
+      venue_id: keyRow.venue_id,
+      role: syntheticRole,
+      display_name: `API Key: ${keyRow.name || keyRow.key_prefix || 'External'}`,
+      is_active: true,
+      is_api_key: true,
+      api_key_scope: requiredScope,
+      permissions: perms,
+    },
+  };
+}
+
 export async function verifyStaffSession(req) {
   const staffSession = req.headers['x-staff-session'];
   if (!staffSession) {
+    if (extractCommanderApiKey(req)) {
+      return verifyCommanderApiKey(req);
+    }
     return { error: { status: 401, code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' } };
   }
 

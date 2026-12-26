@@ -55,7 +55,7 @@ async function handleCreate(req, res, user) {
   // 2026-07-25 audit fix: leader is the verified session user - body leader_id
   // is ignored (it was forgeable). Also accept optional name and member_ids
   // from the create-squad wizard.
-  const { venue_id, game_type, stakes, name, member_ids } = req.body || {};
+  const { venue_id, game_type, stakes, name, member_ids, join_immediately } = req.body || {};
   const leader_id = user.id;
 
   if (!venue_id || !game_type) {
@@ -66,9 +66,10 @@ async function handleCreate(req, res, user) {
   }
 
   try {
-    // Create squad (waitlist group)
-    // 2026-07-25 audit fix: write real columns - group_status (not status);
-    // prefer_same_table/accept_split do not exist on commander_waitlist_groups.
+    // Create squad (waitlist group) in 'forming' lifecycle state by default so
+    // invited squadmates can accept before POST /squads/[id]/submit transitions
+    // the group onto the live venue waitlist.
+    const initialGroupStatus = join_immediately === true ? 'waiting' : 'forming';
     const { data: squad, error } = await getSupabase()
       .from('commander_waitlist_groups')
       .insert({
@@ -77,7 +78,7 @@ async function handleCreate(req, res, user) {
         stakes,
         leader_id,
         name: name || null,
-        group_status: 'waiting',
+        group_status: initialGroupStatus,
         // 2026-07-25 audit fix: generate the invite code at creation - the
         // join-by-code flow depends on it and nothing else populates it.
         invite_code: require('crypto').randomBytes(4).toString('hex').toUpperCase().slice(0, 6)

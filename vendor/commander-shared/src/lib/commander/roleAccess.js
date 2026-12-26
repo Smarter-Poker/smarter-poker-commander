@@ -130,6 +130,8 @@ export const SENSITIVE_ROUTES = [
   '/commander/close-day',          // End-of-day financial close
   '/commander/exports',            // Data exports
   '/commander/churn-prediction',   // Business intelligence
+  '/commander/arena-ledger',       // Full venue financial ledger and audit CSV export
+  '/commander/system-info',        // Device revocation and test-batch purge controls
 ];
 
 /**
@@ -165,47 +167,47 @@ export const ROLE_ROUTE_ACCESS = {
   admin: ['*'],
   dualrate: [
     '/commander/dashboard',
-    '/commander/docs', '/commander/downloads',
+    '/commander/docs', '/commander/downloads', '/commander/install', '/commander/qr-code',
     '/commander/waitlist', '/commander/members', '/commander/kiosk', '/commander/member-import',
     '/commander/membership-plans',
     '/commander/displays',
     '/commander/tournaments', '/commander/tournament-settings', '/commander/tournament-clocks',
     '/commander/tournament-maintenance', '/commander/clock-setup', '/commander/leagues',
-    '/commander/tournament-controls',
+    '/commander/tournament-controls', '/commander/tournament-leaderboards',
     // Tournament Director screens (/commander/td/[id]/...) and a single table's
     // screen (/commander/table/[id]). Without these, opening a tournament or a
     // table from the lists above asked floor staff for a manager PIN.
     '/commander/td', '/commander/table',
-    '/commander/tables', '/commander/table-assignments', '/commander/floor',
+    '/commander/tables', '/commander/table-assignments', '/commander/table-vibes', '/commander/floor',
     '/commander/open-game', '/commander/must-move', '/commander/floor-calls',
-    '/commander/dealer-rotation', '/commander/table-tablets', '/commander/print-station',
+    '/commander/dealers', '/commander/dealer-rotation', '/commander/table-tablets', '/commander/print-station',
     '/commander/cashier', '/commander/time-clock', '/commander/time-billing',
     '/commander/shift-handoff', '/commander/poker-room', '/commander/room-presets',
-    '/commander/comps', '/commander/notifications', '/commander/promotions',
-    '/commander/high-hands', '/commander/streaming',
-    '/commander/leaderboard-builder',
+    '/commander/comps', '/commander/notifications', '/commander/announcements', '/commander/promotions',
+    '/commander/high-hands', '/commander/freerolls', '/commander/streaming',
+    '/commander/leaderboard-builder', '/commander/marketplace',
     '/commander/incidents',
   ],
   floor: [
     '/commander/dashboard',
-    '/commander/docs', '/commander/downloads',
+    '/commander/docs', '/commander/downloads', '/commander/install', '/commander/qr-code',
     '/commander/waitlist', '/commander/members', '/commander/kiosk',
     '/commander/displays',
     '/commander/tournaments', '/commander/tournament-settings', '/commander/tournament-clocks',
     '/commander/tournament-maintenance', '/commander/clock-setup', '/commander/leagues',
-    '/commander/tournament-controls',
+    '/commander/tournament-controls', '/commander/tournament-leaderboards',
     // Tournament Director screens (/commander/td/[id]/...) and a single table's
     // screen (/commander/table/[id]). Without these, opening a tournament or a
     // table from the lists above asked floor staff for a manager PIN.
     '/commander/td', '/commander/table',
-    '/commander/tables', '/commander/table-assignments', '/commander/floor',
+    '/commander/tables', '/commander/table-assignments', '/commander/table-vibes', '/commander/floor',
     '/commander/open-game', '/commander/must-move', '/commander/floor-calls',
-    '/commander/dealer-rotation', '/commander/table-tablets', '/commander/print-station',
+    '/commander/dealers', '/commander/dealer-rotation', '/commander/table-tablets', '/commander/print-station',
     '/commander/time-clock', '/commander/shift-handoff', '/commander/incidents',
     '/commander/poker-room', '/commander/room-presets',
-    '/commander/notifications', '/commander/promotions',
-    '/commander/high-hands', '/commander/streaming',
-    '/commander/leaderboard-builder',
+    '/commander/notifications', '/commander/announcements', '/commander/promotions',
+    '/commander/high-hands', '/commander/freerolls', '/commander/streaming',
+    '/commander/leaderboard-builder', '/commander/marketplace',
   ],
   brush: [
     '/commander/dashboard',

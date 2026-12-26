@@ -21,6 +21,8 @@ import { refuseIfDayClosed } from '../../../../src/lib/commander/closedDayGuard'
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { derivedOperationId, readOperationId } from '../../../../src/lib/commander/operationId';
 import { recordFinancialRollbackFailure } from '../../../../src/lib/commander/rollbackAudit';
+import { fetchOccupiedCashSeats } from '../../dealer/player-scan-in';
+import { isTournamentTableRow, broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 
 const MAX_ALLOCATED_MINUTES = 100000;
 
@@ -398,6 +400,56 @@ export default async function handler(req, res) {
         if (!Number.isInteger(parsedSeat) || parsedSeat <= 0) {
           return res.status(400).json({ success: false, error: 'Seat Number Required' });
         }
+
+        // H-07: Verify target table exists, is NOT a tournament table, and seat is NOT already occupied across ALL THREE cash seat stores BEFORE deducting prepaid minutes!
+        const { data: targetTableRow, error: targetTableErr } = await getSupabase()
+          .from('commander_tables')
+          .select('id, table_number, max_seats, status, mode, table_purpose, tournament_id')
+          .eq('venue_id', staff.venue_id)
+          .eq('table_number', parsedTable)
+          .maybeSingle();
+        if (targetTableErr) {
+          console.error('[time-billing/sessions] target table lookup error:', targetTableErr.message || targetTableErr);
+          return res.status(503).json({ success: false, error: 'Could Not Verify Table State - Try Again' });
+        }
+        if (!targetTableRow) {
+          return res.status(404).json({ success: false, error: `Table ${parsedTable} Not Found` });
+        }
+        if (isTournamentTableRow(targetTableRow)) {
+          return res.status(409).json({
+            success: false,
+            code: 'TOURNAMENT_TABLE',
+            error: 'Cannot Start A Cash Time-Billing Session On A Tournament Table',
+          });
+        }
+        const maxTableSeats = Number(targetTableRow.max_seats) || 10;
+        if (parsedSeat > maxTableSeats) {
+          return res.status(400).json({
+            success: false,
+            error: `Seat Number Must Be Between 1 And ${maxTableSeats}`,
+          });
+        }
+        try {
+          const occupiedSeats = await fetchOccupiedCashSeats(getSupabase(), {
+            venueId: staff.venue_id,
+            tableId: targetTableRow.id,
+            tableNumber: parsedTable,
+          });
+          if (occupiedSeats.has(parsedSeat)) {
+            return res.status(409).json({
+              success: false,
+              code: 'SEAT_TAKEN',
+              error: `Table ${parsedTable} Seat ${parsedSeat} Is Already Occupied`,
+            });
+          }
+        } catch (occErr) {
+          console.error('[time-billing/sessions] seat occupancy verification failed:', occErr?.message || occErr);
+          return res.status(503).json({
+            success: false,
+            code: 'OCCUPANCY_CHECK_UNAVAILABLE',
+            error: 'Could Not Verify Seat Occupancy - Try Again',
+          });
+        }
         const parsedAllocated = time_allocated_minutes !== undefined && time_allocated_minutes !== null && time_allocated_minutes !== ''
           ? parseInt(time_allocated_minutes, 10)
           : null;
@@ -550,6 +602,12 @@ export default async function handler(req, res) {
             nowIso: session.started_at || insertPayload.started_at,
           });
         }
+
+        broadcastTableSync({
+          venueId: staff.venue_id,
+          tableNumber: parsedTable,
+          reason: 'session_started',
+        });
 
         return res.status(201).json({
           success: true,

@@ -43,6 +43,7 @@ import {
   normalizeFreerollSettings,
 } from '../../../../src/lib/commander/freerollTemplates';
 import { normalizeFreerollLang, tFreeroll } from '../../../../src/lib/commander/freerollBilingual';
+import { serializeJsonLd } from '../../../../src/lib/commander/jsonLd';
 import useClientNow, { formatClientDateTime } from '../../../../src/hooks/useClientNow';
 
 function formatMoney(val) {
@@ -713,7 +714,7 @@ export default function PublicFreerollStandingsPage() {
         <meta name="twitter:image" content={ogImageUrl} />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(sportsEventJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(sportsEventJsonLd) }}
         />
       </Head>
 

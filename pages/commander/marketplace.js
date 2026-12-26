@@ -1080,7 +1080,10 @@ export default function MarketplacePage() {
       if (categoryFilter !== 'all' && e.category !== categoryFilter) return false;
       if (maxRate && Number(e.daily_rate || 0) > maxRate) return false;
       if (q) {
-        const hay = `${e.name || ''} ${e.category || ''} ${e.description || ''}`.toLowerCase();
+        const areaText = Array.isArray(e.service_area)
+          ? e.service_area.join(' ')
+          : String(e.service_area || e.location || '');
+        const hay = `${e.name || ''} ${e.category || ''} ${e.description || ''} ${areaText}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

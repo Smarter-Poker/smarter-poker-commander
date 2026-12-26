@@ -17,6 +17,25 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { dealersInPool } from '../../../src/lib/commander/dealerPool';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+
+const WEEKDAY_INDEX = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+function getZonedWeekdayAndHour(date, timeZone) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: timeZone || 'America/Chicago',
+      weekday: 'short',
+      hour: '2-digit',
+      hour12: false,
+    }).formatToParts(date);
+    const wd = parts.find((p) => p.type === 'weekday')?.value || 'Sun';
+    const hr = Number(parts.find((p) => p.type === 'hour')?.value || 0) % 24;
+    return { dayOfWeek: WEEKDAY_INDEX[wd] ?? date.getDay(), hour: hr };
+  } catch {
+    return { dayOfWeek: date.getDay(), hour: date.getHours() };
+  }
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -54,8 +73,8 @@ export default async function handler(req, res) {
 
     try {
       const now = new Date();
-      const dayOfWeek = now.getDay(); // 0=Sun
-      const hour = now.getHours();
+      const { timeZone } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+      const { dayOfWeek, hour } = getZonedWeekdayAndHour(now, timeZone);
 
       // 1. Current waitlist by game type
       const { data: waitlistEntries, error: waitlistErr } = await getSupabase()
@@ -123,7 +142,8 @@ export default async function handler(req, res) {
       let sameWindowCount = 0;
       (historicalSessions || []).forEach(s => {
         const d = new Date(s.check_in_at);
-        if (d.getDay() === dayOfWeek && Math.abs(d.getHours() - hour) <= 2) {
+        const zoned = getZonedWeekdayAndHour(d, timeZone);
+        if (zoned.dayOfWeek === dayOfWeek && Math.abs(zoned.hour - hour) <= 2) {
           const games = Array.isArray(s.games_played) && s.games_played.length > 0 ? s.games_played : ['Unknown'];
           games.forEach(gt => {
             const key = String(gt || 'Unknown');

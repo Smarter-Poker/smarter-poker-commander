@@ -27,7 +27,15 @@ import {
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../src/lib/commander/selfExclusionGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { denyUnlessPermission, hasPermission, hasRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import {
+  denyUnlessPermission,
+  denyUnlessRole,
+  hasPermission,
+  hasRole,
+  MANAGER_ROLES,
+  SUPERVISOR_ROLES,
+} from '../../../src/lib/commander/roleGuard';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 
 let _supabase = null;
 function getSupabase() {
@@ -370,6 +378,7 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
   const nowMs = Date.now();
   const members = (Array.isArray(membersData) ? membersData : []).filter((m) => {
     if (!m) return false;
+    if (isLawfullyErasedMember(m)) return false;
     if (excludedIds.has(String(m.id))) return false;
     if (m.user_id && excludedIds.has(String(m.user_id))) return false;
     if (evaluateMemberExclusionRecord({ member: m, nowMs }).excluded) return false;
@@ -470,6 +479,7 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
       const after = Number(award?.member?.comp_balance);
       compTxRow = {
         venue_id: venueId,
+        player_id: memberRow?.user_id || null,
         transaction_type: 'bonus',
         amount: offerUsd,
         balance_before: Number.isFinite(after) ? Math.round((after - offerUsd) * 100) / 100 : null,
@@ -487,9 +497,10 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
 
     const notifRow = {
       venue_id: venueId,
+      player_id: memberRow?.user_id || null,
       notification_type: 'promotion',
       channel: 'in_app',
-      status: 'pending',
+      status: memberRow?.user_id ? 'sent' : 'pending',
       title: `VIP Win-Back Offer ($${offerUsd} Comp)`,
       message: personalizedMsg || `We miss you at the tables! Enjoy a $${offerUsd} comp offer on your next visit.`,
       metadata: {

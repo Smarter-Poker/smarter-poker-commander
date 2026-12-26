@@ -21,6 +21,9 @@ import { startingMembershipTier } from '../../../src/lib/commander/memberDefault
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { runInBatches } from '../../../src/lib/commander/batchAsync';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
+import { safeClientErrorMessage } from '../../../src/lib/commander/safeApiError';
+import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 
 let _supabase = null;
 function getSupabase() {
@@ -182,7 +185,7 @@ export default async function handler(req, res) {
       ({ rows: existingRows, truncated } = await readAllPages(
         () => getSupabase()
           .from('commander_members')
-          .select('id, first_name, last_name, email, member_number')
+          .select('id, first_name, last_name, email, phone, member_number, membership_status, notes')
           .eq('venue_id', venueId),
         { maxRows: 100000 }
       ));
@@ -364,6 +367,15 @@ export default async function handler(req, res) {
             : 'Name';
 
         if (dedupMode === 'update' && existingMatch && !queuedUpdateMemberIds.has(existingMatch.id)) {
+          if (isLawfullyErasedMember(existingMatch)) {
+            errors.push({
+              row: rowNum,
+              name: displayName,
+              reason: 'Cannot Overwrite Lawfully Erased Privacy Tombstone',
+              raw,
+            });
+            continue;
+          }
           if (raw.membership_tier && tier === 'standard' && String(raw.membership_tier).trim().toLowerCase() !== 'standard') {
             errors.push({ row: rowNum, name: displayName, reason: 'Invalid Membership Tier Or Missing Paid Plan Expiry', raw });
             continue;
@@ -510,7 +522,7 @@ export default async function handler(req, res) {
               errors.push({
                 row: item.rowNum,
                 name: item.name,
-                reason: rowErr.message || 'Insert Failed',
+                reason: safeClientErrorMessage(rowErr, 'Insert Failed'),
                 raw: item.raw,
               });
             }
@@ -556,7 +568,7 @@ export default async function handler(req, res) {
         errors.push({
           row: item.rowNum,
           name: item.name,
-          reason: updErr?.message || 'Member Was No Longer Available To Update',
+          reason: safeClientErrorMessage(updErr, 'Member Was No Longer Available To Update'),
           raw: item.raw,
         });
       } else {
@@ -622,6 +634,19 @@ export default async function handler(req, res) {
           rewardPointsImported++;
         }
       });
+    }
+
+    if (imported > 0 || updated > 0) {
+      recordStaffAction({
+        staff,
+        req,
+        category: 'members',
+        action: 'members_csv_imported',
+        targetType: 'member_import',
+        targetId: String(venueId),
+        message: `CSV Member Import: ${imported} Imported, ${updated} Updated, ${skipped} Skipped`,
+        metadata: { imported, updated, skipped, failed: errors.length, reward_points_imported: rewardPointsImported },
+      }).catch(() => {});
     }
 
     return res.status(200).json({

@@ -9,7 +9,12 @@ import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { enrichIncidents, VALID_INCIDENT_TYPES, VALID_SEVERITIES } from '../incidents';
+import {
+  enrichIncidents,
+  suspendIncidentMemberCardAtomically,
+  VALID_INCIDENT_TYPES,
+  VALID_SEVERITIES,
+} from '../incidents';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -103,7 +108,7 @@ async function handlePatch(req, res, id, staff) {
     const supabase = getSupabase();
     const { data: existing, error: fetchError } = await supabase
       .from('commander_incidents')
-      .select('id, venue_id, incident_status, description, table_id')
+      .select('id, venue_id, incident_status, description, table_id, player_id')
       .eq('id', id)
       .maybeSingle();
 
@@ -124,6 +129,7 @@ async function handlePatch(req, res, id, staff) {
       incident_status,
       resolution,
       follow_up_required,
+      suspend_member_card,
       players_involved,
       player_id,
       table_id,
@@ -282,30 +288,57 @@ async function handlePatch(req, res, id, staff) {
       updates.resolution_notes = resolution ? String(resolution).trim() : null;
     }
 
-    if (Object.keys(updates).length === 0) {
+    const wantCardSuspend = suspend_member_card === true;
+    const effectivePlayerId = player_id !== undefined ? (player_id || null) : (existing.player_id || null);
+
+    if (Object.keys(updates).length === 0 && !wantCardSuspend) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'No Valid Fields To Update' },
       });
     }
 
-    const { data: incident, error: updateError } = await supabase
-      .from('commander_incidents')
-      .update(updates)
-      .eq('id', id)
-      .eq('venue_id', existing.venue_id)
-      .select('*')
-      .maybeSingle();
+    let incident = existing;
+    if (Object.keys(updates).length > 0) {
+      const { data: updatedRow, error: updateError } = await supabase
+        .from('commander_incidents')
+        .update(updates)
+        .eq('id', id)
+        .eq('venue_id', existing.venue_id)
+        .select('*')
+        .maybeSingle();
 
-    if (updateError) {
-      console.warn('Update incident error:', updateError);
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DATABASE_ERROR', message: 'Failed To Update Incident' },
-      });
+      if (updateError) {
+        console.warn('Update incident error:', updateError);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Update Incident' },
+        });
+      }
+      incident = updatedRow || existing;
     }
 
     const [enriched] = await enrichIncidents(supabase, existing.venue_id, incident ? [incident] : []);
+
+    let cardSuspension = null;
+    if (wantCardSuspend && effectivePlayerId) {
+      cardSuspension = await suspendIncidentMemberCardAtomically(supabase, {
+        venueId: existing.venue_id,
+        memberOrPlayerId: effectivePlayerId,
+        staff,
+        tableNumber: table_number || enriched?.table_number || null,
+        incidentId: id,
+        reason: 'Card Suspended On Security Incident Update',
+      });
+      if (!cardSuspension.suspended) {
+        return res.status(500).json({
+          success: false,
+          error: { code: 'CARD_SUSPEND_FAILED', message: cardSuspension.error || 'Failed To Suspend Member Card' },
+          data: { incident: enriched || incident, card_suspended: false },
+        });
+      }
+    }
+
     const statusWord = updates.incident_status === 'resolved' ? 'Resolved'
       : updates.incident_status === 'open' ? 'Reopened' : 'Updated';
     await recordStaffAction({
@@ -316,13 +349,16 @@ async function handlePatch(req, res, id, staff) {
       targetType: 'commander_incidents',
       targetId: id,
       targetName: 'Incident',
-      changes: Object.keys(updates),
+      changes: [...Object.keys(updates), ...(cardSuspension?.suspended ? ['card_suspended'] : [])],
       message: `Incident ${statusWord}`,
       detail: String(incident?.description || '').slice(0, 200),
     });
     return res.status(200).json({
       success: true,
-      data: { incident: enriched || incident },
+      data: {
+        incident: enriched || incident,
+        card_suspended: Boolean(cardSuspension?.suspended),
+      },
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

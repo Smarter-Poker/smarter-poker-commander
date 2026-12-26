@@ -77,7 +77,7 @@ function extractTableFromIncident(item) {
   return m ? m[1].trim() : '';
 }
 
-function fmtDateTime(ts) {
+function fmtDateTime(ts, timeZone) {
   if (!ts) return '--';
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return '--';
@@ -86,6 +86,7 @@ function fmtDateTime(ts) {
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
+    ...(timeZone ? { timeZone } : {}),
   });
 }
 
@@ -536,7 +537,7 @@ export default function StaffActivity() {
         filename: `staff-incidents-${today || 'export'}.csv`,
         headers: ['Timestamp', 'Type', 'Table', 'Severity', 'Status', 'Description'],
         rows: filteredIncidents.map((a) => [
-          fmtDateTime(a.created_at),
+          fmtDateTime(a.created_at, venueTimeZone),
           a.incident_type || 'general',
           extractTableFromIncident(a),
           a.severity || 'normal',
@@ -549,7 +550,7 @@ export default function StaffActivity() {
         filename: `venue-audit-logs-${today || 'export'}.csv`,
         headers: ['Timestamp', 'Category', 'Action', 'Staff Member', 'Target', 'Status'],
         rows: auditLogs.map((l) => [
-          fmtDateTime(l.created_at),
+          fmtDateTime(l.created_at, venueTimeZone),
           l.action_category || '',
           l.action || '',
           l.staff_name || l.actor_name || 'System',
@@ -623,7 +624,7 @@ export default function StaffActivity() {
             title: 'Audit Entries',
             headers: ['Timestamp', 'Staff', 'Category', 'Action', 'Target'],
             rows: auditLogs.map((l) => [
-              fmtDateTime(l.created_at),
+              fmtDateTime(l.created_at, venueTimeZone),
               l.staff_name || l.actor_name || 'System',
               l.action_category || '',
               String(l.action || '').replace(/_/g, ' '),
@@ -644,7 +645,7 @@ export default function StaffActivity() {
           title: `Incidents (${filteredIncidents.length})`,
           headers: ['Timestamp', 'Type', 'Table', 'Status', 'Description'],
           rows: filteredIncidents.map((a) => [
-            fmtDateTime(a.created_at),
+            fmtDateTime(a.created_at, venueTimeZone),
             String(a.incident_type || 'general').replace(/_/g, ' '),
             extractTableFromIncident(a) || '--',
             a.incident_status || '--',
@@ -830,7 +831,7 @@ export default function StaffActivity() {
                                 {a.severity}
                               </span>
                             )}
-                            <span className="text-xs text-[#93A9C0]">{fmtDateTime(a.created_at)}</span>
+                            <span className="text-xs text-[#93A9C0]">{fmtDateTime(a.created_at, venueTimeZone)}</span>
                           </div>
                           <p className="text-sm text-[#F2F7FF]">{a.description}</p>
                         </div>

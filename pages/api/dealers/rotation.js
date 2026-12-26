@@ -5,7 +5,9 @@
  *
  * Auth: STAFF (GET via `guardStaff`, POST via `guardWriteStaff` + venue scoping)
  */
+import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { floorTransaction } from '../../../src/lib/commander/floorOperationServer';
 import { guardWriteStaff } from '../../../src/lib/commander/auth';
 import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -386,20 +388,21 @@ export default async function handler(req, res) {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const dealerId = typeof body.dealer_id === 'string' ? body.dealer_id.trim() : null;
     const dealerName = typeof body.dealer_name === 'string' ? body.dealer_name.trim().slice(0, 80) : '';
-    const tableNumber = parseInt(body.table_number, 10);
+    const requestedTableId = typeof body.table_id === 'string' && body.table_id.trim() ? body.table_id.trim() : null;
+    const rawTableNumber = parseInt(body.table_number, 10);
     const durationMinutes = Math.max(1, Math.min(180, Number(body.duration_minutes) || DEFAULT_PUSH_INTERVAL_MINUTES));
 
-    if ((!dealerId && !dealerName) || !Number.isInteger(tableNumber) || tableNumber <= 0) {
+    if ((!dealerId && !dealerName) || (!requestedTableId && (!Number.isInteger(rawTableNumber) || rawTableNumber <= 0))) {
       timer.flush();
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Dealer And Valid Table Number Are Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Dealer And Valid Table Are Required' },
       });
     }
 
     let resolvedDealerName = dealerName;
     if (dealerId) {
-      // Always verify dealer ownership against the staff member's venue (fail closed),
+      // Always verify dealer ownership against the staff member's venue (fail closed) BEFORE any table lookup,
       // even when dealer_name is also supplied in the request body.
       const { data: dRow, error: dErr } = await supabase
         .from('commander_dealers')
@@ -425,6 +428,65 @@ export default async function handler(req, res) {
       if (!resolvedDealerName) {
         resolvedDealerName = dRow.name || 'Dealer';
       }
+    }
+
+    let resolvedTableRow = null;
+    if (requestedTableId) {
+      const { data: tblRow, error: tblErr } = await supabase
+        .from('commander_tables')
+        .select('id, table_number, venue_id')
+        .eq('venue_id', venueId)
+        .eq('id', requestedTableId)
+        .maybeSingle();
+      if (tblErr) {
+        console.warn('[dealers/rotation] Table lookup warning:', tblErr.message || tblErr);
+      } else if (tblRow) {
+        resolvedTableRow = tblRow;
+      }
+    }
+    const tableNumber = Number(resolvedTableRow?.table_number) || rawTableNumber;
+
+    // H-08: When explicit table_id is supplied for a live floor push, route through atomic commander_floor_dealer
+    // so open rotations, current_table_id, and dealer status stay synchronized!
+    if (dealerId && requestedTableId && resolvedTableRow?.id && typeof supabase.rpc === 'function') {
+      const requestId = typeof body.request_id === 'string' && body.request_id.trim()
+        ? body.request_id.trim()
+        : crypto.randomUUID();
+      let committed = false;
+      let syncedTableNum = tableNumber;
+      timer.flush();
+      const txRes = await floorTransaction(
+        res,
+        requestId,
+        async (p_key) => {
+          const rpcRes = await supabase.rpc('commander_floor_dealer', {
+            p_key,
+            p_venue: venueId,
+            p_change: {
+              action: body.action || 'assign',
+              dealer_id: dealerId,
+              table_id: resolvedTableRow.id,
+            },
+          });
+          if (!rpcRes?.error) {
+            committed = true;
+            const tNum = rpcRes?.data?.table_number ?? rpcRes?.data?.rotation?.table_number;
+            if (Number.isInteger(Number(tNum)) && Number(tNum) > 0) syncedTableNum = Number(tNum);
+          }
+          return rpcRes;
+        },
+        201
+      );
+      if (committed) {
+        broadcastTableSync({
+          venueId,
+          tableNumber: syncedTableNum,
+          reason: 'dealer_rotation_recorded',
+          event_type: 'dealer_rotation',
+        });
+        await broadcastTvDealerRotation({ venueId, reason: 'dealer_rotation_recorded' });
+      }
+      return txRes;
     }
 
     const nowIso = new Date().toISOString();

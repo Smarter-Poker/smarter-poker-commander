@@ -55,6 +55,21 @@ export default function SSOPage() {
     }
 
     async function finish(user, accessToken) {
+      // H-02: Shared-terminal operator hygiene (parity with pages/commander/login.js).
+      // Wipe any prior operator's cached cage/player/EIN/IndexedDB/SW state before switching sessions.
+      try {
+        const prevRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('commander_staff') : null;
+        const previousStaff = prevRaw ? JSON.parse(prevRaw) : null;
+        if (
+          previousStaff &&
+          ((previousStaff.user_id && String(previousStaff.user_id) !== String(user?.id || '')) ||
+            (!previousStaff.user_id && previousStaff.id))
+        ) {
+          const { purgeSensitiveOperatorState } = await import('../../src/lib/commanderLogout');
+          await purgeSensitiveOperatorState({ preserveReturnUrl: true });
+        }
+      } catch { /* ignore corrupt prior localStorage */ }
+
       const result = await loginWithDeviceClub(user, options => completeCommanderLogin(user, accessToken, options));
       if (result === true) {
         setStatus('success');

@@ -27,6 +27,8 @@ import { awardSessionBonus } from '../../../../../src/lib/commander/loyaltyAward
 import { readMemberPlayRewards } from '../../../../../src/lib/commander/sisterClubs';
 import { syncTierAndAlert } from '../../../../../src/lib/commander/hostAlerts';
 import { planSessionSettlement, returnUnusedPrepaidMinutes } from '../../../../../src/lib/commander/sessionSettlement';
+import { releaseGameSeatForTableSeat, releaseTableSeat } from '../../../../../src/lib/commander/tableSeatMirror';
+import { broadcastTableSync } from '../../../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -193,6 +195,35 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
       if (!updated) return res.status(409).json({ success: false, error: 'Session Already Stopped' });
+
+      // H-07: Clear physical seat occupancy in commander_table_seats + game seat in commander_seats + broadcast live sync
+      if (session.table_number != null && session.seat_number != null) {
+        const { error: seatClearErr } = await releaseTableSeat(getSupabase(), {
+          venueId: session.venue_id,
+          tableNumber: session.table_number,
+          seatNumber: session.seat_number,
+        });
+        if (seatClearErr) {
+          console.error('[time-billing/stop] commander_table_seats clear warning:', seatClearErr.message || seatClearErr);
+        }
+        const gameSeat = await releaseGameSeatForTableSeat(getSupabase(), {
+          venueId: session.venue_id,
+          tableNumber: session.table_number,
+          seatNumber: session.seat_number,
+          memberId: session.member_id || null,
+        });
+        if (gameSeat.error) {
+          console.error('[time-billing/stop] commander_seats clear warning:', gameSeat.error.message || gameSeat.error);
+        }
+      }
+
+      if (session.table_number != null) {
+        broadcastTableSync({
+          venueId: session.venue_id,
+          tableNumber: session.table_number,
+          reason: 'session_ended',
+        });
+      }
 
       // Stopping the clock is how a player with no seat record leaves the table.
       await closeDepartedPlayerSessions(getSupabase(), {

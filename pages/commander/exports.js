@@ -33,6 +33,7 @@ import { getStaffData } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asObject, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { businessDateKey, formatDateKey } from '../../src/lib/commander/businessDate';
+import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { exportPresetRange } from '../../src/lib/commander/exportPresets';
 import {
   buildAccountingJournalLines,
@@ -172,6 +173,7 @@ function ExportArt({ art, small = false }) {
 export default function ExportsHub() {
   useEffect(() => { busEmit.sessionStart('commander-exports'); }, []);
   const router = useRouter();
+  const venueTimeZone = useVenueTimeZone();
   const [exportsList, setExportsList] = useState([]);
   const [tournaments, setTournaments] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -369,7 +371,7 @@ export default function ExportsHub() {
 
   const applyDatePreset = (key) => {
     // The venue's business today from the exports route (zone and rollover).
-    const { from, to } = exportPresetRange(key, businessToday || businessDateKey(new Date()));
+    const { from, to } = exportPresetRange(key, businessToday || businessDateKey(new Date(), venueTimeZone));
     setModalError('');
     setPreset(key);
     setDateFrom(from);
@@ -389,7 +391,7 @@ export default function ExportsHub() {
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      const dateSlug = exp.created_at ? businessDateKey(new Date(exp.created_at)) : businessDateKey(new Date());
+      const dateSlug = exp.created_at ? businessDateKey(new Date(exp.created_at), venueTimeZone) : businessDateKey(new Date(), venueTimeZone);
       a.href = url;
       a.download = `${exp.export_type || 'export'}_${dateSlug}.${exp.format || 'csv'}`;
       a.click();
@@ -571,7 +573,7 @@ export default function ExportsHub() {
       }
       const latestClose = asArray(payload.closes)[0] || null;
       const latestTotals = asObject(latestClose?.totals);
-      const dateKey = payload.today_key || businessDateKey(new Date());
+      const dateKey = payload.today_key || businessDateKey(new Date(), venueTimeZone);
 
       // One mapping shared with the server's QuickBooks / Xero post route.
       const summaryObj = journalSummaryFromDayMoney(asObject(payload.summary), {
@@ -626,7 +628,7 @@ export default function ExportsHub() {
         });
         return;
       }
-      const dateSlug = businessToday || businessDateKey(new Date());
+      const dateSlug = businessToday || businessDateKey(new Date(), venueTimeZone);
       if (safeFmt === 'csv') {
         const csvText = await res.text();
         triggerTextDownload(`league_escrow_audit_${venueId}_${dateSlug}.csv`, csvText, 'text/csv;charset=utf-8;');
@@ -681,7 +683,7 @@ export default function ExportsHub() {
         ? asArray(membersPayload.members)
         : asArray(membersJson?.data);
 
-      const dateKey = closePayload.today_key || businessDateKey(new Date());
+      const dateKey = closePayload.today_key || businessDateKey(new Date(), venueTimeZone);
       const snapshot = {
         snapshot_version: '1.0',
         generated_at: new Date().toISOString(),
@@ -758,7 +760,7 @@ export default function ExportsHub() {
 
   const activeExportMeta = EXPORT_TYPES.find(et => et.value === showOptions);
   const busyCreating = Boolean(creatingType);
-  const todayKey = showOptions ? (businessToday || businessDateKey(new Date())) : '';
+  const todayKey = showOptions ? (businessToday || businessDateKey(new Date(), venueTimeZone)) : '';
 
   return (
     <CommanderLayout title="Data Exports" backHref="/commander/reports">
@@ -894,7 +896,7 @@ export default function ExportsHub() {
                     const name = meta?.label || String(exp.export_type || 'Export').replace(/_/g, ' ');
                     const isDownloading = downloadingExportId === exp.id;
                     const isRetrying = retryingId === exp.id;
-                    const createdKey = exp.created_at ? businessDateKey(new Date(exp.created_at)) : '';
+                    const createdKey = exp.created_at ? businessDateKey(new Date(exp.created_at), venueTimeZone) : '';
                     const capped = exp.row_limit_reached === true || Number(exp.row_count) >= EXPORT_ROW_CAP;
                     const stageInfo = exportStageForProgress(exp.status, exp.progress);
                     const stageLabel = exp.stage_label || stageInfo.label;
@@ -1119,7 +1121,7 @@ export default function ExportsHub() {
                 <div className={styles.rows}>
                   {filteredTournaments.map(t => {
                     const eventDate = t.scheduled_start || t.actual_start || t.ended_at || t.created_at;
-                    const eventDateKey = eventDate ? businessDateKey(new Date(eventDate)) : '';
+                    const eventDateKey = eventDate ? businessDateKey(new Date(eventDate), venueTimeZone) : '';
                     const prizePool = Number(t.actual_prizepool) || Number(t.guaranteed_pool) || 0;
                     const csvBusy = downloadingTournamentKey === `${t.id}:csv`;
                     const jsonBusy = downloadingTournamentKey === `${t.id}:json`;

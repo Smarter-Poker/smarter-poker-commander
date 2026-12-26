@@ -1089,6 +1089,7 @@ export default function TDPayouts() {
 
                         {dealPanelOpen && (
                             <InlineDealCalculatorPanel
+                                tournamentId={tournamentId}
                                 tournamentName={tournamentInfo?.name || 'Tournament'}
                                 entries={entries}
                                 calcData={calcData}
@@ -1171,10 +1172,86 @@ export default function TDPayouts() {
 const DEAL_MODES = [
     { key: 'icm', label: 'ICM' },
     { key: 'chip_chop', label: 'Chip Chop' },
+    { key: 'hybrid', label: '50/50 Hybrid' },
     { key: 'even', label: 'Even Split' },
 ];
 
 const SAVE_FOR_FIRST_PRESETS = [0, 5, 10];
+
+function reconcileCentsToTarget(rawDollars, targetPool, stacks) {
+    const cents = rawDollars.map((v) => Math.round((Number(v) || 0) * 100));
+    const targetCents = Math.round((Number(targetPool) || 0) * 100);
+    let drift = targetCents - cents.reduce((a, b) => a + b, 0);
+    if (drift !== 0 && cents.length > 0) {
+        const order = cents
+            .map((c, i) => ({ c, s: Number(stacks?.[i]) || 0, i }))
+            .sort((a, b) => (b.c - a.c) || (b.s - a.s))
+            .map((x) => x.i);
+        let k = 0;
+        const step = drift > 0 ? 1 : -1;
+        while (drift !== 0) {
+            cents[order[k % order.length]] += step;
+            drift -= step;
+            k += 1;
+        }
+    }
+    return cents.map((c) => c / 100);
+}
+
+/**
+ * Single authoritative penny-exact ICM / Chip-Chop / 50-50 Hybrid / Even Split
+ * calculator shared by DealCalculator and InlineDealCalculatorPanel so both
+ * surfaces ALWAYS produce identical figures to the cent.
+ */
+function computeUnifiedDealShares({ stacks, totalPool, basePrizes, saveForFirstPct = 0 }) {
+    const n = Array.isArray(stacks) ? stacks.length : 0;
+    const pool = Math.max(0, Math.round((Number(totalPool) || 0) * 100) / 100);
+    if (n === 0 || pool <= 0) {
+        return {
+            totalPool: pool,
+            savedForFirst: 0,
+            distributablePool: 0,
+            icm: [],
+            chipChop: [],
+            hybrid: [],
+            even: [],
+        };
+    }
+    const pct = Math.max(0, Math.min(50, Number(saveForFirstPct) || 0));
+    const savedForFirst = pct > 0 ? Math.round(pool * (pct / 100) * 100) / 100 : 0;
+    const distributablePool = Math.max(0, Math.round((pool - savedForFirst) * 100) / 100);
+
+    const slicedBase = (Array.isArray(basePrizes) ? basePrizes : [])
+        .slice(0, n)
+        .map((v) => Math.max(0, Number(v) || 0));
+    const baseSum = slicedBase.reduce((s, a) => s + a, 0);
+    const activePrizes = baseSum > 0
+        ? reconcileCentsToTarget(slicedBase.map((a) => (a / baseSum) * distributablePool), distributablePool, stacks)
+        : [distributablePool];
+
+    const totalChips = stacks.reduce((s, c) => s + Math.max(0, Number(c) || 0), 0);
+    const even = reconcileEvenSplit(n, distributablePool, stacks);
+    const icm = totalChips > 0
+        ? calculateICM(stacks, activePrizes).map((r) => r.equity)
+        : even;
+    const chipChop = totalChips > 0
+        ? calculateChipChop(stacks, activePrizes).map((r) => r.chop)
+        : even;
+    const hybrid = totalChips > 0
+        ? reconcileCentsToTarget(icm.map((v, i) => ((v + (chipChop[i] ?? v)) / 2)), distributablePool, stacks)
+        : even;
+
+    return {
+        totalPool: pool,
+        savedForFirst,
+        distributablePool,
+        activePrizes,
+        icm,
+        chipChop,
+        hybrid,
+        even,
+    };
+}
 
 function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData, overrides, setToast, isClockPaused, clockToggleBusy, onToggleDealClock, onClose, onApplied }) {
     const [players, setPlayers] = useState(null);
@@ -1249,49 +1326,50 @@ function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData
     };
 
     const n = players?.length || 0;
-    const money = Math.max(0, Math.round(Number(moneyInput) || 0));
+    const money = Math.max(0, Math.round((Number(moneyInput) || 0) * 100) / 100);
     const totalChips = (players || []).reduce((s, p) => s + (Number(p.chips) || 0), 0);
 
-    const dealCalc = useMemo(() => {
+    const unifiedShares = useMemo(() => {
         if (!players || players.length === 0 || money <= 0) {
-            return { totalPool: money, savedForFirst: 0, distributablePool: money, players: [] };
+            return { totalPool: money, savedForFirst: 0, distributablePool: money, icm: [], chipChop: [], hybrid: [], even: [] };
         }
         const baseSlots = asArray(calcData?.calculated_payouts).filter(p => p.position <= players.length);
-        let prizes = baseSlots.map(p => (overrides?.[p.position] !== undefined ? Number(overrides[p.position]) || 0 : (Number(p.amount) || 0)));
-        const baseSum = prizes.reduce((s, a) => s + a, 0);
-        if (baseSum > 0) {
-            prizes = prizes.map(a => (a / baseSum) * money);
-        } else {
-            prizes = [money];
-        }
-        const positivePlayers = players.map((p, i) => ({
-            id: p.entry_id || String(i + 1),
-            name: p.name,
-            chips: p.chips > 0 ? p.chips : 1,
-        }));
-        return calculateIcmDeal(positivePlayers, prizes, { mode, saveForFirstPct });
-    }, [players, money, mode, saveForFirstPct, calcData, overrides]);
+        const basePrizes = baseSlots.map(p => (overrides?.[p.position] !== undefined ? Number(overrides[p.position]) || 0 : (Number(p.amount) || 0)));
+        const stacks = players.map(p => Math.max(0, Number(p.chips) || 0));
+        return computeUnifiedDealShares({
+            stacks,
+            totalPool: money,
+            basePrizes,
+            saveForFirstPct,
+        });
+    }, [players, money, saveForFirstPct, calcData, overrides]);
 
-    const reserve = dealCalc.savedForFirst || 0;
-    const chopAmount = dealCalc.distributablePool ?? Math.max(0, money - reserve);
+    const reserve = unifiedShares.savedForFirst || 0;
+    const chopAmount = unifiedShares.distributablePool ?? Math.max(0, Math.round((money - reserve) * 100) / 100);
 
     const dealDenomination = Math.max(1, Math.floor(Number(calcData?.denomination) || 1));
     const calculatedAmounts = useMemo(() => {
         if (n === 0 || money <= 0) return [];
-        const base = (dealCalc.players || []).map((p) => Number(p.dealAmount) || 0);
+        const base = mode === 'chip_chop'
+            ? unifiedShares.chipChop
+            : mode === 'hybrid'
+                ? unifiedShares.hybrid
+                : mode === 'even'
+                    ? unifiedShares.even
+                    : unifiedShares.icm;
         if (dealDenomination > 1 && base.length > 0) {
-            return roundPayoutsToDenomination(base, chopAmount, dealDenomination).amounts;
+            return roundPayoutsToDenomination(base, Math.round(chopAmount), dealDenomination).amounts;
         }
         return base;
-    }, [n, money, chopAmount, dealCalc.players, dealDenomination]);
+    }, [n, money, chopAmount, mode, unifiedShares, dealDenomination]);
 
     const amounts = (players || []).map((_, i) => (
         customAmounts[i] !== undefined ? customAmounts[i] : (calculatedAmounts[i] || 0)
     ));
     const hasCustomEdits = Object.keys(customAmounts).length > 0;
-    const allocatedChopSum = amounts.reduce((s, a) => s + (Number(a) || 0), 0);
-    const poolVariance = allocatedChopSum - chopAmount;
-    const poolSumValid = money > 0 && poolVariance === 0;
+    const allocatedChopSum = Math.round(amounts.reduce((s, a) => s + (Number(a) || 0), 0) * 100) / 100;
+    const poolVariance = Math.round((allocatedChopSum - chopAmount) * 100) / 100;
+    const poolSumValid = money > 0 && Math.round(poolVariance * 100) === 0;
 
     const canApply = n > 0 && money > 0 && poolSumValid && !applying && players.every(p => p.entry_id);
 
@@ -1523,10 +1601,10 @@ td.date { width: 14%; }
                             }`}>
                                 <span className="text-xs font-bold">
                                     {poolSumValid
-                                        ? `Pool Balanced: ${formatMoney(allocatedChopSum)} / ${formatMoney(chopAmount)}`
+                                        ? `Pool Balanced: ${formatPrize(allocatedChopSum)} / ${formatPrize(chopAmount)}`
                                         : poolVariance > 0
-                                            ? `Over Pool By ${formatMoney(poolVariance)} (Sum Must Equal ${formatMoney(chopAmount)})`
-                                            : `Short Of Pool By ${formatMoney(Math.abs(poolVariance))} (Sum Must Equal ${formatMoney(chopAmount)})`}
+                                            ? `Over Pool By ${formatPrize(poolVariance)} (Sum Must Equal ${formatPrize(chopAmount)})`
+                                            : `Short Of Pool By ${formatPrize(Math.abs(poolVariance))} (Sum Must Equal ${formatPrize(chopAmount)})`}
                                 </span>
                                 {hasCustomEdits && (
                                     <button
@@ -1570,13 +1648,15 @@ td.date { width: 14%; }
                                                     </span>
                                                 </div>
                                             </div>
-                                            <div className="flex-shrink-0 w-24">
+                                            <div className="flex-shrink-0 w-28">
                                                 <input
                                                     type="number"
+                                                    step="0.01"
                                                     aria-label={`Deal Payout For ${p.name}`}
                                                     value={agreedAmt}
                                                     onChange={e => {
-                                                        const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                                        const parsed = Number(e.target.value);
+                                                        const val = Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) / 100 : 0;
                                                         setCustomAmounts(prev => ({ ...prev, [i]: val }));
                                                     }}
                                                     className="w-full px-2 py-1.5 rounded-lg bg-[#0D192E] border border-[#1054AE]/50 text-sm font-bold text-[#F2F7FF] text-right font-mono"
@@ -1651,33 +1731,59 @@ function reconcileEvenSplit(count, totalPool, stacks) {
     return cents.map(c => c / 100);
 }
 
-function InlineDealCalculatorPanel({ tournamentName, entries, calcData, overrides, setToast, onOpenOfficialDealModal }) {
+function InlineDealCalculatorPanel({ tournamentId, tournamentName, entries, calcData, overrides, setToast, onOpenOfficialDealModal }) {
     const buildLivePlayers = useCallback(() => {
         const live = asArray(entries)
             .filter(e => !e.finish_position && ['active', 'seated', 'bagged'].includes(e.status))
             .map((e, idx) => ({
                 id: String(e.id || `live-${idx}`),
+                entry_id: e.id ? String(e.id) : null,
+                player_id: e.player_id ? String(e.player_id) : null,
                 name: entryPlayerName(e, undefined, `Player ${idx + 1}`),
                 chips: Math.max(0, Number(e.current_chips) || 0)
             }))
             .sort((a, b) => b.chips - a.chips);
         if (live.length > 0) return live;
         return [
-            { id: 'custom-1', name: 'Player 1', chips: 100000 },
-            { id: 'custom-2', name: 'Player 2', chips: 100000 },
+            { id: 'custom-1', entry_id: null, player_id: null, name: 'Player 1', chips: 100000 },
+            { id: 'custom-2', entry_id: null, player_id: null, name: 'Player 2', chips: 100000 },
         ];
     }, [entries]);
 
     const computeDefaultPool = useCallback((playerCount) => {
         const slots = asArray(calcData?.calculated_payouts).filter(p => p.position <= Math.max(1, playerCount));
         const slotSum = slots.reduce((sum, p) => sum + (overrides?.[p.position] !== undefined ? Number(overrides[p.position]) || 0 : (Number(p.amount) || 0)), 0);
-        if (slotSum > 0) return Math.round(slotSum);
-        return Math.round(Number(calcData?.prize_pool) || 0);
+        const total = slotSum + (Number(calcData?.saved_for_first) || 0);
+        if (total > 0) return Math.round(total * 100) / 100;
+        return Math.round((Number(calcData?.prize_pool) || 0) * 100) / 100;
     }, [calcData, overrides]);
 
     const [rows, setRows] = useState(() => buildLivePlayers());
     const [poolInput, setPoolInput] = useState(() => String(computeDefaultPool(buildLivePlayers().length) || ''));
     const [copied, setCopied] = useState(false);
+
+    // Cryptographically Signed ICM Chop Consent state (commander_tournament_chop_agreements)
+    const [chopMethod, setChopMethod] = useState('icm');
+    const [activeAgreement, setActiveAgreement] = useState(null);
+    const [chopBusy, setChopBusy] = useState('');
+    const [qrScanInputs, setQrScanInputs] = useState({});
+
+    const loadChopAgreement = useCallback(async () => {
+        if (!tournamentId) return;
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournamentId)}/chop-agreement`);
+            const json = await readJson(res);
+            if (res.ok && json?.success) {
+                setActiveAgreement(apiData(json).active_agreement || null);
+            }
+        } catch {
+            // Non-fatal
+        }
+    }, [tournamentId]);
+
+    useEffect(() => {
+        loadChopAgreement();
+    }, [loadChopAgreement]);
 
     const handleResetToLive = () => {
         const live = buildLivePlayers();
@@ -1698,58 +1804,155 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
     };
 
     const handleAddPlayer = () => {
-        setRows(prev => [...prev, { id: `custom-${Date.now()}`, name: `Player ${prev.length + 1}`, chips: 0 }]);
+        setRows(prev => [...prev, { id: `custom-${Date.now()}`, entry_id: null, player_id: null, name: `Player ${prev.length + 1}`, chips: 0 }]);
     };
 
     const handleRemovePlayer = (idx) => {
         setRows(prev => (prev.length <= 2 ? prev : prev.filter((_, i) => i !== idx)));
     };
 
-    const remainingPool = Math.max(0, Number(poolInput) || 0);
+    const remainingPool = Math.max(0, Math.round((Number(poolInput) || 0) * 100) / 100);
     const stacks = useMemo(() => rows.map(r => Math.max(0, Number(r.chips) || 0)), [rows]);
     const totalChips = useMemo(() => stacks.reduce((s, c) => s + c, 0), [stacks]);
 
     const comparison = useMemo(() => {
         const n = rows.length;
         if (n === 0 || remainingPool <= 0) {
-            return { items: [], icmSum: 0, chopSum: 0, evenSum: 0, verified: false };
+            return { items: [], icmSum: 0, chopSum: 0, hybridSum: 0, evenSum: 0, verified: false };
         }
         const baseSlots = asArray(calcData?.calculated_payouts).filter(p => p.position <= n);
-        let prizes = baseSlots.map(p => (overrides?.[p.position] !== undefined ? Number(overrides[p.position]) || 0 : (Number(p.amount) || 0)));
-        const baseSum = prizes.reduce((s, a) => s + a, 0);
-        if (baseSum > 0) {
-            prizes = prizes.map(a => (a / baseSum) * remainingPool);
-        } else {
-            prizes = [remainingPool];
-        }
-
-        const evenShares = reconcileEvenSplit(n, remainingPool, stacks);
-        const icmResults = totalChips > 0
-            ? calculateICM(stacks, prizes)
-            : evenShares.map((val, i) => ({ stack: stacks[i], equity: val, percentage: Math.round((val / remainingPool) * 10000) / 100 }));
-        const chopResults = totalChips > 0
-            ? calculateChipChop(stacks, remainingPool)
-            : evenShares.map((val, i) => ({ stack: stacks[i], chop: val, percentage: Math.round((val / remainingPool) * 10000) / 100 }));
+        const basePrizes = baseSlots.map(p => (overrides?.[p.position] !== undefined ? Number(overrides[p.position]) || 0 : (Number(p.amount) || 0)));
+        const unified = computeUnifiedDealShares({
+            stacks,
+            totalPool: remainingPool,
+            basePrizes,
+            saveForFirstPct: 0,
+        });
 
         const items = rows.map((r, i) => ({
             ...r,
             chipPct: totalChips > 0 ? ((stacks[i] / totalChips) * 100) : (100 / n),
-            icm: icmResults[i]?.equity ?? 0,
-            chop: chopResults[i]?.chop ?? 0,
-            even: evenShares[i] ?? 0,
+            icm: unified.icm[i] ?? 0,
+            chop: unified.chipChop[i] ?? 0,
+            hybrid: unified.hybrid[i] ?? 0,
+            even: unified.even[i] ?? 0,
         }));
 
         const icmSum = Math.round(items.reduce((s, x) => s + x.icm, 0) * 100) / 100;
         const chopSum = Math.round(items.reduce((s, x) => s + x.chop, 0) * 100) / 100;
+        const hybridSum = Math.round(items.reduce((s, x) => s + x.hybrid, 0) * 100) / 100;
         const evenSum = Math.round(items.reduce((s, x) => s + x.even, 0) * 100) / 100;
         const targetCents = Math.round(remainingPool * 100);
         const verified = targetCents > 0
             && Math.round(icmSum * 100) === targetCents
             && Math.round(chopSum * 100) === targetCents
+            && Math.round(hybridSum * 100) === targetCents
             && Math.round(evenSum * 100) === targetCents;
 
-        return { items, icmSum, chopSum, evenSum, verified };
+        return { items, icmSum, chopSum, hybridSum, evenSum, verified };
     }, [rows, stacks, totalChips, remainingPool, calcData, overrides]);
+
+    const handleProposeChopAgreement = async () => {
+        if (!tournamentId || comparison.items.length < 2 || remainingPool <= 0 || chopBusy) return;
+        setChopBusy('propose');
+        try {
+            const vector = comparison.items.map((item, idx) => ({
+                position: idx + 1,
+                entry_id: item.entry_id || item.id,
+                player_id: item.player_id || null,
+                player_name: item.name,
+                chips: item.chips,
+                amount: chopMethod === 'chip_chop'
+                    ? item.chop
+                    : chopMethod === 'hybrid'
+                        ? item.hybrid
+                        : chopMethod === 'custom'
+                            ? item.even
+                            : item.icm,
+            }));
+            const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournamentId)}/chop-agreement`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'propose',
+                    deal_method: chopMethod,
+                    distributable_pool: remainingPool,
+                    left_to_play_amount: 0,
+                    payout_vector: vector,
+                }),
+            });
+            const json = await readJson(res);
+            if (res.ok && json?.success) {
+                const created = apiData(json).agreement;
+                setActiveAgreement(created);
+                setToast({ type: 'success', text: `Chop Agreement Minted (SHA-256 ${String(created?.agreement_hash || '').slice(0, 10)}). Collect Finalist Consents.` });
+            } else {
+                setToast({ type: 'error', text: extractError(json, 'Could Not Mint Chop Agreement.') });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Minting Chop Agreement.' });
+        } finally {
+            setChopBusy('');
+        }
+    };
+
+    const handleRecordFinalistConsent = async (slot) => {
+        if (!tournamentId || !activeAgreement?.id || chopBusy) return;
+        setChopBusy(`consent:${slot.entry_id}`);
+        try {
+            const qrCode = String(qrScanInputs[slot.entry_id] || '').trim();
+            const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournamentId)}/chop-agreement`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'consent',
+                    agreement_id: activeAgreement.id,
+                    entry_id: slot.entry_id,
+                    expected_hash: activeAgreement.agreement_hash,
+                    ...(qrCode ? { qr_code: qrCode } : {}),
+                }),
+            });
+            const json = await readJson(res);
+            if (res.ok && json?.success) {
+                setActiveAgreement(apiData(json).agreement);
+                setToast({ type: 'success', text: `Recorded Signed Consent For ${slot.player_name}.` });
+            } else {
+                setToast({ type: 'error', text: extractError(json, 'Could Not Record Finalist Consent.') });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Recording Consent.' });
+        } finally {
+            setChopBusy('');
+        }
+    };
+
+    const handleLockChopAgreement = async () => {
+        if (!tournamentId || !activeAgreement?.id || chopBusy) return;
+        setChopBusy('lock');
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournamentId)}/chop-agreement`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'lock',
+                    agreement_id: activeAgreement.id,
+                    expected_hash: activeAgreement.agreement_hash,
+                }),
+            });
+            const json = await readJson(res);
+            if (res.ok && json?.success) {
+                setActiveAgreement(apiData(json).agreement);
+                broadcastChange('tournaments');
+                setToast({ type: 'success', text: 'Player-Signed Chop Agreement Cryptographically Locked And Audited.' });
+            } else {
+                setToast({ type: 'error', text: extractError(json, 'Could Not Lock Chop Agreement.') });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Locking Chop Agreement.' });
+        } finally {
+            setChopBusy('');
+        }
+    };
 
     const handleCopyOfficialDealSummary = async () => {
         if (comparison.items.length === 0 || remainingPool <= 0) return;
@@ -1822,17 +2025,18 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
 
             {/* Editable Players & Side-By-Side Equity Comparison */}
             <div className="rounded-xl border border-[#1E3A5F] bg-[#0A1829] overflow-hidden">
-                <div className="grid grid-cols-[1fr_5.5rem_5.5rem_5.5rem] gap-2 px-3 py-2 border-b border-[#1E3A5F] text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">
+                <div className="grid grid-cols-[1fr_5.2rem_5.2rem_5.2rem_5.2rem] gap-2 px-3 py-2 border-b border-[#1E3A5F] text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">
                     <span>Player &amp; Stack</span>
-                    <span className="text-right text-[#F2F7FF]">ICM Equity</span>
+                    <span className="text-right text-[#F2F7FF]">ICM</span>
                     <span className="text-right text-[#F2F7FF]">Chip-Chop</span>
-                    <span className="text-right text-[#F2F7FF]">Even Split</span>
+                    <span className="text-right text-[#F2F7FF]">Hybrid</span>
+                    <span className="text-right text-[#F2F7FF]">Even</span>
                 </div>
 
                 <div className="divide-y divide-[#1E3A5F]">
                     {comparison.items.map((item, idx) => (
                         <div key={item.id} className="px-3 py-2.5 space-y-2">
-                            <div className="grid grid-cols-[1fr_5.5rem_5.5rem_5.5rem] gap-2 items-center">
+                            <div className="grid grid-cols-[1fr_5.2rem_5.2rem_5.2rem_5.2rem] gap-2 items-center">
                                 <div className="min-w-0 flex items-center gap-1.5">
                                     <input
                                         type="text"
@@ -1859,6 +2063,9 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
                                     {formatPrize(item.chop)}
                                 </span>
                                 <span className="text-xs font-bold text-[#F2F7FF] text-right tabular-nums">
+                                    {formatPrize(item.hybrid)}
+                                </span>
+                                <span className="text-xs font-bold text-[#F2F7FF] text-right tabular-nums">
                                     {formatPrize(item.even)}
                                 </span>
                             </div>
@@ -1879,7 +2086,7 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
                 </div>
 
                 {/* Totals Verification Row */}
-                <div className="grid grid-cols-[1fr_5.5rem_5.5rem_5.5rem] gap-2 px-3 py-2.5 border-t border-[#445E77] bg-[var(--cmd-surface-2)] items-center">
+                <div className="grid grid-cols-[1fr_5.2rem_5.2rem_5.2rem_5.2rem] gap-2 px-3 py-2.5 border-t border-[#445E77] bg-[var(--cmd-surface-2)] items-center">
                     <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
                         Total (100%)
                     </span>
@@ -1888,6 +2095,9 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
                     </span>
                     <span className="text-xs font-bold text-[#F2F7FF] text-right tabular-nums">
                         {formatPrize(comparison.chopSum)}
+                    </span>
+                    <span className="text-xs font-bold text-[#F2F7FF] text-right tabular-nums">
+                        {formatPrize(comparison.hybridSum)}
                     </span>
                     <span className="text-xs font-bold text-[#F2F7FF] text-right tabular-nums">
                         {formatPrize(comparison.evenSum)}
@@ -1929,6 +2139,137 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
                 >
                     <Printer className="w-4 h-4" /> Apply / Print Agreement
                 </SatinButton>
+            </div>
+
+            {/* Inline Cryptographically Signed Chop Consent Panel (commander_tournament_chop_agreements) */}
+            <div
+                data-testid="lock-player-signed-chop-panel"
+                className="rounded-xl border border-[#1054AE]/60 bg-[#0A1829] p-3.5 space-y-3"
+            >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                        <p className="text-xs font-extrabold uppercase tracking-wider text-[#F2F7FF]">
+                            Lock Player-Signed Chop Agreement
+                        </p>
+                        <p className="text-[11px] text-[#9FB3C8]">
+                            SHA-256 Tamper-Evident Payout Vector + Per-Finalist Consent Timestamps &amp; Member QR Verification
+                        </p>
+                    </div>
+                    {activeAgreement?.status && (
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
+                            activeAgreement.status === 'locked'
+                                ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]'
+                                : 'bg-[#132240] border-[#445E77] text-[#BDD0E2]'
+                        }`}>
+                            {activeAgreement.status === 'locked' ? 'Locked & Audited' : 'Pending Consent'}
+                        </span>
+                    )}
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                    {[
+                        { key: 'icm', label: 'ICM' },
+                        { key: 'chip_chop', label: 'Chip-Chop' },
+                        { key: 'hybrid', label: '50/50 Hybrid' },
+                        { key: 'custom', label: 'Even Split' },
+                    ].map((opt) => (
+                        <SatinButton
+                            key={opt.key}
+                            type="button"
+                            size="sm"
+                            variant={chopMethod === opt.key ? 'primary' : 'secondary'}
+                            onClick={() => setChopMethod(opt.key)}
+                            className="min-h-[44px] px-2.5 text-xs font-bold"
+                        >
+                            {opt.label}
+                        </SatinButton>
+                    ))}
+                    <SatinButton
+                        type="button"
+                        size="sm"
+                        variant="primary"
+                        data-testid="propose-chop-agreement-btn"
+                        disabled={Boolean(chopBusy) || comparison.items.length < 2 || remainingPool <= 0}
+                        onClick={handleProposeChopAgreement}
+                        className="min-h-[44px] px-3 text-xs font-extrabold ml-auto"
+                    >
+                        {chopBusy === 'propose' ? 'Minting Hash...' : 'Mint Agreement Hash'}
+                    </SatinButton>
+                </div>
+
+                {activeAgreement && (
+                    <div className="space-y-2.5 pt-1 border-t border-[#1E3A5F]">
+                        <div className="text-[11px] font-mono text-[#BDD0E2] break-all">
+                            SHA-256: <span data-testid="chop-agreement-hash" className="text-[#F2F7FF] font-bold">{activeAgreement.agreement_hash}</span>
+                        </div>
+                        <div className="divide-y divide-[#1E3A5F] rounded-lg border border-[#1E3A5F] bg-[#0D192E]">
+                            {asArray(activeAgreement.payout_vector).map((slot) => {
+                                const consent = asArray(activeAgreement.player_consents).find(
+                                    (c) => String(c?.entry_id) === String(slot.entry_id)
+                                );
+                                return (
+                                    <div key={slot.entry_id} className="p-2.5 flex items-center justify-between gap-2 flex-wrap">
+                                        <div className="min-w-0">
+                                            <p className="text-xs font-bold text-[#F2F7FF] truncate">
+                                                {slot.player_name} · {formatPrize(slot.amount)}
+                                            </p>
+                                            <p className="text-[10px] text-[#9FB3C8]">
+                                                {consent
+                                                    ? `Consented (${consent.method}) · ${new Date(consent.consented_at).toLocaleTimeString()}`
+                                                    : 'Awaiting Player Consent / Card Scan'}
+                                            </p>
+                                        </div>
+                                        {activeAgreement.status === 'pending' && !consent && (
+                                            <div className="flex items-center gap-1.5">
+                                                <input
+                                                    type="text"
+                                                    value={qrScanInputs[slot.entry_id] || ''}
+                                                    onChange={(e) => setQrScanInputs((prev) => ({ ...prev, [slot.entry_id]: e.target.value }))}
+                                                    placeholder="Optional Member QR"
+                                                    aria-label={`Member QR For ${slot.player_name}`}
+                                                    className="w-32 h-8 px-2 rounded bg-[#0A1829] border border-[#445E77] text-[11px] font-mono text-[#F2F7FF]"
+                                                />
+                                                <SatinButton
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="secondary"
+                                                    disabled={Boolean(chopBusy)}
+                                                    data-testid={`consent-chop-btn-${slot.entry_id}`}
+                                                    onClick={() => handleRecordFinalistConsent(slot)}
+                                                    className="min-h-[44px] px-2.5 text-[11px] font-bold"
+                                                >
+                                                    Confirm Consent
+                                                </SatinButton>
+                                            </div>
+                                        )}
+                                        {consent && (
+                                            <span className="px-2 py-0.5 rounded bg-[#1054AE]/25 border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF]">
+                                                Signed
+                                            </span>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                        {activeAgreement.status === 'pending' && (
+                            <SatinButton
+                                type="button"
+                                variant="primary"
+                                disabled={
+                                    Boolean(chopBusy)
+                                    || !asArray(activeAgreement.payout_vector).every((slot) =>
+                                        asArray(activeAgreement.player_consents).some((c) => String(c?.entry_id) === String(slot.entry_id))
+                                    )
+                                }
+                                data-testid="lock-chop-agreement-btn"
+                                onClick={handleLockChopAgreement}
+                                className="w-full min-h-[44px] rounded-xl text-xs font-extrabold text-white"
+                            >
+                                {chopBusy === 'lock' ? 'Locking Agreement...' : 'Lock Player-Signed Chop Agreement'}
+                            </SatinButton>
+                        )}
+                    </div>
+                )}
             </div>
         </div>
     );

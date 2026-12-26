@@ -1638,6 +1638,7 @@ export default function TournamentSettings() {
                     { key: 'rebuy', label: 'Rebuy' },
                     { key: 'bounty', label: 'Bounty' },
                     { key: 'pko', label: 'PKO' },
+                    { key: 'mystery_bounty', label: 'Mystery Bounty' },
                     { key: 'satellite', label: 'Satellite' },
                     { key: 'turbo', label: 'Turbo' },
                   ].map(type => (

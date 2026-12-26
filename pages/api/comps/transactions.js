@@ -10,7 +10,12 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { canDo } from '../../../src/lib/commander/promotionRoles';
+import { canDo, denyUnless } from '../../../src/lib/commander/promotionRoles';
+import {
+  checkPlayerSelfExclusion,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 
 // 2026-12-10 (lane CMD-C): the same ceiling CMD-B put on one comp award in
 // comps/balances. This route is a second door to the same balance and had none.
@@ -97,6 +102,7 @@ async function listTransactions(req, res) {
       .range(parsedOffset, parsedOffset + parsedLimit - 1);
 
     if (verifiedStaff) {
+      if (denyUnless(res, verifiedStaff, 'comp.view')) return;
       if (venue_id && String(venue_id) !== String(verifiedStaff.venue_id)) {
         return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
       }
@@ -113,7 +119,7 @@ async function listTransactions(req, res) {
         .maybeSingle();
       if (staffErr) throw staffErr;
 
-      if (staff) {
+      if (staff && canDo(staff, 'comp.view')) {
         query = query.eq('venue_id', venue_id);
         if (player_id) query = query.eq('player_id', player_id);
       } else {
@@ -201,6 +207,45 @@ async function createTransaction(req, res, terminalStaff) {
         success: false,
         error: 'Comp Issuance Requires Owner, Manager, Or Dual Rate Role',
       });
+    }
+
+    // Fail-closed Responsible Gaming self-exclusion & privacy tombstone guard on positive comp awards
+    const rawMemberId = req.body?.member_id || null;
+    if (parsedAmount > 0) {
+      const targetLookupId = String(rawMemberId || player_id).trim();
+      const { data: checkMember, error: checkMemberErr } = await getSupabase()
+        .from('commander_members')
+        .select('id, user_id, first_name, last_name, membership_status, notes')
+        .eq('venue_id', venue_id)
+        .or(`id.eq.${targetLookupId.replace(/[^a-zA-Z0-9_-]/g, '')},user_id.eq.${targetLookupId.replace(/[^a-zA-Z0-9_-]/g, '')}`)
+        .limit(1)
+        .maybeSingle();
+      if (checkMemberErr) {
+        console.warn('[comps/transactions] member RG check lookup warning:', checkMemberErr.message || checkMemberErr);
+      }
+      if (checkMember && isLawfullyErasedMember(checkMember)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Cannot Issue Comps To A Lawfully Erased Account',
+        });
+      }
+      const exclusion = await checkPlayerSelfExclusion(getSupabase(), {
+        venueId: venue_id,
+        playerId: player_id,
+        memberId: checkMember?.id || rawMemberId || null,
+      });
+      if (!exclusion || exclusion.unavailable) {
+        return res.status(503).json({
+          success: false,
+          error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+        });
+      }
+      if (exclusion.excluded) {
+        return res.status(403).json({
+          success: false,
+          error: 'Cannot Issue Promotional Comps To A Self-Excluded Player',
+        });
+      }
     }
 
     const { data, error } = await getSupabase().rpc('issue_manual_comp', {

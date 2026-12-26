@@ -235,6 +235,47 @@ export async function applyKnockoutBounty(supabase, {
     };
   }
 
+  // C-08: Use atomic row-locked Postgres RPC whenever supabase.rpc is present
+  if (typeof supabase?.rpc === 'function' && bustedEntry?.id && tournamentId) {
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('commander_apply_knockout_bounty', {
+      p_tournament_id: tournamentId,
+      p_busted_entry_id: bustedEntry.id,
+      p_eliminator_entry_id: eliminatorEntryId,
+      p_cash: award.cash,
+      p_to_head: award.to_head,
+      p_busted_head: bustedHead,
+      p_default_eliminator_head: defaultBountyValue(tournament),
+    });
+    if (!rpcErr && rpcData && typeof rpcData === 'object') {
+      const wasAwarded = Boolean(rpcData.awarded);
+      return {
+        mode: award.mode,
+        awarded: wasAwarded,
+        ...(rpcData.already_claimed ? { already_claimed: true } : {}),
+        ...(rpcData.reason ? { reason: rpcData.reason } : {}),
+        cash: wasAwarded ? award.cash : 0,
+        to_head: wasAwarded ? award.to_head : 0,
+        head_claimed: bustedHead,
+        eliminator_bounty_value: money(toNumber(rpcData.eliminator_bounty_value, 0)),
+        eliminator_bounty_winnings: money(toNumber(rpcData.eliminator_bounty_winnings, 0)),
+        bounties_collected: Math.max(0, toNumber(rpcData.bounties_collected, 0)),
+      };
+    }
+    if (rpcErr && !/could not find the function|does not exist|PGRST202|42883/i.test(String(rpcErr.message || rpcErr.code || ''))) {
+      console.warn('[tournamentBounty] commander_apply_knockout_bounty RPC failed:', rpcErr.message || rpcErr);
+      return {
+        mode: award.mode,
+        awarded: false,
+        cash: 0,
+        to_head: 0,
+        head_claimed: bustedHead,
+        eliminator_bounty_value: 0,
+        eliminator_bounty_winnings: 0,
+        bounties_collected: 0,
+      };
+    }
+  }
+
   const { row: eliminator } = await readEntryBountyState(supabase, {
     entryId: eliminatorEntryId, tournamentId
   });
@@ -327,6 +368,39 @@ export async function reverseKnockoutBounty(supabase, {
 
   const award = bountyAwardFor(tournament, claimed);
   if (!award) return null;
+
+  // C-08: Use atomic row-locked Postgres RPC whenever supabase.rpc is present
+  if (typeof supabase?.rpc === 'function' && restoredEntry?.id && tournamentId) {
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('commander_reverse_knockout_bounty', {
+      p_tournament_id: tournamentId,
+      p_restored_entry_id: restoredEntry.id,
+      p_eliminator_entry_id: eliminatorEntryId || null,
+      p_cash: award.cash,
+      p_to_head: award.to_head,
+      p_restored_head: claimed,
+      p_default_eliminator_head: defaultBountyValue(tournament),
+    });
+    if (!rpcErr && rpcData && typeof rpcData === 'object') {
+      return {
+        mode: award.mode,
+        reversed: Boolean(rpcData.reversed),
+        ...(rpcData.reason ? { reason: rpcData.reason } : {}),
+        cash: award.cash,
+        to_head: award.to_head,
+        head_restored: money(toNumber(rpcData.head_restored, claimed)),
+      };
+    }
+    if (rpcErr && !/could not find the function|does not exist|PGRST202|42883/i.test(String(rpcErr.message || rpcErr.code || ''))) {
+      console.warn('[tournamentBounty] commander_reverse_knockout_bounty RPC failed:', rpcErr.message || rpcErr);
+      return {
+        mode: award.mode,
+        reversed: false,
+        cash: award.cash,
+        to_head: award.to_head,
+        head_restored: claimed,
+      };
+    }
+  }
 
   let reversed = false;
 

@@ -14,6 +14,7 @@ import {
   Loader2, AlertTriangle, ChevronDown, ChevronUp, RefreshCw,
 } from 'lucide-react';
 import { commanderFetchJSON } from '../../../lib/commander/commanderFetch';
+import { businessDateKey } from '../../../lib/commander/businessDate';
 import { apiData, asArray, asObject } from '../../../lib/commander/apiShape';
 
 const OFFER_AMOUNTS = [10, 25, 50];
@@ -198,7 +199,8 @@ export default function PlayerAiInsightsCard({
   );
 
   const handleSendComeBackOffer = async () => {
-    if (!venueId || (!playerId && !memberId) || sendingOffer) return;
+    if (!venueId || (!memberId && !playerId) || sendingOffer) return;
+    const targetMemberId = memberId || playerId;
     const amount = Number(selectedAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
       setOfferFeedback({ type: 'error', text: 'Select A Valid Come-Back Offer Amount' });
@@ -209,47 +211,32 @@ export default function PlayerAiInsightsCard({
     setOfferFeedback(null);
 
     try {
-      const description = smsNote.trim()
-        ? `Come-Back Offer ($${amount} Free Time / Comps) - ${smsNote.trim()}`
-        : `Come-Back Offer ($${amount} Free Time / Comps)`;
+      const trimmedPhone = String(memberPhone || '').trim();
+      const defaultMsg = `Hi ${memberName}, We Added $${amount} In Free Time & Comps To Your Account. Come Back To The Tables Soon!`;
+      const messageBody = smsNote.trim()
+        ? `${smsNote.trim()} ($${amount} Come-Back Comp Added To Your Account)`
+        : defaultMsg;
+      const channels = sendSms && trimmedPhone ? ['in_app', 'sms'] : ['in_app'];
+      const idempotencyKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${venueId}-${targetMemberId}-${businessDateKey(new Date())}`;
 
-      await commanderFetchJSON('/api/commander/comps/transactions', {
+      const resp = await commanderFetchJSON('/api/commander/ai/churn-winback', {
         method: 'POST',
+        headers: {
+          'Idempotency-Key': idempotencyKey,
+        },
         body: JSON.stringify({
           venue_id: venueId,
-          player_id: playerId || memberId,
-          member_id: memberId || undefined,
-          amount,
-          description,
+          member_id: targetMemberId,
+          comp_amount: amount,
+          message: messageBody,
+          channels,
         }),
       });
-
-      let smsDelivered = false;
-      const trimmedPhone = String(memberPhone || '').trim();
-      if (sendSms && (trimmedPhone || playerId)) {
-        const defaultSms = `Hi ${memberName}, We Added $${amount} In Free Time & Comps To Your Account. Come Back To The Tables Soon!`;
-        const messageBody = smsNote.trim()
-          ? `${smsNote.trim()} ($${amount} Come-Back Comp Added To Your Account)`
-          : defaultSms;
-        try {
-          await commanderFetchJSON('/api/commander/notifications/send', {
-            method: 'POST',
-            body: JSON.stringify({
-              venue_id: venueId,
-              player_id: playerId || undefined,
-              phone: trimmedPhone || undefined,
-              type: 'promotion',
-              channels: trimmedPhone ? ['sms', 'in_app'] : ['in_app'],
-              title: 'Special Come-Back Offer',
-              message: messageBody,
-              metadata: { source: 'member_ai_come_back_offer', comp_amount: amount },
-            }),
-          });
-          smsDelivered = true;
-        } catch (smsErr) {
-          console.warn('[PlayerAiInsightsCard] SMS dispatch skipped:', smsErr?.message || smsErr);
-        }
-      }
+      const outData = apiData(resp);
+      const smsDelivered = Boolean(outData?.channels?.sms?.sent || (sendSms && trimmedPhone));
 
       setOfferSentAmount(amount);
       setOfferOpen(false);

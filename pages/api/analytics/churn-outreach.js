@@ -24,6 +24,12 @@ import { addDaysToKey, businessDateKey, businessDayRange } from '../../../src/li
 import { logAudit } from '../../../src/lib/commander/audit';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import {
+  checkPlayerSelfExclusion,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
+import { checkRgSuppression } from '../../../src/lib/commander/rgSuppression';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
+import {
   CHURN_WINBACK_CAMPAIGN_KIND,
   WINBACK_COOLDOWN_DAYS,
   computeReturnAttribution,
@@ -58,7 +64,7 @@ function stripMemberPrefix(raw) {
  * NEVER places an unlinked `commander_members.id` into `commander_notifications.player_id`.
  */
 async function resolveTargetMemberAndProfile(supabase, venueId, validated) {
-  const memberCols = 'id, venue_id, user_id, first_name, last_name, membership_status, comp_balance';
+  const memberCols = 'id, venue_id, user_id, first_name, last_name, phone, email, membership_status, comp_balance, notes';
   const rawMemberId = stripMemberPrefix(validated.member_id);
   const rawPlayerId = stripMemberPrefix(validated.player_id);
 
@@ -291,6 +297,52 @@ export default async function handler(req, res) {
       venueId,
       v
     );
+
+    // 0. Fail-closed Privacy Tombstone & Responsible Gaming Suppression Gate
+    if (resolvedMember && isLawfullyErasedMember(resolvedMember)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Cannot Send Win-Back Outreach To A Lawfully Erased Account',
+      });
+    }
+    const exclusion = await checkPlayerSelfExclusion(supabase, {
+      venueId,
+      memberId: resolvedMemberId || null,
+      playerId: linkedUserId || v.player_id || null,
+      playerPhone: resolvedMember?.phone || null,
+      playerEmail: resolvedMember?.email || null,
+    });
+    if (!exclusion || exclusion.unavailable) {
+      return res.status(503).json({
+        success: false,
+        error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+      });
+    }
+    if (exclusion.excluded) {
+      return res.status(403).json({
+        success: false,
+        error: 'Win-Back Outreach Blocked By Active Responsible Gaming Self-Exclusion',
+      });
+    }
+    if (resolvedMember && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(resolvedMember.id || ''))) {
+      const normalizedMemberForRg = {
+        user_id: null,
+        notes: null,
+        membership_status: 'active',
+        ...resolvedMember,
+      };
+      const rgVerdict = await checkRgSuppression(supabase, {
+        venueId,
+        memberId: resolvedMember.id,
+        member: normalizedMemberForRg,
+      });
+      if (rgVerdict.suppressed) {
+        return res.status(403).json({
+          success: false,
+          error: 'Win-Back Outreach Suppressed By Player Responsible Gaming Controls',
+        });
+      }
+    }
 
     // 1. Enforce 7-day duplicate-outreach cooldown per (venue_id, member_key)
     const cooldownSinceIso = new Date(nowMs - WINBACK_COOLDOWN_DAYS * DAY_MS).toISOString();

@@ -11,6 +11,9 @@ import { CASHIER_FAILURE_EVENT } from '../../../src/lib/commander/cashierFailure
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -47,12 +50,6 @@ function categorizeEventType(eventType) {
   return 'other_scans';
 }
 
-function escapeCsvCell(val) {
-  const str = String(val ?? '');
-  if (/[",\r\n]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
-  return str;
-}
-
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   try {
@@ -64,6 +61,7 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Scan Reconciliation Report')) return;
 
     const requestedVenueId = req.query?.venue_id;
     const venueId = staff?.venue_id ?? requestedVenueId;
@@ -83,32 +81,33 @@ export default async function handler(req, res) {
     const toIso = new Date(toMs).toISOString();
     const sb = getSupabase();
 
-    const [activityRes, securityRes] = await Promise.all([
-      sb
-        .from('commander_activity_log')
-        .select('id, event_type, detail, actor_name, table_number, metadata, created_at')
-        .eq('venue_id', venueId)
-        .neq('event_type', CASHIER_FAILURE_EVENT)
-        .gte('created_at', fromIso)
-        .lte('created_at', toIso)
-        .order('created_at', { ascending: false })
-        .limit(1000),
-      sb
-        .from('commander_floor_calls')
-        .select('id, table_number, priority, status, description, called_by, created_at')
-        .eq('venue_id', venueId)
-        .eq('reason', 'security')
-        .gte('created_at', fromIso)
-        .lte('created_at', toIso)
-        .order('created_at', { ascending: false })
-        .limit(200),
+    const [activityRead, securityRead] = await Promise.all([
+      readAllPages(
+        () =>
+          sb
+            .from('commander_activity_log')
+            .select('id, event_type, detail, actor_name, table_number, metadata, created_at')
+            .eq('venue_id', venueId)
+            .neq('event_type', CASHIER_FAILURE_EVENT)
+            .gte('created_at', fromIso)
+            .lte('created_at', toIso),
+        { maxRows: 25000 }
+      ),
+      readAllPages(
+        () =>
+          sb
+            .from('commander_floor_calls')
+            .select('id, table_number, priority, status, description, called_by, created_at')
+            .eq('venue_id', venueId)
+            .eq('reason', 'security')
+            .gte('created_at', fromIso)
+            .lte('created_at', toIso),
+        { maxRows: 5000 }
+      ),
     ]);
 
-    if (activityRes.error) throw activityRes.error;
-    if (securityRes.error) throw securityRes.error;
-
-    const activityRows = Array.isArray(activityRes.data) ? activityRes.data : [];
-    const securityRows = Array.isArray(securityRes.data) ? securityRes.data : [];
+    const activityRows = Array.isArray(activityRead.rows) ? activityRead.rows : [];
+    const securityRows = Array.isArray(securityRead.rows) ? securityRead.rows : [];
 
     const buckets = {};
     for (const cat of CATEGORY_MATCHERS) {
@@ -168,7 +167,7 @@ export default async function handler(req, res) {
       ];
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="scan-reconciliation-${venueId}-${fromIso.slice(0, 10)}.csv"`);
-      return res.status(200).send(lines.join('\n'));
+      return res.status(200).send(`\uFEFF${lines.join('\n')}`);
     }
 
     return res.status(200).json({
@@ -183,6 +182,10 @@ export default async function handler(req, res) {
       },
     });
   } catch (err) {
-    return reportApiError(err, req, res);
+    try { reportApiError(err, req); } catch { /* ignore */ }
+    console.warn('[reports/scan-reconciliation] error:', err?.message || err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
   }
 }

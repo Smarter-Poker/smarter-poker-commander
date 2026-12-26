@@ -17,6 +17,8 @@ import { readVenueListing } from '../../../../src/lib/commander/listedVenue';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { evaluateTvSchedule } from '../../../../src/lib/commander/tvSchedule';
 import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
+import { getExcludedPlayerIdsForVenue } from '../../../../src/lib/commander/selfExclusionGuard';
+import { isLawfullyErasedMember } from '../../../../src/lib/commander/erasedMember';
 
 // What a caller with no staff session and no paired-device credential never
 // receives (2026-12-08): database row ids, account ids and member photos.
@@ -517,12 +519,13 @@ async function getLeaderboardContent(venueId) {
   }
 
   const rawEntries = Array.isArray(entries) ? entries : [];
+  const excludedSet = new Set((await getExcludedPlayerIdsForVenue(getSupabase(), venueId)).map(String));
   const lookupIds = [...new Set(rawEntries.flatMap(e => [e.member_id, e.player_id]).filter(Boolean))];
   const memberMap = {};
   if (lookupIds.length > 0) {
     const { data: members, error: membersErr } = await getSupabase()
       .from('commander_members')
-      .select('id, first_name, last_name, photo_url')
+      .select('id, first_name, last_name, photo_url, membership_status, notes')
       .eq('venue_id', venueId)
       .in('id', lookupIds)
       .limit(100);
@@ -532,6 +535,14 @@ async function getLeaderboardContent(venueId) {
     (members || []).forEach(m => { memberMap[m.id] = m; });
   }
 
+  const visibleEntries = rawEntries.filter((e) => {
+    if (e.player_id && excludedSet.has(String(e.player_id))) return false;
+    if (e.member_id && excludedSet.has(String(e.member_id))) return false;
+    const member = (e.member_id && memberMap[e.member_id]) || (e.player_id && memberMap[e.player_id]) || null;
+    if (member && isLawfullyErasedMember(member)) return false;
+    return true;
+  });
+
   return {
     active: true,
     leaderboard_name: leaderboard.name,
@@ -539,7 +550,7 @@ async function getLeaderboardContent(venueId) {
     period: leaderboard.period_type,
     prizes: Array.isArray(leaderboard.prizes) ? leaderboard.prizes : [],
     prize_pool: sumPrizePool(leaderboard.prizes),
-    top_players: rawEntries.map((e, i) => {
+    top_players: visibleEntries.map((e, i) => {
       const member = (e.member_id && memberMap[e.member_id]) || (e.player_id && memberMap[e.player_id]) || null;
       const memberName = member ? `${member.first_name || ''} ${member.last_name || ''}`.trim() : null;
       const numericScore = Number(e.score ?? e.points_earned ?? 0) || 0;

@@ -43,7 +43,7 @@ export function isCashierExcludedPath(pathname) {
   if (!clean) return false;
   if (clean === '/commander/cashier' || clean.startsWith('/commander/cashier/')) return true;
   if (clean.includes('/displays/cashier-customer') || clean.includes('/cashier-customer')) return true;
-  if (clean === '/commander/login' || clean === '/commander/pair' || clean === '/commander/register') return true;
+  if (clean === '/commander/login' || clean === '/commander/displays/pair' || clean === '/commander/register') return true;
   return false;
 }
 
@@ -116,9 +116,12 @@ export default function GlobalFloorCallOverlay({
   const pathname = router?.pathname || (typeof window !== 'undefined' ? window.location?.pathname || '' : '');
   const cleanPathname = String(pathname || '').split('?')[0].toLowerCase().replace(/\/+$/, '');
   const isFloorCallsBoard = cleanPathname === '/commander/floor-calls';
+  const isUnstaffedPatronKiosk =
+    (cleanPathname === '/commander/kiosk' || cleanPathname.startsWith('/commander/kiosk/')) && !staff;
   const excluded = Boolean(
     isPreview
     || isFloorCallsBoard
+    || isUnstaffedPatronKiosk
     || isCashierExcludedPath(pathname)
     || String(screenName || '').toLowerCase() === 'cashier-customer'
     || isCashierRole(staff)

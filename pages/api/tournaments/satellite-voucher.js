@@ -30,6 +30,8 @@ import {
   signSatelliteVoucherToken,
   verifySatelliteVoucherToken,
 } from '../../../src/lib/commander/receiptVerification';
+import { registrationRefusal } from '../../../src/lib/commander/registrationWindow';
+import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
 
 const OPEN_TOURNAMENT_STATUSES = new Set(['scheduled', 'registration', 'registering', 'running']);
 
@@ -111,13 +113,43 @@ async function locateVenueSatelliteVoucher(supabase, {
     }
   }
 
-  // Fallback check against dedicated commander_satellite_tickets ledger when installed
-  const dedicated = await readDedicatedRows(supabase, 'satellite_tickets', venueId, {
-    ...(ticketId && toUuidOrNull(ticketId) ? { filters: { id: ticketId } } : {}),
-  });
-  if (dedicated.available && Array.isArray(dedicated.rows) && dedicated.rows.length > 0) {
-    const matchRow = dedicated.rows.find((row) => {
+  // Fallback check against dedicated commander_satellite_tickets ledger (including explicit voucher_code, player_id & metadata columns)
+  let dedicatedRows = [];
+  try {
+    let directQuery = supabase
+      .from('commander_satellite_tickets')
+      .select('id, venue_id, source_tournament_id, target_tournament_id, member_id, player_id, voucher_code, holder_name, ticket_value_cents, status, issued_at, redeemed_at, metadata')
+      .eq('venue_id', venueId)
+      .order('issued_at', { ascending: false })
+      .limit(500);
+    if (ticketId && toUuidOrNull(ticketId)) {
+      directQuery = directQuery.eq('id', ticketId);
+    }
+    const { data: directData, error: directErr } = await directQuery;
+    if (!directErr && Array.isArray(directData)) {
+      dedicatedRows = directData;
+    } else {
+      const dedicated = await readDedicatedRows(supabase, 'satellite_tickets', venueId, {
+        ...(ticketId && toUuidOrNull(ticketId) ? { filters: { id: ticketId } } : {}),
+      });
+      if (dedicated.available && Array.isArray(dedicated.rows)) {
+        dedicatedRows = dedicated.rows;
+      }
+    }
+  } catch {
+    const dedicated = await readDedicatedRows(supabase, 'satellite_tickets', venueId, {
+      ...(ticketId && toUuidOrNull(ticketId) ? { filters: { id: ticketId } } : {}),
+    });
+    if (dedicated.available && Array.isArray(dedicated.rows)) {
+      dedicatedRows = dedicated.rows;
+    }
+  }
+
+  if (dedicatedRows.length > 0) {
+    const matchRow = dedicatedRows.find((row) => {
       if (ticketId && String(row.id) === String(ticketId)) return true;
+      const storedVoucher = String(row.voucher_code || row.metadata?.voucher_code || '').trim().toUpperCase();
+      if (upperCode && storedVoucher && storedVoucher === upperCode) return true;
       const derivedCode = `SAT-${String(row.id || '').replace(/-/g, '').slice(0, 6).toUpperCase()}`;
       return upperCode && derivedCode === upperCode;
     });
@@ -132,19 +164,23 @@ async function locateVenueSatelliteVoucher(supabase, {
           .maybeSingle();
         if (!srcErr && srcRow) srcTournament = srcRow;
       }
+      const rowMeta = (matchRow.metadata && typeof matchRow.metadata === 'object' && !Array.isArray(matchRow.metadata))
+        ? matchRow.metadata
+        : {};
       return {
         error: null,
         sourceTournament: srcTournament,
         ticketIndex: -1,
         dedicatedOnly: true,
         ticket: {
+          ...rowMeta,
           id: String(matchRow.id),
-          voucher_code: upperCode || `SAT-${String(matchRow.id).replace(/-/g, '').slice(0, 6).toUpperCase()}`,
-          player_name: matchRow.holder_name || '',
-          player_id: matchRow.member_id || null,
-          source_tournament_id: matchRow.source_tournament_id || null,
-          target_tournament_id: matchRow.target_tournament_id || null,
-          target_tournament_name: 'Main Event',
+          voucher_code: String(matchRow.voucher_code || rowMeta.voucher_code || upperCode || `SAT-${String(matchRow.id).replace(/-/g, '').slice(0, 6).toUpperCase()}`).trim().toUpperCase(),
+          player_name: matchRow.holder_name || rowMeta.player_name || '',
+          player_id: matchRow.player_id || matchRow.member_id || rowMeta.player_id || null,
+          source_tournament_id: matchRow.source_tournament_id || rowMeta.source_tournament_id || null,
+          target_tournament_id: matchRow.target_tournament_id || rowMeta.target_tournament_id || null,
+          target_tournament_name: rowMeta.target_tournament_name || 'Main Event',
           buyin_value: fromCents(matchRow.ticket_value_cents),
           issued_at: matchRow.issued_at || null,
           status: matchRow.status || 'issued',
@@ -319,7 +355,7 @@ export default async function handler(req, res) {
 
     const { data: targetTournament, error: targetErr } = await supabase
       .from('commander_tournaments')
-      .select('id, venue_id, name, buyin_amount, buyin_fee, starting_chips, status')
+      .select('id, venue_id, name, buyin_amount, buyin_fee, starting_chips, status, current_entries, max_entries, late_registration_levels, late_reg_open, blind_structure, current_level, settings')
       .eq('id', requestedTargetId)
       .maybeSingle();
 
@@ -337,12 +373,14 @@ export default async function handler(req, res) {
       });
     }
     if (denyCrossVenue(res, staff, targetTournament, 'Target Tournament')) return;
-    if (!OPEN_TOURNAMENT_STATUSES.has(String(targetTournament.status || '').toLowerCase())) {
+
+    const regRefusal = registrationRefusal(targetTournament);
+    if (regRefusal || !OPEN_TOURNAMENT_STATUSES.has(String(targetTournament.status || '').toLowerCase())) {
       return res.status(409).json({
         success: false,
         error: {
-          code: 'TOURNAMENT_CLOSED',
-          message: 'Target Tournament Is Not Open For Registration',
+          code: regRefusal?.code || 'TOURNAMENT_CLOSED',
+          message: regRefusal?.message || 'Target Tournament Is Not Open For Registration',
         },
       });
     }
@@ -359,7 +397,56 @@ export default async function handler(req, res) {
       : (toUuidOrNull(located.ticket.player_id) || null);
     const memberId = typeof req.body?.member_id === 'string' && req.body.member_id.trim()
       ? req.body.member_id.trim()
-      : null;
+      : (located.ticket.member_id ? String(located.ticket.member_id) : null);
+    const playerPhone = typeof req.body?.player_phone === 'string' ? req.body.player_phone.trim() : '';
+
+    // Enforce active member status + fail-closed responsible-gaming self-exclusion BEFORE claiming voucher
+    if (memberId || playerId) {
+      let memQuery = supabase
+        .from('commander_members')
+        .select('id, user_id, phone, membership_status, notes')
+        .eq('venue_id', targetTournament.venue_id);
+      memQuery = memberId ? memQuery.eq('id', memberId) : memQuery.eq('user_id', playerId);
+      const { data: memRow, error: memErr } = await memQuery.maybeSingle();
+      if (!memErr && memRow) {
+        const memStatus = String(memRow.membership_status || '').toLowerCase();
+        if (['banned', 'suspended', 'self_excluded', 'erased', 'inactive'].includes(memStatus)
+          || String(memRow.notes || '').includes('[GDPR_ERASED]')) {
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'MEMBER_RESTRICTED',
+              message: 'Member Account Is Not Active Or Eligible For Tournament Registration',
+            },
+          });
+        }
+      }
+    }
+
+    const excl = await checkPlayerSelfExclusion(supabase, {
+      venueId: targetTournament.venue_id,
+      playerId: playerId || null,
+      memberId: memberId || null,
+      playerPhone: playerPhone || null,
+    });
+    if (!excl || excl.unavailable) {
+      return res.status(503).json({
+        success: false,
+        error: {
+          code: 'EXCLUSION_CHECK_UNAVAILABLE',
+          message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+        },
+      });
+    }
+    if (excl.excluded) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'SELF_EXCLUDED',
+          message: excl.reason || 'Player Is Currently Self-Excluded',
+        },
+      });
+    }
 
     const nowIso = new Date().toISOString();
     const actorName = staff?.display_name || staff?.name || staff?.email || staff?.id || 'Staff';
@@ -492,14 +579,27 @@ export default async function handler(req, res) {
       return String(e.player_name || '').trim().toLowerCase() === playerName.toLowerCase();
     });
 
+    const targetBuyin = (Number(targetTournament.buyin_amount) || 0) + (Number(targetTournament.buyin_fee) || 0);
+    const voucherSettlement = {
+      source: 'satellite_voucher',
+      cash_collected: 0,
+      voucher_covered: targetBuyin,
+      due: 0,
+      dealer_bonus: 0,
+      legs: [],
+    };
+
     let targetEntry = null;
     if (activeMatch) {
       const nextMeta = {
         ...(activeMatch.metadata || {}),
         ...(memberId ? { member_id: memberId } : {}),
+        voucher_code: located.ticket.voucher_code,
         satellite_voucher_code: located.ticket.voucher_code,
         satellite_ticket_id: located.ticket.id,
         satellite_source_tournament_id: located.sourceTournament?.id || located.ticket.source_tournament_id || null,
+        payment_pending_at_cage: false,
+        buyin_settlement: voucherSettlement,
         redeemed_at: nowIso,
         redeemed_by: staff?.id || null,
       };
@@ -520,6 +620,18 @@ export default async function handler(req, res) {
       }
       targetEntry = updatedEntry || { ...activeMatch, metadata: nextMeta };
     } else {
+      const maxCap = Number(targetTournament.max_entries) || 0;
+      const liveEntryCount = (Array.isArray(existingEntries) ? existingEntries : []).length;
+      if (maxCap > 0 && Math.max(liveEntryCount, Number(targetTournament.current_entries) || 0) >= maxCap) {
+        await rollbackClaimedVoucher();
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'TOURNAMENT_FULL',
+            message: 'Target Tournament Is At Full Capacity',
+          },
+        });
+      }
       const { data: createdEntry, error: insErr } = await supabase
         .from('commander_tournament_entries')
         .insert({
@@ -531,10 +643,12 @@ export default async function handler(req, res) {
           current_chips: Number(targetTournament.starting_chips) || 0,
           metadata: {
             ...(memberId ? { member_id: memberId } : {}),
+            voucher_code: located.ticket.voucher_code,
             satellite_voucher_code: located.ticket.voucher_code,
             satellite_ticket_id: located.ticket.id,
             satellite_source_tournament_id: located.sourceTournament?.id || located.ticket.source_tournament_id || null,
-            buyin_value: Number(located.ticket.buyin_value) || 0,
+            buyin_value: Number(located.ticket.buyin_value) || targetBuyin,
+            buyin_settlement: voucherSettlement,
             redeemed_at: nowIso,
             redeemed_by: staff?.id || null,
           },

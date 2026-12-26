@@ -44,10 +44,7 @@ const STATUS_CONFIG = {
   lost: { label: 'Lost', dot: 'bg-slate-500', badge: 'bg-slate-500/20 text-slate-300 border-slate-500/40', textColor: 'text-slate-400' },
 };
 
-function csvCell(val) {
-  const s = String(val ?? '');
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
+import { escapeCsvCell as csvCell } from '../../../src/lib/commander/reportExport';
 
 function safeDate(raw, withTime = false) {
   if (!raw) return '-';
@@ -271,7 +268,7 @@ export default function LeadManagementPage() {
         csvCell(lead.notes || ''),
       ].join(','));
     }
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

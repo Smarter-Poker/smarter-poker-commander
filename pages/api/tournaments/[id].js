@@ -148,7 +148,7 @@ async function getTournament(req, res, id) {
       const prof = e.profiles || {};
       return {
         id: e.id,
-        alias: prof.display_name || publicAlias(e.player_name),
+        alias: publicAlias(prof.display_name || e.player_name),
         avatar_url: prof.avatar_url || null,
         status: e.status,
         current_chips: e.current_chips,

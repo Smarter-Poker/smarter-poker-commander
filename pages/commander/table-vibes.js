@@ -191,7 +191,7 @@ export default function TableVibes() {
         return;
       }
       setPublishToTv(next);
-      broadcastChange(staff.venue_id, 'settings');
+      broadcastChange('settings');
       setToast({
         type: 'success',
         text: next

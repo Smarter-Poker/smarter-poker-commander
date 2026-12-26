@@ -114,7 +114,7 @@ export default async function handler(req, res) {
 
     const mappedStatus = statusMap[MessageStatus] || MessageStatus;
 
-    // Fetch existing `metadata` alongside `id` so we MERGE instead of wiping it
+    // Fetch existing `metadata` alongside `id` so we MERGE instead of wiping it.
     const { data: notifications, error: findError } = await getSupabase()
       .from('commander_notifications')
       .select('id, metadata')
@@ -134,12 +134,32 @@ export default async function handler(req, res) {
           ? target.metadata
           : {};
 
+      let failoverDetail = null;
+      if (mappedStatus === 'failed' && !existingMeta.push_failover_sent) {
+        const { data: detailRow, error: detailErr } = await getSupabase()
+          .from('commander_notifications')
+          .select('venue_id, player_id, notification_type, title, message')
+          .eq('id', target.id)
+          .maybeSingle();
+        if (detailErr) {
+          console.warn('[twilio-webhook] Notification detail lookup warning:', detailErr.message);
+        } else {
+          failoverDetail = detailRow || null;
+        }
+      }
+
+      const shouldFailoverToInApp =
+        mappedStatus === 'failed' &&
+        !existingMeta.push_failover_sent &&
+        Boolean(failoverDetail?.player_id);
+
       const mergedMetadata = {
         ...existingMeta,
         message_sid: MessageSid,
         twilio_status: MessageStatus,
         ...(ErrorCode !== undefined && ErrorCode !== '' ? { error_code: ErrorCode } : {}),
         ...(ErrorMessage !== undefined && ErrorMessage !== '' ? { error_message: ErrorMessage } : {}),
+        ...(shouldFailoverToInApp ? { push_failover_sent: true, push_failover_at: new Date().toISOString() } : {}),
       };
 
       const updates = {
@@ -159,6 +179,29 @@ export default async function handler(req, res) {
       if (updateError) {
         console.warn('[twilio-webhook] Update notification error:', updateError.message);
         return res.status(500).json({ error: 'Webhook Handler Failed' });
+      }
+
+      if (shouldFailoverToInApp && failoverDetail) {
+        const { error: failoverErr } = await getSupabase()
+          .from('commander_notifications')
+          .insert({
+            venue_id: failoverDetail.venue_id || null,
+            player_id: failoverDetail.player_id,
+            notification_type: failoverDetail.notification_type || 'called_for_seat',
+            channel: 'in_app',
+            title: failoverDetail.title || 'Poker Room Seat Alert',
+            message: failoverDetail.message || 'Your Waitlist Seat Is Ready - Please Report To The Desk.',
+            status: 'sent',
+            sent_at: new Date().toISOString(),
+            metadata: {
+              failover_from_sms_id: target.id,
+              twilio_message_sid: MessageSid,
+              twilio_error_code: ErrorCode || null,
+            },
+          });
+        if (failoverErr) {
+          console.warn('[twilio-webhook] In-app failover insert warning:', failoverErr.message);
+        }
       }
     }
 
