@@ -187,7 +187,7 @@ export async function resolveVerifiedMenuOrder(supabase, venueId, rawMenuItems) 
   const qtyByItemId = new Map();
   for (const entry of rawMenuItems) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-      return { error: { status: 400, code: 'INVALID_MENU_ITEMS', message: 'Each Menu Item Entry Must Be An Object With menu_item_id And qty' } };
+      return { error: { status: 400, code: 'INVALID_MENU_ITEMS', message: 'Each Menu Item Entry Must Be An Object With menu_item_id And Qty' } };
     }
     const itemId = String(entry.menu_item_id ?? entry.id ?? '').trim();
     const qty = Number(entry.qty ?? entry.quantity ?? 1);

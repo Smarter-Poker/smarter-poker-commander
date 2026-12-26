@@ -285,7 +285,7 @@ export default async function handler(req, res) {
           .gte('started_at', range.start)
           .lt('started_at', range.end)
           .order('started_at', { ascending: true })
-          .limit(5000),
+          .limit(1000),
         (() => {
           let q = sb
             .from('commander_dealer_toke_settlements')
@@ -517,7 +517,7 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .gte('started_at', range.start)
           .lt('started_at', range.end)
-          .limit(5000);
+          .limit(1000);
         if (rotRes.error) throw rotRes.error;
         candidateDealers = calculateVerifiedDealerDowns(rotRes.data || [], {
           tournamentTableIds,

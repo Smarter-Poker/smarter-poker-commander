@@ -322,7 +322,7 @@ async function handleSubscriptionUpdate(subscription) {
   const tierMap = {
     active: effectivePaidTier,
     trialing: effectivePaidTier,
-    past_due: effectivePaidTier,
+    past_due: 'free',
     canceled: 'free',
     unpaid: 'free',
   };
@@ -330,12 +330,12 @@ async function handleSubscriptionUpdate(subscription) {
   const resolvedTier = tierMap[status] || 'free';
   const nowIso = new Date().toISOString();
 
-  // Update poker_venues table (keep commander_enabled true during past_due 72h grace)
+  // Update poker_venues table (commander_enabled reflects active/trialing; 72h live-shift grace is evaluated via check-subscription + past_due_since)
   const { error: venueError } = await getSupabase()
     .from('poker_venues')
     .update({
       commander_tier: resolvedTier,
-      commander_enabled: status === 'active' || status === 'trialing' || status === 'past_due',
+      commander_enabled: status === 'active' || status === 'trialing',
     })
     .eq('id', venueId);
 

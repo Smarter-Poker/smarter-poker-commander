@@ -293,7 +293,7 @@ export default function StaffPasskeyManagerPanel({ venueId, currentStaff, onNoti
               size="sm"
               disabled={busy}
               onClick={handleRegisterPasskey}
-              className="min-h-[40px] px-3 text-xs font-bold flex items-center gap-1.5"
+              className="min-h-[44px] px-3 text-xs font-bold flex items-center gap-1.5"
             >
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
               Enroll Hardware Passkey
@@ -303,7 +303,7 @@ export default function StaffPasskeyManagerPanel({ venueId, currentStaff, onNoti
               size="sm"
               disabled={busy || credentials.length === 0}
               onClick={handleTestVerify}
-              className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+              className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
             >
               <ShieldCheck className="w-3.5 h-3.5" /> Test Assertion
             </SatinButton>
@@ -330,7 +330,7 @@ export default function StaffPasskeyManagerPanel({ venueId, currentStaff, onNoti
                     size="sm"
                     disabled={busy}
                     onClick={() => handleRevoke(cred)}
-                    className="min-h-[36px] px-2.5 text-xs font-semibold flex items-center gap-1"
+                    className="min-h-[44px] px-2.5 text-xs font-semibold flex items-center gap-1"
                   >
                     <Trash2 className="w-3.5 h-3.5" /> Revoke
                   </SatinButton>

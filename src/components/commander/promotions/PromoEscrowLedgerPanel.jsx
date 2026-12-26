@@ -207,11 +207,11 @@ export default function PromoEscrowLedgerPanel({ venueId, onNotify }) {
                 variant="primary"
                 size="sm"
                 disabled={submitting || !(Number(amountUsd) > 0)}
-                className="flex-1 min-h-[40px] text-xs font-bold justify-center flex items-center gap-1.5"
+                className="flex-1 min-h-[44px] text-xs font-bold justify-center flex items-center gap-1.5"
               >
                 <PlusCircle className="w-3.5 h-3.5" /> {submitting ? 'Posting...' : 'Append Entry'}
               </SatinButton>
-              <SatinButton variant="secondary" size="sm" onClick={loadEscrow} disabled={loading} className="min-h-[40px] px-2.5">
+              <SatinButton variant="secondary" size="sm" onClick={loadEscrow} disabled={loading} className="min-h-[44px] px-2.5">
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </SatinButton>
             </div>

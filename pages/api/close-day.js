@@ -1645,7 +1645,7 @@ async function computeCloseDayBriefingAndJournal(supabase, {
 
   if (logToSystemFeed) {
     try {
-      await supabase.from('commander_system_log').insert({
+      const { error: briefInsertErr } = await supabase.from('commander_system_log').insert({
         venue_id: venueId,
         action: 'close_day_executive_z_briefing',
         details: {
@@ -1659,6 +1659,7 @@ async function computeCloseDayBriefingAndJournal(supabase, {
         performed_by: staffId || null,
         performed_by_name: closedByName || 'Manager',
       });
+      if (briefInsertErr) console.warn('[close-day] executive briefing log warning:', briefInsertErr.message);
     } catch (briefLogErr) {
       console.warn('[close-day] executive briefing log warning:', briefLogErr?.message || briefLogErr);
     }

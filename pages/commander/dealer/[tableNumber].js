@@ -2690,7 +2690,7 @@ export default function DealerTablet() {
       payload.request_id = floorOperationKey(effectiveVenueId, moveOperation, payload);
     }
     try {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false && effectiveVenueId) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false && effectiveVenueId && typeof enqueueOutboxMutation === 'function') {
         enqueueOutboxMutation(effectiveVenueId, `dealer:${tableNumber}`, {
           actionType: `cash_${action}`,
           entityId: String(player.session_id || player.occupancy_id || player.seat_number),
@@ -2701,7 +2701,7 @@ export default function DealerTablet() {
         });
         setCashActionPlayer(null);
         setCashMoveSeatFor(null);
-        setToast({ type: 'success', text: `Offline — Queued Seat ${player.seat_number} Time Action For Auto-Sync` });
+        setToast({ type: 'success', text: `Offline - Queued Seat ${player.seat_number} Time Action For Auto-Sync` });
         return;
       }
       const res = await createDealerFetch()('/api/commander/dealer/session-action', {
@@ -2709,7 +2709,7 @@ export default function DealerTablet() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      if (isOfflineOrTransientOutboxFailure(null, res) && effectiveVenueId) {
+      if (typeof isOfflineOrTransientOutboxFailure === 'function' && typeof enqueueOutboxMutation === 'function' && isOfflineOrTransientOutboxFailure(null, res) && effectiveVenueId) {
         enqueueOutboxMutation(effectiveVenueId, `dealer:${tableNumber}`, {
           actionType: `cash_${action}`,
           entityId: String(player.session_id || player.occupancy_id || player.seat_number),
@@ -2720,7 +2720,7 @@ export default function DealerTablet() {
         });
         setCashActionPlayer(null);
         setCashMoveSeatFor(null);
-        setToast({ type: 'success', text: `Connection Dropped — Queued Seat ${player.seat_number} Action For Auto-Sync` });
+        setToast({ type: 'success', text: `Connection Dropped - Queued Seat ${player.seat_number} Action For Auto-Sync` });
         return;
       }
       const json = await readJson(res);
@@ -2743,7 +2743,7 @@ export default function DealerTablet() {
       await fetchTable();
       broadcastChange('tables');
     } catch (err) {
-      if (isOfflineOrTransientOutboxFailure(err, null) && effectiveVenueId) {
+      if (typeof isOfflineOrTransientOutboxFailure === 'function' && typeof enqueueOutboxMutation === 'function' && isOfflineOrTransientOutboxFailure(err, null) && effectiveVenueId) {
         enqueueOutboxMutation(effectiveVenueId, `dealer:${tableNumber}`, {
           actionType: `cash_${action}`,
           entityId: String(player.session_id || player.occupancy_id || player.seat_number),
@@ -2754,7 +2754,7 @@ export default function DealerTablet() {
         });
         setCashActionPlayer(null);
         setCashMoveSeatFor(null);
-        setToast({ type: 'success', text: `Offline — Queued Seat ${player.seat_number} Action For Auto-Sync` });
+        setToast({ type: 'success', text: `Offline - Queued Seat ${player.seat_number} Action For Auto-Sync` });
         return;
       }
       console.warn('Cash session action error:', err);

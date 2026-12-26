@@ -141,7 +141,7 @@ export default function SurveillanceBookmarksPanel({ venueId, onNotify }) {
               variant="secondary"
               size="sm"
               onClick={handleExportPullSheet}
-              className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+              className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
             >
               <Download className="w-3.5 h-3.5" /> Pull-Sheet CSV
             </SatinButton>
@@ -151,7 +151,7 @@ export default function SurveillanceBookmarksPanel({ venueId, onNotify }) {
             size="sm"
             onClick={() => setExpanded((prev) => !prev)}
             aria-expanded={expanded}
-            className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
           >
             {expanded ? 'Hide NVR Desk' : 'Open NVR Bookmarks'}
             {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
@@ -251,11 +251,11 @@ export default function SurveillanceBookmarksPanel({ venueId, onNotify }) {
                 variant="primary"
                 size="sm"
                 disabled={submitting}
-                className="flex-1 min-h-[36px] text-xs font-bold justify-center flex items-center gap-1"
+                className="flex-1 min-h-[44px] text-xs font-bold justify-center flex items-center gap-1"
               >
                 <PlusCircle className="w-3.5 h-3.5" /> {submitting ? 'Tagging...' : 'Bookmark Now'}
               </SatinButton>
-              <SatinButton variant="secondary" size="sm" onClick={loadBookmarks} disabled={loading} className="min-h-[36px] px-2">
+              <SatinButton variant="secondary" size="sm" onClick={loadBookmarks} disabled={loading} className="min-h-[44px] px-2">
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               </SatinButton>
             </div>

@@ -110,7 +110,7 @@ export default function RfidSmartTablePanel({ venueId, onNotify }) {
       const d = apiData(json);
       setConfig(d);
       setMintedKey(d.ingest_key || '');
-      onNotify?.({ type: 'success', text: 'New RFID Ingest Key Minted — Copy It Now' });
+      onNotify?.({ type: 'success', text: 'New RFID Ingest Key Minted - Copy It Now' });
     } catch {
       setError('Network Error Minting RFID Ingest Key');
     } finally {
@@ -138,7 +138,7 @@ export default function RfidSmartTablePanel({ venueId, onNotify }) {
             PokerGFX / RFID Smart-Table Pairing &amp; Hole-Card Delay
           </h2>
           <p className="text-xs text-[#BDD0E2] mt-0.5">
-            Pair Live RFID Reader Tables Via Constant-Time SHA-256 Key Auth (`x-rfid-ingest-key`) And Enforce Anti-Cheating Hand Analysis Embargo (5–60 Minutes).
+            Pair Live RFID Reader Tables Via Constant-Time SHA-256 Key Auth (X-RFID-Ingest-Key) And Enforce Anti-Cheating Hand Analysis Embargo (5–60 Minutes).
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#102238] border border-[#1E3A5F] text-[#F2F7FF]">
@@ -170,7 +170,7 @@ export default function RfidSmartTablePanel({ venueId, onNotify }) {
                     text: ok ? 'RFID Webhook URL Copied' : 'Could Not Copy Webhook URL',
                   });
                 }}
-                className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
               >
                 <Copy className="w-3.5 h-3.5" />
                 Copy Webhook URL
@@ -181,7 +181,7 @@ export default function RfidSmartTablePanel({ venueId, onNotify }) {
           {mintedKey && (
             <SatinPanel depth="inset" className="p-3.5 border border-[#0C55C0] space-y-2">
               <div className="text-xs font-bold text-[#F2F7FF]">
-                One-Time RFID Ingest Key (`x-rfid-ingest-key`) — Copy Now; Only Its SHA-256 Digest Is Stored:
+                One-Time RFID Ingest Key (X-RFID-Ingest-Key) - Copy Now; Only Its SHA-256 Digest Is Stored:
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <code className="text-xs text-[#F2F7FF] font-mono break-all">{mintedKey}</code>
@@ -195,7 +195,7 @@ export default function RfidSmartTablePanel({ venueId, onNotify }) {
                       text: ok ? 'RFID Ingest Key Copied' : 'Could Not Copy RFID Key',
                     });
                   }}
-                  className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   Copy Key
@@ -219,7 +219,7 @@ export default function RfidSmartTablePanel({ venueId, onNotify }) {
                       setDelayMinutes(m);
                       handleSaveDelay(m);
                     }}
-                    className="min-h-[38px] px-3 text-xs font-semibold"
+                    className="min-h-[44px] px-3 text-xs font-semibold"
                   >
                     {m}m
                   </SatinChip>

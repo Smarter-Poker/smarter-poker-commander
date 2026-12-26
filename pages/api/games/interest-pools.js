@@ -660,7 +660,7 @@ async function handlePost(req, res) {
             channel: 'in_app',
             status: 'pending',
             title: `${pool.stakes} ${pool.game_type.toUpperCase()} Ready To Launch!`,
-            message: `${activeList.length}/${targetCount} players committed for ${pool.stakes} ${pool.game_type.toUpperCase()}. Lock your seat within ${holdMin} minutes!`,
+            message: `${activeList.length}/${targetCount} Players Committed For ${pool.stakes} ${pool.game_type.toUpperCase()}. Lock Your Seat Within ${holdMin} Minutes!`,
             metadata: {
               pool_id: pool.id,
               game_type: pool.game_type,
@@ -881,11 +881,12 @@ async function handlePost(req, res) {
     }
 
     if (seededCommitIds.length > 0) {
-      await supabase
+      const { error: commitUpdErr } = await supabase
         .from('commander_game_interest_commitments')
         .update({ status: 'seated' })
         .in('id', seededCommitIds)
         .eq('pool_id', pool.id);
+      if (commitUpdErr) console.warn('[games/interest-pools] seated commit update warning:', commitUpdErr.message);
     }
 
     const { data: updatedPool, error: poolUpdErr } = await supabase
@@ -919,7 +920,7 @@ async function handlePost(req, res) {
     success: false,
     error: {
       code: 'INVALID_ACTION',
-      message: 'Action Must Be One Of: create_pool, commit, withdraw, lock_seat, launch_table',
+      message: 'Action Must Be One Of: Create Pool, Commit, Withdraw, Lock Seat, Or Launch Table',
     },
   });
 }

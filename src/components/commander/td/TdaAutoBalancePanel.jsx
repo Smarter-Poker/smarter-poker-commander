@@ -82,7 +82,7 @@ export default function TdaAutoBalancePanel({ tournamentId, onBalanced, onToast 
             size="sm"
             onClick={() => setExpanded((prev) => !prev)}
             aria-expanded={expanded}
-            className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
           >
             {expanded ? 'Hide TDA Engine' : 'TDA Auto-Balance'}
             {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -106,7 +106,7 @@ export default function TdaAutoBalancePanel({ tournamentId, onBalanced, onToast 
                   size="sm"
                   disabled={Boolean(loadingMode)}
                   onClick={() => runTdaBalance('preview')}
-                  className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
                 >
                   {loadingMode === 'preview' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />}
                   Preview TDA Plan
@@ -116,7 +116,7 @@ export default function TdaAutoBalancePanel({ tournamentId, onBalanced, onToast 
                   size="sm"
                   disabled={Boolean(loadingMode) || (previewPlan && moves.length === 0)}
                   onClick={() => runTdaBalance('execute')}
-                  className="min-h-[40px] px-3.5 text-xs font-bold flex items-center gap-1.5"
+                  className="min-h-[44px] px-3.5 text-xs font-bold flex items-center gap-1.5"
                 >
                   {loadingMode === 'execute' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
                   Execute &amp; Print Slips

@@ -242,7 +242,7 @@ export default async function handler(req, res) {
 
     // Record live RFID table heartbeat timestamp on commander_venue_settings
     try {
-      await supabase
+      const { error: hbErr } = await supabase
         .from('commander_venue_settings')
         .upsert(
           {
@@ -251,6 +251,7 @@ export default async function handler(req, res) {
           },
           { onConflict: 'venue_id' },
         );
+      if (hbErr) console.warn('[public/rfid-hand-ingest] heartbeat warning:', hbErr.message);
     } catch { /* non-fatal in isolated mocks without settings table */ }
 
     return res.status(201).json({

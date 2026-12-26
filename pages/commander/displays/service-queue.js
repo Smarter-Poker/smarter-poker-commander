@@ -23,6 +23,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
+import { apiData, asArray, asNumber } from '../../../src/lib/commander/apiShape';
 import {
   SatinButton,
   SatinChip,
@@ -195,7 +196,7 @@ export default function ServiceQueueKdsDisplay() {
         return;
       }
 
-      const incoming = Array.isArray(json?.data?.requests) ? json.data.requests : [];
+      const incoming = asArray(apiData(json).requests);
       setOrders(incoming);
       setErrorMsg('');
 
@@ -222,7 +223,7 @@ export default function ServiceQueueKdsDisplay() {
       }
     } catch (err) {
       if (err?.name !== 'AbortError') {
-        setErrorMsg('Connection Interrupted — Retrying');
+        setErrorMsg('Connection Interrupted - Retrying');
       }
     } finally {
       if (!signal?.aborted) setLoading(false);
@@ -288,14 +289,15 @@ export default function ServiceQueueKdsDisplay() {
         return;
       }
 
-      if (subtotal > 0 && json?.data) {
+      const d = apiData(json);
+      if (subtotal > 0 && Object.keys(d).length > 0) {
         setSettlementReceipts((prev) => ({
           ...prev,
           [order.id]: {
             tableSeat: resolveRequestTableSeat(order),
-            subtotal_cents: Number(json.data.subtotal_cents) || subtotal,
-            comp_deducted_cents: Number(json.data.comp_deducted_cents) || 0,
-            cash_due_cents: Number(json.data.cash_due_cents) || 0,
+            subtotal_cents: asNumber(d.subtotal_cents, subtotal),
+            comp_deducted_cents: asNumber(d.comp_deducted_cents, 0),
+            cash_due_cents: asNumber(d.cash_due_cents, 0),
           },
         }));
       }
@@ -331,7 +333,7 @@ export default function ServiceQueueKdsDisplay() {
         gap: '16px',
       }}
     >
-      <SEOHead title={`${venueName} — Bar, Kitchen & Runner KDS`} noindex />
+      <SEOHead title={`${venueName} - Bar, Kitchen & Runner KDS`} noindex />
       {isPreview ? <DisplayPreviewBackButton /> : null}
 
       <SatinPanel
@@ -350,7 +352,7 @@ export default function ServiceQueueKdsDisplay() {
           <UtensilsCrossed size={28} color="#BDD0E2" />
           <div>
             <h1 style={{ margin: 0, fontSize: '22px', fontWeight: 800, color: '#F2F7FF', letterSpacing: '0.02em' }}>
-              {venueName} — F&amp;B Service Queue KDS
+              {venueName} - F&amp;B Service Queue KDS
             </h1>
             <div style={{ fontSize: '13px', color: '#9FB3C8', marginTop: '2px' }}>
               Active Tickets: {visibleOrders.length} • Comp-First Settlement Active
@@ -437,7 +439,7 @@ export default function ServiceQueueKdsDisplay() {
           </span>
           {recentReceipts.map(([id, rec]) => (
             <SatinBadge key={id} tone={rec.cash_due_cents > 0 ? 'danger' : 'default'}>
-              Table {rec.tableSeat.tableNumber ?? '—'} Seat {rec.tableSeat.seatNumber ?? '—'}: Comp -{formatCentsUsd(rec.comp_deducted_cents)} • Cash Due {formatCentsUsd(rec.cash_due_cents)}
+              Table {rec.tableSeat.tableNumber ?? '-'} Seat {rec.tableSeat.seatNumber ?? '-'}: Comp -{formatCentsUsd(rec.comp_deducted_cents)} • Cash Due {formatCentsUsd(rec.cash_due_cents)}
             </SatinBadge>
           ))}
         </SatinPanel>
@@ -463,7 +465,7 @@ export default function ServiceQueueKdsDisplay() {
         >
           <CheckCircle2 size={42} color="#BDD0E2" />
           <div style={{ fontSize: '20px', fontWeight: 700, color: '#F2F7FF' }}>
-            All Caught Up — Zero Open {category === 'All' ? '' : `${category} `}Orders
+            All Caught Up - Zero Open {category === 'All' ? '' : `${category} `}Orders
           </div>
           <div style={{ fontSize: '14px', color: '#9FB3C8' }}>
             New In-Seat Orders Appear Automatically With Audio Chime &amp; SLA Countdown
@@ -505,7 +507,7 @@ export default function ServiceQueueKdsDisplay() {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                     <div>
                       <div style={{ fontSize: '20px', fontWeight: 800, color: '#F2F7FF' }}>
-                        Table {tableNumber ?? '—'}{seatNumber != null ? ` • Seat ${seatNumber}` : ''}
+                        Table {tableNumber ?? '-'}{seatNumber != null ? ` • Seat ${seatNumber}` : ''}
                       </div>
                       <div style={{ fontSize: '12px', color: '#9FB3C8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                         {order.details?.player_name ? `${order.details.player_name} • ` : ''}

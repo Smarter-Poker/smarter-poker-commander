@@ -112,7 +112,7 @@ export default async function handler(req, res) {
       sb.from('commander_game_types').select('id, name, short_code, stakes, rake_type, rake_percent, rake_cap, time_rate, is_active').eq('venue_id', rawVenueId).eq('is_active', true).limit(200),
       sb.from('commander_games').select('id, game_type, stakes, status, settings').eq('venue_id', rawVenueId).in('status', ['waiting', 'running']).limit(200),
       sb.from('commander_tournaments').select('id, name, status, buyin_amount, buyin_fee, rebuy_amount, addon_amount, guaranteed_pool, actual_prizepool, current_entries, scheduled_start').eq('venue_id', rawVenueId).neq('status', 'cancelled').gte('scheduled_start', startRange.start).lt('scheduled_start', endRange.end).limit(200),
-      sb.from('commander_cash_transactions').select('id, type, amount, payment_method, voided_at, notes, created_at').eq('venue_id', rawVenueId).gte('created_at', startRange.start).lt('created_at', endRange.end).limit(5000),
+      sb.from('commander_cash_transactions').select('id, type, amount, payment_method, voided_at, notes, created_at').eq('venue_id', rawVenueId).gte('created_at', startRange.start).lt('created_at', endRange.end).limit(1000),
     ]);
 
     if (venueRes.error) throw venueRes.error;
@@ -126,7 +126,7 @@ export default async function handler(req, res) {
           .from('commander_tournament_entries')
           .select('id, tournament_id, status, rebuy_count, addon_taken')
           .in('tournament_id', tIds)
-          .limit(10000);
+          .limit(1000);
         if (!entriesRes.error && Array.isArray(entriesRes.data)) {
           tournamentEntries = entriesRes.data;
         }

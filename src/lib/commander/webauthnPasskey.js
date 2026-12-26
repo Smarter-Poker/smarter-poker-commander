@@ -172,7 +172,7 @@ export function verifyWebAuthnAssertionCrypto({
   }
 
   if (!clientData || clientData.type !== 'webauthn.get') {
-    return { valid: false, code: 'INVALID_CLIENT_DATA_TYPE', message: 'WebAuthn ClientData Type Must Be webauthn.get' };
+    return { valid: false, code: 'INVALID_CLIENT_DATA_TYPE', message: 'WebAuthn ClientData Type Must Be Webauthn.get' };
   }
 
   const givenChallengeBuf = decodeBase64Flexible(String(clientData.challenge || ''));
@@ -394,7 +394,7 @@ export async function registerStaffWebAuthnCredential(
       return { ok: false, status: 400, code: 'INVALID_CLIENT_DATA_JSON', message: 'Malformed Registration ClientDataJSON' };
     }
     if (cd?.type !== 'webauthn.create') {
-      return { ok: false, status: 400, code: 'INVALID_CLIENT_DATA_TYPE', message: 'Registration ClientData Type Must Be webauthn.create' };
+      return { ok: false, status: 400, code: 'INVALID_CLIENT_DATA_TYPE', message: 'Registration ClientData Type Must Be Webauthn.create' };
     }
     if (!isAllowedOrigin(cd.origin, expectedOrigin)) {
       return { ok: false, status: 400, code: 'ORIGIN_MISMATCH', message: 'WebAuthn Registration Origin Mismatch' };
@@ -492,7 +492,7 @@ export async function verifyStaffWebAuthnAssertion(
       valid: false,
       status: 400,
       code: 'INCOMPLETE_ASSERTION',
-      message: 'WebAuthn Assertion Requires credential_id, authenticatorData, clientDataJSON, And signature',
+      message: 'WebAuthn Assertion Requires credential_id, authenticatorData, clientDataJSON, And Signature',
     };
   }
 

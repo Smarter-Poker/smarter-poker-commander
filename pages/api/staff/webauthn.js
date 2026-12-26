@@ -342,7 +342,7 @@ export default async function handler(req, res) {
       success: false,
       error: {
         code: 'INVALID_ACTION',
-        message: "Supported Actions Are 'challenge', 'register', 'verify', And 'revoke'",
+        message: "Supported Actions Are 'Challenge', 'Register', 'Verify', And 'Revoke'",
       },
     });
   } catch (err) {

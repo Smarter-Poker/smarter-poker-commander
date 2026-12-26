@@ -35,26 +35,10 @@ import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanF
 import { verifyHighHandSupervisorBadge } from '../../src/components/commander/high-hands/useHighHandQrScan';
 import { canDo } from '../../src/lib/commander/promotionRoles';
 import { isConcurrentModificationResponse, concurrentModificationMessage } from '../../src/lib/commander/optimisticConcurrencyClient';
-import {
-  extractDualCustodyThreshold,
-  isDualCustodyRequired,
-  makeIdempotencyKey,
-} from '../../src/lib/commander/promoPayoutSlip';
+import { extractDualCustodyThreshold, isDualCustodyRequired, makeIdempotencyKey } from '../../src/lib/commander/promoPayoutSlip';
 import { evaluateFiveCardHandDetails } from '../../src/components/commander/promotions/VisualFiveCardPicker';
-import {
-  enqueuePendingAction,
-  isNetworkWriteError,
-  listPendingActions,
-  removePendingAction,
-} from '../../src/lib/commander/offlineActionQueue';
-import {
-  RANK_SCORES,
-  evaluatePokerHand,
-  extractError,
-  formatRankBadge,
-  normalizeCardsList,
-  toDbHandRank,
-} from '../../src/components/commander/high-hands/highHandsShared';
+import { enqueuePendingAction, isNetworkWriteError, listPendingActions, removePendingAction } from '../../src/lib/commander/offlineActionQueue';
+import { RANK_SCORES, evaluatePokerHand, extractError, formatRankBadge, normalizeCardsList, toDbHandRank } from '../../src/components/commander/high-hands/highHandsShared';
 import usePromoIdExpiredStop, { idOverridePayload } from '../../src/components/commander/promotions/usePromoIdExpiredStop';
 
 export { evaluatePokerHand };

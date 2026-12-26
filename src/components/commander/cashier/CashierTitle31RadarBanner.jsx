@@ -74,7 +74,7 @@ export default function CashierTitle31RadarBanner({ venueId, fallbackAlertCount 
             router.push('/commander/reports/loss-prevention');
           }
         }}
-        className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+        className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
       >
         Open Loss-Prevention Radar
         <ArrowRight className="w-3.5 h-3.5" />

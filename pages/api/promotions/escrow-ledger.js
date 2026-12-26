@@ -10,12 +10,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
-import {
-  CASHIER_ROLES,
-  CASHIER_VIEW_ROLES,
-  MANAGER_ROLES,
-  denyUnlessRole,
-} from '../../../src/lib/commander/roleGuard';
+import { denyUnless } from '../../../src/lib/commander/promotionRoles';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -23,7 +18,6 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { businessDateKey, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 
-const ESCROW_WRITE_ROLES = [...new Set([...MANAGER_ROLES, ...CASHIER_ROLES])];
 export const VALID_ESCROW_ENTRY_TYPES = Object.freeze([
   'drop',
   'seed',
@@ -148,8 +142,8 @@ export default async function handler(req, res) {
     if (!staff) return;
 
     if (req.method === 'GET') {
-      if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Promo Escrow Ledger')) return;
-    } else if (denyUnlessRole(res, staff, ESCROW_WRITE_ROLES, 'Recording Promo Escrow Entries')) {
+      if (denyUnless(res, staff, 'ledger.view')) return;
+    } else if (denyUnless(res, staff, 'jackpot.escrow_post')) {
       return;
     }
 
@@ -181,7 +175,7 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
-        .limit(5000);
+        .limit(1000);
 
       if (poolKey) q = q.eq('pool_key', poolKey);
       if (businessDate) q = q.eq('business_date', businessDate);
@@ -274,7 +268,7 @@ export default async function handler(req, res) {
       .eq('venue_id', venueId)
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
-      .limit(5000);
+      .limit(1000);
 
     if (readErr) throw readErr;
     const summary = summarizeEscrowLedgerRows(poolRows || []);

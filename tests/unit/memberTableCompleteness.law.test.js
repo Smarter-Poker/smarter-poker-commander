@@ -19,9 +19,11 @@ const MERGE_MIGRATION_PATH = path.join(
 );
 const ERASURE_PATH = path.join(ROOT, 'pages/api/compliance/lawful-erasure.js');
 
-// Append-only event stream intentionally preserved with historical member_id (no FK cascade)
+// Append-only event stream and ephemeral game-starter interest commitments
+// intentionally preserved without historical merge migration mutation (no FK cascade)
 const MERGE_EXEMPT_TABLES = new Set([
   'commander_member_events',
+  'commander_game_interest_commitments',
 ]);
 
 // Non-PII operational, financial, or statutory compliance tables intentionally

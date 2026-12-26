@@ -11,6 +11,7 @@ import { SatinPanel, SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { copyText } from '../../../lib/commander/copyText';
+import { formatDateKey } from '../../../lib/commander/businessDate';
 import {
   buildCloseDayBalancedJournalPayload,
   buildOwnerExecutiveZBriefing,
@@ -22,7 +23,7 @@ export default function CloseDayExecutiveAndAccountingPanel({ ctx }) {
   const [downloadingPacket, setDownloadingPacket] = useState(false);
 
   const venueId = ctx?.venueId;
-  const targetDate = ctx?.lastClose?.close_date || ctx?.todayKey || new Date().toISOString().slice(0, 10);
+  const targetDate = ctx?.lastClose?.close_date || ctx?.todayKey || formatDateKey(new Date());
   const venueName = ctx?.staff?.venue_name || 'Club Commander Poker Room';
   const closerName = ctx?.lastClose?.closed_by_name || ctx?.staff?.display_name || ctx?.staff?.name || 'Manager';
 

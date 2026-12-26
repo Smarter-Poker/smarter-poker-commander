@@ -293,7 +293,8 @@ export default function TDPlayers() {
       setTdOutboxCount(0);
       return;
     }
-    setTdOutboxCount(listOutboxMutations(resolvedTdVenueId, tdOutboxScope).length);
+    const pendingList = typeof listOutboxMutations === 'function' ? listOutboxMutations(resolvedTdVenueId, tdOutboxScope) : null;
+    setTdOutboxCount(Array.isArray(pendingList) ? pendingList.length : 0);
   }, [resolvedTdVenueId, tdOutboxScope]);
 
   const handleManualFlushOutbox = useCallback(async () => {
@@ -334,7 +335,7 @@ export default function TDPlayers() {
     });
     return () => {
       window.removeEventListener(OUTBOX_CHANGE_EVENT, onOutboxChange);
-      detach();
+      if (typeof detach === 'function') detach();
     };
   }, [resolvedTdVenueId, tdOutboxScope, refreshTdOutboxCount, fetchFloor]);
 
@@ -842,7 +843,7 @@ export default function TDPlayers() {
           idempotency_key: attempt.id,
         });
         setSelectedPlayer(null);
-        setToast({ type: 'warning', text: `Offline — Queued Re-Entry For ${player.player_name} In Outbox.` });
+        setToast({ type: 'warning', text: `Offline - Queued Re-Entry For ${player.player_name} In Outbox.` });
         return;
       }
       const res = await safety.write(`/api/commander/tournaments/${tournamentId}/register`, {
@@ -872,7 +873,7 @@ export default function TDPlayers() {
           idempotency_key: reentryPayload.registration_id,
         });
         setSelectedPlayer(null);
-        setToast({ type: 'warning', text: `Connection Lost — Queued Re-Entry For ${player.player_name} In Outbox.` });
+        setToast({ type: 'warning', text: `Connection Lost - Queued Re-Entry For ${player.player_name} In Outbox.` });
         return;
       }
       console.warn(err);
@@ -982,7 +983,7 @@ export default function TDPlayers() {
             body: elimBody,
           });
           setSelectedPlayer(null);
-          setToast({ type: 'warning', text: `Offline — Queued Bustout For ${player.player_name} In Outbox.` });
+          setToast({ type: 'warning', text: `Offline - Queued Bustout For ${player.player_name} In Outbox.` });
           return;
         }
         const res = await apiCall(`/api/commander/tournaments/${tournamentId}/eliminate`, elimBody);
@@ -1415,7 +1416,7 @@ export default function TDPlayers() {
               size="sm"
               disabled={flushingOutbox}
               onClick={handleManualFlushOutbox}
-              className="min-h-[38px] px-3 text-xs font-semibold"
+              className="min-h-[44px] px-3 text-xs font-semibold"
             >
               {flushingOutbox ? 'Syncing...' : 'Sync Queued Actions'}
             </SatinButton>

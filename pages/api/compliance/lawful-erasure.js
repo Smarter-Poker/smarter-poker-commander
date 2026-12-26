@@ -492,6 +492,15 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .eq('redeemed_by_member_id', member.id),
       },
+      {
+        code: 'INTEREST_COMMITMENT_ERASURE_FAILED',
+        message: 'Could Not Redact Game Interest Commitment Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_game_interest_commitments')
+          .update({ player_name: 'REDACTED ERASURE', player_phone: null })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
     ];
     for (const step of secondaryRedactions) {
       const stepRes = await step.run();

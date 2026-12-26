@@ -33,6 +33,7 @@ import { SatinPanel, SatinButton, SatinChip } from '../../src/components/command
 import { busEmit } from '../../src/engine/EventBus';
 import { getToken, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { formatDateKey } from '../../src/lib/commander/businessDate';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../src/lib/commander/apiShape';
 import { escapeCsvCell, downloadCsv } from '../../src/lib/commander/reportExport';
 import { mintStaffSession, currentAccessToken } from '../../src/lib/commander/staffSession';
@@ -162,7 +163,7 @@ export default function EnterpriseHqPage() {
     });
     const csvBody = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     downloadCsv({
-      filename: `commander-enterprise-rollup-${new Date().toISOString().slice(0, 10)}.csv`,
+      filename: `commander-enterprise-rollup-${formatDateKey(new Date())}.csv`,
       csv: csvBody,
     });
   };
@@ -320,14 +321,14 @@ export default function EnterpriseHqPage() {
                     <SatinChip
                       selected={filterMode === 'all'}
                       onClick={() => setFilterMode('all')}
-                      className="min-h-[40px] px-3.5 text-xs font-semibold"
+                      className="min-h-[44px] px-3.5 text-xs font-semibold"
                     >
                       All Venues ({properties.length})
                     </SatinChip>
                     <SatinChip
                       selected={filterMode === 'active'}
                       onClick={() => setFilterMode('active')}
-                      className="min-h-[40px] px-3.5 text-xs font-semibold"
+                      className="min-h-[44px] px-3.5 text-xs font-semibold"
                     >
                       Live Action Only
                     </SatinChip>
@@ -335,7 +336,7 @@ export default function EnterpriseHqPage() {
                       selected={filterMode === 'alerts'}
                       tone={unhealthyLedgers > 0 ? 'danger' : 'default'}
                       onClick={() => setFilterMode('alerts')}
-                      className="min-h-[40px] px-3.5 text-xs font-semibold"
+                      className="min-h-[44px] px-3.5 text-xs font-semibold"
                     >
                       Ledger Alerts ({unhealthyLedgers})
                     </SatinChip>

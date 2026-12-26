@@ -75,6 +75,7 @@ export const MEMBER_REFERENCE_INVENTORY = Object.freeze([
   { table: 'commander_notifications', column: 'player_id', kind: 'player_id', venue_column: 'venue_id', label: 'Win-Back Notifications', on_collision: 'move', in_merge_function: true },
   { table: 'commander_player_stats', column: 'player_id', kind: 'player_id', venue_column: 'venue_id', label: 'Player Stats', on_collision: 'drop_merged', in_merge_function: true },
   { table: 'commander_player_preferences', column: 'player_id', kind: 'player_id', venue_column: 'venue_id', label: 'Player Preferences', on_collision: 'drop_merged', in_merge_function: true },
+  { table: 'commander_game_interest_commitments', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Game Interest Commitments', on_collision: 'drop_merged', in_merge_function: false },
 
   // Cage and money
   { table: 'commander_cash_transactions', column: 'notes', kind: 'note_tag', venue_column: 'venue_id', label: 'Cage Transactions', on_collision: 'move', in_merge_function: true },

@@ -32,7 +32,7 @@ export default function BlackoutCrashBinderPanel({
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         const cached = await loadBlackoutSnapshot(venueId);
         if (cached) setSnapshot(cached);
-        if (manual) setNotice('Offline Mode Active — Loaded Latest Cached Checksummed Binder.');
+        if (manual) setNotice('Offline Mode Active - Loaded Latest Cached Checksummed Binder.');
         return;
       }
       const fresh = await captureLiveBlackoutSnapshot({
@@ -85,7 +85,7 @@ export default function BlackoutCrashBinderPanel({
   const handlePrint = () => {
     const opened = openBlackoutBinderPrintWindow(snapshot || { payload: { venue_id: venueId, venue_name: venueName } });
     if (!opened) {
-      setNotice('Pop-Up Blocked — Allow Pop-Ups For This Terminal To Print The Offline Binder.');
+      setNotice('Pop-Up Blocked - Allow Pop-Ups For This Terminal To Print The Offline Binder.');
     }
   };
 
@@ -114,7 +114,7 @@ export default function BlackoutCrashBinderPanel({
             size="sm"
             disabled={capturing}
             onClick={() => syncSnapshot(true)}
-            className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${capturing ? 'animate-spin' : ''}`} />
             {capturing ? 'Snapshotting...' : 'Capture Snapshot Now'}
@@ -124,7 +124,7 @@ export default function BlackoutCrashBinderPanel({
             size="sm"
             onClick={handlePrint}
             data-testid="print-blackout-binder-btn"
-            className="min-h-[40px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
           >
             <Printer className="w-3.5 h-3.5" />
             Print Offline Blackout Binder

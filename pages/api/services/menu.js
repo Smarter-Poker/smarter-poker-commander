@@ -286,7 +286,7 @@ async function handlePatch(req, res, staff) {
   if (!rawId || (!UUID_RE.test(rawId) && !/^[A-Za-z0-9_-]{2,64}$/.test(rawId))) {
     return res.status(400).json({
       success: false,
-      error: { code: 'VALIDATION_ERROR', message: 'Valid Menu Item id Is Required' },
+      error: { code: 'VALIDATION_ERROR', message: 'Valid Menu Item ID Is Required' },
     });
   }
 
@@ -414,7 +414,7 @@ async function handleDelete(req, res, staff) {
   if (!rawId || (!UUID_RE.test(rawId) && !/^[A-Za-z0-9_-]{2,64}$/.test(rawId))) {
     return res.status(400).json({
       success: false,
-      error: { code: 'VALIDATION_ERROR', message: 'Valid Menu Item id Is Required' },
+      error: { code: 'VALIDATION_ERROR', message: 'Valid Menu Item ID Is Required' },
     });
   }
 

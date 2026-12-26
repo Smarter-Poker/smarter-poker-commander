@@ -299,12 +299,12 @@ export default async function handler(req, res) {
     if (format !== 'json' && format !== 'csv') {
       return res.status(400).json({
         success: false,
-        error: { code: 'INVALID_FORMAT', message: 'Format Must Be json Or csv' },
+        error: { code: 'INVALID_FORMAT', message: 'Format Must Be JSON Or CSV' },
       });
     }
 
-    const startIso = `${year}-01-01T00:00:00.000Z`;
-    const endIso = `${year}-12-31T23:59:59.999Z`;
+    const startIso = new Date(Date.UTC(year, 0, 1)).toISOString();
+    const endIso = new Date(Date.UTC(year + 1, 0, 1) - 1).toISOString();
     const startDate = `${year}-01-01`;
     const endDate = `${year}-12-31`;
 
@@ -338,13 +338,13 @@ export default async function handler(req, res) {
             .in('member_id', memberIds)
             .gte('started_at', startIso)
             .lte('started_at', endIso)
-            .limit(2000)
+            .limit(1000)
         : Promise.resolve({ data: [], error: null }),
       supabase
         .from('commander_tournament_entries')
         .select('id, tournament_id, player_id, status, rebuy_count, addon_taken, total_invested, payout_amount, bounty_winnings, finish_position, registered_at, metadata')
         .eq('player_id', user.id)
-        .limit(2000),
+        .limit(1000),
       supabase
         .from('commander_tax_events')
         .select('id, venue_id, player_id, event_type, event_date, gross_amount, buy_in, net_amount, withholding_amount, w2g_generated')
@@ -403,7 +403,7 @@ export default async function handler(req, res) {
             .gte('created_at', startIso)
             .lte('created_at', endIso)
             .ilike('notes', `%${tag}%`)
-            .limit(2000);
+            .limit(1000);
           if (txErr) console.warn('[player/tax-statement] cash tx query warning:', txErr.message);
           return Array.isArray(data) ? data : [];
         } catch {
@@ -420,7 +420,7 @@ export default async function handler(req, res) {
             .is('voided_at', null)
             .gte('created_at', startIso)
             .lte('created_at', endIso)
-            .limit(2000)
+            .limit(1000)
             .then((r) => (Array.isArray(r.data) ? r.data : []))
             .catch(() => [])
         );

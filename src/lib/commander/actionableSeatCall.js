@@ -330,7 +330,7 @@ export async function deliverSeatCallWebPushFirst(
       : null;
 
     try {
-      await supabase
+      const { error: stampUpdErr } = await supabase
         .from('commander_waitlist')
         .update({
           webpush_sent_at: webPushSentAt,
@@ -341,6 +341,7 @@ export async function deliverSeatCallWebPushFirst(
         })
         .eq('id', entry.id)
         .eq('venue_id', entry.venue_id);
+      if (stampUpdErr) console.warn('[actionableSeatCall] failover stamp warning:', stampUpdErr.message);
     } catch (stampErr) {
       console.warn('[actionableSeatCall] failover stamp warning:', stampErr?.message || stampErr);
     }

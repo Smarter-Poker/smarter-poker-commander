@@ -318,12 +318,13 @@ export default async function handler(req, res) {
       for (const peer of trailingPeers) {
         const peerPos = Number(peer.position) || 0;
         if (peerPos < cursorPos) {
-          await supabase
+          const { error: peerShiftErr } = await supabase
             .from('commander_waitlist')
             .update({ position: cursorPos })
             .eq('id', peer.id)
             .eq('venue_id', entry.venue_id)
             .eq('status', 'waiting');
+          if (peerShiftErr) console.warn('[waitlist/call-action] peer shift warning:', peerShiftErr.message);
           cursorPos += 1;
         } else {
           cursorPos = peerPos + 1;

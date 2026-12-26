@@ -553,7 +553,7 @@ async function handlePost(req, res) {
   const venueLabel = venueRow?.name || `Venue #${venueId}`;
   const eventLabel = targetTournament?.name || 'Live Championship Event';
   try {
-    await supabase.from('commander_notifications').insert({
+    const { error: notifyInsErr } = await supabase.from('commander_notifications').insert({
       venue_id: venueId,
       player_id: playerId,
       notification_type: 'promotion',
@@ -570,6 +570,7 @@ async function handlePost(req, res) {
         seat_value_cents: seatValueCents,
       },
     });
+    if (notifyInsErr) console.warn('[tournaments/arena-satellite-bridge] notification warning:', notifyInsErr.message);
   } catch (notifyErr) {
     console.warn('[tournaments/arena-satellite-bridge] notification warning:', notifyErr?.message || notifyErr);
   }

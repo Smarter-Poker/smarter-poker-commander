@@ -57,9 +57,7 @@ import {
 export { evaluateBlindCageCount };
 
 const StepLoadingFallback = () => (
-  <div className="py-12 flex justify-center">
-    <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" aria-hidden="true" />
-  </div>
+  <div className="py-12 flex justify-center"><Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" aria-hidden="true" /></div>
 );
 
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
@@ -75,14 +73,8 @@ const CloseDayStep1Tables = dynamic(() => import('../../src/components/commander
 const CloseDayStep2ZReport = dynamic(() => import('../../src/components/commander/close-day/CloseDayStep2ZReport'), { ssr: false, loading: StepLoadingFallback });
 const CloseDayStep3BlindCount = dynamic(() => import('../../src/components/commander/close-day/CloseDayStep3BlindCount'), { ssr: false, loading: StepLoadingFallback });
 const CloseDayHistoryModal = dynamic(() => import('../../src/components/commander/close-day/CloseDayHistoryModal'), { ssr: false });
-const CloseDayLockAndAdjustments = dynamic(
-  () => import('../../src/components/commander/close-day/CloseDayHistoryModal').then((m) => m.CloseDayLockAndAdjustments),
-  { ssr: false }
-);
-const CloseDayExecutiveAndAccountingPanel = dynamic(
-  () => import('../../src/components/commander/close-day/CloseDayExecutiveAndAccountingPanel'),
-  { ssr: false }
-);
+const CloseDayLockAndAdjustments = dynamic(() => import('../../src/components/commander/close-day/CloseDayHistoryModal').then((m) => m.CloseDayLockAndAdjustments), { ssr: false });
+const CloseDayExecutiveAndAccountingPanel = dynamic(() => import('../../src/components/commander/close-day/CloseDayExecutiveAndAccountingPanel'), { ssr: false });
 
 export default function CloseDay() {
   const [now] = useClientNow();
@@ -810,13 +802,8 @@ export default function CloseDay() {
           {!loadError && step === 2 && <CloseDayStep2ZReport ctx={stepCtx} />}
           {!loadError && (step === 3 || step === 4) && <CloseDayStep3BlindCount ctx={stepCtx} />}
 
-          {!loadError && cardTimeAdjustments && (
-            <CloseDayCardTimeCard cardTimeAdjustments={cardTimeAdjustments} />
-          )}
-
-          {!loadError && venueId && (
-            <CloseDayExecutiveAndAccountingPanel ctx={{ ...stepCtx, staff }} />
-          )}
+          {!loadError && cardTimeAdjustments && <CloseDayCardTimeCard cardTimeAdjustments={cardTimeAdjustments} />}
+          {!loadError && venueId && <CloseDayExecutiveAndAccountingPanel ctx={{ ...stepCtx, staff }} />}
 
           <CloseDayHistoryModal ctx={stepCtx} />
           {venueId && <CloseDayTokePoolCard venueId={venueId} />}

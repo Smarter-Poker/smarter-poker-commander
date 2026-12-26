@@ -229,7 +229,7 @@ export default function LossPreventionReportPage() {
                 {ledgerHealthy ? <ShieldCheck className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
                 {ledgerHealthy
                   ? 'Ledger Invariants Verified: Penny-Exact'
-                  : 'Ledger Invariant Alert — Immediate Audit Required'}
+                  : 'Ledger Invariant Alert - Immediate Audit Required'}
               </div>
             </SatinPanel>
 

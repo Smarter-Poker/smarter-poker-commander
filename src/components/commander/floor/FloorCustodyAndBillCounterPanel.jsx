@@ -194,7 +194,7 @@ export default function FloorCustodyAndBillCounterPanel({ venueId, onNotify }) {
           size="sm"
           onClick={() => setExpanded((prev) => !prev)}
           aria-expanded={expanded}
-          className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+          className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
         >
           {expanded ? 'Hide Custody Desk' : '2-Scan Custody & Counter'}
           {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -267,7 +267,7 @@ export default function FloorCustodyAndBillCounterPanel({ venueId, onNotify }) {
                       className="h-9 px-2.5 rounded-lg bg-[#040D18] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
                     />
                   </div>
-                  <SatinButton type="submit" variant="primary" size="sm" disabled={busy} className="w-full min-h-[38px] text-xs font-bold justify-center">
+                  <SatinButton type="submit" variant="primary" size="sm" disabled={busy} className="w-full min-h-[44px] text-xs font-bold justify-center">
                     {busy ? 'Signing...' : 'Generate Signed CUST1 QR'}
                   </SatinButton>
                 </form>
@@ -312,7 +312,7 @@ export default function FloorCustodyAndBillCounterPanel({ venueId, onNotify }) {
                     variant="primary"
                     size="sm"
                     disabled={busy || !scanToken.trim() || !badgeCode.trim()}
-                    className="w-full min-h-[38px] text-xs font-bold justify-center flex items-center gap-1.5"
+                    className="w-full min-h-[44px] text-xs font-bold justify-center flex items-center gap-1.5"
                   >
                     <ShieldCheck className="w-3.5 h-3.5" /> Verify 2-Scan Custody Handoff
                   </SatinButton>
@@ -331,11 +331,11 @@ export default function FloorCustodyAndBillCounterPanel({ venueId, onNotify }) {
                   <Cpu className="w-4 h-4" /> Cummins JetScan / Cassida / Ribao RS-232 Ingestion
                 </div>
                 {serialConnected ? (
-                  <SatinButton variant="danger" size="sm" onClick={handleDisconnectWebSerial} className="min-h-[36px] px-3 text-xs font-semibold">
+                  <SatinButton variant="danger" size="sm" onClick={handleDisconnectWebSerial} className="min-h-[44px] px-3 text-xs font-semibold">
                     Disconnect RS-232
                   </SatinButton>
                 ) : (
-                  <SatinButton variant="primary" size="sm" onClick={handleConnectWebSerial} className="min-h-[36px] px-3 text-xs font-semibold">
+                  <SatinButton variant="primary" size="sm" onClick={handleConnectWebSerial} className="min-h-[44px] px-3 text-xs font-semibold">
                     Connect WebSerial Counter
                   </SatinButton>
                 )}
@@ -354,7 +354,7 @@ export default function FloorCustodyAndBillCounterPanel({ venueId, onNotify }) {
                   size="sm"
                   onClick={() => applyParsedBillFrame(parseBillCounterFrame(rawSerialFrame))}
                   disabled={!rawSerialFrame.trim()}
-                  className="min-h-[36px] px-3 text-xs font-semibold"
+                  className="min-h-[44px] px-3 text-xs font-semibold"
                 >
                   Parse Frame &amp; Fill Amount
                 </SatinButton>

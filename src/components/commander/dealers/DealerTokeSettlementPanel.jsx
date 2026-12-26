@@ -11,6 +11,7 @@ import { Coins, ChevronDown, ChevronUp, Download, CheckCircle2, RefreshCw, Scale
 import { SatinPanel, SatinButton, SatinChip } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+import { formatDateKey } from '../../../lib/commander/businessDate';
 
 function makeAttemptKey(prefix) {
   const rand = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -22,8 +23,12 @@ function makeAttemptKey(prefix) {
 export default function DealerTokeSettlementPanel({ venueId, onNotify }) {
   const [expanded, setExpanded] = useState(false);
   const [mode, setMode] = useState('cash'); // 'cash' | 'tournament'
-  const [businessDate, setBusinessDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [businessDate, setBusinessDate] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setBusinessDate((prev) => prev || formatDateKey(new Date()));
+  }, []);
   const [submitting, setSubmitting] = useState(false);
   const [verifiedDowns, setVerifiedDowns] = useState([]);
   const [settlements, setSettlements] = useState([]);
@@ -227,14 +232,14 @@ export default function DealerTokeSettlementPanel({ venueId, onNotify }) {
                 onChange={(e) => setBusinessDate(e.target.value)}
                 className="h-10 px-3 rounded-lg bg-[#040D18] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               />
-              <SatinButton variant="secondary" size="sm" onClick={loadSettlements} disabled={loading} className="min-h-[40px] px-2.5">
+              <SatinButton variant="secondary" size="sm" onClick={loadSettlements} disabled={loading} className="min-h-[44px] px-2.5">
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </SatinButton>
               <SatinButton
                 variant="secondary"
                 size="sm"
                 onClick={handleDownloadForm4070Csv}
-                className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" /> IRS Form 4070 CSV
               </SatinButton>
@@ -340,7 +345,7 @@ export default function DealerTokeSettlementPanel({ venueId, onNotify }) {
                 variant="primary"
                 size="sm"
                 disabled={submitting || !dealerName.trim() || !(Number(cashAmount) > 0)}
-                className="min-h-[40px] text-xs font-bold justify-center flex items-center gap-1.5"
+                className="min-h-[44px] text-xs font-bold justify-center flex items-center gap-1.5"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" /> {submitting ? 'Settling...' : 'Settle Tips'}
               </SatinButton>
@@ -386,7 +391,7 @@ export default function DealerTokeSettlementPanel({ venueId, onNotify }) {
                 variant="primary"
                 size="sm"
                 disabled={submitting || !(Number(poolAmount) > 0)}
-                className="min-h-[40px] text-xs font-bold justify-center flex items-center gap-1.5"
+                className="min-h-[44px] text-xs font-bold justify-center flex items-center gap-1.5"
               >
                 <Scale className="w-3.5 h-3.5" /> {submitting ? 'Splitting...' : 'Split By Verified Downs'}
               </SatinButton>

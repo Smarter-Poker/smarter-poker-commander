@@ -51,7 +51,8 @@ export default async function handler(req, res) {
     if (!_authResult) return;
     // Opening or mutating a game is floor/manager work; a dealer or cashier session used to
     // open one through this route (wave-2 QA A14).
-    if (['POST', 'PUT', 'PATCH'].includes(req.method) && denyUnlessRole(res, _authResult, SUPERVISOR_ROLES, 'Opening A Game')) return;
+    if (req.method === 'POST' && denyUnlessRole(res, _authResult, SUPERVISOR_ROLES, 'Opening A Game')) return;
+    if ((req.method === 'PUT' || req.method === 'PATCH') && denyUnlessRole(res, _authResult, SUPERVISOR_ROLES, 'Updating A Game')) return;
 
     if (['PUT', 'PATCH'].includes(req.method)) {
       const bodyVenueId = req.body?.venue_id || (_authResult && typeof _authResult === 'object' ? _authResult.venue_id : null);

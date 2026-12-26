@@ -14,7 +14,7 @@
  *       and separated membership / seat-rental / player-chip custody ledger totals.
  */
 import crypto from 'node:crypto';
-import { deriveSessionSubkey } from './auth';
+import * as authMod from './auth';
 import { isVoidCashTransaction } from './reportExport';
 
 export const STATUTORY_PACKET_SUBKEY_LABEL = 'statutory-inspector-packet-v1';
@@ -42,7 +42,10 @@ function resolveSigningKey(explicitSecret) {
       .digest();
   }
   try {
-    return deriveSessionSubkey(STATUTORY_PACKET_SUBKEY_LABEL);
+    if (typeof authMod.deriveSessionSubkey === 'function') {
+      return authMod.deriveSessionSubkey(STATUTORY_PACKET_SUBKEY_LABEL);
+    }
+    throw new Error('deriveSessionSubkey Unavailable');
   } catch {
     const fallback = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '';
     if (!fallback) {
@@ -63,13 +66,21 @@ export async function loadVenueJurisdictionSettings(supabase, venueId) {
   if (!supabase || typeof supabase.from !== 'function' || !venueId) {
     return { texas_compliance_mode: false, charity_max_buyin: null };
   }
-  const query = supabase
-    .from('commander_venue_settings')
-    .select('texas_compliance_mode, charity_max_buyin')
-    .eq('venue_id', venueId);
-  const res = typeof query?.maybeSingle === 'function'
-    ? await query.maybeSingle()
-    : await query;
+  let res;
+  try {
+    const query = supabase
+      .from('commander_venue_settings')
+      .select('texas_compliance_mode, charity_max_buyin')
+      .eq('venue_id', venueId);
+    res = typeof query?.maybeSingle === 'function'
+      ? await query.maybeSingle()
+      : await query;
+  } catch (err) {
+    if (err?.code && err.code !== '42703' && err.code !== 'PGRST204' && err.code !== '42P01') {
+      throw err;
+    }
+    return { texas_compliance_mode: false, charity_max_buyin: null };
+  }
   if (res?.error) {
     // Column absence on un-migrated test harness degrades safely; real DB errors surface if non-42703
     const code = String(res.error.code || '');
