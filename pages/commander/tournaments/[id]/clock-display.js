@@ -131,10 +131,21 @@ export function resolvePayoutPct(payout) {
   return Number.isFinite(num) && num > 0 ? num : 0;
 }
 
+// Both feeds supply the actual prize schedule, including denomination rounding.
+// Keep raw percentages only for previews and older feeds without amounts.
+export function clockPrizeRows(tournament, stats) {
+  const rows = asArray(stats.payouts);
+  if (rows.length) return rows.map(row => ({
+    ...row, place: row.place ?? row.position,
+  }));
+  const saved = asArray(tournament.payout_structure);
+  return saved.length ? saved : asArray(tournament.custom_payouts);
+}
+
 export function resolvePayoutAmount(payout, prizePool) {
   if (!payout || typeof payout !== 'object') return 0;
   const explicit = Number(payout.amount);
-  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  if (Number.isFinite(explicit) && (explicit > 0 || (explicit === 0 && payout.position != null && payout.amount === 0))) return explicit;
   const pct = resolvePayoutPct(payout);
   const pool = Number(prizePool) || 0;
   return pct > 0 && pool > 0 ? (pool * pct) / 100 : 0;
@@ -1320,7 +1331,7 @@ export default function ClockDisplay() {
           finalTableSize: asObject(tourney.settings).final_table_size || asObject(tourney.settings).table_max || 9,
           playersRemaining: payload.stats?.players_remaining ?? tourney.players_remaining ?? null,
           // The same payout ladder the board shows: the event's structure first, then the feed's places.
-          placesPaid: asArray(tourney.payout_structure).length || asArray(tourney.custom_payouts).length || placesPaid || null,
+          placesPaid: clockPrizeRows(tourney, asObject(payload.stats)).length || placesPaid || null,
           playersEliminated: payload.stats?.players_eliminated ?? null,
           lastEliminated: payload.stats?.last_eliminated,
           started: !['scheduled', 'registration', 'registering'].includes(tourney.status),
@@ -1615,9 +1626,7 @@ export default function ClockDisplay() {
   const totalPayoutCount = useMemo(() => {
     const tObj = asObject(data?.tournament);
     const sObj = asObject(data?.stats);
-    const list = asArray(tObj.payout_structure).length > 0
-      ? asArray(tObj.payout_structure)
-      : (asArray(tObj.custom_payouts).length > 0 ? asArray(tObj.custom_payouts) : asArray(sObj.payouts));
+    const list = clockPrizeRows(tObj, sObj);
     const rem = sObj.players_remaining ?? 0;
     return rem > 0 ? Math.min(list.length, rem) : list.length;
   }, [data]);
@@ -2057,10 +2066,7 @@ export default function ClockDisplay() {
   const totalChips = stats.total_chips || totalEntries * (t.starting_chips || 1500);
   const avgStack = playersIn > 0 ? Math.round(totalChips / playersIn) : 0;
   const prizePool = stats.prize_pool || 0;
-  const payouts = asArray(t.payout_structure).length > 0
-    ? asArray(t.payout_structure)
-    : (asArray(t.custom_payouts).length > 0 ? asArray(t.custom_payouts) : asArray(stats.payouts));
-
+  const payouts = clockPrizeRows(t, stats);
   const remainingPayouts = playersIn > 0 ? payouts.filter((_, i) => i < playersIn) : payouts;
 
   // Next break calculation

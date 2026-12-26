@@ -303,3 +303,11 @@ describe('Owned API Routes Security & Hardening', () => {
     expect(src).toContain('Array.isArray(dates)');
   });
 });
+
+it('displays settled amounts including zero ahead of the raw clock percentages', () => {
+  const t = { payout_structure: [{ place: 1, pct: 100 }] };
+  const rows = [{ position: 1, amount: 535, percentage: 3.35 }, {position:2,amount:0,percentage:0.01}];
+  const prizes = clockHelpers.clockPrizeRows(t, { payouts: rows });
+  expect(prizes.map(row => clockHelpers.resolvePayoutAmount(row, 16000))).toEqual([535, 0]);
+  expect(clockHelpers.clockPrizeRows(t, {})).toEqual(t.payout_structure);
+});
