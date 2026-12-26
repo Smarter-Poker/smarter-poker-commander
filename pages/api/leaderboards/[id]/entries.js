@@ -100,22 +100,26 @@ function normalizeGameName(raw) {
   return String(raw || '').trim().toLowerCase();
 }
 
-function sessionDurationMinutes(row) {
+/** One session counts for at most one day of play (matches pages/api/analytics/daily.js). */
+export const LONGEST_SESSION_MINUTES = 24 * 60;
+
+export function sessionDurationMinutes(row) {
+  const cap = (mins) => Math.min(Math.max(0, mins), LONGEST_SESSION_MINUTES);
   const pausedMinutes = Math.max(0, Number(row.total_paused_minutes || 0));
   const direct = Number(row.duration_minutes ?? row.total_time_minutes);
   if (Number.isFinite(direct) && direct > 0) {
-    return Math.max(0, direct - pausedMinutes);
+    return cap(direct - pausedMinutes);
   }
   if (row.started_at && row.ended_at) {
     const diffMs = new Date(row.ended_at).getTime() - new Date(row.started_at).getTime();
     if (Number.isFinite(diffMs) && diffMs > 0) {
-      return Math.max(0, (diffMs / 60000) - pausedMinutes);
+      return cap((diffMs / 60000) - pausedMinutes);
     }
   }
   if (row.check_in_at && row.check_out_at) {
     const diffMs = new Date(row.check_out_at).getTime() - new Date(row.check_in_at).getTime();
     if (Number.isFinite(diffMs) && diffMs > 0) {
-      return Math.max(0, (diffMs / 60000) - pausedMinutes);
+      return cap((diffMs / 60000) - pausedMinutes);
     }
   }
   return 0;
