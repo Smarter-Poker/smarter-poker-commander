@@ -16,6 +16,8 @@
  *
  *   5. A banned dash character inside an installed function, even in a comment, keeps
  *      the nightly job check red (`fn_ca_banned_copy_characters`, 2026-12-18 to 12-22).
+ *   6. A policy that calls one of our functions fails every read by a role that may not run it,
+ *      whatever the rest of the policy says (44 tables on 2026-08-26, commander_freerolls on 2026-12-26).
  *
  * Enforces all of these on:
  *   - every migration added or modified in `BASE...HEAD`, AND
@@ -431,6 +433,22 @@ export function checkMigrationLaws(sql) {
         rule: 'dropped-function-callers-unchecked',
         line: lineOf(sql, m.index ?? 0),
         detail: `DROP FUNCTION ${fn}: after the drop, a DO block must search pg_proc.prosrc for ${fn.split('.')[1]} and RAISE EXCEPTION if any body still calls it (docs/changelog/2026-12-24-a-dropped-function-has-no-caller-left.md)`,
+      });
+    }
+  }
+
+  // 7. A policy that calls one of our functions proves its own roles may run it. The catalog
+  // knows who may; this file does not, so the migration asks fn_policy_function_grant_gaps().
+  const asksGaps = [...stripped.matchAll(/\bDO\s+(\$(?:[A-Za-z_]\w*)?\$)([\s\S]*?)\1/gi)]
+    .some((m) => /\bfn_policy_function_grant_gaps\s*\(/i.test(m[2]) && /\bRAISE\s+EXCEPTION\b/i.test(m[2]));
+  if (!asksGaps) {
+    for (const m of masked.matchAll(/\b(?:CREATE|ALTER)\s+POLICY\b[^;]*/gi)) {
+      const call = /\b(?:public\s*\.\s*[a-z_]\w*|fn_\w+)\s*\(/i.exec(m[0]);
+      if (!call) continue;
+      findings.push({
+        rule: 'policy-function-grant-unchecked',
+        line: lineOf(sql, m.index ?? 0),
+        detail: `A policy calls ${call[0].replace(/\s*\($/, '')}: after it, a DO block must read public.fn_policy_function_grant_gaps() and RAISE EXCEPTION if a role of the policy cannot run it`,
       });
     }
   }
