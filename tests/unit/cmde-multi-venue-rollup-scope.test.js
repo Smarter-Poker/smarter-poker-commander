@@ -24,8 +24,8 @@ import { resetCmde, routePath, bearer } from './helpers/cmdeHarness';
 
 const { default: rollup } = await import(routePath('pages/api/analytics/multi-venue-rollup.js'));
 
-const MANAGER = staffRow('mgr-a', 12, 'manager', { user_id: 'user-1' });
-const ALSO_MANAGER = staffRow('mgr-c', 55, 'manager', { user_id: 'user-1' });
+const MANAGER = staffRow('mgr-a', 12, 'owner', { user_id: 'user-1' });
+const ALSO_MANAGER = staffRow('mgr-c', 55, 'owner', { user_id: 'user-1' });
 const DEALER_ELSEWHERE = staffRow('dealer-x', 77, 'dealer', { user_id: 'user-1' });
 const BRUSH_ELSEWHERE = staffRow('brush-y', 78, 'brush', { linked_user_id: 'user-1' });
 

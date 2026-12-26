@@ -195,10 +195,14 @@ async function postCashier(body, { as = CASHIER, key = `idem-${crypto.randomUUID
   });
 }
 
-async function patchCashier(body, { as = CASHIER, extraHeaders = {} } = {}) {
+async function patchCashier(body, { as = CASHIER, override = MANAGER, extraHeaders = {} } = {}) {
   return call(cashierHandler, {
     method: 'PATCH',
-    headers: { ...(await staffHeader(as)), ...extraHeaders },
+    headers: {
+      ...(await staffHeader(as)),
+      ...(override ? { 'x-staff-override': (await staffHeader(override))['x-staff-session'] } : {}),
+      ...extraHeaders,
+    },
     body,
   });
 }

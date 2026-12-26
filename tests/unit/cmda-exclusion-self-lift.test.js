@@ -24,6 +24,7 @@ const { default: exclusion } = await import(process.env.CMDA_EXCL || '../../page
 const DAYS = 86400000;
 const old = new Date(Date.now() - 30 * DAYS).toISOString();
 const fresh = new Date(Date.now() - 2 * DAYS).toISOString();
+const yesterday = new Date(Date.now() - 1 * DAYS).toISOString();
 const row = (id, type, extra = {}) => ({
   id, player_id: 'user-me', exclusion_type: type, scope: 'venue', venue_id: 12, exclusion_status: 'active',
   lifted_at: null, created_at: old, expires_at: null, ...extra,
@@ -34,10 +35,12 @@ beforeEach(() => {
     commander_self_exclusions: [
       row('ex-ban', 'venue_ban'),
       row('ex-cool', 'cooling_off'),
-      row('ex-self', 'self'),
-      row('ex-self-new', 'self', { created_at: fresh }),
-      row('ex-other', 'self', { player_id: 'user-other' }),
+      row('ex-self', 'self', { expires_at: yesterday }),
+      row('ex-self-perm', 'self', { expires_at: null }),
+      row('ex-self-new', 'self', { created_at: fresh, expires_at: yesterday }),
+      row('ex-other', 'self', { player_id: 'user-other', expires_at: yesterday }),
     ],
+    commander_audit_logs: [],
   });
   harness.db.users['token-me'] = { id: 'user-me' };
 });
@@ -66,7 +69,12 @@ describe('DELETE /api/responsible-gaming/exclusion as the player', () => {
     expect(res.body.error.code).toBe('COOLING_PERIOD');
   });
 
-  it('allowed: a player lifts their own self-exclusion after the cooling week', async () => {
+  it('allowed: a player lifts their own timed self-exclusion after the cooling week, while permanent expires_at: null stays non-liftable', async () => {
+    const permRes = await lift('ex-self-perm');
+    expect(permRes.statusCode).toBe(403);
+    expect(stored('ex-self-perm').exclusion_status).toBe('active');
+    expect(stored('ex-self-perm').lifted_at).toBeNull();
+
     const res = await lift('ex-self');
     expect(res.statusCode).toBe(200);
     expect(stored('ex-self').exclusion_status).toBe('lifted');

@@ -32,8 +32,10 @@ vi.mock('../../src/lib/commander/closedDayGuard', () => ({
 const { default: cashier } = await import(process.env.CMDA_CASHIER || '../../pages/api/cashier.js');
 
 const CASHIER_A = staffRow('cashier-a', 12, 'cashier');
+const CASHIER_B = staffRow('cashier-b', 12, 'cashier');
 const DUAL_A = staffRow('dual-a', 12, 'dualrate');
 const MANAGER_A = staffRow('mgr-a', 12, 'manager');
+const MANAGER_B = staffRow('mgr-b', 12, 'manager');
 
 const tx = (id, amount, extra = {}) => ({
   id, venue_id: 12, type: 'buy_in', amount, player_name: 'Jane Doe', payment_method: 'cash',
@@ -42,7 +44,7 @@ const tx = (id, amount, extra = {}) => ({
 
 beforeEach(() => {
   const db = harness.reset({
-    commander_staff: [CASHIER_A, DUAL_A, MANAGER_A],
+    commander_staff: [CASHIER_A, CASHIER_B, DUAL_A, MANAGER_A, MANAGER_B],
     commander_venue_settings: [],
     commander_cash_transactions: [tx('tx-big', 5000), tx('tx-small', 200), tx('tx-edge', 500)],
     commander_table_sessions: [],
@@ -117,15 +119,16 @@ describe('PATCH /api/cashier void above the dual custody threshold', () => {
     expect(row('tx-big')).toMatchObject({ voided_by: MANAGER_A.id, void_reason: 'Duplicate Cash Tender' });
   });
 
-  it('allowed: a cashier still voids their own transaction at or below the threshold', async () => {
-    expect((await voidTx(CASHIER_A, 'tx-small')).statusCode).toBe(200);
-    expect((await voidTx(CASHIER_A, 'tx-edge')).statusCode).toBe(200);
+  it('allowed: a distinct cashier voids a peer transaction at or below the threshold while self-void requires manager override', async () => {
+    expect((await voidTx(CASHIER_A, 'tx-small')).statusCode).toBe(403);
+    expect((await voidTx(CASHIER_A, 'tx-small', await override(MANAGER_A))).statusCode).toBe(200);
+    expect((await voidTx(CASHIER_B, 'tx-edge')).statusCode).toBe(200);
     expect(row('tx-small').voided_at).toBeTruthy();
   });
 
-  it('allowed: a room that raised its threshold lets the cashier void up to it', async () => {
+  it('allowed: a room that raised its threshold lets a distinct cashier void up to it', async () => {
     setThreshold(10000);
-    expect((await voidTx(CASHIER_A, 'tx-big')).statusCode).toBe(200);
+    expect((await voidTx(CASHIER_B, 'tx-big')).statusCode).toBe(200);
   });
 });
 
@@ -207,9 +210,9 @@ describe('POST /api/cashier chip fill and table credit above the threshold', () 
 describe('prepaid card purchase and void share the cashier authority', () => {
   const operation = 'a33cf809-b5c9-4218-95f2-53ffe3db75c9';
   const member = '51dc1e8d-4e13-4feb-b662-78f7d8251639';
-  const send = async (actor,method,body) => {
+  const send = async (actor,method,body,extraHeaders={}) => {
     const {default: prepaid} = await import('../../pages/api/cashier/prepaid');
-    const headers = {...await staffHeader(actor),'x-idempotency-key':`prepaid_${operation}`};
+    const headers = {...await staffHeader(actor),'x-idempotency-key':`prepaid_${operation}`,...extraHeaders};
     return call(prepaid,{method,headers,body});
   };
   const purchase = { venue_id:12, type:'time_purchase', player_name:'Member', payment_method:'cash', amount:12,
@@ -236,7 +239,7 @@ describe('prepaid card purchase and void share the cashier authority', () => {
     expect((await voidTx(MANAGER_A,'tx-big')).statusCode).toBe(409);
     expect((await send(CASHIER_A,'PATCH',{transaction_id:'tx-big',prepaid_void:true,void_reason:'Duplicate Sale'})).statusCode).toBe(403);
     expect(rpc).not.toHaveBeenCalled();
-    expect((await send(MANAGER_A,'PATCH',{transaction_id:'tx-big',prepaid_void:true,void_reason:'Duplicate Sale'})).body.prepaid_settled).toBe(true);
+    expect((await send(MANAGER_A,'PATCH',{transaction_id:'tx-big',prepaid_void:true,void_reason:'Duplicate Sale'},{'x-second-staff-session':(await staffHeader(MANAGER_B))['x-staff-session']})).body.prepaid_settled).toBe(true);
     expect(rpc).toHaveBeenCalledTimes(1);
   });
 });

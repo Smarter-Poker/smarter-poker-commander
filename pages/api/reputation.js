@@ -185,7 +185,7 @@ async function getReputation(req, res, staff) {
           .from('commander_members')
           .select('id, user_id, first_name, last_name, member_number, phone')
           .eq('venue_id', venueId)
-          .eq('user_id', rawPlayerId)
+          .in('user_id', [rawPlayerId])
           .limit(5),
       ]);
 

@@ -20,12 +20,13 @@ const { default: membership } = await import('../../pages/api/cashier/membership
 const { buildCashierThermalPayload, buildThermalReceiptHtml } = await import('../../src/components/commander/cashier/cashierUtils');
 
 const CASHIER = staffRow('00000000-0000-4000-8000-0000000000c1', 12, 'cashier');
+const MANAGER = staffRow('00000000-0000-4000-8000-0000000000m1', 12, 'manager');
 const ID = (n) => `00000000-0000-4000-8000-0000000000${n}`;
 
 let db;
 beforeEach(() => {
   db = harness.reset({
-    commander_staff: [CASHIER],
+    commander_staff: [CASHIER, MANAGER],
     poker_venues: [{ id: 12, timezone: 'America/Chicago' }],
     commander_venue_settings: [{
       venue_id: 12, room_open: true, updated_at: '2026-12-23T00:00:00Z',
@@ -45,9 +46,12 @@ beforeEach(() => {
   });
   installSettlementRpcs(db);
 });
-const post = async (handler, body, key) => call(handler, {
-  method: 'POST', headers: { ...await staffHeader(CASHIER), ...(key ? { 'x-idempotency-key': key } : {}) }, body: { venue_id: 12, ...body },
+const post = async (handler, body, key, extraHeaders = {}) => call(handler, {
+  method: 'POST',
+  headers: { ...await staffHeader(CASHIER), ...(key ? { 'x-idempotency-key': key } : {}), ...extraHeaders },
+  body: { venue_id: 12, ...body },
 });
+const mgrOverride = async () => ({ 'x-staff-override': (await staffHeader(MANAGER))['x-staff-session'] });
 const config = () => db.tables.commander_venue_settings[0].desk_customization.tc_config;
 
 describe('vault markers', () => {
@@ -79,15 +83,15 @@ describe('vault markers', () => {
 
 describe('a closed box', () => {
   it('opens for the player who deposits, not for its last holder', async () => {
-    const res = await post(boxes, { action: 'deposit', box_number: '7', player_name: 'New Holder', member_id: ID('a2'), amount: 500 }, 'box_key-1');
+    const res = await post(boxes, { action: 'deposit', box_number: '7', player_name: 'New Holder', member_id: ID('a2'), amount: 500 }, 'box_key-1', await mgrOverride());
     expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
     expect(res.body.data.box).toMatchObject({ player_name: 'New Holder', member_id: ID('a2'), balance: 500, status: 'active', closed_at: null });
     expect(res.body.data.box.opened_at > '2026-06-01').toBe(true);
     expect(res.body.data.box.history.at(-1)).toMatchObject({ previous_holder: 'Old Holder', reopened_for: 'New Holder' });
   });
   it('a name alone does not inherit the last member, and no name opens nothing', async () => {
-    expect((await post(boxes, { action: 'deposit', box_id: ID('b1'), amount: 500 }, 'box_key-2')).body.code).toBe('BOX_CLOSED');
-    const res = await post(boxes, { action: 'deposit', box_number: '7', player_name: 'Walk Up', amount: 500 }, 'box_key-3');
+    expect((await post(boxes, { action: 'deposit', box_id: ID('b1'), amount: 500 }, 'box_key-2', await mgrOverride())).body.code).toBe('BOX_CLOSED');
+    const res = await post(boxes, { action: 'deposit', box_number: '7', player_name: 'Walk Up', amount: 500 }, 'box_key-3', await mgrOverride());
     expect(res.body.data.box).toMatchObject({ player_name: 'Walk Up', member_id: null });
   });
 });

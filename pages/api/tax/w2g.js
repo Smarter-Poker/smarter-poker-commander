@@ -15,7 +15,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, isDateKey, yearOfKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
-import { denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
+import { CASHIER_VIEW_ROLES, denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
@@ -116,7 +116,8 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
-    // H-14: Restrict W-2G winner tax records strictly to MANAGER_ROLES /gm / cashier (never floor/dualrate/dealer/brush)
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Tax Records')) return;
+    // H-14: Restrict W-2G winner tax records strictly to MANAGER_ROLES / gm / cashier (never floor/dualrate/dealer/brush)
     if (denyUnlessRole(res, staff, W2G_READ_ROLES, 'Tax Records')) return;
 
     if (req.method === 'GET') return listTaxEvents(req, res, staff);

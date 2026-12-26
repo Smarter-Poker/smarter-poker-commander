@@ -48,7 +48,7 @@ const OWNER_USER_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_USER_ID = '22222222-2222-4222-8222-222222222222';
 
 const OWNER_V1 = staffRow('staff-owner-1', 101, 'owner', { user_id: OWNER_USER_ID, display_name: 'Elena Owner' });
-const OWNER_V2 = staffRow('staff-owner-2', 102, 'manager', { user_id: OWNER_USER_ID, display_name: 'Elena Owner' });
+const OWNER_V2 = staffRow('staff-owner-2', 102, 'owner', { user_id: OWNER_USER_ID, display_name: 'Elena Owner' });
 const DEALER_V3 = staffRow('staff-dealer-3', 103, 'dealer', { user_id: OWNER_USER_ID, display_name: 'Elena Dealer' });
 const INACTIVE_V4 = staffRow('staff-inactive-4', 104, 'owner', { user_id: OWNER_USER_ID, is_active: false, display_name: 'Elena Old' });
 const FLOOR_V1 = staffRow('staff-floor-1', 101, 'floor', { display_name: 'Frankie Floor' });

@@ -33,7 +33,7 @@ const { default: entries } = await import('../../pages/api/tournaments/[id]/entr
 
 const FLOOR = staffRow('floor-a', 12, 'floor');
 const CASHIER = staffRow('cashier-a', 12, 'cashier');
-const MANAGER = staffRow('mgr-a', 12, 'manager');
+const MANAGER = staffRow('mgr-a', 12, 'owner');
 const OTHER_ROOM_MANAGER = staffRow('mgr-b', 77, 'manager');
 
 const payRow = (id, entryId, amount, extra = {}) => ({
