@@ -11,6 +11,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
+import { finalizationState } from '../../../src/lib/commander/leagueIntegrity';
 
 let _supabase = null;
 function getSupabase() {
@@ -55,38 +56,130 @@ export default async function handler(req, res) {
     const sb = getSupabase();
     const { data: league, error: lErr } = await sb
       .from('commander_leagues')
-      .select('id, venue_id, venues, scoring_system')
+      .select('id, status, venue_id, venues, scoring_system')
       .eq('id', leagueId)
       .maybeSingle();
     if (lErr) throw lErr;
     if (!league) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
+
+    if (['completed', 'closed', 'cancelled'].includes(String(league.status || '').toLowerCase())) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'SEASON_FINALIZED', message: 'Cannot Modify Team Rosters On A Finalized Or Closed League Season' },
+      });
+    }
+
+    const { data: finAuditRows, error: finErr } = await sb
+      .from('commander_league_audit_log')
+      .select('id, action, payload, created_at')
+      .eq('league_id', league.id)
+      .in('action', ['standings_finalized', 'standings_reopened'])
+      .order('created_at', { ascending: false })
+      .limit(50);
+    if (finErr) throw finErr;
+    if (finalizationState(finAuditRows || []).finalized) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'SEASON_FINALIZED', message: 'Final Standings Are Finalized. Reopen Standings Before Modifying Team Rosters' },
+      });
+    }
 
     const cfg = parseLeagueConfig(league.scoring_system);
     if (!cfg.teams_enabled) {
       return res.status(400).json({ success: false, error: { code: 'TEAMS_DISABLED', message: 'Teams Are Not Enabled For This League' } });
     }
 
-    // Verify the signed-in user is enrolled in or ranked in this league (prevents cross-league spam)
-    const [{ data: memRow, error: memErr }, { data: stRow, error: stErr }] = await Promise.all([
+    // Verify the signed-in user is enrolled on this team AND is the actual captain of the target team
+    const [{ data: memRow, error: memErr }, { data: stRow, error: stErr }, { data: teamMembers, error: tmErr }, { data: priorReqs, error: prErr }] = await Promise.all([
       sb.from('commander_league_memberships')
-        .select('id, team_name')
+        .select('*')
         .eq('league_id', league.id)
         .eq('player_id', user.id)
         .limit(1)
         .maybeSingle(),
       sb.from('commander_league_standings')
-        .select('id, team_name')
+        .select('id, team_name, player_key')
         .eq('league_id', league.id)
         .eq('player_id', user.id)
         .limit(1)
         .maybeSingle(),
+      sb.from('commander_league_memberships')
+        .select('player_id, player_key, team_name, enrolled')
+        .eq('league_id', league.id)
+        .eq('team_name', teamName)
+        .eq('enrolled', true)
+        .limit(100),
+      sb.from('commander_league_roster_requests')
+        .select('captain_user_id, status')
+        .eq('league_id', league.id)
+        .eq('team_name', teamName)
+        .in('status', ['approved', 'pending'])
+        .order('created_at', { ascending: true })
+        .limit(10),
     ]);
     if (memErr) throw memErr;
     if (stErr) throw stErr;
-    if (!memRow && !stRow) {
+    if (tmErr) throw tmErr;
+    if (prErr) throw prErr;
+    if ((!memRow || memRow.enrolled === false) && !stRow) {
       return res.status(403).json({
         success: false,
         error: { code: 'ENROLLMENT_REQUIRED', message: 'You Must Be Enrolled In This League To Submit A Roster Request' },
+      });
+    }
+
+    const callerTeam = String(memRow?.team_name || stRow?.team_name || '').trim();
+    if (!callerTeam || callerTeam.toLowerCase() !== teamName.toLowerCase()) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'NOT_TEAM_CAPTAIN', message: 'You Must Be The Designated Captain Of The Target Team To Submit Roster Requests' },
+      });
+    }
+
+    const rawSystem = league.scoring_system && typeof league.scoring_system === 'object' ? league.scoring_system : {};
+    const teamCaptainsMap = rawSystem.team_captains && typeof rawSystem.team_captains === 'object' ? rawSystem.team_captains : {};
+    const configuredTeams = Array.isArray(rawSystem.teams) ? rawSystem.teams : [];
+    const matchedTeamObj = configuredTeams.find(
+      (t) => t && typeof t === 'object' && String(t.name || t.team_name || '').trim().toLowerCase() === teamName.toLowerCase()
+    );
+    const mapCaptainKey = Object.keys(teamCaptainsMap).find((k) => k.trim().toLowerCase() === teamName.toLowerCase());
+    const explicitCaptainId =
+      (mapCaptainKey ? teamCaptainsMap[mapCaptainKey] : null)
+      || matchedTeamObj?.captain_user_id
+      || matchedTeamObj?.captain_id
+      || matchedTeamObj?.captain_player_id
+      || null;
+
+    if (explicitCaptainId) {
+      const cleanExplicit = String(explicitCaptainId).startsWith('p:')
+        ? String(explicitCaptainId).slice(2)
+        : String(explicitCaptainId);
+      if (cleanExplicit !== String(user.id)) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'NOT_TEAM_CAPTAIN', message: 'Only The Designated Team Captain Can Submit Roster Requests For This Team' },
+        });
+      }
+    } else if (memRow?.is_captain === false || (memRow?.role && String(memRow.role).toLowerCase() !== 'captain')) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'NOT_TEAM_CAPTAIN', message: 'Only The Team Captain Can Submit Roster Requests' },
+      });
+    } else if (memRow?.is_captain !== true && String(memRow?.role || '').toLowerCase() !== 'captain') {
+      const establishedCaptain = (priorReqs || []).find((r) => r?.captain_user_id)?.captain_user_id || null;
+      if (establishedCaptain && String(establishedCaptain) !== String(user.id)) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'NOT_TEAM_CAPTAIN', message: 'Another Player Is Already Registered As Captain Of This Team' },
+        });
+      }
+    }
+
+    const maxTeamSize = Number(cfg.team_max_size) || 0;
+    if (requestType === 'add_player' && maxTeamSize > 0 && (teamMembers || []).length >= maxTeamSize) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'TEAM_FULL', message: `${teamName} Already Has The Maximum ${maxTeamSize} Players` },
       });
     }
 

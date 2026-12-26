@@ -15,7 +15,8 @@
 // Auth: optional USER (getUser) - signed-in players see their own row in full; see header.
 import { createHash } from 'crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { getUser } from '../../../../src/lib/commander/auth';
+import { getUser, verifyStaffSession } from '../../../../src/lib/commander/auth';
+import { leagueBelongsToVenue } from '../../../../src/lib/commander/leagueOps';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -128,20 +129,86 @@ export default async function handler(req, res) {
     }
 
     const user = await getUser(req, res);
-    if (!board.config.public_standings && !user) {
-      return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Sign In To See This League' } });
+    const staffResult = req.headers?.['x-staff-session'] ? await verifyStaffSession(req) : null;
+    let isVenueStaff = Boolean(
+      staffResult && !staffResult.error && staffResult.staff && leagueBelongsToVenue(board.league, staffResult.staff.venue_id)
+    );
+    const leagueVenues = [
+      ...new Set(
+        [board.league.venue_id, ...(Array.isArray(board.league.venues) ? board.league.venues : [])]
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n > 0)
+      ),
+    ];
+    if (!isVenueStaff && user?.id && leagueVenues.length > 0) {
+      const { data: staffRows, error: staffLookupErr } = await getSupabase()
+        .from('commander_staff')
+        .select('id, venue_id, is_active')
+        .in('venue_id', leagueVenues)
+        .eq('is_active', true)
+        .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
+        .limit(5);
+      if (!staffLookupErr && Array.isArray(staffRows) && staffRows.length > 0) {
+        isVenueStaff = true;
+      }
     }
+
+    const isLeaguePublic = Boolean(board.config.public_standings) && board.league.is_public !== false;
+    if (!isLeaguePublic) {
+      if (!user && !isVenueStaff) {
+        return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Sign In To See This League' } });
+      }
+      if (!isVenueStaff) {
+        const inBoardMemberships = (board.memberships || []).some(
+          (m) => m && m.enrolled !== false && m.player_id && String(m.player_id) === String(user.id)
+        );
+        const inBoardStandings = (board.standings || []).some(
+          (s) => s && s.player_id && String(s.player_id) === String(user.id)
+        );
+        let isEnrolledMember = inBoardMemberships || inBoardStandings;
+        if (!isEnrolledMember) {
+          const [{ data: memRow }, { data: stRow }] = await Promise.all([
+            getSupabase()
+              .from('commander_league_memberships')
+              .select('id, enrolled')
+              .eq('league_id', board.league.id)
+              .eq('player_id', user.id)
+              .eq('enrolled', true)
+              .limit(1)
+              .maybeSingle(),
+            getSupabase()
+              .from('commander_league_standings')
+              .select('id')
+              .eq('league_id', board.league.id)
+              .eq('player_id', user.id)
+              .limit(1)
+              .maybeSingle(),
+          ]);
+          isEnrolledMember = Boolean(memRow || stRow);
+        }
+        if (!isEnrolledMember) {
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'FORBIDDEN',
+              message: 'Only Enrolled League Members Or Venue Staff May View Private League Standings',
+            },
+          });
+        }
+      }
+    }
+
     const viewerId = user?.id || null;
     const awards = board.secondary_awards
       ? Object.fromEntries(Object.entries(board.secondary_awards).map(([k, v]) => [k, publicAward(v)]))
       : null;
 
-    const anonymous = !viewerId;
-    // Rows keep their own (already safe) shape; the viewer's own row keeps
-    // their full name and id so the page can say "you".
+    const maskPublicNames = !isVenueStaff;
+    // Public feeds always mask other players' full last names with shortName;
+    // a signed-in player's own row keeps their own name and id so the page can say "you".
     const allPublicStandings = board.standings.map(s => {
       const row = publicStandingRow(s, viewerId);
-      return anonymous ? { ...row, player_name: shortName(row.player_name) } : row;
+      return (maskPublicNames && !row.is_me) ? { ...row, player_name: shortName(row.player_name) } : row;
     });
     const searchQ = String(req.query.q || '').trim().toLowerCase();
     const filteredStandings = searchQ
@@ -180,7 +247,7 @@ export default async function handler(req, res) {
     const bubbleWatch = buildBiggestMoversAndBubbleWatch(
       board.standings,
       board.summary.cut_line_rank,
-      { limit: 5, shortNameFn: anonymous ? shortName : null }
+      { limit: 5, shortNameFn: maskPublicNames ? shortName : null }
     );
     const rest = publicPayload({
       league: {
@@ -222,7 +289,7 @@ export default async function handler(req, res) {
       // cage pays (names and amounts players reviewed).
       payout_ladder: payoutPlan(board).map(({ withheld: _w, ...r }) => r),
       sponsor: board.config.sponsor,
-    }, { anonymous });
+    }, { anonymous: maskPublicNames });
 
     const payloadData = { standings, ...rest };
     const viewerScope = viewerId ? `u:${hashKey(viewerId)}` : 'anon';

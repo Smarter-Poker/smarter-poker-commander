@@ -11,7 +11,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { DESK_VERSION_COLUMNS, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
-import { applyTournamentSettingsPatch } from '../../../src/lib/commander/tournamentSettingsPatch';
+import { applyTournamentSettingsPatch, validateSettingsPatch } from '../../../src/lib/commander/tournamentSettingsPatch';
+import { verifySharedVenueOperator } from '../../../src/lib/commander/crossVenueVouchers';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
 import {
@@ -447,14 +448,33 @@ async function createTemplate(req, res, staff) {
             }
             if (denyCrossVenue(res, staff, { venue_id: sourceVenueId }, 'Templates')) return;
 
+            const targetVenueId = req.body?.target_venue_id ?? sourceVenueId;
+            const rawSeatValue = Number(req.body?.seat_value ?? 1100);
+            if (!Number.isFinite(rawSeatValue) || rawSeatValue <= 0 || rawSeatValue > 1000000) {
+                return res.status(400).json({
+                    success: false,
+                    error: { code: 'VALIDATION_ERROR', message: 'seat_value Must Be A Positive Amount Up To $1,000,000' },
+                });
+            }
+
+            if (String(targetVenueId) !== String(sourceVenueId)) {
+                const opCheck = await verifySharedVenueOperator(getSupabase(), sourceVenueId, targetVenueId);
+                if (!opCheck.ok) {
+                    return res.status(opCheck.status).json({
+                        success: false,
+                        error: { code: opCheck.code, message: opCheck.message },
+                    });
+                }
+            }
+
             const voucher = generateCrossVenueSatelliteVoucher({
                 sourceVenueId,
-                targetVenueId: req.body?.target_venue_id ?? sourceVenueId,
+                targetVenueId,
                 sourceTournamentId: req.body?.source_tournament_id || null,
                 targetEventName: req.body?.target_event_name || 'Championship Main Event',
                 playerName: req.body?.player_name || 'Player',
                 playerId: req.body?.player_id || null,
-                seatValue: req.body?.seat_value ?? 1100,
+                seatValue: rawSeatValue,
                 ...(req.body?.issued_at ? { issuedAt: req.body.issued_at } : {}),
             });
 
@@ -604,19 +624,33 @@ async function createTemplate(req, res, staff) {
                     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
                 }
                 if (denyCrossVenue(res, staff, tRow, 'Tournament')) return;
-                const nextTSettings = applyJurisdictionCompliancePreset(
+                const presetDelta = applyJurisdictionCompliancePreset(presetId, {});
+                delete presetDelta.clock_state;
+                const patched = await applyTournamentSettingsPatch(getSupabase(), {
+                    tournamentId: tRow.id,
+                    venueId: tRow.venue_id,
+                    computePatch: (fresh) => {
+                        const merged = applyJurisdictionCompliancePreset(presetId, fresh);
+                        const delta = {};
+                        for (const [k, v] of Object.entries(merged)) {
+                            if (k === 'clock_state') continue;
+                            if (fresh[k] !== v) delta[k] = v;
+                        }
+                        return Object.keys(delta).length > 0 ? delta : presetDelta;
+                    },
+                });
+                if (patched.conflict) {
+                    return res.status(409).json({
+                        success: false,
+                        error: { code: 'SETTINGS_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' },
+                    });
+                }
+                if (patched.error) throw patched.error;
+                const nextTSettings = patched.settings || applyJurisdictionCompliancePreset(
                     presetId,
                     (tRow.settings && typeof tRow.settings === 'object' && !Array.isArray(tRow.settings)) ? tRow.settings : {}
                 );
-                const { data: savedTourney, error: saveTErr } = await getSupabase()
-                    .from('commander_tournaments')
-                    .update({ settings: nextTSettings })
-                    .eq('id', tRow.id)
-                    .eq('venue_id', tRow.venue_id)
-                    .select('id, venue_id, name, settings')
-                    .maybeSingle();
-                if (saveTErr) throw saveTErr;
-                updatedTournament = savedTourney || null;
+                updatedTournament = { ...tRow, settings: nextTSettings };
                 appliedSettings = nextTSettings;
             }
 

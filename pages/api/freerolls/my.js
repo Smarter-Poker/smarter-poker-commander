@@ -10,6 +10,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyStaffSession, getUser } from '../../../src/lib/commander/auth';
+import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -250,15 +251,22 @@ async function handleGetMyFreerolls(req, res, supabase, { playerId, staff }) {
   const venueList = Array.from(venueIds).filter((id) => Number.isInteger(id) && id > 0);
 
   if (venueList.length > 0) {
-    const { data: venueFreerolls, error: vfErr } = await supabase
+    let vfQuery = supabase
       .from('commander_freerolls')
       .select('*')
       .in('venue_id', venueList)
-      .in('status', ['upcoming', 'qualifying', 'closed', 'running'])
+      .in('status', ['upcoming', 'qualifying', 'closed', 'running']);
+    if (!staff) {
+      vfQuery = vfQuery.eq('is_public', true);
+    }
+    const { data: venueFreerolls, error: vfErr } = await vfQuery
       .order('scheduled_date', { ascending: true, nullsFirst: false })
       .limit(100);
     if (vfErr) throw vfErr;
     for (const f of venueFreerolls || []) {
+      if (!staff && (f.is_public === false || f.settings?.is_public === false) && !qualByFreerollId.has(f.id)) {
+        continue;
+      }
       freerollMap.set(f.id, f);
     }
   }
@@ -652,7 +660,35 @@ async function handlePostMyAction(req, res, supabase, { playerId, staff }) {
     });
   }
 
-  // action === 'kiosk_check_in'
+  // action === 'kiosk_check_in' — require verified physical venue presence
+  // (active venue staff session OR valid paired kiosk/floor x-device-credential at freeroll.venue_id).
+  let hasVerifiedVenuePresence = Boolean(staff);
+  if (!hasVerifiedVenuePresence) {
+    let floorCaller = null;
+    try {
+      floorCaller = await resolveFloorCaller(req, supabase);
+    } catch {
+      floorCaller = null;
+    }
+    if (
+      floorCaller
+      && (floorCaller.kind === 'device' || floorCaller.kind === 'staff')
+      && floorCaller.venue_id !== undefined
+      && floorCaller.venue_id !== null
+      && String(floorCaller.venue_id) === String(freeroll.venue_id)
+    ) {
+      hasVerifiedVenuePresence = true;
+    }
+  }
+  if (!hasVerifiedVenuePresence) {
+    return sendError(
+      res,
+      403,
+      'KIOSK_PRESENCE_REQUIRED',
+      'Physical Venue Kiosk Or Staff Presence Is Required To Check In For A Freeroll'
+    );
+  }
+
   if (!qual.is_qualified) {
     return sendError(res, 409, 'NOT_QUALIFIED', 'Player Has Not Qualified For This Freeroll Yet');
   }

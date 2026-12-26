@@ -67,10 +67,25 @@ function maxRuleStack(settings) {
   return Math.max(Number(sc.base_chips) || 15000, Number(sc.max_chips_cap) || 0, tierMax);
 }
 
-/** Whether this write needs the Manager PIN under the room's security controls. */
-function needsManagerPin(settings, { manuallyAdded = false, bonusChips, startingChips, baggedChips }) {
+/**
+ * Whether this write requires verified Manager PIN authorization.
+ * Manual additions, explicit qualification overrides, override reasons, and
+ * chip overrides above threshold ALWAYS require a verified manager PIN/role
+ * regardless of whether `security_controls.require_manager_pin_for_overrides`
+ * was toggled off in freeroll settings (H-33).
+ */
+function needsManagerPin(
+  settings,
+  {
+    manuallyAdded = false,
+    qualificationOverridden = false,
+    hasOverrideReason = false,
+    bonusChips,
+    startingChips,
+    baggedChips,
+  }
+) {
   const pinControls = settings?.security_controls || {};
-  if (!pinControls.require_manager_pin_for_overrides) return false;
   const threshold = Math.max(0, Number(pinControls.pin_chip_threshold) || 5000);
   const num = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
   const bonus = num(bonusChips);
@@ -79,6 +94,8 @@ function needsManagerPin(settings, { manuallyAdded = false, bonusChips, starting
   const bagged = num(baggedChips);
   return (
     Boolean(manuallyAdded) ||
+    Boolean(qualificationOverridden) ||
+    Boolean(hasOverrideReason) ||
     (bonus !== null && bonus > threshold) ||
     (starting !== null && starting > stackCeiling) ||
     (bagged !== null && bagged > stackCeiling)
@@ -131,6 +148,41 @@ async function safeAudit(actionName, params) {
   } catch {
     /* audit is best effort */
   }
+}
+
+async function recordMandatoryOverrideAudit(supabase, actionName, params) {
+  const row = {
+    venue_id: params.venueId ?? null,
+    staff_id: params.staffId ?? null,
+    actor_name: params.actorName || null,
+    action: actionName,
+    action_category: 'promotion',
+    target_type: params.targetType || 'commander_freeroll_qualifications',
+    target_id: params.targetId ? String(params.targetId) : null,
+    target_name: params.targetName ? String(params.targetName) : null,
+    metadata: params.metadata && typeof params.metadata === 'object' ? params.metadata : {},
+    created_at: new Date().toISOString(),
+  };
+  let dbInserted = false;
+  if (supabase && typeof supabase.from === 'function') {
+    try {
+      const insQuery = supabase.from('commander_audit_logs');
+      if (insQuery && typeof insQuery.insert === 'function') {
+        const { error: auditErr } = await insQuery.insert(row);
+        if (!auditErr) {
+          dbInserted = true;
+        } else if (!isMissingTableError(auditErr)) {
+          console.warn('[freerolls/qualifications] commander_audit_logs insert warning:', auditErr.message || auditErr);
+        }
+      }
+    } catch (err) {
+      if (!isMissingTableError(err)) {
+        console.warn('[freerolls/qualifications] commander_audit_logs insert error:', err?.message || err);
+      }
+    }
+  }
+  await safeAudit(actionName, params);
+  return dbInserted;
 }
 
 async function enforcePlayerNotExcluded(res, playerId, venueId) {
@@ -360,8 +412,6 @@ async function handleSignedRsvpTokenRequest(req, res, freerollId, rawRsvpToken) 
     return sendError(res, 409, 'UNAVAILABLE', 'Freeroll Is Already Completed Or Cancelled');
   }
 
-  if (await enforcePlayerNotExcluded(res, verifiedRsvp.playerId, freerollRow.venue_id)) return;
-
   const requestedStatus = req.body?.rsvp_status || req.query?.rsvp_status;
   const targetStatus =
     requestedStatus === 'confirmed' || requestedStatus === 'declined'
@@ -369,19 +419,6 @@ async function handleSignedRsvpTokenRequest(req, res, freerollId, rawRsvpToken) 
       : verifiedRsvp.status === 'declined'
         ? 'declined'
         : 'confirmed';
-  const nowIso = new Date().toISOString();
-
-  const nonceVerdict = await consumeSingleUseRsvpNonce(
-    supabase,
-    String(rawRsvpToken),
-    verifiedRsvp,
-    freerollRow,
-    targetStatus,
-    nowIso
-  );
-  if (nonceVerdict.alreadyUsed) {
-    return sendError(res, 409, 'TOKEN_ALREADY_USED', 'This Single-Use RSVP Link Was Already Used');
-  }
 
   const { data: existingQual, error: readErr } = await supabase
     .from('commander_freeroll_qualifications')
@@ -395,6 +432,44 @@ async function handleSignedRsvpTokenRequest(req, res, freerollId, rawRsvpToken) 
   }
   if (existingQual.player_id && String(existingQual.player_id) !== String(verifiedRsvp.playerId)) {
     return sendError(res, 403, 'FORBIDDEN', 'RSVP Token Player Mismatch');
+  }
+
+  // L-07: Never mutate database state, consume single-use nonces, or promote
+  // alternates on GET (safe against email/SMS link-scanner prefetching).
+  if (req.method === 'GET') {
+    if (req.query?.redirect === '1' && typeof res.redirect === 'function') {
+      return res.redirect(
+        302,
+        `/commander/my-promos?rsvp_token=${encodeURIComponent(String(rawRsvpToken))}&rsvp_action=${encodeURIComponent(targetStatus)}&freeroll_id=${encodeURIComponent(freerollRow.id)}`
+      );
+    }
+    return res.status(200).json({
+      success: true,
+      data: {
+        confirmation_required: true,
+        method_required: 'POST',
+        freeroll_id: freerollRow.id,
+        qualification_id: existingQual.id,
+        current_rsvp_status: existingQual.rsvp_status || 'pending',
+        proposed_rsvp_status: targetStatus,
+      },
+    });
+  }
+
+  if (await enforcePlayerNotExcluded(res, verifiedRsvp.playerId, freerollRow.venue_id)) return;
+
+  const nowIso = new Date().toISOString();
+
+  const nonceVerdict = await consumeSingleUseRsvpNonce(
+    supabase,
+    String(rawRsvpToken),
+    verifiedRsvp,
+    freerollRow,
+    targetStatus,
+    nowIso
+  );
+  if (nonceVerdict.alreadyUsed) {
+    return sendError(res, 409, 'TOKEN_ALREADY_USED', 'This Single-Use RSVP Link Was Already Used');
   }
 
   const wasActiveQualified = Boolean(
@@ -418,13 +493,6 @@ async function handleSignedRsvpTokenRequest(req, res, freerollId, rawRsvpToken) 
   if (targetStatus === 'declined' && wasActiveQualified) {
     const settings = normalizeFreerollSettings(freerollRow.settings);
     promotedAlternate = await promoteNextWaitingAlternate(supabase, freerollRow, settings, nowIso);
-  }
-
-  if (req.method === 'GET' && req.query?.redirect === '1' && typeof res.redirect === 'function') {
-    return res.redirect(
-      302,
-      `/commander/my-promos?rsvp_status=${encodeURIComponent(targetStatus)}&freeroll_id=${encodeURIComponent(freerollRow.id)}`
-    );
   }
 
   return res.status(200).json({
@@ -948,6 +1016,28 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
       return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
     }
 
+    if (requiresPin) {
+      await recordMandatoryOverrideAudit(getSupabase(), 'freeroll_chip_override', {
+        venueId: freerollRow.venue_id,
+        staffId: pinCheck.staffId || guard?.id || null,
+        actorName: pinCheck.staffName || guard?.display_name || guard?.role || 'Manager',
+        targetType: 'commander_freeroll_qualifications',
+        targetId: updated.id || qualification_id,
+        targetName: updated.player_name || updated.player_id || 'Qualifier',
+        metadata: {
+          freeroll_id: freerollId,
+          qualification_id,
+          starting_chips: patch.starting_chips ?? null,
+          bonus_chips: patch.bonus_chips ?? null,
+          bagged_chips: patch.bagged_chips ?? null,
+          override_pin_verified: Boolean(pinCheck.verified),
+          override_pin_staff_id: pinCheck.staffId || null,
+          override_pin_staff_name: pinCheck.staffName || null,
+        },
+        req,
+      });
+    }
+
     if (
       action === 'update_chips' ||
       patch.starting_chips !== undefined ||
@@ -1351,8 +1441,21 @@ async function upsertQualification(req, res, freerollId, freerollRow, guard) {
       finalBonusChips += (parsedDoubleQual - 1) * perExtra;
     }
 
+    const naturalEval = evaluateQualification(freeroll, {
+      hours_logged: parsedHours,
+      points_earned: parsedPoints,
+      custom_value: custom_value || null,
+      manually_added: false,
+    });
+    const qualificationOverridden = Boolean(
+      is_qualified === true && !naturalEval.isQualified
+    );
+    const hasOverrideReason = Boolean(override_reason && String(override_reason).trim());
+
     const requiresPin = needsManagerPin(settings, {
       manuallyAdded: manually_added,
+      qualificationOverridden,
+      hasOverrideReason,
       bonusChips: bonus_chips,
       startingChips: starting_chips,
       baggedChips: bagged_chips,
@@ -1429,16 +1532,19 @@ async function upsertQualification(req, res, freerollId, freerollRow, guard) {
 
     if (error) throw error;
 
-    if (Boolean(manually_added)) {
-      await safeAudit('freeroll_manual_override', {
+    if (Boolean(manually_added) || requiresPin) {
+      await recordMandatoryOverrideAudit(getSupabase(), 'freeroll_manual_override', {
         venueId: freerollRow.venue_id,
-        staffId: guard?.id || null,
+        staffId: pinCheck.staffId || guard?.id || null,
+        actorName: pinCheck.staffName || guard?.display_name || guard?.role || 'Manager',
         targetType: 'commander_freeroll_qualifications',
         targetId: qual?.id || null,
         targetName: player_name || player_id || 'Qualifier',
         metadata: {
           freeroll_id: freerollId,
           player_id: player_id || null,
+          manually_added: Boolean(manually_added),
+          qualification_overridden: qualificationOverridden,
           override_reason: payload.override_reason,
           is_qualified: payload.is_qualified,
           starting_chips: payload.starting_chips,
@@ -1446,6 +1552,7 @@ async function upsertQualification(req, res, freerollId, freerollRow, guard) {
           bagged_chips: payload.bagged_chips ?? null,
           double_qual_count: parsedDoubleQual,
           override_pin_verified: Boolean(pinCheck.verified),
+          override_pin_staff_id: pinCheck.staffId || null,
           override_pin_staff_name: pinCheck.staffName || null,
         },
         req,
