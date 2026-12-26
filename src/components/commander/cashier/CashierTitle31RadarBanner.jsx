@@ -47,7 +47,7 @@ export default function CashierTitle31RadarBanner({ venueId, fallbackAlertCount 
   }, [venueId]);
 
   const totalAlerts = counts.loaded ? (counts.ctr + counts.structuring) : asNumber(fallbackAlertCount, 0);
-  if (totalAlerts <= 0 && !counts.loaded) return null;
+  if (totalAlerts <= 0) return null;
 
   return (
     <SatinPanel
