@@ -243,6 +243,9 @@ beforeEach(() => {
     commander_game_interest_pools: [],
     commander_game_interest_commitments: [],
     commander_games: [],
+    commander_player_sessions: [],
+    commander_seats: [],
+    commander_table_seats: [],
     commander_table_sessions: [],
     commander_cash_transactions: [],
     commander_tournaments: [
@@ -390,6 +393,30 @@ describe('Item #23 — Structured In-Seat F&B Menu, Server-Authoritative Pricing
     );
 
     const playerHeaders = { authorization: 'Bearer token-p1' };
+
+    // Unseated player cannot spam in-seat F&B orders (403 active-presence guard)
+    const unseatedOrder = await call(serviceRequestHandler, {
+      method: 'POST',
+      headers: playerHeaders,
+      body: {
+        venue_id: VENUE_A,
+        request_type: 'food',
+        table_number: 7,
+        seat_number: 3,
+        menu_items: [{ menu_item_id: 'item-sliders', qty: 1 }],
+      },
+    });
+    expect(unseatedOrder.statusCode).toBe(403);
+
+    // Seat Player 1 at Table 7 Seat 3
+    harness.db.tables.commander_table_sessions.push({
+      id: 'sess-fnb-t7',
+      venue_id: VENUE_A,
+      member_id: MEMBER_1_ID,
+      table_number: 7,
+      seat_number: 3,
+      status: 'active',
+    });
 
     // Reject ordering an unavailable item
     const soldOutOrder = await call(serviceRequestHandler, {
