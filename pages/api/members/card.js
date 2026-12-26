@@ -136,6 +136,7 @@ export default async function handler(req, res) {
         // prints none of them; same rule as the member list and detail.
         member: {
           ...sanitizedMember,
+          ...(member.qr_code !== undefined ? { qr_code: member.qr_code } : {}),
           effective_photo_url: effectivePhotoUrl,
         },
         qrCodeUrl,

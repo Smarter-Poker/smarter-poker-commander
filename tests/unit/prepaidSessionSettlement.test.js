@@ -169,7 +169,7 @@ describe('voiding a Time Billing payment gives back what it took', () => {
   const payThenVoid = async (method, amount) => {
     const paid = await send(pay, 'POST', { amount, payment_method: method, idempotency_key: `k-${method}` }, { id: 'over' });
     expect(paid.statusCode, JSON.stringify(paid.body)).toBe(200);
-    return () => send(cashier, 'PATCH', { transaction_id: paid.body.cashier_transaction_id, void_reason: 'Wrong Player' });
+    return () => send(cashier, 'PATCH', { transaction_id: paid.body.cashier_transaction_id, void_reason: 'Wrong Player' }, {}, MANAGER);
   };
 
   it('prepaid minutes, the amount on the session, and the row, once', async () => {

@@ -4,6 +4,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('next/compat/router', () => ({ useRouter: () => null }));
 import CobaltCashierActions, { CashierMoreTools } from '../../src/components/commander/cashier/CobaltCashierActions';
 import CashierOperationalAlerts from '../../src/components/commander/cashier/CashierOperationalAlerts';
 import CashierStationShell from '../../src/components/commander/cashier/CashierStationShell';

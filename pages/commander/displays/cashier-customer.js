@@ -421,7 +421,7 @@ export default function CashierCustomerDisplay() {
     setPairEditorOpen(false);
   };
 
-  // Cross-device Supabase Realtime Broadcast listener (paired HMAC channel only — never predictable venueId channel)
+  // Cross-device Supabase Realtime Broadcast listener (paired HMAC channel only - never predictable venueId channel)
   useEffect(() => {
     const cleanCode = normalizeCashierDisplayPairCode(pairingCode);
     if (typeof window === 'undefined' || !resolvedVenueId || !cleanCode) {
@@ -713,13 +713,15 @@ export default function CashierCustomerDisplay() {
                       </form>
                     ) : (
                       <div>
-                        <button
+                        <SatinButton
+                          variant="ghost"
+                          size="sm"
                           type="button"
                           onClick={() => { setPairDraft(pairingCode); setPairEditorOpen(true); }}
-                          className="text-xs font-semibold text-[#9FB3C8] underline"
+                          className="px-3 py-1.5 rounded-xl text-xs font-semibold text-[#9FB3C8] underline"
                         >
                           {lang === 'es' ? 'Cambiar Código De Vinculación' : 'Change Cage Pairing Code'}
-                        </button>
+                        </SatinButton>
                       </div>
                     )}
                   </div>

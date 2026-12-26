@@ -14,6 +14,11 @@ import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../src/lib/commander/dualCustody';
 import { openPinGate, sendPinRefusal } from '../../../src/lib/commander/pinGuessBudget';
 import { placeMemberTag, resolveMemberCashTag } from '../../../src/lib/commander/cashMemberTag';
+import {
+  checkExpiredIdStop,
+  recordExpiredIdOverride,
+  OVERRIDE_NOT_RECORDED,
+} from '../../../src/lib/commander/expiredIdStop';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
 import { isLawfullyErasedMember } from '../../../src/lib/commander/publicMemberPassLookup';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -239,22 +244,12 @@ export default async function handler(req, res) {
       }
       const roundedPrice = Math.round(price * 100) / 100;
 
-      let { data: planRow, error: planErr } = await db
+      const { data: planRow, error: planErr } = await db
         .from('commander_membership_plans')
-        .select('id, venue_id, name, tier, price, price_daily, price_weekly, price_monthly, price_yearly, is_active')
+        .select('id, venue_id, name, tier, price_daily, price_weekly, price_monthly, price_yearly, is_active')
         .eq('id', planId)
         .eq('venue_id', venueId)
         .maybeSingle();
-      if (planErr && String(planErr.code || '') === '42703') {
-        const fallbackPlan = await db
-          .from('commander_membership_plans')
-          .select('id, venue_id, name, tier, price_daily, price_weekly, price_monthly, price_yearly, is_active')
-          .eq('id', planId)
-          .eq('venue_id', venueId)
-          .maybeSingle();
-        planRow = fallbackPlan.data;
-        planErr = fallbackPlan.error;
-      }
       if (planErr) throw planErr;
       if (!planRow || planRow.is_active === false) {
         return res.status(404).json({ success: false, error: 'Active Membership Plan Not Found At This Venue' });
@@ -284,6 +279,43 @@ export default async function handler(req, res) {
         ? body.operation_id.trim()
         : randomUUID();
       const expiresDays = Math.min(1825, Math.max(1, Number.parseInt(body.expires_days, 10) || 365));
+      const saleKey = `giftpass:${venueId}:${operationId}`;
+
+      if (purchaserMemberId && roundedPrice > 0) {
+        const idStop = await checkExpiredIdStop(db, {
+          venueId,
+          memberId: purchaserMemberId,
+          type: 'membership',
+          paymentMethods: [method],
+          body,
+          approvingStaff: actorStaff,
+          recordedKey: saleKey,
+        });
+        if (!idStop.ok) {
+          return res.status(idStop.status).json({
+            success: false,
+            code: idStop.code,
+            error: idStop.message,
+          });
+        }
+        if (
+          idStop.override
+          && !(await recordExpiredIdOverride(idStop.override, {
+            venueId,
+            amount: roundedPrice,
+            type: 'membership',
+            operationKey: saleKey,
+            route: 'memberships/gift-passes',
+            req,
+          }))
+        ) {
+          return res.status(OVERRIDE_NOT_RECORDED.status).json({
+            success: false,
+            code: OVERRIDE_NOT_RECORDED.code,
+            error: OVERRIDE_NOT_RECORDED.message,
+          });
+        }
+      }
 
       const { data, error } = await db.rpc('commander_issue_membership_gift_pass', {
         p_venue: venueId,
@@ -420,24 +452,13 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'A Valid Gift Pass ID Is Required' });
       }
 
-      let { data: existingPass, error: existingErr } = await db
+      const { data: existingPass, error: existingErr } = await db
         .from('commander_membership_gift_passes')
-        .select('id, venue_id, gift_code, amount_paid, payment_method, purchaser_member_id, purchaser_name, status, issued_by')
+        .select('id, venue_id, gift_code, amount_paid, payment_method, purchaser_member_id, purchaser_name, status, issued_by_staff_id')
         .eq('id', id)
         .eq('venue_id', venueId)
         .eq('status', 'issued')
         .maybeSingle();
-      if (existingErr && String(existingErr.code || '') === '42703') {
-        const retryExisting = await db
-          .from('commander_membership_gift_passes')
-          .select('id, venue_id, gift_code, amount_paid, payment_method, purchaser_member_id, purchaser_name, status')
-          .eq('id', id)
-          .eq('venue_id', venueId)
-          .eq('status', 'issued')
-          .maybeSingle();
-        existingPass = retryExisting.data;
-        existingErr = retryExisting.error;
-      }
       if (existingErr) throw existingErr;
       if (!existingPass) {
         return res.status(404).json({ success: false, error: 'Active Unredeemed Gift Pass Not Found' });
@@ -453,7 +474,7 @@ export default async function handler(req, res) {
           terminalStaff: staff,
           req,
           what: 'Voiding A Gift Membership Pass',
-          processedBy: existingPass.issued_by || null,
+          processedBy: existingPass.issued_by_staff_id || existingPass.issued_by || null,
           approvalOut,
         })
       ) {

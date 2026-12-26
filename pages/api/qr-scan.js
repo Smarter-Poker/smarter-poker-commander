@@ -6,7 +6,7 @@ import { createClient } from '../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { guardStaff } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
-import { CASHIER_VIEW_ROLES, MANAGER_ROLES, denyUnlessRole } from '../../src/lib/commander/roleGuard';
+import { CASHIER_VIEW_ROLES, SUPERVISOR_ROLES, denyUnlessRole } from '../../src/lib/commander/roleGuard';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
@@ -74,7 +74,7 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'GET') {
-        if (denyUnlessRole(res, _staff, MANAGER_ROLES, 'Viewing QR Scan Logs')) return;
+        if (denyUnlessRole(res, _staff, SUPERVISOR_ROLES, 'Viewing QR Scan Logs')) return;
         const { venue_id, days } = req.query;
         const effectiveVenueId = venue_id ?? _staff.venue_id;
 

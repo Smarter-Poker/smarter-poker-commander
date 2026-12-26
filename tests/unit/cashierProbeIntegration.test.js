@@ -63,7 +63,7 @@ beforeEach(() => {
       allows_addon: true, addon_amount: 3, addon_chips: 1000,
     }],
     commander_members: [{ id: MEMBER, venue_id: VENUE, user_id: null, first_name: 'Cage', last_name: 'Probe', membership_status: 'active', notes: '' }],
-    commander_staff: [{ id: STAFF, venue_id: VENUE, role: 'manager', is_active: true, display_name: 'Probe Manager', permissions: {} }],
+    commander_staff: [{ id: STAFF, venue_id: VENUE, role: 'owner', is_active: true, display_name: 'Probe Manager', permissions: {} }],
     commander_tournament_entries: [],
     commander_cash_transactions: [],
     commander_tables: [],

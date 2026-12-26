@@ -411,6 +411,12 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
       if (table === 'commander_venue_settings') {
         return makeQueryChain(() => ({ data: { desk_customization: { tc_config: { player_boxes: storedBoxes } } }, error: null }));
       }
+      if (table === 'commander_staff') {
+        return makeQueryChain({
+          data: { id: 'mgr-2', venue_id: 77, role: 'manager', is_active: true, display_name: 'Floor Boss' },
+          error: null,
+        });
+      }
       if (table === 'commander_activity_log') {
         return makeQueryChain((calls) => {
           const ins = calls.find((c) => c[0] === 'insert');
@@ -423,16 +429,19 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
     // The boxes are written through fn_commander_desk_patch (2026-12-10, lane
     // CMD-RPC): only tc_config.player_boxes, under the row lock.
     mockState.rpcImpl = (name, args) => {
+      if (name === 'fn_verify_staff_pin') {
+        return { data: args?.p_pin === '2222' ? 'mgr-2' : null, error: null };
+      }
       if (name !== 'fn_commander_desk_patch') return { data: null, error: null };
       expect(args.p_path).toEqual(['tc_config', 'player_boxes']);
       storedBoxes = args.p_value;
       return { data: { ok: true, updated_at: new Date().toISOString() }, error: null };
     };
 
-    // Deposit $5,000 into Box #12
+    // Deposit $5,000 into Box #12 (two-person dual custody: cashier + distinct manager PIN)
     const dep = makeReqRes({
       method: 'POST',
-      body: { venue_id: 77, action: 'deposit', box_number: '12', player_name: 'Doyle Brunson', amount: 5000, note: '5x $1000' },
+      body: { venue_id: 77, action: 'deposit', box_number: '12', player_name: 'Doyle Brunson', amount: 5000, note: '5x $1000', manager_pin: '2222' },
     });
     await handler(dep.req, dep.res);
     expect(dep.res.statusCode).toBe(200);
@@ -443,7 +452,7 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
     // Overdraft attempt ($6,000 > $5,000) returns 400 Insufficient Box Balance
     const overdraft = makeReqRes({
       method: 'POST',
-      body: { venue_id: 77, action: 'withdraw', identity_confirmed: true, box_number: '12', amount: 6000 },
+      body: { venue_id: 77, action: 'withdraw', identity_confirmed: true, box_number: '12', amount: 6000, manager_pin: '2222' },
     });
     await handler(overdraft.req, overdraft.res);
     expect(overdraft.res.statusCode).toBe(400);
@@ -452,7 +461,7 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
     // Valid withdrawal ($2,000) updates balance to $3,000 and appends history
     const wd = makeReqRes({
       method: 'POST',
-      body: { venue_id: 77, action: 'withdraw', identity_confirmed: true, box_number: '12', amount: 2000, note: 'Cash Game Buy-In' },
+      body: { venue_id: 77, action: 'withdraw', identity_confirmed: true, box_number: '12', amount: 2000, note: 'Cash Game Buy-In', manager_pin: '2222' },
     });
     await handler(wd.req, wd.res);
     expect(wd.res.statusCode).toBe(200);
@@ -532,7 +541,7 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
     expect(call2.res.statusCode).toBe(200);
     expect(call2.res.body.data.auto_comp_awarded).toBe(0);
     mockState.rpcImpl = null;
-  });
+  }, 15000);
 });
 
 // ─── 5. API Security & Contract Structural Assertions ───

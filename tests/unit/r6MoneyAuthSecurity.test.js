@@ -176,7 +176,10 @@ describe('R6-1.1 pages/api/cashier/player-boxes.js', () => {
 
     const res = await call(playerBoxesHandler, {
       method: 'POST',
-      headers: await staffHeader(CASHIER),
+      headers: {
+        ...(await staffHeader(CASHIER)),
+        'x-staff-override': (await staffHeader(MANAGER_A))['x-staff-session'],
+      },
       body: {
         venue_id: VENUE_ID,
         action: 'withdraw', identity_confirmed: true,
@@ -196,7 +199,10 @@ describe('R6-1.1 pages/api/cashier/player-boxes.js', () => {
   });
 
   it('replays caller-provided idempotency_key cleanly without double-debit/credit (body & header)', async () => {
-    const h = await staffHeader(CASHIER);
+    const h = {
+      ...(await staffHeader(CASHIER)),
+      'x-staff-override': (await staffHeader(MANAGER_A))['x-staff-session'],
+    };
 
     const first = await call(playerBoxesHandler, {
       method: 'POST',
@@ -268,7 +274,10 @@ describe('R6-1.1 pages/api/cashier/player-boxes.js', () => {
 
     const res = await call(playerBoxesHandler, {
       method: 'POST',
-      headers: await staffHeader(CASHIER),
+      headers: {
+        ...(await staffHeader(CASHIER)),
+        'x-staff-override': (await staffHeader(MANAGER_A))['x-staff-session'],
+      },
       body: {
         venue_id: VENUE_ID,
         action: 'deposit',
