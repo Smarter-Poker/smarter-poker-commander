@@ -6,15 +6,19 @@
  * DELETE /api/commander/responsible-gaming/exclusion - Player self-lift (after cooling-off) OR manager lift
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff, guardManager, requireAuth } from '../../../src/lib/commander/auth';
-import { denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
+import * as commanderAuth from '../../../src/lib/commander/auth';
+import { denyUnlessRole, hasRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { exclusionAppliesToVenue } from '../../../src/lib/commander/selfExclusionGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { logAudit } from '../../../src/lib/commander/audit';
+import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../src/lib/commander/dualCustody';
+import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
+
+const { guardStaff, guardManager, requireAuth } = commanderAuth;
 
 let _supabase = null;
 function getSupabase() {
@@ -26,9 +30,12 @@ function getSupabase() {
   return _supabase;
 }
 
-const VALID_EXCLUSION_TYPES = ['self', 'cooling_off', 'venue_ban'];
+const VALID_EXCLUSION_TYPES = ['self', 'cooling_off', 'venue_ban', 'permanent'];
+const VALID_PLAYER_EXCLUSION_TYPES = ['self', 'cooling_off', 'permanent'];
 const VALID_SCOPES = ['venue', 'network'];
 const MIN_SELF_COOLING_DAYS = 7;
+const MIN_PERMANENT_LIFT_DAYS = 30;
+const MIN_PERMANENT_LIFT_REASON_LEN = 10;
 const PLATFORM_SUPER_ADMIN_ROLES = ['super_admin', 'platform_admin'];
 const MANAGER_OR_ADMIN_ROLES = ['owner', 'manager', 'super_admin', 'platform_admin'];
 
@@ -36,6 +43,177 @@ function isPlatformSuperAdmin(staff) {
   return Boolean(
     staff && typeof staff === 'object' && PLATFORM_SUPER_ADMIN_ROLES.includes(String(staff.role || '').toLowerCase())
   );
+}
+
+function isPermanentSelfExclusionRecord(ex) {
+  if (!ex || typeof ex !== 'object') return false;
+  const type = String(ex.exclusion_type || '').trim().toLowerCase();
+  if (type === 'venue_ban') return false;
+  return type === 'permanent' || ex.expires_at === null || ex.expires_at === undefined || ex.expires_at === '';
+}
+
+async function writeExclusionAuditLog(supabase, {
+  venueId = null,
+  staff = null,
+  user = null,
+  action,
+  targetId = null,
+  targetName = null,
+  status = 'success',
+  metadata = {},
+  req = null,
+}) {
+  if (!supabase || typeof supabase.from !== 'function') return;
+  try {
+    const staffId = staff && staff !== true && staff.id ? String(staff.id) : null;
+    const userId = (staff && staff !== true ? (staff.user_id || staff.linked_user_id || null) : null)
+      || (user?.id ? String(user.id) : null);
+    const actorType = staff ? 'staff' : 'user';
+    const actorName = (staff && staff !== true ? (staff.display_name || staff.name || staff.role) : null)
+      || user?.email
+      || (staff ? 'Manager' : 'Player');
+    const resolvedAddress = req ? trustedClientAddress(req) : null;
+    const ip = resolvedAddress && resolvedAddress !== 'unknown' ? resolvedAddress : null;
+    const { error } = await supabase.from('commander_audit_logs').insert({
+      venue_id: venueId !== undefined ? venueId : null,
+      staff_id: staffId,
+      user_id: userId,
+      actor_type: actorType,
+      actor_name: actorName,
+      action,
+      action_category: normalizeAuditCategory('compliance'),
+      target_type: 'self_exclusion',
+      target_id: targetId ? String(targetId).slice(0, 120) : null,
+      target_name: targetName ? String(targetName).slice(0, 120) : null,
+      status,
+      ip_address: ip,
+      user_agent: req?.headers?.['user-agent'] || null,
+      metadata: {
+        category_detail: 'responsible_gaming',
+        ...metadata,
+      },
+    });
+    if (error) {
+      console.warn('[responsible-gaming/exclusion] audit log insert warning:', error.message || error);
+    }
+  } catch (err) {
+    console.warn('[responsible-gaming/exclusion] audit log exception:', err?.message || err);
+  }
+}
+
+async function authenticatePlayerBearer(req, res, supabase) {
+  if (typeof commanderAuth.guardUser === 'function') {
+    return await commanderAuth.guardUser(req, res);
+  }
+  const authHeader = req.headers?.authorization || '';
+  const token = String(authHeader).replace(/^Bearer\s+/i, '').trim();
+  if (!token) {
+    res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' } });
+    return null;
+  }
+  if (supabase?.auth && typeof supabase.auth.getUser === 'function') {
+    const { data, error } = await supabase.auth.getUser(token);
+    if (!error && data?.user) return data.user;
+  }
+  if (typeof requireAuth === 'function') {
+    return await requireAuth(req, res);
+  }
+  res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Invalid Token' } });
+  return null;
+}
+
+/**
+ * Safely sync linked `commander_members` status on exclusion lift WITHOUT ever
+ * trusting caller-supplied `req.body.member_id`. Only sets `membership_status = 'active'`
+ * if ZERO other active exclusions remain for that member/player at the venue.
+ */
+async function syncLinkedMembersAfterLift(supabase, exclusion) {
+  if (!exclusion) return;
+  const venueId = exclusion.venue_id;
+  const candidateMemberRows = [];
+  const seenMemberIds = new Set();
+
+  const addRows = (rows) => {
+    for (const r of rows || []) {
+      if (!r?.id || seenMemberIds.has(String(r.id))) continue;
+      seenMemberIds.add(String(r.id));
+      candidateMemberRows.push(r);
+    }
+  };
+
+  const directIds = Array.from(new Set([exclusion.member_id, exclusion.player_id].filter(Boolean).map(String)));
+  if (directIds.length > 0) {
+    let q = supabase
+      .from('commander_members')
+      .select('id, user_id, venue_id, first_name, last_name, membership_status, notes')
+      .in('id', directIds)
+      .limit(25);
+    if (venueId !== null && venueId !== undefined) q = q.eq('venue_id', venueId);
+    const { data: byIdRows, error: byIdErr } = await q;
+    if (byIdErr && String(byIdErr.code || '') !== '42703') throw byIdErr;
+    addRows(byIdRows);
+  }
+
+  if (exclusion.player_id) {
+    let uq = supabase
+      .from('commander_members')
+      .select('id, user_id, venue_id, first_name, last_name, membership_status, notes')
+      .eq('user_id', String(exclusion.player_id))
+      .limit(25);
+    if (venueId !== null && venueId !== undefined) uq = uq.eq('venue_id', venueId);
+    const { data: byUserRows, error: byUserErr } = await uq;
+    if (byUserErr && String(byUserErr.code || '') !== '42703') throw byUserErr;
+    addRows(byUserRows);
+  }
+
+  const nowMs = Date.now();
+  for (const member of candidateMemberRows) {
+    if (isLawfullyErasedMember(member)) continue;
+    const currentStatus = String(member.membership_status || '').toLowerCase();
+    // Do not clear a venue ban when lifting a non-ban row, and do not clear self_excluded when lifting a ban if another exclusion exists
+    if (currentStatus === 'banned' && exclusion.exclusion_type !== 'venue_ban') continue;
+    if (currentStatus !== 'banned' && currentStatus !== 'self_excluded' && currentStatus !== 'excluded') continue;
+
+    const lookupIds = Array.from(new Set([member.id, member.user_id, exclusion.player_id].filter(Boolean).map(String)));
+    const [remByPlayer, remByMember] = await Promise.all([
+      supabase
+        .from('commander_self_exclusions')
+        .select('id, venue_id, scope, exclusion_type, exclusion_status, expires_at, lifted_at')
+        .in('player_id', lookupIds)
+        .is('lifted_at', null)
+        .limit(50),
+      supabase
+        .from('commander_self_exclusions')
+        .select('id, venue_id, scope, exclusion_type, exclusion_status, expires_at, lifted_at')
+        .in('member_id', [String(member.id)])
+        .is('lifted_at', null)
+        .limit(50),
+    ]);
+    if (remByPlayer.error) throw remByPlayer.error;
+    if (remByMember.error && String(remByMember.error.code || '') !== '42703') throw remByMember.error;
+
+    const remainingActiveRows = [...(remByPlayer.data || []), ...(remByMember.data || [])].filter((row) => {
+      if (!row || String(row.id) === String(exclusion.id)) return false;
+      if (classifyExclusion(row, nowMs) !== 'active') return false;
+      return exclusionAppliesToVenue(row, member.venue_id);
+    });
+
+    const blockingStatusRestore = currentStatus === 'banned'
+      ? remainingActiveRows.some((row) => String(row.exclusion_type || '').toLowerCase() === 'venue_ban')
+      : remainingActiveRows.length > 0;
+
+    if (!blockingStatusRestore) {
+      let upd = supabase
+        .from('commander_members')
+        .update({ membership_status: 'active' })
+        .eq('id', member.id);
+      if (member.venue_id !== null && member.venue_id !== undefined) {
+        upd = upd.eq('venue_id', member.venue_id);
+      }
+      const { error: updErr } = await upd;
+      if (updErr) throw updErr;
+    }
+  }
 }
 
 function sanitizeId(raw) {
@@ -86,75 +264,130 @@ export default async function handler(req, res) {
   }
 }
 
-/**
- * GET: Staff-authenticated venue exclusions registry + real member/exclusion KPIs,
- * OR authenticated player self-read (returns ONLY the caller's own exclusions).
- */
-async function handleList(req, res) {
-  const isPlayerSelfQuery =
-    !req.headers['x-staff-session'] &&
-    (req.query?.self === '1' || (!req.query?.venue_id && Boolean(req.headers?.authorization)));
-  if (isPlayerSelfQuery) {
-    const user = await requireAuth(req, res);
-    if (!user) return;
-    const supabase = getSupabase();
-    const { data: linkedMembers, error: linkedErr } = await supabase
+async function handlePlayerSelfList(req, res, supabase, user) {
+  try {
+    const { data: memberRows, error: memErr } = await supabase
       .from('commander_members')
-      .select('id, venue_id')
+      .select('id, venue_id, membership_status, notes')
       .eq('user_id', user.id)
-      .limit(50);
-    if (linkedErr) {
-      console.warn('[responsible-gaming/exclusion] linked members lookup warning:', linkedErr.message || linkedErr);
-    }
-    const candidateIds = Array.from(
-      new Set([String(user.id), ...(linkedMembers || []).map((m) => String(m.id))].filter(Boolean))
+      .limit(100);
+    if (memErr && String(memErr.code || '') !== '42703') throw memErr;
+
+    const linkedMemberIds = Array.from(
+      new Set((memberRows || []).map((m) => (m?.id ? String(m.id) : '')).filter(Boolean))
     );
+    const candidatePlayerIds = Array.from(new Set([String(user.id), ...linkedMemberIds]));
+
     const [byPlayerRes, byMemberRes] = await Promise.all([
       supabase
         .from('commander_self_exclusions')
         .select('*')
-        .in('player_id', candidateIds)
+        .in('player_id', candidatePlayerIds)
         .order('created_at', { ascending: false })
-        .limit(100),
-      linkedMembers?.length
+        .limit(200),
+      linkedMemberIds.length > 0
         ? supabase
             .from('commander_self_exclusions')
             .select('*')
-            .in('member_id', linkedMembers.map((m) => m.id))
+            .in('member_id', linkedMemberIds)
             .order('created_at', { ascending: false })
-            .limit(100)
+            .limit(200)
         : Promise.resolve({ data: [], error: null }),
     ]);
+
     if (byPlayerRes.error) throw byPlayerRes.error;
+    if (byMemberRes.error && String(byMemberRes.error.code || '') !== '42703') throw byMemberRes.error;
+
     const seen = new Set();
     const nowMs = Date.now();
-    const merged = [...(byPlayerRes.data || []), ...(byMemberRes.data || [])]
-      .filter((row) => {
-        if (!row?.id || seen.has(String(row.id))) return false;
-        seen.add(String(row.id));
-        return true;
-      })
-      .map((ex) => ({
-        ...ex,
-        computed_status: classifyExclusion(ex, nowMs),
-        is_permanent: !ex.expires_at,
-      }));
-    const active = merged.filter((r) => r.computed_status === 'active');
+    const statusFilter = String(req.query?.status || 'active').toLowerCase();
+    const requestedVenueId = req.query?.venue_id ?? null;
+
+    const ownExclusions = [];
+    for (const row of [...(byPlayerRes.data || []), ...(byMemberRes.data || [])]) {
+      if (!row) continue;
+      const key = row.id ? String(row.id) : JSON.stringify(row);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (requestedVenueId !== null && requestedVenueId !== undefined && requestedVenueId !== '') {
+        if (!exclusionAppliesToVenue(row, requestedVenueId)) continue;
+      }
+      const computedStatus = classifyExclusion(row, nowMs);
+      if (statusFilter !== 'all' && computedStatus !== statusFilter) continue;
+      ownExclusions.push({
+        ...row,
+        computed_status: computedStatus,
+        is_permanent: !row.expires_at,
+      });
+    }
+
+    const activeRows = ownExclusions.filter((r) => r.computed_status === 'active');
     return res.status(200).json({
       success: true,
       data: {
-        exclusions: merged,
-        active_exclusion: active[0] || null,
-        is_excluded: active.length > 0,
+        exclusions: ownExclusions,
+        active_exclusion: activeRows[0] || null,
+        is_excluded: activeRows.length > 0,
       },
     });
+  } catch (error) {
+    console.warn('Player list own exclusions error:', error);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'SERVER_ERROR', message: 'Failed To Load Self-Exclusions' },
+    });
+  }
+}
+
+/**
+ * GET: Staff-authenticated venue exclusions registry + real member/exclusion KPIs,
+ * OR authenticated player Bearer JWT returning that player's own active exclusions (C-12).
+ */
+async function handleList(req, res) {
+  const supabase = getSupabase();
+
+  if (!req.headers['x-staff-session'] && req.headers.authorization) {
+    const user = await authenticatePlayerBearer(req, res, supabase);
+    if (!user) return;
+
+    let isVenueManager = false;
+    if (req.query?.venue_id && req.query?.mine !== '1' && req.query?.self !== '1') {
+      const vid = sanitizeId(req.query.venue_id);
+      if (vid) {
+        const [staffCheck, venueCheck, subCheck] = await Promise.all([
+          supabase
+            .from('commander_staff')
+            .select('id, role, is_active')
+            .eq('venue_id', vid)
+            .eq('user_id', user.id)
+            .eq('is_active', true)
+            .limit(5),
+          supabase.from('poker_venues').select('id, claimed_by').eq('id', vid).maybeSingle(),
+          supabase
+            .from('commander_subscriptions')
+            .select('id, status')
+            .eq('venue_id', vid)
+            .eq('owner_id', user.id)
+            .in('status', ['active', 'trialing'])
+            .limit(1),
+        ]);
+        if (
+          (Array.isArray(staffCheck?.data) && staffCheck.data.some((s) => hasRole(s, MANAGER_ROLES)))
+          || (venueCheck?.data?.claimed_by && String(venueCheck.data.claimed_by) === String(user.id))
+          || (Array.isArray(subCheck?.data) && subCheck.data.length > 0)
+        ) {
+          isVenueManager = true;
+        }
+      }
+    }
+
+    if (!isVenueManager) {
+      return await handlePlayerSelfList(req, res, supabase, user);
+    }
   }
 
   const staff = await guardStaff(req, res);
   if (!staff) return;
-  // Route audit 2026-12-10 (CMD-G): the registry (names, reasons, expiry) is
-  // the Responsible Gaming page, owner and manager. Any staff session read it.
-  // The floor still sees who is excluded through member search and check-in.
   if (denyUnlessRole(res, staff, MANAGER_ROLES, 'The Self-Exclusion Registry')) return;
 
   const staffVenueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
@@ -175,7 +408,6 @@ async function handleList(req, res) {
 
   const safeVenueId = sanitizeId(venueId);
   const statusFilter = String(req.query.status || 'all').toLowerCase();
-  const supabase = getSupabase();
 
   try {
     // 1. Fetch exclusions scoped to this venue OR network/global/all exclusions.
@@ -420,7 +652,13 @@ async function handleCreate(req, res) {
       });
     }
     const rawDuration = req.body?.duration_days;
-    const isPermanent = rawDuration === null || rawDuration === undefined || rawDuration === '' || rawDuration === 'permanent' || Number(rawDuration) <= 0;
+    const isPermanent =
+      exclusionType === 'permanent'
+      || rawDuration === null
+      || rawDuration === undefined
+      || rawDuration === ''
+      || rawDuration === 'permanent'
+      || Number(rawDuration) <= 0;
     const days = isPermanent ? null : parseInt(rawDuration, 10);
 
     if (!isPermanent && (!Number.isFinite(days) || days < 1 || days > 36500)) {
@@ -521,34 +759,38 @@ async function handleCreate(req, res) {
 
       if (error) throw error;
 
-      // Sync venue_ban onto commander_members when a venue member record exists
-      if (exclusionType === 'venue_ban' && memberRecord?.id) {
-        const { error: banErr } = await supabase
+      // Sync venue_ban / self_excluded onto commander_members when a venue member record exists
+      if (memberRecord?.id) {
+        const nextMemberStatus = exclusionType === 'venue_ban' ? 'banned' : 'self_excluded';
+        const { error: syncErr } = await supabase
           .from('commander_members')
-          .update({ membership_status: 'banned' })
+          .update({ membership_status: nextMemberStatus })
           .eq('id', memberRecord.id)
           .eq('venue_id', venueId);
-        if (banErr) {
-          console.warn('Sync venue_ban to commander_members warning:', banErr);
+        if (syncErr) {
+          console.warn('Sync exclusion status to commander_members warning:', syncErr);
         }
       }
 
-      await logAudit({
-        venue_id: venueId,
-        staff_id: staff.id || null,
-        user_id: staff.user_id || staff.linked_user_id || null,
-        action: 'responsible_gaming_exclusion_created',
-        category: 'compliance',
-        target_type: 'self_exclusion',
-        target_id: exclusion?.id || canonicalPlayerId,
-        details: {
+      await writeExclusionAuditLog(supabase, {
+        venueId: scope === 'network' ? null : venueId,
+        staff,
+        action: exclusionType === 'venue_ban' ? 'venue_ban_created' : 'self_exclusion_created',
+        targetId: exclusion?.id || memberRecord?.id || canonicalPlayerId,
+        targetName: memberRecord
+          ? `${memberRecord.first_name || ''} ${memberRecord.last_name || ''}`.trim() || null
+          : null,
+        metadata: {
+          exclusion_id: exclusion?.id || null,
+          player_id: canonicalPlayerId,
+          member_id: memberRecord?.id || null,
           exclusion_type: exclusionType,
           scope,
           duration_days: days,
-          is_permanent: isPermanent,
-          member_id: memberRecord?.id || null,
+          expires_at,
         },
-      }).catch(() => {});
+        req,
+      });
 
       return res.status(201).json({
         success: true,
@@ -566,14 +808,24 @@ async function handleCreate(req, res) {
     }
   }
 
-  // Player self-service path (supports permanent duration_days: null | 'permanent' | 0)
-  const user = await requireAuth(req, res);
+  // Player self-service path (C-12: permanent exclusions accept duration_days: null | 'permanent' | 0, permanent: true, or exclusion_type: 'permanent')
+  const user = await authenticatePlayerBearer(req, res, supabase);
   if (!user) return;
 
   const body = req.body || {};
-  const { venue_id, duration_days, reason, permanent } = body;
-  const hasDurationKey = Object.prototype.hasOwnProperty.call(body, 'duration_days') || permanent === true;
-  if (!hasDurationKey) {
+  const { venue_id, duration_days, reason, permanent, exclusion_type: rawPlayerExType } = body;
+  const requestedType = VALID_PLAYER_EXCLUSION_TYPES.includes(String(rawPlayerExType || '').toLowerCase())
+    ? String(rawPlayerExType).toLowerCase()
+    : 'self';
+  const explicitPermanent =
+    permanent === true
+    || requestedType === 'permanent'
+    || duration_days === 'permanent'
+    || duration_days === 0
+    || duration_days === '0'
+    || (duration_days === null && (rawPlayerExType !== undefined || Object.prototype.hasOwnProperty.call(body, 'duration_days')));
+
+  if (!explicitPermanent && (duration_days === undefined || duration_days === null || duration_days === '')) {
     return res.status(400).json({
       success: false,
       error: { code: 'MISSING_FIELDS', message: 'Duration Days Or Permanent Flag Required' }
@@ -581,20 +833,15 @@ async function handleCreate(req, res) {
   }
 
   try {
-    const requestedPermanent =
-      permanent === true ||
-      duration_days === null ||
-      duration_days === 'permanent' ||
-      duration_days === 0 ||
-      duration_days === '0';
-    const days = requestedPermanent ? null : parseInt(duration_days, 10);
-    if (!requestedPermanent && (!Number.isFinite(days) || days < 1 || days > 36500)) {
+    const parsedDays = explicitPermanent ? null : parseInt(duration_days, 10);
+    if (!explicitPermanent && (!Number.isFinite(parsedDays) || parsedDays < 1 || parsedDays > 36500)) {
       return res.status(400).json({
         success: false,
         error: { code: 'INVALID_DURATION', message: 'Duration Must Be Between 1 And 36500 Days Or Permanent' }
       });
     }
-    const isPermanent = requestedPermanent;
+    const isPermanent = explicitPermanent;
+    const days = isPermanent ? null : parsedDays;
     let expires_at = null;
     if (!isPermanent) {
       const expiry = new Date();
@@ -602,14 +849,27 @@ async function handleCreate(req, res) {
       expires_at = expiry.toISOString();
     }
 
+    const storedType = requestedType === 'permanent' ? 'permanent' : requestedType;
+
+    // Resolve linked member row(s) so member_id and membership_status stay synchronized
+    let linkedMemberId = null;
+    let memberLookup = supabase.from('commander_members').select('id, venue_id').eq('user_id', user.id).limit(25);
+    if (venue_id) memberLookup = memberLookup.eq('venue_id', venue_id);
+    const { data: linkedMembers, error: linkedErr } = await memberLookup;
+    if (linkedErr && String(linkedErr.code || '') !== '42703') throw linkedErr;
+    if (venue_id && Array.isArray(linkedMembers) && linkedMembers[0]?.id) {
+      linkedMemberId = linkedMembers[0].id;
+    }
+
     const { data: exclusion, error } = await supabase
       .from('commander_self_exclusions')
       .insert({
         player_id: user.id,
-        exclusion_type: 'self',
+        ...(linkedMemberId ? { member_id: linkedMemberId } : {}),
+        exclusion_type: storedType,
         scope: venue_id ? 'venue' : 'network',
         venue_id: venue_id || null,
-        duration_days: isPermanent ? null : days,
+        duration_days: days,
         expires_at,
         reason: typeof reason === 'string' ? reason.trim().slice(0, 500) : null,
         exclusion_status: 'active'
@@ -619,19 +879,36 @@ async function handleCreate(req, res) {
 
     if (error) throw error;
 
-    await logAudit({
-      venue_id: venue_id || null,
-      user_id: user.id,
-      action: 'player_self_exclusion_enrolled',
-      category: 'compliance',
-      target_type: 'self_exclusion',
-      target_id: exclusion?.id || user.id,
-      details: {
+    if (Array.isArray(linkedMembers) && linkedMembers.length > 0) {
+      const idsToFlag = linkedMembers.map((m) => m?.id).filter(Boolean);
+      if (idsToFlag.length > 0) {
+        const { error: flagErr } = await supabase
+          .from('commander_members')
+          .update({ membership_status: 'self_excluded' })
+          .in('id', idsToFlag)
+          .neq('membership_status', 'banned');
+        if (flagErr) {
+          console.warn('Player self-exclusion member sync warning:', flagErr.message || flagErr);
+        }
+      }
+    }
+
+    await writeExclusionAuditLog(supabase, {
+      venueId: venue_id || null,
+      user,
+      action: 'self_exclusion_created',
+      targetId: exclusion?.id || user.id,
+      metadata: {
+        exclusion_id: exclusion?.id || null,
+        player_id: user.id,
+        member_id: linkedMemberId,
+        exclusion_type: storedType,
         scope: venue_id ? 'venue' : 'network',
-        duration_days: isPermanent ? null : days,
-        is_permanent: isPermanent,
+        duration_days: days,
+        expires_at,
       },
-    }).catch(() => {});
+      req,
+    });
 
     return res.status(201).json({
       success: true,
@@ -650,10 +927,19 @@ async function handleCreate(req, res) {
  * PATCH: Manager-only Lift or Extend exclusion.
  */
 async function handlePatch(req, res) {
-  const manager = await guardManager(req, res);
-  if (!manager) return;
+  const terminalManager = await guardManager(req, res);
+  if (!terminalManager) return;
 
-  const { exclusion_id, action, extend_days, member_id } = req.body || {};
+  const resolved = await resolveApprovingStaff(req, terminalManager);
+  if (resolved.error) {
+    return res.status(resolved.error.status).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: resolved.error.message },
+    });
+  }
+  const manager = resolved.staff;
+
+  const { exclusion_id, action, extend_days, reason: liftReasonRaw } = req.body || {};
   if (!exclusion_id || !['lift', 'extend'].includes(action)) {
     return res.status(400).json({
       success: false,
@@ -664,23 +950,35 @@ async function handlePatch(req, res) {
   const supabase = getSupabase();
 
   try {
-    // Handle synthetic venue bans that exist only on commander_members
+    // Handle synthetic venue bans that exist only on commander_members — NEVER trust req.body.member_id!
     if (String(exclusion_id).startsWith('venue-ban-')) {
-      const targetMemberId = sanitizeId(member_id || String(exclusion_id).replace(/^venue-ban-/, ''));
+      const targetMemberId = sanitizeId(String(exclusion_id).replace(/^venue-ban-/, ''));
+      if (!targetMemberId) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_REQUEST', message: 'Valid Venue Ban Target Required' },
+        });
+      }
       if (action !== 'lift') {
         return res.status(400).json({
           success: false,
           error: { code: 'INVALID_ACTION', message: 'Venue Member Ban Is Already Permanent' }
         });
       }
-      const { data: targetMemberRow, error: targetFetchErr } = await supabase
+      const { data: bannedMember, error: bmErr } = await supabase
         .from('commander_members')
-        .select('id, first_name, last_name, membership_status, notes')
+        .select('id, user_id, venue_id, first_name, last_name, membership_status, notes')
         .eq('id', targetMemberId)
         .eq('venue_id', manager.venue_id)
         .maybeSingle();
-      if (targetFetchErr) throw targetFetchErr;
-      if (isLawfullyErasedMember(targetMemberRow)) {
+      if (bmErr) throw bmErr;
+      if (!bannedMember) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Banned Member Not Found At This Venue' },
+        });
+      }
+      if (isLawfullyErasedMember(bannedMember)) {
         return res.status(409).json({
           success: false,
           error: {
@@ -689,22 +987,24 @@ async function handlePatch(req, res) {
           },
         });
       }
-      const { error: unbanErr } = await supabase
-        .from('commander_members')
-        .update({ membership_status: 'active' })
-        .eq('id', targetMemberId)
-        .eq('venue_id', manager.venue_id);
-      if (unbanErr) throw unbanErr;
 
-      await logAudit({
+      await syncLinkedMembersAfterLift(supabase, {
+        id: exclusion_id,
         venue_id: manager.venue_id,
-        staff_id: manager.id || null,
-        user_id: manager.user_id || manager.linked_user_id || null,
+        member_id: bannedMember.id,
+        player_id: bannedMember.user_id || bannedMember.id,
+        exclusion_type: 'venue_ban',
+      });
+
+      await writeExclusionAuditLog(supabase, {
+        venueId: manager.venue_id,
+        staff: manager,
         action: 'venue_ban_lifted',
-        category: 'compliance',
-        target_type: 'member',
-        target_id: targetMemberId,
-      }).catch(() => {});
+        targetId: bannedMember.id,
+        targetName: `${bannedMember.first_name || ''} ${bannedMember.last_name || ''}`.trim() || null,
+        metadata: { exclusion_id, member_id: bannedMember.id },
+        req,
+      });
 
       return res.status(200).json({
         success: true,
@@ -737,6 +1037,15 @@ async function handlePatch(req, res) {
       exclusion.venue_id === undefined
     ) {
       if (!isPlatformSuperAdmin(manager)) {
+        await writeExclusionAuditLog(supabase, {
+          venueId: manager.venue_id ?? null,
+          staff: manager,
+          action: 'exclusion_modify_refused',
+          targetId: exclusion.id,
+          status: 'denied',
+          metadata: { reason: 'network_exclusion_requires_super_admin', action },
+          req,
+        });
         return res.status(403).json({
           success: false,
           error: {
@@ -745,7 +1054,7 @@ async function handlePatch(req, res) {
           }
         });
       }
-    } else if (denyCrossVenue(res, manager, exclusion, 'Exclusion')) {
+    } else if (denyCrossVenue(res, terminalManager, exclusion, 'Exclusion')) {
       return;
     }
 
@@ -758,20 +1067,124 @@ async function handlePatch(req, res) {
 
     if (action === 'lift') {
       const nowMs = Date.now();
-      const isAlreadyExpired = exclusion.expires_at && new Date(exclusion.expires_at).getTime() <= nowMs;
+      const exType = String(exclusion.exclusion_type || '').trim().toLowerCase();
+      const isPermanentSelf = isPermanentSelfExclusionRecord(exclusion);
+      const expMs = exclusion.expires_at ? new Date(exclusion.expires_at).getTime() : NaN;
+      const hasUnexpiredTerm = Number.isFinite(expMs) && expMs > nowMs;
 
-      if (exclusion.exclusion_type === 'self' && !isAlreadyExpired) {
+      // C-12: Patron self-exclusions and cooling-off periods are irrevocable until expires_at!
+      if ((exType === 'self' || exType === 'cooling_off') && hasUnexpiredTerm) {
         const createdMs = exclusion.created_at ? new Date(exclusion.created_at).getTime() : nowMs;
-        const daysSinceStart = Math.floor((nowMs - createdMs) / (1000 * 60 * 60 * 24));
-        if (daysSinceStart < MIN_SELF_COOLING_DAYS) {
-          const remaining = MIN_SELF_COOLING_DAYS - daysSinceStart;
+        const daysElapsed = Math.floor((nowMs - createdMs) / (1000 * 60 * 60 * 24));
+        const refusalCode = daysElapsed < MIN_SELF_COOLING_DAYS ? 'COOLING_PERIOD' : 'EXCLUSION_NOT_EXPIRED';
+        await writeExclusionAuditLog(supabase, {
+          venueId: exclusion.venue_id ?? manager.venue_id ?? null,
+          staff: manager,
+          action: 'exclusion_lift_refused',
+          targetId: exclusion.id,
+          status: 'denied',
+          metadata: {
+            reason: 'unexpired_patron_exclusion_irrevocable',
+            exclusion_type: exclusion.exclusion_type,
+            expires_at: exclusion.expires_at,
+          },
+          req,
+        });
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: refusalCode,
+            message: 'Patron Self-Exclusions And Cooling-Off Periods Are Irrevocable Until Expiration'
+          }
+        });
+      }
+
+      // C-12: Permanent self-exclusions require owner + compliance reason + 30-day minimum + dual custody
+      const liftApprovalMeta = {};
+      if (isPermanentSelf) {
+        const managerRole = String(manager?.role || '').trim().toLowerCase();
+        if (managerRole !== 'owner' && !isPlatformSuperAdmin(manager)) {
+          await writeExclusionAuditLog(supabase, {
+            venueId: exclusion.venue_id ?? manager.venue_id ?? null,
+            staff: manager,
+            action: 'exclusion_lift_refused',
+            targetId: exclusion.id,
+            status: 'denied',
+            metadata: { reason: 'permanent_lift_requires_owner', actor_role: managerRole },
+            req,
+          });
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'OWNER_REQUIRED',
+              message: 'Lifting A Permanent Self-Exclusion Requires Venue Owner Authority'
+            }
+          });
+        }
+
+        const cleanComplianceReason = typeof liftReasonRaw === 'string' ? liftReasonRaw.trim() : '';
+        if (cleanComplianceReason.length < MIN_PERMANENT_LIFT_REASON_LEN) {
+          await writeExclusionAuditLog(supabase, {
+            venueId: exclusion.venue_id ?? manager.venue_id ?? null,
+            staff: manager,
+            action: 'exclusion_lift_refused',
+            targetId: exclusion.id,
+            status: 'denied',
+            metadata: { reason: 'missing_compliance_reason' },
+            req,
+          });
           return res.status(400).json({
             success: false,
             error: {
-              code: 'COOLING_PERIOD',
-              message: `Cooling-Off Period Active (${remaining} Days Remaining)`
+              code: 'COMPLIANCE_REASON_REQUIRED',
+              message: 'A Documented Compliance Reason (At Least 10 Characters) Is Required To Lift A Permanent Self-Exclusion'
             }
           });
+        }
+
+        const createdMs = exclusion.created_at ? new Date(exclusion.created_at).getTime() : nowMs;
+        const daysSinceStart = Math.floor((nowMs - createdMs) / (1000 * 60 * 60 * 24));
+        if (daysSinceStart < MIN_PERMANENT_LIFT_DAYS) {
+          await writeExclusionAuditLog(supabase, {
+            venueId: exclusion.venue_id ?? manager.venue_id ?? null,
+            staff: manager,
+            action: 'exclusion_lift_refused',
+            targetId: exclusion.id,
+            status: 'denied',
+            metadata: { reason: 'permanent_30_day_minimum_not_met', days_elapsed: daysSinceStart },
+            req,
+          });
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'COOLING_PERIOD',
+              message: `Permanent Self-Exclusions Require A Minimum ${MIN_PERMANENT_LIFT_DAYS}-Day Waiting Period (${MIN_PERMANENT_LIFT_DAYS - daysSinceStart} Days Remaining)`
+            }
+          });
+        }
+
+        if (!isPlatformSuperAdmin(manager) && exclusion.venue_id !== null && exclusion.venue_id !== undefined) {
+          if (await refuseWithoutDualCustody(supabase, res, {
+            venueId: exclusion.venue_id,
+            amount: 0,
+            actorStaff: manager,
+            terminalStaff: terminalManager,
+            req,
+            what: 'Lifting A Permanent Self-Exclusion',
+            forceDualCustody: true,
+            approvalOut: liftApprovalMeta,
+          })) {
+            await writeExclusionAuditLog(supabase, {
+              venueId: exclusion.venue_id,
+              staff: manager,
+              action: 'exclusion_lift_refused',
+              targetId: exclusion.id,
+              status: 'denied',
+              metadata: { reason: 'dual_custody_required' },
+              req,
+            });
+            return;
+          }
         }
       }
 
@@ -788,39 +1201,26 @@ async function handlePatch(req, res) {
 
       if (liftErr) throw liftErr;
 
-      // If lifting a venue ban, reinstate member status at this venue (unless lawfully erased)
-      if (exclusion.exclusion_type === 'venue_ban') {
-        const targetId = sanitizeId(member_id || exclusion.member_id || exclusion.player_id);
-        if (targetId && manager.venue_id !== null && manager.venue_id !== undefined) {
-          const { data: checkMem, error: checkMemErr } = await supabase
-            .from('commander_members')
-            .select('id, first_name, last_name, membership_status, notes')
-            .eq('venue_id', manager.venue_id)
-            .eq('id', targetId)
-            .maybeSingle();
-          if (checkMemErr) {
-            console.warn('[responsible-gaming/exclusion] reinstate check lookup warning:', checkMemErr.message || checkMemErr);
-          }
-          if (checkMem && !isLawfullyErasedMember(checkMem)) {
-            const { error: reinstateErr } = await supabase
-              .from('commander_members')
-              .update({ membership_status: 'active' })
-              .eq('venue_id', manager.venue_id)
-              .eq('id', targetId);
-            if (reinstateErr) throw reinstateErr;
-          }
-        }
-      }
+      // Sync linked member status ONLY using exclusion.member_id / exclusion.player_id (never req.body.member_id!)
+      // and ONLY when zero other active exclusions remain (skipping lawfully erased tombstones)!
+      await syncLinkedMembersAfterLift(supabase, exclusion);
 
-      await logAudit({
-        venue_id: manager.venue_id || exclusion.venue_id || null,
-        staff_id: manager.id || null,
-        user_id: manager.user_id || manager.linked_user_id || null,
-        action: 'responsible_gaming_exclusion_lifted',
-        category: 'compliance',
-        target_type: 'self_exclusion',
-        target_id: exclusion_id,
-      }).catch(() => {});
+      await writeExclusionAuditLog(supabase, {
+        venueId: exclusion.venue_id ?? manager.venue_id ?? null,
+        staff: manager,
+        action: exclusion.exclusion_type === 'venue_ban' ? 'venue_ban_lifted' : 'self_exclusion_lifted',
+        targetId: exclusion.id,
+        metadata: {
+          exclusion_id: exclusion.id,
+          player_id: exclusion.player_id || null,
+          member_id: exclusion.member_id || null,
+          exclusion_type: exclusion.exclusion_type,
+          reason: typeof liftReasonRaw === 'string' ? liftReasonRaw.trim().slice(0, 500) : null,
+          ...(liftApprovalMeta.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}),
+          ...(liftApprovalMeta.approver_id ? { dual_custody_approver_id: liftApprovalMeta.approver_id } : {}),
+        },
+        req,
+      });
 
       return res.status(200).json({
         success: true,
@@ -855,6 +1255,7 @@ async function handlePatch(req, res) {
       .update({
         expires_at: nextExpiresAt,
         duration_days: nextDurationDays,
+        ...(makePermanent && exclusion.exclusion_type !== 'venue_ban' ? { exclusion_type: 'permanent' } : {}),
         exclusion_status: 'active'
       })
       .eq('id', exclusion_id)
@@ -862,6 +1263,20 @@ async function handlePatch(req, res) {
       .maybeSingle();
 
     if (extErr) throw extErr;
+
+    await writeExclusionAuditLog(supabase, {
+      venueId: exclusion.venue_id ?? manager.venue_id ?? null,
+      staff: manager,
+      action: 'self_exclusion_extended',
+      targetId: exclusion.id,
+      metadata: {
+        exclusion_id: exclusion.id,
+        make_permanent: makePermanent,
+        added_days: addDays,
+        expires_at: nextExpiresAt,
+      },
+      req,
+    });
 
     return res.status(200).json({
       success: true,
@@ -889,7 +1304,8 @@ async function handleRemove(req, res) {
     return handlePatch(req, res);
   }
 
-  const user = await requireAuth(req, res);
+  const supabase = getSupabase();
+  const user = await authenticatePlayerBearer(req, res, supabase);
   if (!user) return;
 
   const { exclusion_id } = req.body || {};
@@ -901,7 +1317,6 @@ async function handleRemove(req, res) {
   }
 
   try {
-    const supabase = getSupabase();
     const { data: exclusion, error: fetchErr } = await supabase
       .from('commander_self_exclusions')
       .select('*')
@@ -918,19 +1333,26 @@ async function handleRemove(req, res) {
       });
     }
 
-    if (exclusion.lifted_at) {
+    if (exclusion.lifted_at || exclusion.exclusion_status === 'lifted') {
       return res.status(400).json({
         success: false,
         error: { code: 'ALREADY_LIFTED', message: 'Exclusion Already Lifted' }
       });
     }
 
-    // 2026-12-10 route audit: this path only asked whose account the row was
-    // on, so a player the room had banned (venue_ban) or put on a staff
-    // cooling-off could lift it themselves once the row was a week old. A
-    // player lifts only what they placed on themselves; anything the room
-    // placed is lifted by the room (PATCH, manager session).
-    if (exclusion.exclusion_type !== 'self') {
+    const exType = String(exclusion.exclusion_type || '').trim().toLowerCase();
+
+    // Room-placed restrictions (venue_ban / cooling_off) cannot be lifted by the player
+    if (exType !== 'self' && exType !== 'permanent') {
+      await writeExclusionAuditLog(supabase, {
+        venueId: exclusion.venue_id ?? null,
+        user,
+        action: 'player_exclusion_lift_refused',
+        targetId: exclusion.id,
+        status: 'denied',
+        metadata: { reason: 'room_placed_restriction', exclusion_type: exclusion.exclusion_type },
+        req,
+      });
       return res.status(403).json({
         success: false,
         error: {
@@ -940,16 +1362,67 @@ async function handleRemove(req, res) {
       });
     }
 
+    const nowMs = Date.now();
     const daysSinceStart = Math.floor(
-      (Date.now() - new Date(exclusion.created_at).getTime()) / (1000 * 60 * 60 * 24)
+      (nowMs - new Date(exclusion.created_at).getTime()) / (1000 * 60 * 60 * 24)
     );
 
-    if (daysSinceStart < MIN_SELF_COOLING_DAYS) {
+    if (exType === 'self' && daysSinceStart < MIN_SELF_COOLING_DAYS) {
+      await writeExclusionAuditLog(supabase, {
+        venueId: exclusion.venue_id ?? null,
+        user,
+        action: 'player_exclusion_lift_refused',
+        targetId: exclusion.id,
+        status: 'denied',
+        metadata: { reason: 'seven_day_minimum_cooling', days_elapsed: daysSinceStart },
+        req,
+      });
       return res.status(400).json({
         success: false,
         error: {
           code: 'COOLING_PERIOD',
           message: `Cannot Remove Exclusion For ${MIN_SELF_COOLING_DAYS - daysSinceStart} More Days`
+        }
+      });
+    }
+
+    // C-12: NEVER allow a player to lift a permanent exclusion (exclusion_type === 'permanent' OR expires_at === null)
+    if (isPermanentSelfExclusionRecord(exclusion)) {
+      await writeExclusionAuditLog(supabase, {
+        venueId: exclusion.venue_id ?? null,
+        user,
+        action: 'player_exclusion_lift_refused',
+        targetId: exclusion.id,
+        status: 'denied',
+        metadata: { reason: 'permanent_self_exclusion_irrevocable', exclusion_type: exclusion.exclusion_type },
+        req,
+      });
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'PERMANENT_EXCLUSION',
+          message: 'Permanent Self-Exclusions Cannot Be Lifted By The Player'
+        }
+      });
+    }
+
+    // C-12: NEVER allow lifting an unexpired self / cooling_off exclusion before expires_at
+    const expMs = exclusion.expires_at ? new Date(exclusion.expires_at).getTime() : NaN;
+    if (!Number.isFinite(expMs) || expMs > nowMs) {
+      await writeExclusionAuditLog(supabase, {
+        venueId: exclusion.venue_id ?? null,
+        user,
+        action: 'player_exclusion_lift_refused',
+        targetId: exclusion.id,
+        status: 'denied',
+        metadata: { reason: 'unexpired_self_exclusion', expires_at: exclusion.expires_at },
+        req,
+      });
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'EXCLUSION_NOT_EXPIRED',
+          message: 'Self-Exclusion Cannot Be Lifted Before Its Expiration Date'
         }
       });
     }
@@ -964,6 +1437,17 @@ async function handleRemove(req, res) {
       .eq('id', exclusion_id);
 
     if (error) throw error;
+
+    await syncLinkedMembersAfterLift(supabase, exclusion);
+
+    await writeExclusionAuditLog(supabase, {
+      venueId: exclusion.venue_id ?? null,
+      user,
+      action: 'self_exclusion_lifted',
+      targetId: exclusion.id,
+      metadata: { exclusion_id: exclusion.id, lifted_by_player: true },
+      req,
+    });
 
     return res.status(200).json({
       success: true,

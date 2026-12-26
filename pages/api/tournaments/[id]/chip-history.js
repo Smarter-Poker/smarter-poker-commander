@@ -15,6 +15,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { verifyStaffSession } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { isPublicTournamentRow } from '../../../../src/lib/commander/publicVisibility';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { buildChipPlayback } from '../../../../src/lib/commander/chipPlayback';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
@@ -40,7 +41,7 @@ export default async function handler(req, res) {
     const tournamentId = String(req.query.id || '');
     const { data: tournament, error: tErr } = await getSupabase()
       .from('commander_tournaments')
-      .select('id, venue_id, starting_chips')
+      .select('id, venue_id, starting_chips, broadcast_to_smarter, settings, poker_venues (id, is_active, is_suppressed, canonical_venue_id)')
       .eq('id', tournamentId)
       .maybeSingle();
     if (tErr) throw tErr;
@@ -50,7 +51,11 @@ export default async function handler(req, res) {
 
     const staffResult = await verifyStaffSession(req);
     const isStaff = !staffResult.error && Boolean(staffResult.staff);
-    if (isStaff && denyCrossVenue(res, staffResult.staff, tournament)) return;
+    if (isStaff) {
+      if (denyCrossVenue(res, staffResult.staff, tournament)) return;
+    } else if (!isPublicTournamentRow(tournament)) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
 
     const [histRead, entRead] = await Promise.all([
       readAllPages(

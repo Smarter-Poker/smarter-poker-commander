@@ -131,6 +131,7 @@ async function scanDealerToTable(req, res, scan) {
                   venueId: venue_id,
                   rawInput: qr_code,
                   allowLegacyEmployeeMember: true,
+                  allowMemberNumber: true,
               });
               if (!resolvedStaff.ok) {
                   scan.member = resolvedStaff.member || null;

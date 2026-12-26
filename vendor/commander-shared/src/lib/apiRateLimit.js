@@ -60,6 +60,7 @@
  */
 
 const store = new Map();
+export const MAX_STORE_ENTRIES = 10_000;
 
 // Clean up expired entries every 5 min
 if (typeof setInterval !== 'undefined') {
@@ -267,7 +268,20 @@ function getClientAddress(req) {
 
 function bump(key, now, windowMs) {
   let entry = store.get(key);
+  if (entry) {
+    store.delete(key);
+  }
   if (!entry || now > entry.reset) {
+    if (store.size >= MAX_STORE_ENTRIES) {
+      for (const [k, v] of store.entries()) {
+        if (now > v.reset) store.delete(k);
+      }
+      while (store.size >= MAX_STORE_ENTRIES) {
+        const oldestKey = store.keys().next().value;
+        if (oldestKey === undefined) break;
+        store.delete(oldestKey);
+      }
+    }
     entry = { count: 0, reset: now + windowMs };
   }
   entry.count++;

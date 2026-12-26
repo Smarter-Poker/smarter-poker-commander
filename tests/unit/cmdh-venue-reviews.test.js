@@ -17,7 +17,15 @@ vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 const { default: reviews } = await import(routePath('pages/api/venues/[id]/reviews.js'));
 
 beforeEach(() => {
-  resetCmdh({ commander_venue_reviews: [], poker_venues: [{ id: 12, name: 'Room 12' }], profiles: [] }, { 'tok-p': { id: 'player-1' } });
+  resetCmdh(
+    {
+      commander_venue_reviews: [],
+      poker_venues: [{ id: 12, name: 'Room 12' }],
+      commander_player_sessions: [{ id: 'sess-p1', venue_id: 12, player_id: 'player-1' }],
+      profiles: [],
+    },
+    { 'tok-p': { id: 'player-1' } }
+  );
 });
 
 const post = (body) => call(reviews, { method: 'POST', query: { id: '12' }, headers: { authorization: 'Bearer tok-p' }, body });

@@ -242,16 +242,37 @@ export function summarizeCageDownSlip(rows) {
   };
 }
 
+const RECENT_AUTO_SERIALS_MAX = 256;
+const _recentAutoSerials = new Set();
+
 /** A fresh slip serial: CD-YYMMDD-XXXX, four random characters so two print runs never share one. */
 export function newCageDownSerial(date = new Date(), randomValues = null) {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = randomValues || (() => {
-    const out = new Uint8Array(4);
-    globalThis.crypto.getRandomValues(out);
-    return out;
-  })();
   const pad = (n) => String(n).padStart(2, '0');
   const stamp = `${pad(date.getFullYear() % 100)}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
-  const tail = Array.from(bytes).slice(0, 4).map((b) => alphabet[b % alphabet.length]).join('');
+
+  if (randomValues) {
+    const tail = Array.from(randomValues).slice(0, 4).map((b) => alphabet[b % alphabet.length]).join('');
+    return `CD-${stamp}-${tail}`;
+  }
+
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const out = new Uint8Array(4);
+    globalThis.crypto.getRandomValues(out);
+    const tail = Array.from(out).map((b) => alphabet[b % alphabet.length]).join('');
+    const candidate = `CD-${stamp}-${tail}`;
+    if (!_recentAutoSerials.has(candidate)) {
+      if (_recentAutoSerials.size >= RECENT_AUTO_SERIALS_MAX) {
+        const oldest = _recentAutoSerials.values().next().value;
+        _recentAutoSerials.delete(oldest);
+      }
+      _recentAutoSerials.add(candidate);
+      return candidate;
+    }
+  }
+
+  const fallback = new Uint8Array(4);
+  globalThis.crypto.getRandomValues(fallback);
+  const tail = Array.from(fallback).map((b) => alphabet[b % alphabet.length]).join('');
   return `CD-${stamp}-${tail}`;
 }

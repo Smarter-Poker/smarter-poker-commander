@@ -5,8 +5,12 @@
  * POST /api/commander/promotions/[id]/awards - Create award
  */
 import { awardPaysCageCash, refusePromoPayoutIfIdExpired } from '../../../../src/lib/commander/promoPayoutIdStop';
+import { refuseIfDayClosed } from '../../../../src/lib/commander/closedDayGuard';
+import { resolveApprovingStaff } from '../../../../src/lib/commander/dualCustody';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../../src/lib/commander/auth';
+import * as commanderAuth from '../../../../src/lib/commander/auth';
+
+const { guardStaff } = commanderAuth;
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -44,6 +48,8 @@ export default async function handler(req, res) {
 
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const _g = await guardStaff(req, res); if (!_g) return;
@@ -122,9 +128,15 @@ async function listAwards(req, res, promotionId, staff) {
   }
 }
 
-async function createAward(req, res, promotionId, staff) {
+async function createAward(req, res, promotionId, terminalStaff) {
   let idem = { active: false, handled: false, commit: async () => {}, fail: async () => {} };
   try {
+    const resolvedActor = await resolveApprovingStaff(req, terminalStaff);
+    if (resolvedActor.error) {
+      return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
+    }
+    const staff = resolvedActor.staff;
+
     const { data: promotion, error: promoErr } = await getSupabase()
       .from('commander_promotions')
       .select('id, venue_id, name, promotion_type, prize_type, prize_value, total_awarded, total_value_awarded')
@@ -136,7 +148,7 @@ async function createAward(req, res, promotionId, staff) {
       return res.status(404).json({ success: false, error: 'Promotion Not Found' });
     }
 
-    if (denyCrossVenue(res, staff, promotion, 'Promotion')) return;
+    if (denyCrossVenue(res, terminalStaff, promotion, 'Promotion')) return;
 
     if (!canDo(staff, 'award.record')) {
       return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Create Awards' });
@@ -207,12 +219,22 @@ async function createAward(req, res, promotionId, staff) {
 
     let dualCustodyApprover = null;
     if (mark_paid) {
-      // Expired-ID stop on a cash prize paid now (promoPayoutIdStop.js). The
-      // award row is created by this request, so no cage row for it can exist
-      // yet: a repeat of this request is answered by idem before this point.
+      const paysCage = awardPaysCageCash(promotion.promotion_type, promotion.prize_type);
+      if (paysCage) {
+        if ('guardCageSecondFactor' in commanderAuth
+            && typeof commanderAuth.guardCageSecondFactor === 'function'
+            && !(await commanderAuth.guardCageSecondFactor(req, res, staff))) {
+          await idem.fail();
+          return;
+        }
+        if (await refuseIfDayClosed(getSupabase(), res, promotion.venue_id)) {
+          await idem.fail();
+          return;
+        }
+      }
       const idStop = await refusePromoPayoutIfIdExpired(getSupabase(), req, res, {
         venueId: promotion.venue_id, actorStaff: staff, route: 'promotion_award_payout',
-        winners: awardPaysCageCash(promotion.promotion_type, promotion.prize_type)
+        winners: paysCage
           ? [{ memberId: member_id || null, playerId: player_id || null, amount: numericPrize }] : [],
         recordedKey: null,
       });

@@ -21,6 +21,7 @@ import {
   escapeIlikeExact,
 } from '../../../src/lib/commander/memberQrLookup';
 import { isMobilePassTokenFormat } from '../../../src/lib/commander/mobilePassToken';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/publicMemberPassLookup';
 import {
   evaluateMemberExclusionRecord,
   exclusionAppliesToVenue,
@@ -181,6 +182,13 @@ export default async function handler(req, res) {
         });
       }
       const m = mobileLookup.member;
+      if (isLawfullyErasedMember(m)) {
+        return res.status(200).json({
+          success: true,
+          data: [],
+          error_notice: 'Member Record Not Found',
+        });
+      }
       const nowMs = Date.now();
       const { exclusionByPlayerId, error: mobileExErr } = await loadActiveExclusionsById(
         getSupabase(),
@@ -260,6 +268,7 @@ export default async function handler(req, res) {
 
         const memberByUserId = new Map();
         for (const m of linkedMembers) {
+          if (isLawfullyErasedMember(m)) continue;
           if (m.id) memberByUserId.set(String(m.id), m);
           if (m.user_id) memberByUserId.set(String(m.user_id), m);
         }
@@ -302,32 +311,69 @@ export default async function handler(req, res) {
     // 2. Search commander_members
     if (searchQuery.length >= 2) {
       const isPhone = /^\d+$/.test(searchQuery.replace(/[\s\-()]/g, ''));
-      let query = getSupabase()
-        .from('commander_members')
-        .select(MEMBER_SEARCH_SELECT)
-        .eq('venue_id', venueFilter)
-        .limit(limitNum);
+      let members = null;
+      let error = null;
 
       if (isPhone) {
         const digits = searchQuery.replace(/\D/g, '');
-        query = query.or(`phone.ilike.%${digits}%,member_number.ilike.%${digits}%`);
+        const last10 = digits.length === 11 && digits.startsWith('1')
+          ? digits.slice(1)
+          : (digits.length === 10 ? digits : '');
+        if (last10 && typeof getSupabase().rpc === 'function') {
+          const rpcRes = await getSupabase().rpc('commander_lookup_phone_last10', {
+            p_phone_last10: last10,
+            p_venue_id: Number(venueFilter),
+          });
+          if (!rpcRes?.error && Array.isArray(rpcRes?.data) && rpcRes.data.length > 0) {
+            const matchedIds = rpcRes.data.map((r) => r?.id).filter(Boolean).slice(0, limitNum);
+            if (matchedIds.length > 0) {
+              const byIdsRes = await getSupabase()
+                .from('commander_members')
+                .select(MEMBER_SEARCH_SELECT)
+                .eq('venue_id', venueFilter)
+                .in('id', matchedIds)
+                .order('last_visit', { ascending: false, nullsFirst: false })
+                .limit(limitNum);
+              if (!byIdsRes.error && Array.isArray(byIdsRes.data)) {
+                members = byIdsRes.data;
+              }
+            }
+          }
+        }
+        if (members === null) {
+          const fallbackRes = await getSupabase()
+            .from('commander_members')
+            .select(MEMBER_SEARCH_SELECT)
+            .eq('venue_id', venueFilter)
+            .or(`phone.ilike.%${digits}%,member_number.ilike.%${digits}%`)
+            .order('last_visit', { ascending: false, nullsFirst: false })
+            .limit(limitNum);
+          members = fallbackRes.data;
+          error = fallbackRes.error;
+        }
       } else {
         const safeTerm = searchQuery.replace(/[^\p{L}\p{N} '@+-]+/gu, ' ').trim();
         if (!safeTerm) return res.status(200).json({ success: true, data: [] });
-        {
-          const [first, ...rest] = safeTerm.split(/\s+/);
-          const fullName = rest.length ? `,and(first_name.ilike.${first}%,last_name.ilike.${rest.join(' ')}%)` : '';
-          query = query.or(
+        const [first, ...rest] = safeTerm.split(/\s+/);
+        const fullName = rest.length ? `,and(first_name.ilike.${first}%,last_name.ilike.${rest.join(' ')}%)` : '';
+        const textRes = await getSupabase()
+          .from('commander_members')
+          .select(MEMBER_SEARCH_SELECT)
+          .eq('venue_id', venueFilter)
+          .or(
             `first_name.ilike.%${safeTerm}%,last_name.ilike.%${safeTerm}%,member_number.ilike.%${safeTerm}%,qr_code.ilike.%${safeTerm}%,phone.ilike.%${safeTerm}%,email.ilike.%${safeTerm}%${fullName}`
-          );
-        }
+          )
+          .order('last_visit', { ascending: false, nullsFirst: false })
+          .limit(limitNum);
+        members = textRes.data;
+        error = textRes.error;
       }
 
-      const { data: members, error } = await query.order('last_visit', { ascending: false, nullsFirst: false });
       if (!error && members) {
         const existingIds = new Set(results.map((r) => String(r.id)));
         const existingUserIds = new Set(results.filter((r) => r.user_id).map((r) => String(r.user_id)));
         for (const m of members) {
+          if (isLawfullyErasedMember(m)) continue;
           if (existingIds.has(String(m.id))) continue;
           if (m.user_id && existingUserIds.has(String(m.user_id))) continue;
           results.push({ ...m, phone: formatPhone(m.phone) });
@@ -347,6 +393,7 @@ export default async function handler(req, res) {
           const existingIds = new Set(results.map((r) => String(r.id)));
           const existingUserIds = new Set(results.filter((r) => r.user_id).map((r) => String(r.user_id)));
           for (const m of recentMembers) {
+            if (isLawfullyErasedMember(m)) continue;
             if (existingIds.has(String(m.id))) continue;
             if (m.user_id && existingUserIds.has(String(m.user_id))) continue;
             results.push({ ...m, phone: formatPhone(m.phone) });

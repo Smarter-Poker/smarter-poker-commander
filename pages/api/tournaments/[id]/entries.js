@@ -47,6 +47,7 @@ import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../s
 // run from the Tournament Director pages and the cage, so those are the
 // roles that may cancel somebody else's entry.
 const UNREGISTER_ROLES = CASHIER_VIEW_ROLES;
+const ENTRY_REGISTER_ROLES = [...CASHIER_VIEW_ROLES, 'td'];
 
 let _supabase = null;
 function getSupabase() {
@@ -91,6 +92,7 @@ export default async function handler(req, res) {
       // Identity is derived from the verified session, never from the request body.
       const sessionResult = await verifyStaffSession(req);
       if (!sessionResult.error && sessionResult.staff) {
+        if (denyUnlessRole(res, sessionResult.staff, ENTRY_REGISTER_ROLES, 'Registering Tournament Players')) return;
         return registerPlayer(req, res, tournamentId, { staff: sessionResult.staff });
       }
       const user = await getUser(req, res);
@@ -421,17 +423,50 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
 
     // 2026-08-20: seat parameters are honored only for staff callers. A
     // self-registering player could previously assign themselves any seat.
-    const assignedTable = isStaffCaller ? table_number : null;
-    const assignedSeat = isStaffCaller ? seat_number : null;
+    const buyinTotal = Math.max(0, (Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0));
+    const rawReceiptTxId = isStaffCaller
+      ? String(req.body?.cash_transaction_id || req.body?.payment_transaction_id || '').trim()
+      : '';
+    let verifiedCashTx = null;
+    if (buyinTotal > 0 && rawReceiptTxId) {
+      const { data: txRow, error: txErr } = await getSupabase()
+        .from('commander_cash_transactions')
+        .select('id, amount, payment_method, processed_by, voided_at')
+        .eq('id', rawReceiptTxId)
+        .eq('venue_id', tournament.venue_id)
+        .eq('tournament_id', tournamentId)
+        .maybeSingle();
+      if (txErr) {
+        console.error('[entries.js] Payment receipt verification failed:', txErr.message || txErr);
+        return res.status(503).json({
+          success: false,
+          error: { code: 'PAYMENT_CHECK_UNAVAILABLE', message: 'Could Not Verify Cashier Payment Receipt' }
+        });
+      }
+      if (!txRow || txRow.voided_at || !(Number(txRow.amount) > 0)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_PAYMENT_RECEIPT', message: 'Valid Non-Voided Cashier Payment Receipt Required' }
+        });
+      }
+      verifiedCashTx = txRow;
+    }
+
+    const isDirectCageOrExecutiveStaff = Boolean(
+      isStaffCaller && hasRole(auth.staff, ['owner', 'manager', 'admin', 'gm', 'cashier'])
+    );
+    const isUnpaidEntry = buyinTotal > 0 && !verifiedCashTx && !isDirectCageOrExecutiveStaff;
+    const assignedTable = isStaffCaller && !isUnpaidEntry ? table_number : null;
+    const assignedSeat = isStaffCaller && !isUnpaidEntry ? seat_number : null;
 
     // 'active' means a dealer checked the player, so nobody starts there. A chair
-    // makes them 'seated'. A player's own sign-up has paid nothing yet: it stays
-    // 'registered' with no chair and no chips, which is the one state the cage
-    // can take the buy-in for (isUnpaidSelfRegistration), and that seats them.
+    // makes them 'seated'. Any entry with buy-in + fee > 0 and no verified cage
+    // payment receipt stays 'registered' (unpaid) with no chair and no chips
+    // until paid at the cage (isUnpaidSelfRegistration), and never mints comps.
     const initialStatus = registerAsAlternate
       ? 'alternate'
       : (isInProgressStatus && assignedTable && assignedSeat ? 'seated' : 'registered');
-    const unpaidLateSignUp = !isStaffCaller && isInProgressStatus;
+    const unpaidLateSignUp = isUnpaidEntry && isInProgressStatus;
 
     // Phase 6: Apply active paid-plan tournament house-fee discount (NEVER reduces buyin_amount / prize pool).
     // Security: only staff callers may supply an explicit member_id; self-registering players always resolve via their own playerId.
@@ -441,6 +476,16 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       memberId: isStaffCaller ? (req.body?.member_id || null) : null,
       buyinFee: tournament.buyin_fee,
     });
+
+    const nowIso = new Date().toISOString();
+    const entryMetadata = isUnpaidEntry
+      ? {
+          self_registered_at: nowIso,
+          payment_status: 'unpaid',
+          cage_payment_pending: true,
+          ...(isStaffCaller && auth.staff?.id ? { pre_registered_by_staff_id: auth.staff.id } : {}),
+        }
+      : (!isStaffCaller ? { self_registered_at: nowIso } : undefined);
 
     const { data: entry, error } = await getSupabase()
       .from('commander_tournament_entries')
@@ -453,15 +498,16 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
         table_number: assignedTable,
         seat_number: assignedSeat,
         status: initialStatus,
-        current_chips: registerAsAlternate || unpaidLateSignUp ? 0 : tournament.starting_chips,
+        current_chips: registerAsAlternate || unpaidLateSignUp || isUnpaidEntry ? 0 : tournament.starting_chips,
+        ...(verifiedCashTx ? {
+          payment_method: verifiedCashTx.payment_method || null,
+          cashier_staff_id: verifiedCashTx.processed_by || null,
+        } : {}),
         ...(feeDiscount.applied_tournament_discount_pct > 0 ? {
           applied_tournament_discount_pct: feeDiscount.applied_tournament_discount_pct,
           applied_tournament_discount_amount: feeDiscount.applied_tournament_discount_amount,
         } : {}),
-        // 2026-12-14 (Phase 6): a player's own online sign-up is stamped so the
-        // cage can tell it from every other unpaid-looking entry (a satellite
-        // seat, a voucher) and convert ONLY this kind when it takes the buy-in.
-        ...(isStaffCaller ? {} : { metadata: { self_registered_at: new Date().toISOString() } })
+        ...(entryMetadata ? { metadata: entryMetadata } : {}),
       })
       .select(`
         *,
@@ -491,7 +537,7 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     // tournament is running and no seat was given, take an open seat on the
     // least-occupied table (matching the staff register route).
     let seatAssignment = null;
-    if (isStaffCaller && !registerAsAlternate && isInProgressStatus && entry && !entry.table_number) {
+    if (isStaffCaller && !isUnpaidEntry && !registerAsAlternate && isInProgressStatus && entry && !entry.table_number) {
       try {
         // Atomic claim so two entries are never handed the same seat.
         const seat = await claimOpenSeat(getSupabase(), tournamentId, entry.id, 'registered');
@@ -524,8 +570,11 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     // Note: Do NOT inspect entry.total_invested here -- Postgres trigger
     // entry_investment_trigger unconditionally populates total_invested on insert.
     let compAwarded = 0;
-    const entryPaidOrConfirmed = isStaffCaller
-      || Boolean(entry?.payment_method || entry?.cashier_staff_id);
+    const entryPaidOrConfirmed = !isUnpaidEntry && (
+      buyinTotal <= 0
+        ? isStaffCaller
+        : Boolean(verifiedCashTx || isDirectCageOrExecutiveStaff || entry?.payment_method || entry?.cashier_staff_id)
+    );
     if (entry?.id && entryPaidOrConfirmed) {
       try {
         const compRes = await awardTournamentEntryComp(getSupabase(), {

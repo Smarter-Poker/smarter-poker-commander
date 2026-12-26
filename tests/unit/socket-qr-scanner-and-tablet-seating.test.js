@@ -762,7 +762,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
       expect(res.statusCode).toBe(200);
       expect(res.body?.success).toBe(true);
       expect(res.body?.data?.revoked_qr).toBe(oldQr);
-      expect(res.body?.data?.new_qr).toMatch(/^CMD-1996-[a-f0-9]{8}$/);
+      expect(res.body?.data?.new_qr).toMatch(/^CMD-1996-[a-f0-9]{16}$/i);
       expect(updatedPayloads[0]?.notes).toContain(`[REVOKED_QR:${oldQr}]`);
       expect(activityInserts[0]?.event_type).toBe('qr_card_revoked');
       expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({

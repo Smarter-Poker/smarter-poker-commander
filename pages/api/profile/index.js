@@ -168,12 +168,38 @@ async function getProfile(req, res, user) {
  *      as they do for an edit made from the hub itself. A changed phone or
  *      email therefore stops being "verified", as the database intends.
  */
-const PROFILE_TEXT_LIMITS = Object.freeze({ display_name: 80, email: 254, phone: 32, bio: 2000, avatar_url: 2000 });
+const PROFILE_TEXT_LIMITS = Object.freeze({ display_name: 80, email: 254, phone: 32, bio: 1000, avatar_url: 500 });
 export const PROFILE_FIELDS = Object.freeze([...Object.keys(PROFILE_TEXT_LIMITS), 'settings']);
 export const PREFERENCE_FIELDS = Object.freeze([
   'preferred_games', 'preferred_stakes', 'preferred_seats', 'notification_preferences', 'auto_join_waitlist', 'notes',
 ]);
 const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+export function isSafeHttpsAvatarUrl(raw) {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 500) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      !host ||
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^(?:127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function refuse(res, message) {
   return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message } });
@@ -182,6 +208,7 @@ function refuse(res, message) {
 async function updateProfile(req, res, user, token) {
   try {
     const body = isPlainObject(req.body) ? req.body : {};
+    if (JSON.stringify(body).length > 12000) return refuse(res, 'Profile Payload Exceeds Maximum Size');
     const { preferences, ...rest } = body;
 
     const unknown = Object.keys(rest).filter((k) => !PROFILE_FIELDS.includes(k));
@@ -192,13 +219,24 @@ async function updateProfile(req, res, user, token) {
       if (rest[field] === undefined) continue;
       if (rest[field] === null) { profileUpdates[field] = null; continue; }
       if (typeof rest[field] !== 'string' || rest[field].length > max) return refuse(res, 'Invalid Profile Value');
-      profileUpdates[field] = rest[field].trim();
+      const trimmed = rest[field].trim();
+      if (field === 'avatar_url') {
+        if (!trimmed) {
+          profileUpdates.avatar_url = null;
+        } else if (!isSafeHttpsAvatarUrl(trimmed)) {
+          return refuse(res, 'Avatar URL Must Be A Valid Public HTTPS URL');
+        } else {
+          profileUpdates.avatar_url = trimmed;
+        }
+        continue;
+      }
+      profileUpdates[field] = trimmed;
     }
     if (profileUpdates.display_name !== undefined && !profileUpdates.display_name) {
       return refuse(res, 'Display Name Is Required');
     }
     if (rest.settings !== undefined) {
-      if (!isPlainObject(rest.settings) || JSON.stringify(rest.settings).length > 20000) return refuse(res, 'Invalid Settings');
+      if (!isPlainObject(rest.settings) || JSON.stringify(rest.settings).length > 4000) return refuse(res, 'Invalid Settings');
       profileUpdates.settings = rest.settings;
     }
 
@@ -207,7 +245,48 @@ async function updateProfile(req, res, user, token) {
       if (!isPlainObject(preferences)) return refuse(res, 'Invalid Preferences');
       const unknownPrefs = Object.keys(preferences).filter((k) => !PREFERENCE_FIELDS.includes(k));
       if (unknownPrefs.length > 0) return refuse(res, 'That Preference Cannot Be Changed Here');
-      if (JSON.stringify(preferences).length > 20000) return refuse(res, 'Invalid Preferences');
+      if (JSON.stringify(preferences).length > 4000) return refuse(res, 'Invalid Preferences');
+      if (
+        preferences.notes !== undefined &&
+        preferences.notes !== null &&
+        (typeof preferences.notes !== 'string' || preferences.notes.length > 500)
+      ) {
+        return refuse(res, 'Preference Notes Must Be At Most 500 Characters');
+      }
+      for (const listField of ['preferred_games', 'preferred_stakes']) {
+        if (preferences[listField] !== undefined && preferences[listField] !== null) {
+          if (
+            !Array.isArray(preferences[listField]) ||
+            preferences[listField].length > 20 ||
+            preferences[listField].some((v) => typeof v !== 'string' || v.length > 40)
+          ) {
+            return refuse(res, `Invalid ${listField}`);
+          }
+        }
+      }
+      if (preferences.preferred_seats !== undefined && preferences.preferred_seats !== null) {
+        if (
+          !Array.isArray(preferences.preferred_seats) ||
+          preferences.preferred_seats.length > 10 ||
+          preferences.preferred_seats.some((n) => !Number.isInteger(n) || n < 1 || n > 10)
+        ) {
+          return refuse(res, 'Preferred Seats Must Be Seat Numbers 1 To 10');
+        }
+      }
+      if (
+        preferences.notification_preferences !== undefined &&
+        preferences.notification_preferences !== null &&
+        (!isPlainObject(preferences.notification_preferences) ||
+          JSON.stringify(preferences.notification_preferences).length > 2000)
+      ) {
+        return refuse(res, 'Invalid Notification Preferences');
+      }
+      if (
+        preferences.auto_join_waitlist !== undefined &&
+        typeof preferences.auto_join_waitlist !== 'boolean'
+      ) {
+        return refuse(res, 'Invalid Auto-Join Waitlist Setting');
+      }
       preferenceUpdates = preferences;
     }
 

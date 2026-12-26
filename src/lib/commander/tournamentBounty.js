@@ -151,23 +151,46 @@ export async function readEntryBountyState(supabase, { entryId, tournamentId }) 
   return { row: data || null, hasColumns: false };
 }
 
+const MAX_BOUNTY_CAS_ATTEMPTS = 8;
+
+function eqOrNull(query, col, value) {
+  if (value === undefined) return query;
+  if (value === null) return typeof query.is === 'function' ? query.is(col, null) : query;
+  return typeof query.eq === 'function' ? query.eq(col, value) : query;
+}
+
 /**
  * Write bounty state onto an entry, using the columns when they exist and the
- * metadata jsonb when they do not.
+ * metadata jsonb when they do not. When `casGuard` is true, enforces optimistic
+ * compare-and-set on the exact bounty values read from `row` so simultaneous
+ * knockouts by the same eliminator retry cleanly and never overwrite a bounty.
  *
  * @param {object} patch { bounty_value?, bounty_winnings?, bounties_collected? }
  * @param {object} metaPatch extra keys merged into metadata either way.
+ * @returns {Promise<{ ok: boolean, conflict: boolean }>}
  */
-async function writeEntryBounty(supabase, { entryId, tournamentId, row, patch, metaPatch }) {
+async function writeEntryBounty(supabase, { entryId, tournamentId, row, patch, metaPatch, casGuard = false }) {
   const baseMeta = { ...metadataOf(row), ...(metaPatch || {}) };
 
-  const run = async (payload) => {
+  const run = async (payload, applyCasFilters) => {
     let q = supabase
       .from('commander_tournament_entries')
       .update(payload)
       .eq('id', entryId);
     if (tournamentId) q = q.eq('tournament_id', tournamentId);
-    return q;
+    if (casGuard && typeof applyCasFilters === 'function') {
+      q = applyCasFilters(q);
+    }
+    if (casGuard && typeof q.select === 'function') {
+      const { data: saved, error } = await q.select('id');
+      if (error) return { ok: false, conflict: false, error };
+      if (Array.isArray(saved)) {
+        return { ok: saved.length > 0, conflict: saved.length === 0, error: null };
+      }
+      return { ok: Boolean(saved), conflict: !saved, error: null };
+    }
+    const { error } = await q;
+    return { ok: !error, conflict: false, error: error || null };
   };
 
   if (_hasBountyColumns !== false) {
@@ -176,11 +199,23 @@ async function writeEntryBounty(supabase, { entryId, tournamentId, row, patch, m
     if (patch.bounty_value !== undefined) payload.bounty_value = patch.bounty_value;
     if (patch.bounty_winnings !== undefined) payload.bounty_winnings = patch.bounty_winnings;
 
-    const { error } = await run(payload);
-    if (!error) return true;
-    if (!isMissingColumnError(error)) {
-      console.warn('[tournamentBounty] bounty write failed:', error.message || error);
-      return false;
+    const res = await run(payload, (q) => {
+      let nextQ = q;
+      if (row && Object.prototype.hasOwnProperty.call(row, 'bounties_collected')) {
+        nextQ = eqOrNull(nextQ, 'bounties_collected', row.bounties_collected);
+      }
+      if (row && Object.prototype.hasOwnProperty.call(row, 'bounty_value')) {
+        nextQ = eqOrNull(nextQ, 'bounty_value', row.bounty_value);
+      }
+      if (row && Object.prototype.hasOwnProperty.call(row, 'bounty_winnings')) {
+        nextQ = eqOrNull(nextQ, 'bounty_winnings', row.bounty_winnings);
+      }
+      return nextQ;
+    });
+    if (res.ok || res.conflict) return { ok: res.ok, conflict: res.conflict };
+    if (!isMissingColumnError(res.error)) {
+      console.warn('[tournamentBounty] bounty write failed:', res.error?.message || res.error);
+      return { ok: false, conflict: false };
     }
     _hasBountyColumns = false;
   }
@@ -194,12 +229,23 @@ async function writeEntryBounty(supabase, { entryId, tournamentId, row, patch, m
   const payload = { metadata: meta };
   if (patch.bounties_collected !== undefined) payload.bounties_collected = patch.bounties_collected;
 
-  const { error } = await run(payload);
-  if (error) {
-    console.warn('[tournamentBounty] metadata bounty write failed:', error.message || error);
-    return false;
+  const fallbackRes = await run(payload, (q) => {
+    let nextQ = q;
+    if (row && Object.prototype.hasOwnProperty.call(row, 'bounties_collected')) {
+      nextQ = eqOrNull(nextQ, 'bounties_collected', row.bounties_collected);
+    }
+    if (row && Object.prototype.hasOwnProperty.call(row, 'metadata')) {
+      nextQ = row.metadata == null
+        ? eqOrNull(nextQ, 'metadata', null)
+        : eqOrNull(nextQ, 'metadata', JSON.stringify(row.metadata));
+    }
+    return nextQ;
+  });
+  if (fallbackRes.error) {
+    console.warn('[tournamentBounty] metadata bounty write failed:', fallbackRes.error.message || fallbackRes.error);
+    return { ok: false, conflict: false };
   }
-  return true;
+  return { ok: fallbackRes.ok, conflict: fallbackRes.conflict };
 }
 
 /**
@@ -219,8 +265,21 @@ export async function applyKnockoutBounty(supabase, {
   tournament, tournamentId, bustedEntry, eliminatorEntryId
 }) {
   if (!hasBounties(tournament)) return null;
+  if (metadataOf(bustedEntry).bounty_claimed_at != null) return null;
 
-  const bustedHead = entryBountyValue(tournament, bustedEntry);
+  let currentBusted = bustedEntry;
+  if (bustedEntry?.id && typeof supabase?.from === 'function') {
+    const { row: freshBusted } = await readEntryBountyState(supabase, {
+      entryId: bustedEntry.id,
+      tournamentId,
+    });
+    if (freshBusted) {
+      if (metadataOf(freshBusted).bounty_claimed_at != null) return null;
+      currentBusted = freshBusted;
+    }
+  }
+
+  const bustedHead = entryBountyValue(tournament, currentBusted);
   const award = bountyAwardFor(tournament, bustedHead);
   if (!award) return null;
 
@@ -276,36 +335,53 @@ export async function applyKnockoutBounty(supabase, {
     }
   }
 
-  const { row: eliminator } = await readEntryBountyState(supabase, {
-    entryId: eliminatorEntryId, tournamentId
-  });
-  if (!eliminator) {
-    return {
-      mode: award.mode, awarded: false, cash: 0, to_head: 0,
-      head_claimed: bustedHead,
-      eliminator_bounty_value: 0, eliminator_bounty_winnings: 0,
-      bounties_collected: 0
-    };
+  const now = new Date().toISOString();
+  let nextWinnings = 0;
+  let nextHead = 0;
+  let nextCount = 0;
+  let eliminatorSaved = false;
+
+  for (let attempt = 0; attempt < MAX_BOUNTY_CAS_ATTEMPTS; attempt += 1) {
+    const { row: eliminator } = await readEntryBountyState(supabase, {
+      entryId: eliminatorEntryId,
+      tournamentId,
+    });
+    if (!eliminator) {
+      return {
+        mode: award.mode, awarded: false, cash: 0, to_head: 0,
+        head_claimed: bustedHead,
+        eliminator_bounty_value: 0, eliminator_bounty_winnings: 0,
+        bounties_collected: 0
+      };
+    }
+
+    nextWinnings = money(entryBountyWinnings(eliminator) + award.cash);
+    nextHead = money(entryBountyValue(tournament, eliminator) + award.to_head);
+    nextCount = Math.max(0, toNumber(eliminator.bounties_collected, 0)) + 1;
+
+    const writeRes = await writeEntryBounty(supabase, {
+      entryId: eliminatorEntryId,
+      tournamentId,
+      row: eliminator,
+      patch: {
+        bounties_collected: nextCount,
+        bounty_value: nextHead,
+        bounty_winnings: nextWinnings
+      },
+      metaPatch: { last_bounty_at: now },
+      casGuard: true,
+    });
+
+    if (writeRes.ok) {
+      eliminatorSaved = true;
+      break;
+    }
+    if (!writeRes.conflict) {
+      break;
+    }
   }
 
-  const nextWinnings = money(entryBountyWinnings(eliminator) + award.cash);
-  const nextHead = money(entryBountyValue(tournament, eliminator) + award.to_head);
-  const nextCount = Math.max(0, toNumber(eliminator.bounties_collected, 0)) + 1;
-  const now = new Date().toISOString();
-
-  const ok = await writeEntryBounty(supabase, {
-    entryId: eliminatorEntryId,
-    tournamentId,
-    row: eliminator,
-    patch: {
-      bounties_collected: nextCount,
-      bounty_value: nextHead,
-      bounty_winnings: nextWinnings
-    },
-    metaPatch: { last_bounty_at: now }
-  });
-
-  if (!ok) {
+  if (!eliminatorSaved) {
     return {
       mode: award.mode, awarded: false, cash: 0, to_head: 0,
       head_claimed: bustedHead,
@@ -317,11 +393,11 @@ export async function applyKnockoutBounty(supabase, {
   // The busted head has been claimed. Zero it so a later correction cannot
   // pay the same head twice, and record what it was worth so an elimination
   // undo can put it back exactly.
-  if (bustedEntry?.id) {
+  if (currentBusted?.id) {
     await writeEntryBounty(supabase, {
-      entryId: bustedEntry.id,
+      entryId: currentBusted.id,
       tournamentId,
-      row: bustedEntry,
+      row: currentBusted,
       patch: { bounty_value: 0 },
       metaPatch: {
         bounty_claimed_value: bustedHead,
@@ -405,15 +481,17 @@ export async function reverseKnockoutBounty(supabase, {
   let reversed = false;
 
   if (eliminatorEntryId) {
-    const { row: eliminator } = await readEntryBountyState(supabase, {
-      entryId: eliminatorEntryId, tournamentId
-    });
-    if (eliminator) {
+    for (let attempt = 0; attempt < MAX_BOUNTY_CAS_ATTEMPTS; attempt += 1) {
+      const { row: eliminator } = await readEntryBountyState(supabase, {
+        entryId: eliminatorEntryId, tournamentId
+      });
+      if (!eliminator) break;
+
       const nextWinnings = money(Math.max(0, entryBountyWinnings(eliminator) - award.cash));
       const nextHead = money(Math.max(0, entryBountyValue(tournament, eliminator) - award.to_head));
       const nextCount = Math.max(0, toNumber(eliminator.bounties_collected, 0) - 1);
 
-      reversed = await writeEntryBounty(supabase, {
+      const writeRes = await writeEntryBounty(supabase, {
         entryId: eliminatorEntryId,
         tournamentId,
         row: eliminator,
@@ -422,8 +500,15 @@ export async function reverseKnockoutBounty(supabase, {
           bounty_value: nextHead,
           bounty_winnings: nextWinnings
         },
-        metaPatch: { last_bounty_reversed_at: new Date().toISOString() }
+        metaPatch: { last_bounty_reversed_at: new Date().toISOString() },
+        casGuard: true,
       });
+
+      if (writeRes.ok) {
+        reversed = true;
+        break;
+      }
+      if (!writeRes.conflict) break;
     }
   }
 

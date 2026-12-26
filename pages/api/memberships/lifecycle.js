@@ -144,11 +144,10 @@ async function getExpiring(res, venueId, staff) {
 async function post(req, res, staff, venueId) {
   const body = req.body || {};
   const action = String(body.action || '');
-  const role = String(staff.role || '').toLowerCase();
   const actorName = staff.display_name || 'Staff';
 
   if (action === 'grace_hours') {
-    if (!MANAGER_ROLES.includes(role)) return res.status(403).json({ success: false, error: 'Manager Role Required' });
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Updating Membership Grace Period')) return;
     const hours = Number(body.hours);
     if (!GRACE_HOUR_CHOICES.includes(hours)) return res.status(400).json({ success: false, error: 'Grace Period Must Be 0, 24, 48 Or 72 Hours' });
     const { row } = await readGrace(venueId);
@@ -167,7 +166,7 @@ async function post(req, res, staff, venueId) {
   if (!UUID.test(memberId)) return res.status(400).json({ success: false, error: 'Member ID Is Required' });
 
   if (action === 'hold_start' || action === 'hold_end') {
-    if (!MANAGER_ROLES.includes(role)) return res.status(403).json({ success: false, error: 'Manager Role Required' });
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Managing Membership Holds')) return;
     if (action === 'hold_start') {
       const days = Number(body.days);
       if (!Number.isInteger(days) || days < 1 || days > 90 || !UUID.test(String(body.operation_id || ''))) {
@@ -200,7 +199,7 @@ async function post(req, res, staff, venueId) {
   }
 
   if (action === 'guest_pass') {
-    if (!GUEST_ROLES.includes(role)) return res.status(403).json({ success: false, error: 'Cashier Or Floor Role Required' });
+    if (denyUnlessRole(res, staff, GUEST_ROLES, 'Redeeming Guest Passes')) return;
     if (!UUID.test(String(body.operation_id || ''))) return res.status(400).json({ success: false, error: 'Invalid Guest Pass Request' });
     const timeZone = await fetchVenueTimeZone(db(), venueId);
     const { data, error } = await db().rpc('commander_guest_pass_redeem', {
@@ -236,7 +235,7 @@ export default async function handler(req, res) {
     if (req.query.view === 'expiring') return await getExpiring(res, venueId, staff);
     return await getMember(req, res, venueId);
   } catch (error) {
-    reportApiError(error, req);
+    try { reportApiError(error, req); } catch { /* ignore */ }
     return res.status(500).json({ success: false, error: 'Membership Details Unavailable' });
   }
 }

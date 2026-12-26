@@ -14,6 +14,7 @@ import { PUBLIC_LEAGUE_COLUMNS, isPublicLeague, publicLeague } from '../active';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { sanitizeScoringSystemInput, parseLeagueConfig, rulesWithSeasonState, resolvePlayerAlias } from '../../../../src/lib/commander/leagueConfig';
 import { approveLockedChange, writeLeagueAudit, VALID_LEAGUE_STATUSES } from '../../../../src/lib/commander/leagueOps';
+import { verifySharedVenueOperator } from '../../../../src/lib/commander/crossVenueVouchers';
 import { invalidateLeagueBoardCache } from '../../../../src/lib/commander/leaguePhase6';
 import { invalidateDbBoardSnapshot } from '../../../../src/lib/commander/leaguePhase7';
 import { syncLeagueWithFinishedEvents, upcomingLeagueEvents } from '../../../../src/lib/commander/leagueStandings';
@@ -233,6 +234,52 @@ async function updateLeague(req, res, staff) {
       updates.scoring_system = typeof incoming === 'object' && incoming
         ? rulesWithSeasonState(incoming, existing.scoring_system)
         : incoming;
+      const nextCfg = parseLeagueConfig(updates.scoring_system);
+      if (nextCfg.parent_league_id && String(nextCfg.parent_league_id) !== String(prevCfg.parent_league_id || '')) {
+        if (String(nextCfg.parent_league_id) === String(id)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'A League Cannot Be Its Own Parent Circuit League' }
+          });
+        }
+        const { data: parentLeague, error: pErr } = await getSupabase()
+          .from('commander_leagues')
+          .select('id, venue_id, venues, status')
+          .eq('id', nextCfg.parent_league_id)
+          .maybeSingle();
+        if (pErr) throw pErr;
+        if (!parentLeague || parentLeague.status === 'cancelled') {
+          return res.status(404).json({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Parent Circuit League Not Found' }
+          });
+        }
+        const feederVenues = [existing.venue_id, ...(Array.isArray(existing.venues) ? existing.venues : [])]
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n > 0);
+        const parentVenues = [parentLeague.venue_id, ...(Array.isArray(parentLeague.venues) ? parentLeague.venues : [])]
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n > 0);
+        if (feederVenues.length === 0 || parentVenues.length === 0) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'CROSS_VENUE_UNAUTHORIZED', message: 'Cannot Verify Shared Venue Ownership For Parent League' }
+          });
+        }
+        for (const fVid of feederVenues) {
+          for (const pVid of parentVenues) {
+            if (fVid !== pVid) {
+              const sharedCheck = await verifySharedVenueOperator(getSupabase(), fVid, pVid);
+              if (!sharedCheck.ok) {
+                return res.status(sharedCheck.error.status).json({
+                  success: false,
+                  error: { code: sharedCheck.error.code, message: sharedCheck.error.message }
+                });
+              }
+            }
+          }
+        }
+      }
       // Rules lock: changing a locked formula needs a manager (or a manager PIN).
       if (prevCfg.rules_locked && JSON.stringify(sanitizeScoringSystemInput(existing.scoring_system)) !== JSON.stringify(updates.scoring_system)) {
         lockApprover = await approveLockedChange(res, existing, staff, body.manager_pin);

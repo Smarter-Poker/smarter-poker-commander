@@ -13,6 +13,7 @@
  *   a feature table goes live or restores its saved standard board off air.
  */
 import dns from 'node:dns/promises';
+import https from 'node:https';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
@@ -171,11 +172,72 @@ async function fetchWithTimeout(fetchFn, url, options = {}, timeoutMs = STREAM_H
     return await fetchFn(url, {
       ...options,
       signal: controller.signal,
-      redirect: 'manual',
+      redirect: 'error',
     });
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * M-25: Perform an HTTPS HEAD probe pinned directly to the verified public IP
+ * returned by `verifySafePublicHostDns` (preserving TLS SNI via `servername` and
+ * HTTP `Host` header, while refusing all 3xx redirects) so DNS rebinding between
+ * `dns.lookup` and TCP connect can never hit private/loopback/metadata addresses.
+ */
+export function probePinnedHttpsHead(parsedUrl, pinnedIp, timeoutMs = STREAM_HEALTH_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
+    const ip = String(pinnedIp || '').trim();
+    if (!ip || isPrivateOrBlockedHost(ip)) {
+      reject(new Error('BLOCKED_PINNED_IP'));
+      return;
+    }
+    const family = ip.includes(':') ? 6 : 4;
+    const req = https.request(
+      {
+        protocol: 'https:',
+        hostname: parsedUrl.hostname,
+        servername: parsedUrl.hostname,
+        port: parsedUrl.port ? Number(parsedUrl.port) : 443,
+        method: 'HEAD',
+        path: `${parsedUrl.pathname || '/'}${parsedUrl.search || ''}`,
+        headers: {
+          Host: parsedUrl.hostname,
+          'User-Agent': 'SmarterPoker-Commander-StreamHealth/1.0',
+        },
+        lookup: (_hostname, opts, cb) => {
+          if (typeof opts === 'function') {
+            return opts(null, ip, family);
+          }
+          if (opts && opts.all) {
+            return cb(null, [{ address: ip, family }]);
+          }
+          return cb(null, ip, family);
+        },
+      },
+      (res) => {
+        res.resume();
+        const status = Number(res.statusCode) || 0;
+        if (status >= 300 && status < 400) {
+          reject(new Error('REDIRECT_BLOCKED'));
+          return;
+        }
+        resolve({ status, ok: status >= 200 && status < 300, pinnedIp: ip });
+      }
+    );
+    const timer = setTimeout(() => {
+      req.destroy(new Error('STREAM_PROBE_TIMEOUT'));
+    }, timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    req.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    req.on('close', () => {
+      clearTimeout(timer);
+    });
+    req.end();
+  });
 }
 
 /**
@@ -448,8 +510,23 @@ export async function inspectSingleStreamHealth(
       };
     }
 
-    const resp = await fetchWithTimeout(fetchImpl, watchUrl, { method: 'HEAD' }, timeoutMs);
-    const ok = Boolean(resp && resp.status >= 200 && resp.status < 300);
+    const pinnedIp = dnsVerdict.addresses[0];
+    let resp;
+    if (fetchImpl === globalThis.fetch) {
+      resp = await probePinnedHttpsHead(parsedWatch, pinnedIp, timeoutMs);
+    } else {
+      resp = await fetchWithTimeout(
+        fetchImpl,
+        watchUrl,
+        {
+          method: 'HEAD',
+          redirect: 'error',
+          headers: { Host: parsedWatch.hostname, 'x-pinned-ip': pinnedIp },
+        },
+        timeoutMs
+      );
+    }
+    const ok = Boolean(resp && !resp.redirected && resp.status >= 200 && resp.status < 300);
     return {
       ...base,
       telemetry_mode: 'manual',

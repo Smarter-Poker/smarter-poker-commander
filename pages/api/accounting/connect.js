@@ -10,9 +10,18 @@ import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { signOAuthState } from '../../../src/lib/commander/accountingTokens';
-import { accountingProviders, isProviderId, sendError, venueIdFrom } from '../../../src/lib/commander/accountingServer';
+import {
+  accountingProviders,
+  getAccountingSupabase,
+  isConnected,
+  isProviderId,
+  readConnection,
+  sendError,
+  venueIdFrom,
+} from '../../../src/lib/commander/accountingServer';
 
-export const ACCOUNTING_OAUTH_NONCE_COOKIE = 'commander_acct_oauth_nonce';
+export const ACCOUNTING_OAUTH_NONCE_COOKIE = 'commander_accounting_oauth_nonce';
+export const ACCOUNTING_OAUTH_NONCE_COOKIE_ALIAS = 'commander_acct_oauth_nonce';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -23,6 +32,9 @@ export default async function handler(req, res) {
   if (!applyRateLimit(req, res, LIMITS.auth)) return;
   const staff = await guardManager(req, res);
   if (!staff) return;
+  if (staff?.override === true) {
+    return sendError(res, 403, 'OVERRIDE_NOT_PERMITTED', 'Temporary Override Sessions Cannot Connect Accounting Integrations');
+  }
   const provider = String(req.query?.provider || '');
   if (!isProviderId(provider)) return sendError(res, 400, 'UNKNOWN_PROVIDER', 'Unknown Accounting Provider');
   const venueId = venueIdFrom(req.query?.venue_id, staff);
@@ -35,13 +47,19 @@ export default async function handler(req, res) {
   }
 
   try {
+    const supabase = getAccountingSupabase();
+    const existing = await readConnection(supabase, venueId, provider);
+    if (isConnected(existing) && String(staff.role || '').toLowerCase() !== 'owner') {
+      return sendError(res, 403, 'FORBIDDEN', 'Only The Venue Owner May Overwrite An Active Accounting Connection');
+    }
+
     const nonce = `cb_${crypto.randomBytes(16).toString('base64url')}`;
-    const state = signOAuthState({ venueId, provider, staffId: staff.id, nonce });
+    const state = signOAuthState({ venueId, provider, staffId: staff.id, nonce, cookieBound: true });
     const secureFlag = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-    res.setHeader(
-      'Set-Cookie',
-      `${ACCOUNTING_OAUTH_NONCE_COOKIE}=${encodeURIComponent(nonce)}; Path=/api/commander/accounting; Max-Age=600; HttpOnly; SameSite=Lax${secureFlag}`
-    );
+    res.setHeader('Set-Cookie', [
+      `${ACCOUNTING_OAUTH_NONCE_COOKIE}=${nonce}; HttpOnly; SameSite=Lax; Path=/api; Max-Age=600${secureFlag}`,
+      `${ACCOUNTING_OAUTH_NONCE_COOKIE_ALIAS}=${encodeURIComponent(nonce)}; Path=/api/commander/accounting; Max-Age=600; HttpOnly; SameSite=Lax${secureFlag}`,
+    ]);
     const url = impl.authorizeUrl(state);
     if (String(req.query?.redirect || '') === '1') {
       res.setHeader('Location', url);

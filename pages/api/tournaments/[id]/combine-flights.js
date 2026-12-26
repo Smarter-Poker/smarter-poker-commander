@@ -16,8 +16,8 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { isLiveEntryIdentityConflict } from '../../../../src/lib/commander/liveEntryIdentity';
-import { bountyPortionPerEntry } from './payout';
 import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { collectedPrizePool, bountyPortionPerEntry } from './payout';
 
 let _supabase = null;
 function getSupabase() {
@@ -58,12 +58,42 @@ export function resolveFlightEntryIdentityKey(entry, { strictWalkInIdentity = fa
 }
 
 /**
+ * Identity key for multi-flight bag deduplication:
+ *  1) linked platform account (`player_id`)
+ *  2) linked club member card (`member_id` or `metadata.member_id`)
+ *  3) unique source entry ID (`metadata.source_entry_id` or `entry.id`) so two
+ *     unlinked walk-ins who happen to share the same `player_name` are NEVER
+ *     merged into one player or stripped of their chip bag.
+ */
+export function flightBagIdentityKey(entry, fallbackIndex = 0, { dedupeWalkInsByName = false } = {}) {
+  if (entry?.player_id && String(entry.player_id).trim()) {
+    return `pid:${String(entry.player_id).trim()}`;
+  }
+  const memberId = entry?.member_id ?? entry?.metadata?.member_id;
+  if (memberId && String(memberId).trim()) {
+    return `mid:${String(memberId).trim()}`;
+  }
+  if (dedupeWalkInsByName && entry?.player_name && String(entry.player_name).trim()) {
+    return `name:${String(entry.player_name).trim().toLowerCase()}`;
+  }
+  const entryId = entry?.metadata?.source_entry_id ?? entry?.id;
+  if (entryId && String(entryId).trim()) {
+    return `eid:${String(entryId).trim()}`;
+  }
+  return `walkin:${fallbackIndex}`;
+}
+
+/**
+ * Pure Best-Stack-Forward merge engine exported for direct unit testing.
  * Pure Best-Stack-Forward merge engine exported for direct unit testing.
  * Keeps the largest chip bag per unique verified player identity; when
- * `strictWalkInIdentity` is true (default for live DB combine-flights API),
+ * `strictWalkInIdentity` is true (or `dedupeWalkInsByName === false`),
  * never merges two distinct anonymous walk-ins who happen to share the same name.
  */
-export function mergeFlightBags(baggedEntries = [], { bestStackForward = true, strictWalkInIdentity = false } = {}) {
+export function mergeFlightBags(
+  baggedEntries = [],
+  { bestStackForward = true, strictWalkInIdentity = false, dedupeWalkInsByName } = {}
+) {
   const list = Array.isArray(baggedEntries) ? baggedEntries : [];
   if (!bestStackForward) {
     return {
@@ -77,8 +107,9 @@ export function mergeFlightBags(baggedEntries = [], { bestStackForward = true, s
   const surrendered = [];
   const seenNameFlights = new Map();
 
+  const effectiveStrict = dedupeWalkInsByName === false ? true : Boolean(strictWalkInIdentity);
   for (const entry of list) {
-    let key = resolveFlightEntryIdentityKey(entry, { strictWalkInIdentity });
+    let key = resolveFlightEntryIdentityKey(entry, { strictWalkInIdentity: effectiveStrict });
     if (key.startsWith('walkin_name:') && entry.tournament_id) {
       const flightSet = seenNameFlights.get(key) || new Set();
       if (flightSet.has(String(entry.tournament_id))) {
@@ -160,7 +191,7 @@ export default async function handler(req, res) {
     const sb = getSupabase();
     const { data: day2, error: d2Err } = await sb
       .from('commander_tournaments')
-      .select('id, venue_id, name, status, tournament_type, buyin_amount, bounty_amount, rebuy_amount, addon_amount, guaranteed_pool, actual_prizepool, settings')
+      .select('id, venue_id, name, status, tournament_type, buyin_amount, bounty_amount, rebuy_amount, addon_amount, current_entries, guaranteed_pool, actual_prizepool, settings')
       .eq('id', day2Id)
       .maybeSingle();
 
@@ -221,7 +252,7 @@ export default async function handler(req, res) {
     const { rows: existingDay2Entries } = await readAllPages(
       () => sb
         .from('commander_tournament_entries')
-        .select('id, player_id, player_name, player_phone, metadata')
+        .select('id, player_id, player_name, player_phone, status, metadata')
         .eq('tournament_id', day2Id)
         .neq('status', 'cancelled'),
       { maxRows: 50000 }
@@ -255,8 +286,8 @@ export default async function handler(req, res) {
           origin: 'bagged',
           from_flight_id: e.tournament_id,
           source_flight_id: e.tournament_id,
-          source_entry_id: e.id || null,
           source_flight_label: flightLabelById[e.tournament_id] || null,
+          source_entry_id: e.id || null,
           combined_into_day2: true,
           buyin_settlement: {
             source: 'flight_bag',
@@ -278,19 +309,90 @@ export default async function handler(req, res) {
       }
     }
 
-    const combinedEntriesCount = flights.reduce((s, f) => {
-      const fEntries = (allFlightEntries || []).filter((e) => String(e.tournament_id) === String(f.id)).length;
-      return s + Math.max(Number(f.current_entries) || 0, fEntries);
-    }, 0);
-    const pinnedDay2PrizePool = computeCombinedFlightPrizePool(flights, allFlightEntries, day2);
+    // Roll up cumulative total entries AND cumulative prize pool across all Day 1 flights
+    // (never collapsing Day 2 prize pool to NULL or survivors-only count).
+    const entriesByFlightId = new Map();
+    for (const row of allFlightEntries || []) {
+      const fid = String(row.tournament_id);
+      if (!entriesByFlightId.has(fid)) entriesByFlightId.set(fid, []);
+      entriesByFlightId.get(fid).push(row);
+    }
+
+    let combinedEntriesCount = 0;
+    let combinedPrizePool = 0;
+    const flightSummaries = flights.map((f) => {
+      const fRows = entriesByFlightId.get(String(f.id)) || [];
+      const fCounts = prizePoolCounts(fRows);
+      const flightEntries = Math.max(Number(f.current_entries) || 0, fCounts.entries);
+      combinedEntriesCount += flightEntries;
+
+      const explicitPool = Number(f.actual_prizepool);
+      let flightPool = Number.isFinite(explicitPool) && explicitPool > 0 ? explicitPool : 0;
+      if (!(flightPool > 0)) {
+        const effectiveFlight = {
+          ...day2,
+          ...f,
+          buyin_amount: f.buyin_amount ?? day2.buyin_amount ?? 0,
+          rebuy_amount: f.rebuy_amount ?? day2.rebuy_amount ?? 0,
+          addon_amount: f.addon_amount ?? day2.addon_amount ?? 0,
+          bounty_amount: f.bounty_amount ?? day2.bounty_amount ?? 0,
+          tournament_type: f.tournament_type || day2.tournament_type || null,
+        };
+        if (fCounts.entries >= flightEntries) {
+          flightPool = collectedPrizePool(effectiveFlight, fCounts);
+        } else {
+          const perEntryNet = Math.max(
+            0,
+            (Number(effectiveFlight.buyin_amount) || 0) - bountyPortionPerEntry(effectiveFlight)
+          );
+          const effectiveFlightCounts = {
+            ...fCounts,
+            entries: flightEntries,
+          };
+          flightPool = collectedPrizePool(effectiveFlight, effectiveFlightCounts) || (flightEntries * perEntryNet);
+        }
+      }
+      combinedPrizePool += Math.max(0, Number(flightPool) || 0);
+      return {
+        id: f.id,
+        flight_label: f.flight_label,
+        entries: flightEntries,
+        prizepool: Math.round((Math.max(0, Number(flightPool) || 0) + Number.EPSILON) * 100) / 100,
+      };
+    });
+
+    // Include any direct Day-2 entries that were not seeded from Day-1 flights
+    const directDay2Entries = (existingDay2Entries || []).filter(
+      (e) => !e?.metadata?.combined_into_day2 && e.status !== 'alternate'
+    );
+    const directDay2Count = directDay2Entries.length;
+    const directDay2Pool = directDay2Count > 0
+      ? collectedPrizePool(day2, prizePoolCounts(directDay2Entries))
+      : 0;
+
+    const totalCumulativeEntries = Math.max(
+      combinedEntriesCount + directDay2Count,
+      merged.advancing.length
+    );
+    const resolvedActualPrizePool = Math.round(
+      (Math.max(
+        combinedPrizePool + directDay2Pool,
+        computeCombinedFlightPrizePool(flights, allFlightEntries, day2),
+        Number(day2.actual_prizepool) || 0
+      ) + Number.EPSILON) * 100
+    ) / 100;
+    const pinnedDay2PrizePool = resolvedActualPrizePool;
+
     const avgStack = merged.advancing.length > 0 ? Math.round(merged.totalChips / merged.advancing.length) : 0;
     const updatedSettings = {
       ...(day2.settings && typeof day2.settings === 'object' ? day2.settings : {}),
-      combined_flights: flights.map((f) => ({ id: f.id, flight_label: f.flight_label, entries: f.current_entries || 0 })),
+      combined_flights: flightSummaries,
+      combined_entries_count: totalCumulativeEntries,
       combined_prizepool: pinnedDay2PrizePool,
       surrendered_duplicate_bags: merged.surrendered.map((s) => ({
         player_name: s.player_name,
         player_id: s.player_id || null,
+        member_id: s.metadata?.member_id || null,
         chips: s.chips,
         flight_label: flightLabelById[s.tournament_id] || null,
         min_cash_bonus: Number(duplicate_bag_bonus) || 0,
@@ -301,8 +403,8 @@ export default async function handler(req, res) {
     const { error: updErr } = await sb
       .from('commander_tournaments')
       .update({
-        current_entries: Math.max(combinedEntriesCount, merged.advancing.length),
-        players_remaining: merged.advancing.length,
+        current_entries: totalCumulativeEntries,
+        players_remaining: merged.advancing.length + directDay2Count,
         total_chips_in_play: merged.totalChips,
         average_stack: avgStack,
         actual_prizepool: pinnedDay2PrizePool,
@@ -322,6 +424,8 @@ export default async function handler(req, res) {
       targetName: day2.name,
       metadata: {
         flights_combined: flights.length,
+        cumulative_entries: totalCumulativeEntries,
+        cumulative_prizepool: resolvedActualPrizePool,
         advancing_players: merged.advancing.length,
         surrendered_bags: merged.surrendered.length,
         total_chips: merged.totalChips,
@@ -335,6 +439,7 @@ export default async function handler(req, res) {
       data: {
         day2_id: day2Id,
         flights_combined: flights.length,
+        cumulative_entries: totalCumulativeEntries,
         advancing_count: merged.advancing.length,
         inserted_count: toInsert.length,
         surrendered_bags: merged.surrendered.length,

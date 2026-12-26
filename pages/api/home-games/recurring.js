@@ -321,7 +321,7 @@ export default async function handler(req, res) {
 
       const { data: game, error: gameErr } = await supabase
         .from('commander_home_games')
-        .select('id, group_id, host_id, title, scheduled_date, start_time')
+        .select('id, group_id, host_id, title, scheduled_date, start_time, max_players, address_visible_to, settings')
         .eq('id', gameId)
         .maybeSingle();
 
@@ -430,16 +430,60 @@ export default async function handler(req, res) {
         });
       }
 
-      const promotion = selectNextWaitlistPromotion(allRsvps || []);
+      // H-34: Only trigger waitlist auto-promotion when the cancelled RSVP ACTUALLY vacated a
+      // confirmed seat (previousRsvp.response === 'yes' && previousRsvp.is_confirmed === true)
+      // AND current confirmed seats < max_players. When address_visible_to === 'approved' (default)
+      // or host-approval mode is active, promote to pending host confirmation (is_confirmed: false).
+      const vacatedConfirmedSeat =
+        targetRsvp.response === 'yes' && targetRsvp.is_confirmed === true;
+      const maxPlayers = Math.max(2, Number(game.max_players) || 9);
+      const currentConfirmedSeats = (allRsvps || []).filter(
+        (r) => r && r.response === 'yes' && r.is_confirmed === true
+      ).length;
+
+      let groupRequiresApproval = false;
+      if (game.group_id) {
+        const { data: grpRow, error: grpRowErr } = await supabase
+          .from('commander_home_groups')
+          .select('requires_approval')
+          .eq('id', game.group_id)
+          .maybeSingle();
+        if (grpRowErr) {
+          console.warn('[home-games/recurring] Group approval check warning:', grpRowErr.message || grpRowErr);
+        }
+        if (grpRow?.requires_approval === true) groupRequiresApproval = true;
+      }
+
+      const effectiveVisibility = String(game.address_visible_to || '').trim().toLowerCase() || 'approved';
+      const requiresHostApproval =
+        effectiveVisibility === 'approved' ||
+        game.settings?.require_host_approval === true ||
+        groupRequiresApproval;
+
+      const basePromotion = selectNextWaitlistPromotion(allRsvps || []);
+      const shouldPromote = Boolean(
+        vacatedConfirmedSeat && currentConfirmedSeats < maxPlayers && basePromotion.promoted
+      );
+      const promotion = shouldPromote
+        ? basePromotion
+        : {
+            promoted: null,
+            claim_expires_at: null,
+            claim_window_minutes: basePromotion.claim_window_minutes,
+            remaining_waitlist_count: (allRsvps || []).filter((r) => r?.response === 'waitlist').length,
+          };
       let pushResult = { sent: 0, skipped: 'no_promotion' };
 
       if (promotion.promoted) {
-        const promoMsg = `[Auto-Promoted | Claim By ${promotion.claim_expires_at}]`;
+        const nextConfirmed = !requiresHostApproval;
+        const promoMsg = requiresHostApproval
+          ? `[Auto-Promoted Pending Host Approval | Claim By ${promotion.claim_expires_at}]`
+          : `[Auto-Promoted | Claim By ${promotion.claim_expires_at}]`;
         const { error: promoErr } = await supabase
           .from('commander_home_rsvps')
           .update({
             response: 'yes',
-            is_confirmed: true,
+            is_confirmed: nextConfirmed,
             message: promoMsg,
             updated_at: nowIso,
           })
@@ -456,17 +500,27 @@ export default async function handler(req, res) {
           });
         }
 
+        promotion.promoted = {
+          ...promotion.promoted,
+          response: 'yes',
+          is_confirmed: nextConfirmed,
+          pending_host_approval: requiresHostApproval,
+        };
+
         // Non-blocking WebPush notification to promoted player
         pushResult = await sendWebPushToPlayer(supabase, {
           playerId: promotion.promoted.user_id,
           payload: {
             title: `Seat Opened: ${game.title || 'Home Game'}`,
-            body: `You Were Promoted From The Waitlist! Claim Your Seat Within ${promotion.claim_window_minutes} Minutes.`,
+            body: requiresHostApproval
+              ? 'A Seat Opened! Your Waitlist Spot Was Promoted Pending Host Confirmation.'
+              : `You Were Promoted From The Waitlist! Claim Your Seat Within ${promotion.claim_window_minutes} Minutes.`,
             tag: `home-game-promote-${game.id}`,
             data: {
               type: 'home_game_waitlist_promoted',
               game_id: game.id,
               claim_expires_at: promotion.claim_expires_at,
+              pending_host_approval: requiresHostApproval,
             },
           },
         });

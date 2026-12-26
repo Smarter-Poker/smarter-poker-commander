@@ -47,6 +47,81 @@ import {
   nextUpdatedAt,
   sendConcurrentModification,
 } from '../../../../src/lib/commander/optimisticConcurrency';
+import { withoutReconnect } from '../../../../src/lib/commander/tvReconnect';
+
+export const MAX_RECONNECT_FUTURE_SKEW_MS = 300_000;
+
+/**
+ * H-35: Reject/strip raw staff writes to `config.telemetry.reconnect` (and pairing
+ * secrets) and reject any future `reconnect.at` timestamp (> nowMs + 300_000) so no
+ * caller can plant a year-2099 persistent TV reconnect backdoor via PATCH.
+ */
+export function sanitizeStaffDisplayConfigWrite(rawConfig, existingConfig, nowMs = Date.now()) {
+  if (rawConfig === null) return { ok: true, config: {} };
+  if (typeof rawConfig !== 'object' || Array.isArray(rawConfig) || JSON.stringify(rawConfig).length > 4000) {
+    return { ok: false, error: 'Invalid Display Config' };
+  }
+
+  const existingObj = existingConfig && typeof existingConfig === 'object' && !Array.isArray(existingConfig)
+    ? existingConfig
+    : {};
+  const existingTele = existingObj.telemetry && typeof existingObj.telemetry === 'object' && !Array.isArray(existingObj.telemetry)
+    ? existingObj.telemetry
+    : null;
+  const existingReconnect = existingTele?.reconnect && typeof existingTele.reconnect === 'object'
+    ? existingTele.reconnect
+    : null;
+
+  if (rawConfig.telemetry !== undefined && rawConfig.telemetry !== null) {
+    if (typeof rawConfig.telemetry !== 'object' || Array.isArray(rawConfig.telemetry)) {
+      return { ok: false, error: 'Invalid Display Telemetry Config' };
+    }
+    if (Object.prototype.hasOwnProperty.call(rawConfig.telemetry, 'reconnect') && rawConfig.telemetry.reconnect !== undefined) {
+      const rec = rawConfig.telemetry.reconnect;
+      if (!rec || typeof rec !== 'object' || Array.isArray(rec)) {
+        return { ok: false, error: 'Direct Display Reconnect Key Writes Are Forbidden' };
+      }
+      if (rec.at !== undefined) {
+        const atMs = typeof rec.at === 'number' ? rec.at : Date.parse(String(rec.at));
+        if (!Number.isFinite(atMs) || atMs > nowMs + MAX_RECONNECT_FUTURE_SKEW_MS) {
+          return { ok: false, error: 'Reconnect Timestamp Cannot Exceed Current Time' };
+        }
+      }
+      if (
+        !existingReconnect
+        || typeof rec.h !== 'string'
+        || rec.h !== existingReconnect.h
+        || String(rec.at ?? '') !== String(existingReconnect.at ?? '')
+      ) {
+        return { ok: false, error: 'Direct Display Reconnect Key Writes Are Forbidden' };
+      }
+    }
+  }
+
+  const cleaned = { ...rawConfig };
+  delete cleaned.poll_secret_hash;
+  delete cleaned.pair_code;
+
+  if (cleaned.telemetry && typeof cleaned.telemetry === 'object' && !Array.isArray(cleaned.telemetry)) {
+    const { reconnect: _strippedReconnect, ...restTele } = cleaned.telemetry;
+    cleaned.telemetry = { ...restTele };
+  }
+
+  // Preserve an existing heartbeat-minted reconnect hash ONLY if its stored timestamp is valid & non-future.
+  if (existingReconnect && typeof existingReconnect.h === 'string' && /^[0-9a-f]{64}$/.test(existingReconnect.h)) {
+    const exAtMs = typeof existingReconnect.at === 'number'
+      ? existingReconnect.at
+      : Date.parse(String(existingReconnect.at || ''));
+    if (Number.isFinite(exAtMs) && exAtMs <= nowMs + MAX_RECONNECT_FUTURE_SKEW_MS) {
+      cleaned.telemetry = {
+        ...(cleaned.telemetry && typeof cleaned.telemetry === 'object' ? cleaned.telemetry : {}),
+        reconnect: { h: existingReconnect.h, at: new Date(exAtMs).toISOString() },
+      };
+    }
+  }
+
+  return { ok: true, config: cleaned };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -266,11 +341,13 @@ async function handleGet(req, res, deviceId, staff) {
       }
     }
 
+    const safeConfigForCaller = staff?.isTvDevice ? evaluated.config : withoutReconnect(evaluated.config);
     return res.status(200).json({
       success: true,
       data: {
         display: {
           ...evaluated,
+          config: safeConfigForCaller,
           failover_primary_audio: Boolean(evaluated.failover_primary_audio),
           time_zone: timeZone,
         },
@@ -401,10 +478,11 @@ async function handlePatch(req, res, deviceId, staff) {
       updates.rotation_interval = Math.min(300, Math.max(5, Number(rotation_interval) || 30));
     }
     if (config !== undefined) {
-      if (config !== null && (typeof config !== 'object' || Array.isArray(config) || JSON.stringify(config).length > 4000)) {
-        return bad('Invalid Display Config');
+      const sanitizedCfg = sanitizeStaffDisplayConfigWrite(config, existing.config, Date.now());
+      if (!sanitizedCfg.ok) {
+        return bad(sanitizedCfg.error);
       }
-      updates.config = config;
+      updates.config = sanitizedCfg.config;
     }
 
     // 2026-12-11 (lane 2): the schedule, the saved standard screen and the
@@ -1069,7 +1147,10 @@ async function handlePatch(req, res, deviceId, staff) {
     return res.status(200).json({
       success: true,
       data: {
-        display,
+        display: {
+          ...display,
+          config: withoutReconnect(display.config),
+        },
         ...(isUnpairStick ? { unpaired: true } : {}),
         ...(isCloneFrom && clonedSourceId ? { cloned_from: clonedSourceId } : {}),
       }

@@ -15,6 +15,181 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 
 const MARKETPLACE_DEALER_WRITE_ROLES = ['owner', 'manager', 'floor', 'gm', 'admin', 'dualrate'];
+const MAX_DEALER_PAYLOAD_BYTES = 8000;
+const MAX_AVATAR_URL_LEN = 500;
+const BASIC_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function isBlockedAvatarHost(hostname) {
+  const host = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (
+    host === 'localhost'
+    || host === '0.0.0.0'
+    || host === '::1'
+    || host.endsWith('.local')
+    || host.endsWith('.internal')
+    || host.endsWith('.localhost')
+  ) {
+    return true;
+  }
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+  }
+  if (host.includes(':')) return true;
+  return !host.includes('.');
+}
+
+export function isSafeHttpsAvatarUrl(raw) {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_AVATAR_URL_LEN) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (isBlockedAvatarHost(parsed.hostname)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function validateDealerMarketplacePayload(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, code: 'VALIDATION_ERROR', message: 'Invalid Request Payload' };
+  }
+  let serializedLen = 0;
+  try {
+    serializedLen = JSON.stringify(body).length;
+  } catch {
+    return { ok: false, code: 'VALIDATION_ERROR', message: 'Invalid Request Payload' };
+  }
+  if (serializedLen > MAX_DEALER_PAYLOAD_BYTES) {
+    return { ok: false, code: 'PAYLOAD_TOO_LARGE', message: 'Dealer Profile Payload Exceeds Maximum Size' };
+  }
+
+  for (const avatarKey of ['avatar_url', 'photo_url']) {
+    const rawAvatar = body[avatarKey];
+    if (rawAvatar !== undefined && rawAvatar !== null && rawAvatar !== '') {
+      if (!isSafeHttpsAvatarUrl(rawAvatar)) {
+        return {
+          ok: false,
+          code: 'INVALID_AVATAR_URL',
+          message: 'Avatar URL Must Be A Valid Public HTTPS URL (Max 500 Characters)',
+        };
+      }
+    }
+  }
+
+  const rawName = typeof body.name === 'string' ? body.name.trim() : '';
+  if (!rawName || body.service_area == null || body.games_offered == null) {
+    return {
+      ok: false,
+      code: 'MISSING_FIELDS',
+      message: 'Name, Service Area, And Games Offered Are Required',
+    };
+  }
+  if (rawName.length > 80) {
+    return { ok: false, code: 'VALIDATION_ERROR', message: 'Dealer Name Must Be At Most 80 Characters' };
+  }
+
+  const rawAreas = Array.isArray(body.service_area) ? body.service_area : [body.service_area];
+  if (rawAreas.length === 0 || rawAreas.length > 20) {
+    return { ok: false, code: 'VALIDATION_ERROR', message: 'Service Area Must Contain 1 To 20 Entries' };
+  }
+  const cleanAreas = [];
+  for (const item of rawAreas) {
+    if (typeof item !== 'string' || !item.trim() || item.trim().length > 60) {
+      return { ok: false, code: 'VALIDATION_ERROR', message: 'Each Service Area Must Be 1 To 60 Characters' };
+    }
+    cleanAreas.push(item.trim());
+  }
+
+  const rawGames = Array.isArray(body.games_offered) ? body.games_offered : [body.games_offered];
+  if (rawGames.length === 0 || rawGames.length > 20) {
+    return { ok: false, code: 'VALIDATION_ERROR', message: 'Games Offered Must Contain 1 To 20 Entries' };
+  }
+  const cleanGames = [];
+  for (const item of rawGames) {
+    if (typeof item !== 'string' || !item.trim() || item.trim().length > 40) {
+      return { ok: false, code: 'VALIDATION_ERROR', message: 'Each Game Offered Must Be 1 To 40 Characters' };
+    }
+    cleanGames.push(item.trim());
+  }
+
+  let cleanHourlyRate = null;
+  if (body.hourly_rate !== undefined && body.hourly_rate !== null && body.hourly_rate !== '') {
+    const rate = Number(body.hourly_rate);
+    if (typeof body.hourly_rate === 'boolean' || !Number.isFinite(rate) || rate < 0 || rate > 10000) {
+      return { ok: false, code: 'VALIDATION_ERROR', message: 'Hourly Rate Must Be Between 0 And 10000' };
+    }
+    cleanHourlyRate = Math.round(rate * 100) / 100;
+  }
+
+  let cleanExperience = null;
+  if (body.experience_years !== undefined && body.experience_years !== null && body.experience_years !== '') {
+    const yrs = Number(body.experience_years);
+    if (typeof body.experience_years === 'boolean' || !Number.isFinite(yrs) || yrs < 0 || yrs > 80) {
+      return { ok: false, code: 'VALIDATION_ERROR', message: 'Experience Years Must Be Between 0 And 80' };
+    }
+    cleanExperience = Math.round(yrs * 10) / 10;
+  }
+
+  let cleanBio = '';
+  if (body.bio !== undefined && body.bio !== null) {
+    if (typeof body.bio !== 'string' || body.bio.length > 1000) {
+      return { ok: false, code: 'VALIDATION_ERROR', message: 'Bio Must Be At Most 1000 Characters' };
+    }
+    cleanBio = body.bio.trim();
+  }
+
+  let cleanDaysLabel = '';
+  if (body.available_days !== undefined && body.available_days !== null && body.available_days !== '') {
+    if (Array.isArray(body.available_days)) {
+      if (body.available_days.length > 7 || body.available_days.some((d) => typeof d !== 'string' || d.trim().length > 20)) {
+        return { ok: false, code: 'VALIDATION_ERROR', message: 'Available Days Must Contain At Most 7 Valid Entries' };
+      }
+      cleanDaysLabel = body.available_days.map((d) => d.trim()).filter(Boolean).join(', ');
+    } else if (typeof body.available_days === 'string' && body.available_days.length <= 120) {
+      cleanDaysLabel = body.available_days.trim();
+    } else {
+      return { ok: false, code: 'VALIDATION_ERROR', message: 'Available Days Exceeds Maximum Length' };
+    }
+  }
+
+  if (body.contact_email !== undefined && body.contact_email !== null && body.contact_email !== '') {
+    if (typeof body.contact_email !== 'string' || body.contact_email.length > 254 || !BASIC_EMAIL_RE.test(body.contact_email.trim())) {
+      return { ok: false, code: 'VALIDATION_ERROR', message: 'Invalid Contact Email' };
+    }
+  }
+
+  if (body.contact_phone !== undefined && body.contact_phone !== null && body.contact_phone !== '') {
+    if (typeof body.contact_phone !== 'string' || body.contact_phone.length > 32) {
+      return { ok: false, code: 'VALIDATION_ERROR', message: 'Contact Phone Must Be At Most 32 Characters' };
+    }
+  }
+
+  const bioParts = [cleanBio];
+  if (cleanExperience !== null) bioParts.push(`Experience: ${cleanExperience} yrs`);
+  if (cleanDaysLabel) bioParts.push(`Availability: ${cleanDaysLabel}`);
+  const mergedBio = bioParts.filter(Boolean).join(' | ').slice(0, 1200) || null;
+
+  return {
+    ok: true,
+    cleaned: {
+      name: rawName,
+      service_area: cleanAreas,
+      hourly_rate: cleanHourlyRate,
+      games_offered: cleanGames,
+      bio: mergedBio,
+    },
+  };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -107,8 +282,15 @@ async function listVenueBookings(req, res, staff) {
 
 async function updateVenueBooking(req, res, staff) {
   try {
-    const { booking_id, status } = req.body || {};
-    if (!booking_id) {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    if (JSON.stringify(body).length > MAX_DEALER_PAYLOAD_BYTES) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request Payload Exceeds Maximum Size' }
+      });
+    }
+    const { booking_id, status } = body;
+    if (!booking_id || typeof booking_id !== 'string' || booking_id.trim().length > 64) {
       return res.status(400).json({
         success: false,
         error: { code: 'MISSING_FIELDS', message: 'Booking ID Required' }
@@ -190,11 +372,13 @@ async function listDealers(req, res) {
       .range(parsedOffset, parsedOffset + parsedLimit - 1);
 
     if (area) {
-      query = query.contains('service_area', [area]);
+      const safeArea = String(area).trim().slice(0, 60);
+      if (safeArea) query = query.contains('service_area', [safeArea]);
     }
 
     if (game) {
-      query = query.contains('games_offered', [game]);
+      const safeGame = String(game).trim().slice(0, 40);
+      if (safeGame) query = query.contains('games_offered', [safeGame]);
     }
 
     if (min_rating) {
@@ -249,22 +433,11 @@ async function registerDealer(req, res, staff) {
       });
     }
 
-    const {
-      name,
-      service_area,
-      hourly_rate,
-      games_offered,
-      experience_years,
-      bio,
-      available_days,
-      contact_email,
-      contact_phone
-    } = req.body || {};
-
-    if (!name || !service_area || !games_offered) {
+    const validated = validateDealerMarketplacePayload(req.body);
+    if (!validated.ok) {
       return res.status(400).json({
         success: false,
-        error: { code: 'MISSING_FIELDS', message: 'Name, Service Area, And Games Offered Are Required' }
+        error: { code: validated.code, message: validated.message }
       });
     }
 
@@ -290,24 +463,15 @@ async function registerDealer(req, res, staff) {
       });
     }
 
-    const bioParts = [bio ? String(bio).trim() : ''];
-    if (experience_years != null && Number.isFinite(Number(experience_years))) {
-      bioParts.push(`Experience: ${Number(experience_years)} yrs`);
-    }
-    if (available_days) {
-      bioParts.push(`Availability: ${Array.isArray(available_days) ? available_days.join(', ') : String(available_days)}`);
-    }
-    const mergedBio = bioParts.filter(Boolean).join(' | ') || null;
-
     const { data: dealer, error } = await getSupabase()
       .from('commander_dealer_marketplace')
       .insert({
         dealer_id: dealerIdentityId,
-        name: String(name).trim(),
-        service_area: Array.isArray(service_area) ? service_area : [String(service_area)],
-        hourly_rate: hourly_rate != null ? Number(hourly_rate) : null,
-        games_offered: Array.isArray(games_offered) ? games_offered : [String(games_offered)],
-        bio: mergedBio,
+        name: validated.cleaned.name,
+        service_area: validated.cleaned.service_area,
+        hourly_rate: validated.cleaned.hourly_rate,
+        games_offered: validated.cleaned.games_offered,
+        bio: validated.cleaned.bio,
         status: 'active',
         verified: false
       })

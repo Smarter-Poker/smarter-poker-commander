@@ -45,6 +45,8 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { seatWaitlistAtomic } from '../../../src/lib/commander/seatWaitlistAtomic';
+import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
+import { enforceVenueAdmissionGates } from '../sessions/index';
 import {
   resolveTableTabletCaller,
   denyWrongDeviceTable,
@@ -379,12 +381,12 @@ export default async function handler(req, res) {
         waitlistId
           ? supabase
             .from('commander_waitlist')
-            .select('id, venue_id, player_id, player_name, game_id, game_type, stakes, status, notes, call_expires_at, hold_expires_at, last_called_at')
+            .select('id, venue_id, player_id, player_name, player_phone, game_id, game_type, stakes, status, notes, call_expires_at, hold_expires_at, last_called_at')
             .eq('id', waitlistId)
             .maybeSingle()
           : supabase
             .from('commander_waitlist')
-            .select('id, venue_id, player_id, player_name, game_id, game_type, stakes, status, notes, call_expires_at, hold_expires_at, last_called_at')
+            .select('id, venue_id, player_id, player_name, player_phone, game_id, game_type, stakes, status, notes, call_expires_at, hold_expires_at, last_called_at')
             .eq('venue_id', venueId)
             .eq('status', 'called')
             .limit(100),
@@ -617,6 +619,46 @@ export default async function handler(req, res) {
             code: 'SEAT_OCCUPIED',
             error: 'Seat Is Already Occupied Or Has An Active Timed Session',
           });
+        }
+
+        // Responsible Gaming + Membership / Texas Prepaid Card-Time Gate (H-29)
+        const holdPlayerId = waitlistRow?.player_id || gameSeat?.player_id || null;
+        const holdMemberId = tableSeat?.member_id || null;
+        const holdPlayerPhone = waitlistRow?.player_phone || null;
+        if (holdMemberId) {
+          const admissionBlocked = await enforceVenueAdmissionGates(supabase, res, {
+            venueId,
+            playerId: holdPlayerId,
+            memberId: holdMemberId,
+            playerPhone: holdPlayerPhone,
+          });
+          if (admissionBlocked) return;
+        } else if (holdPlayerId || holdPlayerPhone) {
+          const exclusionCheck = await checkPlayerSelfExclusion(supabase, {
+            venueId,
+            playerId: holdPlayerId,
+            memberId: null,
+            playerPhone: holdPlayerPhone,
+          });
+          if (exclusionCheck.excluded) {
+            return res.status(403).json({
+              success: false,
+              code: 'SELF_EXCLUDED',
+              error: {
+                code: 'SELF_EXCLUDED',
+                message: 'Player Has An Active Self-Exclusion And Cannot Check In At This Time.',
+                exclusion_type: exclusionCheck.exclusion_type,
+                expires_at: exclusionCheck.expires_at,
+              },
+            });
+          }
+          if (exclusionCheck.unavailable) {
+            return res.status(503).json({
+              success: false,
+              code: 'EXCLUSION_CHECK_UNAVAILABLE',
+              error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
+            });
+          }
         }
 
         let effectiveSeatedAt = nowIso;

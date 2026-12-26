@@ -16,7 +16,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import * as commanderAuth from '../../../../src/lib/commander/auth';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
-import { hasRole, MANAGER_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { CASHIER_VIEW_ROLES, denyUnlessRole, hasRole, MANAGER_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { memberRowFor } from '../../../../src/lib/commander/memberPrivacy';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -101,7 +101,7 @@ function getSupabase() {
 
 export function generateVenueScopedQrCode(venueId) {
   const cleanVenue = String(venueId ?? '').replace(/[^A-Za-z0-9]/g, '') || '0';
-  const suffix = crypto.randomBytes(4).toString('hex').toUpperCase();
+  const suffix = crypto.randomBytes(8).toString('hex').toUpperCase();
   return `CMD-${cleanVenue}-${suffix}`;
 }
 
@@ -148,6 +148,7 @@ export default async function handler(req, res) {
     const nowIso = new Date().toISOString();
 
     if (action === 'record_print') {
+      if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Printing Member Cards')) return;
       const safeCopies = Math.max(1, Math.min(5, Math.round(Number(copies) || 1)));
       const nextCount = (Number(member.card_print_count) || 0) + safeCopies;
 

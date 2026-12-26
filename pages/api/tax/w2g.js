@@ -15,7 +15,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, isDateKey, yearOfKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
-import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import { CASHIER_VIEW_ROLES, denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
@@ -33,6 +33,7 @@ import {
 } from '../../../src/lib/commander/irsEfileExport';
 
 const W2G_WRITE_ROLES = Object.freeze(['owner', 'manager', 'admin', 'gm']);
+const W2G_READ_ROLES = Object.freeze([...MANAGER_ROLES, 'gm', 'cashier']);
 
 function hasW2gWriteRole(staff) {
   return W2G_WRITE_ROLES.includes(String(staff?.role || '').trim().toLowerCase());
@@ -115,8 +116,9 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
-    // Winner tax records (names, amounts, withholding) are cage paperwork.
     if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Tax Records')) return;
+    // H-14: Restrict W-2G winner tax records strictly to MANAGER_ROLES / gm / cashier (never floor/dualrate/dealer/brush)
+    if (denyUnlessRole(res, staff, W2G_READ_ROLES, 'Tax Records')) return;
 
     if (req.method === 'GET') return listTaxEvents(req, res, staff);
     if (req.method === 'POST') {

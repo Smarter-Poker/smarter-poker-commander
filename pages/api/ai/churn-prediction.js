@@ -19,12 +19,32 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
-  getExcludedPlayerIdsForVenue,
   evaluateMemberExclusionRecord,
+  getExcludedPlayerIdsForVenue,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../src/lib/commander/selfExclusionGuard';
 import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 import { isActiveVoluntaryLimit } from '../../../src/lib/commander/rgSuppression';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CSV_FORMULA_PREFIX_RE = /^\s*[=+\-@\t\r]/;
+
+export function escapeCsvCell(val) {
+  if (val === null || val === undefined) return '';
+  const raw = String(val);
+  const safe = CSV_FORMULA_PREFIX_RE.test(raw) ? `'${raw}` : raw;
+  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== raw) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+function isDisqualifiedMemberRow(member, nowMs) {
+  if (!member || typeof member !== 'object') return false;
+  if (isLawfullyErasedMember(member)) return true;
+  const verdict = evaluateMemberExclusionRecord({ member, nowMs });
+  return Boolean(verdict.excluded);
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -212,14 +232,18 @@ export default async function handler(req, res) {
       const historyStart = new Date(now.getTime() - CHURN_HISTORY_DAYS * 86400000).toISOString();
 
       // Fail-closed Responsible Gaming self-exclusion & voluntary limit suppression
-      let excludedSet;
+      let excludedIdSet;
       try {
-        excludedSet = new Set((await getExcludedPlayerIdsForVenue(sb, venue_id)).map(String));
+        const excludedIds = await getExcludedPlayerIdsForVenue(sb, venue_id, now.getTime());
+        excludedIdSet = new Set((excludedIds || []).map(String));
       } catch (exclErr) {
-        console.error('[ai/churn-prediction] Self-exclusion lookup failed:', exclErr?.message || exclErr);
+        console.error('[ai/churn-prediction] self-exclusion registry unavailable:', exclErr?.message || exclErr);
         return res.status(503).json({
           success: false,
-          error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
+          error: {
+            code: 'EXCLUSION_CHECK_UNAVAILABLE',
+            message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+          },
         });
       }
 
@@ -272,12 +296,17 @@ export default async function handler(req, res) {
       const members = Array.isArray(membersRes?.data) ? membersRes.data : [];
       const outreachLogs = Array.isArray(outreachRes?.data) ? outreachRes.data : [];
 
-      // Index members by member_id AND by linked user_id
+      const nowMs = now.getTime();
+      // Index members by member_id AND by linked user_id, recording disqualified IDs
       const memberById = new Map();
       const memberByUserId = new Map();
       for (const m of members) {
         if (m.id) memberById.set(String(m.id), m);
         if (m.user_id) memberByUserId.set(String(m.user_id), m);
+        if (isDisqualifiedMemberRow(m, nowMs)) {
+          if (m.id) excludedIdSet.add(String(m.id));
+          if (m.user_id) excludedIdSet.add(String(m.user_id));
+        }
       }
 
       // Index outreach / snooze logs by player_id or member_id
@@ -353,9 +382,11 @@ export default async function handler(req, res) {
         });
       }
 
-      // Batch fetch ALL profile names/contacts in chunks of 200 (never truncated at 100!)
+      // Batch fetch ALL profile names/contacts in chunks of 200 (strictly valid linked UUIDs only — never null/non-UUID walk-ins!)
       const allPlayerIds = [...new Set(
-        [...entityMap.values()].map(e => e.player_id).filter(Boolean)
+        [...entityMap.values()]
+          .map(e => (e.player_id && UUID_RE.test(String(e.player_id)) ? String(e.player_id) : ''))
+          .filter(Boolean)
       )];
       const profileMap = new Map();
       for (let i = 0; i < allPlayerIds.length; i += 200) {
@@ -374,21 +405,30 @@ export default async function handler(req, res) {
 
       const predictions = [];
       for (const entity of entityMap.values()) {
-        if (entity.player_id && (excludedSet.has(String(entity.player_id)) || voluntaryLimitIds.has(String(entity.player_id)))) {
+        if (entity.player_id && (excludedIdSet.has(String(entity.player_id)) || voluntaryLimitIds.has(String(entity.player_id)))) {
           continue;
         }
-        if (entity.member_id && (excludedSet.has(String(entity.member_id)) || voluntaryLimitIds.has(String(entity.member_id)))) {
+        if (entity.member_id && (excludedIdSet.has(String(entity.member_id)) || voluntaryLimitIds.has(String(entity.member_id)))) {
           continue;
         }
-        const member = entity.member_id ? memberById.get(String(entity.member_id)) : null;
-        if (member && (isLawfullyErasedMember(member) || evaluateMemberExclusionRecord({ member }).excluded)) {
+        const member = entity.member_id
+          ? memberById.get(String(entity.member_id))
+          : (entity.player_id ? memberByUserId.get(String(entity.player_id)) : null);
+        if (member && (
+          isDisqualifiedMemberRow(member, nowMs)
+          || (member.id && (excludedIdSet.has(String(member.id)) || voluntaryLimitIds.has(String(member.id))))
+          || (member.user_id && (excludedIdSet.has(String(member.user_id)) || voluntaryLimitIds.has(String(member.user_id))))
+        )) {
           continue;
         }
 
         const scored = computePlayerChurnRisk(entity.sessions, now);
         if (!scored) continue;
 
-        const profile = entity.player_id ? profileMap.get(String(entity.player_id)) : null;
+        const validLinkedProfileId = entity.player_id && UUID_RE.test(String(entity.player_id))
+          ? String(entity.player_id)
+          : null;
+        const profile = validLinkedProfileId ? profileMap.get(validLinkedProfileId) : null;
         const memberFullName = member
           ? [member.first_name, member.last_name].filter(Boolean).join(' ').trim()
           : '';
@@ -401,13 +441,13 @@ export default async function handler(req, res) {
 
         const outreach =
           (entity.member_id && outreachByKey.get(`m:${entity.member_id}`)) ||
-          (entity.player_id && outreachByKey.get(`p:${entity.player_id}`)) ||
+          (validLinkedProfileId && outreachByKey.get(`p:${validLinkedProfileId}`)) ||
           null;
 
         predictions.push({
-          player_id: entity.player_id || `member:${entity.member_id}`,
-          profile_id: entity.player_id || null,
-          member_id: entity.member_id || null,
+          player_id: validLinkedProfileId || `member:${entity.member_id}`,
+          profile_id: profile ? validLinkedProfileId : null,
+          member_id: entity.member_id || member?.id || null,
           player_name: playerName,
           phone: member?.phone || profile?.phone || null,
           email: member?.email || profile?.email || null,
@@ -423,6 +463,36 @@ export default async function handler(req, res) {
 
       predictions.sort((a, b) => b.risk_score - a.risk_score || b.days_since_visit - a.days_since_visit);
 
+      const slicedPredictions = predictions.slice(0, parsedLimit);
+
+      if (String(req.query?.format || '').toLowerCase() === 'csv') {
+        const header = [
+          'Player ID', 'Member ID', 'Player Name', 'Phone', 'Email', 'Tier',
+          'Risk', 'Risk Score', 'Days Since Visit', 'Avg Gap Days', 'Total Sessions', 'Factors',
+        ];
+        const csvLines = [
+          header.map(escapeCsvCell).join(','),
+          ...slicedPredictions.map((p) => [
+            p.player_id || '',
+            p.member_id || '',
+            p.player_name || '',
+            p.phone || '',
+            p.email || '',
+            p.membership_tier || '',
+            p.risk || '',
+            p.risk_score ?? 0,
+            p.days_since_visit ?? 0,
+            p.avg_gap_days ?? 0,
+            p.total_sessions ?? 0,
+            Array.isArray(p.factors) ? p.factors.join('; ') : '',
+          ].map(escapeCsvCell).join(',')),
+        ];
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Disposition', `attachment; filename="churn_predictions_${venue_id}.csv"`);
+        return res.status(200).send(csvLines.join('\n'));
+      }
+
       const summary = {
         total_players_analyzed: predictions.length,
         high_risk: predictions.filter(p => p.risk === 'high').length,
@@ -436,7 +506,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         data: {
-          predictions: predictions.slice(0, parsedLimit),
+          predictions: slicedPredictions,
           summary,
           history_days: CHURN_HISTORY_DAYS,
           generated_at: now.toISOString(),

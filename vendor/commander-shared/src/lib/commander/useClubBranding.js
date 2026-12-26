@@ -12,6 +12,19 @@ import { LEGACY_BRANDING_CACHE_KEY as LEGACY_CACHE_KEY, brandingCacheKeyForVenue
 export { brandingCacheKeyForVenue };
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
+export function sanitizeLogoUrl(rawUrl) {
+    if (typeof rawUrl !== 'string') return null;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.length > 2048) return null;
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+    try {
+        const parsed = new URL(trimmed);
+        return parsed.protocol === 'https:' ? parsed.toString() : null;
+    } catch {
+        return null;
+    }
+}
+
 function readStaffSnapshot() {
     try {
         if (typeof localStorage === 'undefined') return {};
@@ -35,7 +48,7 @@ export default function useClubBranding() {
             const key = brandingCacheKeyForVenue(staff.venue_id);
             const cached = JSON.parse(localStorage.getItem(key) || '{}');
             if (cached.logo_url !== undefined) {
-                setLogoUrl(cached.logo_url || null);
+                setLogoUrl(sanitizeLogoUrl(cached.logo_url));
             } else {
                 setLogoUrl(null);
             }
@@ -58,7 +71,7 @@ export default function useClubBranding() {
 
             if (!force && cached.fetched_at && (now - cached.fetched_at) < CACHE_TTL) {
                 if (cached.logo_url !== undefined) {
-                    setLogoUrl(cached.logo_url || null);
+                    setLogoUrl(sanitizeLogoUrl(cached.logo_url));
                     setClubName(staff.venue_name || cached.venue_name || 'Poker Room');
                     setIsLoading(false);
                     return;
@@ -69,7 +82,7 @@ export default function useClubBranding() {
             const json = await res.json();
 
             if (json.success && json.data) {
-                const url = json.data.club_logo_url || null;
+                const url = sanitizeLogoUrl(json.data.club_logo_url);
                 const resolvedName = staff.venue_name || json.data.venue_name || 'Poker Room';
                 const writeKey = brandingCacheKeyForVenue(staff.venue_id || json.data.venue_id);
                 setLogoUrl(url);

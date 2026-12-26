@@ -56,7 +56,9 @@ export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
 
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
@@ -200,10 +202,19 @@ export default async function handler(req, res) {
           // "I'm Here" proves itself by GPS, which needs the room's coordinates.
           // Without them the page sends the player to the desk instead.
           ...(canCheckInHere && !place?.error ? { gps_checkin_available: Boolean(venueCoordinates(place?.data)) } : {}) };
-        if (isVenueStaff || isOwnEntry) {
+        if (isVenueStaff) {
           return res.status(200).json({
             success: true,
             data: { ...data, ...nextStep, call_timeout: callTimeoutMinutes },
+            queue_position: queuePosition
+          });
+        }
+        if (isOwnEntry) {
+          // M-11: Strip internal floor/staff notes from player-facing responses
+          const { notes: _staffNotes, ...playerOwnData } = data;
+          return res.status(200).json({
+            success: true,
+            data: { ...playerOwnData, ...nextStep, call_timeout: callTimeoutMinutes },
             queue_position: queuePosition
           });
         }

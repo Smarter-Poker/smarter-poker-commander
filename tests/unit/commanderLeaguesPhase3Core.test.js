@@ -302,6 +302,17 @@ describe('3. RG self-exclusion marketing protection, playoff stage & regional ro
   it('aggregates parent + feeder leagues in loadRegionalCircuitStandings while excluding practice leagues', async () => {
     const fakeSb = {
       from(table) {
+        if (table === 'commander_self_exclusions') {
+          const exQ = {
+            select: () => exQ,
+            is: () => exQ,
+            or: () => exQ,
+            gt: () => exQ,
+            order: () => exQ,
+            limit: async () => ({ data: [], error: null }),
+          };
+          return exQ;
+        }
         if (table === 'commander_leagues') {
           let isParent = false;
           const q = {
@@ -309,7 +320,9 @@ describe('3. RG self-exclusion marketing protection, playoff stage & regional ro
             eq: (col, val) => { if (col === 'id' && val === 'L-parent') isParent = true; return q; },
             neq: () => q,
             maybeSingle: async () => ({
-              data: isParent ? { id: 'L-parent', name: 'Texas Circuit', season: '2026', scoring_system: { formula_type: 'placement_table' } } : null,
+              data: isParent
+                ? { id: 'L-parent', name: 'Texas Circuit', venue_id: 101, venues: [101], season: '2026', scoring_system: { formula_type: 'placement_table' } }
+                : null,
               error: null,
             }),
             limit: async () => ({

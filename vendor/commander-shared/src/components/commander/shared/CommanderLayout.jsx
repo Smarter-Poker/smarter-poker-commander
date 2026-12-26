@@ -331,6 +331,15 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
     // stripped, so '/commander/settings#x' matched no sensitive route and the
     // PIN gate never asked: any gated page opened by adding a hash.
     const path = router.asPath.split(/[?#]/)[0];
+    // Kiosk confinement: while a walk-up player kiosk lock is active on this
+    // browser, refuse every route outside /commander/kiosk and bounce back.
+    try {
+      if (localStorage.getItem('commander_kiosk_locked') === '1' && path !== '/commander/kiosk') {
+        blockRoute();
+        router.replace('/commander/kiosk?lock=1').catch(() => {});
+        return undefined;
+      }
+    } catch (_) { /* storage unavailable */ }
     if (path === '/commander/dashboard' || path === '/commander/login' || path === '/commander') {
       setGateStatus('allowed');
       return undefined;
@@ -656,6 +665,9 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
         'commander_cashier_customer_snapshot:',
         'commander_payer_ein_',
         'commander_offline_receipts:',
+        'commander_offline_qr_cache_v1_',
+        'commander_offline_',
+        'commander_branding:',
         'commander_closeout_',
         'commander_colorup_denoms_',
         'commander_schedule_targets_',
@@ -676,6 +688,9 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
 
     [
       'commander_staff',
+      'commander_token',
+      'commander_kiosk_locked',
+      'commander_kiosk_device_token',
       'commander_venue',
       'commander_subscription',
       'commander_remember',
@@ -690,6 +705,10 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
       'commander_header_portrait',
       'commander_offline_write_queue',
       'commander_offline_idb_queue',
+      'commander_offline_actions',
+      'commander_offline_queue',
+      'commander_offline_outbox',
+      'commander_offline_mutations',
       'commander_conflict_bus_v1',
       'commander_sandbox_mode',
       'commander_venue_tz',

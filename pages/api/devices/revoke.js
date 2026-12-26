@@ -12,6 +12,11 @@ import { logAction } from '../../../src/lib/commander/audit';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
+import {
+  extractPairingId,
+  invalidateDeviceRevocationCache,
+  pruneRevokedDeviceIds,
+} from '../../../src/lib/commander/deviceCredential';
 
 const MAX_DEVICES_PER_VENUE = 150;
 
@@ -93,12 +98,26 @@ export default async function handler(req, res) {
     }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const action = String(body.action || '').trim().toLowerCase();
-    const nowIso = new Date().toISOString();
+    const rawAction = String(body.action || '').trim().toLowerCase();
+    const action = rawAction || ((body.device_id || body.table_number !== undefined) ? 'revoke' : '');
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
     const actorName = staff.display_name || staff.name || 'Manager';
 
     let nextDevices = [...devices];
     let targetDevice = null;
+    const curRevokedIds =
+      tcConfig.revoked_device_ids && typeof tcConfig.revoked_device_ids === 'object' && !Array.isArray(tcConfig.revoked_device_ids)
+        ? { ...tcConfig.revoked_device_ids }
+        : {};
+    const curRevokedTables =
+      tcConfig.revoked_table_versions && typeof tcConfig.revoked_table_versions === 'object' && !Array.isArray(tcConfig.revoked_table_versions)
+        ? { ...tcConfig.revoked_table_versions }
+        : {};
+    let nextRevokedIds = { ...curRevokedIds };
+    let nextRevokedTables = { ...curRevokedTables };
+    let revokedDeviceIdToDeactivate = null;
+    let revokedTableNum = null;
 
     if (action === 'register') {
       const deviceName = String(body.device_name || '').trim().slice(0, 80);
@@ -130,34 +149,42 @@ export default async function handler(req, res) {
         0,
         MAX_DEVICES_PER_VENUE
       );
+      delete nextRevokedIds[deviceId];
+      const extracted = extractPairingId(deviceId);
+      if (extracted) delete nextRevokedIds[extracted];
     } else if (action === 'revoke' || action === 'restore') {
       const deviceId = String(body.device_id || '').trim();
-      if (!deviceId) {
+      const rawTableNum = body.table_number !== undefined && body.table_number !== null && body.table_number !== ''
+        ? Number(body.table_number)
+        : null;
+      const hasExplicitTable = Number.isInteger(rawTableNum) && rawTableNum >= 1 && rawTableNum <= 9999;
+
+      if (!deviceId && !(action === 'revoke' && hasExplicitTable)) {
         timer.flush();
         return res.status(400).json({
           success: false,
           error: { code: 'VALIDATION_ERROR', message: 'Device ID Is Required' },
         });
       }
-      const idx = nextDevices.findIndex((d) => d.device_id === deviceId);
-      if (idx === -1) {
-        timer.flush();
-        return res.status(404).json({
-          success: false,
-          error: { code: 'NOT_FOUND', message: 'Registered Device Not Found' },
-        });
-      }
-      const existing = nextDevices[idx];
-      targetDevice = action === 'revoke'
-        ? {
-            ...existing,
-            status: 'revoked',
-            revoked_at: nowIso,
-            revoked_by: actorName,
-            revoke_reason: String(body.reason || 'Remote Kill Switch Activated').trim().slice(0, 200),
-          }
-        : {
-            ...existing,
+
+      const idx = deviceId
+        ? nextDevices.findIndex((d) => d?.device_id === deviceId || d?.id === deviceId)
+        : -1;
+      const extractedPid = deviceId ? extractPairingId(deviceId) : null;
+
+      if (action === 'restore') {
+        if (idx === -1 && !Object.prototype.hasOwnProperty.call(nextRevokedIds, deviceId) && !(extractedPid && Object.prototype.hasOwnProperty.call(nextRevokedIds, extractedPid))) {
+          timer.flush();
+          return res.status(404).json({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Registered Device Not Found' },
+          });
+        }
+        delete nextRevokedIds[deviceId];
+        if (extractedPid) delete nextRevokedIds[extractedPid];
+        if (idx !== -1) {
+          targetDevice = {
+            ...nextDevices[idx],
             status: 'active',
             revoked_at: null,
             revoked_by: null,
@@ -165,7 +192,68 @@ export default async function handler(req, res) {
             restored_at: nowIso,
             restored_by: actorName,
           };
-      nextDevices[idx] = targetDevice;
+          nextDevices[idx] = targetDevice;
+        } else {
+          targetDevice = {
+            device_id: deviceId,
+            device_name: deviceId,
+            status: 'active',
+            restored_at: nowIso,
+            restored_by: actorName,
+          };
+        }
+      } else {
+        // C-10: Remote kill-switch — atomically write tc_config.revoked_device_ids[deviceId] = Date.now(),
+        // update revoked_table_versions when a table_number is targeted, deactivate matching
+        // commander_table_displays row, and flush the in-memory revocation cache.
+        const reason = String(body.reason || 'Remote Kill Switch Activated').trim().slice(0, 200);
+        if (deviceId) {
+          nextRevokedIds[deviceId] = nowMs;
+          if (extractedPid && extractedPid !== deviceId) {
+            nextRevokedIds[extractedPid] = nowMs;
+          }
+          revokedDeviceIdToDeactivate = deviceId;
+        }
+        if (idx !== -1) {
+          const existing = nextDevices[idx];
+          targetDevice = {
+            ...existing,
+            status: 'revoked',
+            revoked_at: nowIso,
+            revoked_by: actorName,
+            revoke_reason: reason,
+          };
+          nextDevices[idx] = targetDevice;
+        } else {
+          targetDevice = {
+            device_id: deviceId || `table-${rawTableNum}`,
+            device_name: String(body.device_name || deviceId || `Table ${rawTableNum}`).trim().slice(0, 80),
+            device_type: String(body.device_type || 'tablet').trim().toLowerCase().slice(0, 32),
+            table_number: hasExplicitTable ? rawTableNum : null,
+            status: 'revoked',
+            registered_at: nowIso,
+            registered_by: actorName,
+            revoked_at: nowIso,
+            revoked_by: actorName,
+            revoke_reason: reason,
+          };
+          if (deviceId) {
+            nextDevices = [targetDevice, ...nextDevices].slice(0, MAX_DEVICES_PER_VENUE);
+          }
+        }
+
+        const effectiveTable = hasExplicitTable
+          ? rawTableNum
+          : (Number.isInteger(Number(targetDevice?.table_number)) && Number(targetDevice.table_number) >= 1 && Number(targetDevice.table_number) <= 9999
+              ? Number(targetDevice.table_number)
+              : null);
+        if (effectiveTable !== null) {
+          revokedTableNum = effectiveTable;
+          const tKey = String(effectiveTable);
+          const prevCutoff = Number(nextRevokedTables[tKey]) || 0;
+          nextRevokedTables[tKey] = prevCutoff >= nowMs ? prevCutoff + 1 : nowMs;
+        }
+      }
     } else {
       timer.flush();
       return res.status(400).json({
@@ -174,16 +262,29 @@ export default async function handler(req, res) {
       });
     }
 
-    // 2026-12-10 (lane CMD-RPC): the registry was changed on the copy read,
-    // so it is patched onto that version only (409 when another save landed in
-    // between). The device credential version and the rest of
-    // desk_customization are no longer rewritten by this save.
+    // Prune >180d entries while preserving the exact newly written revocation map
+    const prunedRevoked = pruneRevokedDeviceIds(nextRevokedIds, nowMs);
+    if (action === 'revoke' && revokedDeviceIdToDeactivate) {
+      prunedRevoked[revokedDeviceIdToDeactivate] = nowMs;
+      const extractedPid = extractPairingId(revokedDeviceIdToDeactivate);
+      if (extractedPid && extractedPid !== revokedDeviceIdToDeactivate) {
+        prunedRevoked[extractedPid] = nowMs;
+      }
+    }
+
+    const nextTcConfig = {
+      ...tcConfig,
+      device_registry: nextDevices,
+      revoked_device_ids: prunedRevoked,
+      revoked_table_versions: nextRevokedTables,
+    };
+
     const deskSave = await patchDeskKeyIfUnchanged(supabase, {
       venueId,
       readRow: settingsRow || null,
-      path: ['tc_config', 'device_registry'],
-      value: nextDevices,
-      updatedBy: null,
+      path: ['tc_config'],
+      value: nextTcConfig,
+      updatedBy: staff.id || null,
     });
     if (deskSave.conflict) {
       timer.flush();
@@ -197,6 +298,52 @@ export default async function handler(req, res) {
         success: false,
         error: { code: 'DB_ERROR', message: 'Failed To Persist Device Registry' },
       });
+    }
+
+    // Immediately evict in-memory revocation cache so checkDeviceCredential() rejects on the very next call.
+    invalidateDeviceRevocationCache(venueId);
+
+    // Deactivate matching commander_table_displays row(s) on remote revoke
+    // (matches both exact TV/display device_id and tablet heartbeat `paired-...-<pairingId>-<ts>` rows).
+    if (action === 'revoke' && (revokedDeviceIdToDeactivate || revokedTableNum !== null)) {
+      try {
+        const targetPid = revokedDeviceIdToDeactivate ? extractPairingId(revokedDeviceIdToDeactivate) : null;
+        const { data: onlineRows, error: listDispErr } = await supabase
+          .from('commander_table_displays')
+          .select('id, device_id, config')
+          .eq('venue_id', venueId)
+          .limit(250);
+        if (!listDispErr && Array.isArray(onlineRows)) {
+          const matchingDeviceIds = onlineRows
+            .filter((row) => {
+              const rowDid = String(row?.device_id || '');
+              if (!rowDid) return false;
+              if (revokedDeviceIdToDeactivate && rowDid === revokedDeviceIdToDeactivate) return true;
+              if (targetPid && extractPairingId(rowDid) === targetPid) return true;
+              if (!revokedDeviceIdToDeactivate && revokedTableNum !== null) {
+                const hbMatch = /-table-(\d+)-v\d+-/.exec(rowDid);
+                const rowTableNum = hbMatch
+                  ? Number(hbMatch[1])
+                  : (row?.config && typeof row.config === 'object' ? Number(row.config.table_number) : NaN);
+                if (rowTableNum === revokedTableNum) return true;
+              }
+              return false;
+            })
+            .map((row) => row.device_id);
+          for (const did of matchingDeviceIds) {
+            const { error: dispErr } = await supabase
+              .from('commander_table_displays')
+              .update({ is_online: false, updated_at: nowIso })
+              .eq('venue_id', venueId)
+              .eq('device_id', did);
+            if (dispErr) {
+              console.warn('[devices/revoke] commander_table_displays deactivate warning:', dispErr.message || dispErr);
+            }
+          }
+        }
+      } catch (dispCatchErr) {
+        console.warn('[devices/revoke] commander_table_displays deactivate error:', dispCatchErr?.message || dispCatchErr);
+      }
     }
 
     try {
@@ -226,6 +373,8 @@ export default async function handler(req, res) {
       data: {
         device: targetDevice,
         devices: nextDevices,
+        revoked_device_ids: prunedRevoked,
+        ...(revokedTableNum !== null ? { revoked_table_number: revokedTableNum, revoked_table_versions: nextRevokedTables } : {}),
       },
     });
   } catch (err) {

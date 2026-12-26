@@ -136,14 +136,30 @@ async function getEvent(req, res, id) {
     const isHost = event.host_id === user.id;
     const isAdmin = membership.role === 'owner' || membership.role === 'admin';
 
+    // M-24: Redact private host-only RSVP messages from non-host / non-admin group members
+    if (Array.isArray(event.commander_home_rsvps) && !isHost && !isAdmin) {
+      event.commander_home_rsvps = event.commander_home_rsvps.map((rsvp) => {
+        if (!rsvp || typeof rsvp !== 'object') return rsvp;
+        if (String(rsvp.user_id) === String(user.id)) return rsvp;
+        return { ...rsvp, message: null };
+      });
+    }
+
+    // Find user's RSVP (after profile normalization)
+    const sanitizedMyRsvp = event.commander_home_rsvps?.find(r => r.user_id === user.id) || myRsvp;
+
     // The exact location (address, location notes, notes for attendees)
     // follows the host's address rule: see homeGameLocation.js.
-    const viewerEvent = homeGameForViewer(event, user.id, myRsvp, { mayEdit: isAdmin });
+    const isOpenRsvpGame = String(event.address_visible_to || '').trim().toLowerCase() === 'rsvp';
+    const effectiveRsvp = isOpenRsvpGame && sanitizedMyRsvp?.response === 'yes'
+      ? { ...sanitizedMyRsvp, is_confirmed: true }
+      : sanitizedMyRsvp;
+    const viewerEvent = homeGameForViewer(event, user.id, effectiveRsvp, { mayEdit: isAdmin });
     await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: viewerEvent, source: 'event' });
 
     return res.status(200).json({
       event: viewerEvent,
-      my_rsvp: myRsvp || null,
+      my_rsvp: sanitizedMyRsvp || null,
       can_edit: isHost || isAdmin,
       is_host: isHost
     });

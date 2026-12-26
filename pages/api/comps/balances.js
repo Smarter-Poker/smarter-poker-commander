@@ -5,6 +5,7 @@
  * POST  /api/commander/comps/balances - Award comp (supports manager PIN override)
  * PATCH /api/commander/comps/balances - Void/revoke comp (supports manager PIN override)
  */
+import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -24,6 +25,24 @@ import { reversibleRedemptionTimeMinutes } from '../../../src/lib/commander/comp
 import { canDo, denyUnless } from '../../../src/lib/commander/promotionRoles';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
+import {
+  checkPlayerSelfExclusion,
+  evaluateMemberExclusionRecord,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
+import { refuseCompSelfDealing } from '../../../src/lib/commander/promotionCompliance';
+import { refuseWithoutDualCustody } from '../../../src/lib/commander/dualCustody';
+import { recordFinancialRollbackFailure } from '../../../src/lib/commander/rollbackAudit';
+
+const TOMBSTONE_NOTE_RE = /\[LAWFUL-ERASURE-TOMBSTONE:/i;
+
+export function sanitizePostgrestFilterToken(raw) {
+  return String(raw || '')
+    .replace(/[,().%*\\"'`[\]{}:;|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 64);
+}
 
 async function resolveCompAwardLog(supabase, compResult, { idempotencyKey, member }) {
   const direct = compResult?.transaction || compResult?.log;
@@ -199,6 +218,8 @@ export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const staffAuth = await guardWriteStaff(req, res);
@@ -251,9 +272,12 @@ async function awardComp(req, res, terminalStaff) {
       return res.status(400).json({ success: false, error: 'Member ID Required' });
     }
 
-    const idempotencyKey = typeof req.body?.idempotency_key === 'string' && req.body.idempotency_key.trim()
-      ? req.body.idempotency_key.trim().slice(0, 200)
-      : null;
+    const rawHeaderIdem = req.headers?.['x-idempotency-key'] ?? req.headers?.['idempotency-key'];
+    const headerIdem = Array.isArray(rawHeaderIdem) ? rawHeaderIdem[0] : rawHeaderIdem;
+    const rawIdem = (typeof headerIdem === 'string' && headerIdem.trim())
+      ? headerIdem.trim()
+      : (typeof req.body?.idempotency_key === 'string' ? req.body.idempotency_key.trim() : '');
+    const idempotencyKey = rawIdem ? rawIdem.slice(0, 200) : null;
 
     const parsedMembershipDays = parseInt(membership_days, 10) || 0;
     const parsedTimeMinutes = parseInt(time_minutes, 10) || 0;
@@ -278,10 +302,11 @@ async function awardComp(req, res, terminalStaff) {
     }
 
     // Look up member in commander_members first, then fallback to commander_staff match
+    const MEMBER_COMP_COLS = 'id, venue_id, user_id, first_name, last_name, notes, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, membership_status, membership_expires, membership_tier, time_balance_minutes';
     let member = null;
     const { data: directMember, error: directMemberErr } = await getSupabase()
       .from('commander_members')
-      .select('id, venue_id, first_name, last_name, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, membership_status, membership_expires, membership_tier, time_balance_minutes')
+      .select(MEMBER_COMP_COLS)
       .eq('id', member_id)
       .maybeSingle();
     if (directMemberErr) throw directMemberErr;
@@ -298,13 +323,14 @@ async function awardComp(req, res, terminalStaff) {
       if (staffMemberErr) throw staffMemberErr;
 
       if (staffMember) {
-        const nameParts = (staffMember.display_name || '').trim().split(/\s+/);
-        const sfFirst = nameParts[0] || '';
-        const sfLast = nameParts.length > 1 ? nameParts.slice(1).join(' ') : '';
+        const sanitizedDisplay = sanitizePostgrestFilterToken(staffMember.display_name || '');
+        const nameParts = sanitizedDisplay.split(/\s+/).filter(Boolean);
+        const sfFirst = sanitizePostgrestFilterToken(nameParts[0] || '');
+        const sfLast = sanitizePostgrestFilterToken(nameParts.length > 1 ? nameParts.slice(1).join(' ') : '');
         if (sfFirst) {
           let matchQuery = getSupabase()
             .from('commander_members')
-            .select('id, venue_id, first_name, last_name, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, membership_status, membership_expires, membership_tier, time_balance_minutes')
+            .select(MEMBER_COMP_COLS)
             .eq('venue_id', staffRecord.venue_id)
             .ilike('first_name', sfFirst);
           if (sfLast) matchQuery = matchQuery.ilike('last_name', sfLast);
@@ -313,11 +339,12 @@ async function awardComp(req, res, terminalStaff) {
           if (existingMember) {
             member = existingMember;
           } else {
+            const orTargetLast = sfLast || sfFirst;
             const { data: broaderMatch, error: broaderMatchErr } = await getSupabase()
               .from('commander_members')
-              .select('id, venue_id, first_name, last_name, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, membership_status, membership_expires, membership_tier, time_balance_minutes')
+              .select(MEMBER_COMP_COLS)
               .eq('venue_id', staffRecord.venue_id)
-              .or(`first_name.ilike.%${sfFirst}%,last_name.ilike.%${sfLast || sfFirst}%`)
+              .or(`first_name.ilike.%${sfFirst}%,last_name.ilike.%${orTargetLast}%`)
               .limit(5);
             if (broaderMatchErr) throw broaderMatchErr;
 
@@ -346,31 +373,91 @@ async function awardComp(req, res, terminalStaff) {
 
     if (!member) return res.status(404).json({ success: false, error: 'Member Not Found' });
 
-    // Check membership status
-    const mStatus = (member.membership_status || 'active').toLowerCase();
-    if (!isMembershipComp) {
-      if (mStatus === 'expired') {
-        const expDate = member.membership_expires ? new Date(member.membership_expires).toLocaleDateString() : 'Unknown';
-        return res.status(403).json({ success: false, error: `Membership Expired (${expDate}) - Renew Before Issuing Comps` });
-      }
-      if (mStatus === 'suspended') {
-        return res.status(403).json({ success: false, error: 'Membership Is Suspended - Cannot Issue Comps' });
-      }
-    }
-    if (mStatus === 'banned') {
-      return res.status(403).json({ success: false, error: 'Member Is Banned - Cannot Issue Comps' });
+    // Verify staff is at the same venue as the member BEFORE revealing member eligibility details
+    if (denyCrossVenue(res, staffRecord, member, 'Member')) {
+      return;
     }
 
-    // Verify staff is at the same venue as the member
-    if (denyCrossVenue(res, staffRecord, member, 'Member')) {
+    // H-12: Block tombstoned, banned, suspended, and self-excluded members across ALL comp categories (including free_membership)
+    const memberNotesStr = String(member.notes || '');
+    const isTombstoned = TOMBSTONE_NOTE_RE.test(memberNotesStr)
+      || (String(member.first_name || '').trim().toUpperCase() === 'REDACTED'
+        && String(member.last_name || '').trim().toUpperCase() === 'ERASURE');
+    if (isTombstoned) {
+      return res.status(403).json({
+        success: false,
+        code: 'MEMBER_ERASED',
+        error: 'Cannot Issue Comps To A Lawfully Erased Member Record',
+      });
+    }
+
+    const mStatus = String(member.membership_status || 'active').toLowerCase();
+    if (mStatus === 'banned') {
+      return res.status(403).json({ success: false, code: 'MEMBER_BANNED', error: 'Member Is Banned - Cannot Issue Comps' });
+    }
+    if (mStatus === 'suspended') {
+      return res.status(403).json({ success: false, code: 'MEMBER_SUSPENDED', error: 'Membership Is Suspended - Cannot Issue Comps' });
+    }
+    if (mStatus === 'self_excluded' || mStatus === 'excluded') {
+      return res.status(403).json({ success: false, code: 'SELF_EXCLUDED', error: 'Active Self-Exclusion On File - Cannot Issue Comps' });
+    }
+    if (!isMembershipComp && mStatus === 'expired') {
+      const expDate = member.membership_expires ? new Date(member.membership_expires).toLocaleDateString() : 'Unknown';
+      return res.status(403).json({ success: false, error: `Membership Expired (${expDate}) - Renew Before Issuing Comps` });
+    }
+
+    const noteExclusion = evaluateMemberExclusionRecord({ member });
+    if (noteExclusion.excluded) {
+      return res.status(403).json({
+        success: false,
+        code: 'SELF_EXCLUDED',
+        error: 'Active Self-Exclusion On File - Cannot Issue Comps',
+      });
+    }
+
+    const rgVerdict = await checkPlayerSelfExclusion(getSupabase(), {
+      venueId: member.venue_id,
+      memberId: member.id,
+      playerId: member.user_id || null,
+    });
+    if (rgVerdict.unavailable) {
+      return res.status(503).json({
+        success: false,
+        code: 'EXCLUSION_CHECK_UNAVAILABLE',
+        error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+      });
+    }
+    if (rgVerdict.excluded) {
+      return res.status(403).json({
+        success: false,
+        code: 'SELF_EXCLUDED',
+        error: 'Active Self-Exclusion On File - Cannot Issue Comps',
+      });
+    }
+
+    // C-06: Block comp self-dealing without a distinct second manager PIN co-sign
+    const selfDealApproval = {};
+    if (await refuseCompSelfDealing(getSupabase(), req, res, {
+      venueId: member.venue_id,
+      actorStaff: staffRecord,
+      terminalStaff,
+      targetMember: member,
+      approvalOut: selfDealApproval,
+    })) {
       return;
     }
 
     const authorizerDisplayName = staffRecord.display_name || staffRecord.name || null;
 
-    // ═══ MEMBERSHIP COMP: Check idempotency via RPC BEFORE extending membership_expires ═══
+    // ═══ MEMBERSHIP COMP: Deterministic idempotency + atomic compensation if membership_expires update fails (H-15) ═══
     if (parsedMembershipDays > 0) {
       const compCost = Math.max(0, parseFloat(amount) || 0);
+      const minuteBucket = Math.floor(Date.now() / 60000);
+      const effectiveMembershipIdemKey = idempotencyKey || `free_membership:${ crypto
+        .createHash('sha256')
+        .update(`${member.venue_id}:${member.id}:${parsedMembershipDays}:${compCost}:${String(reason || '').trim()}:${minuteBucket}`)
+        .digest('hex')
+        .slice(0, 32) }`;
 
       const { data: compResult, error: compErr } = await getSupabase()
         .rpc('commander_txn_award_comp', {
@@ -384,13 +471,11 @@ async function awardComp(req, res, terminalStaff) {
           p_type: type || 'award',
           p_reason: reason || `Free Membership - ${parsedMembershipDays} Days`,
           p_authorized_by: authorizerDisplayName,
-          p_authorized_pin: Boolean(resolved.overrideUsed),
+          p_authorized_pin: Boolean(resolved.overrideUsed || selfDealApproval.dual_custody_verified),
           p_processed_by: staffRecord.id,
           p_comp_category: 'free_membership',
-          // The days lead the notes so a void can take exactly these days
-          // back (compRules.membershipCompDays), as free time does with minutes.
           p_notes: membershipCompNotes(parsedMembershipDays, notes),
-          p_idempotency_key: idempotencyKey,
+          p_idempotency_key: effectiveMembershipIdemKey,
         });
 
       if (compErr) {
@@ -417,10 +502,45 @@ async function awardComp(req, res, terminalStaff) {
           .eq('id', member.id)
           .eq('venue_id', member.venue_id);
 
-        if (updateErr) throw updateErr;
+        if (updateErr) {
+          // H-15: Compensate the already-committed comp log row so comp log and membership_expires never diverge
+          const createdLogId = compResult?.transaction?.id || compResult?.log?.id || compResult?.log_id || compResult?.id || null;
+          const rollbackRef = createdLogId || effectiveMembershipIdemKey;
+          const { error: rollbackErr } = await getSupabase().rpc('commander_txn_award_comp', {
+            p_member_id: member.id,
+            p_venue_id: member.venue_id,
+            p_log_amount: -compCost,
+            p_comp_delta: 0,
+            p_time_delta: 0,
+            p_earned_delta: compCost > 0 ? -compCost : 0,
+            p_redeemed_delta: 0,
+            p_type: 'void',
+            p_reason: 'ROLLBACK: Failed Free Membership Activation',
+            p_authorized_by: authorizerDisplayName,
+            p_authorized_pin: Boolean(resolved.overrideUsed),
+            p_processed_by: staffRecord.id,
+            p_comp_category: 'free_membership',
+            p_notes: `VOID-REF:${rollbackRef} | Automatic Rollback On Membership Update Error`,
+            p_idempotency_key: `rollback:${rollbackRef}`,
+          });
+          if (rollbackErr) {
+            await recordFinancialRollbackFailure(getSupabase(), {
+              route: 'comps/balances',
+              action: 'free_membership_comp_rollback_failed',
+              venueId: member.venue_id,
+              staffId: staffRecord.id,
+              actorName: authorizerDisplayName,
+              memberId: member.id,
+              amount: compCost,
+              idempotencyKey: effectiveMembershipIdemKey,
+              error: rollbackErr,
+            });
+          }
+          throw updateErr;
+        }
       }
 
-      const log = await resolveCompAwardLog(getSupabase(), compResult, { idempotencyKey, member });
+      const log = await resolveCompAwardLog(getSupabase(), compResult, { idempotencyKey: effectiveMembershipIdemKey, member });
       const receiptVerify = buildCompReceiptVerification(log?.id, member.venue_id, log?.amount ?? compCost);
 
       return res.json({
@@ -1062,12 +1182,30 @@ async function voidComp(req, res, terminalStaff) {
 
     const { data: member, error: memberErr } = await getSupabase()
       .from('commander_members')
-      .select('id, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, time_balance_minutes, membership_status, membership_expires')
+      .select('id, user_id, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, time_balance_minutes, membership_status, membership_expires')
       .eq('id', logEntry.member_id)
       .eq('venue_id', logEntry.venue_id)
       .maybeSingle();
 
     if (memberErr || !member) return res.status(404).json({ success: false, error: 'Member Not Found' });
+
+    // C-06: Block self-dealing or unilateral self-voiding of own comp transaction without second distinct manager co-sign
+    if (await refuseCompSelfDealing(getSupabase(), req, res, {
+      venueId: logEntry.venue_id,
+      actorStaff: staffAuth,
+      terminalStaff,
+      targetMember: member,
+    })) return;
+
+    if (logEntry.processed_by && await refuseWithoutDualCustody(getSupabase(), res, {
+      venueId: logEntry.venue_id,
+      amount: Math.abs(parseFloat(logEntry.amount) || 0),
+      actorStaff: staffAuth,
+      terminalStaff,
+      req,
+      processedBy: logEntry.processed_by,
+      what: 'A Comp Void',
+    })) return;
 
     const compCategory = logEntry.comp_category || 'cash_bonus';
     const originalAmount = Math.abs(parseFloat(logEntry.amount) || 0);

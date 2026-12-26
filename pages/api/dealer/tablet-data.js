@@ -86,6 +86,11 @@ export function shapePlayerForView(player, view) {
         membership_check_status: _check, membership_expires: _expires,
         occupancy_id: _occupancy,
         avatar_url: _avatar, verified_by: _vb, entry_id: _eid,
+        current_chips: _chips, last_chip_count_at: _chipAt,
+        time_allocated_minutes: _timeAlloc, time_added_minutes: _timeAdd,
+        has_time_clock: _hasClock, paused_at: _pausedAt, total_paused_minutes: _pausedMin,
+        rebuy_count: _rebuys, addon_taken: _addon, bounties_collected: _bounties,
+        amount_usd: _amtUsd, note: _note, notes: _notes,
         member_time_balance_minutes: _mtb, earned_tier: _tier, ...publicView
     } = deviceView;
     return {

@@ -180,6 +180,12 @@ function sessionSecret() {
   const dedicated = process.env.COMMANDER_STAFF_SESSION_SECRET;
   if (dedicated) return dedicated;
 
+  // Vercel Production holds dedicated COMMANDER_STAFF_SESSION_SECRET (soaked 113+ days);
+  // refuse falling back to SUPABASE_JWT_SECRET or SUPABASE_SERVICE_ROLE_KEY in production.
+  if (process.env.VERCEL_ENV === 'production') {
+    throw new Error('[commander-auth] COMMANDER_STAFF_SESSION_SECRET is required in production');
+  }
+
   const jwtSecret = process.env.SUPABASE_JWT_SECRET;
   if (jwtSecret) return jwtSecret;
 
@@ -1158,7 +1164,13 @@ function evaluatePinStaffClaims(staffRow, sessionData) {
     }
   }
 
+  if (sessionData.override === true) {
+    staff.override = true;
+  }
   const receiptAuthorization = receiptAuthorizationClaim(sessionData);
+  if (receiptAuthorization) {
+    staff.receipt_auth = receiptAuthorization;
+  }
   return receiptAuthorization ? { staff, receiptAuthorization } : { staff };
 }
 

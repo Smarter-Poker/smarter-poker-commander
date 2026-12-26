@@ -15,7 +15,10 @@ import {
 export function buildInitialVenueThemeConfig(rawTheme) {
   return normalizeVenueThemeConfig({ default_theme: normalizeThemeChoice(rawTheme) });
 }
-import { COMMANDER_FREE_MODE } from '../../src/lib/commander/tierConfig';
+import { COMMANDER_FREE_MODE, evaluateSubscriptionLiveShiftAccess } from '../../src/lib/commander/tierConfig';
+export { evaluateSubscriptionLiveShiftAccess };
+
+export const OPERATOR_DPA_VERSION = '2026-12-25';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { signupNetworkRefusal } from '../../src/lib/commander/signupNetwork';
 import { noteWrite } from '../../src/lib/commander/writeGuard';
@@ -301,6 +304,20 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: signupFieldError, code: 'VALIDATION_ERROR' });
     }
 
+    const dpaExplicitlyProvided =
+      body.dpaAccepted !== undefined
+      || body.dpa_accepted !== undefined
+      || body.dpaVersion !== undefined
+      || body.dpa_version !== undefined
+      || body.requireDpaAcceptance === true;
+    const dpaAccepted = body.dpaAccepted === true || body.dpa_accepted === true;
+    if (dpaExplicitlyProvided && !dpaAccepted) {
+      return res.status(400).json({
+        error: 'Please Accept The Operator SaaS & Data Processing Agreement (DPA), TCPA SMS Compliance Terms, And Government ID Custody Terms.',
+        code: 'DPA_ACCEPTANCE_REQUIRED',
+      });
+    }
+
     // CMD-H 2026-12-10: a new account is created with its phone confirmed, so
     // the phone must carry the proof verify-sms signs when the code checks
     // out. Before, the confirmation rested on the Register page's word.
@@ -529,6 +546,47 @@ export default async function handler(req, res) {
 
       // ─── 2. Create or claim the venue ──────────────────────────────
       // existingVenue was resolved, and its ownership decided, above.
+      // Pre-check any existing subscription row on an already-claimed room so
+      // an unpaid re-registration cannot upgrade tier or reset a consumed trial.
+      let preExistingVenueSub = null;
+      if (existingVenue && claim.owned) {
+        const { data: preSub, error: preSubErr } = await getSupabase()
+          .from('commander_subscriptions')
+          .select('id, owner_id, status, tier, monthly_price, trial_ends_at, stripe_customer_id, stripe_subscription_id, features, updated_at')
+          .eq('venue_id', existingVenue.id)
+          .maybeSingle();
+        if (preSubErr) {
+          console.error('[create-subscription] Pre-check subscription lookup error:', preSubErr.message || preSubErr);
+          await doRollback();
+          return res.status(500).json({ error: 'Database Error' });
+        }
+        preExistingVenueSub = preSub || null;
+        if (preExistingVenueSub && (!preExistingVenueSub.owner_id || String(preExistingVenueSub.owner_id) !== String(userId))) {
+          await doRollback();
+          return res.status(409).json({ error: VENUE_TAKEN_MESSAGE, code: 'VENUE_ALREADY_CLAIMED' });
+        }
+        const hasUpfrontCard = Boolean(
+          paymentMethodId
+          && process.env.STRIPE_SECRET_KEY
+          && TIER_PRICES[tier]?.priceId
+          && !['price_home_game', 'price_charity', 'price_club'].includes(TIER_PRICES[tier].priceId)
+        );
+        if (
+          preExistingVenueSub
+          && !hasUpfrontCard
+          && !COMMANDER_FREE_MODE
+          && preExistingVenueSub.tier
+          && tier !== preExistingVenueSub.tier
+          && (tier === 'club' || (TIER_PRICES[tier]?.price || 0) > (TIER_PRICES[preExistingVenueSub.tier]?.price || 0))
+        ) {
+          await doRollback();
+          return res.status(402).json({
+            error: 'An Existing Subscription Already Exists For This Venue. Upgrade Your Tier Through Stripe Billing In Settings.',
+            code: 'UNPAID_TIER_UPGRADE_REFUSED',
+          });
+        }
+      }
+
       if (existingVenue) {
         venueId = existingVenue.id;
         existingVenueRollbackSnapshot = {
@@ -545,11 +603,14 @@ export default async function handler(req, res) {
         };
         const nowIso = new Date().toISOString();
         const parsedTables = Number.parseInt(clubInfo.tables, 10);
+        const effectiveVenueTier = (claim.owned && preExistingVenueSub?.tier)
+          ? preExistingVenueSub.tier
+          : tier;
         // Never overwrite existing PNM directory metadata with empty/null form values.
         const venuePatch = {
           is_claimed: true,
           commander_enabled: true,
-          commander_tier: tier,
+          commander_tier: effectiveVenueTier,
           ...(!existingVenue.commander_activated_at ? { commander_activated_at: nowIso } : {}),
           ...(clubInfo.email && String(clubInfo.email).trim()
             ? { email: String(clubInfo.email).trim() }
@@ -728,17 +789,30 @@ export default async function handler(req, res) {
       }
 
       // ─── 4. Commander subscription record ────────────────────────────
-      const { data: existingSub, error: existingSubErr } = await getSupabase()
-        .from('commander_subscriptions')
-        .select('id, owner_id')
-        .eq('venue_id', venueId)
-        .maybeSingle();
+      const { data: existingSub, error: existingSubErr } = preExistingVenueSub
+        ? { data: preExistingVenueSub, error: null }
+        : await getSupabase()
+          .from('commander_subscriptions')
+          .select('id, owner_id, status, tier, monthly_price, trial_ends_at, stripe_customer_id, stripe_subscription_id, features, updated_at')
+          .eq('venue_id', venueId)
+          .maybeSingle();
 
       if (existingSubErr) {
         console.error('[create-subscription] Existing subscription lookup error:', existingSubErr.message || existingSubErr);
         await doRollback();
         return res.status(500).json({ error: 'Database Error' });
       }
+
+      const dpaAcceptedAt = dpaAccepted ? new Date().toISOString() : null;
+      const dpaRecord = dpaAccepted
+        ? {
+            dpa_accepted_at: dpaAcceptedAt,
+            dpa_version: OPERATOR_DPA_VERSION,
+            terms_accepted_by: userId,
+            tcpa_sms_compliance_accepted: true,
+            gov_id_custody_accepted: true,
+          }
+        : null;
 
       let subscriptionData;
 
@@ -751,18 +825,56 @@ export default async function handler(req, res) {
           await doRollback();
           return res.status(409).json({ error: VENUE_TAKEN_MESSAGE, code: 'VENUE_ALREADY_CLAIMED' });
         }
-        const { data: updatedSub, error: updatedSubErr } = await getSupabase()
-          .from('commander_subscriptions')
-          .update({
+
+        // H-02: Never allow unauthenticated/unpaid overwriting of an existing
+        // subscription row back to `status: 'trialing'`, extending `trial_ends_at`
+        // to +14 days, or upgrading `tier` (e.g. to 'club') without a verified
+        // Stripe subscription. Preserves `past_due` (and its 72h live-shift grace),
+        // `canceled`, `expired`, `trialing`, and `active` state as-is.
+        const existingTier = existingSub.tier || tier;
+        if (
+          !stripeSubscriptionId
+          && !COMMANDER_FREE_MODE
+          && existingSub.tier
+          && tier !== existingSub.tier
+          && (tier === 'club' || (TIER_PRICES[tier]?.price || 0) > (TIER_PRICES[existingSub.tier]?.price || 0))
+        ) {
+          await doRollback();
+          return res.status(402).json({
+            error: 'An Existing Subscription Already Exists For This Venue. Upgrade Your Tier Through Stripe Billing In Settings.',
+            code: 'UNPAID_TIER_UPGRADE_REFUSED',
+          });
+        }
+
+        const existingFeatures = (existingSub.features && typeof existingSub.features === 'object' && !Array.isArray(existingSub.features))
+          ? existingSub.features
+          : null;
+        const mergedFeatures = dpaRecord
+          ? { ...(existingFeatures || {}), ...dpaRecord }
+          : existingFeatures;
+
+        const preservedUpdate = {
+          ...(stripeSubscriptionId ? {
             tier,
             status: 'trialing',
-            ...(stripeCustomerId ? { stripe_customer_id: stripeCustomerId } : {}),
-            ...(stripeSubscriptionId ? { stripe_subscription_id: stripeSubscriptionId } : {}),
             monthly_price: TIER_PRICES[tier].price,
-            billing_email: email,
-            billing_name: ownerInfo.name,
-            trial_ends_at: new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString(),
-          })
+          } : {
+            tier: existingTier,
+            status: existingSub.status || 'trialing',
+            ...(existingSub.monthly_price !== undefined && existingSub.monthly_price !== null
+              ? { monthly_price: existingSub.monthly_price }
+              : {}),
+          }),
+          ...(stripeCustomerId ? { stripe_customer_id: stripeCustomerId } : {}),
+          ...(stripeSubscriptionId ? { stripe_subscription_id: stripeSubscriptionId } : {}),
+          billing_email: email,
+          billing_name: ownerInfo.name,
+          ...(mergedFeatures ? { features: mergedFeatures } : {}),
+        };
+
+        const { data: updatedSub, error: updatedSubErr } = await getSupabase()
+          .from('commander_subscriptions')
+          .update(preservedUpdate)
           .eq('id', existingSub.id)
           .eq('owner_id', userId)
           .select()
@@ -772,22 +884,29 @@ export default async function handler(req, res) {
           await doRollback();
           return res.status(500).json({ error: 'Failed To Update Subscription' });
         }
-        subscriptionData = updatedSub || existingSub;
+        subscriptionData = updatedSub || { ...existingSub, ...preservedUpdate };
       } else {
+        const initialTrialEndsAt = (stripeSubscriptionId || !requiresPaymentNow)
+          ? new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString()
+          : null;
+        const initialStatus = stripeSubscriptionId
+          ? 'trialing'
+          : (requiresPaymentNow ? 'past_due' : 'trialing');
         const { data: newSub, error: subError } = await getSupabase()
           .from('commander_subscriptions')
           .insert({
             venue_id: venueId,
             owner_id: userId,
             tier,
-            status: stripeSubscriptionId ? 'trialing' : (requiresPaymentNow ? 'active' : 'trialing'),
+            status: initialStatus,
             stripe_customer_id: stripeCustomerId,
             stripe_subscription_id: stripeSubscriptionId,
             monthly_price: TIER_PRICES[tier].price,
             billing_email: email,
             billing_name: ownerInfo.name,
             billing_address: { city: venueCity || '', state: venueState || '', country: 'US' },
-            trial_ends_at: (stripeSubscriptionId || !requiresPaymentNow) ? new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString() : null,
+            trial_ends_at: initialTrialEndsAt,
+            ...(dpaRecord ? { features: dpaRecord } : {}),
           })
           .select()
           .maybeSingle();
@@ -905,6 +1024,19 @@ export default async function handler(req, res) {
         }
       }
 
+      if (!isExistingOwnedVenue && dpaRecord && venueId) {
+        try {
+          const dpaWriteResult = await setDeskKey(getSupabase(), {
+            venueId,
+            path: ['tc_config', 'operator_dpa'],
+            value: dpaRecord,
+            updatedBy: userId,
+          });
+          noteWrite(dpaWriteResult, 'create-subscription:commander_venue_settings.operator_dpa', { venueId });
+        } catch (e) {
+          console.warn('[create-subscription] operator_dpa init failed (non-critical):', e?.message || e);
+        }
+      }
       // ─── 5.7 Opt-in Earned Venue Rewards setup (only when owner opts in) ──
       // Never write a rewards row when the owner declined or skipped setup:
       // absence of a row keeps Earned Venue Rewards hidden until configured.
@@ -1043,6 +1175,11 @@ export default async function handler(req, res) {
         console.warn('[create-subscription] checkout not opened:', e?.message || e);
       }
 
+      const liveShiftAccess = evaluateSubscriptionLiveShiftAccess({
+        subscriptionStatus: subscriptionData?.status || 'trialing',
+        pastDueSince: subscriptionData?.updated_at || null,
+      });
+
       // ─── Done ────────────────────────────────────────────────────────
       return res.status(200).json({
         checkoutUrl,
@@ -1055,7 +1192,12 @@ export default async function handler(req, res) {
         rewardsConfigured,
         paidMembershipsEnabled,
         membershipPlansSeeded,
-        trialEndsAt: new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString()
+        liveShiftAccess,
+        dpaAcceptedAt: dpaRecord?.dpa_accepted_at || null,
+        dpaVersion: dpaRecord?.dpa_version || null,
+        trialEndsAt: subscriptionData?.trial_ends_at !== undefined
+          ? subscriptionData.trial_ends_at
+          : new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString()
       });
 
     } catch (error) {

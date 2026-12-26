@@ -253,6 +253,7 @@ test('registration restores the next heading below the header and keeps the veri
   await expect(modal).toHaveCount(0);
   expect(phoneSteps).toEqual(['send', 'verify']);
   await page.locator('#terms-inline').check();
+  await page.locator('#dpa-inline').check();
   await page.getByRole('button', { name: 'Create Account', exact: true }).click();
   const title = page.getByRole('heading', { name: 'Welcome To Club Commander!' });
   await expect(title).toBeFocused();
@@ -306,6 +307,7 @@ test('registration asks about Earned Venue Rewards, offers 5 templates, and subm
   await page.getByLabel('VIP Tier Name', { exact: true }).fill('Diamond');
   await page.getByRole('spinbutton', { name: 'Points Per Hour' }).fill('20');
   await page.locator('#terms-inline').check();
+  await page.locator('#dpa-inline').check();
   await page.getByRole('button', { name: 'Create Account', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Welcome To Club Commander!' })).toBeVisible();
   expect(submittedBody?.rewardsSetup).toMatchObject({

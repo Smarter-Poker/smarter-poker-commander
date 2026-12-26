@@ -56,13 +56,13 @@ const LINKED_PIN_UID = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
 const PLAYER_AUTH_UID = 'cccccccc-3333-4333-8333-cccccccccccc';
 
 const OWNER_V1 = staffRow('st-owner-1', 201, 'owner', { user_id: OWNER_UID, display_name: 'Maya Owner' });
-const OWNER_V2 = staffRow('st-owner-2', 202, 'manager', { user_id: OWNER_UID, display_name: 'Maya Owner' });
-const PIN_LINKED_V1 = staffRow('st-pin-1', 201, 'manager', {
+const OWNER_V2 = staffRow('st-owner-2', 202, 'owner', { user_id: OWNER_UID, display_name: 'Maya Owner' });
+const PIN_LINKED_V1 = staffRow('st-pin-1', 201, 'owner', {
   user_id: null,
   linked_user_id: LINKED_PIN_UID,
   display_name: 'Pete Pin',
 });
-const PIN_LINKED_V2 = staffRow('st-pin-2', 202, 'manager', {
+const PIN_LINKED_V2 = staffRow('st-pin-2', 202, 'owner', {
   user_id: null,
   linked_user_id: LINKED_PIN_UID,
   display_name: 'Pete Pin',

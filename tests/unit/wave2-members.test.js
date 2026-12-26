@@ -500,6 +500,7 @@ describe('pages/api/members/import.js (Server-Side Batch Import P0/P1)', () => {
 
   it('imports >30 rows in one batch, preserves member_number, and skips duplicates cleanly', async () => {
     const { default: handler } = await import('../../pages/api/members/import.js');
+    mockManagerAuth = { id: 'staff-1', venue_id: 101, role: 'owner', display_name: 'Floor Boss' };
     mockTables.poker_venues = { data: { name: 'Austin Card Club' }, error: null };
     mockTables.commander_members = (state) => {
       if (state.op === 'insert') {
@@ -560,6 +561,7 @@ describe('pages/api/members/import.js (Server-Side Batch Import P0/P1)', () => {
 
   it('requires consistent member identities before updating a duplicate and preserves valid formatted values', async () => {
     const { default: handler } = await import('../../pages/api/members/import.js');
+    mockManagerAuth = { id: 'staff-1', venue_id: 101, role: 'owner', display_name: 'Floor Boss' };
     const existing = [
       { id: 'a', first_name: 'Sam', last_name: 'River', member_number: '10', email: 'a@example.com' },
       { id: 'b', first_name: 'Sam', last_name: 'River', member_number: '20', email: 'b@example.com' },

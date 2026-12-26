@@ -15,6 +15,9 @@ import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../src/lib/commander/pagedRead';
+import { prizePoolCounts } from '../../src/lib/commander/prizePoolCounts';
+import { buildPayoutTable, collectedPrizePool, effectivePrizePool } from './tournaments/[id]/payout';
 
 let _supabase = null;
 function getSupabase() {
@@ -31,14 +34,33 @@ function getSupabase() {
 // database rows do not carry), so they are accepted, bounded.
 const MAX_STANDINGS = 100;
 const MAX_AMOUNT = 100000000;
+
+export function isEntryPrivacyOptOut(entry) {
+    if (!entry || typeof entry !== 'object') return false;
+    const meta = entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
+    const prof = entry.profiles && typeof entry.profiles === 'object' ? entry.profiles : {};
+    return Boolean(
+        entry.privacy_opt_out
+        || entry.anonymous_results
+        || meta.privacy_opt_out
+        || meta.anonymous_results
+        || prof.privacy_opt_out
+        || prof.anonymous_results
+    );
+}
+
 export function boundStandings(raw) {
     if (!Array.isArray(raw)) return [];
     return raw.slice(0, MAX_STANDINGS).map((r) => {
         const position = Number.parseInt(r?.position, 10);
         const amount = Number(r?.amount);
+        const optedOut = isEntryPrivacyOptOut(r);
+        const cleanName = optedOut
+            ? 'Anonymous Player'
+            : (String(r?.player_name || 'Player').replace(/[\r\n]+/g, ' ').trim().slice(0, 60) || 'Player');
         return {
             position: Number.isInteger(position) && position > 0 && position <= 100000 ? position : 0,
-            player_name: String(r?.player_name || 'Player').replace(/[\r\n]+/g, ' ').trim().slice(0, 60) || 'Player',
+            player_name: cleanName,
             amount: Number.isFinite(amount) && amount >= 0 && amount <= MAX_AMOUNT ? amount : 0,
             is_seat: Boolean(r?.is_seat),
         };
@@ -210,7 +232,7 @@ export default async function handler(req, res) {
       // tournament as the database holds it, and only one of this room's.
       if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Publishing To The Club Page')) return;
 
-      const { venue_id, tournament: bodyTournament, mode, standings: rawStandings, summary: rawSummary } = req.body || {};
+      const { venue_id, tournament: bodyTournament, mode } = req.body || {};
 
       if (!venue_id || !bodyTournament || typeof bodyTournament !== 'object') {
           return res.status(400).json({ success: false, error: 'Venue ID And Tournament Are Required' });
@@ -226,7 +248,7 @@ export default async function handler(req, res) {
       }
       const { data: tournament, error: tournamentErr } = await getSupabase()
           .from('commander_tournaments')
-          .select('id, venue_id, name, tournament_type, buyin_amount, buyin_fee, starting_chips, scheduled_start, actual_start, ended_at, guaranteed_pool, actual_prizepool, bounty_amount, status, current_entries')
+          .select('id, venue_id, name, tournament_type, buyin_amount, buyin_fee, rebuy_amount, addon_amount, starting_chips, scheduled_start, actual_start, ended_at, guaranteed_pool, actual_prizepool, bounty_amount, status, current_entries, paying_places, payout_structure, settings')
           .eq('id', tournamentId)
           .maybeSingle();
       if (tournamentErr) {
@@ -236,8 +258,6 @@ export default async function handler(req, res) {
       if (!tournament || String(tournament.venue_id) !== String(venue_id)) {
           return res.status(404).json({ success: false, error: 'Tournament Not Found At This Venue' });
       }
-      const bodyStandings = boundStandings(rawStandings);
-      const bodySummary = boundSummary(rawSummary);
 
       try {
           // 1. Find the Club Page for this venue
@@ -262,23 +282,54 @@ export default async function handler(req, res) {
           const venueTz = await fetchVenueTimeZone(getSupabase(), venue_id);
           const isResultsMode = mode === 'results' || tournament.status === 'completed';
 
-          let finalStandings = Array.isArray(bodyStandings) ? bodyStandings : [];
-          if (isResultsMode && finalStandings.length === 0 && tournament.id) {
-              const { data: entryRows, error: entryErr } = await getSupabase()
-                  .from('commander_tournament_entries')
-                  .select('player_name, finish_position, payout_amount, profiles(display_name)')
-                  .eq('tournament_id', tournament.id)
-                  .neq('status', 'cancelled')
-                  .not('finish_position', 'is', null)
-                  .order('finish_position', { ascending: true })
-                  .limit(50);
-              if (!entryErr && Array.isArray(entryRows)) {
-                  finalStandings = entryRows.map(e => ({
-                      position: e.finish_position,
-                      player_name: e.profiles?.display_name || e.player_name || 'Player',
-                      amount: Number(e.payout_amount) || 0
-                  }));
-              }
+          let finalStandings = [];
+          let derivedSummary = {};
+          if (isResultsMode && tournament.id) {
+              const { rows: allEntryRows } = await readAllPages(
+                  () => getSupabase()
+                      .from('commander_tournament_entries')
+                      .select('id, player_id, player_name, status, finish_position, payout_amount, rebuy_count, addon_taken, metadata, profiles(display_name)')
+                      .eq('tournament_id', tournament.id)
+                      .neq('status', 'cancelled'),
+                  { maxRows: 5000 }
+              );
+              const entries = Array.isArray(allEntryRows) ? allEntryRows : [];
+              const counts = prizePoolCounts(entries);
+              const collected = collectedPrizePool(tournament, counts);
+              const effectivePool = effectivePrizePool(tournament, collected);
+              const totalEntries = counts.entries > 0 ? counts.entries : (Number(tournament.current_entries) || 0);
+              const payoutTable = buildPayoutTable(tournament, effectivePool, totalEntries);
+              const slotByPos = new Map((payoutTable.rows || []).map((r) => [Number(r.position), r]));
+
+              derivedSummary = boundSummary({
+                  total_entries: totalEntries,
+                  prize_pool: effectivePool,
+              });
+
+              const placedRows = entries
+                  .filter((e) => Number(e?.finish_position) > 0)
+                  .sort((a, b) => Number(a.finish_position) - Number(b.finish_position))
+                  .slice(0, MAX_STANDINGS);
+
+              finalStandings = boundStandings(placedRows.map((e) => {
+                  const pos = Number(e.finish_position);
+                  const slot = slotByPos.get(pos);
+                  const recordedAmt = Number(e.payout_amount);
+                  const amt = Number.isFinite(recordedAmt) && recordedAmt > 0
+                      ? recordedAmt
+                      : (Number(slot?.amount) || 0);
+                  const isSeat = Boolean(e?.metadata?.satellite_seat_awarded || slot?.is_seat);
+                  const optedOut = isEntryPrivacyOptOut(e);
+                  return {
+                      position: pos,
+                      player_name: optedOut
+                          ? 'Anonymous Player'
+                          : (e.profiles?.display_name || e.player_name || 'Player'),
+                      amount: amt,
+                      is_seat: isSeat,
+                      privacy_opt_out: optedOut,
+                  };
+              }));
           }
 
           // 2. Check if a tournament post already exists for this tournament
@@ -306,7 +357,7 @@ export default async function handler(req, res) {
           }
 
           const postContent = isResultsMode
-              ? formatResultsPost(tournament, finalStandings, bodySummary || {}, venueTz)
+              ? formatResultsPost(tournament, finalStandings, derivedSummary, venueTz)
               : formatTournamentPost(tournament, venueTz);
           const postMetadata = {
               tournament_id: tournament.id || null,
@@ -318,7 +369,7 @@ export default async function handler(req, res) {
               starting_chips: tournament.starting_chips,
               scheduled_start: tournament.scheduled_start,
               guaranteed_pool: tournament.guaranteed_pool,
-              actual_prizepool: bodySummary?.prize_pool ?? tournament.actual_prizepool ?? null,
+              actual_prizepool: derivedSummary?.prize_pool ?? tournament.actual_prizepool ?? null,
               bounty_amount: tournament.bounty_amount || null,
               is_pko: tournament.tournament_type === 'pko',
               status: tournament.status || 'scheduled',

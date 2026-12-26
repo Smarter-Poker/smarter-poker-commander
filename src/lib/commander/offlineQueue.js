@@ -70,6 +70,27 @@ let activeFlushPromise = null;
 // not queued at all, because it could not be sent again without that approval.
 const SESSION_HEADERS = new Set(['authorization', 'cookie', 'x-staff-session', 'x-csrf-token', 'x-device-credential']);
 const APPROVAL_KEYS = new Set(['x-staff-override', 'x-approver-pin', 'x-approver-qr', 'override_staff_session', 'staff_pin', 'approver_pin', 'approver_qr', 'manager_pin', 'owner_pin', 'pin_code', 'second_staff_pin', 'dual_custody_pin']);
+const SCRUBBED_BODY_KEYS = new Set([
+  'pin',
+  'pin_code',
+  'manager_pin',
+  'supervisor_pin',
+  'second_approver_pin',
+  'id_number',
+  'ssn',
+  'ein',
+  'owner_pin',
+  'staff_pin',
+  'approver_pin',
+  'second_staff_pin',
+  'dual_custody_pin',
+  'override_staff_session',
+  'x-staff-override',
+  'x-staff-session',
+  'x-device-credential',
+  'authorization',
+  'cookie',
+]);
 
 function carriesApproval(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -77,8 +98,37 @@ function carriesApproval(value) {
 }
 
 const withoutSession = (headers) => Object.fromEntries(
-  Object.entries(headers || {}).filter(([k]) => !SESSION_HEADERS.has(k.toLowerCase())),
+  Object.entries(headers || {}).filter(([k]) => !SESSION_HEADERS.has(String(k).trim().toLowerCase())),
 );
+
+export function scrubOfflinePayloadSecrets(payload, depth = 0) {
+  if (payload === undefined || payload === null) return null;
+  if (depth > 8) return null;
+  if (typeof payload === 'string') {
+    const trimmed = payload.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        const parsed = JSON.parse(payload);
+        return JSON.stringify(scrubOfflinePayloadSecrets(parsed, depth + 1));
+      } catch {
+        return payload;
+      }
+    }
+    return payload;
+  }
+  if (Array.isArray(payload)) {
+    return payload.map((item) => scrubOfflinePayloadSecrets(item, depth + 1));
+  }
+  if (typeof payload === 'object') {
+    const cleaned = {};
+    for (const [k, v] of Object.entries(payload)) {
+      if (SCRUBBED_BODY_KEYS.has(String(k).trim().toLowerCase())) continue;
+      cleaned[k] = v === undefined ? undefined : scrubOfflinePayloadSecrets(v, depth + 1);
+    }
+    return cleaned;
+  }
+  return payload;
+}
 
 // Queued items that wait for staff (a new sign-in). Memory only: the next
 // replay works them out again.
@@ -358,8 +408,9 @@ function normalizeIdbMutation(input = {}) {
       : id);
 
   const headers = input.headers && typeof input.headers === 'object' ? input.headers : {};
-  const body = input.body === undefined ? null : input.body;
-  if (carriesApproval(headers) || carriesApproval(body)) return null;
+  const rawBody = input.body === undefined ? null : input.body;
+  if (carriesApproval(headers) || carriesApproval(rawBody)) return null;
+  const body = scrubOfflinePayloadSecrets(rawBody);
 
   return {
     id,
@@ -741,13 +792,16 @@ export function enqueueOfflineAction({
   if (practiceOn()) return null;
   if (typeof url !== 'string' || !url.trim()) return null;
 
+  const safeHeaders = headers && typeof headers === 'object' ? withoutSession(headers) : {};
+  const safeBody = body === undefined || body === null ? null : scrubOfflinePayloadSecrets(body);
+
   const item = {
     id: generateActionId(),
     staff_context: offlineWriteContext(),
     url: url.trim(),
     method: String(method || 'POST').toUpperCase(),
-    body: body === undefined ? null : body,
-    headers: headers && typeof headers === 'object' ? { ...headers } : {},
+    body: safeBody,
+    headers: safeHeaders,
     label: typeof label === 'string' && label.trim() ? label.trim() : 'Queued Action',
     queuedAt: Date.now(),
   };

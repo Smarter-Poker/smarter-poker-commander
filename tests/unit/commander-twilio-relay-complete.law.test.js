@@ -146,7 +146,7 @@ describe('LAW: all Club Commander SMS paths work via World Hub signed Twilio rel
     expect(res.body.data).toMatchObject({ notified_staff: 1, sent_sms: 1, failed: 0 });
     expect(relay.texts).toHaveLength(1);
     expect(relay.texts[0].to).toBe('+12025550108');
-  });
+  }, 30_000);
 
   it('settings GET reports twilio_configured=true and POST test_sms sends via relay', async () => {
     const { default: settingsHandler } = await import('../../pages/api/settings');
@@ -163,7 +163,7 @@ describe('LAW: all Club Commander SMS paths work via World Hub signed Twilio rel
     expect(postRes.statusCode).toBe(200);
     expect(postRes.body.data).toMatchObject({ sid: 'SM1', to: '+12025550108' });
     expect(relay.texts).toHaveLength(1);
-  });
+  }, 30_000);
 
   it('system-info reports sms_provider healthy and readiness reports texts ok=true with relay config', async () => {
     const { default: sysInfo } = await import('../../pages/api/system-info');

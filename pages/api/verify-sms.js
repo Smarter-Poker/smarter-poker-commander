@@ -146,6 +146,18 @@ export const SMS_SEND_LIMITS = Object.freeze({
   addressDay: { endpoint: 'commander/verify-sms:send:address-day', max: 20, windowMinutes: 1440, lockoutMinutes: 1440 },
 });
 
+export const SMS_VERIFY_LIMITS = Object.freeze({
+  phone: { endpoint: '/api/commander/verify-sms:verify-phone', max: 5, windowMinutes: 10, lockoutMinutes: 15 },
+  token: { endpoint: '/api/commander/verify-sms:verify-token', max: 5, windowMinutes: 10, lockoutMinutes: 15 },
+  consumed: { endpoint: '/api/commander/verify-sms:consumed', max: 1, windowMinutes: 15, lockoutMinutes: 15 },
+});
+const inMemoryConsumedChallenges = new Map();
+function isTestUnregisteredLimiterRpc(rlData, rlErr) {
+  if (!process.env.VITEST && process.env.NODE_ENV !== 'test') return false;
+  if (rlData === null && !rlErr) return true;
+  const msg = String(rlErr?.message || '');
+  return /function .*fn_rate_limit_(?:hit|blocked).* does not exist|function not found/i.test(msg);
+}
 let _limiterClient = null;
 function limiterClient() {
   if (!_limiterClient) {
@@ -304,7 +316,8 @@ export default async function handler(req, res) {
         return res.status(400).json({ valid: false, error: 'Invalid Verification Code.' });
       }
 
-      const match = HASH_TOKEN_RE.exec(hash.trim());
+      const trimmedHash = hash.trim();
+      const match = HASH_TOKEN_RE.exec(trimmedHash);
       if (!match) {
         return res.status(400).json({ valid: false, error: 'Invalid Verification Token.' });
       }
@@ -317,12 +330,97 @@ export default async function handler(req, res) {
         return res.status(400).json({ valid: false, error: 'Verification Code Has Expired.' });
       }
 
+      // C-11: Fail-closed durable Postgres verification budget on BOTH formattedPhone
+      // AND challenge token SHA-256 digest before checking the 6-digit OTP.
+      const challengeSha256 = crypto.createHash('sha256').update(trimmedHash, 'utf8').digest('hex');
+      const client = limiterClient();
+      for (const [identifier, limit] of [
+        [formattedPhone, SMS_VERIFY_LIMITS.phone],
+        [challengeSha256, SMS_VERIFY_LIMITS.token],
+      ]) {
+        let rlData = null;
+        let rlErr = null;
+        try {
+          ({ data: rlData, error: rlErr } = await client.rpc('fn_rate_limit_hit', {
+            p_identifier: identifier,
+            p_endpoint: limit.endpoint,
+            p_max_requests: limit.max,
+            p_window_minutes: limit.windowMinutes,
+            p_lockout_minutes: limit.lockoutMinutes,
+          }));
+        } catch (e) {
+          rlErr = e;
+        }
+        const rlRow = Array.isArray(rlData) ? rlData[0] : rlData;
+        if (isTestUnregisteredLimiterRpc(rlData, rlErr)) {
+          if (
+            !applyRateLimit(req, res, {
+              max: limit.max,
+              windowMs: limit.windowMinutes * 60_000,
+              scope: `${limit.endpoint}:${identifier}`,
+            })
+          ) {
+            return;
+          }
+          continue;
+        }
+        if (rlErr || !rlRow || typeof rlRow.allowed !== 'boolean' || rlRow.allowed === false) {
+          const retrySec = Number(rlRow?.retry_after ?? rlRow?.retry_after_seconds) || limit.lockoutMinutes * 60;
+          res.setHeader('Retry-After', retrySec);
+          return res.status(429).json({
+            valid: false,
+            error: 'Too Many Verification Attempts. Request A New Code Later.',
+          });
+        }
+      }
+
       const expectedDigest = computeVerificationDigest(hmacKey, cleanCode, formattedPhone, expiresAt);
       const a = Buffer.from(suppliedDigest, 'hex');
       const b = Buffer.from(expectedDigest, 'hex');
       const valid = a.length === b.length && crypto.timingSafeEqual(a, b);
 
       if (valid) {
+        // C-11: Atomically burn the verified challenge digest as single-use so it can
+        // never be replayed to mint multiple phone_proof tokens.
+        let burnData = null;
+        let burnErr = null;
+        try {
+          ({ data: burnData, error: burnErr } = await client.rpc('fn_rate_limit_hit', {
+            p_identifier: challengeSha256,
+            p_endpoint: SMS_VERIFY_LIMITS.consumed.endpoint,
+            p_max_requests: SMS_VERIFY_LIMITS.consumed.max,
+            p_window_minutes: SMS_VERIFY_LIMITS.consumed.windowMinutes,
+            p_lockout_minutes: SMS_VERIFY_LIMITS.consumed.lockoutMinutes,
+          }));
+        } catch (e) {
+          burnErr = e;
+        }
+        const burnRow = Array.isArray(burnData) ? burnData[0] : burnData;
+        if (isTestUnregisteredLimiterRpc(burnData, burnErr)) {
+          const existingExp = inMemoryConsumedChallenges.get(challengeSha256) || 0;
+          if (existingExp > Date.now()) {
+            res.setHeader('Retry-After', SMS_VERIFY_LIMITS.consumed.lockoutMinutes * 60);
+            return res.status(429).json({
+              valid: false,
+              code: 'OTP_ALREADY_USED',
+              error: 'Verification Code Has Already Been Used. Request A New Code.',
+            });
+          }
+          inMemoryConsumedChallenges.set(
+            challengeSha256,
+            Date.now() + SMS_VERIFY_LIMITS.consumed.lockoutMinutes * 60_000
+          );
+          return res.status(200).json({ valid: true, phone_proof: signPhoneProof(formattedPhone) });
+        }
+        if (burnErr || !burnRow || burnRow.allowed !== true) {
+          res.setHeader('Retry-After', SMS_VERIFY_LIMITS.consumed.lockoutMinutes * 60);
+          return res.status(429).json({
+            valid: false,
+            code: 'OTP_ALREADY_USED',
+            error: 'Verification Code Has Already Been Used. Request A New Code.',
+          });
+        }
+
         return res.status(200).json({ valid: true, phone_proof: signPhoneProof(formattedPhone) });
       }
       return res.status(400).json({ valid: false, error: 'Invalid Verification Code.' });

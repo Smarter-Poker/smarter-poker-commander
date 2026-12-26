@@ -26,6 +26,29 @@ function getSupabase() {
 }
 
 const VALID_STATUSES = ['available', 'in_use', 'reserved', 'maintenance'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function resolveSafeTableAuditActor(supabase, staff) {
+  let staffId = null;
+  let userId = staff?.user_id || staff?.linked_user_id || null;
+  const candidateId = staff?.id ? String(staff.id).trim() : '';
+  const isPath2Owner = staff?.role === 'owner' && candidateId && String(staff?.user_id || '') === candidateId;
+  if (candidateId && UUID_RE.test(candidateId) && !isPath2Owner) {
+    const { data: row, error } = await supabase
+      .from('commander_staff')
+      .select('id')
+      .eq('id', candidateId)
+      .maybeSingle();
+    if (!error && row?.id) {
+      staffId = row.id;
+    } else if (!userId) {
+      userId = candidateId;
+    }
+  } else if (candidateId && !userId) {
+    userId = candidateId;
+  }
+  return { staffId, userId };
+}
 
 export default async function handler(req, res) {
   try {
@@ -185,7 +208,18 @@ async function handlePatch(req, res, tableId) {
     const updates = {};
 
     if (table_name !== undefined) updates.table_name = table_name;
-    if (max_seats !== undefined) updates.max_seats = max_seats;
+    if (max_seats !== undefined) {
+      const parsedMaxSeats = typeof max_seats === 'number' || (typeof max_seats === 'string' && /^\d+$/.test(max_seats.trim()))
+        ? Number(max_seats)
+        : NaN;
+      if (!Number.isInteger(parsedMaxSeats) || parsedMaxSeats < 2 || parsedMaxSeats > 10) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Max Seats Must Be An Integer Between 2 And 10' }
+        });
+      }
+      updates.max_seats = parsedMaxSeats;
+    }
     // A screen saving its own copy of `features` keeps the break table mark.
     if (features !== undefined) updates.features = carryBreakTableMark(features, existing.features);
     if (position_x !== undefined) updates.position_x = position_x;
@@ -327,11 +361,13 @@ async function handlePatch(req, res, tableId) {
       });
     }
 
-    // Audit log
-    if (authResult.staff?.id) {
+    // Audit log (M-16: safe Path-2 owner staff_id FK handling)
+    if (authResult.staff) {
+      const actor = await resolveSafeTableAuditActor(getSupabase(), authResult.staff);
       await logAction(AuditActions.TABLE_UPDATE, {
         venueId: table.venue_id || authResult.staff.venue_id,
-        staffId: authResult.staff.id,
+        staffId: actor.staffId,
+        userId: actor.userId,
         targetId: tableId,
         targetType: 'commander_tables',
         targetName: updates.table_name || `Table ${table.table_number || tableId}`,
@@ -411,11 +447,13 @@ async function handleDelete(req, res, tableId) {
       });
     }
 
-    // Audit log
-    if (authResult.staff?.id) {
+    // Audit log (M-16: safe Path-2 owner staff_id FK handling)
+    if (authResult.staff) {
+      const actor = await resolveSafeTableAuditActor(getSupabase(), authResult.staff);
       await logAction(AuditActions.TABLE_DELETE, {
         venueId: table.venue_id,
-        staffId: authResult.staff.id,
+        staffId: actor.staffId,
+        userId: actor.userId,
         targetId: tableId,
         targetType: 'commander_tables',
         targetName: `Table ${table.table_number}`,

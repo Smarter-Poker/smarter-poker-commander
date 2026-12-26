@@ -21,9 +21,15 @@ import { startingMembershipTier } from '../../../src/lib/commander/memberDefault
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { runInBatches } from '../../../src/lib/commander/batchAsync';
+import { readIdSecurityFromSettings, computeAgeYears } from '../../../src/lib/commander/idSecurityConfig';
+import { venueTodayKey } from '../../../src/lib/commander/memberIdExpiry';
+import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../src/lib/commander/dualCustody';
+import { evaluateMemberSelfExclusionNotes } from '../../../src/lib/commander/selfExclusionGuard';
 import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 import { safeClientErrorMessage } from '../../../src/lib/commander/safeApiError';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
+import { logAudit } from '../../../src/lib/commander/audit';
+import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 
 let _supabase = null;
 function getSupabase() {
@@ -130,6 +136,38 @@ function importBalance(raw, currency) {
   return Number(value.replace(/,/g, ''));
 }
 
+const COMPLIANCE_TAG_RE = /\[(?:SELF_EXCLUSION|REVOKED_QR):[^\]]*\]/gi;
+const FORBIDDEN_IMPORT_TAG_RE = /\[(?:LAWFUL-ERASURE-TOMBSTONE|SELF_EXCLUSION|REVOKED_QR):[^\]]*\]/gi;
+
+function extractPreservedComplianceTags(existingNotes) {
+  const matches = String(existingNotes || '').match(COMPLIANCE_TAG_RE) || [];
+  const seen = new Set();
+  const out = [];
+  for (const tag of matches) {
+    const key = tag.toUpperCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(tag);
+    }
+  }
+  return out;
+}
+
+function mergeImportedNotesWithComplianceTags(rawImportedNotes, existingNotes = null) {
+  const preserved = extractPreservedComplianceTags(existingNotes);
+  const cleanedImport = rawImportedNotes
+    ? String(rawImportedNotes).replace(FORBIDDEN_IMPORT_TAG_RE, '').replace(/\s{2,}/g, ' ').trim()
+    : '';
+  if (!cleanedImport && preserved.length === 0) return null;
+  if (!cleanedImport) return preserved.join(' ');
+  if (preserved.length === 0) return cleanedImport;
+  return `${cleanedImport} ${preserved.join(' ')}`.trim();
+}
+
+export function generateImportMemberQrCode(venueId) {
+  return `CMD-${venueId}-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+}
+
 export default async function handler(req, res) {
   try {
     if (req.method !== 'POST') {
@@ -185,7 +223,7 @@ export default async function handler(req, res) {
       ({ rows: existingRows, truncated } = await readAllPages(
         () => getSupabase()
           .from('commander_members')
-          .select('id, first_name, last_name, email, phone, member_number, membership_status, notes')
+          .select('id, user_id, first_name, last_name, email, phone, member_number, membership_status, notes, comp_balance, time_balance_minutes')
           .eq('venue_id', venueId),
         { maxRows: 100000 }
       ));
@@ -196,6 +234,25 @@ export default async function handler(req, res) {
 
     if (truncated) return res.status(409).json({ success: false, error: 'Could Not Check The Entire Roster For Duplicates' });
 
+    const [venueRes, settingsRes, todayKey] = await Promise.all([
+      getSupabase()
+        .from('poker_venues')
+        .select('name')
+        .eq('id', venueId)
+        .maybeSingle(),
+      getSupabase()
+        .from('commander_venue_settings')
+        .select('desk_customization')
+        .eq('venue_id', venueId)
+        .maybeSingle(),
+      venueTodayKey(getSupabase(), venueId),
+    ]);
+    const { data: venue, error: venueErr } = venueRes;
+    if (venueErr) console.error('[members/import] venue lookup failed:', venueErr.message || venueErr);
+    if (settingsRes.error) console.warn('[members/import] venue settings lookup warning:', settingsRes.error.message || settingsRes.error);
+    const idSecurity = readIdSecurityFromSettings(settingsRes.data || null);
+    const minimumAge = idSecurity.minimum_age === 18 ? 18 : 21;
+
     const byName = new Map();
     const byEmail = new Map();
     const byNumber = new Map();
@@ -205,14 +262,6 @@ export default async function handler(req, res) {
       if (ex.email) indexIdentity(byEmail, String(ex.email).trim().toLowerCase(), ex);
       if (ex.member_number) indexIdentity(byNumber, String(ex.member_number).trim().toLowerCase(), ex);
     }
-
-    // Determine venue prefix for auto-generated member numbers
-    const { data: venue, error: venueErr } = await getSupabase()
-      .from('poker_venues')
-      .select('name')
-      .eq('id', venueId)
-      .maybeSingle();
-    if (venueErr) console.error('[members/import] venue lookup failed:', venueErr.message || venueErr);
 
     const prefix = (venue?.name || 'CLUB')
       .replace(/[^A-Za-z]/g, '')
@@ -250,11 +299,23 @@ export default async function handler(req, res) {
         continue;
       }
 
-      // Validate dates
+      // Validate dates & venue minimum age (18+ or 21+)
       const dob = normalizeImportDate(raw.date_of_birth);
       if (!dob.ok) {
         errors.push({ row: rowNum, name: displayName, reason: 'Invalid Date Of Birth Format', raw });
         continue;
+      }
+      if (dob.value) {
+        const ageYears = computeAgeYears(dob.value, todayKey);
+        if (ageYears === null || ageYears < minimumAge) {
+          errors.push({
+            row: rowNum,
+            name: displayName,
+            reason: `Member Must Be At Least ${minimumAge} Years Old For This Venue`,
+            raw,
+          });
+          continue;
+        }
       }
       const idExpiry = normalizeImportDate(raw.id_expiry);
       if (!idExpiry.ok) {
@@ -319,7 +380,17 @@ export default async function handler(req, res) {
       // A paid plan comes across only with its expiry date; otherwise the
       // member starts with no plan (O-8: imports were given open-ended plans).
       const tier = startingMembershipTier(raw.membership_tier, memExpiry.value);
-      const notes = raw.notes ? String(raw.notes).trim() : null;
+      const rawNotesText = raw.notes ? String(raw.notes).trim() : null;
+      if (rawNotesText && /\[LAWFUL-ERASURE-TOMBSTONE:/i.test(rawNotesText)) {
+        errors.push({
+          row: rowNum,
+          name: displayName,
+          reason: 'Cannot Import Lawful Erasure Tombstone Markers',
+          raw,
+        });
+        continue;
+      }
+      const notes = mergeImportedNotesWithComplianceTags(rawNotesText, null);
 
       // Address handling (either object or flat street/city/state/zip)
       const addrObj = raw.address && typeof raw.address === 'object'
@@ -338,6 +409,27 @@ export default async function handler(req, res) {
       // Check existing DB match
       const matchedKeys = [byNumber.get(numKey), byEmail.get(emailKey), byName.get(nameKey)].filter(Boolean);
       let existingMatch;
+      if (matchedKeys.length) {
+        const allMatchedMembers = new Set();
+        for (const set of matchedKeys) {
+          for (const m of set) allMatchedMembers.add(m);
+        }
+        for (const m of allMatchedMembers) {
+          if (isLawfullyErasedMember(m)) {
+            existingMatch = m;
+            break;
+          }
+        }
+        if (existingMatch && isLawfullyErasedMember(existingMatch)) {
+          errors.push({
+            row: rowNum,
+            name: displayName,
+            reason: 'Cannot Import Over A Lawfully Erased Member Record',
+            raw,
+          });
+          continue;
+        }
+      }
       if (matchedKeys.length && dedupMode === 'update') {
         const candidates = [...matchedKeys[0]].filter(member => matchedKeys.every(matches => matches.has(member)));
         if (candidates.length !== 1) {
@@ -350,6 +442,18 @@ export default async function handler(req, res) {
         if ((numKey && !numberConfirmed && (existingMatch.member_number || !emailConfirmed))
           || (emailKey && !emailConfirmed && !numberConfirmed)) {
           errors.push({ row: rowNum, name: displayName, reason: 'Member Identifiers Conflict With Existing Record', raw });
+          continue;
+        }
+        const existingStatus = String(existingMatch.membership_status || '').trim().toLowerCase();
+        const hasSelfExclNotes = evaluateMemberSelfExclusionNotes(existingMatch).excluded
+          || /\[SELF_EXCLUSION:[^\]]*\]/i.test(String(existingMatch.notes || ''));
+        if (existingStatus === 'banned' || existingStatus === 'self_excluded' || hasSelfExclNotes) {
+          errors.push({
+            row: rowNum,
+            name: displayName,
+            reason: 'Cannot Overwrite Or Reactivate A Banned Or Self-Excluded Member Via CSV Import',
+            raw,
+          });
           continue;
         }
       }
@@ -401,7 +505,9 @@ export default async function handler(req, res) {
           if (raw.membership_tier) patch.membership_tier = tier;
           if (raw.membership_status) patch.membership_status = membershipStatus;
           if (memberNumberRaw) patch.member_number = memberNumberRaw;
-          if (notes) patch.notes = notes;
+          if (rawNotesText !== null) {
+            patch.notes = mergeImportedNotesWithComplianceTags(rawNotesText, existingMatch.notes);
+          }
           if (Object.keys(addrObj).length > 0) patch.address = addrObj;
           if (timeBalance !== undefined) patch.time_balance_minutes = timeBalance;
           if (compBalance !== undefined) patch.comp_balance = compBalance;
@@ -430,7 +536,7 @@ export default async function handler(req, res) {
       const insertPayload = {
         venue_id: venueId,
         member_number: finalMemberNumber,
-        qr_code: `CMD-${venueId}-${crypto.randomUUID().split('-')[0]}`,
+        qr_code: generateImportMemberQrCode(venueId),
         first_name: firstName,
         last_name: lastName,
         email,
@@ -466,6 +572,50 @@ export default async function handler(req, res) {
           errors,
         },
       });
+    }
+
+    let openingBalanceRowCount = 0;
+    let totalOpeningCompDollars = 0;
+    let totalOpeningTimeMinutes = 0;
+    for (const item of toInsert) {
+      const cb = Number(item.payload.comp_balance || 0);
+      const tb = Number(item.payload.time_balance_minutes || 0);
+      if (cb > 0 || tb > 0) {
+        openingBalanceRowCount += 1;
+        totalOpeningCompDollars = Math.round((totalOpeningCompDollars + Math.max(0, cb)) * 100) / 100;
+        totalOpeningTimeMinutes += Math.max(0, tb);
+      }
+    }
+    for (const item of toUpdate) {
+      const cb = Number(item.patch.comp_balance || 0);
+      const tb = Number(item.patch.time_balance_minutes || 0);
+      if (cb > 0 || tb > 0) {
+        openingBalanceRowCount += 1;
+        totalOpeningCompDollars = Math.round((totalOpeningCompDollars + Math.max(0, cb)) * 100) / 100;
+        totalOpeningTimeMinutes += Math.max(0, tb);
+      }
+    }
+
+    const openingApprovalOut = {};
+    if (openingBalanceRowCount > 0) {
+      const resolved = await resolveApprovingStaff(req, staff);
+      if (resolved.error) {
+        return res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
+      }
+      if (
+        await refuseWithoutDualCustody(getSupabase(), res, {
+          venueId,
+          amount: totalOpeningCompDollars,
+          actorStaff: resolved.staff,
+          terminalStaff: staff,
+          req,
+          what: 'Importing Non-Zero Opening Comp Or Time Balances',
+          forceDualCustody: true,
+          approvalOut: openingApprovalOut,
+        })
+      ) {
+        return;
+      }
     }
 
     let imported = 0;
@@ -633,6 +783,36 @@ export default async function handler(req, res) {
         } else {
           rewardPointsImported++;
         }
+      });
+    }
+
+    if (openingBalanceRowCount > 0 && (imported > 0 || updated > 0)) {
+      await logAudit({
+        venueId,
+        staffId: createdByStaffId,
+        userId: staffUuidRe.test(String(staff.user_id || '')) ? staff.user_id : null,
+        actorType: 'staff',
+        action: 'member_import_opening_balances',
+        actionCategory: normalizeAuditCategory('cashier'),
+        targetType: 'venue',
+        targetId: String(venueId),
+        targetName: venue?.name || `Venue #${venueId}`,
+        changes: {
+          opening_balance_rows: openingBalanceRowCount,
+          total_comp_dollars: totalOpeningCompDollars,
+          total_time_minutes: totalOpeningTimeMinutes,
+          imported,
+          updated,
+        },
+        metadata: {
+          category_detail: 'cashier',
+          actor_name: createdByName,
+          ...(openingApprovalOut.approver?.id ? { dual_custody_approver_id: openingApprovalOut.approver.id } : {}),
+          ...(openingApprovalOut.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}),
+        },
+        req,
+      }).catch((auditErr) => {
+        console.warn('[members/import] opening balance audit log warning:', auditErr?.message || auditErr);
       });
     }
 

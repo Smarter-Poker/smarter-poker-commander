@@ -121,8 +121,6 @@ export default async function handler(req, res) {
       });
     }
 
-    if (!applyRateLimit(req, res, LIMITS.write)) return;
-
     const params = req.body && typeof req.body === 'object' ? req.body : {};
     const useTwiml = wantsTwiml(req, params);
 
@@ -196,6 +194,10 @@ export default async function handler(req, res) {
         { command: 'invalid' }
       );
     }
+
+    // Rate-limit AFTER Twilio signature validation, scoped per sender phone
+    // so Twilio webhook bursts from hundreds of players never 429-starve a shared webhook IP.
+    if (!applyRateLimit(req, res, { ...LIMITS.write, scope: `:phone:${digits}` })) return;
 
     const parsed = parseFreerollSmsReply(bodyRaw);
 
@@ -392,35 +394,46 @@ export default async function handler(req, res) {
     }
 
     if (parsed.command === 'declined') {
-      const { error: decErr } = await supabase
-        .from('commander_freeroll_qualifications')
-        .update({
-          rsvp_status: 'declined',
-          rsvp_at: nowIso,
-          updated_at: nowIso,
-        })
-        .eq('id', qual.id)
-        .eq('freeroll_id', freeroll.id);
+      const alreadyDeclined = String(qual.rsvp_status || '').toLowerCase() === 'declined';
+      let transitionedToDeclined = false;
 
-      if (decErr) {
-        console.error('[freerolls/sms-reply] Decline RSVP update error:', decErr.message || decErr);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Failed To Decline Free Roll RSVP' },
-        });
+      if (!alreadyDeclined) {
+        const { data: decRows, error: decErr } = await supabase
+          .from('commander_freeroll_qualifications')
+          .update({
+            rsvp_status: 'declined',
+            rsvp_at: nowIso,
+            updated_at: nowIso,
+          })
+          .eq('id', qual.id)
+          .eq('freeroll_id', freeroll.id)
+          .neq('rsvp_status', 'declined')
+          .select('id, rsvp_status');
+
+        if (decErr) {
+          console.error('[freerolls/sms-reply] Decline RSVP update error:', decErr.message || decErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Decline Free Roll RSVP' },
+          });
+        }
+        transitionedToDeclined = Array.isArray(decRows) && decRows.length > 0;
       }
 
-      // Automatically promote top waiting alternate (fail-closed against self-exclusion)
+      // Automatically promote top waiting alternate ONLY on the first transition to declined
+      // (idempotent CAS: texting NO multiple times never promotes multiple alternates).
       let promotedAlternate = null;
       let excludedSet = null;
-      try {
-        const excludedIds = await getExcludedPlayerIdsForVenue(supabase, freeroll.venue_id);
-        excludedSet = new Set((excludedIds || []).map((id) => String(id)));
-      } catch (exErr) {
-        console.warn('[freerolls/sms-reply] self-exclusion check unavailable during alternate promotion:', exErr?.message || exErr);
+      if (transitionedToDeclined && !qual.is_alternate) {
+        try {
+          const excludedIds = await getExcludedPlayerIdsForVenue(supabase, freeroll.venue_id);
+          excludedSet = new Set((excludedIds || []).map((id) => String(id)));
+        } catch (exErr) {
+          console.warn('[freerolls/sms-reply] self-exclusion check unavailable during alternate promotion:', exErr?.message || exErr);
+        }
       }
 
-      if (excludedSet && !qual.is_alternate) {
+      if (transitionedToDeclined && excludedSet && !qual.is_alternate) {
         const { data: altRows, error: altErr } = await supabase
           .from('commander_freeroll_qualifications')
           .select('id, freeroll_id, player_id, player_name, rsvp_status, seat_priority, points_earned, hours_logged')
@@ -463,37 +476,41 @@ export default async function handler(req, res) {
                 player_name: topAlt.player_name || 'Alternate',
               };
               if (topAlt.player_id) {
-                const rsvpToken = createSignedRsvpToken({
-                  freerollId: freeroll.id,
-                  qualificationId: topAlt.id,
-                  playerId: topAlt.player_id,
-                  venueId: freeroll.venue_id,
-                  status: 'confirmed',
-                });
-                const actionUrl = buildRsvpDeepLink(rsvpToken);
-                await deliverFreerollNotifications(
-                  supabase,
-                  [
-                    {
-                      venue_id: freeroll.venue_id,
-                      player_id: topAlt.player_id,
-                      notification_type: 'promotion',
-                      channel: 'in_app',
-                      title: `Seat Promoted: ${freeroll.name}`,
-                      message: `A Seat Opened Up In ${freeroll.name} - You Have Been Promoted From Alternate To Active Seat!`,
-                      status: 'sent',
-                      sent_at: nowIso,
-                      metadata: {
-                        kind: 'freeroll_alternate_promoted',
-                        requested_type: 'freeroll_alternate_promoted',
-                        freeroll_id: freeroll.id,
-                        qualification_id: topAlt.id,
-                        action_url: actionUrl,
+                try {
+                  const rsvpToken = createSignedRsvpToken({
+                    freerollId: freeroll.id,
+                    qualificationId: topAlt.id,
+                    playerId: topAlt.player_id,
+                    venueId: freeroll.venue_id,
+                    status: 'confirmed',
+                  });
+                  const actionUrl = buildRsvpDeepLink(rsvpToken);
+                  await deliverFreerollNotifications(
+                    supabase,
+                    [
+                      {
+                        venue_id: freeroll.venue_id,
+                        player_id: topAlt.player_id,
+                        notification_type: 'promotion',
+                        channel: 'in_app',
+                        title: `Seat Promoted: ${freeroll.name}`,
+                        message: `A Seat Opened Up In ${freeroll.name} - You Have Been Promoted From Alternate To Active Seat!`,
+                        status: 'sent',
+                        sent_at: nowIso,
+                        metadata: {
+                          kind: 'freeroll_alternate_promoted',
+                          requested_type: 'freeroll_alternate_promoted',
+                          freeroll_id: freeroll.id,
+                          qualification_id: topAlt.id,
+                          action_url: actionUrl,
+                        },
                       },
-                    },
-                  ],
-                  { pushTag: 'freeroll-promoted' }
-                );
+                    ],
+                    { pushTag: 'freeroll-promoted' }
+                  );
+                } catch (notifErr) {
+                  console.warn('[freerolls/sms-reply] Alternate promotion notification warning:', notifErr?.message || notifErr);
+                }
               }
             }
           }

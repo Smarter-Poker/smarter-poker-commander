@@ -31,7 +31,11 @@ import {
   verifySatelliteVoucherToken,
 } from '../../../src/lib/commander/receiptVerification';
 import { registrationRefusal } from '../../../src/lib/commander/registrationWindow';
-import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
+import {
+  checkPlayerSelfExclusion,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
+import { verifySharedVenueOperator } from '../../../src/lib/commander/crossVenueVouchers';
 
 const OPEN_TOURNAMENT_STATUSES = new Set(['scheduled', 'registration', 'registering', 'running']);
 
@@ -239,7 +243,9 @@ export default async function handler(req, res) {
       });
     }
 
+    const supabase = getSupabase();
     let verifiedPayload = null;
+    let lookupVenueId = effectiveVenueId;
     if (extracted.startsWith('SAT1.')) {
       const verified = verifySatelliteVoucherToken(extracted);
       if (!verified.valid) {
@@ -252,20 +258,25 @@ export default async function handler(req, res) {
         });
       }
       if (String(verified.payload.v) !== String(effectiveVenueId)) {
-        return res.status(403).json({
-          success: false,
-          error: {
-            code: 'VOUCHER_OTHER_VENUE',
-            message: 'Satellite Voucher Belongs To A Different Club',
-          },
-        });
+        const opVerdict = await verifySharedVenueOperator(supabase, verified.payload.v, effectiveVenueId);
+        if (!opVerdict.ok) {
+          return res.status(opVerdict.status === 503 ? 503 : 403).json({
+            success: false,
+            error: {
+              code: opVerdict.status === 503 ? opVerdict.code : 'VOUCHER_OTHER_VENUE',
+              message: opVerdict.status === 503
+                ? opVerdict.message
+                : 'Satellite Voucher Belongs To An Unrelated Club',
+            },
+          });
+        }
+        lookupVenueId = verified.payload.v;
       }
       verifiedPayload = verified.payload;
     }
 
-    const supabase = getSupabase();
     const located = await locateVenueSatelliteVoucher(supabase, {
-      venueId: effectiveVenueId,
+      venueId: lookupVenueId,
       voucherCode: verifiedPayload ? verifiedPayload.c : extracted,
       ticketId: verifiedPayload ? verifiedPayload.id : null,
       sourceTournamentId: verifiedPayload ? verifiedPayload.st : null,
@@ -286,9 +297,10 @@ export default async function handler(req, res) {
       });
     }
 
-    const enrichedTicket = enrichTicket(located.ticket, effectiveVenueId, located.sourceTournament);
+    const voucherBuyinValue = Math.round(((Number(located.ticket.buyin_value) || 0) + Number.EPSILON) * 100) / 100;
+    const enrichedTicket = enrichTicket(located.ticket, lookupVenueId, located.sourceTournament);
 
-    // Load open target tournaments at this venue so Cage & TD Desk can offer 1-tap selection
+    // Load open target tournaments at this venue whose buy-in + fee fit within the voucher value
     const { data: openRows, error: openErr } = await supabase
       .from('commander_tournaments')
       .select('id, venue_id, name, buyin_amount, buyin_fee, starting_chips, status, scheduled_start')
@@ -299,7 +311,10 @@ export default async function handler(req, res) {
     if (openErr) {
       console.warn('[satellite-voucher] open tournaments query warning:', openErr.message || openErr);
     }
-    const eligibleTournaments = Array.isArray(openRows) ? openRows : [];
+    const eligibleTournaments = (Array.isArray(openRows) ? openRows : []).filter((t) => {
+      const totalCost = Math.round(((Number(t?.buyin_amount || 0) + Number(t?.buyin_fee || 0)) + Number.EPSILON) * 100) / 100;
+      return voucherBuyinValue >= totalCost;
+    });
 
     if (req.method === 'GET') {
       return res.status(200).json({
@@ -385,6 +400,24 @@ export default async function handler(req, res) {
       });
     }
 
+    const requiredBuyinTotal = Math.round(
+      ((Number(targetTournament.buyin_amount || 0) + Number(targetTournament.buyin_fee || 0)) + Number.EPSILON) * 100
+    ) / 100;
+    if (!(voucherBuyinValue >= requiredBuyinTotal)) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'VOUCHER_VALUE_INSUFFICIENT',
+          message: `Satellite Voucher Value ($${voucherBuyinValue.toLocaleString()}) Cannot Cover Target Buy-In Plus Fee ($${requiredBuyinTotal.toLocaleString()})`,
+        },
+        data: {
+          ticket: enrichedTicket,
+          voucher_value: voucherBuyinValue,
+          required_buyin_total: requiredBuyinTotal,
+        },
+      });
+    }
+
     const playerName = String(req.body?.player_name || located.ticket.player_name || '').trim();
     if (!playerName) {
       return res.status(400).json({
@@ -397,8 +430,10 @@ export default async function handler(req, res) {
       : (toUuidOrNull(located.ticket.player_id) || null);
     const memberId = typeof req.body?.member_id === 'string' && req.body.member_id.trim()
       ? req.body.member_id.trim()
-      : (located.ticket.member_id ? String(located.ticket.member_id) : null);
-    const playerPhone = typeof req.body?.player_phone === 'string' ? req.body.player_phone.trim() : '';
+      : (toUuidOrNull(located.ticket.member_id) || (located.ticket.member_id ? String(located.ticket.member_id) : null));
+    const playerPhone = typeof req.body?.player_phone === 'string' && req.body.player_phone.trim()
+      ? req.body.player_phone.trim()
+      : null;
 
     // Enforce active member status + fail-closed responsible-gaming self-exclusion BEFORE claiming voucher
     if (memberId || playerId) {
@@ -411,7 +446,8 @@ export default async function handler(req, res) {
       if (!memErr && memRow) {
         const memStatus = String(memRow.membership_status || '').toLowerCase();
         if (['banned', 'suspended', 'self_excluded', 'erased', 'inactive'].includes(memStatus)
-          || String(memRow.notes || '').includes('[GDPR_ERASED]')) {
+          || String(memRow.notes || '').includes('[GDPR_ERASED]')
+          || String(memRow.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:')) {
           return res.status(403).json({
             success: false,
             error: {
@@ -423,13 +459,13 @@ export default async function handler(req, res) {
       }
     }
 
-    const excl = await checkPlayerSelfExclusion(supabase, {
-      venueId: targetTournament.venue_id,
-      playerId: playerId || null,
-      memberId: memberId || null,
-      playerPhone: playerPhone || null,
+    const rgVerdict = await checkPlayerSelfExclusion(supabase, {
+      venueId: targetTournament.venue_id || effectiveVenueId,
+      playerId,
+      memberId,
+      playerPhone,
     });
-    if (!excl || excl.unavailable) {
+    if (!rgVerdict || rgVerdict.unavailable) {
       return res.status(503).json({
         success: false,
         error: {
@@ -438,12 +474,14 @@ export default async function handler(req, res) {
         },
       });
     }
-    if (excl.excluded) {
+    if (rgVerdict.excluded) {
       return res.status(403).json({
         success: false,
         error: {
           code: 'SELF_EXCLUDED',
-          message: excl.reason || 'Player Is Currently Self-Excluded',
+          message: rgVerdict.reason || 'Player Has An Active Self-Exclusion And Cannot Redeem A Satellite Voucher',
+          exclusion_type: rgVerdict.exclusion_type || null,
+          expires_at: rgVerdict.expires_at || null,
         },
       });
     }
@@ -474,7 +512,7 @@ export default async function handler(req, res) {
         .from('commander_tournaments')
         .update({ settings: nextSettings })
         .eq('id', located.sourceTournament.id)
-        .eq('venue_id', effectiveVenueId);
+        .eq('venue_id', lookupVenueId);
       casQuery = located.sourceTournament.settings == null
         ? casQuery.is('settings', null)
         : casQuery.eq('settings', JSON.stringify(located.sourceTournament.settings));
@@ -497,7 +535,7 @@ export default async function handler(req, res) {
         });
       }
       claimedSettings = nextSettings;
-      await updateDedicatedRow(supabase, 'satellite_tickets', located.ticket.id, effectiveVenueId, {
+      await updateDedicatedRow(supabase, 'satellite_tickets', located.ticket.id, lookupVenueId, {
         status: 'redeemed',
         redeemed_at: nowIso,
         target_tournament_id: toUuidOrNull(targetTournament.id),
@@ -512,7 +550,7 @@ export default async function handler(req, res) {
           target_tournament_id: toUuidOrNull(targetTournament.id),
         })
         .eq('id', located.ticket.id)
-        .eq('venue_id', effectiveVenueId)
+        .eq('venue_id', lookupVenueId)
         .neq('status', 'redeemed')
         .select('id')
         .maybeSingle();
@@ -541,14 +579,14 @@ export default async function handler(req, res) {
             .from('commander_tournaments')
             .update({ settings: located.sourceTournament.settings })
             .eq('id', located.sourceTournament.id)
-            .eq('venue_id', effectiveVenueId);
+            .eq('venue_id', lookupVenueId);
           if (rbSettingsErr) console.error('[satellite-voucher] rollback settings failed:', rbSettingsErr.message || rbSettingsErr);
         }
         const { error: rbDedErr } = await supabase
           .from('commander_satellite_tickets')
           .update({ status: 'issued', redeemed_at: null })
           .eq('id', located.ticket.id)
-          .eq('venue_id', effectiveVenueId);
+          .eq('venue_id', lookupVenueId);
         if (rbDedErr) console.error('[satellite-voucher] rollback dedicated row failed:', rbDedErr.message || rbDedErr);
       } catch (rbErr) {
         console.error('[satellite-voucher] compensating rollback failed:', rbErr?.message || rbErr);
@@ -681,7 +719,7 @@ export default async function handler(req, res) {
           .from('commander_tournaments')
           .update({ settings: { ...claimedSettings, satellite_tickets: stampedList } })
           .eq('id', located.sourceTournament.id)
-          .eq('venue_id', effectiveVenueId);
+          .eq('venue_id', lookupVenueId);
         if (linkErr) console.warn('[satellite-voucher] target_entry_id linkage warning:', linkErr.message || linkErr);
       } catch { /* best-effort linkage */ }
     }

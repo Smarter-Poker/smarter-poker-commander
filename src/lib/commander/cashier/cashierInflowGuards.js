@@ -1,22 +1,10 @@
 /**
- * Cashier Inflow & Settlement Guardrails (Phase 3)
- *
- * Centralizes server-side enforcement for `/api/commander/cashier` and
- * `/api/commander/cashier/chip-preorder`:
- *  - Item 10: Fail-closed Responsible Gaming checks (`SELF_EXCLUDED`,
- *    `MEMBER_BANNED`, `MEMBER_SUSPENDED`, `LIMIT_EXCEEDED`,
- *    `503 EXCLUSION_CHECK_UNAVAILABLE`) on member-linked inflow writes.
- *  - Item 11: comps spent at the cashier moved to cashierCompLedger.js.
- *  - Item 5: Atomic two-leg `split_tender` validation, deterministic
- *    `${idempotencyKey}:split:0` / `:split:1` idempotency, comp-leg settlement,
- *    and balanced multi-row insertion.
- *  - Item 12: High-dollar `cash_out` dual-custody manager approval gate
- *    (`resolvePayoutDualCustodyThreshold`, default $5,000).
+ * Cashier Inflow & Settlement Guardrails (Phase 3): RG checks, split_tender, and payout dual custody.
  */
 import crypto from 'node:crypto';
 import { businessDateKey, businessDayRange } from '../businessDate';
 import { fetchVenueBusinessContext } from '../venueTimeZone';
-import { hasRole, MANAGER_ROLES } from '../roleGuard';
+import { refuseWithoutDualCustody } from '../dualCustody';
 import { readSnapshotRows } from '../cageReport';
 import { PROMO_PAYOUT_PREFIX } from '../cageTags';
 import { memberTagFor } from '../cashMemberTag';
@@ -200,7 +188,14 @@ export async function notifyPrepaidActiveTables(supabase, venueId, prepaidMember
   }
 }
 
-export async function refuseHighDollarCashOut(supabase, res, { venueId, amount, actorStaff }) {
+export async function refuseHighDollarCashOut(supabase, res, {
+  venueId,
+  amount,
+  actorStaff,
+  terminalStaff = null,
+  req = null,
+  approvalOut = null,
+}) {
   const { data: settingsRow, error } = await supabase
     .from('commander_venue_settings')
     .select('desk_customization')
@@ -216,11 +211,21 @@ export async function refuseHighDollarCashOut(supabase, res, { venueId, amount, 
     return true;
   }
   const threshold = resolvePayoutDualCustodyThreshold(settingsRow);
-  if (hasRole(actorStaff, MANAGER_ROLES)) return false;
   const refused = highDollarCashOutRefusal(amount, threshold);
   if (!refused) return false;
-  res.status(refused.status).json(refused.body);
-  return true;
+  return await refuseWithoutDualCustody(supabase, res, {
+    venueId,
+    amount,
+    actorStaff,
+    terminalStaff,
+    req,
+    what: 'A High-Dollar Cash-Out',
+    forceDualCustody: true,
+    inclusive: true,
+    customThreshold: threshold,
+    refusalBody: refused.body,
+    approvalOut,
+  });
 }
 
 function exclusionAppliesToVenueOrGlobal(row, venueId) {
@@ -261,13 +266,16 @@ async function queryTableByIds(supabase, table, selectPrimary, selectFallback, c
  */
 export async function checkCashierMemberInflowEligibility(
   supabase,
-  { venueId, memberId = null, userId = null, amount = 0, excludeIdempotencyKeys = [] } = {},
+  { venueId, memberId = null, userId = null, sessionId = null, amount = 0, excludeIdempotencyKeys = [] } = {},
 ) {
   const cleanMemberId = typeof memberId === 'string' && UUID_PATTERN.test(memberId.trim())
     ? memberId.trim().toLowerCase()
     : null;
   const cleanUserId = typeof userId === 'string' && UUID_PATTERN.test(userId.trim())
     ? userId.trim().toLowerCase()
+    : null;
+  const cleanSessionId = typeof sessionId === 'string' && UUID_PATTERN.test(sessionId.trim())
+    ? sessionId.trim().toLowerCase()
     : null;
 
   if (!cleanMemberId && !cleanUserId) {
@@ -352,13 +360,10 @@ export async function checkCashierMemberInflowEligibility(
       if (verdict.excluded) return refusal(403, 'SELF_EXCLUDED', 'Active Self-Exclusion On File');
     }
 
-    // 2. Check commander_spending_limits across player_id and member_id
-    const limCols = 'id, player_id, member_id, daily_limit, enabled';
-    const limLegacyCols = 'id, player_id, daily_limit';
-
+    // 2. Check commander_spending_limits across player_id and member_id across ALL 6 RG dimensions (strictest Math.min)
     const [limByPlayer, limByMember] = await Promise.all([
-      queryTableByIds(supabase, 'commander_spending_limits', limCols, limLegacyCols, 'player_id', playerIds),
-      queryTableByIds(supabase, 'commander_spending_limits', limCols, limLegacyCols, 'member_id', memberIds, { allowMissingColumn: true }),
+      queryTableByIds(supabase, 'commander_spending_limits', '*', '*', 'player_id', playerIds),
+      queryTableByIds(supabase, 'commander_spending_limits', '*', '*', 'member_id', memberIds, { allowMissingColumn: true }),
     ]);
 
     if (limByPlayer.error || limByMember.error) {
@@ -367,43 +372,244 @@ export async function checkCashierMemberInflowEligibility(
       return rgUnavailableResult();
     }
 
-    const activeDailyLimits = [...limByPlayer.rows, ...limByMember.rows]
-      .filter((row) => row && row.enabled !== false && Number(row.daily_limit) > 0 && Number.isFinite(Number(row.daily_limit)))
-      .map((row) => roundMoney(Number(row.daily_limit)));
+    const seenLimKeys = new Set();
+    const activeRows = [];
+    for (const row of [...limByPlayer.rows, ...limByMember.rows]) {
+      if (!row || row.enabled === false) continue;
+      const k = row.id ? String(row.id) : JSON.stringify([row.player_id || '', row.member_id || '']);
+      if (seenLimKeys.has(k)) continue;
+      seenLimKeys.add(k);
+      activeRows.push(row);
+    }
 
-    if (activeDailyLimits.length > 0) {
-      const dailyLimit = Math.min(...activeDailyLimits);
-      const parsedAmount = roundMoney(Number(amount) || 0);
-      const targetMemberId = memberIds[0] || null;
-      let spentToday = 0;
+    const strictestPositive = (keys, roundFn = roundMoney) => {
+      const vals = [];
+      for (const row of activeRows) {
+        for (const k of keys) {
+          const n = Number(row[k]);
+          if (Number.isFinite(n) && n > 0) vals.push(roundFn(n));
+        }
+      }
+      return vals.length > 0 ? Math.min(...vals) : null;
+    };
 
-      if (targetMemberId) {
-        const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
-        const todayKey = businessDateKey(new Date(nowMs), timeZone, rolloverHour);
-        const day = businessDayRange(todayKey, timeZone, rolloverHour);
-        const expectedTagLower = `[member:${targetMemberId.toLowerCase()}]`;
-        const excludeSet = new Set((excludeIdempotencyKeys || []).filter(Boolean).map(String));
+    const dailyLimit = strictestPositive(['daily_limit']);
+    const weeklyLimit = strictestPositive(['weekly_limit']);
+    const monthlyLimit = strictestPositive(['monthly_limit']);
+    const buyInLimit = strictestPositive(['buy_in_limit', 'session_limit']);
+    const lossLimit = strictestPositive(['loss_limit']);
+    const timeLimitHours = strictestPositive(['time_limit_hours', 'session_duration_limit'], (n) => Math.round(n * 100) / 100);
 
-        const rows = await readSnapshotRows(() => supabase
+    const parsedAmount = roundMoney(Number(amount) || 0);
+    const excludeSet = new Set((excludeIdempotencyKeys || []).filter(Boolean).map(String));
+
+    // Dimension 4: Per-transaction / session buy-in limit
+    if (buyInLimit !== null) {
+      if (parsedAmount > buyInLimit + 1e-6) {
+        return refusal(403, 'LIMIT_EXCEEDED', 'Session Buy-In Limit Reached For This Member');
+      }
+      if (cleanSessionId) {
+        const { data: sessRows, error: sessTxErr } = await supabase
           .from('commander_cash_transactions')
           .select('id, type, amount, notes, voided_at, idempotency_key')
           .eq('venue_id', venueId)
-          .gte('created_at', day.start)
-          .lt('created_at', day.end)
-          .like('notes', `%${memberTagFor(targetMemberId)}%`));
-
-        for (const tx of rows || []) {
+          .eq('session_id', cleanSessionId)
+          .limit(500);
+        if (sessTxErr) {
+          console.error('[cashier/rg] session spend lookup error:', sessTxErr.message || sessTxErr);
+          return rgUnavailableResult();
+        }
+        let sessionSpent = 0;
+        for (const tx of sessRows || []) {
           if (!tx || tx.voided_at || tx.type === 'void') continue;
           if (tx.idempotency_key && excludeSet.has(String(tx.idempotency_key))) continue;
-          if (!String(tx.notes || '').toLowerCase().includes(expectedTagLower)) continue;
-          const kind = classifyTxForSpend(tx);
-          if (!INFLOW_RG_TYPES.has(kind)) continue;
-          spentToday = roundMoney(spentToday + (parseFloat(tx.amount) || 0));
+          if (INFLOW_RG_TYPES.has(classifyTxForSpend(tx))) {
+            sessionSpent = roundMoney(sessionSpent + (parseFloat(tx.amount) || 0));
+          }
+        }
+        if (roundMoney(sessionSpent + parsedAmount) > buyInLimit + 1e-6) {
+          return refusal(403, 'LIMIT_EXCEEDED', 'Session Buy-In Limit Reached For This Member');
+        }
+      }
+    }
+
+    // Dimensions 1, 2, 3, 5: Daily, Weekly, Monthly, and Net Loss limits
+    if (dailyLimit !== null || weeklyLimit !== null || monthlyLimit !== null || lossLimit !== null) {
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+      const todayKey = businessDateKey(new Date(nowMs), timeZone, rolloverHour);
+      const day = businessDayRange(todayKey, timeZone, rolloverHour);
+      const dayStartMs = new Date(day.start).getTime();
+      const dayEndMs = new Date(day.end).getTime();
+      const oneDayMs = 24 * 60 * 60 * 1000;
+      const sevenDaysAgoMs = nowMs - 7 * oneDayMs;
+      const thirtyDaysAgoMs = nowMs - 30 * oneDayMs;
+      const needsExtendedWindow = weeklyLimit !== null || monthlyLimit !== null;
+      const windowStartIso = monthlyLimit !== null
+        ? new Date(thirtyDaysAgoMs).toISOString()
+        : weeklyLimit !== null
+        ? new Date(sevenDaysAgoMs).toISOString()
+        : day.start;
+
+      let cashierToday = 0;
+      let cashierWeek = 0;
+      let cashierMonth = 0;
+      let cashOutToday = 0;
+      const seenTxIds = new Set();
+
+      const accumulateTxRow = (tx, requireNoteTagLower = null) => {
+        if (!tx || tx.voided_at || tx.type === 'void') return;
+        if (tx.idempotency_key && excludeSet.has(String(tx.idempotency_key))) return;
+        if (requireNoteTagLower && !String(tx.notes || '').toLowerCase().includes(requireNoteTagLower)) return;
+        const rowKey = tx.id !== undefined && tx.id !== null ? String(tx.id) : null;
+        if (rowKey) {
+          if (seenTxIds.has(rowKey)) return;
+          seenTxIds.add(rowKey);
+        }
+        const kind = classifyTxForSpend(tx);
+        const amt = parseFloat(tx.amount) || 0;
+        const hasCreated = Boolean(tx.created_at);
+        const txMs = hasCreated ? new Date(tx.created_at).getTime() : NaN;
+        const inToday = !hasCreated ? !needsExtendedWindow : (Number.isFinite(txMs) && txMs >= dayStartMs && txMs < dayEndMs);
+        const inWeek = !hasCreated ? true : (Number.isFinite(txMs) && txMs >= sevenDaysAgoMs);
+        const inMonth = !hasCreated ? true : (Number.isFinite(txMs) && txMs >= thirtyDaysAgoMs);
+
+        if (INFLOW_RG_TYPES.has(kind)) {
+          if (inToday) cashierToday = roundMoney(cashierToday + amt);
+          if (inWeek) cashierWeek = roundMoney(cashierWeek + amt);
+          if (inMonth) cashierMonth = roundMoney(cashierMonth + amt);
+        } else if (kind === 'cash_out' && inToday) {
+          cashOutToday = roundMoney(cashOutToday + amt);
+        }
+      };
+
+      for (const targetMemberId of memberIds) {
+        const expectedTagLower = `[member:${targetMemberId.toLowerCase()}]`;
+        const rows = await readSnapshotRows(() => {
+          let q = supabase
+            .from('commander_cash_transactions')
+            .select('id, type, amount, notes, voided_at, idempotency_key, created_at')
+            .eq('venue_id', venueId)
+            .gte('created_at', windowStartIso);
+          if (!needsExtendedWindow) q = q.lt('created_at', day.end);
+          return q.like('notes', `%${memberTagFor(targetMemberId)}%`);
+        });
+        for (const tx of rows || []) accumulateTxRow(tx, expectedTagLower);
+      }
+
+      const queryDirectCashColumn = async (col, ids) => {
+        if (!ids || ids.length === 0) return;
+        let q = supabase.from('commander_cash_transactions')
+          .select('id, type, amount, notes, voided_at, idempotency_key, created_at')
+          .eq('venue_id', venueId).in(col, ids).gte('created_at', windowStartIso);
+        if (!needsExtendedWindow) q = q.lt('created_at', day.end);
+        const { data: colRows, error: colErr } = await q.limit(500);
+        if (colErr) {
+          if (String(colErr.code || '') === '42703') return;
+          throw colErr;
+        }
+        for (const tx of colRows || []) accumulateTxRow(tx, null);
+      };
+      await queryDirectCashColumn('member_id', memberIds);
+      await queryDirectCashColumn('player_id', playerIds);
+
+      let sessionToday = 0;
+      let sessionWeek = 0;
+      let sessionMonth = 0;
+      if (playerIds.length > 0 && (needsExtendedWindow || memberIds.length === 0)) {
+        const { data: appSessions, error: appSessErr } = await supabase
+          .from('commander_player_sessions')
+          .select('id, total_buyin, check_in_at')
+          .in('player_id', playerIds)
+          .gte('check_in_at', new Date(thirtyDaysAgoMs).toISOString())
+          .limit(500);
+        if (appSessErr && String(appSessErr.code || '') !== '42P01') {
+          console.error('[cashier/rg] player sessions spend lookup error:', appSessErr.message || appSessErr);
+          return rgUnavailableResult();
+        }
+        for (const s of appSessions || []) {
+          const buyin = roundMoney(Number(s?.total_buyin) || 0);
+          if (buyin <= 0) continue;
+          const ts = s?.check_in_at ? new Date(s.check_in_at).getTime() : nowMs;
+          if (ts >= thirtyDaysAgoMs) sessionMonth = roundMoney(sessionMonth + buyin);
+          if (ts >= sevenDaysAgoMs) sessionWeek = roundMoney(sessionWeek + buyin);
+          if (ts >= dayStartMs || nowMs - ts <= oneDayMs) sessionToday = roundMoney(sessionToday + buyin);
         }
       }
 
-      if (roundMoney(spentToday + parsedAmount) > dailyLimit + 1e-6) {
+      const spentToday = Math.max(cashierToday, sessionToday);
+      const spentWeek = Math.max(cashierWeek, sessionWeek);
+      const spentMonth = Math.max(cashierMonth, sessionMonth);
+
+      if (dailyLimit !== null && roundMoney(spentToday + parsedAmount) > dailyLimit + 1e-6) {
         return refusal(403, 'LIMIT_EXCEEDED', 'Daily Spending Limit Reached For This Member');
+      }
+      if (weeklyLimit !== null && roundMoney(spentWeek + parsedAmount) > weeklyLimit + 1e-6) {
+        return refusal(403, 'LIMIT_EXCEEDED', 'Weekly Spending Limit Reached For This Member');
+      }
+      if (monthlyLimit !== null && roundMoney(spentMonth + parsedAmount) > monthlyLimit + 1e-6) {
+        return refusal(403, 'LIMIT_EXCEEDED', 'Monthly Spending Limit Reached For This Member');
+      }
+      if (lossLimit !== null) {
+        const projectedNetLoss = roundMoney(Math.max(0, spentToday + parsedAmount - cashOutToday));
+        if (projectedNetLoss > lossLimit + 1e-6) {
+          return refusal(403, 'LIMIT_EXCEEDED', 'Daily Loss Limit Reached For This Member');
+        }
+      }
+    }
+
+    // Dimension 6: Time limit (hours played in rolling 24h / current business day)
+    if (timeLimitHours !== null) {
+      const oneDayAgoIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+      let tableMinutes = 0;
+      let appMinutes = 0;
+
+      if (memberIds.length > 0) {
+        const { data: tableSeats, error: seatErr } = await supabase
+          .from('commander_table_sessions')
+          .select('id, started_at, ended_at')
+          .eq('venue_id', venueId)
+          .in('member_id', memberIds)
+          .gte('started_at', oneDayAgoIso)
+          .limit(200);
+        if (seatErr) {
+          console.error('[cashier/rg] table sessions time limit lookup error:', seatErr.message || seatErr);
+          return rgUnavailableResult();
+        }
+        for (const seat of tableSeats || []) {
+          const startMs = seat?.started_at ? new Date(seat.started_at).getTime() : 0;
+          const endMs = seat?.ended_at ? new Date(seat.ended_at).getTime() : nowMs;
+          if (startMs > 0 && endMs > startMs) {
+            tableMinutes += Math.round((endMs - startMs) / 60000);
+          }
+        }
+      }
+
+      if (playerIds.length > 0) {
+        const { data: playerSeats, error: pSeatErr } = await supabase
+          .from('commander_player_sessions')
+          .select('id, check_in_at, check_out_at, total_time_minutes')
+          .in('player_id', playerIds)
+          .gte('check_in_at', oneDayAgoIso)
+          .limit(200);
+        if (pSeatErr && String(pSeatErr.code || '') !== '42P01') {
+          console.error('[cashier/rg] player sessions time limit lookup error:', pSeatErr.message || pSeatErr);
+          return rgUnavailableResult();
+        }
+        for (const s of playerSeats || []) {
+          const rec = Number(s?.total_time_minutes);
+          if (Number.isFinite(rec) && rec > 0) {
+            appMinutes += rec;
+          } else {
+            const startMs = s?.check_in_at ? new Date(s.check_in_at).getTime() : 0;
+            const endMs = s?.check_out_at ? new Date(s.check_out_at).getTime() : nowMs;
+            if (startMs > 0 && endMs > startMs) appMinutes += Math.round((endMs - startMs) / 60000);
+          }
+        }
+      }
+
+      const playedMinutes = Math.max(tableMinutes, appMinutes);
+      if (playedMinutes >= timeLimitHours * 60 - 1e-6) {
+        return refusal(403, 'LIMIT_EXCEEDED', 'Daily Playing Time Limit Reached For This Member');
       }
     }
 
@@ -542,6 +748,7 @@ export async function handleSplitTenderPost(supabase, req, res, {
     if (await enforceCashierMemberInflowGuard(supabase, res, {
       venueId: baseRow.venue_id,
       memberId: linkedMemberId,
+      sessionId: baseRow.session_id,
       amount: roundMoney(parsedAmount),
       excludeIdempotencyKeys: [leg0Key, leg1Key],
     })) {

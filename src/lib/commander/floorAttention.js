@@ -941,7 +941,14 @@ export function feedRoutes(feed) {
 // The feeds a role may see on a plan: every route the feed needs must be open
 // to both. The combined endpoint applies the same filter on the server.
 export function allowedFloorFeeds(role, tier) {
-  return floorFeeds.filter(feed => feedRoutes(feed).every(route => canRoleAccessRoute(role, route) && canAccessRoute(tier, route)));
+  return floorFeeds.filter((feed) =>
+    feedRoutes(feed).every((route) => {
+      const tierRoute = feed.key === 'tablets' && route === '/commander/table-tablets'
+        ? '/commander/tables'
+        : route;
+      return canRoleAccessRoute(role, route) && canAccessRoute(tier, tierRoute);
+    })
+  );
 }
 
 // The combined endpoint's feeds, in the order this screen shows them, as

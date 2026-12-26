@@ -257,10 +257,10 @@ export default async function handler(req, res) {
     }
     if (req.method !== 'POST') return refuse(res, 405, 'METHOD_NOT_ALLOWED', 'Method Not Allowed');
 
-    if (!(await guardCageSecondFactor(req, res, staff))) return undefined;
     const resolved = await resolveVerifiedActor(req, staff);
     if (resolved.error) return refuse(res, resolved.error.status, 'STAFF_OVERRIDE_REFUSED', resolved.error.message);
     const actor = resolved.staff;
+    if (!(await guardCageSecondFactor(req, res, actor))) return undefined;
     if (denyUnlessRole(res, actor, CASHIER_ROLES, 'Cashier Drawers')) return undefined;
     const db = getSupabase();
     const action = req.body?.action;

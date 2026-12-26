@@ -458,7 +458,10 @@ export default async function handler(req, res) {
                   // Capability for the joiner's own status link.
                   venue_time_zone: await fetchVenueTimeZone(getSupabase(), venue_id),
                   status_token: entry?.id ? signWaitlistSelfToken(entry.id) : null,
-                  entries: joinedEntries.map((j) => j.entry),
+                  entries: joinedEntries.map((j) => ({
+                      ...j.entry,
+                      status_token: j.entry?.id ? signWaitlistSelfToken(j.entry.id) : null,
+                  })),
                   skipped_duplicates: skippedDuplicates,
                   failed_games: failedGames,
                   position,

@@ -211,9 +211,23 @@ async function installFixtures(page: Page, baseURL: string | undefined, state: M
       });
     }
 
-    if (path === '/members/scan' && req.method() === 'POST') {
+    if ((path === '/members/scan' || path === '/kiosk/comp-lookup') && req.method() === 'POST') {
       const body = req.postDataJSON();
-      if (String(body.qr_code || '').toUpperCase().includes('MEM-4201')) {
+      const rawQr = String(body.qr_code || '').toUpperCase();
+      if (rawQr.includes('MEM-4201') || rawQr.includes('CMD-990012-JORDAN01')) {
+        if (path === '/kiosk/comp-lookup') {
+          return route.fulfill({
+            json: {
+              success: true,
+              data: {
+                member_id: 'mem-1',
+                first_name: 'Jordan',
+                last_initial: 'A.',
+                comp_balance: 75,
+              },
+            },
+          });
+        }
         return route.fulfill({
           json: {
             success: true,
@@ -368,7 +382,7 @@ test.describe('Lane 2: Comps Engine & Kiosk Self-Service Comp Redemption', () =>
     const panel = page.getByTestId('kiosk-comp-panel');
     await expect(panel).toBeVisible({ timeout: 30000 });
 
-    await panel.getByLabel('Member QR Code Or Member Number').fill('MEM-4201');
+    await panel.getByLabel('Player Card QR Code').fill('CMD-990012-JORDAN01');
     await panel.getByRole('button', { name: 'Check Reward Balance' }).click();
 
     await expect(page.getByTestId('kiosk-comp-balance')).toHaveText('$75.00');

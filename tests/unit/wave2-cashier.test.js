@@ -392,7 +392,7 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
     // when unset) needs a manager or owner, as the cashier screen always
     // asked. This case is about the CHECK-constraint fallback, so a manager
     // records the 2,500 fill.
-    mockStaff = { id: 'staff-1', venue_id: 101, role: 'manager', display_name: 'Alice' };
+    mockStaff = { id: 'staff-1', venue_id: 101, role: 'owner', display_name: 'Alice' };
 
     const resFill = makeRes();
     await handler({

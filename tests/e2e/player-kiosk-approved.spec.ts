@@ -119,7 +119,7 @@ for (const width of [390, 768, 1440]) {
     await verifySurface(page, `${width}-checkin-phone`);
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
-    await page.getByPlaceholder('Scan QR Or Enter Member Number...').fill(MEMBER.qr_code);
+    await page.getByPlaceholder('Scan Official Club Member QR Card...').fill(MEMBER.qr_code);
     await page.getByRole('button', { name: 'Check In', exact: true }).click();
     await expect(page.getByRole('heading', { name: /Alex Checked In/ })).toBeVisible();
     await expect.poll(() => page.evaluate(() => (window as any).__kioskPrints.length)).toBe(1);
@@ -244,7 +244,7 @@ test('a delayed player scan cannot check in the previous visitor after timeout',
   await page.goto('/commander/kiosk');
   await page.getByRole('button',{name:/^Check In/}).click();
   await page.getByRole('button',{name:'Scan Player Card',exact:true}).click();
-  await page.getByPlaceholder('Scan QR Or Enter Member Number...').fill(MEMBER.qr_code);
+  await page.getByPlaceholder('Scan Official Club Member QR Card...').fill(MEMBER.qr_code);
   await page.getByRole('button',{name:'Check In',exact:true}).click();
   const home = page.getByRole('heading',{name:'Welcome To Club JAQK'});
   let scanRes: ReturnType<typeof page.waitForResponse> | null = null;
@@ -325,7 +325,7 @@ test('scanning a player card never checks in another player sharing the same pho
   await page.goto('/commander/kiosk');
   await page.getByRole('button',{name:/^Check In/}).click();
   await page.getByRole('button',{name:'Scan Player Card',exact:true}).click();
-  await page.getByPlaceholder('Scan QR Or Enter Member Number...').fill(MEMBER.qr_code);
+  await page.getByPlaceholder('Scan Official Club Member QR Card...').fill(MEMBER.qr_code);
   await page.getByRole('button',{name:'Check In',exact:true}).click();
   await expect(page.getByRole('heading',{name:/Alex Checked In/})).toBeVisible();
   expect(updated).toEqual(['self']);

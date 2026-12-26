@@ -8,6 +8,7 @@ import { roomPrinterOnline } from '../../../../../../src/lib/commander/roomPrint
 import { isReplayedTournamentCharge } from '../../../../../../src/lib/commander/tournamentChargeReplay';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../../src/lib/commander/auth';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { parseBlindStructure } from '../../../../../../src/lib/parseBlindStructure';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
@@ -109,6 +110,7 @@ export default async function handler(req, res) {
     // (rebuy/addon p_processed_by), which would silently become undefined.
     // guardStaff always returns the staff row or ends the request.
     const _g = await guardStaff(req, res); if (!_g) return;
+    if (denyUnlessRole(res, _g, [...CASHIER_VIEW_ROLES, 'td'], 'Processing Tournament Add-Ons')) return;
 
     if (req.method !== 'POST') {
       res.setHeader('Allow', ['POST']);
