@@ -166,6 +166,107 @@ function tabletDetails(details) {
   return out;
 }
 
+function formatUsdFromCents(cents) {
+  const n = Math.max(0, Math.round(Number(cents) || 0));
+  return `$${(n / 100).toFixed(2)}`;
+}
+
+/**
+ * Validates requested `menu_items` (`[{ menu_item_id, qty }]`) against authoritative
+ * server-side `commander_service_menu_items` rows for `venueId`.
+ * NEVER trusts client-supplied price_cents, comp_eligible, or item names.
+ */
+export async function resolveVerifiedMenuOrder(supabase, venueId, rawMenuItems) {
+  if (!Array.isArray(rawMenuItems) || rawMenuItems.length === 0) {
+    return { error: { status: 400, code: 'INVALID_MENU_ITEMS', message: 'menu_items Must Be A Non-Empty Array' } };
+  }
+  if (rawMenuItems.length > 25) {
+    return { error: { status: 400, code: 'TOO_MANY_ITEMS', message: 'A Single Service Order Cannot Exceed 25 Distinct Line Items' } };
+  }
+
+  const qtyByItemId = new Map();
+  for (const entry of rawMenuItems) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return { error: { status: 400, code: 'INVALID_MENU_ITEMS', message: 'Each Menu Item Entry Must Be An Object With menu_item_id And Qty' } };
+    }
+    const itemId = String(entry.menu_item_id ?? entry.id ?? '').trim();
+    const qty = Number(entry.qty ?? entry.quantity ?? 1);
+    if (!itemId || itemId.length > 128) {
+      return { error: { status: 400, code: 'INVALID_MENU_ITEM_ID', message: 'Every Menu Item Must Specify A Valid menu_item_id' } };
+    }
+    if (!Number.isInteger(qty) || qty < 1 || qty > 50) {
+      return { error: { status: 400, code: 'INVALID_MENU_QTY', message: 'Item Quantity Must Be An Integer Between 1 And 50' } };
+    }
+    const nextQty = (qtyByItemId.get(itemId) || 0) + qty;
+    if (nextQty > 50) {
+      return { error: { status: 400, code: 'INVALID_MENU_QTY', message: 'Item Quantity Cannot Exceed 50 Per Item' } };
+    }
+    qtyByItemId.set(itemId, nextQty);
+  }
+
+  const requestedIds = Array.from(qtyByItemId.keys());
+  const { data: catalogRows, error: catErr } = await supabase
+    .from('commander_service_menu_items')
+    .select('id, venue_id, category, name, price_cents, comp_eligible, is_available, prep_minutes')
+    .eq('venue_id', venueId)
+    .in('id', requestedIds);
+
+  if (catErr) {
+    console.warn('[services/request] menu catalog lookup failed:', catErr.message || catErr);
+    return { error: { status: 500, code: 'SERVER_ERROR', message: 'Failed To Validate Menu Items' } };
+  }
+
+  const rowById = new Map((Array.isArray(catalogRows) ? catalogRows : []).map((r) => [String(r.id), r]));
+  const verifiedItems = [];
+  let subtotalCents = 0;
+
+  for (const [itemId, qty] of qtyByItemId.entries()) {
+    const row = rowById.get(itemId);
+    if (!row || String(row.venue_id) !== String(venueId)) {
+      return {
+        error: {
+          status: 400,
+          code: 'MENU_ITEM_NOT_FOUND',
+          message: 'One Or More Selected Menu Items Do Not Belong To This Venue',
+        },
+      };
+    }
+    if (row.is_available === false) {
+      return {
+        error: {
+          status: 400,
+          code: 'MENU_ITEM_UNAVAILABLE',
+          message: `${row.name || 'Selected Item'} Is Currently Sold Out Or Unavailable`,
+        },
+      };
+    }
+    const unitPriceCents = Math.max(0, Math.round(Number(row.price_cents) || 0));
+    const lineTotalCents = unitPriceCents * qty;
+    subtotalCents += lineTotalCents;
+    verifiedItems.push({
+      menu_item_id: String(row.id),
+      name: String(row.name || 'Item'),
+      category: String(row.category || 'Beverages'),
+      qty,
+      price_cents: unitPriceCents,
+      line_total_cents: lineTotalCents,
+      comp_eligible: row.comp_eligible !== false,
+      prep_minutes: Math.max(0, Math.round(Number(row.prep_minutes) || 5)),
+    });
+  }
+
+  const summaryParts = verifiedItems.map(
+    (it) => `${it.qty}x ${it.name} (${formatUsdFromCents(it.line_total_cents)})`
+  );
+  const summaryNote = summaryParts.join(', ');
+
+  return {
+    verifiedItems,
+    subtotalCents,
+    summaryNote,
+  };
+}
+
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -194,7 +295,6 @@ export default async function handler(req, res) {
     const body = req.body || {};
     const {
       venue_id,
-      request_type,
       details,
       table_id,
       table_number,
@@ -202,6 +302,7 @@ export default async function handler(req, res) {
       player_name,
       source
     } = body;
+    const request_type = body.request_type || body.service_type;
 
     // Resolve caller: staff tablet, authenticated player, or verified table-tablet kiosk
     let staff = null;
@@ -352,8 +453,30 @@ export default async function handler(req, res) {
         });
       }
 
+      // Validate structured F&B menu_items when supplied (server-authoritative pricing!)
+      let resolvedMenuOrder = null;
+      if (body.menu_items !== undefined && body.menu_items !== null) {
+        if (!Array.isArray(body.menu_items)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'INVALID_MENU_ITEMS', message: 'menu_items Must Be An Array' }
+          });
+        }
+        if (body.menu_items.length > 0) {
+          const menuCheck = await resolveVerifiedMenuOrder(getSupabase(), effectiveVenueId, body.menu_items);
+          if (menuCheck.error) {
+            return res.status(menuCheck.error.status).json({
+              success: false,
+              error: { code: menuCheck.error.code, message: menuCheck.error.message }
+            });
+          }
+          resolvedMenuOrder = menuCheck;
+        }
+      }
+
       // Check for existing pending request of same type for authenticated player
-      if (user?.id) {
+      // (Structured F&B tab orders with menu_items allow additional food/drink rounds)
+      if (user?.id && !resolvedMenuOrder) {
         const { data: existingRequest, error: existingErr } = await getSupabase()
           .from('commander_service_requests')
           .select('id')
@@ -420,6 +543,20 @@ export default async function handler(req, res) {
             ...(source ? { source } : staff ? { source: 'dealer_tablet' } : {}),
           };
 
+      const callerNote = isTablet
+        ? (tabletDetails(details).notes || '')
+        : (typeof body.notes === 'string' && body.notes.trim()
+            ? body.notes.trim()
+            : (typeof details?.notes === 'string' ? details.notes.trim() : ''));
+      const combinedOrderNote = resolvedMenuOrder
+        ? (callerNote ? `${resolvedMenuOrder.summaryNote} — ${callerNote}` : resolvedMenuOrder.summaryNote).slice(0, 500)
+        : null;
+
+      if (resolvedMenuOrder && normalizedDetailsPayload && typeof normalizedDetailsPayload === 'object') {
+        normalizedDetailsPayload.notes = combinedOrderNote;
+        normalizedDetailsPayload.subtotal_cents = resolvedMenuOrder.subtotalCents;
+      }
+
       // Create the service request
       let { data: request, error } = await getSupabase()
         .from('commander_service_requests')
@@ -429,7 +566,15 @@ export default async function handler(req, res) {
           venue_id: effectiveVenueId,
           request_type,
           details: normalizedDetailsPayload,
-          status: 'pending'
+          status: 'pending',
+          ...(resolvedMenuOrder ? {
+            menu_items: resolvedMenuOrder.verifiedItems,
+            subtotal_cents: resolvedMenuOrder.subtotalCents,
+            comp_deducted_cents: 0,
+            cash_due_cents: resolvedMenuOrder.subtotalCents,
+            kds_status: 'queued',
+            notes: combinedOrderNote,
+          } : {}),
         })
         .select()
         .maybeSingle();
@@ -449,14 +594,23 @@ export default async function handler(req, res) {
       }
       if (error || !request) throw error || new Error('Missing Request Receipt');
 
+      const normalizedRecord = normalizeServiceRequestRecord({
+        ...request,
+        table_number: parsedTableNumber ?? table_number ?? null,
+        seat_number: parsedSeatNumber ?? seat_number ?? null,
+      });
+
       return res.status(replay ? 200 : 201).json({
         success: true,
         data: {
-          request: normalizeServiceRequestRecord({
-            ...request,
-            table_number: parsedTableNumber ?? table_number ?? null,
-            seat_number: parsedSeatNumber ?? seat_number ?? null,
-          })
+          request: {
+            ...normalizedRecord,
+            ...(Array.isArray(request.menu_items) ? { menu_items: request.menu_items } : {}),
+            ...(request.subtotal_cents !== undefined ? { subtotal_cents: Number(request.subtotal_cents) || 0 } : {}),
+            ...(request.comp_deducted_cents !== undefined ? { comp_deducted_cents: Number(request.comp_deducted_cents) || 0 } : {}),
+            ...(request.cash_due_cents !== undefined ? { cash_due_cents: Number(request.cash_due_cents) || 0 } : {}),
+            ...(request.kds_status ? { kds_status: request.kds_status } : {}),
+          }
         }
       });
     } catch (error) {

@@ -50,6 +50,10 @@ import {
 import {
   cloneTournamentSeriesWithOffset,
 } from '../../../src/lib/commander/tournamentOperationsWave8';
+import {
+  loadVenueJurisdictionSettings,
+  evaluateJurisdictionGameCompliance,
+} from '../../../src/lib/commander/jurisdictionCompliance';
 
 /**
  * A tournament still marked scheduled or registration more than this long
@@ -1012,6 +1016,29 @@ async function createTournament(req, res, staff) {
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'House Fee Must Be Zero Or Greater' }
       });
+    }
+
+    // Statutory Jurisdiction Compliance Check (Charity Max Buy-In Cap & Texas Ch. 47 Lock)
+    // A $0 freeroll with $0 fee and zero pot-rake fields is unconditionally compliant under both rules.
+    const hasNonZeroRakeFields = Number(req.body?.rake_percent || req.body?.rake_cap || req.body?.pot_rake || req.body?.drop_amount || 0) > 0;
+    if (parsedBuyin + parsedFee > 0 || hasNonZeroRakeFields) {
+      const jurisdiction = await loadVenueJurisdictionSettings(getSupabase(), venue_id);
+      const tCompliance = evaluateJurisdictionGameCompliance(
+        jurisdiction,
+        {
+          ...req.body,
+          buyin_amount: parsedBuyin,
+          buyin_fee: parsedFee,
+        },
+        { entityType: 'tournament' },
+      );
+      if (!tCompliance.allowed) {
+        return res.status(tCompliance.status).json({
+          success: false,
+          code: tCompliance.code,
+          error: { code: tCompliance.code, message: tCompliance.message, details: tCompliance.details },
+        });
+      }
     }
 
     // Reject obviously invalid structures before persisting.

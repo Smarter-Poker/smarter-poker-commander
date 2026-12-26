@@ -3,8 +3,8 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-26",
-  "tableCount": 176,
-  "rpcCount": 162,
+  "tableCount": 183,
+  "rpcCount": 164,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -1031,7 +1031,9 @@
       "idempotency_key": "string | null",
       "notes": "string | null",
       "pool_key": "string",
-      "venue_id": "number"
+      "venue_id": "number",
+      "business_date": "string | null",
+      "reference_id": "string | null"
     },
     "commander_leaderboard_entries": {
       "hours_played": "number | null",
@@ -1387,7 +1389,11 @@
       "earned_cadence_bucket": "string | null",
       "earned_rules_revision": "string | null",
       "earned_computed_at": "string | null",
-      "household_primary_member_id": "string | null"
+      "household_primary_member_id": "string | null",
+      "payment_hold": "boolean",
+      "payment_hold_reason": "string | null",
+      "signed_waiver_at": "string | null",
+      "signed_waiver_version": "string | null"
     },
     "commander_membership_gift_passes": {
       "id": "string",
@@ -1944,7 +1950,16 @@
       "request_type": "string",
       "seat_id": "string | null",
       "status": "string | null",
-      "venue_id": "number | null"
+      "venue_id": "number | null",
+      "cash_due_cents": "number",
+      "comp_deducted_cents": "number",
+      "delivered_at": "string | null",
+      "kds_status": "string",
+      "menu_items": "Json",
+      "prep_started_at": "string | null",
+      "settled_at": "string | null",
+      "settled_by": "string | null",
+      "subtotal_cents": "number"
     },
     "commander_shift_handoffs": {
       "acknowledged_at": "string | null",
@@ -1967,7 +1982,9 @@
       "venue_id": "number | null",
       "venue_id_uuid_legacy": "string | null",
       "vip_alerts": "string | null",
-      "waitlist_count": "number | null"
+      "waitlist_count": "number | null",
+      "countersign_method": "string | null",
+      "promo_escrow_balance_cents": "number | null"
     },
     "commander_spending_limits": {
       "alerts_enabled": "boolean | null",
@@ -2067,7 +2084,9 @@
       "trial_ends_at": "string | null",
       "trial_extended": "boolean | null",
       "updated_at": "string | null",
-      "venue_id": "number | null"
+      "venue_id": "number | null",
+      "billing_hold_reason": "string | null",
+      "past_due_since": "string | null"
     },
     "commander_system_log": {
       "action": "string",
@@ -2554,7 +2573,18 @@
       "production_sealed_by": "string | null",
       "required_waiver_version": "string | null",
       "stream_likeness_required": "boolean",
-      "twilio_phone_number": "string | null"
+      "twilio_phone_number": "string | null",
+      "charity_max_buyin": "number | null",
+      "geofence_lat": "number | null",
+      "geofence_lng": "number | null",
+      "geofence_radius_meters": "number",
+      "linked_club_arena_club_id": "string | null",
+      "nvr_camera_map": "Json",
+      "rfid_delay_minutes": "number",
+      "rfid_ingest_key_hash": "string | null",
+      "rfid_last_heartbeat_at": "string | null",
+      "texas_compliance_mode": "boolean",
+      "webpush_first_failover_seconds": "number"
     },
     "commander_waitlist": {
       "accept_split": "boolean | null",
@@ -2583,7 +2613,14 @@
       "stakes": "string | null",
       "status": "string | null",
       "venue_id": "number | null",
-      "commander_cash_waitlist_row": "boolean | null (computed)"
+      "commander_cash_waitlist_row": "boolean | null (computed)",
+      "arrival_method": "string | null",
+      "arrival_verified_at": "string | null",
+      "sms_failover_due_at": "string | null",
+      "sms_failover_sent_at": "string | null",
+      "webpush_ack_at": "string | null",
+      "webpush_action": "string | null",
+      "webpush_sent_at": "string | null"
     },
     "commander_waitlist_closed_games": {
       "closed_at": "string",
@@ -3383,6 +3420,114 @@
       "player_consents": "Json",
       "status": "string",
       "tournament_id": "string",
+      "venue_id": "number"
+    },
+    "commander_dealer_toke_settlements": {
+      "business_date": "string",
+      "cash_transaction_id": "string | null",
+      "created_at": "string",
+      "dealer_id": "string | null",
+      "dealer_name": "string",
+      "declared_tips_cents": "number",
+      "downs_dealt": "number",
+      "gross_amount_cents": "number",
+      "id": "string",
+      "idempotency_key": "string | null",
+      "metadata": "Json",
+      "payment_method": "string",
+      "processed_by": "string | null",
+      "processed_by_name": "string | null",
+      "settlement_type": "string",
+      "staff_id": "string | null",
+      "tournament_id": "string | null",
+      "venue_id": "number"
+    },
+    "commander_game_interest_commitments": {
+      "created_at": "string",
+      "id": "string",
+      "locked_at": "string | null",
+      "member_id": "string | null",
+      "player_id": "string | null",
+      "player_name": "string",
+      "player_phone": "string | null",
+      "pool_id": "string",
+      "status": "string",
+      "venue_id": "number"
+    },
+    "commander_game_interest_pools": {
+      "created_at": "string",
+      "created_by": "string | null",
+      "game_type": "string",
+      "hold_window_minutes": "number",
+      "id": "string",
+      "launch_blast_sent_at": "string | null",
+      "launched_game_id": "string | null",
+      "lock_expires_at": "string | null",
+      "notes": "string | null",
+      "scheduled_for": "string | null",
+      "stakes": "string",
+      "status": "string",
+      "target_players": "number",
+      "title": "string | null",
+      "updated_at": "string",
+      "venue_id": "number"
+    },
+    "commander_service_menu_items": {
+      "category": "string",
+      "comp_eligible": "boolean",
+      "created_at": "string",
+      "description": "string | null",
+      "id": "string",
+      "is_available": "boolean",
+      "metadata": "Json",
+      "name": "string",
+      "prep_minutes": "number",
+      "price_cents": "number",
+      "sort_order": "number",
+      "updated_at": "string",
+      "venue_id": "number"
+    },
+    "commander_staff_webauthn_credentials": {
+      "algorithm": "string",
+      "created_at": "string",
+      "credential_id": "string",
+      "device_label": "string",
+      "id": "string",
+      "is_active": "boolean",
+      "last_used_at": "string | null",
+      "public_key_spki": "string",
+      "sign_count": "number",
+      "staff_id": "string",
+      "transports": "string[]",
+      "venue_id": "number"
+    },
+    "commander_surveillance_bookmarks": {
+      "cage_window": "string | null",
+      "camera_channel": "string",
+      "client_ntp_offset_ms": "number",
+      "clip_jump_url": "string | null",
+      "created_at": "string",
+      "created_by_name": "string | null",
+      "created_by_staff_id": "string | null",
+      "event_type": "string",
+      "event_utc": "string",
+      "id": "string",
+      "notes": "string | null",
+      "reference_id": "string | null",
+      "severity": "string",
+      "table_number": "number | null",
+      "venue_id": "number",
+      "vms_provider": "string"
+    },
+    "commander_webauthn_challenges": {
+      "action_scope": "string | null",
+      "challenge": "string",
+      "consumed_at": "string | null",
+      "created_at": "string",
+      "expires_at": "string",
+      "id": "string",
+      "purpose": "string",
+      "staff_id": "string | null",
       "venue_id": "number"
     }
   },
@@ -4867,6 +5012,27 @@
         "p_venue_id"
       ],
       "sourceMigration": "20261226002738_commander_prelaunch_rls_rpc_storage_and_phone_indexes.sql"
+    },
+    "commander_append_jackpot_escrow_entry": {
+      "params": [
+        "p_amount_cents",
+        "p_business_date",
+        "p_created_by",
+        "p_entry_type",
+        "p_notes",
+        "p_pool_key",
+        "p_reference_id",
+        "p_venue_id"
+      ]
+    },
+    "commander_settle_service_tab_comp_first": {
+      "params": [
+        "p_member_id",
+        "p_processed_by",
+        "p_request_id",
+        "p_use_comps",
+        "p_venue_id"
+      ]
     }
   }
 }

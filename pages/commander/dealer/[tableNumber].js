@@ -24,7 +24,7 @@ import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
 import { tabletTournamentTitle } from '../../../src/lib/commander/tabletTournamentTitle';
 import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
 const TabletFeederPanel = dynamic(() => import('../../../src/components/commander/tablets/TabletFeederPanel'), { ssr: false });
-import CashChipCountEditor from '../../../src/components/commander/tablets/CashChipCountEditor';
+const CashChipCountEditor = dynamic(() => import('../../../src/components/commander/tablets/CashChipCountEditor'), { ssr: false });
 import MysteryKnockoutPicker, { isMysteryBounty } from '../../../src/components/commander/tablets/MysteryKnockoutPicker';
 import TabletClockDial, { useTabletClockFeedback } from '../../../src/components/commander/tablets/TabletClockDial';
 import TabletFeedbackControls from '../../../src/components/commander/tablets/TabletFeedbackControls';
@@ -82,9 +82,9 @@ import { cashClockUrgent } from '../../../src/lib/commander/cashClockUrgent';
 import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
 import { alternatesWaitingNotice } from '../../../src/lib/commander/alternatesNotice';
 import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
-import PageHelp from '../../../src/components/commander/shared/PageHelp';
+const PageHelp = dynamic(() => import('../../../src/components/commander/shared/PageHelp'), { ssr: false });
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
-import LoadError from '../../../src/components/commander/shared/LoadError';
+const LoadError = dynamic(() => import('../../../src/components/commander/shared/LoadError'), { ssr: false });
 import { SatinButton, SatinDialog, useDialogFocus } from '../../../src/components/commander/shared/Satin';
 import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabletLang } from '../../../src/components/commander/tablets/TabletStatusStrip';
 import {
@@ -97,6 +97,14 @@ import {
   getPendingVerifyEntryIds,
   isTabletNetworkError,
 } from '../../../src/lib/commander/tabletOfflineQueue';
+import {
+  OUTBOX_CHANGE_EVENT,
+  attachOutboxAutoFlush,
+  enqueueOutboxMutation,
+  flushOutboxMutations,
+  isOfflineOrTransientOutboxFailure,
+  listOutboxMutations,
+} from '../../../src/lib/commander/tabletTdOfflineOutbox';
 import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
@@ -1144,15 +1152,20 @@ export default function DealerTablet() {
 
   const refreshOfflineQueueState = useCallback(() => {
     const pending = getPendingTabletActions(effectiveVenueId, tableNumber);
-    setQueuedActionsCount(pending.length);
+    const outboxPending = listOutboxMutations(effectiveVenueId, `dealer:${tableNumber}`);
+    setQueuedActionsCount(pending.length + outboxPending.length);
     setPendingSyncEntryIds(getPendingVerifyEntryIds(effectiveVenueId, tableNumber));
   }, [effectiveVenueId, tableNumber]);
 
   const flushScopedOfflineQueue = useCallback(async () => {
     if (isPreview || !tableNumber || !effectiveVenueId) return;
-    const res = await flushTabletOfflineQueue(effectiveVenueId, tableNumber, createDealerFetch(effectiveVenueId));
+    const dealerFetcher = createDealerFetch(effectiveVenueId);
+    const [res, outboxRes] = await Promise.all([
+      flushTabletOfflineQueue(effectiveVenueId, tableNumber, dealerFetcher),
+      flushOutboxMutations(effectiveVenueId, `dealer:${tableNumber}`, dealerFetcher, { ignoreBackoff: true }),
+    ]);
     refreshOfflineQueueState();
-    if (res.succeeded > 0) {
+    if (res.succeeded > 0 || outboxRes.succeeded > 0) {
       fetchTable();
       fetchTabletSync();
       broadcastChange('tournaments');
@@ -1185,8 +1198,25 @@ export default function DealerTablet() {
     if (typeof window === 'undefined') return undefined;
     const onQueueChange = () => refreshOfflineQueueState();
     window.addEventListener(TABLET_QUEUE_CHANGE_EVENT, onQueueChange);
-    return () => window.removeEventListener(TABLET_QUEUE_CHANGE_EVENT, onQueueChange);
-  }, [tableNumber, effectiveVenueId, isPreview, refreshOfflineQueueState, flushScopedOfflineQueue]);
+    window.addEventListener(OUTBOX_CHANGE_EVENT, onQueueChange);
+    const detachAutoFlush = (!isPreview && effectiveVenueId && tableNumber)
+      ? attachOutboxAutoFlush({
+          venueId: effectiveVenueId,
+          scopeKey: `dealer:${tableNumber}`,
+          fetcher: createDealerFetch(effectiveVenueId),
+          onFlushed: () => {
+            refreshOfflineQueueState();
+            fetchTable();
+            fetchTabletSync();
+          },
+        })
+      : () => {};
+    return () => {
+      window.removeEventListener(TABLET_QUEUE_CHANGE_EVENT, onQueueChange);
+      window.removeEventListener(OUTBOX_CHANGE_EVENT, onQueueChange);
+      detachAutoFlush();
+    };
+  }, [tableNumber, effectiveVenueId, isPreview, createDealerFetch, fetchTable, fetchTabletSync, refreshOfflineQueueState, flushScopedOfflineQueue]);
 
   const {
     dimmed: kioskDimmed,
@@ -2648,23 +2678,51 @@ export default function DealerTablet() {
       return;
     }
     setCashActionBusy(action);
+    const payload = {
+      ...extra, table_number: parseInt(tableNumber, 10), seat_number: player.seat_number,
+      venue_id: effectiveVenueId || undefined, action,
+      expected_session_id: player.is_untimed_seat ? null : player.session_id,
+      expected_occupancy_id: player.is_untimed_seat ? player.occupancy_id : null,
+    };
+    const moveOperation = `cash-move-${tableNumber}-${player.seat_number}`;
+    if (action === 'move') {
+      delete payload.expected_chip_count;
+      payload.request_id = floorOperationKey(effectiveVenueId, moveOperation, payload);
+    }
     try {
-      const payload = {
-        ...extra, table_number: parseInt(tableNumber, 10), seat_number: player.seat_number,
-        venue_id: effectiveVenueId || undefined, action,
-        expected_session_id: player.is_untimed_seat ? null : player.session_id,
-        expected_occupancy_id: player.is_untimed_seat ? player.occupancy_id : null,
-      };
-      const moveOperation = `cash-move-${tableNumber}-${player.seat_number}`;
-      if (action === 'move') {
-        delete payload.expected_chip_count;
-        payload.request_id = floorOperationKey(effectiveVenueId, moveOperation, payload);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false && effectiveVenueId && typeof enqueueOutboxMutation === 'function') {
+        enqueueOutboxMutation(effectiveVenueId, `dealer:${tableNumber}`, {
+          actionType: `cash_${action}`,
+          entityId: String(player.session_id || player.occupancy_id || player.seat_number),
+          label: `${action} Seat ${player.seat_number}`,
+          url: '/api/commander/dealer/session-action',
+          method: 'POST',
+          body: payload,
+        });
+        setCashActionPlayer(null);
+        setCashMoveSeatFor(null);
+        setToast({ type: 'success', text: `Offline - Queued Seat ${player.seat_number} Time Action For Auto-Sync` });
+        return;
       }
       const res = await createDealerFetch()('/api/commander/dealer/session-action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
+      if (typeof isOfflineOrTransientOutboxFailure === 'function' && typeof enqueueOutboxMutation === 'function' && isOfflineOrTransientOutboxFailure(null, res) && effectiveVenueId) {
+        enqueueOutboxMutation(effectiveVenueId, `dealer:${tableNumber}`, {
+          actionType: `cash_${action}`,
+          entityId: String(player.session_id || player.occupancy_id || player.seat_number),
+          label: `${action} Seat ${player.seat_number}`,
+          url: '/api/commander/dealer/session-action',
+          method: 'POST',
+          body: payload,
+        });
+        setCashActionPlayer(null);
+        setCashMoveSeatFor(null);
+        setToast({ type: 'success', text: `Connection Dropped - Queued Seat ${player.seat_number} Action For Auto-Sync` });
+        return;
+      }
       const json = await readJson(res);
       if (!res.ok || json?.success !== true) {
         setToast({ type: 'error', text: apiMessage(json, 'Seat Action Failed.') });
@@ -2685,6 +2743,20 @@ export default function DealerTablet() {
       await fetchTable();
       broadcastChange('tables');
     } catch (err) {
+      if (typeof isOfflineOrTransientOutboxFailure === 'function' && typeof enqueueOutboxMutation === 'function' && isOfflineOrTransientOutboxFailure(err, null) && effectiveVenueId) {
+        enqueueOutboxMutation(effectiveVenueId, `dealer:${tableNumber}`, {
+          actionType: `cash_${action}`,
+          entityId: String(player.session_id || player.occupancy_id || player.seat_number),
+          label: `${action} Seat ${player.seat_number}`,
+          url: '/api/commander/dealer/session-action',
+          method: 'POST',
+          body: payload,
+        });
+        setCashActionPlayer(null);
+        setCashMoveSeatFor(null);
+        setToast({ type: 'success', text: `Offline - Queued Seat ${player.seat_number} Action For Auto-Sync` });
+        return;
+      }
       console.warn('Cash session action error:', err);
       setToast({ type: 'error', text: 'Action Failed. Please Try Again.' });
     } finally {

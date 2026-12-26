@@ -8,16 +8,27 @@
  * (`rfid_captured: true`) with a mandatory 15-minute anti-cheating hole-card
  * broadcast embargo (`player_cards.embargo_until`, configurable 15–120 minutes).
  */
+import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { extractCommanderApiKey, verifyCommanderApiKey, verifyStaffSession } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
-const MIN_STREAM_DELAY_MINUTES = 15;
+const MIN_STREAM_DELAY_MINUTES = 5;
+const DEFAULT_STREAM_DELAY_MINUTES = 15;
 const MAX_STREAM_DELAY_MINUTES = 120;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CARD_RE = /^(?:10|[2-9TJQKA])[cdhs]$/i;
+
+function verifySha256HexTimingSafe(storedHex, candidateSecret) {
+  if (typeof storedHex !== 'string' || !/^[0-9a-f]{64}$/i.test(storedHex.trim())) return false;
+  if (typeof candidateSecret !== 'string' || !candidateSecret.trim()) return false;
+  const expectedBuf = Buffer.from(storedHex.trim().toLowerCase(), 'hex');
+  const actualBuf = crypto.createHash('sha256').update(candidateSecret.trim(), 'utf8').digest();
+  if (expectedBuf.length !== actualBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, actualBuf);
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -55,26 +66,85 @@ export default async function handler(req, res) {
       });
     }
 
-    // Authenticate via scoped venue API key (`games:write` or `tournaments:write`) or signed staff session
-    let authResult;
-    if (extractCommanderApiKey(req)) {
-      authResult = await verifyCommanderApiKey(req, 'games:write');
-      if (authResult.error && authResult.error.code === 'API_KEY_SCOPE_FORBIDDEN') {
-        authResult = await verifyCommanderApiKey(req, 'tournaments:write');
+    const supabase = getSupabase();
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const rawRfidKey = req.headers?.['x-rfid-ingest-key'];
+    const rfidIngestKey = Array.isArray(rawRfidKey) ? rawRfidKey[0] : rawRfidKey;
+
+    let venueId = null;
+    let configuredVenueDelayMinutes = null;
+
+    if (typeof rfidIngestKey === 'string' && rfidIngestKey.trim()) {
+      const candidateHash = crypto.createHash('sha256').update(rfidIngestKey.trim(), 'utf8').digest('hex');
+      const requestedVenueId = Number(body.venue_id ?? req.query?.venue_id ?? 0);
+      let settingsRow = null;
+
+      if (Number.isInteger(requestedVenueId) && requestedVenueId > 0) {
+        const { data, error } = await supabase
+          .from('commander_venue_settings')
+          .select('venue_id, rfid_ingest_key_hash, rfid_delay_minutes')
+          .eq('venue_id', requestedVenueId)
+          .maybeSingle();
+        if (error) throw error;
+        settingsRow = data;
+      } else {
+        const { data, error } = await supabase
+          .from('commander_venue_settings')
+          .select('venue_id, rfid_ingest_key_hash, rfid_delay_minutes')
+          .eq('rfid_ingest_key_hash', candidateHash)
+          .limit(1)
+          .maybeSingle();
+        if (error) throw error;
+        settingsRow = data;
+      }
+
+      if (!settingsRow || !verifySha256HexTimingSafe(settingsRow.rfid_ingest_key_hash, rfidIngestKey)) {
+        return res.status(401).json({
+          success: false,
+          error: { code: 'INVALID_RFID_KEY', message: 'Invalid Or Revoked RFID Ingest Key' },
+        });
+      }
+
+      venueId = Number(settingsRow.venue_id);
+      if (Number.isFinite(Number(settingsRow.rfid_delay_minutes))) {
+        configuredVenueDelayMinutes = Number(settingsRow.rfid_delay_minutes);
       }
     } else {
-      authResult = await verifyStaffSession(req);
+      // Fallback: authenticate via scoped venue API key (`games:write` or `tournaments:write`) or signed staff session
+      let authResult;
+      if (extractCommanderApiKey(req)) {
+        authResult = await verifyCommanderApiKey(req, 'games:write');
+        if (authResult.error && authResult.error.code === 'API_KEY_SCOPE_FORBIDDEN') {
+          authResult = await verifyCommanderApiKey(req, 'tournaments:write');
+        }
+      } else {
+        authResult = await verifyStaffSession(req);
+      }
+
+      if (authResult?.error || !authResult?.staff) {
+        const status = authResult?.error?.status || 401;
+        return res.status(status).json({
+          success: false,
+          error: authResult?.error || { code: 'AUTH_REQUIRED', message: 'Valid RFID Key, Commander API Key, Or Staff Session Required' },
+        });
+      }
+
+      venueId = Number(authResult.staff.venue_id);
+      if (Number.isInteger(venueId) && venueId > 0) {
+        try {
+          const { data: vsRow, error: vsErr } = await supabase
+            .from('commander_venue_settings')
+            .select('rfid_delay_minutes')
+            .eq('venue_id', venueId)
+            .maybeSingle();
+          if (vsErr) console.warn('[rfid-hand-ingest] venue settings warning:', vsErr.message);
+          if (vsRow && Number.isFinite(Number(vsRow.rfid_delay_minutes))) {
+            configuredVenueDelayMinutes = Number(vsRow.rfid_delay_minutes);
+          }
+        } catch { /* non-fatal in isolated mocks */ }
+      }
     }
 
-    if (authResult?.error || !authResult?.staff) {
-      const status = authResult?.error?.status || 401;
-      return res.status(status).json({
-        success: false,
-        error: authResult?.error || { code: 'AUTH_REQUIRED', message: 'Valid Commander API Key Or Staff Session Required' },
-      });
-    }
-
-    const venueId = Number(authResult.staff.venue_id);
     if (!Number.isInteger(venueId) || venueId <= 0) {
       return res.status(403).json({
         success: false,
@@ -82,7 +152,6 @@ export default async function handler(req, res) {
       });
     }
 
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
     if (body.venue_id !== undefined && body.venue_id !== null && Number(body.venue_id) !== venueId) {
       return res.status(403).json({
         success: false,
@@ -103,12 +172,16 @@ export default async function handler(req, res) {
     const potSize = Math.max(0, Math.round((Number(body.pot_size ?? body.total_pot ?? 0) || 0) * 100) / 100);
     const board = normalizeBoardCards(body.board || body.board_cards);
 
-    // Enforce minimum 15-minute anti-cheating broadcast delay (never < 15m!)
+    // Enforce venue-configured anti-cheating broadcast delay (5–120m, default 15m)
+    const venueFloorDelay = configuredVenueDelayMinutes !== null
+      ? Math.max(MIN_STREAM_DELAY_MINUTES, Math.min(MAX_STREAM_DELAY_MINUTES, Math.round(configuredVenueDelayMinutes)))
+      : DEFAULT_STREAM_DELAY_MINUTES;
     const requestedDelayMin = Number(body.delay_minutes);
     const delayMinutes = Number.isFinite(requestedDelayMin)
-      ? Math.max(MIN_STREAM_DELAY_MINUTES, Math.min(MAX_STREAM_DELAY_MINUTES, Math.round(requestedDelayMin)))
-      : MIN_STREAM_DELAY_MINUTES;
+      ? Math.max(venueFloorDelay, Math.min(MAX_STREAM_DELAY_MINUTES, Math.round(requestedDelayMin)))
+      : venueFloorDelay;
     const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
     const embargoUntil = new Date(nowMs + delayMinutes * 60_000).toISOString();
 
     const rawSeats = Array.isArray(body.players || body.seats)
@@ -122,8 +195,6 @@ export default async function handler(req, res) {
       : body.winners && typeof body.winners === 'object'
         ? body.winners
         : null;
-
-    const supabase = getSupabase();
 
     // Verify table_id belongs to this venue when provided
     if (tableId) {
@@ -169,12 +240,27 @@ export default async function handler(req, res) {
 
     if (insertErr) throw insertErr;
 
+    // Record live RFID table heartbeat timestamp on commander_venue_settings
+    try {
+      const { error: hbErr } = await supabase
+        .from('commander_venue_settings')
+        .upsert(
+          {
+            venue_id: venueId,
+            rfid_last_heartbeat_at: nowIso,
+          },
+          { onConflict: 'venue_id' },
+        );
+      if (hbErr) console.warn('[public/rfid-hand-ingest] heartbeat warning:', hbErr.message);
+    } catch { /* non-fatal in isolated mocks without settings table */ }
+
     return res.status(201).json({
       success: true,
       data: {
         hand: inserted,
         embargo_until: embargoUntil,
         delay_minutes: delayMinutes,
+        rfid_last_heartbeat_at: nowIso,
       },
     });
   } catch (err) {

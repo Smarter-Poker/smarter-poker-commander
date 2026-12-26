@@ -42,6 +42,10 @@ import ShiftHandoffCageSummary from '../../src/components/commander/shift-handof
 import ShiftHandoffCreateSection, { ShiftHandoffLiveRoomPreview } from '../../src/components/commander/shift-handoff/ShiftHandoffCreateSection';
 import ShiftHandoffHistoryList from '../../src/components/commander/shift-handoff/ShiftHandoffHistoryList';
 import {
+  ShiftHandoffSeparationNotice,
+  ShiftHandoffWebAuthnSignButton,
+} from '../../src/components/commander/security/ShiftHandoffSeparationBadges';
+import {
   buildShiftHandoffPrintHtml,
   describePausedTournamentStatus,
   extractErrorMessage,
@@ -787,6 +791,7 @@ export default function ShiftHandoff() {
               Enter Incoming Staff 4-Digit PIN To Counter-Sign Custody Transfer From {ackModalHandoff.outgoing_staff_name}
             </p>
 
+            <ShiftHandoffSeparationNotice outgoingStaffName={ackModalHandoff.outgoing_staff_name} />
             <LostAnswerNotice lost={lostSigning} />
             {ackPinError && (
               <div className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">
@@ -848,6 +853,18 @@ export default function ShiftHandoff() {
                 Confirm PIN
               </SatinButton>
             </div>
+            <ShiftHandoffWebAuthnSignButton
+              venueId={staff?.venue_id}
+              handoffId={ackModalHandoff.id}
+              disabled={Boolean(acknowledgingId)}
+              onSigned={(_h, msg) => {
+                closeAck();
+                setToast({ type: 'success', msg });
+                fetchHandoffs();
+                broadcastChange('staff');
+              }}
+              onError={setAckPinError}
+            />
           </SatinDialog>
         )}
       </CobaltWorkspace>

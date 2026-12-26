@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { Server, Clock, HelpCircle, Layout, Gamepad2, ExternalLink, Copy, Check, Download, ShieldCheck } from 'lucide-react';
+import { Server, Clock, HelpCircle, Layout, Gamepad2, ExternalLink, Copy, Check, Download, ShieldCheck, Activity, Loader2 } from 'lucide-react';
 import { CobaltSection, CobaltMetrics } from '../shared/CobaltWorkspace';
 import { SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -66,7 +66,37 @@ export default function SystemInfoDetails({
   const [diagNotice, setDiagNotice] = useState('');
   const [sealingEpoch, setSealingEpoch] = useState(false);
   const [sealStatusMsg, setSealStatusMsg] = useState('');
+  const [rehearsalBusy, setRehearsalBusy] = useState(false);
+  const [rehearsalResult, setRehearsalResult] = useState(null);
+  const [rehearsalError, setRehearsalError] = useState('');
   const isOwner = String(staff?.role || '').toLowerCase() === 'owner';
+
+  async function handleRunMorningRehearsal() {
+    if (rehearsalBusy) return;
+    setRehearsalBusy(true);
+    setRehearsalError('');
+    try {
+      const res = await commanderFetch('/api/commander/system/morning-rehearsal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: info?.venue?.id || staff?.venue_id }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setRehearsalError(
+          typeof json?.error === 'string'
+            ? json.error
+            : 'Could Not Execute Morning Pre-Opening Rehearsal.'
+        );
+        return;
+      }
+      setRehearsalResult(json.data || null);
+    } catch {
+      setRehearsalError('Network Error Running Morning Pre-Opening Rehearsal.');
+    } finally {
+      setRehearsalBusy(false);
+    }
+  }
 
   async function handleSealProductionEpoch() {
     if (!isOwner || sealingEpoch) return;
@@ -188,6 +218,17 @@ export default function SystemInfoDetails({
             <SatinButton
               variant="secondary"
               size="sm"
+              disabled={rehearsalBusy}
+              onClick={handleRunMorningRehearsal}
+              data-testid="morning-rehearsal-btn"
+              className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+            >
+              {rehearsalBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Activity className="w-4 h-4" />}
+              {rehearsalBusy ? 'Running Rehearsal...' : 'Run Morning Pre-Opening Rehearsal'}
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={handleDownloadPayrollCsv}
               className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
             >
@@ -208,6 +249,35 @@ export default function SystemInfoDetails({
             )}
           </div>
         </div>
+        {rehearsalError && (
+          <p role="alert" className="mt-3 text-xs font-semibold text-[#EF4444]">
+            {rehearsalError}
+          </p>
+        )}
+        {rehearsalResult && (
+          <div
+            role="status"
+            data-testid="morning-rehearsal-result"
+            className="mt-3 p-3 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-[#F2F7FF]">
+                Morning Pre-Opening Rehearsal Score: {rehearsalResult.readiness_score} / 100
+              </span>
+              <span className="text-[#BDD0E2]">
+                {rehearsalResult.probe_cleaned_up ? 'Synthetic Canary Probe Cleaned' : 'Probe Cleanup Pending'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+              {(Array.isArray(rehearsalResult.checks) ? rehearsalResult.checks : []).map((chk) => (
+                <div key={chk.id} className="p-2 rounded-lg bg-[#040D18] border border-[#1E3A5F]">
+                  <div className="font-semibold text-[#F2F7FF]">{chk.label}</div>
+                  <div className={chk.status === 'failed' ? 'text-[#EF4444]' : 'text-[#BDD0E2]'}>{chk.detail}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </CobaltSection>
 
       {/* P1 #3: Support Diagnostics Export Bar */}

@@ -35,6 +35,10 @@ const RulebookLookupModal = dynamic(
   () => import('../../src/components/commander/ops/RulebookLookupModal'),
   { ssr: false }
 );
+const SurveillanceBookmarksPanel = dynamic(
+  () => import('../../src/components/commander/incidents/SurveillanceBookmarksPanel'),
+  { ssr: false }
+);
 
 const INCIDENT_TYPES = [
   { value: 'dispute', label: 'Player Dispute' },
@@ -1396,6 +1400,12 @@ export default function IncidentsPage() {
             { label: 'High / Critical', value: criticalCount, icon: ShieldAlert, tone: criticalCount > 0 ? 'danger' : undefined },
             { label: 'Resolved', value: resolvedCount, icon: Check },
           ]} />
+
+          {venueId && (
+            <div className="mb-4">
+              <SurveillanceBookmarksPanel venueId={venueId} onNotify={setToast} />
+            </div>
+          )}
 
           {/* Search + Status + Severity + Type + Follow-Up Filters */}
           <CobaltSection title="Find An Incident" icon={Search} data-tour="inc-search" className="mb-4">

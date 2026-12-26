@@ -15,7 +15,14 @@ import { homeHostSettingsTabs } from '../../src/lib/home-games/hostScope';
 import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspace';
-import RetainedSettingsPanel from '../../src/components/commander/settings/RetainedSettingsPanel';
+const RetainedSettingsPanel = dynamic(
+  () => import('../../src/components/commander/settings/RetainedSettingsPanel'),
+  { ssr: false }
+);
+const VenueSmsAndWaiverSettingsPanel = dynamic(
+  () => import('../../src/components/commander/settings/VenueSmsAndWaiverSettingsPanel'),
+  { ssr: false }
+);
 const SettingsSecondarySections = dynamic(
   () => import('../../src/components/commander/settings/SettingsSecondarySections'),
   {
@@ -44,7 +51,6 @@ const PnmDirectoryFieldsSection = dynamic(
 );
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
-import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { normalizeScheduledReports } from '../../src/lib/commander/scheduledReportsConfig';
@@ -376,6 +382,10 @@ const DEFAULT_SETTINGS = {
   voice_by_tournament_type: {},
   voice_by_zone: {},
   has_stream_deck_token: false,
+  club_code: '',
+  twilio_phone_number: '',
+  required_waiver_version: '',
+  club_bylaws_text: '',
 };
 
 /**
@@ -439,7 +449,11 @@ const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffec
 
 export default function CommanderSettingsPage() {
   const router = useRouter();
-  useEffect(() => { busEmit.sessionStart('commander-settings'); }, []);
+  useEffect(() => {
+    import('../../src/engine/EventBus')
+      .then(({ busEmit }) => busEmit.sessionStart('commander-settings'))
+      .catch(() => {});
+  }, []);
 
   const [staff, setStaff] = useState(null);
   const [venueId, setVenueId] = useState(null);
@@ -627,6 +641,10 @@ export default function CommanderSettingsPage() {
       voice_by_tournament_type: hydrateVoiceMap(d.voice_by_tournament_type),
       voice_by_zone: hydrateVoiceMap(d.voice_by_zone),
       has_stream_deck_token: d.has_stream_deck_token === true,
+      club_code: d.club_code ?? '',
+      twilio_phone_number: d.twilio_phone_number ?? '',
+      required_waiver_version: d.required_waiver_version ?? '',
+      club_bylaws_text: d.club_bylaws_text ?? '',
     };
     import('../../src/lib/commander/memberCardPrint')
       .then((mod) => mod.setMemberCardPrintPrefs({
@@ -950,7 +968,9 @@ export default function CommanderSettingsPage() {
           .then((mod) => mod.broadcastTvSignal?.(venueId, 'config', { reason: 'theme_config' }))
           .catch(() => {});
       }
-      busEmit.celebration('confetti');
+      import('../../src/engine/EventBus')
+        .then(({ busEmit }) => busEmit.celebration('confetti'))
+        .catch(() => {});
       safeWriteSecurityGate(settings.security_gate_enabled);
       cacheVenueThemeAsync(settings.theme_config, venueProfile.timezone);
       import('../../src/lib/commander/memberCardPrint')
@@ -1739,7 +1759,11 @@ export default function CommanderSettingsPage() {
               </div>
             </section>
 
-            
+            <VenueSmsAndWaiverSettingsPanel
+              initialData={settings}
+              controlsDisabled={controlsDisabled}
+              onLocalSave={() => { lastLocalSubpanelSaveAtRef.current = Date.now(); }}
+            />
 </div>
 <div role="tabpanel" id="settings-panel-schedule" aria-labelledby="settings-tab-schedule" hidden={currentTab.id !== 'schedule'} className="space-y-5">
   <RetainedSettingsPanel active={currentTab.id === 'schedule'}>

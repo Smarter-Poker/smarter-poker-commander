@@ -93,6 +93,7 @@ export const PROMOTION_ACTIONS = Object.freeze({
   'jackpot.close': { roles: OWNER_MANAGER, reason: 'An Owner Or Manager Closes A Jackpot Pool' },
   // The pool ledger posts through guardManager (owner, manager, admin).
   'jackpot.ledger_post': { roles: OWNER_MANAGER_ADMIN, reason: 'Manager Role Required To Post Entries' },
+  'jackpot.escrow_post': { roles: DUAL_CUSTODY_APPROVERS, reason: 'An Owner, Manager, Admin, Dualrate, Or Cashier Posts Escrow Entries' },
 
   // Promotions Now panel (read only; each action still has its own rule).
   'promotions.now': { roles: ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier', 'brush'], reason: 'Promotions Now Is Not Available For Your Role' },

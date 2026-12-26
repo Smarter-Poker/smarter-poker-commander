@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -34,14 +35,17 @@ export default async function handler(req, res) {
     // without verifying anything, and venue_id was optional on the GET - so
     // omitting it returned EVERY venue's open service requests (player ids,
     // seat/table, free-text notes) to an anonymous caller.
-    const _authResult = await guardStaff(req, res);
-    if (!_authResult) return;
-
     switch (req.method) {
-      case 'GET':
-        return handleGet(req, res, _authResult);
-      case 'POST':
+      case 'GET': {
+        const caller = await guardStaffOrTvRead(req, res, () => getSupabase());
+        if (!caller) return;
+        return handleGet(req, res, caller);
+      }
+      case 'POST': {
+        const _authResult = await guardStaff(req, res);
+        if (!_authResult) return;
         return handlePost(req, res, _authResult);
+      }
       default:
         return res.status(405).json({
           success: false,
@@ -58,7 +62,7 @@ export default async function handler(req, res) {
 
 async function handleGet(req, res, staff) {
   try {
-    const { game_id, status, limit = 50 } = req.query;
+    const { game_id, status, kds_status, limit = 50 } = req.query;
     const venue_id = req.query.venue_id || staff?.venue_id;
     if (!venue_id) {
       return res.status(400).json({
@@ -104,9 +108,14 @@ async function handleGet(req, res, staff) {
       // was invisible on Floor Calls (QA 2026-12-07).
       const statuses = String(status).split(',').map((v) => v.trim()).filter(Boolean);
       query = statuses.length > 1 ? query.in('status', statuses) : query.eq('status', statuses[0] || String(status));
-    } else {
+    } else if (!kds_status) {
       // Default to pending/acknowledged/in_progress
       query = query.in('status', ['pending', 'acknowledged', 'in_progress']);
+    }
+
+    if (kds_status) {
+      const kdsList = String(kds_status).split(',').map((v) => v.trim()).filter(Boolean);
+      query = kdsList.length > 1 ? query.in('kds_status', kdsList) : query.eq('kds_status', kdsList[0] || String(kds_status));
     }
 
     const { data, error } = await query;

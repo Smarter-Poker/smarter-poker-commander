@@ -150,6 +150,11 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     'POST cashier/chip-preorder': ({ body }) => chips.createOrder(body),
     'PATCH cashier/chip-preorder': ({ body }) => chips.moveOrder(body),
     'GET cashier/title31': ({ query }) => records.readTitle31(query),
+    'GET reports/loss-prevention': () => ok({
+      fincen_title31: { ctr_required_count: 0, structuring_watch_count: 0, ctr_required: [], structuring_watch: [], split_cash_out_flags: [] },
+      loss_prevention: { drawer_variance_summary: [] },
+      ledger_invariants: { healthy: true },
+    }),
     'GET cashier/receipt': ({ query }) => records.readReceipt(query),
     'POST receipts/sign-cashier': ({ body }) => records.signReceipt(body),
   };

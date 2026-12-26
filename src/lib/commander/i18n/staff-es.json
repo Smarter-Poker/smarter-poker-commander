@@ -19494,5 +19494,17 @@
   "Incident Saved, But Member Card Suspension Could Not Be Confirmed": "Incidente Guardado, Pero No Se Pudo Confirmar La Suspensión De La Tarjeta De Miembro",
   "Incident Updated, But Member Card Suspension Could Not Be Confirmed": "Incidente Actualizado, Pero No Se Pudo Confirmar La Suspensión De La Tarjeta De Miembro",
   "Ledger Invariant Alert Detected - Review Cashier And Tournament Ledgers Before Sealing": "Alerta De Invariante Del Libro Mayor Detectada - Revise Los Libros De Caja Y Torneos Antes De Sellar",
-  "Verifies Live Comp, Time, And Tournament Payout Invariants Across The Room": "Verifica En Vivo Las Invariantes De Cortesías, Tiempo Y Pagos De Torneos En Toda La Sala"
+  "Verifies Live Comp, Time, And Tournament Payout Invariants Across The Room": "Verifica En Vivo Las Invariantes De Cortesías, Tiempo Y Pagos De Torneos En Toda La Sala",
+  "FinCEN Title 31 Radar": "Radar FinCEN Título 31",
+  "{{1}} CTR Required · {{2}} Structuring Watch": "{{1}} CTR Requerido · {{2}} Vigilancia De Estructuración",
+  "{{1}} Compliance Alert(s": "{{1}} Alerta(s) De Cumplimiento",
+  "Compliance Alert(s": "Alerta(s) De Cumplimiento",
+  "Enterprise HQ": "Sede Corporativa",
+  "Loss Prevention": "Prevención De Pérdidas",
+  "Could Not Execute Morning Pre-Opening Rehearsal": "No Se Pudo Ejecutar El Ensayo Matutino Previo A La Apertura",
+  "Network Error Running Morning Pre-Opening Rehearsal": "Error De Red Al Ejecutar El Ensayo Matutino Previo A La Apertura",
+  "Running Rehearsal": "Ejecutando Ensayo",
+  "Run Morning Pre-Opening Rehearsal": "Ejecutar Ensayo Matutino Previo A La Apertura",
+  "Morning Pre-Opening Rehearsal Score": "Puntuación Del Ensayo Matutino Previo A La Apertura",
+  "Synthetic Canary Probe Cleaned": "Sonda Canaria Sintética Limpiada"
 }

@@ -12,6 +12,10 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { floorTransaction } from '../../../src/lib/commander/floorOperationServer';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { maybeTriggerAutomatedTvTakeover } from '../../../src/lib/commander/tvAutoTakeover';
+import {
+  loadVenueJurisdictionSettings,
+  evaluateJurisdictionGameCompliance,
+} from '../../../src/lib/commander/jurisdictionCompliance';
 
 let _supabase = null;
 function getSupabase() {
@@ -45,9 +49,26 @@ export default async function handler(req, res) {
 
     const _authResult = await guardWriteStaff(req, res);
     if (!_authResult) return;
-    // Opening a game is floor/manager work; a dealer or cashier session used to
+    // Opening or mutating a game is floor/manager work; a dealer or cashier session used to
     // open one through this route (wave-2 QA A14).
     if (req.method === 'POST' && denyUnlessRole(res, _authResult, SUPERVISOR_ROLES, 'Opening A Game')) return;
+    if ((req.method === 'PUT' || req.method === 'PATCH') && denyUnlessRole(res, _authResult, SUPERVISOR_ROLES, 'Updating A Game')) return;
+
+    if (['PUT', 'PATCH'].includes(req.method)) {
+      const bodyVenueId = req.body?.venue_id || (_authResult && typeof _authResult === 'object' ? _authResult.venue_id : null);
+      if (bodyVenueId && denyCrossVenue(res, _authResult, { venue_id: bodyVenueId }, 'Game')) return;
+      if (bodyVenueId) {
+        const jurisdiction = await loadVenueJurisdictionSettings(getSupabase(), bodyVenueId);
+        const compliance = evaluateJurisdictionGameCompliance(jurisdiction, req.body || {}, { entityType: 'cash_game' });
+        if (!compliance.allowed) {
+          return res.status(compliance.status).json({
+            success: false,
+            code: compliance.code,
+            error: { code: compliance.code, message: compliance.message, details: compliance.details },
+          });
+        }
+      }
+    }
 
     if (req.method !== 'POST') {
       return res.status(405).json({
@@ -86,6 +107,17 @@ export default async function handler(req, res) {
 
       // Fail-closed multi-tenant ownership enforcement
       if (denyCrossVenue(res, _authResult, { venue_id: effectiveVenueId }, 'Game')) return;
+
+      // Statutory Jurisdiction Locks (Texas Ch. 47 Zero-Rake Hard-Lock & Charity Buy-In Cap)
+      const jurisdiction = await loadVenueJurisdictionSettings(getSupabase(), effectiveVenueId);
+      const compliance = evaluateJurisdictionGameCompliance(jurisdiction, req.body || {}, { entityType: 'cash_game' });
+      if (!compliance.allowed) {
+        return res.status(compliance.status).json({
+          success: false,
+          code: compliance.code,
+          error: { code: compliance.code, message: compliance.message, details: compliance.details },
+        });
+      }
 
       // Validate game type against built-in standard poker list OR venue's configured commander_game_types
       let isValidGameType = VALID_GAME_TYPES.includes(normalizedGameType);

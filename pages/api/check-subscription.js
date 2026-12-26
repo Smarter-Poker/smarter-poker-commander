@@ -10,11 +10,38 @@ import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { staffSubscriptionView } from '../../src/lib/commander/subscriptionView';
+import { evaluateSubscriptionLiveShiftAccess } from '../../src/lib/commander/tierConfig';
 import {
   parseVenueIdInt,
   resolveOwnerDisplayName,
   resolveStaffDisplayName,
 } from '../../src/lib/commander/ownerDisplayName';
+
+const LIVE_SHIFT_SIGNIN_STATUSES = ['active', 'trialing', 'past_due', 'unpaid'];
+const DB_LIVE_SHIFT_SUBSCRIPTION_STATUSES = ['active', 'trialing', 'past_due'];
+
+function normalizeLiveShiftSubscription(sub) {
+  if (!sub || typeof sub !== 'object') return null;
+  const status = String(sub.status || '').toLowerCase();
+  if (!LIVE_SHIFT_SIGNIN_STATUSES.includes(status)) return null;
+  const effectivePastDueSince = (status === 'past_due' || status === 'unpaid')
+    ? (sub.past_due_since || sub.updated_at || null)
+    : (sub.past_due_since ?? null);
+  const verdict = evaluateSubscriptionLiveShiftAccess({
+    subscriptionStatus: sub.status,
+    pastDueSince: effectivePastDueSince,
+    route: '/commander/cashier',
+  });
+  if (!verdict.allowed) return null;
+  // Require active 72h grace window for past_due/unpaid sign-in when pastDueSince is present
+  if ((status === 'past_due' || status === 'unpaid') && effectivePastDueSince && !verdict.inGrace) {
+    return null;
+  }
+  return {
+    ...sub,
+    past_due_since: effectivePastDueSince,
+  };
+}
 // Note: No auth guard - this route is called during login BEFORE staff session exists.
 // It has its own inline JWT validation below.
 
@@ -57,10 +84,11 @@ async function resolveVenueSubscriptionForStaff(venueId) {
     return { error: subErr };
   }
 
-  // If a subscription record exists, enforce its actual status (never synthesize active for cancelled/past_due venues)
+  // If a subscription record exists, enforce its actual status + 72h live-shift grace window
   if (latestSub) {
-    if (['active', 'trialing'].includes(latestSub.status)) {
-      return { subscription: latestSub };
+    const eligibleSub = normalizeLiveShiftSubscription(latestSub);
+    if (eligibleSub) {
+      return { subscription: eligibleSub };
     }
     return { subscription: null };
   }
@@ -139,23 +167,24 @@ export default async function handler(req, res) {
               return res.status(400).json({ error: 'Invalid Preferred Venue ID' });
           }
 
-          // Path 1: Owner subscription check (honoring preferred_venue_id)
+          // Path 1: Owner subscription check (honoring preferred_venue_id + 72h live-shift grace)
           let query = getSupabase()
               .from('commander_subscriptions')
               .select('*, venue:poker_venues(*)')
               .eq('owner_id', userId)
-              .in('status', ['active', 'trialing']);
+              .in('status', DB_LIVE_SHIFT_SUBSCRIPTION_STATUSES);
           if (hasPreferred) {
               query = query.eq('venue_id', preferredVenueId);
           }
           let { data: subs, error } = await query
               .order('created_at', { ascending: false })
-              .limit(1);
+              .limit(5);
 
           if (error) {
               console.warn('Subscription check error:', error.message);
               return res.status(500).json({ error: 'Failed To Check Subscription' });
           }
+          subs = (subs || []).map(normalizeLiveShiftSubscription).filter(Boolean);
 
           // Preferred venue no longer valid for owner - check if user is staff at preferred venue
           // before falling back to another owned venue.
@@ -204,14 +233,14 @@ export default async function handler(req, res) {
                   .from('commander_subscriptions')
                   .select('*, venue:poker_venues(*)')
                   .eq('owner_id', userId)
-                  .in('status', ['active', 'trialing'])
+                  .in('status', DB_LIVE_SHIFT_SUBSCRIPTION_STATUSES)
                   .order('created_at', { ascending: false })
-                  .limit(1);
+                  .limit(5);
               if (fallback.error) {
                   console.warn('Subscription check error:', fallback.error.message);
                   return res.status(500).json({ error: 'Failed To Check Subscription' });
               }
-              subs = fallback.data;
+              subs = (fallback.data || []).map(normalizeLiveShiftSubscription).filter(Boolean);
           }
 
           const subscription = subs?.[0] || null;

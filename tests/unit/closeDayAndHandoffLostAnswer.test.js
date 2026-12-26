@@ -43,7 +43,7 @@ beforeEach(() => {
     commander_staff: [MANAGER, SECOND, OTHER_ROOM],
     commander_day_closes: [],
     commander_venue_settings: [{ venue_id: 12, room_open: true, updated_at: '2026-01-01T00:00:00Z', desk_customization: { tc_config: { last_open_day: { business_date: DAY, opening_bank: 500 } } } }],
-    commander_shift_handoffs: [{ id: HANDOFF, venue_id: 12, status: 'pending', outgoing_staff_id: 'mgr-b', outgoing_staff_name: 'Sam Second' }],
+    commander_shift_handoffs: [{ id: HANDOFF, venue_id: 12, status: 'pending', outgoing_staff_id: 'mgr-out', outgoing_staff_name: 'Outgoing Ollie' }],
   });
   harness.db.audits = [];
   harness.db.uniqueKeys = { commander_shift_handoffs: ['id'] };

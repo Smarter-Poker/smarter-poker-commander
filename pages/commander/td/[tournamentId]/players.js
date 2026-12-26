@@ -59,6 +59,14 @@ import {
 import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import { ticketRefusal } from '../../../../src/lib/commander/ticketScan';
 import { milestoneSeatNextStep } from '../../../../src/lib/commander/milestoneSeat';
+import {
+  OUTBOX_CHANGE_EVENT,
+  attachOutboxAutoFlush,
+  enqueueOutboxMutation,
+  flushOutboxMutations,
+  isOfflineOrTransientOutboxFailure,
+  listOutboxMutations,
+} from '../../../../src/lib/commander/tabletTdOfflineOutbox';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 const TdLeagueContextStrip = dynamic(
   () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
@@ -189,6 +197,8 @@ export default function TDPlayers() {
   const [freedChair, setFreedChair] = useState(null);
   const [claimingMilestoneId, setClaimingMilestoneId] = useState(null);
   const [bustBridgeState, setBustBridgeState] = useState(null);
+  const [tdOutboxCount, setTdOutboxCount] = useState(0);
+  const [flushingOutbox, setFlushingOutbox] = useState(false);
   const [windowOffset, setWindowOffset] = useState(0);
   const [visibleLimit, setVisibleLimit] = useState(WINDOW_CHUNK_SIZE);
 
@@ -274,6 +284,60 @@ export default function TDPlayers() {
   // unproven, and stretches to 5 minutes once it has proved itself.
   useTournamentRealtime(tournamentId, () => fetchFloor(), { poll: true });
   useEffect(() => { const _c = new AbortController(); fetchFloor(_c.signal); return () => { _c.abort(); }; }, [fetchFloor]);
+
+  const resolvedTdVenueId = floor?.tournament?.venue_id || getVenueId();
+  const tdOutboxScope = tournamentId ? `td:${tournamentId}` : '';
+
+  const refreshTdOutboxCount = useCallback(() => {
+    if (!resolvedTdVenueId || !tdOutboxScope) {
+      setTdOutboxCount(0);
+      return;
+    }
+    const pendingList = typeof listOutboxMutations === 'function' ? listOutboxMutations(resolvedTdVenueId, tdOutboxScope) : null;
+    setTdOutboxCount(Array.isArray(pendingList) ? pendingList.length : 0);
+  }, [resolvedTdVenueId, tdOutboxScope]);
+
+  const handleManualFlushOutbox = useCallback(async () => {
+    if (!resolvedTdVenueId || !tdOutboxScope || flushingOutbox) return;
+    setFlushingOutbox(true);
+    try {
+      const summary = await flushOutboxMutations(resolvedTdVenueId, tdOutboxScope, commanderFetch, {
+        ignoreBackoff: true,
+      });
+      refreshTdOutboxCount();
+      if (summary.succeeded > 0 || summary.skippedConflicts > 0) {
+        await fetchFloor();
+        broadcastChange('tournaments');
+        setToast({
+          type: 'success',
+          text: `Outbox Synced: ${summary.succeeded} Applied${summary.skippedConflicts > 0 ? ` · ${summary.skippedConflicts} Conflict(s) Skipped` : ''}.`,
+        });
+      }
+    } finally {
+      setFlushingOutbox(false);
+    }
+  }, [resolvedTdVenueId, tdOutboxScope, flushingOutbox, refreshTdOutboxCount, fetchFloor]);
+
+  useEffect(() => {
+    if (!resolvedTdVenueId || !tdOutboxScope || typeof window === 'undefined') return undefined;
+    refreshTdOutboxCount();
+    const onOutboxChange = () => refreshTdOutboxCount();
+    window.addEventListener(OUTBOX_CHANGE_EVENT, onOutboxChange);
+    const detach = attachOutboxAutoFlush({
+      venueId: resolvedTdVenueId,
+      scopeKey: tdOutboxScope,
+      fetcher: commanderFetch,
+      onFlushed: () => {
+        refreshTdOutboxCount();
+        fetchFloor();
+        broadcastChange('tournaments');
+      },
+    });
+    return () => {
+      window.removeEventListener(OUTBOX_CHANGE_EVENT, onOutboxChange);
+      if (typeof detach === 'function') detach();
+    };
+  }, [resolvedTdVenueId, tdOutboxScope, refreshTdOutboxCount, fetchFloor]);
 
   // 2026-08-04 audit fix: the tables page deep-links here with ?move=<entry_id>
   // but the param was read and never used - open the move modal for that entry
@@ -759,17 +823,33 @@ export default function TDPlayers() {
   const performQuickReentry = async (player, paidWith) => {
     if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
     setActionLoading('reentry');
+    let reentryPayload = null;
     try {
       const attempt = await registrationAttempt(tournamentId, player.user_id || player.player_name.trim().toLowerCase(), player.entry_id);
+      reentryPayload = {
+        player_id: player.user_id || null,
+        player_name: player.player_name,
+        is_reentry: true, registration_id: attempt.id, payment_method: paidWith,
+        reentry_of: player.entry_id
+      };
+      if (typeof navigator !== 'undefined' && navigator.onLine === false && resolvedTdVenueId && tdOutboxScope) {
+        enqueueOutboxMutation(resolvedTdVenueId, tdOutboxScope, {
+          actionType: 'td_reentry',
+          entityId: String(player.entry_id),
+          label: `Re-Entry ${player.player_name}`,
+          url: `/api/commander/tournaments/${tournamentId}/register`,
+          method: 'POST',
+          body: reentryPayload,
+          idempotency_key: attempt.id,
+        });
+        setSelectedPlayer(null);
+        setToast({ type: 'warning', text: `Offline - Queued Re-Entry For ${player.player_name} In Outbox.` });
+        return;
+      }
       const res = await safety.write(`/api/commander/tournaments/${tournamentId}/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          player_id: player.user_id || null,
-          player_name: player.player_name,
-          is_reentry: true, registration_id: attempt.id, payment_method: paidWith,
-          reentry_of: player.entry_id
-        })
+        body: JSON.stringify(reentryPayload)
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
@@ -782,6 +862,20 @@ export default function TDPlayers() {
         setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Re-Entry Failed.') });
       }
     } catch (err) {
+      if (reentryPayload && isOfflineOrTransientOutboxFailure(err, null) && resolvedTdVenueId && tdOutboxScope) {
+        enqueueOutboxMutation(resolvedTdVenueId, tdOutboxScope, {
+          actionType: 'td_reentry',
+          entityId: String(player.entry_id),
+          label: `Re-Entry ${player.player_name}`,
+          url: `/api/commander/tournaments/${tournamentId}/register`,
+          method: 'POST',
+          body: reentryPayload,
+          idempotency_key: reentryPayload.registration_id,
+        });
+        setSelectedPlayer(null);
+        setToast({ type: 'warning', text: `Connection Lost - Queued Re-Entry For ${player.player_name} In Outbox.` });
+        return;
+      }
       console.warn(err);
       setToast({ type: 'error', text: 'Re-Entry Failed. Check Console.' });
     } finally {
@@ -873,12 +967,26 @@ export default function TDPlayers() {
     let success = false;
     try {
       if (type === 'eliminate') {
-        const res = await apiCall(`/api/commander/tournaments/${tournamentId}/eliminate`, {
+        const elimBody = {
           entry_id: player.entry_id, finish_position: floor?.stats?.players_remaining || 0,
           eliminated_by_id: eliminatorId || null,
           ...(mysteryEvent && player.table_number && player.seat_number
             ? { expected_seat: { table: player.table_number, seat: player.seat_number } } : {}),
-        });
+        };
+        if (typeof navigator !== 'undefined' && navigator.onLine === false && resolvedTdVenueId && tdOutboxScope) {
+          enqueueOutboxMutation(resolvedTdVenueId, tdOutboxScope, {
+            actionType: 'td_eliminate',
+            entityId: String(player.entry_id),
+            label: `Bust Out ${player.player_name}`,
+            url: `/api/commander/tournaments/${tournamentId}/eliminate`,
+            method: 'POST',
+            body: elimBody,
+          });
+          setSelectedPlayer(null);
+          setToast({ type: 'warning', text: `Offline - Queued Bustout For ${player.player_name} In Outbox.` });
+          return;
+        }
+        const res = await apiCall(`/api/commander/tournaments/${tournamentId}/eliminate`, elimBody);
         if (res.success) {
           success = true;
           const elimData = apiData(res);
@@ -1294,6 +1402,26 @@ export default function TDPlayers() {
           <PhotoKey art="cashier" title="Print Receipt" detail="Find A Ticket" onClick={() => setTask({mode:'print'})} />
         </div>
         {/* Rapid 2-Scan PKO Knockout & Mystery Bounty QR Strip */}
+        {tdOutboxCount > 0 && (
+          <SatinPanel
+            depth="inset"
+            data-testid="td-offline-outbox-banner"
+            className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <span className="font-semibold text-[#F2F7FF]">
+              Offline TD Outbox: {tdOutboxCount} Queued Action{tdOutboxCount === 1 ? '' : 's'} Ready For Idempotent Replay
+            </span>
+            <SatinButton
+              variant="primary"
+              size="sm"
+              disabled={flushingOutbox}
+              onClick={handleManualFlushOutbox}
+              className="min-h-[44px] px-3 text-xs font-semibold"
+            >
+              {flushingOutbox ? 'Syncing...' : 'Sync Queued Actions'}
+            </SatinButton>
+          </SatinPanel>
+        )}
         <div
           data-testid="td-players-qr-ko-strip"
           className="rounded-xl border border-[#2A4560] bg-[#0A1829] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"

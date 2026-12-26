@@ -12,6 +12,7 @@ import { notifySeatReady } from '../../../src/lib/commander/pushNotifications';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { planSeatCallNotifications } from '../../../src/lib/commander/seatCallNotify';
 import { sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
+import { deliverSeatCallWebPushFirst } from '../../../src/lib/commander/actionableSeatCall';
 import { guardWriteStaff, signWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../src/lib/commander/roleGuard';
@@ -52,8 +53,8 @@ export default async function handler(req, res) {
     if (denyUnlessAnyPermission(res, _g, WAITLIST_FLOOR_KEYS, 'Calling A Player')) return;
 
     try {
-      const staff = _g;
-      const { waitlist_id, table_number } = req.body || {};
+      const { staff } = { staff: _g };
+      const { waitlist_id, table_number, force_sms } = req.body || {};
       if (!waitlist_id) {
         return res.status(400).json({
           success: false,
@@ -122,13 +123,15 @@ export default async function handler(req, res) {
       let autoText = false;
       let venueName = 'Your Poker Room';
       let timeoutMinutes = 5;
+      let callVenueSettings = null;
       try {
         const [{ data: venue, error: venueErr }, { data: venueSettings, error: venueSettingsErr }] = await Promise.all([
           getSupabase().from('poker_venues').select('name,auto_text_enabled').eq('id', entry.venue_id).maybeSingle(),
-          getSupabase().from('commander_venue_settings').select('call_timeout_minutes').eq('venue_id', entry.venue_id).maybeSingle()
+          getSupabase().from('commander_venue_settings').select('call_timeout_minutes,webpush_first_failover_seconds,desk_customization').eq('venue_id', entry.venue_id).maybeSingle()
         ]);
         if (venueErr) console.error('[waitlist/call] venue lookup failed:', venueErr.message || venueErr);
         if (venueSettingsErr) console.error('[waitlist/call] venueSettings lookup failed:', venueSettingsErr.message || venueSettingsErr);
+        callVenueSettings = venueSettings || null;
         autoText = Boolean(venue) && venue.auto_text_enabled !== false;
         if (venue?.name) venueName = venue.name;
         if (venueSettings?.call_timeout_minutes && Number(venueSettings.call_timeout_minutes) > 0) {
@@ -168,9 +171,30 @@ export default async function handler(req, res) {
       } catch { /* non-fatal when signing secret unset in unit mocks */ }
 
       const smsPassSuffix = seatReadyPass?.url ? ` Express Pass: ${seatReadyPass.url}` : '';
-      const smsStatus = await recordSeatSms(getSupabase(), data, {
-        message: `${plan.smsBody} (${gameLabel}${tableInfo})${smsPassSuffix}`, enabled: plan.sendSms && autoText
+      const statusRelativeUrl = seatReadyPass?.url
+        ? `/commander/waitlist/status/${entry.id}?k=${encodeURIComponent(selfToken)}&seat_ready=${encodeURIComponent(seatReadyPass.token)}`
+        : `/commander/waitlist/status/${entry.id}?k=${encodeURIComponent(selfToken)}`;
+
+      const deliveryOutcome = await deliverSeatCallWebPushFirst(getSupabase(), {
+        entry,
+        updatedEntry: data,
+        venueName,
+        gameLabel,
+        tableNumber: table_number || null,
+        timeoutMinutes,
+        isRecall,
+        statusUrl: statusRelativeUrl,
+        smsMessage: `${plan.smsBody} (${gameLabel}${tableInfo})${smsPassSuffix}`,
+        smsEnabled: plan.sendSms && autoText,
+        pushEnabled: Boolean(plan.sendPush),
+        forceSms: force_sms === true,
+        settingsRow: callVenueSettings,
+        sendWebPushFn: sendWebPushToPlayer,
+        sendSmsFn: (db, row, opts) => recordSeatSms(db, row, opts),
       });
+
+      const smsStatus = deliveryOutcome.smsStatus;
+      const webPushResult = deliveryOutcome.webPushResult;
 
       let pushResult = null;
       if (entry.player_id && plan.sendPush) {
@@ -184,33 +208,6 @@ export default async function handler(req, res) {
         } catch (pushErr) {
           console.warn('[waitlist/call] push failed:', pushErr?.message || pushErr);
           pushResult = { success: false, reason: 'push_error' };
-        }
-      }
-
-      let webPushResult = null;
-      if (plan.sendPush) {
-        try {
-          webPushResult = await sendWebPushToPlayer(getSupabase(), {
-            venueId: entry.venue_id,
-            playerId: entry.player_id || null,
-            waitlistEntryId: entry.id,
-            payload: {
-              title: isRecall ? 'Seat Reminder — Report Now' : 'Your Seat Is Ready!',
-              body: `${venueName}: ${gameLabel}${tableInfo} — Check In Within ${timeoutMinutes} Min.`,
-              tag: `waitlist-call-${entry.id}`,
-              requireInteraction: true,
-              data: {
-                url: seatReadyPass?.url
-                  ? `/commander/waitlist/status/${entry.id}?k=${encodeURIComponent(selfToken)}&seat_ready=${encodeURIComponent(seatReadyPass.token)}`
-                  : `/commander/waitlist/status/${entry.id}?k=${encodeURIComponent(selfToken)}`,
-                type: 'seat_ready',
-                waitlist_id: entry.id,
-                venue_id: entry.venue_id,
-              },
-            },
-          });
-        } catch (wpErr) {
-          console.warn('[waitlist/call] webpush failed:', wpErr?.message || wpErr);
         }
       }
 
@@ -230,8 +227,12 @@ export default async function handler(req, res) {
         success: true,
         data: {
           ...data,
+          ...(deliveryOutcome.webPushSentAt ? { webpush_sent_at: deliveryOutcome.webPushSentAt } : {}),
+          ...(deliveryOutcome.smsFailoverDueAt !== undefined ? { sms_failover_due_at: deliveryOutcome.smsFailoverDueAt } : {}),
           is_recall: isRecall,
           ...(seatReadyPass ? { seat_ready_pass: seatReadyPass } : {}),
+          ...(deliveryOutcome.actionToken ? { action_token: deliveryOutcome.actionToken } : {}),
+          delivery_mode: deliveryOutcome.mode,
           sms_sent: smsStatus === 'sent',
           sms_status: smsStatus,
           push_sent: Boolean(pushResult?.success || (webPushResult?.sent || 0) > 0),

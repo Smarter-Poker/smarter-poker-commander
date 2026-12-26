@@ -315,6 +315,22 @@ export default function ReportsHubPage() {
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           <div className="flex items-center gap-2 ml-auto">
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => router.push('/commander/enterprise')}
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+            >
+              Enterprise HQ
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => router.push('/commander/reports/loss-prevention')}
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+            >
+              Loss Prevention
+            </SatinButton>
             {summary && (
               <>
                 <SatinButton

@@ -48,6 +48,10 @@ import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCage
 import { SatinPanel, SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 const TdQrActionBar = dynamic(() => import('../../../../src/components/commander/td/TdQrActionBar'), { ssr: false });
+const BlackoutCrashBinderPanel = dynamic(
+  () => import('../../../../src/components/commander/system/BlackoutCrashBinderPanel'),
+  { ssr: false }
+);
 
 function computeLateRegRemainingMinutes(structure, currentIndex, remainingSeconds, lateRegLevels) {
   if (!Array.isArray(structure) || structure.length === 0) return 0;
@@ -1780,6 +1784,12 @@ export default function TDControlCenter() {
             </div>
           </div>
         )}
+
+        <BlackoutCrashBinderPanel
+          venueId={floor?.tournament?.venue_id || null}
+          venueName={floor?.tournament?.venue_name || ''}
+          tournamentId={tournamentId}
+        />
 
         <details className="rounded-xl border border-[#445E77] bg-[#0A1829]">
           <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold">Shift Handoff</summary>

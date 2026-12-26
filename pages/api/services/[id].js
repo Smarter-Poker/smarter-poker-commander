@@ -5,10 +5,21 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardUser, getUser, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { DEVICE_CREDENTIAL_HEADER, guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VALID_KDS_STATUSES = ['queued', 'prepping', 'ready', 'delivered', 'cancelled'];
+const KDS_ALLOWED_TRANSITIONS = Object.freeze({
+  queued: new Set(['prepping', 'ready', 'delivered', 'cancelled']),
+  prepping: new Set(['ready', 'delivered', 'cancelled']),
+  ready: new Set(['delivered', 'cancelled']),
+  delivered: new Set([]),
+  cancelled: new Set([]),
+});
 
 let _supabase = null;
 function getSupabase() {
@@ -48,7 +59,16 @@ export default async function handler(req, res) {
         // 2026-07-25 audit fix: use the staff object resolved by the guard -
         // the old handlePatch re-queried commander_staff by sessionData.id,
         // which is undefined for owner sessions.
-        const staff = await guardStaff(req, res);
+        // 2026-12-26 (#23): paired KDS TV/kiosk displays may also execute
+        // KDS prep transitions & comp-first settlement within their venue.
+        const isKdsDeviceOp = Boolean(
+          req.headers?.[DEVICE_CREDENTIAL_HEADER]
+          && !req.headers?.['x-staff-session']
+          && (req.body?.kds_status !== undefined || req.body?.action === 'settle_tab')
+        );
+        const staff = isKdsDeviceOp
+          ? await guardStaffOrTvRead(req, res, () => getSupabase())
+          : await guardStaff(req, res);
         if (!staff) return;
         return handlePatch(req, res, id, staff);
       }
@@ -176,7 +196,7 @@ async function handlePatch(req, res, requestId, staff) {
     }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const { status, assigned_to, notes } = body;
+    const { status, assigned_to, notes, kds_status, action } = body;
 
     // Get current request
     const { data: request, error: fetchError } = await getSupabase()
@@ -203,7 +223,166 @@ async function handlePatch(req, res, requestId, staff) {
     // Fail-closed cross-venue write protection
     if (denyCrossVenue(res, staff, request, 'Service Request')) return;
 
+    const hasStaffRow = Boolean(
+      staff.id
+      && !staff.isTvDevice
+      && !(staff.role === 'owner' && staff.id === staff.user_id)
+    );
+    const nowIso = new Date().toISOString();
+
+    // Item #23: Atomic Comp-First In-Seat F&B Tab Settlement
+    if (action === 'settle_tab') {
+      let resolvedMemberId = typeof body.member_id === 'string' && UUID_RE.test(body.member_id.trim())
+        ? body.member_id.trim()
+        : null;
+
+      if (!resolvedMemberId && request.player_id && UUID_RE.test(String(request.player_id).trim())) {
+        const { data: linkedMember, error: linkedErr } = await getSupabase()
+          .from('commander_members')
+          .select('id')
+          .eq('venue_id', request.venue_id)
+          .eq('user_id', String(request.player_id).trim())
+          .maybeSingle();
+        if (linkedErr) console.warn('[services/[id]] member link warning:', linkedErr.message);
+        if (linkedMember?.id && UUID_RE.test(String(linkedMember.id))) {
+          resolvedMemberId = String(linkedMember.id);
+        }
+      }
+
+      const defaultUseComps = request?.details?.pay_with_comps !== false
+        && request?.details?.payment_preference !== 'cash';
+      const useComps = body.use_comps !== undefined ? Boolean(body.use_comps) : defaultUseComps;
+      const processedByUuid = hasStaffRow && UUID_RE.test(String(staff.id)) ? String(staff.id) : null;
+
+      const { data: settlement, error: rpcErr } = await getSupabase().rpc(
+        'commander_settle_service_tab_comp_first',
+        {
+          p_request_id: requestId,
+          p_venue_id: Number(request.venue_id),
+          p_member_id: resolvedMemberId,
+          p_use_comps: useComps,
+          p_processed_by: processedByUuid,
+        }
+      );
+
+      if (rpcErr) {
+        if (String(rpcErr.message || '').includes('SERVICE_REQUEST_NOT_FOUND')) {
+          return res.status(404).json({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Service Request Not Found' },
+          });
+        }
+        console.warn('[services/[id]] settle_tab RPC failed:', rpcErr.message || rpcErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SETTLEMENT_FAILED', message: 'Failed To Settle Service Tab' },
+        });
+      }
+
+      let postSettleRequest = {
+        ...request,
+        subtotal_cents: Number(settlement?.subtotal_cents ?? request.subtotal_cents ?? 0),
+        comp_deducted_cents: Number(settlement?.comp_deducted_cents ?? 0),
+        cash_due_cents: Number(settlement?.cash_due_cents ?? 0),
+        settled_at: settlement?.settled_at || nowIso,
+        settled_by: processedByUuid,
+      };
+
+      if (body.mark_delivered === true) {
+        const deliveryPatch = {
+          kds_status: 'delivered',
+          delivered_at: request.delivered_at || nowIso,
+          status: 'completed',
+          completed_at: request.completed_at || nowIso,
+        };
+        const { data: deliveredRow, error: delivErr } = await getSupabase()
+          .from('commander_service_requests')
+          .update(deliveryPatch)
+          .eq('id', requestId)
+          .eq('venue_id', request.venue_id)
+          .select()
+          .maybeSingle();
+        if (delivErr) console.warn('[services/[id]] delivery update warning:', delivErr.message);
+        if (deliveredRow) {
+          postSettleRequest = deliveredRow;
+        } else {
+          postSettleRequest = { ...postSettleRequest, ...deliveryPatch };
+        }
+      } else {
+        const { data: refreshedRow, error: refreshErr } = await getSupabase()
+          .from('commander_service_requests')
+          .select('*')
+          .eq('id', requestId)
+          .eq('venue_id', request.venue_id)
+          .maybeSingle();
+        if (refreshErr) console.warn('[services/[id]] refresh warning:', refreshErr.message);
+        if (refreshedRow) postSettleRequest = refreshedRow;
+      }
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          settlement,
+          already_settled: Boolean(settlement?.already_settled),
+          subtotal_cents: Number(settlement?.subtotal_cents ?? postSettleRequest.subtotal_cents ?? 0),
+          comp_deducted_cents: Number(settlement?.comp_deducted_cents ?? postSettleRequest.comp_deducted_cents ?? 0),
+          cash_due_cents: Number(settlement?.cash_due_cents ?? postSettleRequest.cash_due_cents ?? 0),
+          request: postSettleRequest,
+        },
+      });
+    }
+
     const updates = {};
+
+    if (kds_status !== undefined) {
+      if (!VALID_KDS_STATUSES.includes(kds_status)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: `Invalid kds_status. Must Be: ${VALID_KDS_STATUSES.join(', ')}` },
+        });
+      }
+      const currentKds = request.kds_status || 'queued';
+      if (currentKds === kds_status && status === undefined && assigned_to === undefined && notes === undefined) {
+        return res.status(200).json({ success: true, data: { request } });
+      }
+      if (currentKds !== kds_status) {
+        const allowedNext = KDS_ALLOWED_TRANSITIONS[currentKds] || new Set();
+        if (!allowedNext.has(kds_status)) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'INVALID_KDS_TRANSITION',
+              message: `Cannot Transition KDS Order From ${currentKds} To ${kds_status}`,
+            },
+          });
+        }
+      }
+      updates.kds_status = kds_status;
+      if (kds_status === 'prepping') {
+        if (!request.prep_started_at) updates.prep_started_at = nowIso;
+        if (status === undefined && ['pending', 'acknowledged'].includes(request.status)) {
+          updates.status = 'in_progress';
+          if (!request.acknowledged_at) updates.acknowledged_at = nowIso;
+          if (hasStaffRow && !request.assigned_to) updates.assigned_to = staff.id;
+        }
+      } else if (kds_status === 'ready') {
+        if (!request.prep_started_at) updates.prep_started_at = nowIso;
+        if (status === undefined && ['pending', 'acknowledged'].includes(request.status)) {
+          updates.status = 'in_progress';
+          if (!request.acknowledged_at) updates.acknowledged_at = nowIso;
+        }
+      } else if (kds_status === 'delivered') {
+        if (!request.delivered_at) updates.delivered_at = nowIso;
+        if (status === undefined && !['completed', 'cancelled'].includes(request.status)) {
+          updates.status = 'completed';
+          if (!request.completed_at) updates.completed_at = nowIso;
+        }
+      } else if (kds_status === 'cancelled') {
+        if (status === undefined && !['completed', 'cancelled'].includes(request.status)) {
+          updates.status = 'cancelled';
+        }
+      }
+    }
 
     if (status !== undefined) {
       if (!VALID_STATUSES.includes(status)) {

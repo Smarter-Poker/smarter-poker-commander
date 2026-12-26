@@ -26,6 +26,8 @@ import {
   attributeFrontDeskWinBackReturn,
 } from '../../../src/lib/commander/playerMilestones';
 import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
+import { isManagerRole } from '../../../src/lib/commander/roleGuard';
+import { checkSameOwnerChainSecurityWatchlist } from '../../../src/lib/commander/chainSecurityWatchlist';
 import {
   isFloorRequestId,
   invalidRequestId,
@@ -90,7 +92,7 @@ export default async function handler(req, res) {
       const nowIso = new Date().toISOString();
       const { data: currentMember, error: readError } = await getSupabase()
         .from('commander_members')
-        .select('id, venue_id, user_id, total_visits, total_hours_played, date_of_birth, membership_status, membership_active, notes, first_name, last_name')
+        .select('id, venue_id, user_id, total_visits, total_hours_played, date_of_birth, phone, membership_status, membership_active, notes, first_name, last_name')
         .eq('id', member_id)
         .maybeSingle();
 
@@ -226,6 +228,36 @@ export default async function handler(req, res) {
         });
       }
 
+      // Same-Owner Multi-Club Security & Trespass Watchlist Check (#22)
+      const chainWatch = await checkSameOwnerChainSecurityWatchlist(getSupabase(), {
+        venueId: currentMember.venue_id,
+        firstName: currentMember.first_name,
+        lastName: currentMember.last_name,
+        dob: currentMember.date_of_birth,
+        phone: currentMember.phone || null,
+        userId: currentMember.user_id || null,
+      });
+      const chainOverrideApproved = Boolean(req.body?.override_approved === true && isManagerRole(_authResult));
+      if (
+        chainWatch.requires_hard_override
+        && req.body?.require_manager_override !== false
+        && !chainOverrideApproved
+      ) {
+        await emitBlockedScanSecurityAlert(getSupabase(), {
+          venueId: currentMember.venue_id,
+          code: 'CHAIN_SECURITY_BAN_OVERRIDE_REQUIRED',
+          memberName: displayName,
+          memberId: currentMember.id,
+          doorLabel,
+        });
+        return res.status(403).json({
+          success: false,
+          code: 'CHAIN_SECURITY_BAN_OVERRIDE_REQUIRED',
+          error: 'Member Is Banned At A Same-Owner Sibling Club. Manager Override Approval Is Required.',
+          chain_security_alert: chainWatch,
+        });
+      }
+
       // Claimed after every refusal above, so a replay obeys today's rules too.
       if (scopedIdempotencyKey) {
         const claim = await claimFloorReceipt(getSupabase(), currentMember.venue_id, scopedIdempotencyKey, 'member_checkin', { member_id: String(member_id) });
@@ -305,6 +337,15 @@ export default async function handler(req, res) {
         }
       } catch { /* non-fatal */ }
 
+      const chainSecurityAlert = chainWatch.flagged
+        ? {
+            ...chainWatch,
+            ...(chainOverrideApproved
+              ? { override_approved: true, override_by: _authResult?.id || null }
+              : {}),
+          }
+        : null;
+
       const responsePayload = {
         member_id,
         checked_in_at: nowIso,
@@ -317,11 +358,13 @@ export default async function handler(req, res) {
         anniversary_week: Boolean(anniversary?.anniversary_week),
         anniversary_bonus_awarded: anniversary?.awarded ? Number(anniversary.points || 0) : 0,
         host_alerted: Boolean(hostAlert),
+        chain_security_alert: chainSecurityAlert,
       };
       await settleCheckin(receipt, responsePayload);
 
       return res.status(200).json({
         success: true,
+        ...(chainSecurityAlert ? { chain_security_alert: chainSecurityAlert } : {}),
         data: responsePayload,
       });
     } catch (err) {

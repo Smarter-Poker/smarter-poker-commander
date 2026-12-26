@@ -33,7 +33,7 @@ beforeEach(() => {
   harness.reset({
     commander_staff: [FLOOR_A, FLOOR_A2, GONE_A, FLOOR_B],
     commander_venue_settings: [],
-    commander_shift_handoffs: [{ id: 'ho-1', venue_id: 12, status: 'pending', outgoing_staff_id: 'floor-a2', outgoing_staff_name: 'Ana Second' }],
+    commander_shift_handoffs: [{ id: 'ho-1', venue_id: 12, status: 'pending', outgoing_staff_id: 'floor-out', outgoing_staff_name: 'Outgoing Ollie' }],
   });
   installPinLimiter(harness.db);
 });

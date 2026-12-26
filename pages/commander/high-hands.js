@@ -35,26 +35,10 @@ import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanF
 import { verifyHighHandSupervisorBadge } from '../../src/components/commander/high-hands/useHighHandQrScan';
 import { canDo } from '../../src/lib/commander/promotionRoles';
 import { isConcurrentModificationResponse, concurrentModificationMessage } from '../../src/lib/commander/optimisticConcurrencyClient';
-import {
-  extractDualCustodyThreshold,
-  isDualCustodyRequired,
-  makeIdempotencyKey,
-} from '../../src/lib/commander/promoPayoutSlip';
+import { extractDualCustodyThreshold, isDualCustodyRequired, makeIdempotencyKey } from '../../src/lib/commander/promoPayoutSlip';
 import { evaluateFiveCardHandDetails } from '../../src/components/commander/promotions/VisualFiveCardPicker';
-import {
-  enqueuePendingAction,
-  isNetworkWriteError,
-  listPendingActions,
-  removePendingAction,
-} from '../../src/lib/commander/offlineActionQueue';
-import {
-  RANK_SCORES,
-  evaluatePokerHand,
-  extractError,
-  formatRankBadge,
-  normalizeCardsList,
-  toDbHandRank,
-} from '../../src/components/commander/high-hands/highHandsShared';
+import { enqueuePendingAction, isNetworkWriteError, listPendingActions, removePendingAction } from '../../src/lib/commander/offlineActionQueue';
+import { RANK_SCORES, evaluatePokerHand, extractError, formatRankBadge, normalizeCardsList, toDbHandRank } from '../../src/components/commander/high-hands/highHandsShared';
 import usePromoIdExpiredStop, { idOverridePayload } from '../../src/components/commander/promotions/usePromoIdExpiredStop';
 
 export { evaluatePokerHand };
@@ -67,6 +51,7 @@ const HighHandsLiveBoard = dynamic(() => import('../../src/components/commander/
 const HighHandsHistoryPanel = dynamic(() => import('../../src/components/commander/high-hands/HighHandsHistoryPanel'), { ssr: false, loading: PanelLoadingFallback });
 const HighHandsPayoutModal = dynamic(() => import('../../src/components/commander/high-hands/HighHandsPayoutModal'), { ssr: false });
 const JackpotPoolLedgerPanel = dynamic(() => import('../../src/components/commander/promotions/JackpotPoolLedgerPanel'), { ssr: false });
+const PromoEscrowLedgerPanel = dynamic(() => import('../../src/components/commander/promotions/PromoEscrowLedgerPanel'), { ssr: false });
 const PromoDualCustodyModal = dynamic(() => import('../../src/components/commander/promotions/PromoDualCustodyModal'), { ssr: false });
 const FeltPhotoLightboxModal = dynamic(() => import('../../src/components/commander/promotions/FeltPhotoLightboxModal'), { ssr: false });
 const SignedPromoPassModal = dynamic(() => import('../../src/components/commander/promotions/SignedPromoPassModal'), { ssr: false });
@@ -742,6 +727,7 @@ export default function HighHands() {
                 <div className="border-t border-[#2A4560] p-4"><JackpotPoolLedgerPanel venueId={venueId} staffRole={staffRole} /></div>
               )}
             </div>
+            {venueId && <PromoEscrowLedgerPanel venueId={venueId} onNotify={setMessage} />}
           </div>
         )}
 

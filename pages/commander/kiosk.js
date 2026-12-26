@@ -11,6 +11,7 @@
  */
 import { cashWaitlistProjection, isCashGame } from '../../src/lib/commander/cashWaitlist';
 import { parseGameLabel, waitlistGameKey } from '../../src/lib/commander/waitlistGameChoices';
+import { requiresWaiverResign } from '../../src/lib/commander/waiverVersionGate';
 import { useQrImage } from '../../src/lib/commander/useQrImage';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
@@ -19,6 +20,10 @@ import { useRouter } from 'next/router';
 
 const KioskCompRedemptionPanel = dynamic(
   () => import('../../src/components/commander/kiosk/KioskCompRedemptionPanel'),
+  { ssr: false }
+);
+const KioskWaiverResignPanel = dynamic(
+  () => import('../../src/components/commander/kiosk/KioskWaiverResignPanel'),
   { ssr: false }
 );
 const PlayerFreerollProgressPanel = dynamic(
@@ -251,6 +256,9 @@ function ambiguousLookup(members, entries) {
 }
 
 function checkMemberRestricted(member) {
+  if (member?.payment_hold === true) {
+    return 'Member Account Has An Active Payment Hold. Please See Staff.';
+  }
   const st = String(member?.membership_status || '').toLowerCase();
   if (st === 'banned') return 'Member Is Banned From This Venue. Please See Staff.';
   if (st === 'suspended') return 'Member Account Is Suspended. Please See Staff.';
@@ -447,6 +455,30 @@ export default function MembershipKiosk() {
   const [idRawInput, setIdRawInput] = useState('');
   const [idDob, setIdDob] = useState('');
   const [homeTournaments, setHomeTournaments] = useState([]);
+  const [venueWaiverConfig, setVenueWaiverConfig] = useState({ requiredVersion: '', bylawsText: '' });
+  const [waiverPrompt, setWaiverPrompt] = useState(null);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    let cancelled = false;
+    const headers = staffHeader ? { 'x-staff-session': staffHeader } : {};
+    Promise.resolve(
+      commanderFetch(`/api/commander/settings?venue_id=${encodeURIComponent(venueId)}`, { headers })
+    )
+      .then((res) => (res && res.ok && typeof res.json === 'function' ? res.json().catch(() => null) : null))
+      .then((json) => {
+        if (cancelled || !json?.success) return;
+        const cfg = apiData(json);
+        setVenueWaiverConfig({
+          requiredVersion: String(cfg?.required_waiver_version || '').trim(),
+          bylawsText: String(cfg?.club_bylaws_text || ''),
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [venueId, staffHeader]);
 
   useEffect(() => {
     if (!venueId || mode !== 'home') return undefined;
@@ -739,6 +771,7 @@ export default function MembershipKiosk() {
     setIdQuickFillOpen(false);
     setIdRawInput('');
     setIdDob('');
+    setWaiverPrompt(null);
   }, [stopCamera, stopNfc]);
 
   // 60-second inactivity PII auto-reset across ALL non-home screens (+ 12s on success)
@@ -1152,8 +1185,25 @@ export default function MembershipKiosk() {
     };
   }, [venueId]);
 
+  const promptWaiverIfOutdated = (member, rawCode, resumeFn, bypassWaiver = false) => {
+    if (bypassWaiver || !member) return false;
+    const signedVer = member.signed_waiver_version || member.waiver_version || '';
+    if (!requiresWaiverResign(venueWaiverConfig.requiredVersion, signedVer)) {
+      return false;
+    }
+    setWaiverPrompt({
+      member,
+      rawCode: rawCode || member.qr_code || '',
+      requiredVersion: venueWaiverConfig.requiredVersion,
+      bylawsText: venueWaiverConfig.bylawsText,
+      resumeFn,
+    });
+    setMode('waiver_resign');
+    return true;
+  };
+
   // ── SCAN CARD: Check In ──
-  const handleScanCheckIn = async (overrideCode) => {
+  const handleScanCheckIn = async (overrideCode, bypassWaiver = false) => {
     const rawCode = normalizeScanToken(overrideCode !== undefined ? overrideCode : scanQR);
     if (!rawCode || !venueId) return;
     stopCamera();
@@ -1182,6 +1232,9 @@ export default function MembershipKiosk() {
       const restrictedErr = checkMemberRestricted(member);
       if (restrictedErr) {
         setScanError(restrictedErr);
+        return;
+      }
+      if (promptWaiverIfOutdated(member, rawCode, () => handleScanCheckIn(rawCode, true), bypassWaiver)) {
         return;
       }
 
@@ -1403,7 +1456,7 @@ export default function MembershipKiosk() {
   };
 
   // ── SCAN CARD -> JOIN WAITLIST (record_visit: false so cancelling doesn't inflate visits) ──
-  const handleScanJoinWaitlist = async (overrideCode) => {
+  const handleScanJoinWaitlist = async (overrideCode, bypassWaiver = false) => {
     const rawCode = normalizeScanToken(overrideCode !== undefined ? overrideCode : scanQR);
     if (!rawCode || !venueId) return;
     stopCamera();
@@ -1430,6 +1483,9 @@ export default function MembershipKiosk() {
       const restrictedErr = checkMemberRestricted(member);
       if (restrictedErr) {
         setScanError(restrictedErr);
+        return;
+      }
+      if (promptWaiverIfOutdated(member, rawCode, () => handleScanJoinWaitlist(rawCode, true), bypassWaiver)) {
         return;
       }
       const memberName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
@@ -1871,9 +1927,28 @@ export default function MembershipKiosk() {
           </section>
         )}
         {mode === 'account' && <section className="kiosk-flow kiosk-account"><KioskAccountPanel venueId={venueId} staffHeader={staffHeader} cardToken={accountCard} tab={accountTab} setTab={setAccountTab} onOpenRewards={() => openRewardsView(accountCard)} lang={lang} onFinish={reset} onRescan={() => { setAccountCard(''); setMode('account_scan'); }} /></section>}
+        {mode === 'waiver_resign' && waiverPrompt && (
+          <section className="kiosk-flow kiosk-waiver">
+            <KioskWaiverResignPanel
+              venueId={venueId}
+              staffHeader={staffHeader}
+              member={waiverPrompt.member}
+              rawCode={waiverPrompt.rawCode}
+              requiredVersion={waiverPrompt.requiredVersion}
+              bylawsText={waiverPrompt.bylawsText}
+              onCancel={reset}
+              onSigned={() => {
+                const resume = waiverPrompt.resumeFn;
+                setWaiverPrompt(null);
+                if (typeof resume === 'function') resume();
+                else reset();
+              }}
+            />
+          </section>
+        )}
 
         {/* ===== INTERACTIVE MODES ===== */}
-        {!['home', 'signup', 'comps', 'rewards', 'account'].includes(mode) && (
+        {!['home', 'signup', 'comps', 'rewards', 'account', 'waiver_resign'].includes(mode) && (
           <section className="kiosk-flow">
 
             {/* ===== CHECK-IN: 3-Option Picker ===== */}

@@ -49,6 +49,10 @@ import {
   summarizeDayCloseAdjustments,
 } from '../../src/lib/commander/accountingPeriodLock';
 import { broadcastDealerRotationSync } from '../../src/lib/commander/dealerRotationSync';
+import {
+  buildCloseDayBalancedJournalPayload,
+  buildOwnerExecutiveZBriefing,
+} from '../../src/lib/commander/closeDayExecutiveBriefing';
 
 async function runWithConcurrency(items, concurrency, worker) {
   const list = Array.isArray(items) ? items : [];
@@ -1560,6 +1564,7 @@ async function closeDay(req, res, staff) {
       supabase, venueId, staffId, close, targetCloseDate, timeZone, rolloverHour, isHistoricalClose,
       amended: Boolean(existingToday), closedByName: verifiedCloserName, verifiedCloserId,
       roomOpen: venueSettingsRow?.room_open ?? false, mergedTotals, serverReconciliation, freerollReconciliation,
+      dayMoney,
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
@@ -1568,10 +1573,105 @@ async function closeDay(req, res, staff) {
   }
 }
 
+async function computeCloseDayBriefingAndJournal(supabase, {
+  venueId, targetCloseDate, closedByName, mergedTotals, dayMoney = null, logToSystemFeed = false, staffId = null,
+}) {
+  let venueName = 'Club Commander Poker Room';
+  let promoEscrowBalanceCents = 0;
+  let ledgerInvariants = null;
+
+  try {
+    const vRes = await supabase
+      .from('poker_venues')
+      .select('name')
+      .eq('id', venueId)
+      .maybeSingle()
+      .then((r) => r, () => ({ data: null }));
+    if (vRes?.data?.name) venueName = String(vRes.data.name).trim();
+  } catch { /* non-fatal */ }
+
+  try {
+    let q = supabase
+      .from('commander_jackpot_ledger')
+      .select('pool_key, balance_after_cents, created_at, id')
+      .eq('venue_id', Number(venueId));
+    if (typeof q?.order === 'function') {
+      q = q.order('created_at', { ascending: false }).order('id', { ascending: false });
+    }
+    if (typeof q?.limit === 'function') q = q.limit(500);
+    const escRes = await q.then((r) => r, () => ({ data: [] }));
+    if (Array.isArray(escRes?.data)) {
+      const seen = new Set();
+      for (const row of escRes.data) {
+        const pk = String(row?.pool_key || 'main_jackpot');
+        if (seen.has(pk)) continue;
+        seen.add(pk);
+        const bal = Math.round(Number(row?.balance_after_cents) || 0);
+        if (bal > 0) promoEscrowBalanceCents += bal;
+      }
+    }
+  } catch { /* non-fatal */ }
+
+  try {
+    if (typeof supabase.rpc === 'function') {
+      const invRes = await Promise.resolve(
+        supabase.rpc('commander_verify_venue_ledger_invariants', { p_venue: Number(venueId) }),
+      ).catch(() => ({ data: null }));
+      if (!invRes?.error && invRes?.data) ledgerInvariants = invRes.data;
+    }
+  } catch { /* non-fatal */ }
+
+  const balancedJournalPreview = buildCloseDayBalancedJournalPayload({
+    venueId,
+    venueName,
+    businessDate: targetCloseDate,
+    dayMoney,
+    totals: mergedTotals,
+    cashVariance: mergedTotals?.cash_variance ?? 0,
+    adjustmentsNetDelta: mergedTotals?.adjustments_net_delta,
+  });
+
+  const executiveBriefing = buildOwnerExecutiveZBriefing({
+    venueId,
+    venueName,
+    businessDate: targetCloseDate,
+    closedByName: closedByName || 'Manager',
+    dayMoney,
+    totals: mergedTotals,
+    promoEscrowBalanceCents,
+    ledgerInvariants,
+    balancedJournal: balancedJournalPreview,
+  });
+
+  if (logToSystemFeed) {
+    try {
+      const { error: briefInsertErr } = await supabase.from('commander_system_log').insert({
+        venue_id: venueId,
+        action: 'close_day_executive_z_briefing',
+        details: {
+          business_date: targetCloseDate,
+          verification_code: executiveBriefing.verification_code,
+          briefing: executiveBriefing,
+          journal_debits_cents: balancedJournalPreview.debits_cents,
+          journal_credits_cents: balancedJournalPreview.credits_cents,
+          journal_balanced: balancedJournalPreview.balanced,
+        },
+        performed_by: staffId || null,
+        performed_by_name: closedByName || 'Manager',
+      });
+      if (briefInsertErr) console.warn('[close-day] executive briefing log warning:', briefInsertErr.message);
+    } catch (briefLogErr) {
+      console.warn('[close-day] executive briefing log warning:', briefLogErr?.message || briefLogErr);
+    }
+  }
+
+  return { balancedJournalPreview, executiveBriefing };
+}
+
 /** Everything a close does after its row is written. */
 async function finishClose(req, res, {
   supabase, venueId, staffId, close, targetCloseDate, timeZone, rolloverHour, isHistoricalClose, amended, closedByName,
-  verifiedCloserId, roomOpen, mergedTotals, serverReconciliation, freerollReconciliation, replayed = false,
+  verifiedCloserId, roomOpen, mergedTotals, serverReconciliation, freerollReconciliation, dayMoney = null, replayed = false,
 }) {
   // Loyalty catch-up: session bonuses for every member session that ended this
   // business day by any route (stop, seat-hold, must-move, expiry). Idempotent.
@@ -1652,6 +1752,16 @@ async function finishClose(req, res, {
     console.warn('[close-day] rewards maintenance warning:', maintErr?.message || maintErr);
   }
 
+  const { balancedJournalPreview, executiveBriefing } = await computeCloseDayBriefingAndJournal(supabase, {
+    venueId,
+    targetCloseDate,
+    closedByName: close?.closed_by_name || closedByName,
+    mergedTotals,
+    dayMoney,
+    logToSystemFeed: !replayed,
+    staffId,
+  });
+
   return res.status(200).json({
     success: true,
     ...(replayed ? { replayed: true } : {}),
@@ -1659,6 +1769,8 @@ async function finishClose(req, res, {
       close,
       reconciliation: serverReconciliation,
       freeroll_reconciliation: freerollReconciliation,
+      executive_briefing: executiveBriefing,
+      balanced_journal_preview: balancedJournalPreview,
       period_locked: true,
       room_open: resultingRoomOpen,
       historical_close: isHistoricalClose,
@@ -1713,6 +1825,16 @@ async function answerFiledClose(req, res, { supabase, venueId, staff, close, tim
       freerollReconciliation: freerolls, replayed: true,
     });
   }
+  const { balancedJournalPreview, executiveBriefing } = await computeCloseDayBriefingAndJournal(supabase, {
+    venueId,
+    targetCloseDate: close.close_date,
+    closedByName: close.closed_by_name,
+    mergedTotals: close.totals || {},
+    dayMoney: null,
+    logToSystemFeed: false,
+    staffId: staff?.id || null,
+  });
+
   return res.status(200).json({
     success: true,
     replayed: true,
@@ -1720,6 +1842,8 @@ async function answerFiledClose(req, res, { supabase, venueId, staff, close, tim
       close,
       reconciliation,
       freeroll_reconciliation: freerolls,
+      executive_briefing: executiveBriefing,
+      balanced_journal_preview: balancedJournalPreview,
       period_locked: true,
       room_open: progress.roomOpen,
       historical_close: progress.isHistoricalClose,

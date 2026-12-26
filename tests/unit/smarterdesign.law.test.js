@@ -46,10 +46,14 @@ const HEADERLESS = new Set([
   '/commander/cashier/practice',
   // Enter Cage Down Slips: a Cashier back-office form under CommanderLayout; every header image is already in use and the vault is Cashier's alone.
   '/commander/cashier/cage-down',
+  // Multi-Club Enterprise HQ and Loss-Prevention Radar: back-office roll-up forms under CommanderLayout; all 84 header art pairs are already assigned.
+  '/commander/enterprise',
+  '/commander/reports/loss-prevention',
   '/commander/freerolls/public/[id]',
   '/commander/displays/announcements', '/commander/displays/cashier-customer',
   '/commander/displays/combined',
   '/commander/displays/dealers', '/commander/displays/embed', '/commander/displays/league-embed',
+  '/commander/displays/service-queue',
   // Printable league poster / standings sheet: paper output, no page header.
   '/commander/leagues/print',
   // Printable Cage Down slip: paper the cage writes on while the internet is down, no page header.

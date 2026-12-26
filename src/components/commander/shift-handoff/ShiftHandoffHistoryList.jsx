@@ -22,6 +22,7 @@ import {
 import { asArray, asNumber, asObject } from '../../../lib/commander/apiShape';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
+import { ShiftHandoffCustodyMetadata } from '../security/ShiftHandoffSeparationBadges';
 import {
   describePausedTournamentStatus,
   drawerLine,
@@ -149,6 +150,8 @@ export default function ShiftHandoffHistoryList({
                       <Printer size={13} /> {printHandoffLabel}
                     </SatinButton>
                   </div>
+
+                  <ShiftHandoffCustodyMetadata handoff={h} />
 
                   <div className="grid grid-cols-4 gap-2">
                     {[

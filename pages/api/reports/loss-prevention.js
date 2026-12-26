@@ -102,6 +102,7 @@ export function evaluateRolling24hCashThresholds(transactions = []) {
 
   const ctrRequired = [];
   const structuringWatch = [];
+  const splitCashOutFlags = [];
 
   for (const patron of byPatron.values()) {
     patron.events.sort((a, b) => a.ts - b.ts);
@@ -137,7 +138,7 @@ export function evaluateRolling24hCashThresholds(transactions = []) {
         maxCashInCount24h = inCnt;
         peakWindowEndIso = lastIso;
       }
-      if (outSum > maxCashOut24h) {
+      if (outSum > maxCashOut24h || (outSum === maxCashOut24h && outCnt > maxCashOutCount24h)) {
         maxCashOut24h = outSum;
         maxCashOutCount24h = outCnt;
         if (!peakWindowEndIso) peakWindowEndIso = lastIso;
@@ -147,6 +148,17 @@ export function evaluateRolling24hCashThresholds(transactions = []) {
     const peakIn = roundCents(maxCashIn24h);
     const peakOut = roundCents(maxCashOut24h);
     const maxEither = Math.max(peakIn, peakOut);
+
+    if (maxCashOutCount24h >= 2 && peakOut >= 5_000) {
+      splitCashOutFlags.push({
+        patron_key: patron.patron_key,
+        member_id: patron.member_id,
+        player_name: patron.player_name,
+        rolling_24h_cash_out: peakOut,
+        cash_out_count_24h: maxCashOutCount24h,
+        window_end_at: peakWindowEndIso,
+      });
+    }
 
     if (maxEither >= FINCEN_CTR_THRESHOLD_USD) {
       ctrRequired.push({
@@ -181,8 +193,9 @@ export function evaluateRolling24hCashThresholds(transactions = []) {
 
   ctrRequired.sort((a, b) => Math.max(b.rolling_24h_cash_in, b.rolling_24h_cash_out) - Math.max(a.rolling_24h_cash_in, a.rolling_24h_cash_out));
   structuringWatch.sort((a, b) => Math.max(b.rolling_24h_cash_in, b.rolling_24h_cash_out) - Math.max(a.rolling_24h_cash_in, a.rolling_24h_cash_out));
+  splitCashOutFlags.sort((a, b) => b.rolling_24h_cash_out - a.rolling_24h_cash_out);
 
-  return { ctr_required: ctrRequired, structuring_watch: structuringWatch };
+  return { ctr_required: ctrRequired, structuring_watch: structuringWatch, split_cash_out_flags: splitCashOutFlags };
 }
 
 export default async function handler(req, res) {
@@ -319,7 +332,7 @@ export default async function handler(req, res) {
       return res.status(200).send(csv);
     }
 
-    const [cashRead, compLogRead, cardTimeRead, staffLookupRes, invRes] = await Promise.all([
+    const [cashRead, compLogRead, cardTimeRead, drawersRead, staffLookupRes, invRes] = await Promise.all([
       readAllPages(
         () =>
           sb
@@ -346,6 +359,15 @@ export default async function handler(req, res) {
             .eq('venue_id', venueId)
             .gte('created_at', sinceIso),
         { maxRows: 25000 }
+      ).catch(() => ({ rows: [] })),
+      readAllPages(
+        () =>
+          sb
+            .from('commander_cashier_drawers')
+            .select('id, business_date, staff_name, status, opening_cash, expected_cash, counted_cash, variance, variance_note, opened_at, closed_at')
+            .eq('venue_id', venueId)
+            .gte('business_date', startKey),
+        { maxRows: 2000 }
       ).catch(() => ({ rows: [] })),
       sb.from('commander_staff').select('id, display_name, role').eq('venue_id', venueId).limit(500),
       typeof sb.rpc === 'function'
@@ -407,6 +429,31 @@ export default async function handler(req, res) {
       .filter((c) => c.award_amount_usd >= 250)
       .sort((a, b) => b.award_amount_usd - a.award_amount_usd);
 
+    const drawerRows = Array.isArray(drawersRead?.rows) ? drawersRead.rows : [];
+    const closedDrawers = drawerRows.filter((d) => String(d?.status || '').toLowerCase() === 'closed');
+    const varianceFlags = closedDrawers
+      .filter((d) => Math.abs(Number(d?.variance) || 0) >= 5)
+      .map((d) => ({
+        id: d.id,
+        business_date: d.business_date,
+        staff_name: d.staff_name || 'Cashier',
+        expected_cash: roundCents(d.expected_cash),
+        counted_cash: roundCents(d.counted_cash),
+        variance: roundCents(d.variance),
+        variance_note: d.variance_note || '',
+        closed_at: d.closed_at || null,
+      }))
+      .sort((a, b) => Math.abs(b.variance) - Math.abs(a.variance));
+    const drawerVarianceSummary = {
+      total_drawers: drawerRows.length,
+      open_drawers: drawerRows.filter((d) => String(d?.status || '').toLowerCase() === 'open').length,
+      closed_drawers: closedDrawers.length,
+      net_variance_usd: roundCents(closedDrawers.reduce((s, d) => s + (Number(d?.variance) || 0), 0)),
+      abs_variance_usd: roundCents(closedDrawers.reduce((s, d) => s + Math.abs(Number(d?.variance) || 0), 0)),
+      flagged_drawers_count: varianceFlags.length,
+      flagged_drawers: varianceFlags.slice(0, 25),
+    };
+
     return res.status(200).json({
       success: true,
       data: {
@@ -420,14 +467,19 @@ export default async function handler(req, res) {
           structuring_watch_min_usd: FINCEN_STRUCTURING_MIN_USD,
           ctr_required_count: fincen.ctr_required.length,
           structuring_watch_count: fincen.structuring_watch.length,
+          split_cash_out_count: fincen.split_cash_out_flags.length,
           ctr_required: fincen.ctr_required,
           structuring_watch: fincen.structuring_watch,
+          split_cash_out_flags: fincen.split_cash_out_flags,
         },
         loss_prevention: {
           staff_void_flags: staffVoidFlags,
           staff_comp_flags: staffCompFlags,
           high_manual_time_adjustments: highTimeAdjustments,
+          split_cash_out_flags: fincen.split_cash_out_flags,
+          drawer_variance_summary: drawerVarianceSummary,
         },
+        drawer_variance_summary: drawerVarianceSummary,
         ledger_invariants: !invRes?.error ? invRes?.data || null : null,
         generated_at: new Date().toISOString(),
       },

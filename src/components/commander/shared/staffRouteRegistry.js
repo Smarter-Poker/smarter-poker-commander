@@ -35,6 +35,8 @@ export const HEADLESS_STAFF_ROUTES = {
   '/commander/table/[id]': 'Table Seating View, Opened From Tables, Inside CommanderLayout With No Page Image Header',
   '/commander/cashier/practice': 'Practice Cashier: The Cashier Page On An Imaginary Room, Under Its Own Practice Bar Instead Of A Page Image Header',
   '/commander/cashier/cage-down': 'Enter Cage Down Slips: Manager Entry Of Paper Cage Rows, Opened From Cashier More Tools, Inside CommanderLayout With No Page Image Header (The Header Art Library Has No Free Image)',
+  '/commander/enterprise': 'Multi-Club Chain And Enterprise HQ Roll-Up Console Inside CommanderLayout With No Page Image Header',
+  '/commander/reports/loss-prevention': 'FinCEN Title 31 CTR Structuring And Cashier Loss-Prevention Radar Inside CommanderLayout With No Page Image Header',
 };
 
 /** Routes the signed-in staff census deliberately does not visit, with why. */
@@ -75,6 +77,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/displays/live-clock': 'Auto-Following Live Tournament Clock TV Display, Not A Staff Page',
   '/commander/displays/pair': 'Room TV Pairing Receiver Display, Not A Staff Page',
   '/commander/displays/promotions': 'Room TV Wall Display, Not A Staff Page',
+  '/commander/displays/service-queue': 'Room Bar, Kitchen And Runner F&B Service Queue KDS Display, Not A Staff Page',
   '/commander/displays/stream-overlay': 'Broadcast Stream Overlay On Chroma',
   '/commander/displays/tables': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/waitlist': 'Room TV Wall Display, Not A Staff Page',

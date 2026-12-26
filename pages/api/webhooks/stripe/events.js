@@ -189,6 +189,20 @@ export default async function handler(req, res) {
           await handleSubscriptionCancelled(event.data.object);
           break;
 
+        case 'invoice.payment_failed':
+          await handleInvoicePaymentFailed(event.data.object);
+          break;
+
+        case 'invoice.paid':
+        case 'invoice.payment_succeeded':
+          await handleInvoicePaid(event.data.object);
+          break;
+
+        case 'charge.dispute.created':
+        case 'charge.refunded':
+          await handleChargeDisputeOrRefund(event.type, event.data.object);
+          break;
+
         default:
           break;
       }
@@ -215,6 +229,8 @@ async function handleCheckoutCompleted(session) {
     stripe_customer_id: customer || null,
     stripe_subscription_id: subscription || null,
     status: 'active',
+    past_due_since: null,
+    billing_hold_reason: null,
     last_payment_date: nowIso,
     updated_at: nowIso,
   };
@@ -306,7 +322,7 @@ async function handleSubscriptionUpdate(subscription) {
   const tierMap = {
     active: effectivePaidTier,
     trialing: effectivePaidTier,
-    past_due: effectivePaidTier,
+    past_due: 'free',
     canceled: 'free',
     unpaid: 'free',
   };
@@ -314,7 +330,7 @@ async function handleSubscriptionUpdate(subscription) {
   const resolvedTier = tierMap[status] || 'free';
   const nowIso = new Date().toISOString();
 
-  // Update poker_venues table
+  // Update poker_venues table (commander_enabled reflects active/trialing; 72h live-shift grace is evaluated via check-subscription + past_due_since)
   const { error: venueError } = await getSupabase()
     .from('poker_venues')
     .update({
@@ -338,12 +354,33 @@ async function handleSubscriptionUpdate(subscription) {
     }
   }
 
+  // Coalesce existing past_due_since when entering past_due; clear when active/trialing
+  let nextPastDueSince;
+  let nextBillingHoldReason;
+  if (status === 'active' || status === 'trialing') {
+    nextPastDueSince = null;
+    nextBillingHoldReason = null;
+  } else if (status === 'past_due' || status === 'unpaid') {
+    let existingPastDue = null;
+    const lookupQuery = id
+      ? getSupabase().from('commander_subscriptions').select('past_due_since').eq('stripe_subscription_id', id).maybeSingle()
+      : getSupabase().from('commander_subscriptions').select('past_due_since').eq('venue_id', venueId).maybeSingle();
+    const { data: existingRow } = await lookupQuery;
+    existingPastDue = existingRow?.past_due_since || null;
+    nextPastDueSince = existingPastDue || nowIso;
+    nextBillingHoldReason = 'subscription_past_due';
+  }
+
+  const dbStatus = status === 'unpaid' ? 'past_due' : status;
+
   // Update commander_subscriptions WITHOUT restricting to active-only statuses
   // so reactivations from unpaid/incomplete/canceled -> active always apply.
   const subPayload = {
     tier: resolvedTier === 'free' ? effectivePaidTier : resolvedTier,
-    status,
+    status: dbStatus,
     updated_at: nowIso,
+    ...(nextPastDueSince !== undefined ? { past_due_since: nextPastDueSince } : {}),
+    ...(nextBillingHoldReason !== undefined ? { billing_hold_reason: nextBillingHoldReason } : {}),
     ...(id ? { stripe_subscription_id: id } : {}),
     ...(customer ? { stripe_customer_id: customer } : {}),
   };
@@ -427,6 +464,187 @@ async function handleSubscriptionCancelled(subscription) {
     throw subError;
   }
   invalidateCommanderStaffCache(invalidationSelector);
+}
+
+async function resolveInvoiceSubscriptionRow(invoice) {
+  const sb = getSupabase();
+  const subId = typeof invoice?.subscription === 'string'
+    ? invoice.subscription
+    : (invoice?.subscription?.id || null);
+  const custId = typeof invoice?.customer === 'string'
+    ? invoice.customer
+    : (invoice?.customer?.id || null);
+  const metaVenueId = invoice?.metadata?.venue_id || invoice?.subscription_details?.metadata?.venue_id || null;
+
+  if (subId) {
+    const { data, error } = await sb
+      .from('commander_subscriptions')
+      .select('id, venue_id, owner_id, past_due_since, status')
+      .eq('stripe_subscription_id', subId)
+      .maybeSingle();
+    if (error) throw error;
+    if (data) return data;
+  }
+  if (metaVenueId) {
+    const { data, error } = await sb
+      .from('commander_subscriptions')
+      .select('id, venue_id, owner_id, past_due_since, status')
+      .eq('venue_id', metaVenueId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw error;
+    if (data) return data;
+  }
+  if (custId) {
+    const { data, error } = await sb
+      .from('commander_subscriptions')
+      .select('id, venue_id, owner_id, past_due_since, status')
+      .eq('stripe_customer_id', custId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw error;
+    if (data) return data;
+  }
+  return null;
+}
+
+async function handleInvoicePaymentFailed(invoice) {
+  const existing = await resolveInvoiceSubscriptionRow(invoice);
+  if (!existing) return;
+
+  const nowIso = new Date().toISOString();
+  const pastDueSince = existing.past_due_since || nowIso;
+
+  const { error } = await getSupabase()
+    .from('commander_subscriptions')
+    .update({
+      status: 'past_due',
+      past_due_since: pastDueSince,
+      billing_hold_reason: 'invoice_payment_failed',
+      updated_at: nowIso,
+    })
+    .eq('id', existing.id);
+
+  if (error) throw error;
+  invalidateCommanderStaffCache(
+    existing.owner_id ? { userId: existing.owner_id, venueId: existing.venue_id } : { venueId: existing.venue_id },
+  );
+}
+
+async function handleInvoicePaid(invoice) {
+  const existing = await resolveInvoiceSubscriptionRow(invoice);
+  if (!existing) return;
+
+  const nowIso = new Date().toISOString();
+  const { error } = await getSupabase()
+    .from('commander_subscriptions')
+    .update({
+      status: 'active',
+      past_due_since: null,
+      billing_hold_reason: null,
+      last_payment_date: nowIso,
+      updated_at: nowIso,
+    })
+    .eq('id', existing.id);
+
+  if (error) throw error;
+  if (existing.venue_id) {
+    const { error: venueErr } = await getSupabase()
+      .from('poker_venues')
+      .update({ commander_enabled: true })
+      .eq('id', existing.venue_id);
+    if (venueErr) throw venueErr;
+  }
+  invalidateCommanderStaffCache(
+    existing.owner_id ? { userId: existing.owner_id, venueId: existing.venue_id } : { venueId: existing.venue_id },
+  );
+}
+
+async function extractChargeOrDisputeMetadata(obj) {
+  const direct = obj?.metadata && typeof obj.metadata === 'object' ? obj.metadata : {};
+  const chargeMeta = obj?.charge && typeof obj.charge === 'object' && obj.charge.metadata
+    ? obj.charge.metadata
+    : {};
+  const piMeta = obj?.payment_intent && typeof obj.payment_intent === 'object' && obj.payment_intent.metadata
+    ? obj.payment_intent.metadata
+    : {};
+  const merged = { ...piMeta, ...chargeMeta, ...direct };
+  if (merged.member_id || merged.commander_member_id) return merged;
+
+  const stripe = getStripe();
+  if (stripe && typeof obj?.charge === 'string') {
+    try {
+      const ch = await stripe.charges.retrieve(obj.charge);
+      if (ch?.metadata && Object.keys(ch.metadata).length > 0) {
+        return { ...ch.metadata, ...merged };
+      }
+    } catch {
+      /* non-fatal upstream Stripe metadata lookup */
+    }
+  }
+  if (stripe && typeof obj?.payment_intent === 'string') {
+    try {
+      const pi = await stripe.paymentIntents.retrieve(obj.payment_intent);
+      if (pi?.metadata && Object.keys(pi.metadata).length > 0) {
+        return { ...pi.metadata, ...merged };
+      }
+    } catch {
+      /* non-fatal upstream Stripe metadata lookup */
+    }
+  }
+  return merged;
+}
+
+async function handleChargeDisputeOrRefund(eventType, obj) {
+  const meta = await extractChargeOrDisputeMetadata(obj);
+  const memberId = String(meta?.member_id || meta?.commander_member_id || '').trim();
+  const rawVenueId = meta?.venue_id ?? meta?.commander_venue_id ?? null;
+  const venueId = rawVenueId !== null && rawVenueId !== undefined && rawVenueId !== ''
+    ? Number(rawVenueId)
+    : null;
+
+  if (!memberId) return;
+
+  const sb = getSupabase();
+  const holdReason = eventType === 'charge.dispute.created' ? 'stripe_dispute' : 'stripe_refund';
+  const nowIso = new Date().toISOString();
+
+  let updateQuery = sb
+    .from('commander_members')
+    .update({
+      payment_hold: true,
+      payment_hold_reason: holdReason,
+      membership_status: 'suspended',
+      updated_at: nowIso,
+    })
+    .eq('id', memberId);
+
+  if (Number.isInteger(venueId) && venueId > 0) {
+    updateQuery = updateQuery.eq('venue_id', venueId);
+  }
+
+  const { data: updatedMembers, error: memberErr } = await updateQuery.select('id, venue_id');
+  if (memberErr) throw memberErr;
+
+  const resolvedVenueId = updatedMembers?.[0]?.venue_id ?? (Number.isInteger(venueId) && venueId > 0 ? venueId : null);
+  const { error: logErr } = await sb
+    .from('commander_system_log')
+    .insert({
+      venue_id: resolvedVenueId,
+      action: eventType === 'charge.dispute.created' ? 'member_payment_hold_dispute' : 'member_payment_hold_refund',
+      performed_by_name: 'Stripe Webhook',
+      details: {
+        event_type: eventType,
+        member_id: memberId,
+        venue_id: resolvedVenueId,
+        payment_hold: true,
+        payment_hold_reason: holdReason,
+        stripe_object_id: obj?.id || null,
+      },
+    });
+  if (logErr) throw logErr;
 }
 
 // Disable default body parser - we need raw body for signature verification

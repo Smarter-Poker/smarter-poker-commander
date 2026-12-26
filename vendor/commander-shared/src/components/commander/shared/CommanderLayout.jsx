@@ -21,7 +21,7 @@ import { X, Users, Clock, Layout, Map, Bell, Trophy,
 import CommanderErrorBoundary from './CommanderErrorBoundary';
 import PageHeaderSlot from './PageHeaderSlot';
 const ThemeModeToggleLazy = lazy(() => import('./ThemeModeToggle'));
-import { isPersonalHomeHost, homeHostMenuItem, canAccessRoute, getTierConfig, getMinimumTier, hasFeature, NAV_ROUTE_FEATURES } from '../../../lib/commander/tierConfig';
+import { isPersonalHomeHost, homeHostMenuItem, canAccessRoute, getTierConfig, getMinimumTier, hasFeature, NAV_ROUTE_FEATURES, evaluateSubscriptionLiveShiftAccess } from '../../../lib/commander/tierConfig';
 import { saveStaffOverride, readStaffOverride, clearStaffOverride } from '../../../lib/commander/staffOverride';
 import { canRoleAccessRoute, sensitiveRootFor } from '../../../lib/commander/roleAccess';
 import { resolveRouteGate, isPublicDocOrSetupRoute, SECURITY_GATE_STORAGE_KEY, SUBSCRIPTION_UPDATED_EVENT } from '../../../lib/commander/routeGate';
@@ -158,6 +158,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
   const [clubPageId, setClubPageId] = useState(null); // Set when venue has an existing club page
   const [showUpgradeModal, setShowUpgradeModal] = useState(null); // null or { label, requiredTier }
   const [currentTier, setCurrentTier] = useState('home_game');
+  const [subStatus, setSubStatus] = useState('active');
+  const [subPastDueSince, setSubPastDueSince] = useState(null);
   // False until this device has a recorded plan. A room whose plan is not
   // recorded keeps every page (never lock a paying room out on a guess).
   const [tierKnown, setTierKnown] = useState(false);
@@ -261,6 +263,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
       const sub = JSON.parse(localStorage.getItem('commander_subscription') || '{}');
       if (sub.tier) { setCurrentTier(sub.tier); setTierKnown(true); }
       else { setTierKnown(false); }
+      setSubStatus(sub.status || 'active');
+      setSubPastDueSince(sub.past_due_since || sub.updated_at || null);
     } catch (e) { console.warn('[App] Handled exception:', e); }
   };
 
@@ -1518,6 +1522,52 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
             }}>×</button>
           </div>
         )}
+
+        {/* ── 72-HOUR LIVE-SHIFT BILLING GRACE BANNER ── */}
+        {(() => {
+          const shiftBilling = evaluateSubscriptionLiveShiftAccess({
+            subscriptionStatus: subStatus,
+            pastDueSince: subPastDueSince,
+            route: router.pathname,
+          });
+          if (!shiftBilling.showBillingBanner) return null;
+          const hrsLeft = Math.max(0, Math.ceil((shiftBilling.graceRemainingMs || 0) / 3600000));
+          const canManageBilling = /^(owner|manager|admin)$/i.test(staff?.role || '');
+          return (
+            <div
+              className="cmd-status-banner"
+              data-testid="live-shift-billing-grace-banner"
+              style={{
+                background: 'var(--sd-navy, #102238)',
+                borderBottom: '1px solid var(--sd-line, #445e77)',
+                padding: '8px 16px',
+                display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'space-between', flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <AlertTriangle size={16} style={{ color: 'var(--sd-danger-ink, #EF4444)', flexShrink: 0 }} />
+                <span style={{ fontSize: 12, color: 'var(--sd-text, #F2F7FF)', fontWeight: 600 }}>
+                  {shiftBilling.inGrace
+                    ? `Subscription Past Due - 72h Live-Shift Protection Active (${hrsLeft}h Remaining). Cashier, Tournaments, And Close-Day Stay Open.`
+                    : 'Subscription Renewal Required - Protected Live-Shift Surfaces Remain Accessible Until Shift Close.'}
+                </span>
+              </div>
+              {canManageBilling && (
+                <button
+                  type="button"
+                  onClick={() => router.push('/commander/settings?tab=subscription')}
+                  style={{
+                    background: 'var(--sd-navy-hi, #18324f)', color: 'var(--sd-text, #F2F7FF)',
+                    border: '1px solid var(--sd-line, #445e77)', borderRadius: 6,
+                    padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                  }}
+                >
+                  Update Billing
+                </button>
+              )}
+            </div>
+          );
+        })()}
 
         {/* ── HAMBURGER SLIDE-OUT MENU ── */}
         {menuOpen && (
