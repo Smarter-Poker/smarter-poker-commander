@@ -305,11 +305,17 @@ describe('Wave 2A Pre-Launch Root-Cause Regression Laws', () => {
     const pinVerifySrc = readFileSync(join(ROOT, 'pages/api/admin/pin-verify.js'), 'utf8');
     expect(pinVerifySrc).not.toContain('.or(`');
 
-    // M-20: zero external api.qrserver.com calls in LeagueSeasonConsole
+    // M-20: zero external api.qrserver.com calls in LeagueSeasonConsole, and zero TDZ hook dependency-array references before const declaration in freerolls.js
     const leagueConsoleSrc = readFileSync(
       join(ROOT, 'src/components/commander/leagues/LeagueSeasonConsole.jsx'),
       'utf8'
     );
     expect(leagueConsoleSrc).not.toContain('api.qrserver.com');
+
+    const freerollsPageSrc = readFileSync(join(ROOT, 'pages/commander/freerolls.js'), 'utf8');
+    const fetchQualDeclIdx = freerollsPageSrc.indexOf('const fetchQualifications = useCallback');
+    const firstFetchQualDepIdx = freerollsPageSrc.search(/\[\s*[^\]]*\bfetchQualifications\b[^\]]*\]/);
+    expect(fetchQualDeclIdx).toBeGreaterThan(0);
+    expect(firstFetchQualDepIdx).toBeGreaterThan(fetchQualDeclIdx);
   });
 });

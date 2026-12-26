@@ -378,7 +378,7 @@ test('staff can create on a selected day, edit, update a cover and confirm remov
     event = {...route.request().postDataJSON(),id,status:'scheduled'};
     return route.fulfill({json:{success:true,data:{tournament:event}}});
   });
-  await page.route('**/api/commander/tournaments/' + id, route => {
+  await page.route(url => url.pathname === '/api/commander/tournaments/' + id, route => {
     if (route.request().method() === 'DELETE') {
       cancelled = true;
       event = {...event,status:'cancelled'};

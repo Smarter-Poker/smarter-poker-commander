@@ -673,7 +673,7 @@ export default function TournamentMaintenance() {
             </div>
             {dialog?.kind === 'copy' ? <CopyDayModal venueId={venueId} today={dialog.day} onClose={() => setDialog(null)} onDone={msg => {setDialog(null);refreshed(msg);}} />
             : dialog && <CalendarDialog {...dialog} club={club} venue={staff} zone={venueTz} url={socialEndpoint}
-                close={() => setDialog(null)} done={(msg,created) => {setDialog(null);if(created?.id){ broadcastChange('tournaments'); router.push(`/commander/td/${created.id}`); return; } refreshed(msg);}}
+                close={() => setDialog(null)} done={(msg,created) => {setDialog(null);if(created?.id){ choose(businessDateKey(created.scheduled_start,venueTz));setPicked(created.id); } refreshed(msg);}}
                 agenda={() => {setDialog(null);setViewMode('agenda');}}
                 clone={() => {setDialog(null);openClone(dialog.event);}}
                 settings={() => router.push('/commander/tournaments/' + dialog.event.id + '/settings')}
