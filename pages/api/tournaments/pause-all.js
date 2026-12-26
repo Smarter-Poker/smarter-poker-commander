@@ -13,6 +13,9 @@ import { reportApiError, withApiErrorHandler } from '../../../src/lib/apiErrorHa
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { closeOpenPauseHistory } from './[id]/clock';
 import { sanitizePauseReason } from '../../../src/lib/commander/announcementVoices';
+import { applyTournamentSettingsPatch } from '../../../src/lib/commander/tournamentSettingsPatch';
+import { isStaleWrite } from '../../../src/lib/commander/dbErrors';
+import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 
 const BULK_CLOCK_ROLES = ['owner', 'manager', 'floor', 'td', 'director'];
 const VALID_ACTIONS = new Set(['pause_all', 'resume_all', 'sync_break']);
@@ -128,6 +131,20 @@ async function handler(req, res) {
         if (t.status === 'paused' && prevClock.is_paused === true && prevClock.pause_reason === reason) {
           continue;
         }
+        const prevHistory = Array.isArray(prevClock.pause_history) ? [...prevClock.pause_history] : [];
+        const hasOpenPause = prevHistory.length > 0 && prevHistory[prevHistory.length - 1] && !prevHistory[prevHistory.length - 1].resumedAt;
+        const nextPauseHistory = hasOpenPause
+          ? prevHistory.slice(-25)
+          : [
+              ...prevHistory.slice(-24),
+              {
+                pausedAt: nowIso,
+                resumedAt: null,
+                reason,
+                durationSeconds: null,
+                actor: actorName,
+              },
+            ];
         nextStatus = 'paused';
         nextClock = {
           ...prevClock,
@@ -138,6 +155,7 @@ async function handler(req, res) {
           pause_started_at: prevClock.pause_started_at || nowIso,
           pausedDuration: Number(prevClock.pausedDuration) || 0,
           pause_reason: reason,
+          pause_history: nextPauseHistory,
           pre_break_status: statusBeforePause(t.status, prevClock),
         };
       } else if (action === 'resume_all') {
@@ -169,6 +187,20 @@ async function handler(req, res) {
           pre_break_status: null,
         };
       } else if (action === 'sync_break') {
+        const prevHistory = Array.isArray(prevClock.pause_history) ? [...prevClock.pause_history] : [];
+        const hasOpenPause = prevHistory.length > 0 && prevHistory[prevHistory.length - 1] && !prevHistory[prevHistory.length - 1].resumedAt;
+        const nextPauseHistory = hasOpenPause
+          ? prevHistory.slice(-25)
+          : [
+              ...prevHistory.slice(-24),
+              {
+                pausedAt: nowIso,
+                resumedAt: null,
+                reason,
+                durationSeconds: null,
+                actor: actorName,
+              },
+            ];
         nextStatus = 'paused';
         nextClock = {
           ...prevClock,
@@ -179,6 +211,7 @@ async function handler(req, res) {
           pause_started_at: prevClock.pause_started_at || nowIso,
           pausedDuration: Number(prevClock.pausedDuration) || 0,
           pause_reason: reason,
+          pause_history: nextPauseHistory,
           on_break: true,
           break_started_at: nowIso,
           break_minutes: breakMinutes,
@@ -188,7 +221,6 @@ async function handler(req, res) {
         };
       }
 
-      const prevAudit = Array.isArray(prevSettings.clock_audit_log) ? prevSettings.clock_audit_log : [];
       const auditEntry = {
         id: crypto.randomUUID(),
         action,
@@ -200,40 +232,87 @@ async function handler(req, res) {
         client_paused_at: null,
         skew_ms: null,
       };
-      const nextAudit = [...prevAudit, auditEntry].slice(-200);
 
-      const nextSettings = {
-        ...prevSettings,
-        clock_state: nextClock,
-        clock_audit_log: nextAudit,
-        sync_break_group: action === 'sync_break'
-          ? {
-              id: syncBreakGroupId,
-              started_at: nowIso,
-              ends_at: breakEndsAt,
-              break_minutes: breakMinutes,
-              reason,
-            }
-          : (action === 'resume_all' ? null : (prevSettings.sync_break_group ?? null)),
-      };
+      // M-09: Atomic clock state write via commander_record_clock_correction + CAS applyTournamentSettingsPatch (never clobber concurrent settings writes!)
+      let wroteViaRpc = false;
+      if (typeof supabase.rpc === 'function') {
+        const { data: rpcData, error: rpcErr } = await supabase.rpc('commander_record_clock_correction', {
+          p_tournament_id: t.id,
+          p_clock_state: nextClock,
+          p_updates: { status: nextStatus },
+          p_expected: {
+            clock_state: prevSettings.clock_state ?? null,
+            status: t.status,
+            current_level: t.current_level ?? null,
+          },
+          p_actor_id: staff.id ?? null,
+          p_actor_name: actorName,
+          p_action: action,
+        });
+        if (!rpcErr && rpcData) {
+          wroteViaRpc = true;
+        } else if (rpcErr && !/could not find the function|does not exist|unknown rpc|PGRST202|42883/i.test(String(rpcErr.message || rpcErr.code || ''))) {
+          console.warn('[pause-all] commander_record_clock_correction conflict/error:', t.id, rpcErr.message || rpcErr);
+          const staleConflict = isStaleWrite(rpcErr) || /changed|stale|conflict/i.test(String(rpcErr.message || ''));
+          return res.status(staleConflict ? 409 : 500).json({
+            success: false,
+            error: { code: 'CLOCK_UPDATE_FAILED', message: 'Failed To Update One Or More Tournament Clocks' },
+          });
+        }
+      }
 
-      const { error: updErr } = await supabase
-        .from('commander_tournaments')
-        .update({
-          status: nextStatus,
-          settings: nextSettings,
-          updated_at: nowIso,
-        })
-        .eq('id', t.id)
-        .eq('venue_id', staff.venue_id);
+      const patched = await applyTournamentSettingsPatch(supabase, {
+        tournamentId: t.id,
+        venueId: staff.venue_id,
+        computePatch: (fresh) => {
+          const prevAudit = Array.isArray(fresh.clock_audit_log) ? fresh.clock_audit_log : [];
+          return {
+            clock_audit_log: [...prevAudit, auditEntry].slice(-200),
+            sync_break_group: action === 'sync_break'
+              ? {
+                  id: syncBreakGroupId,
+                  started_at: nowIso,
+                  ends_at: breakEndsAt,
+                  break_minutes: breakMinutes,
+                  reason,
+                }
+              : (action === 'resume_all' ? null : (fresh.sync_break_group ?? null)),
+          };
+        },
+      });
 
-      if (updErr) {
-        console.warn('[pause-all] update tournament error:', t.id, updErr.message || updErr);
-        return res.status(500).json({
+      if (patched.error || patched.conflict) {
+        console.warn('[pause-all] applyTournamentSettingsPatch error:', t.id, patched.error || 'conflict');
+        return res.status(patched.conflict ? 409 : 500).json({
           success: false,
           error: { code: 'DB_ERROR', message: 'Failed To Update One Or More Tournaments' },
         });
       }
+
+      if (!wroteViaRpc) {
+        const mergedSettings = {
+          ...(patched.settings && typeof patched.settings === 'object' ? patched.settings : prevSettings),
+          clock_state: nextClock,
+        };
+        const { error: statusErr } = await supabase
+          .from('commander_tournaments')
+          .update({ status: nextStatus, settings: mergedSettings, updated_at: nowIso })
+          .eq('id', t.id)
+          .eq('venue_id', staff.venue_id);
+        if (statusErr) {
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DB_ERROR', message: 'Failed To Update Tournament Status' },
+          });
+        }
+      }
+
+      broadcastTableSync({
+        venueId: staff.venue_id,
+        tournamentId: t.id,
+        tableNumber: null,
+        reason: `clock_${action}`,
+      });
 
       tournamentIds.push(t.id);
     }

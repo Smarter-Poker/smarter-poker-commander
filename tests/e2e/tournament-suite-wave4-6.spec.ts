@@ -265,6 +265,26 @@ async function installWave4To6ApiMocks(page: Page, opts: MockClockOptions = {}) 
       });
     }
 
+    if (url.pathname === `/api/commander/tournaments/${DEMO_TOURNAMENT_ID}/satisfaction-pulse`) {
+      if (route.request().method() === 'GET' && url.searchParams.get('verify_kind')) {
+        const code = url.searchParams.get('code') || '';
+        return route.fulfill({
+          status: 200,
+          json: {
+            success: true,
+            data: {
+              verified: code === 'PREREG-TEST-1234',
+              kind: url.searchParams.get('verify_kind'),
+            },
+          },
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        json: { success: true, data: {} },
+      });
+    }
+
     if (url.pathname === '/api/commander/public/embed-feed') {
       return route.fulfill({
         status: 200,

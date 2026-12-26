@@ -83,6 +83,10 @@ export default async function handler(req, res) {
       },
     });
   } catch (err) {
-    return reportApiError(err, req, res);
+    try { reportApiError(err, req); } catch { /* ignore */ }
+    console.warn('[waitlist/verify-seat-ready] error:', err?.message || err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
   }
 }

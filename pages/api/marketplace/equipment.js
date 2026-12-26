@@ -173,6 +173,7 @@ async function listEquipment(req, res) {
     const {
       category,
       area,
+      search,
       max_daily_rate,
       limit = 50,
       offset = 0
@@ -199,6 +200,13 @@ async function listEquipment(req, res) {
 
     if (max_daily_rate) {
       query = query.lte('daily_rate', parseFloat(max_daily_rate));
+    }
+
+    if (typeof search === 'string' && search.trim()) {
+      const cleanQ = search.trim().slice(0, 80).replace(/[%_\\,()]/g, '');
+      if (cleanQ) {
+        query = query.or(`name.ilike.%${cleanQ}%,category.ilike.%${cleanQ}%,description.ilike.%${cleanQ}%`);
+      }
     }
 
     const { data, error, count } = await query;

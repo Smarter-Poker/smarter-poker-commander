@@ -43,6 +43,8 @@ import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket'
 import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
 import { dealSavedForFirst } from '../../../../src/lib/commander/recordedDeal';
 import { isReportable } from '../../../../src/lib/commander/w2gRules';
+import { registrationRefusal } from '../../../../src/lib/commander/registrationWindow';
+import { checkPlayerSelfExclusion } from '../../../../src/lib/commander/selfExclusionGuard';
 
 // 2026-12-10 route audit (CMD-B). Recording what a place is paid, saving a
 // deal and clearing one were open to every staff session: a dealer, brush or
@@ -1141,7 +1143,7 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
     if (targetEventId && String(targetEventId) !== String(tournamentId)) {
       const { data: targetRow, error: targetLookupErr } = await getSupabase()
         .from('commander_tournaments')
-        .select('id, venue_id, name, status, starting_chips')
+        .select('id, venue_id, name, status, buyin_amount, buyin_fee, starting_chips, current_entries, max_entries, late_registration_levels, late_reg_open, blind_structure, current_level, settings')
         .eq('id', targetEventId)
         .maybeSingle();
       if (targetLookupErr) {
@@ -1155,10 +1157,15 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
     }
 
     const claimedAt = new Date().toISOString();
+    const ticketId = crypto.randomUUID();
     const voucherCode = `SAT-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
     const prevMeta = (entry.metadata && typeof entry.metadata === 'object' && !Array.isArray(entry.metadata))
       ? entry.metadata
       : {};
+    const targetBuyin = targetTournament
+      ? (Number(targetTournament.buyin_amount) || 0) + (Number(targetTournament.buyin_fee) || 0)
+      : seatValue;
+    const effectiveVoucherValue = seatValue > 0 ? seatValue : targetBuyin;
 
     const { data: updatedEntry, error: updErr } = await getSupabase()
       .from('commander_tournament_entries')
@@ -1175,8 +1182,9 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
           satellite_seat_awarded: true,
           target_event_name: targetEventName,
           target_event_id: targetTournament?.id || targetEventId || null,
+          satellite_ticket_id: ticketId,
           voucher_code: voucherCode,
-          seat_value: seatValue,
+          seat_value: effectiveVoucherValue,
           claimed_by: staff.id || null,
         },
       })
@@ -1200,70 +1208,224 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
 
     let autoRegistered = false;
     let alreadyRegistered = false;
+    let autoRegisterBlockedReason = null;
     let targetEntryId = null;
 
-    if (targetTournament && !['completed', 'cancelled'].includes(targetTournament.status)) {
-      let existingQuery = getSupabase()
-        .from('commander_tournament_entries')
-        .select('id')
-        .eq('tournament_id', targetTournament.id)
-        .neq('status', 'cancelled')
-        .limit(1);
-
-      if (entry.player_id) {
-        existingQuery = existingQuery.eq('player_id', entry.player_id);
-      } else if (entry.player_name) {
-        existingQuery = existingQuery.is('player_id', null).eq('player_name', entry.player_name);
-      }
-
-      const { data: existingInTarget, error: existErr } = await existingQuery;
-      if (existErr) {
-        console.warn('[payout] target event duplicate check warning:', existErr.message || existErr);
-      } else if (!Array.isArray(existingInTarget) || existingInTarget.length === 0) {
-        const { data: createdTargetEntry, error: regErr } = await getSupabase()
-          .from('commander_tournament_entries')
-          .insert({
-            tournament_id: targetTournament.id,
-            player_id: entry.player_id || null,
-            player_name: entry.player_name || 'Player',
-            ...(entry.player_phone ? { player_phone: entry.player_phone } : {}),
-            registration_method: 'app',
-            status: 'registered',
-            current_chips: Math.max(0, Number(targetTournament.starting_chips) || 0),
-            metadata: {
-              source_satellite_id: tournamentId,
-              source_entry_id: entry.id,
-              voucher_code: voucherCode,
-              satellite_seat_awarded: true,
-              auto_registered_at: claimedAt,
-              auto_registered_by: staff.id || null,
-            },
-          })
-          .select('id')
-          .maybeSingle();
-
-        if (regErr) {
-          console.warn('[payout] satellite auto-registration warning:', regErr.message || regErr);
-        } else if (createdTargetEntry) {
-          autoRegistered = true;
-          targetEntryId = createdTargetEntry.id;
-        }
+    if (targetTournament) {
+      const refusal = registrationRefusal(targetTournament);
+      if (refusal) {
+        autoRegisterBlockedReason = refusal.message || 'Target Tournament Registration Is Closed';
       } else {
-        alreadyRegistered = true;
-        targetEntryId = existingInTarget[0].id;
+        const entryMemberId = prevMeta.member_id || entry.member_id || null;
+        let memberEligible = true;
+        if (entryMemberId || entry.player_id) {
+          let memQuery = getSupabase()
+            .from('commander_members')
+            .select('id, user_id, membership_status, notes')
+            .eq('venue_id', targetTournament.venue_id);
+          memQuery = entryMemberId ? memQuery.eq('id', entryMemberId) : memQuery.eq('user_id', entry.player_id);
+          const { data: memRow, error: memErr } = await memQuery.maybeSingle();
+          if (!memErr && memRow) {
+            const st = String(memRow.membership_status || '').toLowerCase();
+            if (['banned', 'suspended', 'self_excluded', 'erased', 'inactive'].includes(st)
+              || String(memRow.notes || '').includes('[GDPR_ERASED]')) {
+              memberEligible = false;
+              autoRegisterBlockedReason = 'Member Account Is Not Active Or Eligible For Target Registration';
+            }
+          }
+        }
+
+        if (memberEligible) {
+          const excl = await checkPlayerSelfExclusion(getSupabase(), {
+            venueId: targetTournament.venue_id,
+            playerId: entry.player_id || null,
+            memberId: entryMemberId,
+            playerPhone: entry.player_phone || null,
+          });
+          if (!excl || excl.unavailable) {
+            autoRegisterBlockedReason = 'Responsible-Gaming Self-Exclusion Check Unavailable; Redeem Voucher At Cage';
+          } else if (excl.excluded) {
+            autoRegisterBlockedReason = excl.reason || 'Player Is Currently Self-Excluded';
+          } else {
+            const { data: targetLiveRows, error: existErr } = await getSupabase()
+              .from('commander_tournament_entries')
+              .select('id, player_id, player_name, metadata')
+              .eq('tournament_id', targetTournament.id)
+              .neq('status', 'cancelled')
+              .limit(1000);
+
+            if (existErr) {
+              console.warn('[payout] target event duplicate check warning:', existErr.message || existErr);
+            } else {
+              const liveRows = Array.isArray(targetLiveRows) ? targetLiveRows : [];
+              const existingMatch = liveRows.find((r) => {
+                if (entry.player_id && r.player_id && String(r.player_id) === String(entry.player_id)) return true;
+                if (!entry.player_id && !r.player_id && entry.player_name) {
+                  return String(r.player_name || '').trim().toLowerCase() === String(entry.player_name).trim().toLowerCase();
+                }
+                return false;
+              });
+
+              const voucherSettlement = {
+                source: 'satellite_voucher',
+                cash_collected: 0,
+                voucher_covered: targetBuyin,
+                due: 0,
+                dealer_bonus: 0,
+                legs: [],
+              };
+
+              if (existingMatch) {
+                alreadyRegistered = true;
+                targetEntryId = existingMatch.id;
+                const { error: existingUpdErr } = await getSupabase()
+                  .from('commander_tournament_entries')
+                  .update({
+                    metadata: {
+                      ...(existingMatch.metadata || {}),
+                      voucher_code: voucherCode,
+                      satellite_voucher_code: voucherCode,
+                      satellite_ticket_id: ticketId,
+                      source_satellite_id: tournamentId,
+                      payment_pending_at_cage: false,
+                      buyin_settlement: voucherSettlement,
+                    },
+                  })
+                  .eq('id', existingMatch.id)
+                  .eq('tournament_id', targetTournament.id);
+                if (existingUpdErr) {
+                  console.warn('[payout] existing satellite entry update warning:', existingUpdErr.message || existingUpdErr);
+                }
+              } else {
+                const maxCap = Number(targetTournament.max_entries) || 0;
+                if (maxCap > 0 && Math.max(liveRows.length, Number(targetTournament.current_entries) || 0) >= maxCap) {
+                  autoRegisterBlockedReason = 'Target Tournament Is At Full Capacity; Redeem Voucher For Next Open Flight';
+                } else {
+                  const { data: createdTargetEntry, error: regErr } = await getSupabase()
+                    .from('commander_tournament_entries')
+                    .insert({
+                      tournament_id: targetTournament.id,
+                      player_id: entry.player_id || null,
+                      player_name: entry.player_name || 'Player',
+                      ...(entry.player_phone ? { player_phone: entry.player_phone } : {}),
+                      registration_method: 'transfer',
+                      status: 'registered',
+                      current_chips: Math.max(0, Number(targetTournament.starting_chips) || 0),
+                      metadata: {
+                        ...(entryMemberId ? { member_id: entryMemberId } : {}),
+                        source_satellite_id: tournamentId,
+                        source_entry_id: entry.id,
+                        satellite_ticket_id: ticketId,
+                        voucher_code: voucherCode,
+                        satellite_voucher_code: voucherCode,
+                        satellite_seat_awarded: true,
+                        buyin_settlement: voucherSettlement,
+                        auto_registered_at: claimedAt,
+                        auto_registered_by: staff.id || null,
+                      },
+                    })
+                    .select('id')
+                    .maybeSingle();
+
+                  if (regErr) {
+                    console.warn('[payout] satellite auto-registration warning:', regErr.message || regErr);
+                  } else if (createdTargetEntry) {
+                    autoRegistered = true;
+                    targetEntryId = createdTargetEntry.id;
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
 
+    const isRedeemedNow = Boolean(autoRegistered || alreadyRegistered);
+    const ticketRecord = {
+      id: ticketId,
+      voucher_code: voucherCode,
+      player_name: entry.player_name || 'Player',
+      player_id: entry.player_id || null,
+      member_id: prevMeta.member_id || null,
+      source_tournament_id: tournamentId,
+      source_tournament_name: tournament.name || 'Satellite',
+      target_tournament_id: targetTournament?.id || targetEventId || null,
+      target_tournament_name: targetEventName,
+      buyin_value: effectiveVoucherValue,
+      issued_at: claimedAt,
+      issued_by: staff.display_name || staff.name || staff.id || 'Director',
+      status: isRedeemedNow ? 'redeemed' : 'issued',
+      ...(isRedeemedNow ? { redeemed_at: claimedAt } : {}),
+      ...(targetEntryId ? { target_entry_id: targetEntryId } : {}),
+      milestone_claim: true,
+    };
+
+    // Persist milestone SAT-* voucher into commander_satellite_tickets + source/target settings.satellite_tickets so cage scan NEVER 404s!
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const toUuid = (v) => (typeof v === 'string' && uuidRe.test(v.trim()) ? v.trim() : null);
+    try {
+      const { error: satUpsertErr } = await getSupabase()
+        .from('commander_satellite_tickets')
+        .upsert({
+          id: ticketId,
+          venue_id: Number(tournament.venue_id) || tournament.venue_id,
+          source_tournament_id: toUuid(tournamentId),
+          target_tournament_id: toUuid(targetTournament?.id || targetEventId),
+          member_id: toUuid(prevMeta.member_id),
+          player_id: toUuid(entry.player_id),
+          voucher_code: voucherCode,
+          holder_name: entry.player_name || 'Player',
+          ticket_value_cents: Math.max(0, Math.round((Number(effectiveVoucherValue) || 0) * 100)),
+          status: ticketRecord.status,
+          issued_at: claimedAt,
+          redeemed_at: isRedeemedNow ? claimedAt : null,
+          metadata: ticketRecord,
+        }, { onConflict: 'id' });
+      if (satUpsertErr) {
+        console.warn('[payout] milestone commander_satellite_tickets upsert warning:', satUpsertErr.message || satUpsertErr);
+      }
+    } catch (dedPersistErr) {
+      console.warn('[payout] milestone commander_satellite_tickets persist warning:', dedPersistErr?.message || dedPersistErr);
+    }
+
+    await applyTournamentSettingsPatch(getSupabase(), {
+      tournamentId: tournament.id,
+      venueId: tournament.venue_id,
+      computePatch: (fresh) => {
+        const prevList = Array.isArray(fresh.satellite_tickets) ? fresh.satellite_tickets : [];
+        return {
+          satellite_tickets: [...prevList.filter((t) => t?.voucher_code !== voucherCode), ticketRecord],
+        };
+      },
+    });
+
+    if (targetTournament && String(targetTournament.id) !== String(tournament.id)) {
+      await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId: targetTournament.id,
+        venueId: targetTournament.venue_id,
+        computePatch: (fresh) => {
+          const prevList = Array.isArray(fresh.satellite_tickets) ? fresh.satellite_tickets : [];
+          return {
+            satellite_tickets: [...prevList.filter((t) => t?.voucher_code !== voucherCode), ticketRecord],
+          };
+        },
+      });
+    }
+
     const voucher = {
+      id: ticketId,
       voucher_code: voucherCode,
       player_name: entry.player_name || 'Player',
       player_id: entry.player_id || null,
       target_event_id: targetTournament?.id || targetEventId || null,
       target_event_name: targetEventName,
-      seat_value: seatValue,
+      seat_value: effectiveVoucherValue,
+      status: ticketRecord.status,
       claimed_at: claimedAt,
       source_tournament_id: tournamentId,
       source_tournament_name: tournament.name || 'Satellite',
+      ...(autoRegisterBlockedReason ? { auto_register_deferred_reason: autoRegisterBlockedReason } : {}),
     };
 
     return res.status(200).json({

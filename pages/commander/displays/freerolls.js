@@ -502,12 +502,12 @@ export default function FreerollsDisplay() {
 
   useEffect(() => {
     try {
-      const vid = router.query.venue_id || router.query.venue || getVenueId();
+      const vid = router.query.venue_id || router.query.venue || deviceConfig?.venue_id || getVenueId();
       if (vid) setVenueId(vid);
     } catch {
       // Ignore auth storage errors
     }
-  }, [router.query.venue_id, router.query.venue]);
+  }, [router.query.venue_id, router.query.venue, deviceConfig?.venue_id]);
 
   // Hydrate offline snapshot for temporary Wi-Fi resilience
   useEffect(() => {

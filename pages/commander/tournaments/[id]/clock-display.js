@@ -55,7 +55,7 @@ import { resolveTvOrientation } from '../../../../src/lib/commander/displayPrefs
 import { useClockTileFeeds } from '../../../../src/lib/commander/useClockTileFeeds';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
-import { playSoundPack, playTone } from '../../../../src/lib/commander/soundEngine';
+import { playSoundPack, playTone, playLevelEnd } from '../../../../src/lib/commander/soundEngine';
 import { isWithinTvQuietHours, isTvSecondaryAudioMuted, resolveTvVoicePolicy } from '../../../../src/lib/commander/tvAudio';
 import { useVenueBilingualMode } from '../../../../src/lib/commander/tvBilingual';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
@@ -729,7 +729,18 @@ export default function ClockDisplay() {
     };
   }, []);
 
-  // Shared soundEngine playback honoring displayOpts.sound_pack and per-TV quiet hours
+  // Local WebAudio blind-up chime fallback via singleton soundEngine so level transitions still chime cleanly if network audio fetch fails during a Wi-Fi blip
+  const playLocalWebAudioBlindChimeFallback = useCallback(() => {
+    if (mutedRef.current || typeof window === 'undefined') return false;
+    try {
+      playLevelEnd({ force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  // Shared soundEngine playback honoring displayOpts.sound_pack and per-TV quiet hours, with local WebAudio fallback
   const playAlert = useCallback((type, soundPack = 'classic') => {
     if (mutedRef.current || typeof window === 'undefined') return;
     const cfg = deviceConfigRef.current;
@@ -737,8 +748,27 @@ export default function ClockDisplay() {
       return;
     }
     const event = type === 'break' ? 'break' : type === 'final' ? 'final' : 'level_end';
-    playSoundPack(soundPack || 'classic', event, { force: true });
-  }, []);
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (!playLocalWebAudioBlindChimeFallback()) {
+          playTone({ freq: 783.99, duration: 0.25, gain: 0.2, force: true });
+        }
+        return;
+      }
+      const res = playSoundPack(soundPack || 'classic', event, { force: true });
+      if (res && typeof res.catch === 'function') {
+        res.catch(() => {
+          if (!playLocalWebAudioBlindChimeFallback()) {
+            playTone({ freq: 783.99, duration: 0.25, gain: 0.2, force: true });
+          }
+        });
+      }
+    } catch {
+      if (!playLocalWebAudioBlindChimeFallback()) {
+        playTone({ freq: 783.99, duration: 0.25, gain: 0.2, force: true });
+      }
+    }
+  }, [playLocalWebAudioBlindChimeFallback]);
 
   // Burn-in prevention (honors both local OLED Safe toggle and preset setting)
   useEffect(() => {
@@ -1173,16 +1203,23 @@ export default function ClockDisplay() {
             dynamicPlayed = false;
           }
           if (!dynamicPlayed) {
-            announceCustom(`Level ${dispLevel}.${blindSpeech}`, {
-              force: true,
-              playChime: false,
-              delayMs: playedChime ? 450 : 0,
-              clipKey: 'level_up',
-              voiceId: announcerVoiceRef.current,
-              volume: effectivePaVolume,
-              bilingualEs: bilingualEsRef.current,
-              dedupeKey: `clock:${id}:level:${currentLevel}`,
-            });
+            try {
+              const annRes = announceCustom(`Level ${dispLevel}.${blindSpeech}`, {
+                force: true,
+                playChime: false,
+                delayMs: playedChime ? 450 : 0,
+                clipKey: 'level_up',
+                voiceId: announcerVoiceRef.current,
+                volume: effectivePaVolume,
+                bilingualEs: bilingualEsRef.current,
+                dedupeKey: `clock:${id}:level:${currentLevel}`,
+              });
+              if (annRes && typeof annRes.catch === 'function') {
+                annRes.catch(() => { playLocalWebAudioBlindChimeFallback(); });
+              }
+            } catch {
+              playLocalWebAudioBlindChimeFallback();
+            }
           }
         }
       }
@@ -3229,8 +3266,9 @@ export default function ClockDisplay() {
 
                 {(() => {
                   const stacks = editableStacks.map(p => p.chips).filter(c => c > 0);
-                  const icm = stacks.length > 1 ? calculateICM(stacks, prizeAmounts) : [];
-                  const chipChop = stacks.length > 1 ? calculateChipChop(stacks, prizePool) : [];
+                  const activePrizes = prizeAmounts.slice(0, stacks.length);
+                  const icm = stacks.length > 1 ? calculateICM(stacks, activePrizes) : [];
+                  const chipChop = stacks.length > 1 ? calculateChipChop(stacks, activePrizes) : [];
                   let icmIdx = 0;
 
                   return editableStacks.map((player, i) => {

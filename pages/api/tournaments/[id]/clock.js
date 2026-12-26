@@ -745,7 +745,7 @@ export default async function handler(req, res) {
         return handleTagFeatureMoment(req, res, tournamentId, caller);
       }
 
-      // Wave 5, Wave 6 & Wave 8: Floor dispatch ticket, mixed-game advance, break chip verification, tag-team swaps, chip-race audit, satisfaction pulse, and table-tablet TDA penalty hand decrement are open to paired table tablets AND staff
+      // Wave 5, Wave 6 & Wave 8: Floor dispatch ticket, mixed-game advance, break chip verification, tag-team swaps, chip-race audit, satisfaction pulse, tablet-synced Hand-for-Hand bubble mode, and table-tablet TDA penalty hand decrement are open to paired table tablets AND staff
       const isTabletTdaPenaltyServe = req.body?.action === 'record_tda_penalty'
         && ['serve_hand', 'decrement'].includes(String(req.body?.operation || req.body?.mode || '').toLowerCase());
       if (isTabletTdaPenaltyServe || [
@@ -755,12 +755,18 @@ export default async function handler(req, res) {
         'tag_team_swap',
         'record_chip_race',
         'record_satisfaction_pulse',
+        'hand_for_hand_table_complete',
+        'hand_for_hand_table_in_progress',
+        'hand_for_hand_next_hand',
       ].includes(req.body?.action)) {
         const caller = await resolveTableTabletCaller(req, res, getSupabase(), {
-          allowDevice: true,
+          allowDevice: req.body?.action !== 'hand_for_hand_next_hand',
           guardStaffImpl: guardWriteStaff,
         });
         if (!caller.ok) return;
+        if (req.body?.action === 'hand_for_hand_next_hand' && caller.access === 'staff' && denyNonDirector(res, caller.staff)) {
+          return;
+        }
         return handleWave5TabletOrStaffAction(req, res, tournamentId, caller);
       }
 
@@ -1369,7 +1375,15 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     const wave4Telemetry = {
       pace_drift_overflow: paceDriftOverflow,
       vip_late_reg_nudges: vipLateRegNudges,
-      feature_moments: (Array.isArray(settings.feature_moments) ? settings.feature_moments : []).slice(-20),
+      feature_moments: (Array.isArray(settings.feature_moments) ? settings.feature_moments : [])
+        .slice(-20)
+        .map((m) => {
+          if (!m || typeof m !== 'object' || fullNamesResolved) return m;
+          return {
+            ...m,
+            player_name: m.player_name ? publicAlias(m.player_name) : null,
+          };
+        }),
       jurisdiction_compliance: {
         preset: settings.jurisdiction_preset || null,
         code: settings.jurisdiction_code || null,
@@ -1388,7 +1402,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           : Math.max(0, Math.round(remainingSeconds / 60)))
       : 0;
     const wave5PenaltiesRaw = Array.isArray(settings.wave5_penalties) ? settings.wave5_penalties : [];
-    const wave5ActivePenalties = wave5PenaltiesRaw
+    const wave5ActivePenaltiesFull = wave5PenaltiesRaw
       .map((p) => {
         if (!p || typeof p !== 'object') return null;
         const evalState = evaluatePlayerPenaltyState({
@@ -1398,25 +1412,75 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           startedAtMs: Number(p.started_at_ms) || serverNowMs,
           nowMs: serverNowMs,
           priorPenaltyCount: Number(p.prior_penalty_count) || 0,
-          reason: p.reason || '',
+          reason: fullNamesResolved ? (p.reason || '') : '',
         });
-        return {
+        const row = {
           id: p.id || null,
-          player_id: p.player_id || null,
-          player_name: p.player_name || 'Player',
+          player_id: fullNamesResolved ? (p.player_id || null) : null,
+          player_name: fullNamesResolved ? (p.player_name || 'Player') : publicAlias(p.player_name || 'Player'),
           table_number: p.table_number ?? null,
           seat_number: p.seat_number ?? null,
           started_at_ms: Number(p.started_at_ms) || serverNowMs,
           ...evalState,
         };
+        if (!fullNamesResolved) {
+          delete row.reason;
+        }
+        return row;
       })
       .filter((p) => p && p.is_active);
+    const wave5ActivePenalties = wave5ActivePenaltiesFull;
+
+    const rawFloorDispatchTickets = Array.isArray(settings.wave5_floor_dispatch) ? settings.wave5_floor_dispatch : [];
+    const sanitizedFloorDispatchInput = fullNamesResolved
+      ? rawFloorDispatchTickets
+      : rawFloorDispatchTickets.map((t) => {
+          if (!t || typeof t !== 'object') return t;
+          const {
+            notes: _omitNotes,
+            ruling_summary: _omitRulingSummary,
+            requested_by: _omitRequestedBy,
+            ...rest
+          } = t;
+          return rest;
+        });
+    const rawFloorDispatchSummary = summarizeFloorDispatchQueue(sanitizedFloorDispatchInput, { nowMs: serverNowMs });
+    const sanitizedFloorDispatchQueue = fullNamesResolved
+      ? rawFloorDispatchSummary
+      : (() => {
+          if (!rawFloorDispatchSummary || typeof rawFloorDispatchSummary !== 'object') return rawFloorDispatchSummary;
+          const stripTicketNotes = (ticket) => {
+            if (!ticket || typeof ticket !== 'object') return ticket;
+            const {
+              notes: _n,
+              ruling_summary: _rs,
+              requested_by: _rb,
+              ...safeTicket
+            } = ticket;
+            return safeTicket;
+          };
+          return {
+            ...rawFloorDispatchSummary,
+            ...(Array.isArray(rawFloorDispatchSummary.open_tickets)
+              ? { open_tickets: rawFloorDispatchSummary.open_tickets.map(stripTicketNotes) }
+              : {}),
+            ...(Array.isArray(rawFloorDispatchSummary.tickets)
+              ? { tickets: rawFloorDispatchSummary.tickets.map(stripTicketNotes) }
+              : {}),
+          };
+        })();
+
+    const rawBreakChips = Array.isArray(settings.wave5_break_chips) ? settings.wave5_break_chips : [];
+    const sanitizedBreakChips = fullNamesResolved
+      ? rawBreakChips
+      : rawBreakChips.map((s) => (
+          s && typeof s === 'object'
+            ? { ...s, player_id: null, player_name: publicAlias(s.player_name || 'Player') }
+            : s
+        ));
 
     const wave5Telemetry = {
-      floor_dispatch_queue: summarizeFloorDispatchQueue(
-        Array.isArray(settings.wave5_floor_dispatch) ? settings.wave5_floor_dispatch : [],
-        { nowMs: serverNowMs }
-      ),
+      floor_dispatch_queue: sanitizedFloorDispatchQueue,
       mixed_game_rotation: computeMixedGameRotationState({
         rotationKey: wave5MixedCfg.rotation_key || settings.game_variant || tournament.variant || 'horse',
         customGames: Array.isArray(wave5MixedCfg.custom_games) ? wave5MixedCfg.custom_games : null,
@@ -1448,26 +1512,33 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         alreadyEnteredIds: loadedEntries.map((e) => e?.player_id).filter(Boolean),
       }),
       break_chip_counts: reconcileBreakChipCounts(
-        Array.isArray(settings.wave5_break_chips) ? settings.wave5_break_chips : [],
+        sanitizedBreakChips,
         { totalChipsInPlay: Number(tournament.total_chips_in_play) || 0 }
       ),
       active_penalties: wave5ActivePenalties,
       tag_team_rosters: (Array.isArray(settings.wave5_tag_team) ? settings.wave5_tag_team : [])
         .filter((team) => team && typeof team === 'object')
         .map((team) => {
+          const safeMembers = (Array.isArray(team.members) ? team.members : []).map((m) => {
+            if (!m || typeof m !== 'object' || fullNamesResolved) return m;
+            return {
+              id: m.id || null,
+              name: publicAlias(m.name || m.player_name || 'Partner'),
+            };
+          });
           const evaluated = evaluateTagTeamRosterState({
             teamId: team.team_id || team.id || '',
-            members: Array.isArray(team.members) ? team.members : [],
-            activeMemberId: team.active_member_id || null,
-            swapHistory: Array.isArray(team.swap_history) ? team.swap_history : [],
+            members: safeMembers,
+            activeMemberId: fullNamesResolved ? (team.active_member_id || null) : null,
+            swapHistory: fullNamesResolved && Array.isArray(team.swap_history) ? team.swap_history : [],
             mandatoryMinSwaps: Number(team.mandatory_min_swaps ?? 1),
           });
           return {
             ...evaluated,
             team_name: team.team_name || null,
             table_number: team.table_number ?? null,
-            members: Array.isArray(team.members) ? team.members : [],
-            swap_history: Array.isArray(team.swap_history) ? team.swap_history : [],
+            members: safeMembers,
+            swap_history: fullNamesResolved && Array.isArray(team.swap_history) ? team.swap_history : [],
             updated_at: team.updated_at || null,
           };
         }),
@@ -1701,6 +1772,9 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           isRunning: clockState?.isRunning || false,
           isPaused: tournament.status === 'paused',
           handForHand: Boolean(clockState?.hand_for_hand || tournament.status === 'hand_for_hand'),
+          handForHandState: (settings.hand_for_hand_state && typeof settings.hand_for_hand_state === 'object')
+            ? settings.hand_for_hand_state
+            : null,
           timeRemaining: remainingSeconds, // in seconds
           levelDuration: (currentBlind?.duration ?? currentBlind?.duration_minutes ?? 0), // in minutes
           levelStartedAt: clockState?.levelStartedAt,
@@ -2049,6 +2123,170 @@ async function handleWave5TabletOrStaffAction(req, res, tournamentId, caller) {
     }
 
     const nowMs = Date.now();
+
+    if ([
+      'hand_for_hand_table_complete',
+      'hand_for_hand_table_in_progress',
+      'hand_for_hand_next_hand',
+    ].includes(action)) {
+      const nowIso = new Date(nowMs).toISOString();
+      const [entriesTblRes, roomTblRes] = await Promise.all([
+        getSupabase()
+          .from('commander_tournament_entries')
+          .select('table_number')
+          .eq('tournament_id', tournamentId)
+          .in('status', ['active', 'seated'])
+          .not('table_number', 'is', null),
+        getSupabase()
+          .from('commander_tables')
+          .select('table_number')
+          .eq('venue_id', tournament.venue_id)
+          .eq('tournament_id', tournamentId),
+      ]);
+      const tableSet = new Set();
+      for (const row of entriesTblRes.data || []) {
+        const n = Number(row?.table_number);
+        if (Number.isInteger(n) && n > 0) tableSet.add(n);
+      }
+      for (const row of roomTblRes.data || []) {
+        const n = Number(row?.table_number);
+        if (Number.isInteger(n) && n > 0) tableSet.add(n);
+      }
+      const discoveredTables = Array.from(tableSet).sort((a, b) => a - b);
+
+      if (action !== 'hand_for_hand_next_hand') {
+        if (!Number.isInteger(tableNumber) || tableNumber <= 0) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Valid Positive table_number Is Required' },
+          });
+        }
+        if (discoveredTables.length > 0 && !discoveredTables.includes(tableNumber)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'TABLE_NOT_IN_TOURNAMENT', message: `Table ${tableNumber} Is Not An Active Table In This Tournament` },
+          });
+        }
+      }
+
+      let responseState = null;
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          const prevH4h = (fresh.hand_for_hand_state && typeof fresh.hand_for_hand_state === 'object')
+            ? fresh.hand_for_hand_state
+            : {};
+          const prevClock = (fresh.clock_state && typeof fresh.clock_state === 'object')
+            ? fresh.clock_state
+            : {};
+          const activeTables = discoveredTables.length > 0
+            ? discoveredTables
+            : (Array.isArray(prevH4h.active_tables)
+              ? prevH4h.active_tables.map((t) => Number(t)).filter((n) => Number.isInteger(n) && n > 0)
+              : [tableNumber].filter((n) => Number.isInteger(n) && n > 0));
+          const prevRound = Math.max(1, Number(prevH4h.round_number) || 1);
+          const prevCompleted = (Array.isArray(prevH4h.completed_tables) ? prevH4h.completed_tables : [])
+            .map((t) => Number(t))
+            .filter((n) => activeTables.includes(n));
+
+          let nextRound = prevRound;
+          let nextCompleted = prevCompleted;
+          let autoUnlocked = false;
+          let nextAnnouncement = null;
+
+          if (action === 'hand_for_hand_next_hand') {
+            nextRound = prevRound + 1;
+            nextCompleted = [];
+            nextAnnouncement = {
+              id: `h4h_round_${nextRound}_${nowMs}`,
+              text: `Hand-For-Hand Round #${nextRound}: Dealers, Deal One Hand Only!`,
+              message: `Hand-For-Hand Round #${nextRound}: Dealers, Deal One Hand Only!`,
+              type: 'hand_for_hand',
+              created_at: nowIso,
+              expires_at: new Date(nowMs + 60 * 1000).toISOString(),
+            };
+          } else if (action === 'hand_for_hand_table_in_progress') {
+            nextCompleted = prevCompleted.filter((n) => n !== tableNumber);
+          } else {
+            nextCompleted = Array.from(new Set([...prevCompleted, tableNumber])).sort((a, b) => a - b);
+            if (activeTables.length > 0 && activeTables.every((t) => nextCompleted.includes(t))) {
+              autoUnlocked = true;
+              nextRound = prevRound + 1;
+              nextCompleted = [];
+              nextAnnouncement = {
+                id: `h4h_auto_unlock_${nextRound}_${nowMs}`,
+                text: `All ${activeTables.length} Tables Complete - Dealers, Deal Hand #${nextRound}!`,
+                message: `All ${activeTables.length} Tables Complete - Dealers, Deal Hand #${nextRound}!`,
+                type: 'hand_for_hand',
+                created_at: nowIso,
+                expires_at: new Date(nowMs + 60 * 1000).toISOString(),
+              };
+            }
+          }
+
+          const pendingTables = activeTables.filter((t) => !nextCompleted.includes(t));
+          const nextH4hState = {
+            ...prevH4h,
+            active: Boolean(prevClock.hand_for_hand || tournament.status === 'hand_for_hand' || prevH4h.active !== false),
+            round_number: nextRound,
+            active_tables: activeTables,
+            completed_tables: nextCompleted,
+            pending_tables: pendingTables,
+            completed_count: nextCompleted.length,
+            total_tables: activeTables.length,
+            all_tables_complete: activeTables.length > 0 && nextCompleted.length >= activeTables.length,
+            auto_unlocked: autoUnlocked,
+            ...(autoUnlocked || action === 'hand_for_hand_next_hand'
+              ? {
+                  last_unlocked_round: prevRound,
+                  last_unlocked_at: nowIso,
+                }
+              : {}),
+            updated_at: nowIso,
+          };
+          responseState = nextH4hState;
+
+          const patchOut = {
+            hand_for_hand_state: nextH4hState,
+          };
+          if (nextAnnouncement) {
+            patchOut.current_message = nextAnnouncement;
+            patchOut.clock_state = {
+              ...prevClock,
+              hand_for_hand: true,
+              current_message: nextAnnouncement,
+            };
+          }
+          return patchOut;
+        },
+      });
+
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Sync Hand-For-Hand State' } });
+
+      broadcastTableSync({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tableNumber: action === 'hand_for_hand_next_hand' ? null : tableNumber,
+        reason: responseState?.auto_unlocked ? 'hand_for_hand_auto_unlocked' : 'hand_for_hand_updated',
+      });
+      broadcastWave6FloorEvent({
+        tournamentId,
+        eventType: responseState?.auto_unlocked ? 'hand_for_hand_auto_unlocked' : 'hand_for_hand_table_status',
+        tableNumber: action === 'hand_for_hand_next_hand' ? null : tableNumber,
+        payload: responseState,
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          ...responseState,
+          hand_for_hand_state: responseState,
+        },
+      });
+    }
 
     if (action === 'floor_dispatch_ticket') {
       const clientTicket = (req.body?.ticket && typeof req.body.ticket === 'object' && !Array.isArray(req.body.ticket))

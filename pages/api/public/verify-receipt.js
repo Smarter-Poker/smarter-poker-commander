@@ -20,7 +20,8 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { verifyReceiptVerificationToken } from '../../../src/lib/commander/receiptVerification';
 import { publicAlias } from '../../../src/lib/commander/publicAlias';
 import { verifyStaffSession } from '../../../src/lib/commander/auth';
-import { CASHIER_VIEW_ROLES, hasRole } from '../../../src/lib/commander/roleGuard';
+import { CASHIER_VIEW_ROLES, MANAGER_ROLES, hasRole } from '../../../src/lib/commander/roleGuard';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 
 const MISSING_TABLE_CODES = new Set(['42P01', 'PGRST205']);
 const VOIDED_STATUSES = new Set(['void', 'voided', 'rejected', 'cancelled', 'expired', 'denied']);
@@ -389,7 +390,7 @@ export default async function handler(req, res) {
         receiptRow.member_id
           ? supabase
               .from('commander_members')
-              .select('id, first_name, last_name, member_number')
+              .select('id, first_name, last_name, member_number, membership_status, notes')
               .eq('id', receiptRow.member_id)
               .eq('venue_id', venueId)
               .maybeSingle()
@@ -418,10 +419,15 @@ export default async function handler(req, res) {
       const beforeMinutes = Number(receiptRow.before_minutes ?? 0);
       const afterMinutes = Number(receiptRow.after_minutes ?? beforeMinutes);
       const deltaMinutes = afterMinutes - beforeMinutes;
-      const memberName = [memberRow?.first_name, memberRow?.last_name]
+      const rawFullName = [memberRow?.first_name, memberRow?.last_name]
         .filter(Boolean)
         .join(' ')
-        .trim() || 'Member';
+        .trim();
+      const memberName = isLawfullyErasedMember(memberRow)
+        ? 'Erased Member'
+        : hasRole(staffAuth.staff, CASHIER_VIEW_ROLES)
+          ? (rawFullName || 'Member')
+          : (rawFullName ? publicAlias(rawFullName) : 'Member');
       const cardNumber = receiptRow.member_number || memberRow?.member_number || '--';
 
       return res.status(200).json({

@@ -242,14 +242,14 @@ export default function PromotionsDisplay() {
         setHighHand(nextHh);
         setRecentHighHands(handFeed.recent ?? []);
       }
-      if (promotionsReady && jackpotsReady && handFeed) {
+      if (promotionsReady || jackpotsReady || Boolean(handFeed)) {
         markGood();
         setOfflineSnapLabel('');
         saveTvBoardSnapshot(venueId, 'promotions', {
           promotions: nextPromos || [],
           jackpots: nextJackpots || [],
-          highHand: handFeed.current ?? null,
-          recentHighHands: handFeed.recent ?? [],
+          highHand: handFeed?.current ?? null,
+          recentHighHands: handFeed?.recent ?? [],
         });
       }
       if (!promotionsReady && !jackpotsReady && !handFeed) {

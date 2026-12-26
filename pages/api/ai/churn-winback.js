@@ -49,6 +49,8 @@ import {
   loadEffectivePlayerNotificationPrefs,
   isChannelNotificationOptedOut,
 } from '../../../src/lib/commander/playerNotificationPrefs';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
+import { checkRgSuppression } from '../../../src/lib/commander/rgSuppression';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_CHANNELS = new Set(['in_app', 'push', 'sms', 'email']);
@@ -247,7 +249,30 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, staff, member, 'Member')) return;
 
-    // 2. Responsible Gaming & Banned Member Enforcement (fail-closed)
+    // 2. Responsible Gaming, Voluntary Limit & Privacy Tombstone Enforcement (fail-closed)
+    if (isLawfullyErasedMember(member)) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'MEMBER_ERASED',
+          message: 'Cannot Send A Win-Back Offer To A Lawfully Erased Account',
+        },
+      });
+    }
+    const rgSuppression = await checkRgSuppression(supabase, {
+      venueId,
+      memberId: member.id,
+      member,
+    });
+    if (rgSuppression.suppressed && rgSuppression.reason === 'voluntary_limit') {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'RG_VOLUNTARY_LIMIT',
+          message: 'Win-Back Offer Suppressed By Player Voluntary Responsible Gaming Limits',
+        },
+      });
+    }
     const memberStatus = String(member.membership_status || 'active').trim().toLowerCase();
     if (memberStatus === 'banned' || memberStatus === 'self_excluded' || memberStatus === 'suspended') {
       return res.status(403).json({

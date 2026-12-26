@@ -15,6 +15,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardStaff, guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { SUPERVISOR_ROLES, hasRole, hasPermission } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
   DESK_VERSION_COLUMNS,
@@ -151,6 +152,9 @@ export default async function handler(req, res) {
       ? await guardStaff(req, res)
       : await guardManager(req, res);
     if (!staff) return;
+    if (req.method === 'GET' && !hasRole(staff, SUPERVISOR_ROLES) && !hasPermission(staff, 'view_analytics')) {
+      return res.status(403).json({ success: false, error: 'Report Presets Require Supervisor Or Analytics Access' });
+    }
 
     const rawVenueId = req.query?.venue_id ?? req.body?.venue_id ?? staff.venue_id;
     const venueId = Number(rawVenueId);

@@ -16,6 +16,9 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { attachPlayerPhotos } from '../../../src/lib/commander/playerPhotos';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { addDaysToKey, businessDateKey, businessDayRange } from '../../../src/lib/commander/businessDate';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 
 let _supabase = null;
 function getSupabase() {
@@ -52,77 +55,103 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, _g, { venue_id }, 'Member Hours')) return;
 
       try {
-          // ── 1. Try commander_player_sessions first ──
-          // 2026-07-25 audit fix: column is check_in_at (check_in_time does not exist),
-          // and the .limit(100) cap silently truncated the hours aggregation.
-          let sessionQuery = getSupabase()
-              .from('commander_player_sessions')
-              .select('player_id, total_time_minutes, check_in_at, status')
-              .eq('venue_id', venue_id)
-              .eq('status', 'completed')
+          const sb = getSupabase();
+          const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venue_id);
+          const now = new Date();
+          const todayKey = businessDateKey(now, timeZone, rolloverHour);
 
-          // Apply period filter
+          let periodStartIso = null;
           if (period !== 'all') {
-              const now = new Date();
-              let startDate;
+              let startKey = null;
               if (period === 'today') {
-                  startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+                  startKey = todayKey;
               } else if (period === 'week') {
-                  startDate = new Date(now); startDate.setDate(startDate.getDate() - 7);
+                  startKey = addDaysToKey(todayKey, -7);
               } else if (period === 'month') {
-                  startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+                  startKey = `${todayKey.slice(0, 7)}-01`;
               } else if (period === 'year') {
-                  startDate = new Date(now.getFullYear(), 0, 1);
+                  startKey = `${todayKey.slice(0, 4)}-01-01`;
               }
-              if (startDate) {
-                  // 2026-07-25 audit fix: check_in_at is the real column name.
-                  sessionQuery = sessionQuery.gte('check_in_at', startDate.toISOString());
+              if (startKey) {
+                  periodStartIso = businessDayRange(startKey, timeZone, rolloverHour)?.start || null;
               }
           }
 
-          const { data: sessions, error: sessError } = await sessionQuery;
+          // ── 1. Paginated player sessions + card-scanned table sessions in venue timezone ──
+          const [{ rows: sessions }, { rows: tableSessions }] = await Promise.all([
+              readAllPages(() => {
+                  let q = sb
+                      .from('commander_player_sessions')
+                      .select('id, player_id, total_time_minutes, check_in_at, status')
+                      .eq('venue_id', venue_id)
+                      .eq('status', 'completed');
+                  if (periodStartIso) q = q.gte('check_in_at', periodStartIso);
+                  return q;
+              }, { maxRows: 25000 }),
+              readAllPages(() => {
+                  let q = sb
+                      .from('commander_table_sessions')
+                      .select('id, member_id, started_at, ended_at, time_allocated_minutes, time_added_minutes, status')
+                      .eq('venue_id', venue_id);
+                  if (periodStartIso) q = q.gte('started_at', periodStartIso);
+                  return q;
+              }, { maxRows: 25000 }),
+          ]);
 
-          // Aggregate by player
           const playerHours = {};
-          if (!sessError && sessions && sessions.length > 0) {
-              sessions.forEach(s => {
-                  if (!s.player_id) return;
-                  if (!playerHours[s.player_id]) {
-                      playerHours[s.player_id] = { totalMinutes: 0, sessionCount: 0 };
-                  }
-                  playerHours[s.player_id].totalMinutes += (s.total_time_minutes || 0);
-                  playerHours[s.player_id].sessionCount++;
-              });
+          const memberTableHours = {};
+          for (const s of sessions || []) {
+              if (!s?.player_id) continue;
+              const k = String(s.player_id);
+              if (!playerHours[k]) playerHours[k] = { totalMinutes: 0, sessionCount: 0 };
+              playerHours[k].totalMinutes += Number(s.total_time_minutes) || 0;
+              playerHours[k].sessionCount += 1;
+          }
+          for (const ts of tableSessions || []) {
+              if (!ts?.member_id) continue;
+              const k = String(ts.member_id);
+              let mins = 0;
+              if (ts.started_at && ts.ended_at) {
+                  const diff = (new Date(ts.ended_at).getTime() - new Date(ts.started_at).getTime()) / 60000;
+                  if (Number.isFinite(diff) && diff > 0) mins = Math.round(diff);
+              }
+              if (mins <= 0) {
+                  mins = (Number(ts.time_allocated_minutes) || 0) + (Number(ts.time_added_minutes) || 0);
+              }
+              if (mins <= 0) continue;
+              if (!memberTableHours[k]) memberTableHours[k] = { totalMinutes: 0, sessionCount: 0 };
+              memberTableHours[k].totalMinutes += mins;
+              memberTableHours[k].sessionCount += 1;
           }
 
-          // ── 2. Enrich with member data ──
-          // 2026-07-28 audit fix: commander_members has no visit_count or
-          // last_checkin column. The real columns are total_visits, last_visit and
-          // total_hours_played. PostgREST rejected the whole select with 42703, so
-          // `members` came back null and this report always rendered empty.
-          // The error is now surfaced instead of being silently swallowed.
-          const { data: members, error: memberError } = await getSupabase()
-              .from('commander_members')
-              .select('id, first_name, last_name, member_number, photo_url, total_visits, total_hours_played, last_visit, membership_tier, created_at')
-              .eq('venue_id', venue_id)
-              .eq('membership_status', 'active')
-              .order('total_visits', { ascending: false })
-              .limit(Math.min(parseInt(limit) || 50, 500));
-          if (memberError) throw memberError;
+          // ── 2. Enrich with paginated venue member data ──
+          const { rows: allMembers } = await readAllPages(() =>
+              sb
+                  .from('commander_members')
+                  .select('id, user_id, first_name, last_name, member_number, photo_url, total_visits, total_hours_played, last_visit, membership_tier, membership_status, notes, created_at')
+                  .eq('venue_id', venue_id)
+                  .eq('membership_status', 'active'),
+              { maxRows: 25000 }
+          );
+          const members = (allMembers || []).filter((m) => !isLawfullyErasedMember(m));
 
           // ── 3. Build ranked list ──
-          const ranked = (members || []).map(m => {
-              const sess = playerHours[m.id] || null;
-              // Prefer real per-session data. Otherwise use the member's recorded
-              // total_hours_played (a real, directly-measured column), and only
-              // fall back to the visits * 3hr estimate when neither exists.
-              const recordedMinutes = Math.round((parseFloat(m.total_hours_played) || 0) * 60);
-              const hoursSource = sess ? 'sessions' : (recordedMinutes > 0 ? 'member_total' : 'visit_estimate');
+          const ranked = members.map(m => {
+              const appSess = (m.user_id && playerHours[String(m.user_id)]) || playerHours[String(m.id)] || null;
+              const tblSess = memberTableHours[String(m.id)] || null;
+              const sess = tblSess || appSess
+                  ? {
+                      totalMinutes: Math.max(tblSess?.totalMinutes || 0, appSess?.totalMinutes || 0),
+                      sessionCount: Math.max(tblSess?.sessionCount || 0, appSess?.sessionCount || 0),
+                  }
+                  : null;
+              const recordedMinutes = period === 'all' ? Math.round((parseFloat(m.total_hours_played) || 0) * 60) : 0;
+              const hoursSource = sess ? 'sessions' : (recordedMinutes > 0 ? 'member_total' : (period === 'all' ? 'visit_estimate' : 'sessions'));
               const totalMinutes = sess
                   ? sess.totalMinutes
-                  : (recordedMinutes > 0 ? recordedMinutes : (m.total_visits || 0) * 180); // 3hr avg estimate
-              const sessionCount = sess ? sess.sessionCount : (m.total_visits || 0);
-              const totalHours = Math.round((totalMinutes / 60) * 10) / 10; // 1 decimal
+                  : (recordedMinutes > 0 ? recordedMinutes : (period === 'all' ? (m.total_visits || 0) * 180 : 0));
+              const sessionCount = sess ? sess.sessionCount : (period === 'all' ? (m.total_visits || 0) : 0);
+              const totalHours = Math.round((totalMinutes / 60) * 10) / 10;
 
               return {
                   member_id: m.id,

@@ -59,10 +59,10 @@ function LeaderboardDisplay({
     }
   };
 
-  // Find current user's position
-  const userEntry = currentUserId
-    ? entries.find(e => e.player_id === currentUserId)
-    : null;
+  // Find current user's position (supports redacted public entries carrying `is_me: true`)
+  const userEntry = entries.find(
+    (e) => e?.is_me === true || (Boolean(currentUserId) && e?.player_id === currentUserId)
+  ) || null;
 
   if (compact) {
     return (
@@ -175,7 +175,7 @@ function LeaderboardDisplay({
         ) : (
           entries.slice(0, 10).map((entry, idx) => {
             const rankStyle = RANK_STYLES[entry.rank] || { bg: '#0D192E', text: '#E5E7EB' };
-            const isCurrentUser = entry.player_id === currentUserId;
+            const isCurrentUser = entry?.is_me === true || (Boolean(currentUserId) && entry?.player_id === currentUserId);
 
             return (
               <div

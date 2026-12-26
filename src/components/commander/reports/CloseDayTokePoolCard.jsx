@@ -8,6 +8,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Coins, Download, RefreshCw } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+import { escapeCsvCell } from '../../../lib/commander/reportExport';
 
 export default function CloseDayTokePoolCard({ venueId, date }) {
   const [summary, setSummary] = useState(null);
@@ -60,14 +61,14 @@ export default function CloseDayTokePoolCard({ venueId, date }) {
     if (!summary || dealers.length === 0) return;
     const header = ['Dealer', 'Downs', 'Minutes', 'Hands Dealt', 'Tips Reported', 'Pooled Payout'];
     const rows = dealers.map((d) => [
-      `"${String(d?.dealer_name || '').replace(/"/g, '""')}"`,
-      Number(d?.downs) || 0,
-      Number(d?.minutes) || 0,
-      Number(d?.hands_dealt) || 0,
-      (Number(d?.tips_reported) || 0).toFixed(2),
-      (Number(d?.pooled_payout) || 0).toFixed(2),
+      escapeCsvCell(d?.dealer_name || ''),
+      escapeCsvCell(Number(d?.downs) || 0),
+      escapeCsvCell(Number(d?.minutes) || 0),
+      escapeCsvCell(Number(d?.hands_dealt) || 0),
+      escapeCsvCell((Number(d?.tips_reported) || 0).toFixed(2)),
+      escapeCsvCell((Number(d?.pooled_payout) || 0).toFixed(2)),
     ]);
-    const csv = [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const csv = `\uFEFF${[header.map(escapeCsvCell).join(','), ...rows.map((r) => r.join(','))].join('\n')}`;
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

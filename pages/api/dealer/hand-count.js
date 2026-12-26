@@ -84,44 +84,73 @@ export default async function handler(req, res) {
               });
 
               if (upErr || updated === null || updated === undefined) {
-                  const { data: current, error: curErr } = await supabase
-                      .from('commander_tables')
-                      .select('hands_dealt')
-                      .eq('id', table.id)
-                      .maybeSingle();
-                  if (curErr) {
-                      console.error('[dealer/hand-count] hands_dealt lookup failed:', curErr.message || curErr);
-                      return res.status(500).json({ success: false, error: 'Failed To Update Hand Count' });
+                  let casDone = false;
+                  for (let attempt = 0; attempt < 4 && !casDone; attempt += 1) {
+                      const { data: current, error: curErr } = await supabase
+                          .from('commander_tables')
+                          .select('hands_dealt')
+                          .eq('id', table.id)
+                          .maybeSingle();
+                      if (curErr) {
+                          console.error('[dealer/hand-count] hands_dealt lookup failed:', curErr.message || curErr);
+                          return res.status(500).json({ success: false, error: 'Failed To Update Hand Count' });
+                      }
+                      const prevRaw = current?.hands_dealt;
+                      const prevVal = Number(prevRaw) || 0;
+                      const candidate = prevVal + 1;
+                      let casQuery = supabase
+                          .from('commander_tables')
+                          .update({ hands_dealt: candidate })
+                          .eq('id', table.id);
+                      casQuery = (prevRaw === null || prevRaw === undefined)
+                          ? casQuery.is('hands_dealt', null)
+                          : casQuery.eq('hands_dealt', prevVal);
+                      const { data: casRows, error: fallbackErr } = await casQuery.select('id, hands_dealt');
+                      if (fallbackErr) throw fallbackErr;
+                      if (Array.isArray(casRows) && casRows.length > 0) {
+                          newCount = Number(casRows[0].hands_dealt) || candidate;
+                          casDone = true;
+                      }
                   }
-
-                  newCount = (current?.hands_dealt || 0) + 1;
-                  const { error: fallbackErr } = await supabase
-                      .from('commander_tables')
-                      .update({ hands_dealt: newCount })
-                      .eq('id', table.id);
-                  if (fallbackErr) throw fallbackErr;
+                  if (!casDone) {
+                      return res.status(409).json({ success: false, error: 'Concurrent Hand Count Update Conflict - Retry' });
+                  }
               } else {
                   newCount = updated;
               }
 
-              // Also increment the active dealer rotation (non-blocking, no query-builder .catch())
+              // Also CAS-increment the active dealer rotation (non-blocking, no query-builder .catch())
               try {
-                  const { data: rotation, error: rotErr } = await supabase
-                      .from('commander_dealer_rotations')
-                      .select('id, hands_dealt')
-                      .eq('venue_id', caller.venueId)
-                      .eq('table_number', tableNum)
-                      .is('ended_at', null)
-                      .order('started_at', { ascending: false })
-                      .limit(1)
-                      .maybeSingle();
-                  if (rotErr) console.error('[dealer/hand-count] rotation lookup failed:', rotErr.message || rotErr);
-                  if (rotation) {
-                      const { error: rotUpErr } = await supabase
+                  for (let rotAttempt = 0; rotAttempt < 3; rotAttempt += 1) {
+                      const { data: rotation, error: rotErr } = await supabase
                           .from('commander_dealer_rotations')
-                          .update({ hands_dealt: (rotation.hands_dealt || 0) + 1 })
+                          .select('id, hands_dealt')
+                          .eq('venue_id', caller.venueId)
+                          .eq('table_number', tableNum)
+                          .is('ended_at', null)
+                          .order('started_at', { ascending: false })
+                          .limit(1)
+                          .maybeSingle();
+                      if (rotErr) {
+                          console.error('[dealer/hand-count] rotation lookup failed:', rotErr.message || rotErr);
+                          break;
+                      }
+                      if (!rotation) break;
+                      const prevRotHands = rotation.hands_dealt;
+                      const nextRotHands = (Number(prevRotHands) || 0) + 1;
+                      let rotCas = supabase
+                          .from('commander_dealer_rotations')
+                          .update({ hands_dealt: nextRotHands })
                           .eq('id', rotation.id);
-                      if (rotUpErr) console.warn('[hand-count] rotation increment warning:', rotUpErr.message || rotUpErr);
+                      rotCas = (prevRotHands === null || prevRotHands === undefined)
+                          ? rotCas.is('hands_dealt', null)
+                          : rotCas.eq('hands_dealt', Number(prevRotHands) || 0);
+                      const { data: rotRows, error: rotUpErr } = await rotCas.select('id');
+                      if (rotUpErr) {
+                          console.warn('[hand-count] rotation increment warning:', rotUpErr.message || rotUpErr);
+                          break;
+                      }
+                      if (Array.isArray(rotRows) && rotRows.length > 0) break;
                   }
               } catch (e) {
                   console.warn('[App] Handled promise rejection:', e?.message || e);

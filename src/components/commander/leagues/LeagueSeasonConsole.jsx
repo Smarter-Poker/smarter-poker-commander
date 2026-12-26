@@ -1253,10 +1253,22 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
       });
     } catch { showToast?.('error', 'Could Not Export Payouts'); }
   };
-  const openPromoKit = () => {
+  const openPromoKit = async () => {
+    const win = window.open('', '_blank', 'width=840,height=980');
+    if (!win) {
+      showToast?.('error', 'Allow Pop-Ups To Open The Printable Promo Kit');
+      return;
+    }
     const hubUrl = `https://smarter.poker/hub/commander/leagues/${league.id}`;
     const icsUrl = `${origin}/api/commander/public/league-calendar?league_id=${league.id}`;
-    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(hubUrl)}`;
+    let qrUrl = '';
+    try {
+      const QRCodeMod = await import('qrcode');
+      const QRCode = QRCodeMod.default || QRCodeMod;
+      qrUrl = await QRCode.toDataURL(hubUrl, { width: 180, margin: 1 });
+    } catch {
+      qrUrl = '';
+    }
     const poolStr = money(board?.summary?.prize_pool || league.prize_pool || 0);
     const sponsorBlock = cfg.sponsor?.name
       ? `<div class="sponsor">${cfg.sponsor.logo_url ? `<img src="${escapeHtml(cfg.sponsor.logo_url)}" alt="${escapeHtml(cfg.sponsor.name)}" />` : ''}<div><strong>Presented By ${escapeHtml(cfg.sponsor.name)}</strong>${cfg.sponsor.tagline ? `<p>${escapeHtml(cfg.sponsor.tagline)}</p>` : ''}</div></div>`
@@ -1316,11 +1328,6 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
   </div>
 </body>
 </html>`;
-    const win = window.open('', '_blank', 'width=840,height=980');
-    if (!win) {
-      showToast?.('error', 'Allow Pop-Ups To Open The Printable Promo Kit');
-      return;
-    }
     win.document.open();
     win.document.write(html);
     win.document.close();

@@ -74,13 +74,15 @@ async function handleGet(req, res, id) {
     // Members (the nested profiles embed off members is valid: player_id -> profiles FK)
     const { data: members, error: membersErr } = await getSupabase()
       .from('commander_waitlist_group_members')
-      .select('id, player_id, joined_at, profiles (id, display_name, avatar_url)')
+      .select('id, player_id, is_leader, member_status, joined_at, profiles (id, display_name, avatar_url)')
       .eq('group_id', id);
     if (membersErr) {
       console.error('[squads/[id]] members lookup error:', membersErr.message || membersErr);
       throw membersErr;
     }
     squad.commander_waitlist_group_members = members || [];
+    squad.members = members || [];
+    squad.status = squad.group_status || squad.status || 'forming';
 
     // Venue
     if (squad.venue_id) {

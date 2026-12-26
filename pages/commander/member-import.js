@@ -322,25 +322,58 @@ export default function MemberImport() {
       setDryRunLoading(true);
       setDryRunError('');
       try {
-        const sampleChunk = validRows.slice(0, BATCH_SIZE);
-        const res = await commanderFetch('/api/commander/members/import', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            venue_id: venueId,
-            rows: sampleChunk,
-            on_duplicate: dedupMode,
-            dry_run: true,
-          }),
-        });
-        const json = await readJson(res);
-        if (cancelled) return;
-        if (!res.ok || !json?.success) {
-          setDryRunError(extractErrText(json, `Preview Failed (${res.status})`));
-          setDryRunData(null);
-          return;
+        const totalChunks = Math.ceil(validRows.length / BATCH_SIZE);
+        let would_import = 0;
+        let would_update = 0;
+        let would_skip = 0;
+        let invalid = 0;
+        const duplicates = [];
+        const errors = [];
+
+        for (let c = 0; c < totalChunks; c++) {
+          const start = c * BATCH_SIZE;
+          const sampleChunk = validRows.slice(start, start + BATCH_SIZE);
+          const res = await commanderFetch('/api/commander/members/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              venue_id: venueId,
+              rows: sampleChunk,
+              on_duplicate: dedupMode,
+              dry_run: true,
+              row_offset: start,
+            }),
+          });
+          const json = await readJson(res);
+          if (cancelled) return;
+          if (!res.ok || !json?.success) {
+            setDryRunError(extractErrText(json, `Preview Failed (${res.status})`));
+            setDryRunData(null);
+            return;
+          }
+          const chunkData = apiData(json);
+          would_import += Number(chunkData.would_import || 0);
+          would_update += Number(chunkData.would_update || 0);
+          would_skip += Number(chunkData.would_skip || 0);
+          invalid += Number(chunkData.invalid || 0);
+          for (const dup of asArray(chunkData.duplicates)) {
+            if (duplicates.length < 50) duplicates.push(dup);
+          }
+          for (const errItem of asArray(chunkData.errors)) {
+            errors.push(errItem);
+          }
         }
-        setDryRunData(apiData(json));
+        if (!cancelled) {
+          setDryRunData({
+            dry_run: true,
+            would_import,
+            would_update,
+            would_skip,
+            invalid,
+            duplicates,
+            errors,
+          });
+        }
       } catch {
         if (!cancelled) setDryRunError('Could Not Run Pre-Import Duplicate Check');
       } finally {

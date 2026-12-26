@@ -18,7 +18,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { MANAGER_ROLES, SUPERVISOR_ROLES, CASHIER_ROLES } from '../../../src/lib/commander/roleGuard';
+import { MANAGER_ROLES, SUPERVISOR_ROLES, CASHIER_ROLES, CASHIER_VIEW_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { logAction } from '../../../src/lib/commander/audit';
 import { parseLoyaltySettings, parseStoreItem } from '../../../src/lib/commander/loyaltyRules';
 import { awardReferral } from '../../../src/lib/commander/loyaltyAwards';
@@ -226,6 +226,7 @@ export default async function handler(req, res) {
     if (!venueId) return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Rewards')) return;
     if (req.method === 'POST') return await post(req, res, staff, venueId);
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Loyalty Rewards')) return;
     const memberId = String(req.query.member_id || '');
     if (memberId) {
       if (!UUID.test(memberId)) return res.status(400).json({ success: false, error: 'Invalid Member ID' });

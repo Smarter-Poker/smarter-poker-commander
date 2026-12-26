@@ -323,7 +323,7 @@ export default function ChurnPrediction() {
       p.outreach_status || 'pending',
       asArray(p.factors).join('; '),
     ].map(csvCell).join(','));
-    const csv = [header.join(','), ...rows].join('\n');
+    const csv = `\uFEFF${[header.map(csvCell).join(','), ...rows].join('\n')}`;
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

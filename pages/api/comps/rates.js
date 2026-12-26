@@ -7,7 +7,7 @@
  * DELETE /api/commander/comps/rates - Delete comp rate
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { guardStaff, verifyStaffSession, getUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
@@ -74,14 +74,27 @@ export default async function handler(req, res) {
       return;
     }
 
-    const staff = await guardStaff(req, res);
-    if (!staff) return;
-
     res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method === 'GET') {
-      return listRates(req, res, staff);
+      if (req.headers['x-staff-session'] || req.headers['x-commander-api-key']) {
+        const staff = await guardStaff(req, res);
+        if (!staff) return;
+        return listRates(req, res, staff);
+      }
+      const user = await getUser(req, res);
+      if (!user) {
+        return res.status(401).json({
+          success: false,
+          error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' },
+        });
+      }
+      req.query = { ...(req.query || {}), active_only: 'true' };
+      return listRates(req, res, null);
     }
+
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
 
     const resolved = await resolveManagerStaff(req, staff);
     if (resolved.error) {

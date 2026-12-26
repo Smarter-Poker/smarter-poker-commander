@@ -9,6 +9,8 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { getExcludedPlayerIdsForVenue } from '../../../src/lib/commander/selfExclusionGuard';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 
 let _supabase = null;
 function getSupabase() {
@@ -66,6 +68,20 @@ export default async function handler(req, res) {
       });
     }
 
+    let viewerId = null;
+    const rawAuth = typeof req.headers?.authorization === 'string' ? req.headers.authorization.trim() : '';
+    if (/^Bearer\s+\S+/i.test(rawAuth)) {
+      try {
+        const bearerToken = rawAuth.replace(/^Bearer\s+/i, '').trim();
+        const authClient = getSupabase()['auth'];
+        const { data: viewerAuth } = await authClient['getUser'](bearerToken);
+        if (viewerAuth?.user?.id) viewerId = String(viewerAuth.user.id);
+      } catch {
+        viewerId = null;
+      }
+    }
+    const excludedSet = new Set((await getExcludedPlayerIdsForVenue(getSupabase(), venueId)).map(String));
+
     const { data: boards, error } = await getSupabase()
       .from('commander_leaderboards')
       .select(PUBLIC_BOARD_COLUMNS)
@@ -98,37 +114,55 @@ export default async function handler(req, res) {
       if (lookupIds.length > 0) {
         const { data: members, error: memErr } = await getSupabase()
           .from('commander_members')
-          .select('id, first_name, last_name, photo_url')
+          .select('id, user_id, first_name, last_name, photo_url, membership_status, notes')
           .eq('venue_id', venueId)
           .in('id', lookupIds);
         if (memErr) throw memErr;
         (members || []).forEach(m => { memberMap[m.id] = m; });
       }
 
-      // Resolve display name from commander_members, profiles, or walk-in player_name without leaking raw IDs
-      const publicEntries = rawList.map((e) => {
-        const { player_id: pid, member_id: mid, player_name: rawName, ...publicFields } = e;
-        const member = (mid && memberMap[mid]) || (pid && memberMap[pid]) || null;
-        const memberName = formatPublicMemberName(member);
-        const displayName = memberName
-          || redactPublicName(e.profiles?.display_name)
-          || redactPublicName(rawName)
-          || 'Player';
-        const avatarUrl = member?.photo_url || e.profiles?.avatar_url || null;
-        return {
-          ...publicFields,
-          player_name: displayName,
-          profiles: {
-            display_name: displayName,
-            avatar_url: avatarUrl,
-          },
-        };
-      });
+      // Filter out RG self-excluded & lawfully erased members; resolve display name + viewer `is_me` without leaking raw IDs
+      const publicEntries = rawList
+        .filter((e) => {
+          if (e.player_id && excludedSet.has(String(e.player_id))) return false;
+          if (e.member_id && excludedSet.has(String(e.member_id))) return false;
+          const member = (e.member_id && memberMap[e.member_id]) || (e.player_id && memberMap[e.player_id]) || null;
+          if (member && isLawfullyErasedMember(member)) return false;
+          return true;
+        })
+        .map((e, idx) => {
+          const { player_id: pid, member_id: mid, player_name: rawName, ...publicFields } = e;
+          const member = (mid && memberMap[mid]) || (pid && memberMap[pid]) || null;
+          const memberName = formatPublicMemberName(member);
+          const displayName = memberName
+            || redactPublicName(e.profiles?.display_name)
+            || redactPublicName(rawName)
+            || 'Player';
+          const avatarUrl = member?.photo_url || e.profiles?.avatar_url || null;
+          const isMe = Boolean(
+            viewerId &&
+              ((pid && String(pid) === viewerId) ||
+                (member?.user_id && String(member.user_id) === viewerId))
+          );
+          return {
+            ...publicFields,
+            rank: publicFields.rank || idx + 1,
+            player_name: displayName,
+            ...(isMe ? { is_me: true } : {}),
+            profiles: {
+              display_name: displayName,
+              avatar_url: avatarUrl,
+            },
+          };
+        });
 
       return { ...board, entries: publicEntries };
     }));
 
-    res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+    res.setHeader(
+      'Cache-Control',
+      viewerId ? 'private, no-store' : 'public, s-maxage=60, stale-while-revalidate=300'
+    );
     return res.status(200).json({ success: true, data: { leaderboards: withEntries } });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

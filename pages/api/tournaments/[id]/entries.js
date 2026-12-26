@@ -185,7 +185,7 @@ async function listEntries(req, res, tournamentId) {
       // cashier_staff_id, payment_method, total_invested, notes, metadata.
       entries = entries.map(e => {
         const prof = e.profiles || {};
-        const alias = prof.display_name || publicAlias(e.player_name);
+        const alias = publicAlias(e.player_name || prof.display_name);
         return {
           id: e.id,
           tournament_id: e.tournament_id,

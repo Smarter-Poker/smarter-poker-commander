@@ -13,6 +13,7 @@
  *  - isVenueAllowedInScope(scope, venueId)
  */
 import { verifyManagerSession, getUser } from './auth';
+import { verifyPinSession, readSessionCookieFromHeader } from '../auth/pinSession';
 
 export function parseAllowlist(raw) {
   return new Set(
@@ -136,6 +137,30 @@ export async function resolveAdminScope(req, res, supabase, options = {}) {
 
   const user = options.user !== undefined ? options.user : await getUser(req, res).catch(() => null);
   const userId = user?.id || staff.user_id || staff.linked_user_id || null;
+
+  // H-01: When an HttpOnly `commander_admin_session` PIN cookie is present on the
+  // request, verify its signature/TTL AND bind `pinSession.userId` to the active
+  // caller `userId`. Prevents a second manager/operator on a shared browser from
+  // inheriting a prior owner's 30-minute Admin PIN unlock cookie.
+  const pinCookieRaw = readSessionCookieFromHeader(req?.headers?.cookie || '');
+  if (pinCookieRaw) {
+    const pinSession = await verifyPinSession(pinCookieRaw).catch(() => null);
+    if (!pinSession || !userId || String(pinSession.userId) !== String(userId)) {
+      return {
+        ok: false,
+        isSuperAdmin: false,
+        allowedVenueIds: [],
+        roleByVenue: {},
+        staff: null,
+        user: null,
+        status: 403,
+        error: {
+          code: 'ADMIN_PIN_USER_MISMATCH',
+          message: 'Admin PIN Session Belongs To Another Operator - Please Re-Verify Your Admin PIN',
+        },
+      };
+    }
+  }
 
   let superAdmin = isPlatformSuperAdmin(user, staff);
   if (!superAdmin && userId && supabase) {

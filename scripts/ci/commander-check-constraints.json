@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "projectRef": "kuklfnapbkmacvwxktbh",
-  "generatedAt": "2026-12-23",
+  "generatedAt": "2026-12-26",
   "source": "scripts/ci/commander-constraints.sql through scripts/generate-commander-constraint-manifest.mjs",
   "note": "Generated from the live database. tables: values each CHECK-constrained column accepts. required: NOT NULL columns with no default. Regenerate when a migration changes a constraint; never edit by hand.",
   "tables": {
@@ -990,6 +990,19 @@
         "yearly",
         "lifetime"
       ]
+    },
+    "commander_tournament_chop_agreements": {
+      "deal_method": [
+        "icm",
+        "chip_chop",
+        "hybrid",
+        "custom"
+      ],
+      "status": [
+        "pending",
+        "locked",
+        "voided"
+      ]
     }
   },
   "required": {
@@ -1673,6 +1686,28 @@
     "vip_feature_dismissals": [
       "feature_key",
       "user_id"
+    ],
+    "commander_session_time_adds": [
+      "deducted",
+      "minutes",
+      "operation_id",
+      "session_id",
+      "venue_id"
+    ],
+    "commander_sms_opt_outs": [
+      "phone_digits10"
+    ],
+    "commander_tournament_chop_agreements": [
+      "agreement_hash",
+      "deal_method",
+      "distributable_pool",
+      "tournament_id",
+      "venue_id"
+    ],
+    "commander_waitlist_merge_undo": [
+      "request_id",
+      "snapshot",
+      "venue_id"
     ]
   }
 }

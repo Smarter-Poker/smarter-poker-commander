@@ -19,6 +19,7 @@ import useWakeLock from '../../../../src/hooks/useWakeLock';
 import useDisplayHeartbeat from '../../../../src/hooks/useDisplayHeartbeat';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
+import { tvCredentialHeaders } from '../../../../src/lib/commander/deviceCredentialClient';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../../src/hooks/useClientNow';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
@@ -122,9 +123,10 @@ export default function StructureDisplay() {
 
   const fetchData = useCallback(async (signal) => {
     if (!router.isReady || !id) return;
-    const opts = signal ? { signal } : {};
+    const tvHeaders = tvCredentialHeaders(deviceId, venueId);
+    const opts = signal ? { signal, headers: tvHeaders } : { headers: tvHeaders };
     try {
-      // Primary: authenticated staff floor-view via commanderFetch
+      // Primary: authenticated staff or paired-TV floor-view via commanderFetch + tvCredentialHeaders
       const fvRes = await commanderFetch(
         `/api/commander/tournaments/${id}/floor-view?include=tournament,clock,stats`,
         opts
@@ -156,8 +158,8 @@ export default function StructureDisplay() {
       // Public fallback for unauthenticated lobby TVs (401/403 on floor-view)
       if (fvRes.status === 401 || fvRes.status === 403) {
         const [tRes, cRes] = await Promise.all([
-          fetch(`/api/commander/tournaments/${id}`, opts).then(r => r.json()).catch(() => ({ success: false })),
-          fetch(`/api/commander/tournaments/${id}/clock`, opts).then(r => r.json()).catch(() => ({ success: false })),
+          commanderFetch(`/api/commander/tournaments/${id}`, opts).then(r => r.json()).catch(() => ({ success: false })),
+          commanderFetch(`/api/commander/tournaments/${id}/clock`, opts).then(r => r.json()).catch(() => ({ success: false })),
         ]);
         const tData = apiData(tRes);
         const cData = apiData(cRes);
@@ -191,7 +193,7 @@ export default function StructureDisplay() {
       setLoading(false);
       setNow(new Date());
     }
-  }, [id, router.isReady, setNow]);
+  }, [id, router.isReady, setNow, deviceId, venueId]);
 
   useTournamentRealtime(id, () => fetchData(), { poll: true });
 

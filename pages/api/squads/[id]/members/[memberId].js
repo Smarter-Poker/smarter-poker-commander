@@ -26,30 +26,60 @@ export default async function handler(req, res) {
     const { id, memberId } = req.query;
 
     if (req.method === 'DELETE') {
-      // Only squad owner can remove members
       const { data: squad, error: squadErr } = await getSupabase()
         .from('commander_waitlist_groups')
-        .select('leader_id')
+        .select('id, leader_id')
         .eq('id', id)
         .maybeSingle();
 
       if (squadErr) {
         console.error('[squads/members/[memberId]] squad lookup error:', squadErr.message || squadErr);
-        return res.status(500).json({ success: false, error: 'Failed To Verify Squad Leadership' });
+        return res.status(500).json({ success: false, error: 'Failed To Verify Squad Membership' });
+      }
+      if (!squad) {
+        return res.status(404).json({ success: false, error: 'Squad Not Found' });
       }
 
-      if (!squad || squad.leader_id !== _u.id) {
-        return res.status(403).json({ success: false, error: 'Only Squad Leader Can Remove Members' });
+      // Resolve target member row by membership UUID `id` OR `player_id` (including `"self"`)
+      const targetKey = memberId === 'self' ? String(_u.id) : String(memberId || '').trim();
+      const { data: groupMembers, error: gmErr } = await getSupabase()
+        .from('commander_waitlist_group_members')
+        .select('id, player_id, is_leader')
+        .eq('group_id', id);
+
+      if (gmErr) {
+        return res.status(500).json({ success: false, error: 'Failed To Load Squad Members' });
+      }
+
+      const targetMember = (groupMembers || []).find(
+        (m) => String(m.id) === targetKey || String(m.player_id) === targetKey
+      );
+      if (!targetMember) {
+        return res.status(404).json({ success: false, error: 'Squad Member Not Found' });
+      }
+
+      const callerIsLeader = String(squad.leader_id) === String(_u.id);
+      const callerIsSelf = String(targetMember.player_id) === String(_u.id);
+
+      if (!callerIsLeader && !callerIsSelf) {
+        return res.status(403).json({ success: false, error: 'Only Squad Leader Or Member Themselves Can Remove Membership' });
+      }
+
+      if (String(targetMember.player_id) === String(squad.leader_id)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Squad Leader Cannot Leave Without Disbanding The Squad',
+        });
       }
 
       const { error } = await getSupabase()
         .from('commander_waitlist_group_members')
         .delete()
         .eq('group_id', id)
-        .eq('id', memberId);
+        .eq('id', targetMember.id);
 
       if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
-      return res.json({ success: true });
+      return res.json({ success: true, data: { removed_member_id: targetMember.id } });
     }
 
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });

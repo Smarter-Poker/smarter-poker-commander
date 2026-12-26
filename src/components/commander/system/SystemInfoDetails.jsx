@@ -1,9 +1,10 @@
 import { useCallback, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { Server, Clock, HelpCircle, Layout, Gamepad2, ExternalLink, Copy, Check, Download } from 'lucide-react';
+import { Server, Clock, HelpCircle, Layout, Gamepad2, ExternalLink, Copy, Check, Download, ShieldCheck } from 'lucide-react';
 import { CobaltSection, CobaltMetrics } from '../shared/CobaltWorkspace';
 import { SatinButton } from '../shared/Satin';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { buildSupportDiagnostics } from './supportDiagnostics';
 
 const SystemSecurityOpsPanel = dynamic(
@@ -63,6 +64,54 @@ export default function SystemInfoDetails({
 }) {
   const [copiedDiag, setCopiedDiag] = useState(false);
   const [diagNotice, setDiagNotice] = useState('');
+  const [sealingEpoch, setSealingEpoch] = useState(false);
+  const [sealStatusMsg, setSealStatusMsg] = useState('');
+  const isOwner = String(staff?.role || '').toLowerCase() === 'owner';
+
+  async function handleSealProductionEpoch() {
+    if (!isOwner || sealingEpoch) return;
+    setSealingEpoch(true);
+    setSealStatusMsg('');
+    try {
+      const res = await commanderFetch('/api/commander/system-info', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'seal_production_epoch' }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setSealStatusMsg(
+          typeof json?.error === 'string'
+            ? json.error
+            : 'Unable To Seal Production Epoch - Verify Ledger Invariants First.'
+        );
+        return;
+      }
+      setSealStatusMsg('Production Epoch Sealed And Recorded In Hash-Chained Audit Ledger.');
+      if (typeof fetchInfo === 'function') fetchInfo({ showRefresh: true });
+    } catch {
+      setSealStatusMsg('Network Error While Sealing Production Epoch.');
+    } finally {
+      setSealingEpoch(false);
+    }
+  }
+
+  async function handleDownloadPayrollCsv() {
+    try {
+      const res = await commanderFetch('/api/commander/reports/loss-prevention?days=14&format=payroll_csv');
+      if (!res.ok) return;
+      const csv = await res.text();
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `commander-payroll-${info?.venue?.id || staff?.venue_id || 'venue'}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch { /* ignore */ }
+  }
 
   // Latest diagnostics snapshots synced from the lazy SystemDiagnosticsPanels bundle
   const realtimeProbeRef = useRef({
@@ -113,6 +162,54 @@ export default function SystemInfoDetails({
 
   return (
     <>
+      <CobaltSection title="Production Ledger Seal &amp; FinCEN / Payroll Controls">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <p className="text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" />
+              {info?.production_seal?.sealed_at
+                ? `Production Sealed By ${info.production_seal.sealed_by || 'Owner'} (${safeFormatDateTime(info.production_seal.sealed_at)})`
+                : 'Production Epoch Ready To Seal'}
+            </p>
+            <p className="text-xs text-[#BDD0E2]">
+              {info?.ledger_invariants
+                ? info.ledger_invariants.healthy
+                  ? 'Live Penny-Exact Ledger Invariants Verified: 0 Negative Balances, 0 Orphaned Payouts.'
+                  : 'Ledger Invariant Alert Detected - Review Cashier And Tournament Ledgers Before Sealing.'
+                : 'Verifies Live Comp, Time, And Tournament Payout Invariants Across The Room.'}
+            </p>
+            {sealStatusMsg && (
+              <p role="status" className="text-xs font-semibold text-[#F2F7FF]">
+                {sealStatusMsg}
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={handleDownloadPayrollCsv}
+              className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Download className="w-4 h-4" />
+              ADP / Gusto Payroll CSV
+            </SatinButton>
+            {isOwner && (
+              <SatinButton
+                variant="primary"
+                size="sm"
+                disabled={sealingEpoch}
+                onClick={handleSealProductionEpoch}
+                className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                {sealingEpoch ? 'Verifying & Sealing...' : 'Seal Production Epoch'}
+              </SatinButton>
+            )}
+          </div>
+        </div>
+      </CobaltSection>
+
       {/* P1 #3: Support Diagnostics Export Bar */}
       <CobaltSection title="Support Diagnostics Bundle">
         <div className="flex flex-wrap items-center justify-between gap-3">

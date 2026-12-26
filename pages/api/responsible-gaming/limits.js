@@ -10,6 +10,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { logAudit } from '../../../src/lib/commander/audit';
 
 const LIMIT_RELAXATION_COOLING_HOURS = 24;
 const LIMIT_FIELDS = [
@@ -231,7 +232,7 @@ async function handleGet(req, res) {
     if (error && error.code !== 'PGRST116') throw error;
 
     const limits = (limitRows || [])[0] || null;
-    const effectiveLimits = limits || {
+    const baseLimits = limits || {
       player_id: canonicalId,
       daily_limit: null,
       weekly_limit: null,
@@ -240,6 +241,13 @@ async function handleGet(req, res) {
       loss_limit: null,
       time_limit_hours: null,
       enabled: false
+    };
+    const timeHours = Number(baseLimits.time_limit_hours);
+    const effectiveLimits = {
+      ...baseLimits,
+      session_duration_limit:
+        Number.isFinite(timeHours) && timeHours > 0 ? Math.round(timeHours * 60) : null,
+      alerts_enabled: Boolean(baseLimits.enabled),
     };
 
     return res.status(200).json({
@@ -273,7 +281,19 @@ async function handleUpdate(req, res) {
 
     const parsed = {};
     for (const [key, label] of fieldSpecs) {
-      const check = parseOptionalLimit(req.body?.[key], label, key === 'time_limit_hours' ? MAX_TIME_LIMIT_HOURS : MAX_MONEY_LIMIT);
+      let rawVal = req.body?.[key];
+      // Cross-origin World Hub RG parity: convert `session_duration_limit` (minutes) -> `time_limit_hours`
+      if (
+        key === 'time_limit_hours' &&
+        (rawVal === undefined || rawVal === null || rawVal === '') &&
+        req.body?.session_duration_limit !== undefined &&
+        req.body?.session_duration_limit !== null &&
+        req.body?.session_duration_limit !== ''
+      ) {
+        const mins = Number(req.body.session_duration_limit);
+        rawVal = Number.isFinite(mins) ? Math.round((mins / 60) * 100) / 100 : req.body.session_duration_limit;
+      }
+      const check = parseOptionalLimit(rawVal, label, key === 'time_limit_hours' ? MAX_TIME_LIMIT_HOURS : MAX_MONEY_LIMIT);
       if (check.error) {
         return res.status(400).json({
           success: false,
@@ -283,7 +303,12 @@ async function handleUpdate(req, res) {
       parsed[key] = check.value;
     }
 
-    const enabled = req.body?.enabled !== undefined ? Boolean(req.body.enabled) : true;
+    const enabled =
+      req.body?.enabled !== undefined
+        ? Boolean(req.body.enabled)
+        : req.body?.alerts_enabled !== undefined
+          ? Boolean(req.body.alerts_enabled)
+          : true;
 
     let targetPlayerId = null;
     let targetMemberId = null;
@@ -368,9 +393,30 @@ async function handleUpdate(req, res) {
 
     if (error) throw error;
 
+    await logAudit({
+      venue_id: caller.mode === 'staff' ? caller.staff?.venue_id || null : null,
+      staff_id: caller.mode === 'staff' ? caller.staff?.id || null : null,
+      user_id: caller.mode === 'player' ? caller.user?.id : caller.staff?.user_id || null,
+      action: 'responsible_gaming_limits_updated',
+      category: 'compliance',
+      target_type: 'spending_limits',
+      target_id: targetPlayerId,
+      details: { enabled, has_daily: Boolean(parsed.daily_limit), has_time: Boolean(parsed.time_limit_hours) },
+    }).catch(() => {});
+
+    const updatedHours = Number(limits?.time_limit_hours);
     return res.status(200).json({
       success: true,
-      data: { limits }
+      data: {
+        limits: limits
+          ? {
+              ...limits,
+              session_duration_limit:
+                Number.isFinite(updatedHours) && updatedHours > 0 ? Math.round(updatedHours * 60) : null,
+              alerts_enabled: Boolean(limits.enabled),
+            }
+          : limits,
+      }
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

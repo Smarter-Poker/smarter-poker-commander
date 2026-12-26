@@ -19478,5 +19478,18 @@
   "Void The Add-On First. It Was Taken After This Rebuy": "Anula Primero El Add-On. Se Tomó Después De Esta Recompra",
   "Repeated Receipt Reprints Detected": "Reimpresiones De Recibos Repetidas Detectadas",
   "{{1}} Reprinted {{2}} Receipts Within 24 Hours": "{{1}} Reimprimió {{2}} Recibos En 24 Horas",
-  "Check The Reprinted Receipts Against The Transaction Log": "Compara Los Recibos Reimpresos Con El Registro De Transacciones"
+  "Check The Reprinted Receipts Against The Transaction Log": "Compara Los Recibos Reimpresos Con El Registro De Transacciones",
+  "Production Ledger Seal & FinCEN / Payroll Controls": "Sello Del Libro Mayor De Producción Y Controles FinCEN / Nómina",
+  "ADP / Gusto Payroll CSV": "CSV De Nómina ADP / Gusto",
+  "Seal Production Epoch": "Sellar Época De Producción",
+  "Incident Updated & Member Card Suspended": "Incidente Actualizado Y Tarjeta De Miembro Suspendida",
+  "Tournaments Write": "Escritura De Torneos",
+  "Network Error While Sealing Production Epoch": "Error De Red Al Sellar La Época De Producción",
+  "Production Sealed By {{1}} ({{2}}": "Producción Sellada Por {{1}} ({{2}}",
+  "Live Penny-Exact Ledger Invariants Verified: 0 Negative Balances, 0 Orphaned Payouts": "Invariantes Del Libro Mayor Al Centavo Verificadas En Vivo: 0 Saldos Negativos, 0 Pagos Huérfanos",
+  "Verifying & Sealing": "Verificando Y Sellando",
+  "Incident Saved, But Member Card Suspension Could Not Be Confirmed": "Incidente Guardado, Pero No Se Pudo Confirmar La Suspensión De La Tarjeta De Miembro",
+  "Incident Updated, But Member Card Suspension Could Not Be Confirmed": "Incidente Actualizado, Pero No Se Pudo Confirmar La Suspensión De La Tarjeta De Miembro",
+  "Ledger Invariant Alert Detected - Review Cashier And Tournament Ledgers Before Sealing": "Alerta De Invariante Del Libro Mayor Detectada - Revise Los Libros De Caja Y Torneos Antes De Sellar",
+  "Verifies Live Comp, Time, And Tournament Payout Invariants Across The Room": "Verifica En Vivo Las Invariantes De Cortesías, Tiempo Y Pagos De Torneos En Toda La Sala"
 }

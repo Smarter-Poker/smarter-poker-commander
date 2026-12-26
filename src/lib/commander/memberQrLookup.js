@@ -35,6 +35,10 @@ import {
   parseMobilePassTokenUnverified,
   verifyMobilePassToken,
 } from './mobilePassToken';
+import {
+  isPlayerCardQrTokenFormat,
+  verifyPlayerCardQrToken,
+} from './playerCardQrToken';
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMBEDDED_VENUE_RE = /^(?:CMD|STAFF)-(\d{1,10})-/i;
@@ -164,6 +168,48 @@ export async function lookupVenueMemberByScan(
   const prefixRefusal = assertCardMatchesVenue(token, venueId);
   if (prefixRefusal) {
     return { ok: false, ...prefixRefusal, token };
+  }
+
+  // 0a. Signed rotating Smarter.Poker Player Card QR (`CMDPLR1.<userId>.<window>.<hmac>`)
+  if (isPlayerCardQrTokenFormat(token)) {
+    const verified = verifyPlayerCardQrToken(token);
+    if (!verified.ok) {
+      return {
+        ok: false,
+        status: verified.status,
+        code: verified.code,
+        error: verified.error,
+        token,
+      };
+    }
+    const { data: playerMembers, error: playerErr } = await supabase
+      .from('commander_members')
+      .select('*')
+      .eq('venue_id', venueId)
+      .eq('user_id', verified.userId)
+      .limit(2);
+    if (playerErr) throw playerErr;
+    if (playerMembers?.length > 1) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'AMBIGUOUS_CARD',
+        error: 'Multiple Venue Memberships Linked To This Smarter.Poker Account',
+        token,
+      };
+    }
+    const linkedMember = playerMembers?.[0] || null;
+    if (!linkedMember) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'NOT_FOUND',
+        error: 'Player Is Not Enrolled As A Member At This Club Yet',
+        token,
+        verified_user_id: verified.userId,
+      };
+    }
+    return { ok: true, member: linkedMember, token, auth_kind: 'player_card_qr_v1' };
   }
 
   // 0. Signed rotating mobile pass QR (`CMDV2.<venueId>.<memberId>.<window>.<sig>`)

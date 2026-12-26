@@ -1940,6 +1940,9 @@ test('owner reviews test data and this device’s offline history in the selecte
       { id: 'g1', kind: 'Cash game', label: 'NLH 1/2', state: 'running', unsafe: true },
     ], blocked: true, fingerprint: '0'.repeat(32) } } });
   });
+  await page.evaluate(() => {
+    sessionStorage.setItem('pin_unlock_/commander/system-info', 'true');
+  });
   await page.goto('/commander/system-info');
   await expect(page.locator('#offline-actions')).toContainText(/Cobalt Fixture Room/i);
   await page.getByRole('button', { name: /preview records/i }).click();

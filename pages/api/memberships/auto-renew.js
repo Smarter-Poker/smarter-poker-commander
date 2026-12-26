@@ -11,6 +11,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { CASHIER_VIEW_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isEarnedRewardPlan } from '../../../src/lib/commander/venueRewards';
@@ -172,6 +173,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
 
     if (req.method === 'GET') {
+      if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Membership Auto-Renew')) return;
       const [settingsRes, plansRes, membersRes] = await Promise.all([
         supabase
           .from('commander_venue_settings')

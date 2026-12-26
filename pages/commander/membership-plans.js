@@ -23,7 +23,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { getStaffSession, getStaffData } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -803,12 +803,12 @@ export default function MembershipPlansPage() {
             <MembershipLifecycleAdmin
               venueId={venueId}
               plans={plans}
-              canManage={['owner', 'manager', 'admin'].includes(String(getStaffSession()?.role || '').toLowerCase())}
+              canManage={['owner', 'manager', 'admin'].includes(String(getStaffData()?.role || '').toLowerCase())}
             />
             <div className="mt-4">
               <LoyaltyRulesEditor
                 venueId={venueId}
-                canManage={['owner', 'manager', 'admin'].includes(String(getStaffSession()?.role || '').toLowerCase())}
+                canManage={['owner', 'manager', 'admin'].includes(String(getStaffData()?.role || '').toLowerCase())}
               />
             </div>
             <div className="mt-4">
@@ -816,7 +816,7 @@ export default function MembershipPlansPage() {
             </div>
           </div>
         )}
-        {venueId && !loading && !loadError && ['owner', 'manager', 'admin'].includes(String(getStaffSession()?.role || '').toLowerCase()) && (
+        {venueId && !loading && !loadError && ['owner', 'manager', 'admin'].includes(String(getStaffData()?.role || '').toLowerCase()) && (
           <div className="mb-4">
             <MemberMessagesSettings venueId={venueId} />
           </div>

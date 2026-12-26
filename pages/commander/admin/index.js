@@ -57,6 +57,7 @@ const API_KEY_PERMISSIONS = [
   { id: 'games:read', label: 'Games Read' },
   { id: 'games:write', label: 'Games Write' },
   { id: 'tournaments:read', label: 'Tournaments Read' },
+  { id: 'tournaments:write', label: 'Tournaments Write' },
   { id: 'members:read', label: 'Members Read' },
   { id: 'displays:read', label: 'Displays Read' },
   { id: 'reports:read', label: 'Reports Read' },
@@ -976,7 +977,7 @@ export default function AdminDashboard() {
         csvCell(log.status || 'success'),
       ].join(','));
     }
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

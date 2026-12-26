@@ -141,6 +141,25 @@ test('Table Tablet 1-Tap Claim, Fleet Tools, Glare Dimmer, Hands-Free Dealer Pus
 
     if (url.includes('/api/commander/dealer/device-token') && method === 'POST') {
       const body = JSON.parse(route.request().postData() || '{}');
+      if (body.action === 'fleet_pairing_sheet') {
+        const expiresAt = new Date(Date.now() + 900_000).toISOString();
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: true,
+            data: {
+              expires_at: expiresAt,
+              tables: [1, 2].map((tableNum) => ({
+                table_number: tableNum,
+                pairing_code: `cmdpair_e2e_table_${tableNum}_signed`,
+                pairing_url: `http://127.0.0.1:3199/commander/tablet/${tableNum}?venue=${VENUE}&pair=cmdpair_e2e_table_${tableNum}_signed`,
+                expires_at: expiresAt,
+              })),
+            },
+          }),
+        });
+      }
       if (body.action === 'claim_table' && Number(body.table_number) === 1) {
         claimCalled = true;
         return route.fulfill({

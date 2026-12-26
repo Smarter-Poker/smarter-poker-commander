@@ -13,7 +13,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
+import { CASHIER_VIEW_ROLES, MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { logAction } from '../../../src/lib/commander/audit';
 import { normalizePromoCode } from '../../../src/lib/commander/membershipLifecycle';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
@@ -87,6 +87,7 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Promo Code')) return;
 
     if (req.method === 'GET') {
+      if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Membership Promo Codes')) return;
       const [codesRes, redRes] = await Promise.all([
         db().from('commander_membership_promo_codes').select('*').eq('venue_id', venueId)
           .order('created_at', { ascending: false }).limit(200),

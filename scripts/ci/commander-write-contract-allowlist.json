@@ -15,11 +15,6 @@
       "id": "pages/api/webhooks/stripe/events.js commander_subscriptions.tier 'free'",
       "verdict": "false_positive",
       "reason": "The write is `resolvedTier === 'free' ? effectivePaidTier : resolvedTier`, so 'free' never reaches it. 'free' is only for poker_venues.commander_tier."
-    },
-    {
-      "id": "vendor/commander-shared/src/lib/gates/premiumFeatureGate.js diamond_transactions.type missing",
-      "verdict": "real",
-      "reason": "Only reached when the deduct RPC errors; the unlock is then not logged. Vendored: fix in commander-shared first (CLAUDE.md 3.5)."
     }
   ]
 }

@@ -14,6 +14,11 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
+import {
+  refuseIfDayClosed,
+  transactionDayIsClosed,
+  CLOSED_DAY_VOID_MESSAGE,
+} from '../../../src/lib/commander/closedDayGuard';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GIFT_CODE_RE = /^[A-Z0-9-]{6,32}$/;
@@ -78,13 +83,62 @@ export default async function handler(req, res) {
 
     if (action === 'issue') {
       if (denyUnlessRole(res, staff, CASHIER_ROLES, 'Issue Gift Membership')) return;
+      if (await refuseIfDayClosed(db, res, venueId)) return;
       const planId = typeof body.plan_id === 'string' ? body.plan_id.trim() : '';
       if (!UUID_RE.test(planId)) {
         return res.status(400).json({ success: false, error: 'A Valid Membership Plan Is Required' });
       }
-      const price = Number(body.amount_paid ?? body.price);
+      // Derive authoritative plan price server-side from commander_membership_plans
+      const { data: planRow, error: planErr } = await db
+        .from('commander_membership_plans')
+        .select('id, name, tier, price_daily, price_weekly, price_monthly, price_yearly, is_active')
+        .eq('venue_id', venueId)
+        .eq('id', planId)
+        .maybeSingle();
+      if (planErr) throw planErr;
+      if (!planRow || planRow.is_active === false) {
+        return res.status(404).json({ success: false, error: 'Active Membership Plan Not Found At This Venue' });
+      }
+      const billingCycle = String(body.billing_cycle || '').trim().toLowerCase();
+      const cyclePriceMap = {
+        daily: Number(planRow.price_daily),
+        weekly: Number(planRow.price_weekly),
+        monthly: Number(planRow.price_monthly),
+        yearly: Number(planRow.price_yearly),
+        annual: Number(planRow.price_yearly),
+      };
+      const configuredPrices = [
+        planRow.price_monthly,
+        planRow.price_yearly,
+        planRow.price_weekly,
+        planRow.price_daily,
+      ]
+        .map((n) => Number(n))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      const authoritativeDefault =
+        Number.isFinite(cyclePriceMap[billingCycle]) && cyclePriceMap[billingCycle] > 0
+          ? cyclePriceMap[billingCycle]
+          : configuredPrices[0];
+
+      const clientPrice =
+        body.amount_paid !== undefined || body.price !== undefined
+          ? Number(body.amount_paid ?? body.price)
+          : authoritativeDefault;
+      const isManagerRole = MANAGER_ROLES.includes(String(staff.role || '').toLowerCase());
+      let price = authoritativeDefault;
+      if (Number.isFinite(clientPrice) && clientPrice >= 0 && clientPrice <= 1_000_000) {
+        const matchesConfiguredTier = configuredPrices.some((p) => Math.abs(p - clientPrice) < 0.005);
+        if (matchesConfiguredTier || isManagerRole || !Number.isFinite(authoritativeDefault)) {
+          price = clientPrice;
+        } else {
+          return res.status(403).json({
+            success: false,
+            error: 'Custom Gift Membership Pricing Requires Manager Authority',
+          });
+        }
+      }
       if (!Number.isFinite(price) || price < 0 || price > 1_000_000) {
-        return res.status(400).json({ success: false, error: 'A Valid Price Is Required' });
+        return res.status(400).json({ success: false, error: 'A Valid Plan Price Is Required' });
       }
       const method = typeof body.payment_method === 'string' && body.payment_method.trim()
         ? body.payment_method.trim().slice(0, 40)
@@ -120,20 +174,22 @@ export default async function handler(req, res) {
       if (error) {
         return res.status(400).json({ success: false, error: error.message || 'Could Not Issue Gift Membership' });
       }
-      recordStaffAction(db, {
-        venueId,
+      recordStaffAction({
         staff,
+        req,
         action: 'membership_gift_issued',
         category: 'cashier',
         targetType: 'gift_pass',
         targetId: data?.gift_pass?.id || giftCode,
-        details: { gift_code: giftCode, plan_id: planId, amount_paid: price },
+        message: `Issued Gift Membership Pass ${giftCode}`,
+        metadata: { gift_code: giftCode, plan_id: planId, amount_paid: price },
       }).catch(() => {});
       return sendOk(res, data);
     }
 
     if (action === 'redeem') {
       if (denyUnlessRole(res, staff, CASHIER_ROLES, 'Redeem Gift Membership')) return;
+      if (await refuseIfDayClosed(db, res, venueId)) return;
       const giftCode = typeof body.gift_code === 'string' ? body.gift_code.trim().toUpperCase() : '';
       const memberId = typeof body.member_id === 'string' ? body.member_id.trim() : '';
       if (!GIFT_CODE_RE.test(giftCode) || !UUID_RE.test(memberId)) {
@@ -158,46 +214,74 @@ export default async function handler(req, res) {
       if (error) {
         return res.status(400).json({ success: false, error: error.message || 'Could Not Redeem Gift Membership' });
       }
-      recordStaffAction(db, {
-        venueId,
+      recordStaffAction({
         staff,
+        req,
         action: 'membership_gift_redeemed',
         category: 'cashier',
         targetType: 'member',
         targetId: memberId,
-        details: { gift_code: giftCode, expires_at: data?.expires_at || null },
+        message: `Redeemed Gift Membership Pass ${giftCode}`,
+        metadata: { gift_code: giftCode, expires_at: data?.expires_at || null },
       }).catch(() => {});
       return sendOk(res, data);
     }
 
     if (action === 'void') {
       if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Void Gift Membership')) return;
+      if (await refuseIfDayClosed(db, res, venueId)) return;
       const id = typeof body.id === 'string' ? body.id.trim() : '';
       if (!UUID_RE.test(id)) {
         return res.status(400).json({ success: false, error: 'A Valid Gift Pass ID Is Required' });
       }
-      const { data, error } = await db
+      const { data: existingPass, error: existingErr } = await db
         .from('commander_membership_gift_passes')
-        .update({ status: 'voided', voided_at: new Date().toISOString() })
+        .select('id, venue_id, gift_code, status, amount_paid, payment_method, created_at')
         .eq('id', id)
         .eq('venue_id', venueId)
-        .eq('status', 'issued')
-        .select('id, gift_code, status, voided_at')
         .maybeSingle();
-      if (error) throw error;
-      if (!data) {
+      if (existingErr) throw existingErr;
+      if (!existingPass || existingPass.status !== 'issued') {
         return res.status(404).json({ success: false, error: 'Active Unredeemed Gift Pass Not Found' });
       }
-      recordStaffAction(db, {
-        venueId,
+      if (existingPass.created_at && (await transactionDayIsClosed(db, venueId, existingPass.created_at))) {
+        return res.status(409).json({
+          success: false,
+          code: 'DAY_CLOSED',
+          error: CLOSED_DAY_VOID_MESSAGE,
+        });
+      }
+      const reason = typeof body.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 240)
+        : 'Manager Voided Unredeemed Gift Membership';
+      const { data: voidResult, error: voidErr } = await db.rpc('commander_void_membership_gift_pass', {
+        p_venue: venueId,
+        p_pass_id: id,
+        p_actor: staff.id,
+        p_actor_name: staff.display_name || staff.name || 'Manager',
+        p_reason: reason,
+      });
+      if (voidErr) {
+        return res.status(400).json({ success: false, error: voidErr.message || 'Could Not Void Gift Pass' });
+      }
+      recordStaffAction({
         staff,
+        req,
         action: 'membership_gift_voided',
         category: 'cashier',
         targetType: 'gift_pass',
         targetId: id,
-        details: { gift_code: data.gift_code },
+        message: `Voided Gift Membership Pass ${existingPass.gift_code}`,
+        metadata: {
+          gift_code: existingPass.gift_code,
+          reason,
+          reversal_tx_id: voidResult?.reversal_transaction_id || null,
+        },
       }).catch(() => {});
-      return sendOk(res, { gift_pass: data });
+      return sendOk(res, {
+        gift_pass: voidResult?.gift_pass || { id, gift_code: existingPass.gift_code, status: 'voided' },
+        reversal_transaction_id: voidResult?.reversal_transaction_id || null,
+      });
     }
 
     return res.status(400).json({ success: false, error: 'Action Must Be Issue, Redeem, Or Void' });

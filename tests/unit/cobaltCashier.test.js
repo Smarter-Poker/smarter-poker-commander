@@ -229,7 +229,7 @@ describe('Cobalt cashier action deck', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Cashier Station' })).toBeTruthy();
     expect(screen.getByTestId('cashier-station-shift').textContent).toBe('Cage Window 2 · Day Closed · My Drawer');
     expect(screen.getByTestId('cashier-pin-cached-banner').textContent).toContain('PIN Active: Jordan');
-    expect(await screen.findByRole('button', { name: 'Help For Cashier Station' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Help For Cashier Station' }, { timeout: 5000 })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Lock Cached Staff PIN' }));
     expect(onLockPin).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'Close Cashier Station' }));

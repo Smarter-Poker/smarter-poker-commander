@@ -18,6 +18,13 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  getExcludedPlayerIdsForVenue,
+  evaluateMemberExclusionRecord,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
+import { isActiveVoluntaryLimit } from '../../../src/lib/commander/rgSuppression';
 
 let _supabase = null;
 function getSupabase() {
@@ -204,8 +211,20 @@ export default async function handler(req, res) {
       const ninetyDaysAgo = new Date(now.getTime() - 90 * 86400000).toISOString();
       const historyStart = new Date(now.getTime() - CHURN_HISTORY_DAYS * 86400000).toISOString();
 
-      // Fetch BOTH app player sessions AND card-scanned club member table sessions
-      const [playerSessionsRes, tableSessionsRes, membersRes, outreachRes] = await Promise.all([
+      // Fail-closed Responsible Gaming self-exclusion & voluntary limit suppression
+      let excludedSet;
+      try {
+        excludedSet = new Set((await getExcludedPlayerIdsForVenue(sb, venue_id)).map(String));
+      } catch (exclErr) {
+        console.error('[ai/churn-prediction] Self-exclusion lookup failed:', exclErr?.message || exclErr);
+        return res.status(503).json({
+          success: false,
+          error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
+        });
+      }
+
+      // Fetch BOTH app player sessions AND card-scanned club member table sessions + voluntary RG limits
+      const [playerSessionsRes, tableSessionsRes, membersRes, outreachRes, limitsRes] = await Promise.all([
         readAllRows(() => sb.from('commander_player_sessions')
           .select('player_id, check_in_at, total_time_minutes, total_buyin')
           .eq('venue_id', venue_id)
@@ -217,7 +236,7 @@ export default async function handler(req, res) {
           .gte('started_at', historyStart)
           .order('started_at', { ascending: false })),
         readAllRows(() => sb.from('commander_members')
-          .select('id, user_id, first_name, last_name, phone, email, membership_tier')
+          .select('id, user_id, first_name, last_name, phone, email, membership_tier, membership_status, notes')
           .eq('venue_id', venue_id)
           .order('id', { ascending: true })),
         sb.from('commander_activity_log')
@@ -227,12 +246,26 @@ export default async function handler(req, res) {
           .gte('created_at', ninetyDaysAgo)
           .order('created_at', { ascending: false })
           .limit(1000),
+        readAllRows(() => sb.from('commander_spending_limits')
+          .select('player_id, member_id, enabled, cooling_off_enabled, daily_limit, weekly_limit, monthly_limit, session_limit, loss_limit, time_limit_hours')
+          .eq('enabled', true)
+          .order('player_id', { ascending: true })),
       ]);
 
       if (playerSessionsRes.error) throw playerSessionsRes.error;
       if (tableSessionsRes.error) throw tableSessionsRes.error;
       if (membersRes.error) throw membersRes.error;
       if (outreachRes.error) throw outreachRes.error;
+
+      const voluntaryLimitIds = new Set();
+      if (!limitsRes.error && Array.isArray(limitsRes.data)) {
+        for (const lr of limitsRes.data) {
+          if (isActiveVoluntaryLimit(lr)) {
+            if (lr.player_id) voluntaryLimitIds.add(String(lr.player_id));
+            if (lr.member_id) voluntaryLimitIds.add(String(lr.member_id));
+          }
+        }
+      }
 
       const playerSessions = Array.isArray(playerSessionsRes.data) ? playerSessionsRes.data : [];
       const tableSessions = Array.isArray(tableSessionsRes?.data) ? tableSessionsRes.data : [];
@@ -341,11 +374,21 @@ export default async function handler(req, res) {
 
       const predictions = [];
       for (const entity of entityMap.values()) {
+        if (entity.player_id && (excludedSet.has(String(entity.player_id)) || voluntaryLimitIds.has(String(entity.player_id)))) {
+          continue;
+        }
+        if (entity.member_id && (excludedSet.has(String(entity.member_id)) || voluntaryLimitIds.has(String(entity.member_id)))) {
+          continue;
+        }
+        const member = entity.member_id ? memberById.get(String(entity.member_id)) : null;
+        if (member && (isLawfullyErasedMember(member) || evaluateMemberExclusionRecord({ member }).excluded)) {
+          continue;
+        }
+
         const scored = computePlayerChurnRisk(entity.sessions, now);
         if (!scored) continue;
 
         const profile = entity.player_id ? profileMap.get(String(entity.player_id)) : null;
-        const member = entity.member_id ? memberById.get(String(entity.member_id)) : null;
         const memberFullName = member
           ? [member.first_name, member.last_name].filter(Boolean).join(' ').trim()
           : '';

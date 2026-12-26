@@ -157,13 +157,22 @@ const COMMANDER_JSON_LD = {
   url: 'https://smarter.poker/commander',
   applicationCategory: 'BusinessApplication',
   operatingSystem: 'Web, iOS, Android, macOS, Windows',
-  description:
-    'Free poker room management software for live venues, charity events and home games: digital waitlist, table tracking, tournament clock with Hendon Mob export, SMS and push seat alerts, promotions, comps and analytics.',
-  offers: {
-    '@type': 'Offer',
-    price: '0',
-    priceCurrency: 'USD',
-  },
+  description: COMMANDER_FREE_MODE
+    ? 'Free poker room management software for live venues, charity events and home games: digital waitlist, table tracking, tournament clock with Hendon Mob export, SMS and push seat alerts, promotions, comps and analytics.'
+    : 'Poker room management software for live venues, charity events and home games: digital waitlist, table tracking, tournament clock with Hendon Mob export, SMS and push seat alerts, promotions, comps and analytics. Start your first month for $1.',
+  offers: COMMANDER_FREE_MODE
+    ? {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'USD',
+      }
+    : {
+        '@type': 'AggregateOffer',
+        lowPrice: '49',
+        highPrice: '299',
+        offerCount: 3,
+        priceCurrency: 'USD',
+      },
   publisher: {
     '@type': 'Organization',
     name: 'Smarter Software Inc.',

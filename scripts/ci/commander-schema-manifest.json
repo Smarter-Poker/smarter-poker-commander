@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
-  "generatedAt": "2026-12-24",
-  "tableCount": 174,
-  "rpcCount": 155,
+  "generatedAt": "2026-12-26",
+  "tableCount": 176,
+  "rpcCount": 160,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -1885,7 +1885,10 @@
       "status": "string",
       "target_tournament_id": "string | null",
       "ticket_value_cents": "number",
-      "venue_id": "number"
+      "venue_id": "number",
+      "metadata": "Json",
+      "player_id": "string | null",
+      "voucher_code": "string | null"
     },
     "commander_seat_preferences": {
       "away_from_tv": "boolean | null",
@@ -2544,7 +2547,14 @@
       "updated_at": "string | null",
       "updated_by": "string | null",
       "venue_id": "number",
-      "venue_type": "string | null"
+      "venue_type": "string | null",
+      "club_bylaws_text": "string | null",
+      "club_code": "string | null",
+      "production_sealed_at": "string | null",
+      "production_sealed_by": "string | null",
+      "required_waiver_version": "string | null",
+      "stream_likeness_required": "boolean",
+      "twilio_phone_number": "string | null"
     },
     "commander_waitlist": {
       "accept_split": "boolean | null",
@@ -3346,6 +3356,33 @@
       "received_at": "string",
       "received_by": "string",
       "transaction_id": "string",
+      "venue_id": "number"
+    },
+    "commander_sms_opt_outs": {
+      "id": "string",
+      "last_keyword": "string",
+      "opted_in_at": "string | null",
+      "opted_out": "boolean",
+      "opted_out_at": "string | null",
+      "phone_digits10": "string",
+      "source": "string",
+      "updated_at": "string",
+      "venue_id": "number | null"
+    },
+    "commander_tournament_chop_agreements": {
+      "agreement_hash": "string",
+      "approved_by_name": "string | null",
+      "approved_by_staff_id": "string | null",
+      "created_at": "string",
+      "deal_method": "string",
+      "distributable_pool": "number",
+      "id": "string",
+      "left_to_play_amount": "number",
+      "locked_at": "string | null",
+      "payout_vector": "Json",
+      "player_consents": "Json",
+      "status": "string",
+      "tournament_id": "string",
       "venue_id": "number"
     }
   },
@@ -4767,6 +4804,53 @@
         "p_venue",
         "p_transactions",
         "p_actor"
+      ]
+    },
+    "commander_apply_knockout_bounty": {
+      "params": [
+        "p_busted_entry_id",
+        "p_busted_head",
+        "p_cash",
+        "p_default_eliminator_head",
+        "p_eliminator_entry_id",
+        "p_to_head",
+        "p_tournament_id"
+      ]
+    },
+    "commander_kiosk_register_tournament": {
+      "params": [
+        "p_member_id",
+        "p_player_id",
+        "p_player_name",
+        "p_player_phone",
+        "p_receipt_code",
+        "p_tournament_id",
+        "p_venue_id"
+      ]
+    },
+    "commander_reverse_knockout_bounty": {
+      "params": [
+        "p_cash",
+        "p_default_eliminator_head",
+        "p_eliminator_entry_id",
+        "p_restored_entry_id",
+        "p_restored_head",
+        "p_to_head",
+        "p_tournament_id"
+      ]
+    },
+    "commander_verify_venue_ledger_invariants": {
+      "params": [
+        "p_venue"
+      ]
+    },
+    "commander_void_membership_gift_pass": {
+      "params": [
+        "p_actor",
+        "p_actor_name",
+        "p_pass_id",
+        "p_reason",
+        "p_venue"
       ]
     }
   }
