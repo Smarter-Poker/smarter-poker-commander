@@ -82,7 +82,7 @@ export function escapeCsvCell(val) {
   if (val === null || val === undefined) return '';
   const raw = String(val);
   let safe = raw;
-  if (/^[=+\-@\t\r]/.test(safe)) {
+  if (/^\s*[=+\-@\t\r]/.test(safe)) {
     safe = `'${safe}`;
   }
   if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== raw) {

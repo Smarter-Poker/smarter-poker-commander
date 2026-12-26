@@ -13,6 +13,9 @@ import { savedDeskRedemptionTimeMinutes } from '../../../src/lib/commander/compR
 import { checkCompRedemptionEligibility } from '../../../src/lib/commander/compRedemptionGuard';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 import { canDo, denyUnless } from '../../../src/lib/commander/promotionRoles';
+import { checkDeviceCredential, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
+
+export const MAX_REDEEM_AMOUNT = 10000;
 
 let _supabase = null;
 function getSupabase() {
@@ -37,6 +40,8 @@ export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     res.setHeader('Cache-Control', 'private, no-store');
@@ -94,6 +99,13 @@ async function redeemComps(req, res) {
     const parsedAmount = Number(amount);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       return res.status(400).json({ success: false, error: 'Valid Positive Redemption Amount Required' });
+    }
+    if (parsedAmount > MAX_REDEEM_AMOUNT) {
+      return res.status(400).json({
+        success: false,
+        code: 'AMOUNT_OUT_OF_RANGE',
+        error: `Single Comp Redemption May Not Exceed $${MAX_REDEEM_AMOUNT.toLocaleString()}`,
+      });
     }
 
     // ═══ PATH A: Club Commander Member Redemption Desk (member_id) ═══
@@ -350,14 +362,42 @@ async function redeemComps(req, res) {
     }
 
     let staffId = null;
-    const sessionResult = await verifyStaffSession(req);
-    if (sessionResult.staff) {
-      if (denyUnless(res, sessionResult.staff, 'comp.view')) return;
-      if (String(sessionResult.staff.venue_id) !== String(venue_id)) {
+    const staffRes = await resolveStaffWithOverride(req);
+    if (staffRes.error) {
+      return res.status(staffRes.error.status).json({ success: false, error: staffRes.error.message });
+    }
+    if (staffRes.staff) {
+      if (denyUnless(res, staffRes.staff, 'comp.view')) return;
+      if (String(staffRes.staff.venue_id) !== String(venue_id)) {
         return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
       }
-      staffId = sessionResult.staff.id;
+      staffId = staffRes.staff.id;
     } else {
+      // H-14: Block unverified self-redemption bypass — require a verified paired venue kiosk credential
+      // in addition to the authenticated player's own Bearer JWT!
+      const credHeader = DEVICE_CREDENTIAL_HEADER || 'x-device-credential';
+      const rawKioskToken = req.headers?.[credHeader] ?? req.headers?.['x-device-credential'] ?? req.body?.device_credential ?? '';
+      const kioskToken = Array.isArray(rawKioskToken) ? rawKioskToken[0] : rawKioskToken;
+      if (!kioskToken || typeof kioskToken !== 'string' || !kioskToken.trim()) {
+        return res.status(403).json({
+          success: false,
+          code: 'STAFF_OR_KIOSK_REQUIRED',
+          error: 'Comp Redemption Requires Authorized Staff Or A Paired Venue Kiosk',
+        });
+      }
+      const kioskCheck = await checkDeviceCredential(kioskToken.trim(), getSupabase);
+      if (
+        kioskCheck.error
+        || !kioskCheck.device
+        || kioskCheck.device.kind !== 'kiosk'
+        || String(kioskCheck.device.venue_id) !== String(venue_id)
+      ) {
+        return res.status(403).json({
+          success: false,
+          code: 'INVALID_KIOSK_CREDENTIAL',
+          error: 'Valid Paired Venue Kiosk Credential Required For Self-Service Comp Redemption',
+        });
+      }
       const user = await getUser(req, res);
       if (!user) {
         return res.status(401).json({ success: false, error: 'Authorization Required' });

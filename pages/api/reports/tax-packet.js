@@ -16,7 +16,6 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, DEFAULT_TIME_ZONE, isDateKey, yearOfKey, zonedDayStart } from '../../../src/lib/commander/businessDate';
@@ -102,7 +101,7 @@ export function escapeCsvCell(val) {
   if (val === null || val === undefined) return '';
   const raw = String(val);
   let safe = raw;
-  if (/^[=+\-@\t\r]/.test(safe)) {
+  if (/^\s*[=+\-@\t\r]/.test(safe)) {
     safe = `'${safe}`;
   }
   if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== raw) {

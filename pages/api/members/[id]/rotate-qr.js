@@ -16,7 +16,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { CASHIER_VIEW_ROLES, denyUnlessRole } from '../../../../src/lib/commander/roleGuard';
 import { memberRowFor } from '../../../../src/lib/commander/memberPrivacy';
 import { withIdExpired, venueTodayKey } from '../../../../src/lib/commander/memberIdExpiry';
 import {
@@ -109,12 +109,7 @@ export default async function handler(req, res) {
     }
     const staff = actor.staff;
 
-    if (!hasRole(staff, CASHIER_VIEW_ROLES)) {
-      return res.status(403).json({
-        success: false,
-        error: 'Front Desk, Cashier, Floor, Or Manager Role Required To Replace Member Cards',
-      });
-    }
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Replacing Member Cards')) return;
 
     const rawId = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
     const id = typeof rawId === 'string' ? rawId.trim() : '';
@@ -165,10 +160,10 @@ export default async function handler(req, res) {
     const nextVersion = Math.max(1, Number(existing.card_version) || 1) + 1;
     const actorStaffId = staff.id && UUID_RE.test(String(staff.id)) ? String(staff.id) : null;
 
-    // Generate collision-free replacement QR token
+    // Generate collision-free 64-bit (16-hex) replacement QR token
     let newQr = null;
     for (let attempt = 0; attempt < 5; attempt++) {
-      const candidate = `CMD-${existing.venue_id}-${crypto.randomBytes(4).toString('hex')}`;
+      const candidate = `CMD-${existing.venue_id}-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
       const { data: dupe, error: dupeErr } = await supabase
         .from('commander_members')
         .select('id')

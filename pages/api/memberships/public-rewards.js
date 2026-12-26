@@ -25,6 +25,7 @@ import { nextSeasonReset } from '../../../src/lib/commander/loyaltyAwards';
 import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
 import { loadPlayerRewardActivity } from '../../../src/lib/commander/playerRewardActivity';
 import { checkRgSuppression, stripRewardsEncouragement, stripLadderEncouragement } from '../../../src/lib/commander/rgSuppression';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/publicMemberPassLookup';
 
 const CARD_QR = /^CMD-(\d{1,10})-([A-Za-z0-9]{6,64})$/i;
 const MISS_ENDPOINT = 'public-rewards:fail';
@@ -181,13 +182,13 @@ export default async function handler(req, res) {
       }
       const { data: rows, error: qrErr } = await db
         .from('commander_members')
-        .select('id, venue_id, user_id, first_name')
+        .select('id, venue_id, user_id, first_name, last_name, membership_status, notes')
         .eq('venue_id', venueId)
         .ilike('qr_code', escapeIlikeExact(lookupCode))
         .limit(1);
       if (qrErr) throw qrErr;
       member = rows?.[0] || null;
-      if (!member) {
+      if (!member || isLawfullyErasedMember(member)) {
         await recordCardMiss(venueId);
         return res.status(404).json({ success: false, error: 'Member Card Not Recognized' });
       }
@@ -201,13 +202,13 @@ export default async function handler(req, res) {
       }
       const { data: rows, error: userErr } = await db
         .from('commander_members')
-        .select('id, venue_id, user_id, first_name')
+        .select('id, venue_id, user_id, first_name, last_name, membership_status, notes')
         .eq('venue_id', venueId)
         .eq('user_id', user.id)
         .limit(1);
       if (userErr) throw userErr;
       member = rows?.[0] || null;
-      if (!member) {
+      if (!member || isLawfullyErasedMember(member)) {
         return res.status(404).json({ success: false, error: 'No Linked Membership Found At This Venue' });
       }
     }

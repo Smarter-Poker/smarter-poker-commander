@@ -60,6 +60,21 @@ export function mayCaptureMemberIdDocuments(staff) {
   return hasRole(staff, CASHIER_VIEW_ROLES);
 }
 
+export const LOWER_ROLE_STRIPPED_MEMBER_FIELDS = Object.freeze([
+  'qr_code',
+  'previous_qr_codes',
+  'phone',
+  'email',
+  'date_of_birth',
+  'address',
+  'id_number',
+  'id_number_masked',
+  'comp_balance',
+  'comp_lifetime_earned',
+  'comp_lifetime_redeemed',
+  'notes',
+]);
+
 /** The row as this staff session may see it. Never mutates the input. */
 export function memberRowFor(staff, row) {
   if (!row || typeof row !== 'object') return row;
@@ -94,6 +109,7 @@ export function memberRowFor(staff, row) {
 
   const out = { ...row };
   for (const field of MEMBER_ID_DOCUMENT_FIELDS) delete out[field];
+  for (const field of LOWER_ROLE_STRIPPED_MEMBER_FIELDS) delete out[field];
   return out;
 }
 
@@ -110,6 +126,8 @@ export const MEMBER_SEARCH_CONTACT_FIELDS = Object.freeze([
   'comp_balance',
   'time_balance_minutes',
   'qr_code',
+  'previous_qr_codes',
+  'notes',
   'exclusion_reason',
   'exclusion_expires_at',
 ]);
@@ -125,12 +143,14 @@ export function memberSearchRowFor(staff, row) {
   const out = { ...row };
   for (const field of MEMBER_SEARCH_CONTACT_FIELDS) delete out[field];
   for (const field of MEMBER_ID_DOCUMENT_FIELDS) delete out[field];
+  for (const field of LOWER_ROLE_STRIPPED_MEMBER_FIELDS) delete out[field];
   return out;
 }
 
 export default {
   SUPERVISOR_ONLY_ID_FIELDS,
   MEMBER_ID_DOCUMENT_FIELDS,
+  LOWER_ROLE_STRIPPED_MEMBER_FIELDS,
   maskIdNumber,
   maySeeMemberIdDocuments,
   mayCaptureMemberIdDocuments,

@@ -10,12 +10,12 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardManager } from '../../../src/lib/commander/auth';
-import { MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { resolveAuthorizedGroupVenues, validateRequestedGroupVenues } from '../../../src/lib/commander/groupScope';
 import {
   TITLE31_CASH_IN_TYPES,
   TITLE31_CASH_OUT_TYPES,
@@ -26,7 +26,6 @@ import { isReportable } from '../../../src/lib/commander/w2gRules';
 
 const MAX_VENUES = 25;
 const PAYOUT_TYPES = new Set([...TITLE31_CASH_OUT_TYPES, 'cashout', 'tournament_payout']);
-const SAFE_USER_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 let _supabase = null;
 function getSupabase() {
@@ -226,52 +225,37 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
-    const accessibleIds = new Set([primaryVenueId]);
-
-    // Discover additional venues accessible to this authenticated operator/staff user
-    const resolvedUserId = typeof staff.user_id === 'string' && staff.user_id.trim()
-      ? staff.user_id.trim()
-      : (typeof staff.linked_user_id === 'string' ? staff.linked_user_id.trim() : '');
-    if (resolvedUserId && SAFE_USER_ID_RE.test(resolvedUserId)) {
-      const [staffRowsRes, claimedVenuesRes] = await Promise.all([
-        supabase
-          .from('commander_staff')
-          .select('venue_id')
-          .eq('is_active', true)
-          // 2026-12-10 route audit: a staff row of ANY role used to add its
-          // room, so a manager here who deals or brushes at another room was
-          // sent that room's payout totals and tax flags. Only rooms this
-          // person manages count, the rule resolveAdminScope already uses.
-          .in('role', MANAGER_ROLES)
-          .or(`user_id.eq.${resolvedUserId},linked_user_id.eq.${resolvedUserId}`)
-          .limit(MAX_VENUES),
-        supabase
-          .from('poker_venues')
-          .select('id')
-          .eq('claimed_by', resolvedUserId)
-          .limit(MAX_VENUES),
-      ]);
-
-      if (staffRowsRes.error) {
-        console.warn('[analytics/multi-venue-rollup] Staff venue lookup warning:', staffRowsRes.error.message);
-      } else {
-        for (const r of staffRowsRes.data || []) {
-          const id = Number(r.venue_id);
-          if (Number.isInteger(id) && id > 0) accessibleIds.add(id);
-        }
-      }
-
-      if (claimedVenuesRes.error) {
-        console.warn('[analytics/multi-venue-rollup] Claimed venue lookup warning:', claimedVenuesRes.error.message);
-      } else {
-        for (const r of claimedVenuesRes.data || []) {
-          const id = Number(r.id);
-          if (Number.isInteger(id) && id > 0) accessibleIds.add(id);
-        }
-      }
+    let authorizedVenues;
+    try {
+      authorizedVenues = await resolveAuthorizedGroupVenues(supabase, staff);
+    } catch (scopeErr) {
+      console.error('[analytics/multi-venue-rollup] Scope verification error:', scopeErr?.message || scopeErr);
+      timer.flush();
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Authorized Venues' },
+      });
     }
 
-    const venueIds = Array.from(accessibleIds).slice(0, MAX_VENUES);
+    if (!Array.isArray(authorizedVenues) || authorizedVenues.length === 0) {
+      timer.flush();
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'No Verified Owner Or Active Venue Access Found' },
+      });
+    }
+
+    const requestedCheck = validateRequestedGroupVenues(authorizedVenues, req.query?.venue_ids);
+    if (!requestedCheck.ok) {
+      timer.flush();
+      return res.status(403).json({
+        success: false,
+        error: { code: 'WRONG_VENUE', message: 'One Or More Requested Venues Are Not Authorized For This Account' },
+      });
+    }
+
+    const selectedVenues = requestedCheck.venues.slice(0, MAX_VENUES);
+    const venueIds = selectedVenues.map((v) => Number(v.venue_id ?? v.id)).filter((id) => Number.isInteger(id) && id > 0);
     const since24hIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const since30dIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
 
@@ -281,12 +265,8 @@ export default async function handler(req, res) {
         (error) => ({ data: null, truncated: false, error })
       );
 
-    const [venuesRes, tablesRes, waitlistRes, rotationsRes, cashRes, taxRes] = await Promise.all([
-      supabase
-        .from('poker_venues')
-        .select('id, name, city, state, venue_type')
-        .in('id', venueIds)
-        .limit(MAX_VENUES),
+    const venuesRes = { data: selectedVenues, error: null };
+    const [tablesRes, waitlistRes, rotationsRes, cashRes, taxRes] = await Promise.all([
       safePaged(() =>
         supabase
           .from('commander_tables')

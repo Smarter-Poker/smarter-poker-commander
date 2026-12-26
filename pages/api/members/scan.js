@@ -10,6 +10,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { hasRole, CASHIER_VIEW_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
 import { withIdExpired, venueTodayKey } from '../../../src/lib/commander/memberIdExpiry';
 import {
@@ -249,62 +250,68 @@ export default async function handler(req, res) {
       }
     } catch { /* non-fatal */ }
 
+    const maySeeDeskScanExtras = hasRole(_authResult, CASHIER_VIEW_ROLES) || hasRole(_authResult, MANAGER_ROLES);
+
     let digitalPassUrl = null;
-    try {
-      digitalPassUrl = buildMemberDigitalPassUrl(member) || null;
-    } catch {
-      digitalPassUrl = null;
+    if (maySeeDeskScanExtras) {
+      try {
+        digitalPassUrl = buildMemberDigitalPassUrl(member) || null;
+      } catch {
+        digitalPassUrl = null;
+      }
     }
 
-    // Non-fatal rolling 24h Title 31 / MTL pre-transaction early warning for Cage scans
+    // Non-fatal rolling 24h Title 31 / MTL pre-transaction early warning for Cage/Desk scans ONLY
     let title31Rolling24h = null;
-    try {
-      const fullName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim();
-      if (fullName) {
-        const escapedFullName = fullName.replace(/[\\%_]/g, '\\$&');
-        const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-        const { data: txRows, error: txErr } = await getSupabase()
-          .from('commander_cash_transactions')
-          .select('type, amount, voided_at, player_name, payment_method, notes')
-          .eq('venue_id', effectiveVenueId)
-          .ilike('player_name', escapedFullName)
-          .is('voided_at', null)
-          .gte('created_at', since24h)
-          .limit(500);
-        if (txErr) {
-          console.warn('[members/scan] title31 24h lookup warning:', txErr.message || txErr);
-        } else if (Array.isArray(txRows) && txRows.length > 0) {
-          const CASH_IN_TYPES = new Set(['buy_in', 'buyin', 'add_on', 'addon', 'time_purchase', 'membership']);
-          const CASH_OUT_TYPES = new Set(['cash_out', 'cashout', 'payout']);
-          let totalIn = 0;
-          let totalOut = 0;
-          for (const tx of txRows) {
-            const pm = String(tx?.payment_method || 'cash').toLowerCase();
-            if (pm !== 'cash') continue;
-            const notesUpper = String(tx?.notes || '').toUpperCase();
-            if (notesUpper.includes('[CHIP FILL]') || notesUpper.includes('[TABLE CREDIT]')) continue;
-            const amt = Math.abs(Number(tx?.amount || 0));
-            if (!Number.isFinite(amt) || amt <= 0) continue;
-            const t = String(tx?.type || '').toLowerCase();
-            if (CASH_OUT_TYPES.has(t)) {
-              totalOut += amt;
-            } else if (CASH_IN_TYPES.has(t)) {
-              totalIn += amt;
+    if (maySeeDeskScanExtras) {
+      try {
+        const fullName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim();
+        if (fullName) {
+          const escapedFullName = fullName.replace(/[\\%_]/g, '\\$&');
+          const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+          const { data: txRows, error: txErr } = await getSupabase()
+            .from('commander_cash_transactions')
+            .select('type, amount, voided_at, player_name, payment_method, notes')
+            .eq('venue_id', effectiveVenueId)
+            .ilike('player_name', escapedFullName)
+            .is('voided_at', null)
+            .gte('created_at', since24h)
+            .limit(500);
+          if (txErr) {
+            console.warn('[members/scan] title31 24h lookup warning:', txErr.message || txErr);
+          } else if (Array.isArray(txRows) && txRows.length > 0) {
+            const CASH_IN_TYPES = new Set(['buy_in', 'buyin', 'add_on', 'addon', 'time_purchase', 'membership']);
+            const CASH_OUT_TYPES = new Set(['cash_out', 'cashout', 'payout']);
+            let totalIn = 0;
+            let totalOut = 0;
+            for (const tx of txRows) {
+              const pm = String(tx?.payment_method || 'cash').toLowerCase();
+              if (pm !== 'cash') continue;
+              const notesUpper = String(tx?.notes || '').toUpperCase();
+              if (notesUpper.includes('[CHIP FILL]') || notesUpper.includes('[TABLE CREDIT]')) continue;
+              const amt = Math.abs(Number(tx?.amount || 0));
+              if (!Number.isFinite(amt) || amt <= 0) continue;
+              const t = String(tx?.type || '').toLowerCase();
+              if (CASH_OUT_TYPES.has(t)) {
+                totalOut += amt;
+              } else if (CASH_IN_TYPES.has(t)) {
+                totalIn += amt;
+              }
+            }
+            const maxSide = Math.max(totalIn, totalOut);
+            if (maxSide >= 2000) {
+              title31Rolling24h = {
+                total_in: Math.round(totalIn * 100) / 100,
+                total_out: Math.round(totalOut * 100) / 100,
+                max_side: Math.round(maxSide * 100) / 100,
+                approaching_mtl: maxSide >= 2000,
+                approaching_ctr: maxSide >= 8500,
+              };
             }
           }
-          const maxSide = Math.max(totalIn, totalOut);
-          if (maxSide >= 2000) {
-            title31Rolling24h = {
-              total_in: Math.round(totalIn * 100) / 100,
-              total_out: Math.round(totalOut * 100) / 100,
-              max_side: Math.round(maxSide * 100) / 100,
-              approaching_mtl: maxSide >= 2000,
-              approaching_ctr: maxSide >= 8500,
-            };
-          }
         }
-      }
-    } catch { /* non-fatal */ }
+      } catch { /* non-fatal */ }
+    }
 
     // id_expired by the venue's calendar day (memberIdExpiry.js) so the cage
     // and the door can warn before taking money from an expired ID.

@@ -23,9 +23,16 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { addDaysToKey, businessDateKey, businessDayRange } from '../../../src/lib/commander/businessDate';
 import { logAudit } from '../../../src/lib/commander/audit';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
+import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../src/lib/commander/dualCustody';
+import {
+  checkPlayerSelfExclusion,
+  evaluateMemberExclusionRecord,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
 import {
   CHURN_WINBACK_CAMPAIGN_KIND,
   WINBACK_COOLDOWN_DAYS,
+  WINBACK_DUAL_CUSTODY_THRESHOLD,
   computeReturnAttribution,
   findRecentOutreachForMember,
   isChurnWinbackRow,
@@ -35,6 +42,8 @@ import {
 const ROW_CAP = 50000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{8,200}$/;
+const TOMBSTONE_NOTE_RE = /\[LAWFUL-ERASURE-TOMBSTONE:/i;
 const NOTIFICATION_COLUMNS = 'id, venue_id, player_id, notification_type, channel, title, message, status, sent_at, delivered_at, read_at, created_at, metadata';
 
 let _supabase = null;
@@ -58,7 +67,7 @@ function stripMemberPrefix(raw) {
  * NEVER places an unlinked `commander_members.id` into `commander_notifications.player_id`.
  */
 async function resolveTargetMemberAndProfile(supabase, venueId, validated) {
-  const memberCols = 'id, venue_id, user_id, first_name, last_name, membership_status, comp_balance';
+  const memberCols = 'id, venue_id, user_id, first_name, last_name, membership_status, comp_balance, notes';
   const rawMemberId = stripMemberPrefix(validated.member_id);
   const rawPlayerId = stripMemberPrefix(validated.player_id);
 
@@ -275,6 +284,27 @@ export default async function handler(req, res) {
     }
 
     // POST: Deliver internal in-app win-back offer + optional atomic comp credit + audit log
+    const resolvedActor = await resolveApprovingStaff(req, staff);
+    if (resolvedActor.error) {
+      return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
+    }
+    const actorStaff = resolvedActor.staff;
+
+    const rawIdemHeader = req.headers?.['x-idempotency-key'] ?? req.headers?.['idempotency-key'] ?? req.body?.idempotency_key;
+    const rawIdemVal = Array.isArray(rawIdemHeader) ? rawIdemHeader[0] : rawIdemHeader;
+    let suppliedIdempotencyKey = null;
+    if (rawIdemVal !== undefined && rawIdemVal !== null && String(rawIdemVal).trim() !== '') {
+      const trimmedKey = String(rawIdemVal).trim();
+      if (!IDEMPOTENCY_KEY_RE.test(trimmedKey)) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_IDEMPOTENCY_KEY',
+          error: 'Idempotency Key Must Be 8-200 Safe Characters',
+        });
+      }
+      suppliedIdempotencyKey = trimmedKey;
+    }
+
     const check = validateWinBackOutreachPayload(req.body);
     if (!check.ok) {
       return res.status(400).json({ success: false, error: check.error });
@@ -284,7 +314,7 @@ export default async function handler(req, res) {
     const now = new Date();
     const nowMs = now.getTime();
     const nowIso = now.toISOString();
-    const issuedBy = String(staff.display_name || staff.name || staff.role || 'Manager').trim();
+    const issuedBy = String(actorStaff.display_name || actorStaff.name || actorStaff.role || 'Manager').trim();
 
     const { resolvedMember, resolvedMemberId, linkedUserId } = await resolveTargetMemberAndProfile(
       supabase,
@@ -292,7 +322,96 @@ export default async function handler(req, res) {
       v
     );
 
-    // 1. Enforce 7-day duplicate-outreach cooldown per (venue_id, member_key)
+    // C-14: Block staff self-dealing (neither terminal staff nor approving staff may target themselves)
+    const staffUserIds = new Set(
+      [staff?.user_id, staff?.linked_user_id, actorStaff?.user_id, actorStaff?.linked_user_id]
+        .filter(Boolean)
+        .map((id) => String(id).trim().toLowerCase())
+    );
+    const staffMemberIds = new Set(
+      [staff?.member_id, actorStaff?.member_id]
+        .filter(Boolean)
+        .map((id) => String(id).trim().toLowerCase())
+    );
+    const targetUserCandidates = [linkedUserId, resolvedMember?.user_id, stripMemberPrefix(v.player_id)]
+      .filter(Boolean)
+      .map((id) => String(id).trim().toLowerCase());
+    const targetMemberCandidates = [resolvedMemberId, resolvedMember?.id, stripMemberPrefix(v.member_id)]
+      .filter(Boolean)
+      .map((id) => String(id).trim().toLowerCase());
+
+    if (
+      targetUserCandidates.some((uid) => staffUserIds.has(uid))
+      || targetMemberCandidates.some((mid) => staffMemberIds.has(mid))
+    ) {
+      return res.status(403).json({
+        success: false,
+        code: 'SELF_DEALING_FORBIDDEN',
+        error: 'Staff Members Cannot Issue Win-Back Offers Or Comps To Their Own Account',
+      });
+    }
+
+    // C-14: Fail-closed exclusion, ban, suspension, and lawful-erasure tombstone checks
+    if (resolvedMember) {
+      const notesStr = String(resolvedMember.notes || '');
+      const isTombstoned = TOMBSTONE_NOTE_RE.test(notesStr)
+        || (String(resolvedMember.first_name || '').trim().toUpperCase() === 'REDACTED'
+          && String(resolvedMember.last_name || '').trim().toUpperCase() === 'ERASURE');
+      if (isTombstoned) {
+        return res.status(403).json({
+          success: false,
+          code: 'MEMBER_ERASED',
+          error: 'Cannot Contact Or Credit A Lawfully Erased Member Record',
+        });
+      }
+      const memberVerdict = evaluateMemberExclusionRecord({ member: resolvedMember, nowMs });
+      if (memberVerdict.excluded) {
+        return res.status(403).json({
+          success: false,
+          code: 'SELF_EXCLUDED',
+          error: 'Cannot Send Win-Back Outreach To Self-Excluded, Banned, Or Suspended Member',
+        });
+      }
+    }
+
+    const rgVerdict = await checkPlayerSelfExclusion(supabase, {
+      venueId,
+      playerId: linkedUserId || stripMemberPrefix(v.player_id) || null,
+      memberId: resolvedMemberId || null,
+    });
+    if (rgVerdict.unavailable) {
+      return res.status(503).json({
+        success: false,
+        code: 'EXCLUSION_CHECK_UNAVAILABLE',
+        error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+      });
+    }
+    if (rgVerdict.excluded) {
+      return res.status(403).json({
+        success: false,
+        code: 'SELF_EXCLUDED',
+        error: 'Active Self-Exclusion Or Ban On File - Win-Back Outreach Forbidden',
+      });
+    }
+
+    // C-14: Require two-person manager dual custody above $50 (with solo-owner exception)
+    const approvalMeta = {};
+    if (v.comp_amount > WINBACK_DUAL_CUSTODY_THRESHOLD && v.credit_comp !== false) {
+      if (await refuseWithoutDualCustody(supabase, res, {
+        venueId,
+        amount: v.comp_amount,
+        actorStaff,
+        terminalStaff: staff,
+        req,
+        what: `A Win-Back Comp Credit Over $${WINBACK_DUAL_CUSTODY_THRESHOLD}`,
+        customThreshold: WINBACK_DUAL_CUSTODY_THRESHOLD,
+        approvalOut: approvalMeta,
+      })) {
+        return;
+      }
+    }
+
+    // 1. Enforce Idempotency-Key replay/conflict check + 7-day duplicate-outreach cooldown per (venue_id, member_key)
     const cooldownSinceIso = new Date(nowMs - WINBACK_COOLDOWN_DAYS * DAY_MS).toISOString();
     const recentNotifsRead = await readAllPages(
       () => supabase
@@ -306,6 +425,43 @@ export default async function handler(req, res) {
     const recentVenueWinbacks = (recentNotifsRead.rows || []).filter(
       (row) => row && Number(row.venue_id) === venueId && isChurnWinbackRow(row)
     );
+
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+    const todayKey = businessDateKey(now, timeZone, rolloverHour);
+    const canonicalDedupeTarget = resolvedMemberId || linkedUserId || stripMemberPrefix(v.player_id) || v.player_name;
+    const effectiveIdempotencyKey = suppliedIdempotencyKey
+      ? `churn-winback:${venueId}:${suppliedIdempotencyKey}`
+      : `churn-winback:${venueId}:${canonicalDedupeTarget}:${todayKey}`;
+
+    if (suppliedIdempotencyKey) {
+      const existingByKey = recentVenueWinbacks.find(
+        (row) => row?.metadata?.idempotency_key === effectiveIdempotencyKey
+          || row?.metadata?.client_idempotency_key === suppliedIdempotencyKey
+      );
+      if (existingByKey) {
+        const meta = existingByKey.metadata || {};
+        const sameTarget = String(meta.member_id || meta.player_id || '') === String(resolvedMemberId || linkedUserId || v.player_id || '');
+        const sameAmount = Number(meta.comp_amount || 0) === Number(v.credit_comp !== false ? v.comp_amount : 0);
+        if (!sameTarget || !sameAmount) {
+          return res.status(409).json({
+            success: false,
+            code: 'IDEMPOTENCY_KEY_REUSED',
+            error: 'Idempotency Key Was Already Used For A Different Win-Back Offer',
+          });
+        }
+        return res.status(200).json({
+          success: true,
+          replayed: true,
+          data: {
+            outreach: existingByKey,
+            comp_credited: Boolean(meta.comp_credited),
+            comp_amount: Number(meta.comp_amount) || 0,
+            new_comp_balance: meta.new_comp_balance ?? null,
+          },
+        });
+      }
+    }
+
     const cooldown = findRecentOutreachForMember(recentVenueWinbacks, {
       memberId: resolvedMemberId,
       playerId: v.player_id,
@@ -340,17 +496,6 @@ export default async function handler(req, res) {
           error: 'Club Member Record Not Found At This Venue For Comp Credit',
         });
       }
-      const mStatus = String(resolvedMember.membership_status || 'active').toLowerCase();
-      if (mStatus === 'banned') {
-        return res.status(403).json({ success: false, error: 'Member Is Banned - Cannot Issue Comps' });
-      }
-      if (mStatus === 'suspended') {
-        return res.status(403).json({ success: false, error: 'Membership Is Suspended - Cannot Issue Comps' });
-      }
-
-      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
-      const todayKey = businessDateKey(now, timeZone, rolloverHour);
-      const idempotencyKey = `churn-winback:${venueId}:${resolvedMember.id}:${todayKey}`;
 
       const { data: compResult, error: compErr } = await supabase.rpc('commander_txn_award_comp', {
         p_member_id: resolvedMember.id,
@@ -363,11 +508,11 @@ export default async function handler(req, res) {
         p_type: 'award',
         p_reason: v.offer_title || 'Welcome-Back Offer',
         p_authorized_by: issuedBy,
-        p_authorized_pin: false,
-        p_processed_by: staff.id || null,
+        p_authorized_pin: Boolean(approvalMeta.dual_custody_verified),
+        p_processed_by: actorStaff.id || null,
         p_comp_category: 'cash_bonus',
         p_notes: `Churn Win-Back Offer${v.offer_code ? ` [${v.offer_code}]` : ''}`,
-        p_idempotency_key: idempotencyKey,
+        p_idempotency_key: effectiveIdempotencyKey,
       });
 
       if (compErr) {
@@ -382,6 +527,8 @@ export default async function handler(req, res) {
       creditedCompAmount = v.comp_amount;
       if (compResult?.member && compResult.member.comp_balance !== undefined) {
         newCompBalance = compResult.member.comp_balance;
+      } else if (compResult?.new_balance !== undefined) {
+        newCompBalance = compResult.new_balance;
       } else if (Number.isFinite(Number(resolvedMember.comp_balance))) {
         newCompBalance = Math.round((Number(resolvedMember.comp_balance) + v.comp_amount) * 100) / 100;
       }
@@ -415,7 +562,11 @@ export default async function handler(req, res) {
         comp_credited: compCredited,
         new_comp_balance: newCompBalance,
         issued_by: issuedBy,
-        issued_by_staff_id: staff.id || null,
+        issued_by_staff_id: actorStaff.id || null,
+        idempotency_key: effectiveIdempotencyKey,
+        ...(suppliedIdempotencyKey ? { client_idempotency_key: suppliedIdempotencyKey } : {}),
+        ...(approvalMeta.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}),
+        ...(approvalMeta.approver_id ? { dual_custody_approver_id: approvalMeta.approver_id } : {}),
       },
     };
 
@@ -435,7 +586,7 @@ export default async function handler(req, res) {
     // 4. Write audit log entry into commander_audit_logs
     await writeWinBackAuditLog(supabase, {
       venueId,
-      staff,
+      staff: actorStaff,
       issuedBy,
       targetId: resolvedMemberId || linkedUserId || v.player_id,
       targetName: v.player_name,
@@ -450,6 +601,9 @@ export default async function handler(req, res) {
         comp_credited: compCredited,
         member_id: resolvedMemberId,
         linked_user_id: linkedUserId,
+        idempotency_key: effectiveIdempotencyKey,
+        ...(approvalMeta.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}),
+        ...(approvalMeta.approver_id ? { dual_custody_approver_id: approvalMeta.approver_id } : {}),
       },
       req,
     });

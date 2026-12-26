@@ -6,9 +6,13 @@
  * DELETE /api/commander/high-hands/:id - Delete high hand
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import * as commanderAuth from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
+import { resolveApprovingStaff } from '../../../src/lib/commander/dualCustody';
+
+const { guardStaff } = commanderAuth;
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeHandRank, stripPaidTag, extractProofPhotoTag, attachProofPhotoTag } from '../../../src/lib/commander/handScore';
@@ -67,6 +71,8 @@ export default async function handler(req, res) {
 
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const _g = await guardStaff(req, res); if (!_g) return;
@@ -131,9 +137,15 @@ async function getHighHand(req, res, id, staff) {
   }
 }
 
-async function updateHighHand(req, res, id, staff) {
+async function updateHighHand(req, res, id, terminalStaff) {
   let idem = { active: false, handled: false, commit: async () => {}, fail: async () => {} };
   try {
+    const resolvedActor = await resolveApprovingStaff(req, terminalStaff);
+    if (resolvedActor.error) {
+      return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
+    }
+    const staff = resolvedActor.staff;
+
     const { data: existing, error: getError } = await getSupabase()
       .from('commander_high_hands')
       .select('*')
@@ -145,7 +157,7 @@ async function updateHighHand(req, res, id, staff) {
       return res.status(404).json({ success: false, error: 'High Hand Not Found' });
     }
 
-    if (denyCrossVenue(res, staff, existing, 'High Hand')) return;
+    if (denyCrossVenue(res, terminalStaff, existing, 'High Hand')) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const {
@@ -235,6 +247,16 @@ async function updateHighHand(req, res, id, staff) {
       if (!canDo(staff, 'highhand.pay')) {
         await idem.fail();
         return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Mark High Hand Paid' });
+      }
+      if ('guardCageSecondFactor' in commanderAuth
+          && typeof commanderAuth.guardCageSecondFactor === 'function'
+          && !(await commanderAuth.guardCageSecondFactor(req, res, staff))) {
+        await idem.fail();
+        return;
+      }
+      if (await refuseIfDayClosed(getSupabase(), res, existing.venue_id)) {
+        await idem.fail();
+        return;
       }
 
       const existingNotes = existing.notes || '';

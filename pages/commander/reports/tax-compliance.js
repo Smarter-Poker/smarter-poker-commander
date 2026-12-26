@@ -247,12 +247,11 @@ export default function TaxCompliance() {
       setSummary(asObject(payload.summary));
       setYtdPlayers(asArray(payload.ytd_by_player));
 
-      // Seed payer info from API (with localStorage fallback)
-      let localEin = '';
-      try { localEin = localStorage.getItem(`commander_payer_ein_${staff.venue_id}`) || ''; } catch { /* ignore */ }
+      // L-01: Seed payer info strictly from server API response (never cache plaintext EIN in localStorage)
+      try { localStorage.removeItem(`commander_payer_ein_${staff.venue_id}`); } catch { /* ignore */ }
       setPayerName((prev) => prev || venueInfo.name || staff.venue_name || '');
       setPayerAddress((prev) => prev || venueInfo.address || '');
-      setPayerEin((prev) => prev || venueInfo.payer_ein || localEin || '');
+      setPayerEin((prev) => prev || venueInfo.payer_ein || '');
 
       const drafts = {};
       list.forEach((evt) => { drafts[evt.id] = stripW2gInternalTags(evt.notes || ''); });
@@ -399,7 +398,7 @@ export default function TaxCompliance() {
         return;
       }
       const saved = asObject(apiData(json).venue);
-      if (saved.payer_ein) saveLocalEin(saved.payer_ein);
+      if (saved.payer_ein) setPayerEin(saved.payer_ein);
       setToast({ type: 'success', msg: 'Payer Details Saved' });
     } catch {
       setToast({ type: 'error', msg: 'Could Not Save Payer Details' });
@@ -408,11 +407,8 @@ export default function TaxCompliance() {
     }
   };
 
-  const saveLocalEin = (val) => {
+  const handlePayerEinChange = (val) => {
     setPayerEin(val);
-    if (staff?.venue_id) {
-      try { localStorage.setItem(`commander_payer_ein_${staff.venue_id}`, val); } catch { /* ignore */ }
-    }
   };
 
   const handleGenerate = async (eventId) => {
@@ -1133,7 +1129,7 @@ export default function TaxCompliance() {
                 </label>
                 <label className="text-xs text-[#BDD0E2] space-y-1">
                   <span>Federal EIN (XX-XXXXXXX)</span>
-                  <input value={payerEin} onChange={(e) => saveLocalEin(e.target.value)} placeholder="12-3456789" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+                  <input value={payerEin} onChange={(e) => handlePayerEinChange(e.target.value)} placeholder="12-3456789" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
                 </label>
                 <label className="text-xs text-[#BDD0E2] space-y-1">
                   <span>Payer Street Address</span>

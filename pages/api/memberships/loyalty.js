@@ -18,7 +18,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { MANAGER_ROLES, SUPERVISOR_ROLES, CASHIER_ROLES } from '../../../src/lib/commander/roleGuard';
+import { MANAGER_ROLES, SUPERVISOR_ROLES, CASHIER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { logAction } from '../../../src/lib/commander/audit';
 import { parseLoyaltySettings, parseStoreItem } from '../../../src/lib/commander/loyaltyRules';
 import { awardReferral } from '../../../src/lib/commander/loyaltyAwards';
@@ -79,16 +79,13 @@ async function getMember(res, venueId, memberId) {
 
 async function post(req, res, staff, venueId) {
   const body = req.body || {};
-  const role = String(staff.role || '').toLowerCase();
-  const manager = MANAGER_ROLES.includes(role);
-  const desk = DESK_ROLES.includes(role);
   const action = String(body.action || '');
   const audit = (name, targetId, metadata) => logAction({ action: name, category: 'settings' }, {
     venueId, staffId: staff.id, targetType: 'commander_venue_reward_rules', targetId: String(targetId), metadata, req,
   });
 
   if (action === 'settings') {
-    if (!manager) return res.status(403).json({ success: false, error: 'Manager Role Required' });
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Updating Loyalty Program Settings')) return;
     const expected = body.expected_revision;
     if (typeof expected !== 'string' || !UUID.test(expected)) {
       return res.status(409).json({ success: false, error: 'Set Up The Rewards Program First, Then Refresh' });
@@ -105,7 +102,7 @@ async function post(req, res, staff, venueId) {
   }
 
   if (action === 'store_item' || action === 'store_item_toggle') {
-    if (!manager) return res.status(403).json({ success: false, error: 'Manager Role Required' });
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Managing Loyalty Store Items')) return;
     if (action === 'store_item') {
       const parsed = parseStoreItem(body.item);
       if (parsed.error) return res.status(400).json({ success: false, error: parsed.error });
@@ -129,7 +126,7 @@ async function post(req, res, staff, venueId) {
 
   if (action === 'honor_voucher') {
     // Single-use rewards store voucher: the desk marks it honoured once.
-    if (!desk) return res.status(403).json({ success: false, error: 'Cashier Or Floor Role Required' });
+    if (denyUnlessRole(res, staff, DESK_ROLES, 'Honoring Loyalty Store Vouchers')) return;
     if (!UUID.test(String(body.redemption_id || ''))) return res.status(400).json({ success: false, error: 'Invalid Voucher' });
     const { data, error } = await db().rpc('commander_reward_voucher_honor', {
       p_venue: Number(venueId), p_redemption: body.redemption_id, p_actor: staff.id,
@@ -144,7 +141,7 @@ async function post(req, res, staff, venueId) {
 
   const memberId = String(body.member_id || '');
   if (!UUID.test(memberId)) return res.status(400).json({ success: false, error: 'Member ID Is Required' });
-  if (!desk) return res.status(403).json({ success: false, error: 'Cashier Or Floor Role Required' });
+  if (denyUnlessRole(res, staff, DESK_ROLES, 'Redeeming Or Assigning Loyalty Rewards')) return;
 
   if (action === 'redeem') {
     if (!UUID.test(String(body.item_id || '')) || !UUID.test(String(body.operation_id || ''))) {
@@ -226,6 +223,7 @@ export default async function handler(req, res) {
     if (!venueId) return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Rewards')) return;
     if (req.method === 'POST') return await post(req, res, staff, venueId);
+    if (denyUnlessRole(res, staff, DESK_ROLES, 'Loyalty Program')) return;
     const memberId = String(req.query.member_id || '');
     if (memberId) {
       if (!UUID.test(memberId)) return res.status(400).json({ success: false, error: 'Invalid Member ID' });
