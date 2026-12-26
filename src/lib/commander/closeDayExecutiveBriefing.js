@@ -10,8 +10,6 @@
  *     Net Revenue, Table-Hours, Tournament Entries, Comps, Promo Escrow Balance, and
  *     Ledger Invariant Status.
  */
-import crypto from 'node:crypto';
-import { deriveSessionSubkey } from './auth';
 import {
   DEFAULT_ACCOUNTS,
   buildAccountingJournalLines,
@@ -20,6 +18,30 @@ import {
 } from './accountingExport';
 
 export const EXECUTIVE_ZBRIEF_SUBKEY_LABEL = 'executive-zbrief-v1';
+
+function getServerNodeCrypto() {
+  if (typeof window !== 'undefined') return null;
+  if (typeof process !== 'undefined' && typeof process.getBuiltinModule === 'function') {
+    return process.getBuiltinModule('node:crypto') || null;
+  }
+  return null;
+}
+
+function browserPreviewDigestHex(input) {
+  // Pure deterministic 12-hex preview digest for client-side pre-close UI preview only;
+  // authoritative VER-ZBRIEF-* signatures are always HMAC-SHA256 signed on the server.
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  const str = String(input || '');
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= ch + ((i & 0xff) << 1);
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return (h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0')).slice(0, 12);
+}
 
 const TOURNAMENT_POOL_ESCROW_ACCOUNT = Object.freeze({
   key: 'tournamentPrizePoolEscrow',
@@ -37,22 +59,18 @@ function fromCents(cents) {
   return Math.round(Number(cents) || 0) / 100;
 }
 
-function resolveZBriefKey(explicitSecret) {
-  if (explicitSecret) {
-    return crypto
-      .createHmac('sha256', String(explicitSecret))
-      .update(`subkey|${EXECUTIVE_ZBRIEF_SUBKEY_LABEL}`, 'utf8')
-      .digest();
-  }
-  try {
-    return deriveSessionSubkey(EXECUTIVE_ZBRIEF_SUBKEY_LABEL);
-  } catch {
-    const fallback = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || 'commander-zbrief-fallback';
-    return crypto
-      .createHmac('sha256', String(fallback))
-      .update(`subkey|${EXECUTIVE_ZBRIEF_SUBKEY_LABEL}`, 'utf8')
-      .digest();
-  }
+function resolveZBriefKey(nodeCrypto, explicitSecret) {
+  const baseSecret =
+    explicitSecret
+    || process.env.COMMANDER_SESSION_SECRET
+    || process.env.SUPABASE_JWT_SECRET
+    || process.env.SUPABASE_SERVICE_ROLE_KEY
+    || process.env.SUPABASE_SECRET_KEY
+    || 'commander-zbrief-fallback';
+  return nodeCrypto
+    .createHmac('sha256', String(baseSecret))
+    .update(`subkey|${EXECUTIVE_ZBRIEF_SUBKEY_LABEL}`, 'utf8')
+    .digest();
 }
 
 /**
@@ -230,11 +248,14 @@ export function buildOwnerExecutiveZBriefing({
     inv: invariantStatus,
   };
 
-  const key = resolveZBriefKey(signingSecret);
-  const hmacHex = crypto
-    .createHmac('sha256', key)
-    .update(JSON.stringify(canonical), 'utf8')
-    .digest('hex');
+  const canonicalJson = JSON.stringify(canonical);
+  const nodeCrypto = getServerNodeCrypto();
+  const hmacHex = nodeCrypto
+    ? nodeCrypto
+        .createHmac('sha256', resolveZBriefKey(nodeCrypto, signingSecret))
+        .update(canonicalJson, 'utf8')
+        .digest('hex')
+    : browserPreviewDigestHex(canonicalJson);
   const verificationCode = `VER-ZBRIEF-${hmacHex.slice(0, 12).toUpperCase()}`;
 
   const fmtUsd = (c) => {
