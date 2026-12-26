@@ -4,9 +4,10 @@
  * The Daily, venue and league reports and the exports read stored days, and
  * for months the only thing that stored one was a manager pressing Refresh:
  * the scheduled job asked poker_venues for a column it does not have, took the
- * error for "no venues", and answered 200.
+ * error for "no venues", and answered 200. This one asks the activity itself
+ * which venues there are.
  *
- * Runs inside /api/internal/cage-reconciliation. For every real venue it
+ * Runs inside /api/internal/cage-reconciliation. For every venue it
  * stores the last finished business day, and any day in the look-back that had
  * activity and has no stored row, so a missed night repairs itself. The
  * figures are rollUpVenueDay's (pages/api/analytics/daily.js), the same ones
@@ -51,16 +52,10 @@ export async function runNightlyAnalyticsRollup(db, {
       if (!stamps.has(venueId)) stamps.set(venueId, []);
       stamps.get(venueId).push(at);
     }
-    if (stamps.size === 0) return report;
-
-    const ids = [...stamps.keys()];
-    const { data: venues, error: venuesError } = await db.from('poker_venues').select('id, is_sandbox').in('id', ids);
-    if (venuesError) throw venuesError;
-    const real = (venues || []).filter((v) => v.is_sandbox !== true).map((v) => v.id);
-    report.venues = real.length;
+    report.venues = stamps.size;
 
     const work = [];
-    for (const venueId of real) {
+    for (const venueId of stamps.keys()) {
       try {
         const { timeZone, rolloverHour } = await contextFor(db, venueId);
         const today = businessDateKey(now, timeZone, rolloverHour);

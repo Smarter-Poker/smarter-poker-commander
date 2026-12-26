@@ -34,18 +34,17 @@ function database(tables, broken = null) {
     return q;
   } };
 }
-const rooms = [{ id: 1996, is_sandbox: false }, { id: 3712, is_sandbox: true }];
 const at = (id, venue_id, column, stamp) => ({ id, venue_id, [column]: stamp });
 const run = async (tables, options = {}) => {
   const stored = [];
-  const report = await runNightlyAnalyticsRollup(database({ poker_venues: rooms, ...tables }, options.broken), {
+  const report = await runNightlyAnalyticsRollup(database(tables, options.broken), {
     now: NOW, contextFor, rollUpDay: async (_db, job) => { stored.push(`${job.venueId} ${job.date}`); }, ...options,
   });
   return { report, stored };
 };
 
 describe('the nightly rollup of commander_analytics_daily', () => {
-  it('stores last night, repairs a missed day, and leaves stored, running and sandbox days alone', async () => {
+  it('stores last night, repairs a missed day, and leaves stored and running days alone', async () => {
     const { report, stored } = await run({
       commander_player_sessions: [
         at('a', 1996, 'check_in_at', '2026-12-23T02:00:00.000Z'), // the 22nd, never stored
@@ -53,11 +52,11 @@ describe('the nightly rollup of commander_analytics_daily', () => {
         at('c', 1996, 'check_in_at', '2026-12-26T08:00:00.000Z'), // 02:00 on the 26th is still the 25th
         at('d', 1996, 'check_in_at', '2026-12-26T11:05:00.000Z'), // today is not finished
       ],
-      commander_cash_transactions: [at('e', 3712, 'created_at', '2026-12-25T20:00:00.000Z')],
+      commander_cash_transactions: [at('e', 3710, 'created_at', '2026-12-25T20:00:00.000Z'), at('f', null, 'created_at', '2026-12-25T20:00:00.000Z')],
       commander_analytics_daily: [{ venue_id: 1996, date: '2026-12-23' }],
     });
-    expect(stored).toEqual(['1996 2026-12-25', '1996 2026-12-22']);
-    expect(report).toMatchObject({ ok: true, venues: 1, days_stored: 2, days_left: 0, errors: [] });
+    expect(stored).toEqual(['1996 2026-12-25', '3710 2026-12-25', '1996 2026-12-22']);
+    expect(report).toMatchObject({ ok: true, venues: 2, days_stored: 3, days_left: 0, errors: [] });
   });
 
   it('every source of activity makes a day', async () => {
@@ -69,7 +68,7 @@ describe('the nightly rollup of commander_analytics_daily', () => {
 
   it('a read that fails is a failed run, never "no venues"', async () => {
     const tables = { commander_player_sessions: [at('a', 1996, 'check_in_at', '2026-12-25T20:00:00.000Z')] };
-    for (const broken of ['poker_venues', 'commander_player_sessions', 'commander_analytics_daily']) {
+    for (const broken of ['commander_player_sessions', 'commander_analytics_daily']) {
       const { report } = await run(tables, { broken });
       expect(report.ok, broken).toBe(false);
       expect(report.errors[0].error, broken).toContain('does not exist');
