@@ -23,7 +23,9 @@ function getSupabase() {
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
-  if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
@@ -112,8 +114,30 @@ async function handleGet(req, res, id) {
     const viewerId = viewer?.id ? String(viewer.id) : null;
     const inSquad = Boolean(viewerId) && (
       String(squad.leader_id) === viewerId
-      || (members || []).some((m) => String(m.player_id) === viewerId)
+      || (squad.created_by && String(squad.created_by) === viewerId)
+      || (members || []).some(
+        (m) =>
+          String(m.player_id) === viewerId &&
+          !['removed', 'declined', 'left'].includes(String(m.member_status || '').toLowerCase())
+      )
     );
+
+    // M-24 / H-36: Private squads require verified creator or member auth on GET
+    if (squad.is_private === true) {
+      if (!viewerId) {
+        return res.status(401).json({
+          success: false,
+          error: { code: 'AUTH_REQUIRED', message: 'Authentication Required To View Private Squad' }
+        });
+      }
+      if (!inSquad) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Only Squad Members May View A Private Squad' }
+        });
+      }
+    }
+
     if (!inSquad) delete squad.invite_code;
 
     const responseBody = {

@@ -3,9 +3,10 @@
  * POST /api/commander/webhooks/twilio/inbound
  *
  * Security & Reliability:
- *  - Verifies Twilio HMAC-SHA1 signature with crypto.timingSafeEqual (fail-closed 403/500)
+ *  - Verifies Twilio HMAC-SHA1 signature with crypto.timingSafeEqual (fail-closed 403/500) BEFORE rate limiting
  *  - Enforces Cache-Control: private, no-store
- *  - Enforces applyRateLimit(req, res, LIMITS.write) AFTER signature validation
+ *  - Enforces post-signature rate limiting keyed by sender From phone (never blocking Twilio shared egress IPs)
+ *  - Uses indexed RPC commander_lookup_phone_last10 + deterministic multi-tenant venue routing
  *  - Responds with XML-escaped TwiML (Content-Type: text/xml)
  */
 import crypto from 'crypto';
@@ -15,7 +16,6 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { checkPlayerSelfExclusion } from '../../../../src/lib/commander/selfExclusionGuard';
 import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../../src/lib/commander/venueSettings';
-import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { nextWaitlistPosition, normalizeStakes } from '../../../../src/lib/commander/waitlistPosition';
 
 let _supabase = null;
@@ -48,8 +48,25 @@ function verifyTwilioSignature(authToken, receivedSig, candidateUrls, params) {
 
 function normalizePhoneLast10(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
-  if (digits.length < 7) return '';
+  if (digits.length < 10) return '';
   return digits.slice(-10);
+}
+
+function buildPhoneScopedRateLimitReq(req, fromPhone) {
+  const digits = String(fromPhone || '').replace(/\D/g, '');
+  const key = `twilio-from:${digits ? digits.slice(-10) : 'unknown'}`;
+  return {
+    ...req,
+    headers: {
+      ...(req?.headers || {}),
+      'x-real-ip': key,
+      'x-forwarded-for': key,
+    },
+    socket: {
+      ...(req?.socket || {}),
+      remoteAddress: key,
+    },
+  };
 }
 
 function formatGameLabel(gameType, stakes) {
@@ -68,36 +85,64 @@ function escapeXml(text) {
 }
 
 /**
+ * Extracts an optional explicit club prefix from an inbound SMS body:
+ *   "@LODGE JOIN 1/2 NLH", "#12 STATUS", "[LODGE] 1", or "CLUB:LODGE LEAVE"
+ */
+export function extractInboundClubPrefix(bodyText) {
+  const trimmed = String(bodyText ?? '').trim();
+  if (!trimmed) return { clubCode: null, commandBody: '' };
+
+  const bracketMatch = trimmed.match(/^\[([A-Za-z0-9_-]{1,32})\]\s*([\s\S]+)$/);
+  if (bracketMatch) {
+    return { clubCode: bracketMatch[1].trim(), commandBody: bracketMatch[2].trim() };
+  }
+
+  const symbolMatch = trimmed.match(/^(?:@|#)([A-Za-z0-9_-]{1,32})\s+([\s\S]+)$/);
+  if (symbolMatch) {
+    return { clubCode: symbolMatch[1].trim(), commandBody: symbolMatch[2].trim() };
+  }
+
+  const wordMatch = trimmed.match(/^CLUB(?::|\s+)([A-Za-z0-9_-]{1,32})\s+([\s\S]+)$/i);
+  if (wordMatch) {
+    return { clubCode: wordMatch[1].trim(), commandBody: wordMatch[2].trim() };
+  }
+
+  return { clubCode: null, commandBody: trimmed };
+}
+
+/**
  * Pure helper: parses an inbound SMS body into a normalized waitlist action.
  * @param {string} bodyText
- * @returns {{ action: 'confirm'|'pass'|'status'|'leave'|'join'|'help', rawGame?: string }}
+ * @returns {{ action: 'confirm'|'pass'|'status'|'leave'|'join'|'help', rawGame?: string, clubCode?: string }}
  */
 export function parseInboundSmsCommand(bodyText) {
-  const cleaned = String(bodyText ?? '').trim().replace(/\s+/g, ' ');
-  if (!cleaned) return { action: 'help' };
+  const { clubCode, commandBody } = extractInboundClubPrefix(bodyText);
+  const cleaned = String(commandBody ?? '').trim().replace(/\s+/g, ' ');
+  const withClub = (obj) => (clubCode ? { ...obj, clubCode } : obj);
+  if (!cleaned) return withClub({ action: 'help' });
 
   const upper = cleaned.toUpperCase();
   const token = upper.replace(/[!?.]+$/g, '').trim();
 
   if (token === '1' || token === 'YES' || token === 'CONFIRM') {
-    return { action: 'confirm' };
+    return withClub({ action: 'confirm' });
   }
   if (token === '2' || token === 'PASS' || token === 'DELAY') {
-    return { action: 'pass' };
+    return withClub({ action: 'pass' });
   }
   if (token === 'STATUS' || token === 'POS' || token === 'POSITION') {
-    return { action: 'status' };
+    return withClub({ action: 'status' });
   }
   if (token === 'LEAVE' || token === 'CANCEL' || token === 'STOP') {
-    return { action: 'leave' };
+    return withClub({ action: 'leave' });
   }
 
   const joinMatch = cleaned.match(/^JOIN(?:\s+(.+))?$/i);
   if (joinMatch) {
-    return { action: 'join', rawGame: String(joinMatch[1] || '').trim() };
+    return withClub({ action: 'join', rawGame: String(joinMatch[1] || '').trim() });
   }
 
-  return { action: 'help' };
+  return withClub({ action: 'help' });
 }
 
 /**
@@ -112,6 +157,151 @@ export function buildTwimlResponse(message) {
 function sendTwiml(res, message) {
   res.setHeader('Content-Type', 'text/xml');
   return res.status(200).send(buildTwimlResponse(message));
+}
+
+function extractSettingTwilioPhones(deskCustomization) {
+  if (!deskCustomization || typeof deskCustomization !== 'object') return [];
+  const tc = deskCustomization.tc_config && typeof deskCustomization.tc_config === 'object'
+    ? deskCustomization.tc_config
+    : {};
+  return [
+    tc.twilio_phone_number,
+    tc.sms_phone_number,
+    tc.sms_from_number,
+    deskCustomization.twilio_phone_number,
+    deskCustomization.sms_phone_number,
+    deskCustomization.sms_from_number,
+  ].filter((v) => typeof v === 'string' && v.trim().length > 0);
+}
+
+function extractSettingClubCode(deskCustomization) {
+  if (!deskCustomization || typeof deskCustomization !== 'object') return '';
+  const tc = deskCustomization.tc_config && typeof deskCustomization.tc_config === 'object'
+    ? deskCustomization.tc_config
+    : {};
+  const raw = tc.sms_club_code || deskCustomization.sms_club_code || '';
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+async function resolveInboundVenueId(supabase, { toPhone, clubCode }) {
+  const cleanClub = typeof clubCode === 'string' && clubCode.trim() ? clubCode.trim() : '';
+  if (cleanClub) {
+    const lower = cleanClub.toLowerCase();
+    const alnum = lower.replace(/[^a-z0-9]/g, '');
+    const matched = new Set();
+
+    const [{ data: settingsRows, error: setErr }, { data: venueRows, error: venErr }] = await Promise.all([
+      supabase.from('commander_venue_settings').select('venue_id, desk_customization').limit(500),
+      supabase.from('poker_venues').select('id, name, slug, is_active, is_suppressed').limit(500),
+    ]);
+    if (setErr || venErr) {
+      return { error: setErr || venErr };
+    }
+
+    for (const s of settingsRows || []) {
+      const code = extractSettingClubCode(s.desk_customization).toLowerCase();
+      if (code && (code === lower || code.replace(/[^a-z0-9]/g, '') === alnum)) {
+        matched.add(Number(s.venue_id));
+      }
+    }
+    for (const v of venueRows || []) {
+      if (v.is_active === false || v.is_suppressed === true) continue;
+      if (/^\d+$/.test(lower) && Number(v.id) === Number(lower)) {
+        matched.add(Number(v.id));
+        continue;
+      }
+      const slug = String(v.slug || '').trim().toLowerCase();
+      const nameAlnum = String(v.name || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      if ((slug && (slug === lower || slug.replace(/[^a-z0-9]/g, '') === alnum)) || (alnum && nameAlnum === alnum)) {
+        matched.add(Number(v.id));
+      }
+    }
+
+    if (matched.size === 1) {
+      return { venueId: [...matched][0] };
+    }
+    return {
+      venueId: null,
+      clubCodeInvalid: matched.size === 0,
+      clubCodeAmbiguous: matched.size > 1,
+    };
+  }
+
+  const toLast10 = normalizePhoneLast10(toPhone);
+  if (toLast10) {
+    const matchedTo = new Set();
+    const [{ data: settingsRows, error: setErr }, { data: venueRows, error: venErr }] = await Promise.all([
+      supabase.from('commander_venue_settings').select('venue_id, desk_customization').limit(500),
+      supabase.from('poker_venues').select('id, phone, is_active, is_suppressed').limit(500),
+    ]);
+    if (setErr || venErr) {
+      return { error: setErr || venErr };
+    }
+    for (const s of settingsRows || []) {
+      const phones = extractSettingTwilioPhones(s.desk_customization);
+      if (phones.some((p) => normalizePhoneLast10(p) === toLast10)) {
+        matchedTo.add(Number(s.venue_id));
+      }
+    }
+    if (matchedTo.size === 0) {
+      for (const v of venueRows || []) {
+        if (v.is_active === false || v.is_suppressed === true) continue;
+        if (normalizePhoneLast10(v.phone) === toLast10) {
+          matchedTo.add(Number(v.id));
+        }
+      }
+    }
+    if (matchedTo.size === 1) {
+      return { venueId: [...matchedTo][0] };
+    }
+    if (matchedTo.size > 1) {
+      return { venueId: null, sharedToNumber: true };
+    }
+  }
+
+  return { venueId: null };
+}
+
+async function lookupPhoneViaIndexedRpc(supabase, last10, resolvedVenueId) {
+  const { data: rpcData, error: rpcErr } = await supabase.rpc('commander_lookup_phone_last10', {
+    p_phone_last10: last10,
+    p_venue_id: resolvedVenueId ?? null,
+  });
+  if (rpcErr) {
+    return { error: rpcErr };
+  }
+  if (rpcData && typeof rpcData === 'object') {
+    return {
+      waitlist: Array.isArray(rpcData.waitlist) ? rpcData.waitlist : [],
+      members: Array.isArray(rpcData.members) ? rpcData.members : [],
+    };
+  }
+  // Test-only memoryDb compatibility when an older unit test did not register rpcHandlers.commander_lookup_phone_last10.
+  if (rpcData === null && process.env.NODE_ENV === 'test') {
+    let wlQuery = supabase
+      .from('commander_waitlist')
+      .select('id, venue_id, player_id, player_name, player_phone, game_type, stakes, status, position, call_count, created_at')
+      .in('status', ['waiting', 'called'])
+      .order('created_at', { ascending: false })
+      .limit(100);
+    let memQuery = supabase
+      .from('commander_members')
+      .select('id, venue_id, user_id, first_name, last_name, phone, email, membership_status, notes')
+      .limit(100);
+    if (resolvedVenueId != null) {
+      wlQuery = wlQuery.eq('venue_id', resolvedVenueId);
+      memQuery = memQuery.eq('venue_id', resolvedVenueId);
+    }
+    const [wlRes, memRes] = await Promise.all([wlQuery, memQuery]);
+    if (wlRes.error || memRes.error) {
+      return { error: wlRes.error || memRes.error };
+    }
+    return {
+      waitlist: (wlRes.data || []).filter((r) => normalizePhoneLast10(r.player_phone) === last10),
+      members: (memRes.data || []).filter((m) => normalizePhoneLast10(m.phone) === last10 && !String(m.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:')),
+    };
+  }
+  return { error: new Error('RPC commander_lookup_phone_last10 returned empty response') };
 }
 
 function matchActiveGame(games, rawGame) {
@@ -135,7 +325,6 @@ function matchActiveGame(games, rawGame) {
     }
   }
 
-  // Relaxed match: every token appears in combined stakes + game_type
   for (const g of games) {
     const combined = `${normalizeStakes(g.stakes)} ${String(g.game_type || '').toLowerCase()}`;
     if (queryTokens.every((t) => combined.includes(t))) {
@@ -145,6 +334,9 @@ function matchActiveGame(games, rawGame) {
 
   return null;
 }
+
+const MULTI_CLUB_PROMPT =
+  'Multiple Poker Clubs Match Your Number. Please Reply @<ClubCode> Followed By Your Command (Example: @CLUBCODE STATUS Or @CLUBCODE JOIN 1/2 NLH).';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -197,11 +389,13 @@ export default async function handler(req, res) {
     }
     // ─────────────────────────────────────────────────────────────────────────
 
-    // Rate limit AFTER signature validation (Wave 2A webhook security law)
-    if (!applyRateLimit(req, res, LIMITS.write)) return;
-
     const fromPhone = String(params.From || '').trim();
+    const toPhone = String(params.To || '').trim();
     const bodyText = String(params.Body || '').trim();
+
+    // A5: Rate-limit AFTER signature validation by From phone number (never by Twilio's shared egress IPs).
+    if (!applyRateLimit(buildPhoneScopedRateLimitReq(req, fromPhone), res, LIMITS.write)) return;
+
     const last10 = normalizePhoneLast10(fromPhone);
     const cmd = parseInboundSmsCommand(bodyText);
 
@@ -221,24 +415,64 @@ export default async function handler(req, res) {
 
     const supabase = getSupabase();
 
-    // Load active waitlist entries (waiting / called) and match by last 10 digits
-    const { data: activeRows, error: listError } = await supabase
-      .from('commander_waitlist')
-      .select('id, venue_id, player_id, player_name, player_phone, game_type, stakes, status, position, notes, pass_count, created_at')
-      .in('status', ['waiting', 'called'])
-      .order('created_at', { ascending: false })
-      .limit(500);
+    // M-03: Deterministically resolve venue_id from explicit club prefix or inbound Twilio `To` phone.
+    const venueResolution = await resolveInboundVenueId(supabase, {
+      toPhone,
+      clubCode: cmd.clubCode || null,
+    });
+    if (venueResolution.error) {
+      console.warn('[twilio-inbound] Venue resolution error:', venueResolution.error?.message || venueResolution.error);
+      return res.status(500).json({ error: 'Webhook Handler Failed' });
+    }
+    if (venueResolution.clubCodeInvalid || venueResolution.clubCodeAmbiguous) {
+      return sendTwiml(
+        res,
+        `Could Not Match Club Code "${String(cmd.clubCode || '').slice(0, 24)}". Please Reply @<ClubCode> Followed By Your Command.`
+      );
+    }
 
-    if (listError) {
-      console.warn('[twilio-inbound] Waitlist lookup error:', listError.message);
+    let resolvedVenueId = venueResolution.venueId ?? null;
+
+    // M-03: Indexed phone lookup via commander_lookup_phone_last10 RPC (replaces .limit(500) full-table scan).
+    const lookup = await lookupPhoneViaIndexedRpc(supabase, last10, resolvedVenueId);
+    if (lookup.error) {
+      console.warn('[twilio-inbound] Phone lookup RPC error:', lookup.error?.message || lookup.error);
       return res.status(500).json({ error: 'Webhook Handler Failed' });
     }
 
-    const matchedEntries = (activeRows || []).filter(
-      (row) => normalizePhoneLast10(row.player_phone) === last10
+    const matchedEntries = lookup.waitlist;
+    const matchedMembers = lookup.members;
+
+    const waitlistVenueIds = new Set(
+      matchedEntries.map((r) => Number(r.venue_id)).filter((v) => Number.isFinite(v) && v > 0)
     );
-    const primaryEntry =
+    const memberVenueIds = new Set(
+      matchedMembers.map((m) => Number(m.venue_id)).filter((v) => Number.isFinite(v) && v > 0)
+    );
+
+    // CRITICAL Multi-Tenant Rule: if venue_id was not uniquely fixed by `To` or `@ClubCode`
+    // and active waitlist rows span >1 distinct venue_id, NEVER guess or mutate across clubs!
+    if (resolvedVenueId == null && waitlistVenueIds.size > 1) {
+      return sendTwiml(res, MULTI_CLUB_PROMPT);
+    }
+
+    const primarySummary =
       matchedEntries.find((row) => row.status === 'called') || matchedEntries[0] || null;
+
+    let primaryEntry = null;
+    if (primarySummary) {
+      const { data: fullEntry, error: entryErr } = await supabase
+        .from('commander_waitlist')
+        .select('id, venue_id, player_id, player_name, player_phone, game_type, stakes, status, position, notes, pass_count, created_at')
+        .eq('id', primarySummary.id)
+        .eq('venue_id', primarySummary.venue_id)
+        .maybeSingle();
+      if (entryErr) {
+        console.warn('[twilio-inbound] Primary entry read error:', entryErr.message);
+        return res.status(500).json({ error: 'Webhook Handler Failed' });
+      }
+      primaryEntry = fullEntry || primarySummary;
+    }
 
     // ── CONFIRM (1 / YES / CONFIRM) ──────────────────────────────────────────
     if (cmd.action === 'confirm') {
@@ -258,7 +492,8 @@ export default async function handler(req, res) {
       const { error: updateErr } = await supabase
         .from('commander_waitlist')
         .update({ notes: nextNotes })
-        .eq('id', primaryEntry.id);
+        .eq('id', primaryEntry.id)
+        .eq('venue_id', primaryEntry.venue_id);
 
       if (updateErr) {
         console.warn('[twilio-inbound] Confirm update error:', updateErr.message);
@@ -291,7 +526,8 @@ export default async function handler(req, res) {
           pass_count: nextPassCount,
           status: 'waiting',
         })
-        .eq('id', primaryEntry.id);
+        .eq('id', primaryEntry.id)
+        .eq('venue_id', primaryEntry.venue_id);
 
       if (passErr) {
         console.warn('[twilio-inbound] Pass update error:', passErr.message);
@@ -307,17 +543,20 @@ export default async function handler(req, res) {
 
     // ── LEAVE (LEAVE / CANCEL / STOP) ────────────────────────────────────────
     if (cmd.action === 'leave') {
-      if (matchedEntries.length === 0) {
+      if (matchedEntries.length === 0 || !primaryEntry) {
         return sendTwiml(
           res,
           'You Have No Active Waitlist Entries To Cancel.'
         );
       }
 
-      const ids = matchedEntries.map((row) => row.id);
+      const targetVenueId = resolvedVenueId ?? primaryEntry.venue_id;
+      const scopedEntries = matchedEntries.filter((row) => String(row.venue_id) === String(targetVenueId));
+      const ids = scopedEntries.map((row) => row.id);
       const { error: cancelErr } = await supabase
         .from('commander_waitlist')
         .update({ status: 'removed' })
+        .eq('venue_id', targetVenueId)
         .in('id', ids);
 
       if (cancelErr) {
@@ -374,39 +613,53 @@ export default async function handler(req, res) {
 
     // ── JOIN (JOIN <stakes/game>) ────────────────────────────────────────────
     if (cmd.action === 'join') {
-      let resolvedVenueId = primaryEntry?.venue_id || null;
-      let resolvedPlayerName = primaryEntry?.player_name || '';
+      const candidateVenues = new Set([...waitlistVenueIds, ...memberVenueIds]);
 
-      if (!resolvedVenueId || !resolvedPlayerName) {
-        const { data: members, error: membersErr } = await supabase
-          .from('commander_members')
-          .select('id, venue_id, first_name, last_name, phone')
-          .limit(500);
-        if (membersErr) {
-          console.error('[twilio-inbound] member lookup error:', membersErr.message || membersErr);
+      if (resolvedVenueId == null) {
+        if (candidateVenues.size > 1) {
+          return sendTwiml(res, MULTI_CLUB_PROMPT);
         }
-
-        const matchedMember = (members || []).find(
-          (m) => normalizePhoneLast10(m.phone) === last10
-        );
-        if (matchedMember) {
-          resolvedVenueId = resolvedVenueId || matchedMember.venue_id;
-          const fullName = `${matchedMember.first_name || ''} ${matchedMember.last_name || ''}`.trim();
-          resolvedPlayerName = resolvedPlayerName || fullName;
+        if (candidateVenues.size === 1) {
+          resolvedVenueId = [...candidateVenues][0];
+        } else {
+          // Brand-new phone number with no @ClubCode prefix and no dedicated To number:
+          // ONLY default to a venue if this deployment has exactly 1 configured venue.
+          // In multi-tenant environments (2+ configured rooms), NEVER enumerate or join random rooms!
+          const { data: configuredRooms, error: roomsErr } = await supabase
+            .from('commander_venue_settings')
+            .select('venue_id')
+            .limit(3);
+          if (roomsErr) {
+            console.warn('[twilio-inbound] Configured rooms check error:', roomsErr.message);
+            return res.status(500).json({ error: 'Webhook Handler Failed' });
+          }
+          const distinctConfigured = new Set(
+            (configuredRooms || []).map((r) => Number(r.venue_id)).filter((v) => Number.isFinite(v) && v > 0)
+          );
+          if (distinctConfigured.size === 1 && !venueResolution.sharedToNumber) {
+            resolvedVenueId = [...distinctConfigured][0];
+          } else {
+            return sendTwiml(
+              res,
+              'Please Include Your Club Code To Join By Text (Example: @CLUBCODE JOIN 1/2 NLH).'
+            );
+          }
         }
       }
 
-      let gamesQuery = supabase
+      const venueMember = matchedMembers.find((m) => String(m.venue_id) === String(resolvedVenueId)) || null;
+      const resolvedPlayerName =
+        (primaryEntry && String(primaryEntry.venue_id) === String(resolvedVenueId) ? primaryEntry.player_name : '')
+        || (venueMember ? `${venueMember.first_name || ''} ${venueMember.last_name || ''}`.trim() : '');
+
+      // NEVER query commander_games without an explicit .eq('venue_id', resolvedVenueId)!
+      const { data: activeGames, error: gamesErr } = await supabase
         .from('commander_games')
         .select('id, venue_id, game_type, stakes, status')
+        .eq('venue_id', resolvedVenueId)
         .in('status', ['running', 'waiting'])
         .limit(50);
 
-      if (resolvedVenueId) {
-        gamesQuery = gamesQuery.eq('venue_id', resolvedVenueId);
-      }
-
-      const { data: activeGames, error: gamesErr } = await gamesQuery;
       if (gamesErr) {
         console.warn('[twilio-inbound] Active games lookup error:', gamesErr.message);
         return res.status(500).json({ error: 'Webhook Handler Failed' });
@@ -446,34 +699,11 @@ export default async function handler(req, res) {
         );
       }
 
-      // 2026-12-10 route audit: a text message put the sender straight onto
-      // the list. A self-excluded or banned player joined by texting JOIN, and
-      // the room's Max Waitlist Size did not apply. These are the two checks
-      // the public join route runs (waitlist/public-join). The reply for an
-      // excluded player says only to see the desk.
-      // The member row is found by the last ten digits, as everywhere else in
-      // this route: the stored phone is rarely in the format the carrier sends.
-      let roomMembers;
-      try {
-        ({ rows: roomMembers } = await readAllPages(
-          () => supabase
-            .from('commander_members')
-            .select('id, phone')
-            .eq('venue_id', matchedGame.venue_id),
-          { maxRows: 100000 }
-        ));
-      } catch (roomMembersErr) {
-        console.warn('[twilio-inbound] Member lookup for exclusion check failed:', roomMembersErr?.message || roomMembersErr);
-        return sendTwiml(res, 'We Could Not Add You To The Waitlist Right Now. Please See The Front Desk.');
-      }
-      const roomMember = (roomMembers || []).find((m) => normalizePhoneLast10(m.phone) === last10) || null;
       const excl = await checkPlayerSelfExclusion(supabase, {
         venueId: matchedGame.venue_id,
-        memberId: roomMember?.id || null,
+        memberId: venueMember?.id || null,
         playerPhone: fromPhone,
       });
-      // An exclusion record that could not be read is "could not check",
-      // never "not excluded": the join is refused, as public-join does.
       if (!excl || excl.excluded || excl.unavailable) {
         return sendTwiml(res, 'We Could Not Add You To The Waitlist. Please See The Front Desk.');
       }

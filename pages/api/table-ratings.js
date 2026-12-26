@@ -89,8 +89,119 @@ async function submitRating(req, res, user) {
 
   try {
     const userId = user.id;
+    const supabase = getSupabase();
 
-    const { data: rating, error } = await getSupabase()
+    // M-15: Require verified active or historical table session / seated record at venue_id
+    if (session_id) {
+      const [pSess, tSess] = await Promise.all([
+        supabase
+          .from('commander_player_sessions')
+          .select('id, player_id, venue_id')
+          .eq('id', session_id)
+          .eq('venue_id', venue_id)
+          .maybeSingle(),
+        supabase
+          .from('commander_table_sessions')
+          .select('id, member_id, venue_id')
+          .eq('id', session_id)
+          .eq('venue_id', venue_id)
+          .maybeSingle(),
+      ]);
+      if (pSess.error || tSess.error) {
+        return res.status(503).json({ success: false, error: { code: 'SESSION_CHECK_UNAVAILABLE', message: 'Unable To Verify Table Session' } });
+      }
+      let ownsSession = Boolean(pSess.data && String(pSess.data.player_id) === String(userId));
+      if (!ownsSession && tSess.data?.member_id) {
+        const { data: mRow, error: mErr } = await supabase
+          .from('commander_members')
+          .select('id')
+          .eq('id', tSess.data.member_id)
+          .eq('venue_id', venue_id)
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (mErr) {
+          return res.status(503).json({ success: false, error: { code: 'SESSION_CHECK_UNAVAILABLE', message: 'Unable To Verify Table Session' } });
+        }
+        ownsSession = Boolean(mRow?.id);
+      }
+      if (!ownsSession) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'ACTIVE_SESSION_REQUIRED', message: 'Valid Venue Table Session Required To Submit Table Rating' },
+        });
+      }
+    } else {
+      const [pSessRes, gamesRes, membersRes] = await Promise.all([
+        supabase
+          .from('commander_player_sessions')
+          .select('id')
+          .eq('venue_id', venue_id)
+          .eq('player_id', userId)
+          .limit(1),
+        supabase
+          .from('commander_games')
+          .select('id')
+          .eq('venue_id', venue_id),
+        supabase
+          .from('commander_members')
+          .select('id')
+          .eq('venue_id', venue_id)
+          .eq('user_id', userId),
+      ]);
+      if (pSessRes.error || gamesRes.error || membersRes.error) {
+        return res.status(503).json({ success: false, error: { code: 'SESSION_CHECK_UNAVAILABLE', message: 'Unable To Verify Table Session' } });
+      }
+
+      let hasPlayedAtVenue = (pSessRes.data || []).length > 0;
+      if (!hasPlayedAtVenue) {
+        const gameIds = (gamesRes.data || []).map((g) => g.id).filter(Boolean);
+        if (gameIds.length > 0) {
+          const { data: seatRows, error: seatErr } = await supabase
+            .from('commander_seats')
+            .select('id')
+            .in('game_id', gameIds)
+            .eq('player_id', userId)
+            .limit(1);
+          if (seatErr) {
+            return res.status(503).json({ success: false, error: { code: 'SESSION_CHECK_UNAVAILABLE', message: 'Unable To Verify Table Session' } });
+          }
+          hasPlayedAtVenue = Array.isArray(seatRows) && seatRows.length > 0;
+        }
+      }
+      if (!hasPlayedAtVenue) {
+        const memberIds = (membersRes.data || []).map((m) => m.id).filter(Boolean);
+        if (memberIds.length > 0) {
+          const [tSessRows, tSeatRows] = await Promise.all([
+            supabase
+              .from('commander_table_sessions')
+              .select('id')
+              .eq('venue_id', venue_id)
+              .in('member_id', memberIds)
+              .limit(1),
+            supabase
+              .from('commander_table_seats')
+              .select('seat_number')
+              .eq('venue_id', venue_id)
+              .in('member_id', memberIds)
+              .in('status', ['occupied', 'away'])
+              .limit(1),
+          ]);
+          if (tSessRows.error || tSeatRows.error) {
+            return res.status(503).json({ success: false, error: { code: 'SESSION_CHECK_UNAVAILABLE', message: 'Unable To Verify Table Session' } });
+          }
+          hasPlayedAtVenue = (tSessRows.data || []).length > 0 || (tSeatRows.data || []).length > 0;
+        }
+      }
+
+      if (!hasPlayedAtVenue) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'ACTIVE_SESSION_REQUIRED', message: 'You Must Have An Active Or Verified Table Session At This Venue To Rate A Table' },
+        });
+      }
+    }
+
+    const { data: rating, error } = await supabase
       .from('commander_table_ratings')
       .insert({
         venue_id,

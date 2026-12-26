@@ -107,8 +107,9 @@ export default async function handler(req, res) {
 
           for (const lg of activeLeagues || []) {
             if (!leagueMatchesVenue(lg, vid)) continue;
+            if (lg.is_public === false) continue;
             const cfg = parseLeagueConfig(lg.scoring_system);
-            if (cfg.practice) continue;
+            if (cfg.practice || cfg.is_public === false || cfg.public_standings === false || cfg.visibility === 'private') continue;
             const resolvedKeys = new Set([...candidateKeys].map((k) => resolvePlayerAlias(k, cfg.player_aliases)));
             const { rows: stRows } = await readAllPages(
               () => sb

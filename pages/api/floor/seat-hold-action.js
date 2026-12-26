@@ -45,6 +45,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { seatWaitlistAtomic } from '../../../src/lib/commander/seatWaitlistAtomic';
+import { enforceVenueAdmissionGates } from '../sessions/index';
 import {
   resolveTableTabletCaller,
   denyWrongDeviceTable,
@@ -379,12 +380,12 @@ export default async function handler(req, res) {
         waitlistId
           ? supabase
             .from('commander_waitlist')
-            .select('id, venue_id, player_id, player_name, game_id, game_type, stakes, status, notes, call_expires_at, hold_expires_at, last_called_at')
+            .select('id, venue_id, player_id, player_name, player_phone, game_id, game_type, stakes, status, notes, call_expires_at, hold_expires_at, last_called_at')
             .eq('id', waitlistId)
             .maybeSingle()
           : supabase
             .from('commander_waitlist')
-            .select('id, venue_id, player_id, player_name, game_id, game_type, stakes, status, notes, call_expires_at, hold_expires_at, last_called_at')
+            .select('id, venue_id, player_id, player_name, player_phone, game_id, game_type, stakes, status, notes, call_expires_at, hold_expires_at, last_called_at')
             .eq('venue_id', venueId)
             .eq('status', 'called')
             .limit(100),
@@ -587,6 +588,15 @@ export default async function handler(req, res) {
       const actorType = caller.access === 'device' ? 'api' : 'staff';
 
       if (action === 'hold_arrived') {
+        // Responsible Gaming + Membership / Texas Prepaid Card-Time Gate (H-29)
+        const admissionBlocked = await enforceVenueAdmissionGates(supabase, res, {
+          venueId,
+          playerId: waitlistRow?.player_id || gameSeat?.player_id || null,
+          memberId: tableSeat?.member_id || null,
+          playerPhone: waitlistRow?.player_phone || null,
+        });
+        if (admissionBlocked) return;
+
         const { data: liveSessions, error: liveSessionErr } = await supabase
           .from('commander_table_sessions')
           .select('id, status, player_name')

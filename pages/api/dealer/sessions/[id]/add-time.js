@@ -13,6 +13,8 @@ import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
+import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGuard';
+import { guardCageSecondFactor } from '../../../../../src/lib/commander/auth';
 import {
   resolveTableTabletCaller,
   denyTableAddTime,
@@ -91,6 +93,86 @@ export default async function handler(req, res) {
       // a session row with no venue was open to every room's staff.
       if (denyCrossVenue(res, { venue_id: caller.venueId }, session, 'Table Session')) return;
 
+      // M-13: Refuse time-billing mutations when business day is closed
+      if (await refuseIfDayClosed(supabase, res, session.venue_id)) return;
+
+      const rawIdemKey = req.headers?.['x-idempotency-key'] ?? req.body?.idempotency_key;
+      let idemKey = null;
+      if (rawIdemKey !== undefined && rawIdemKey !== null && String(rawIdemKey).trim() !== '') {
+        const trimmedIdem = String(rawIdemKey).trim();
+        if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(trimmedIdem)) {
+          return res.status(400).json({ success: false, code: 'INVALID_IDEMPOTENCY_KEY', error: 'Invalid Idempotency Key Format' });
+        }
+        idemKey = trimmedIdem;
+      }
+
+      const allowCashAtTable =
+        req.body?.allow_cash_at_table === true || req.body?.payment_method === 'cash_at_table';
+
+      // M-13: Enforce cage second-factor before charging cash_at_table (including non-member sessions)
+      if ((allowCashAtTable || !session.member_id) && !(await guardCageSecondFactor(req, res, caller.staff))) {
+        return;
+      }
+
+      if (idemKey) {
+        const [priorPurchaseRes, priorAuditRes] = await Promise.all([
+          supabase
+            .from('commander_time_purchases')
+            .select('id, member_id, minutes_purchased, payment_method, idempotency_key')
+            .eq('venue_id', session.venue_id)
+            .eq('idempotency_key', idemKey)
+            .maybeSingle(),
+          supabase
+            .from('commander_audit_logs')
+            .select('id, target_id, metadata')
+            .eq('venue_id', session.venue_id)
+            .eq('action', 'session_time_added')
+            .eq('metadata->>idempotency_key', idemKey)
+            .maybeSingle(),
+        ]);
+        if (priorPurchaseRes.error || priorAuditRes.error) {
+          return res.status(503).json({
+            success: false,
+            code: 'IDEMPOTENCY_UNAVAILABLE',
+            error: 'Unable To Verify Idempotency Key',
+          });
+        }
+        const priorAudit = priorAuditRes.data || null;
+        const priorPurchase = priorPurchaseRes.data || null;
+        if (priorAudit || priorPurchase) {
+          const priorMinutes = Number(priorAudit?.metadata?.minutes ?? priorPurchase?.minutes_purchased ?? 0);
+          const priorSessionId = priorAudit?.target_id ? String(priorAudit.target_id) : (
+            priorPurchase?.member_id && session.member_id && String(priorPurchase.member_id) !== String(session.member_id)
+              ? '__mismatch__'
+              : String(id)
+          );
+          if (priorMinutes !== wholeMinutes || priorSessionId !== String(id)) {
+            return res.status(409).json({
+              success: false,
+              code: 'IDEMPOTENCY_CONFLICT',
+              error: 'Idempotency Key Already Used With Different Add-Time Parameters',
+            });
+          }
+          const nowReplay = new Date();
+          const currentAdded = Number(session.time_added_minutes || 0);
+          const totalAllocSec = ((session.time_allocated_minutes || 0) + currentAdded) * 60;
+          const pausedSec = (session.total_paused_minutes || 0) * 60
+            + (session.paused_at ? Math.max(0, Math.floor((nowReplay - new Date(session.paused_at)) / 1000)) : 0);
+          const elapsedSec = Math.max(0, Math.floor((nowReplay - new Date(session.started_at)) / 1000) - pausedSec);
+          return res.status(200).json({
+            success: true,
+            replayed: true,
+            data: {
+              session_id: id,
+              replayed: true,
+              minutes_added: wholeMinutes,
+              total_added_minutes: currentAdded,
+              time_remaining_seconds: Math.max(0, totalAllocSec - elapsedSec),
+            },
+          });
+        }
+      }
+
       // TOURNAMENT GUARD: Never add time to tournament sessions
       const { data: tableRow, error: tableErr } = await supabase
         .from('commander_tables')
@@ -138,8 +220,6 @@ export default async function handler(req, res) {
       //    Otherwise immediately roll back the added session minutes and refuse 400.
       //  - On P0002 or any other balance deduction error, immediately roll back the
       //    added session minutes (-requestedMinutes) so no free time is ever minted.
-      const allowCashAtTable =
-        req.body?.allow_cash_at_table === true || req.body?.payment_method === 'cash_at_table';
       const rollbackAddedMinutes = async (reasonErr) => {
         let rollbackFailed = false;
         try {
@@ -260,6 +340,7 @@ export default async function handler(req, res) {
             payment_method: paymentMethod,
             purchased_by: 'dealer',
             created_at: now.toISOString(),
+            ...(idemKey ? { idempotency_key: idemKey } : {}),
           });
         if (purchaseLogError) {
           console.error('[dealer/add-time] FAILED to record time purchase - time was added but no ledger row was written:', {
@@ -268,6 +349,42 @@ export default async function handler(req, res) {
             minutes_purchased: requestedMinutes,
             error: purchaseLogError.message || purchaseLogError
           });
+        }
+      }
+
+      if (idemKey) {
+        try {
+          let safeStaffId = null;
+          let safeUserId = caller.staff?.user_id || caller.staff?.linked_user_id || null;
+          if (caller.staffId) {
+            const { data: staffRow, error: staffLookupErr } = await supabase
+              .from('commander_staff')
+              .select('id')
+              .eq('id', caller.staffId)
+              .maybeSingle();
+            if (!staffLookupErr && staffRow?.id) safeStaffId = staffRow.id;
+            else if (!safeUserId) safeUserId = caller.staffId;
+          }
+          await supabase.from('commander_audit_logs').insert({
+            venue_id: session.venue_id,
+            staff_id: safeStaffId,
+            user_id: safeUserId,
+            actor_type: 'staff',
+            actor_name: caller.label,
+            action: 'session_time_added',
+            action_category: 'table',
+            target_type: 'commander_table_sessions',
+            target_id: String(id),
+            target_name: session.player_name || null,
+            metadata: {
+              idempotency_key: idemKey,
+              minutes: requestedMinutes,
+              member_id: session.member_id || null,
+              payment_method: paymentMethod,
+            },
+          });
+        } catch (idemAuditErr) {
+          console.warn('[dealer/sessions/add-time] idempotency audit warning:', idemAuditErr?.message || idemAuditErr);
         }
       }
 

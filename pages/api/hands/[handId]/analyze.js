@@ -2,19 +2,21 @@
  * Hand Analysis API
  * POST /api/commander/hands/[handId]/analyze
  *
- * Security & Integrity Hardening (Round 2A):
- *  - Uses `guardUser` for player hand analysis authentication
- *  - Enforces real ownership/participation verification (caller must be a
- *    participant in the hand or active staff at the hand's venue)
+ * Security & Integrity Hardening:
+ *  - Verifies caller participation strictly against `hand.player_seat_map`
+ *    (caller's `user.id` or linked `member_id` seated in THAT exact hand) or
+ *    active `SUPERVISOR_ROLES` staff at `hand.venue_id`.
+ *  - Scrubs all unshown (`mucked` / folded) opponent hole cards from AI prompt
+ *    inputs and player-facing responses so players never leak opponent RFID cards.
  *  - Returns an honest HTTP 501 `NOT_CONFIGURED` response unless a real AI
- *    analysis service endpoint and API key are configured
- *  - Applies `LIMITS.ai` and sets `Cache-Control: private, no-store`
+ *    analysis service endpoint and API key are configured.
+ *  - Applies `LIMITS.ai` and sets `Cache-Control: private, no-store`.
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
-import { guardUser } from '../../../../src/lib/commander/auth';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { resolveHandAccess, scrubHandForPlayer } from './index';
 
 let _supabase = null;
 function getSupabase() {
@@ -24,56 +26,6 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
-}
-
-function isHandParticipant(hand, userId) {
-  const uid = String(userId);
-  if (hand.player_id && String(hand.player_id) === uid) return true;
-  if (hand.user_id && String(hand.user_id) === uid) return true;
-  if (hand.recorded_by && String(hand.recorded_by) === uid) return true;
-  if (Array.isArray(hand.player_ids) && hand.player_ids.some((pid) => String(pid) === uid)) {
-    return true;
-  }
-  if (
-    Array.isArray(hand.players) &&
-    hand.players.some(
-      (p) =>
-        p &&
-        (String(p.player_id || '') === uid ||
-          String(p.user_id || '') === uid ||
-          String(p.id || '') === uid)
-    )
-  ) {
-    return true;
-  }
-  return false;
-}
-
-async function isVenueStaffForHand(supabase, venueId, userId) {
-  if (!venueId || !userId) return false;
-  const uid = String(userId);
-  const [byUser, byLinked] = await Promise.all([
-    supabase
-      .from('commander_staff')
-      .select('id')
-      .eq('venue_id', venueId)
-      .eq('user_id', uid)
-      .eq('is_active', true)
-      .limit(1)
-      .maybeSingle(),
-    supabase
-      .from('commander_staff')
-      .select('id')
-      .eq('venue_id', venueId)
-      .eq('linked_user_id', uid)
-      .eq('is_active', true)
-      .limit(1)
-      .maybeSingle(),
-  ]);
-  if (byUser.error || byLinked.error) {
-    throw byUser.error || byLinked.error;
-  }
-  return Boolean(byUser.data || byLinked.data);
 }
 
 export default async function handler(req, res) {
@@ -90,14 +42,18 @@ export default async function handler(req, res) {
 
     if (!applyRateLimit(req, res, LIMITS.ai)) return;
 
-    const user = await guardUser(req, res);
-    if (!user) return;
-
     const { handId } = req.query;
     if (!handId) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Hand ID Required' },
+      });
+    }
+
+    if (!req.headers?.authorization && !req.headers?.['x-staff-session']) {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' },
       });
     }
 
@@ -117,17 +73,30 @@ export default async function handler(req, res) {
         });
       }
 
-      // Real ownership / participation check (prevent IDOR across players/venues)
-      const authorized =
-        isHandParticipant(hand, user.id) ||
-        (await isVenueStaffForHand(supabase, hand.venue_id, user.id));
-
-      if (!authorized) {
+      const access = await resolveHandAccess(req, res, supabase, hand);
+      if (access.responseSent) return;
+      if (!access.authorized) {
         return res.status(403).json({
           success: false,
           error: { code: 'FORBIDDEN', message: 'Not Authorized To Analyze This Hand' },
         });
       }
+
+      // Scrub unshown/mucked/folded opponent hole cards before sending to AI or returning
+      const safeHand = access.isSupervisor
+        ? hand
+        : (() => {
+            const scrubbed = scrubHandForPlayer(hand, access.callerSeats);
+            const copy = { ...scrubbed };
+            // Also strip other players' user/member UUIDs from player_seat_map in AI payload
+            if (copy.player_seat_map && typeof copy.player_seat_map === 'object') {
+              const ownSeats = Array.from(access.callerSeats);
+              copy.player_seat_map = access.user?.id && ownSeats.length > 0
+                ? { [access.user.id]: ownSeats[0] }
+                : {};
+            }
+            return copy;
+          })();
 
       // Honest fail-closed behavior unless a real AI analysis provider is configured
       const analysisEndpoint = process.env.GODMODE_ANALYSIS_API_URL;
@@ -149,9 +118,10 @@ export default async function handler(req, res) {
           Authorization: `Bearer ${aiApiKey}`,
         },
         body: JSON.stringify({
-          hand_id: hand.id,
-          user_id: user.id,
-          hand,
+          hand_id: safeHand.id,
+          user_id: access.user?.id || null,
+          player_seat: access.callerSeats.size > 0 ? Array.from(access.callerSeats)[0] : null,
+          hand: safeHand,
         }),
       });
 

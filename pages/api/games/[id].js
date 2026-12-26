@@ -11,6 +11,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { FLOOR_ERROR_TEXT } from '../../../src/lib/commander/floorErrorMessage';
 import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
+import { logAction } from '../../../src/lib/commander/audit';
 
 let _supabase = null;
 function getSupabase() {
@@ -23,6 +24,29 @@ function getSupabase() {
 }
 
 const VALID_STATUSES = ['waiting', 'running', 'breaking', 'closed'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function resolveSafeAuditActor(supabase, staff) {
+  let staffId = null;
+  let userId = staff?.user_id || staff?.linked_user_id || null;
+  const candidateId = staff?.id ? String(staff.id).trim() : '';
+  const isPath2Owner = staff?.role === 'owner' && candidateId && String(staff?.user_id || '') === candidateId;
+  if (candidateId && UUID_RE.test(candidateId) && !isPath2Owner) {
+    const { data: row, error } = await supabase
+      .from('commander_staff')
+      .select('id')
+      .eq('id', candidateId)
+      .maybeSingle();
+    if (!error && row?.id) {
+      staffId = row.id;
+    } else if (!userId) {
+      userId = candidateId;
+    }
+  } else if (candidateId && !userId) {
+    userId = candidateId;
+  }
+  return { staffId, userId };
+}
 
 async function closeCashGame(res, game, options = {}) {
   const { data, error } = await getSupabase().rpc('commander_floor_close_cash', {
@@ -48,7 +72,9 @@ export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
 
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
@@ -165,7 +191,22 @@ async function handlePatch(req, res, gameId) {
     if (denyCrossVenue(res, authResult.staff, existingGame, 'Game')) return;
 
     if (status === 'closed') {
-      return await closeCashGame(res, existingGame, settings === undefined ? {} : { settings });
+      const actor = await resolveSafeAuditActor(getSupabase(), authResult.staff);
+      const closedRes = await closeCashGame(res, existingGame, settings === undefined ? {} : { settings });
+      try {
+        await logAction(
+          { action: 'game_close', category: 'game' },
+          {
+            venueId: existingGame.venue_id,
+            staffId: actor.staffId,
+            userId: actor.userId,
+            targetId: String(gameId),
+            targetType: 'commander_games',
+            req,
+          }
+        );
+      } catch { /* non-fatal audit */ }
+      return closedRes;
     }
 
     if (existingGame.status === 'closed') {
@@ -234,6 +275,22 @@ async function handlePatch(req, res, gameId) {
       });
     }
 
+    try {
+      const actor = await resolveSafeAuditActor(getSupabase(), authResult.staff);
+      await logAction(
+        { action: 'game_update', category: 'game' },
+        {
+          venueId: existingGame.venue_id,
+          staffId: actor.staffId,
+          userId: actor.userId,
+          targetId: String(gameId),
+          targetType: 'commander_games',
+          changes: updates,
+          req,
+        }
+      );
+    } catch { /* non-fatal audit */ }
+
     return res.status(200).json({
       success: true,
       data: { game },
@@ -273,7 +330,22 @@ async function handleDelete(req, res, gameId) {
 
     if (denyCrossVenue(res, authResult.staff, game, 'Game')) return;
 
-    return await closeCashGame(res, game);
+    const actor = await resolveSafeAuditActor(getSupabase(), authResult.staff);
+    const closedRes = await closeCashGame(res, game);
+    try {
+      await logAction(
+        { action: 'game_close', category: 'game' },
+        {
+          venueId: game.venue_id,
+          staffId: actor.staffId,
+          userId: actor.userId,
+          targetId: String(gameId),
+          targetType: 'commander_games',
+          req,
+        }
+      );
+    } catch { /* non-fatal audit */ }
+    return closedRes;
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Commander game DELETE error:', error);

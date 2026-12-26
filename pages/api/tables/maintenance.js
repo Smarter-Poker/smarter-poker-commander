@@ -99,6 +99,30 @@ export function extractMaintenanceHistory(table) {
     });
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function resolveMaintenanceAuditActor(supabase, staff) {
+  let staffId = null;
+  let userId = staff?.user_id || staff?.linked_user_id || null;
+  const candidateId = staff?.id ? String(staff.id).trim() : '';
+  const isPath2Owner = staff?.role === 'owner' && candidateId && String(staff?.user_id || '') === candidateId;
+  if (candidateId && UUID_RE.test(candidateId) && !isPath2Owner) {
+    const { data: row, error } = await supabase
+      .from('commander_staff')
+      .select('id')
+      .eq('id', candidateId)
+      .maybeSingle();
+    if (!error && row?.id) {
+      staffId = row.id;
+    } else if (!userId) {
+      userId = candidateId;
+    }
+  } else if (candidateId && !userId) {
+    userId = candidateId;
+  }
+  return { staffId, userId };
+}
+
 function staffDisplayName(staff) {
   return String(staff?.display_name || staff?.name || 'Staff').trim().slice(0, 80) || 'Staff';
 }
@@ -320,9 +344,11 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Failed To Open Maintenance Issue' });
       }
 
+      const openActor = await resolveMaintenanceAuditActor(sb, staff);
       const openAuditRes = await sb.from('commander_audit_logs').insert({
         venue_id: table.venue_id,
-        staff_id: staff.id || null,
+        staff_id: openActor.staffId,
+        user_id: openActor.userId,
         action: 'table_maintenance_opened',
         action_category: 'table',
         actor_type: 'staff',
@@ -406,9 +432,11 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: 'Failed To Resolve Maintenance Issue' });
     }
 
+    const resolveActor = await resolveMaintenanceAuditActor(sb, staff);
     const resolveAuditRes = await sb.from('commander_audit_logs').insert({
       venue_id: table.venue_id,
-      staff_id: staff.id || null,
+      staff_id: resolveActor.staffId,
+      user_id: resolveActor.userId,
       action: 'table_maintenance_resolved',
       action_category: 'table',
       actor_type: 'staff',

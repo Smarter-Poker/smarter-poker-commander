@@ -192,8 +192,32 @@ export default function WaitlistStatus() {
 }
 
 function PersonalStatus({ router, id }) {
-  // Capability from the holder's own link; required by the self-service actions.
-  const selfKey = typeof router.query.k === 'string' ? router.query.k : '';
+  // Capability from the holder's own link; persisted in tab sessionStorage and scrubbed from URL bar (L-04).
+  const queryKey = typeof router.query.k === 'string' ? router.query.k.trim() : '';
+  const [storedKey, setStoredKey] = useState('');
+  useEffect(() => {
+    if (typeof window === 'undefined' || !id) return;
+    const storageKey = `commander_waitlist_self_key:${id}`;
+    if (queryKey) {
+      setStoredKey(queryKey);
+      try { window.sessionStorage.setItem(storageKey, queryKey); } catch { /* ignore */ }
+      if (window.history?.replaceState) {
+        try {
+          const cleanUrl = new URL(window.location.href);
+          if (cleanUrl.searchParams.has('k')) {
+            cleanUrl.searchParams.delete('k');
+            window.history.replaceState(window.history.state, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+          }
+        } catch { /* ignore history API errors */ }
+      }
+      return;
+    }
+    try {
+      const saved = window.sessionStorage.getItem(storageKey) || '';
+      if (saved) setStoredKey(saved);
+    } catch { /* ignore */ }
+  }, [id, queryKey]);
+  const selfKey = queryKey || storedKey;
   const [entry, setEntry] = useState(null);
   const [position, setPosition] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -527,26 +551,38 @@ function PersonalStatus({ router, id }) {
   });
 
   if (loading) return (
-    <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
-      <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
-    </div>
+    <>
+      <Head>
+        <meta name="referrer" content="no-referrer" />
+        <meta name="robots" content="noindex, nofollow" />
+      </Head>
+      <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+        <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
+      </div>
+    </>
   );
 
   if (error) return (
-    <div className="min-h-screen bg-[#040D18] flex items-center justify-center p-6">
-      <div className="text-center max-w-sm">
-        <XCircle className="w-16 h-16 text-red-400 mx-auto mb-4" />
-        <h2 className="text-xl font-bold text-white mb-2">{error}</h2>
-        <p className="text-sm text-[#BDD0E2]">This Link May Have Expired Or Been Removed.</p>
-        <SatinButton variant="primary"
-          type="button"
-          onClick={() => { setLoading(true); setError(null); fetchStatus(); }}
-          className="mt-5 px-6 py-3 rounded-xl text-white text-sm font-semibold active:bg-[#07377E] inline-flex items-center gap-2"
-        >
-          <RefreshCw className="w-4 h-4" /> Try Again
-        </SatinButton>
+    <>
+      <Head>
+        <meta name="referrer" content="no-referrer" />
+        <meta name="robots" content="noindex, nofollow" />
+      </Head>
+      <div className="min-h-screen bg-[#040D18] flex items-center justify-center p-6">
+        <div className="text-center max-w-sm">
+          <XCircle className="w-16 h-16 text-red-400 mx-auto mb-4" />
+          <h2 className="text-xl font-bold text-white mb-2">{error}</h2>
+          <p className="text-sm text-[#BDD0E2]">This Link May Have Expired Or Been Removed.</p>
+          <SatinButton variant="primary"
+            type="button"
+            onClick={() => { setLoading(true); setError(null); fetchStatus(); }}
+            className="mt-5 px-6 py-3 rounded-xl text-white text-sm font-semibold active:bg-[#07377E] inline-flex items-center gap-2"
+          >
+            <RefreshCw className="w-4 h-4" /> Try Again
+          </SatinButton>
+        </div>
       </div>
-    </div>
+    </>
   );
 
   const status = entry?.status;
@@ -577,6 +613,7 @@ function PersonalStatus({ router, id }) {
       <Head>
         <title>{`Waitlist Status - ${gameHeader} | Club Commander`}</title>
         <meta name="description" content="Live Poker Room Waitlist Position And Seat-Ready Alerts." />
+        <meta name="referrer" content="no-referrer" />
         <meta name="robots" content="noindex, nofollow" />
       </Head>
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col items-center justify-center p-6">

@@ -74,10 +74,16 @@ export default async function handler(req, res) {
 
       if (error) throw error;
 
+      const safeRequests = (requests || []).map((row) => {
+        if (!row || typeof row !== 'object') return row;
+        const { notes: _staffNotes, ...rest } = row;
+        return rest;
+      });
+
       return res.status(200).json({
         success: true,
         data: {
-          requests: requests || [],
+          requests: safeRequests,
           total: count,
           limit,
           offset

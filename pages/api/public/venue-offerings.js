@@ -10,6 +10,7 @@
  *   exists, `enabled === true`, AND `publish_on_public_page === true`.
  */
 // Auth: PUBLIC - Opt-in Poker Near Me and public venue offerings feed (zero PII).
+import { createHash } from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { isPublicVenueRow } from '../../../src/lib/commander/publicVisibility';
@@ -57,8 +58,17 @@ async function fetchPublicVenueFreerolls(db, venueId) {
   }
 }
 
+export function isPublicVenueLeague(league) {
+  if (!league || typeof league !== 'object') return false;
+  if (league.is_public === false) return false;
+  const cfg = parseLeagueConfig(league.scoring_system);
+  if (cfg.practice === true) return false;
+  if (cfg.is_public === false || cfg.public_standings === false || cfg.visibility === 'private') return false;
+  return true;
+}
+
 export default async function handler(req, res) {
-  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+  res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET');
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
@@ -170,7 +180,7 @@ export default async function handler(req, res) {
         (l) =>
           leagueMatchesVenue(l, venueId) &&
           ['active', 'upcoming'].includes(String(l.status || '').toLowerCase()) &&
-          !parseLeagueConfig(l.scoring_system).practice
+          isPublicVenueLeague(l)
       );
 
       const countByLeague = new Map();
@@ -221,7 +231,7 @@ export default async function handler(req, res) {
       status: f.status,
     }));
 
-    return res.status(200).json({
+    const responseBody = {
       success: true,
       data: {
         venue: {
@@ -237,7 +247,24 @@ export default async function handler(req, res) {
         public_freerolls: publicFreerolls,
         leagues: publicLeagues,
       },
-    });
+    };
+
+    // B4: Weak ETag + conditional 304 Not Modified
+    const digest = createHash('sha256').update(JSON.stringify(responseBody.data)).digest('hex').slice(0, 24);
+    const etag = `W/"${digest}"`;
+    res.setHeader('ETag', etag);
+    const ifNoneMatch = String(req.headers?.['if-none-match'] || '').trim();
+    if (
+      ifNoneMatch &&
+      ifNoneMatch
+        .split(',')
+        .map((s) => s.trim())
+        .some((tag) => tag === etag || tag === `"${digest}"`)
+    ) {
+      return res.status(304).end();
+    }
+
+    return res.status(200).json(responseBody);
   } catch (error) {
     reportApiError(error, req);
     return res.status(500).json({ success: false, error: 'Could Not Load Public Venue Offerings' });

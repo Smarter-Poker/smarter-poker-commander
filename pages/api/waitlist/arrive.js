@@ -10,6 +10,11 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { resolveAnonKey, SUPABASE_URL_FALLBACK } from '../../../src/lib/supabaseKeys';
+import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
+import { venueCoordinates } from '../../../src/lib/commander/waitlistArrival';
+import { haversineDistanceMeters, verifyFloorQrToken, floorQrTokenUncheckable } from './checkin';
+
+const DEFAULT_GEOFENCE_METERS = 400;
 
 let _supabase = null;
 function getSupabase() {
@@ -63,11 +68,118 @@ export default async function handler(req, res) {
       });
     }
 
-    const { venue_id } = req.body || {};
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { venue_id } = body;
     if (!venue_id) {
       return res.status(400).json({
         success: false,
         error: { code: 'MISSING_VENUE', message: 'Venue ID Is Required' }
+      });
+    }
+
+    const supabase = getSupabase();
+
+    // Responsible Gaming Guardrail: block arrival check-in for self-excluded players
+    const exclusionCheck = await checkPlayerSelfExclusion(supabase, {
+      venueId: venue_id,
+      playerId: user.id,
+      playerPhone: user.phone || null,
+      playerEmail: user.email || null,
+    });
+    if (exclusionCheck.excluded) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'SELF_EXCLUDED',
+          message: 'Player Has An Active Self-Exclusion And Cannot Check In At This Time.',
+          exclusion_type: exclusionCheck.exclusion_type,
+          expires_at: exclusionCheck.expires_at,
+        },
+      });
+    }
+    if (exclusionCheck.unavailable) {
+      return res.status(503).json({
+        success: false,
+        error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
+      });
+    }
+
+    // Verify physical arrival via venue GPS geofence (when venue coordinates exist)
+    // OR a valid signed floor check-in QR token.
+    const [venueRes, settingsRes] = await Promise.all([
+      supabase
+        .from('poker_venues')
+        .select('id, name, lat, latitude, lng, longitude')
+        .eq('id', venue_id)
+        .maybeSingle(),
+      supabase
+        .from('commander_venue_settings')
+        .select('venue_id, desk_customization')
+        .eq('venue_id', venue_id)
+        .maybeSingle(),
+    ]);
+
+    if (venueRes.error || settingsRes.error) {
+      console.warn('[arrive] Venue/settings lookup error:', venueRes.error || settingsRes.error);
+      return res.status(503).json({
+        success: false,
+        error: { code: 'VERIFICATION_UNAVAILABLE', message: 'Failed To Verify Venue Location' },
+      });
+    }
+
+    const venue = venueRes.data || null;
+    const settings = settingsRes.data || {};
+    const room = venue ? venueCoordinates(venue) : null;
+    const maxRadiusMeters = Math.max(
+      50,
+      Math.min(5000, Number(settings?.desk_customization?.tc_config?.geofence_radius_meters) || DEFAULT_GEOFENCE_METERS)
+    );
+    const hasGpsInput = body.latitude !== undefined && body.longitude !== undefined && body.latitude !== null && body.longitude !== null;
+    const qrToken = typeof body.qr_token === 'string' ? body.qr_token.trim() : '';
+    const configuredQr = typeof settings?.desk_customization?.tc_config?.floor_qr_token === 'string'
+      && settings.desk_customization.tc_config.floor_qr_token.trim().length >= 16;
+
+    if (qrToken) {
+      if (!verifyFloorQrToken(qrToken, venue_id, settings)) {
+        if (floorQrTokenUncheckable(qrToken)) {
+          return res.status(503).json({
+            success: false,
+            error: { code: 'FLOOR_CODE_UNAVAILABLE', message: 'Floor Check-In Codes Cannot Be Verified Right Now' },
+          });
+        }
+        return res.status(403).json({
+          success: false,
+          error: { code: 'INVALID_QR_TOKEN', message: 'Invalid Floor Check-In QR Token' },
+        });
+      }
+    } else if (hasGpsInput) {
+      if (!room) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VENUE_COORDS_UNAVAILABLE', message: 'This Room Has No Location On File - Scan The Floor QR Code Or Check In At The Front Desk' },
+        });
+      }
+      const distanceMeters = haversineDistanceMeters(body.latitude, body.longitude, room.latitude, room.longitude);
+      if (!Number.isFinite(distanceMeters) || distanceMeters > maxRadiusMeters) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'OUTSIDE_GEOFENCE',
+            message: `You Must Be Within ${maxRadiusMeters}m Of The Poker Room To Signal Arrival`,
+          },
+          data: {
+            distance_meters: Number.isFinite(distanceMeters) ? distanceMeters : null,
+            max_radius_meters: maxRadiusMeters,
+          },
+        });
+      }
+    } else if (room || configuredQr) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VERIFICATION_REQUIRED',
+          message: 'Verified GPS Coordinates Or Signed Floor QR Token Required To Signal Arrival',
+        },
       });
     }
 

@@ -13,6 +13,9 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { resolveMemberUserId } from '../../../src/lib/commander/resolveMemberUserId';
+import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
+import { kioskMembershipNeedsPayment } from '../../../src/lib/commander/kioskMembership';
+import { tableMembershipFields } from '../../../src/lib/commander/tableVenuePolicy';
 
 let _supabase = null;
 function getSupabase() {
@@ -106,9 +109,17 @@ async function handleGet(req, res, staff, user) {
       });
     }
 
+    const sessions = staff
+      ? (data || [])
+      : (data || []).map((row) => {
+          if (!row || typeof row !== 'object') return row;
+          const { notes: _staffNotes, ...playerSafe } = row;
+          return playerSafe;
+        });
+
     return res.status(200).json({
       success: true,
-      data: { sessions: data || [] }
+      data: { sessions }
     });
   } catch (error) {
     captureException(error, { action: 'sessions_list', endpoint: '/api/commander/sessions', venue_id: req.query?.venue_id });
@@ -117,6 +128,178 @@ async function handleGet(req, res, staff, user) {
       error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' }
     });
   }
+}
+
+export async function enforceVenueAdmissionGates(
+  supabase,
+  res,
+  { venueId, playerId = null, memberId = null, playerPhone = null, playerEmail = null } = {}
+) {
+  const exclusionCheck = await checkPlayerSelfExclusion(supabase, {
+    venueId,
+    playerId,
+    memberId,
+    playerPhone,
+    playerEmail,
+  });
+  if (exclusionCheck.excluded) {
+    res.status(403).json({
+      success: false,
+      code: 'SELF_EXCLUDED',
+      error: {
+        code: 'SELF_EXCLUDED',
+        message: 'Player Has An Active Self-Exclusion And Cannot Check In At This Time.',
+        exclusion_type: exclusionCheck.exclusion_type,
+        expires_at: exclusionCheck.expires_at,
+      },
+    });
+    return true;
+  }
+  if (exclusionCheck.unavailable) {
+    res.status(503).json({
+      success: false,
+      code: 'EXCLUSION_CHECK_UNAVAILABLE',
+      error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
+    });
+    return true;
+  }
+
+  const [venueRes, settingsRes] = await Promise.all([
+    supabase.from('poker_venues').select('id, venue_type, state').eq('id', venueId).maybeSingle(),
+    supabase
+      .from('commander_venue_settings')
+      .select('venue_id, venue_type, time_billing_rate, desk_customization')
+      .eq('venue_id', venueId)
+      .maybeSingle(),
+  ]);
+  if (venueRes.error || settingsRes.error) {
+    res.status(503).json({
+      success: false,
+      code: 'TABLE_POLICY_UNAVAILABLE',
+      error: { code: 'TABLE_POLICY_UNAVAILABLE', message: 'Unable To Check Venue Membership And Time Policy' },
+    });
+    return true;
+  }
+
+  const venueRow = venueRes.data || null;
+  const settingsRow = settingsRes.data || null;
+  const rawType = String(venueRow?.venue_type || settingsRow?.venue_type || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[ -]/g, '_');
+  const tc =
+    settingsRow?.desk_customization?.tc_config &&
+    typeof settingsRow.desk_customization.tc_config === 'object'
+      ? settingsRow.desk_customization.tc_config
+      : {};
+  const isPaidClubType = Boolean(rawType) && kioskMembershipNeedsPayment(rawType);
+  const membershipRequired = tc.require_active_membership === true || isPaidClubType;
+  const prepaidTimeRequired =
+    tc.require_prepaid_time === true ||
+    ((rawType === 'texas' ||
+      rawType === 'texas_club' ||
+      String(venueRow?.state || '').trim().toUpperCase() === 'TX' ||
+      Number(settingsRow?.time_billing_rate) > 0) &&
+      (rawType ? isPaidClubType : Number(settingsRow?.time_billing_rate) > 0));
+
+  if (!membershipRequired && !prepaidTimeRequired) {
+    return false;
+  }
+
+  const memberCols =
+    'id, user_id, phone, time_balance_minutes, membership_tier, membership_status, membership_active, membership_expires';
+  let memberRow = null;
+  if (memberId) {
+    const { data, error } = await supabase
+      .from('commander_members')
+      .select(memberCols)
+      .eq('venue_id', venueId)
+      .eq('id', String(memberId).trim())
+      .maybeSingle();
+    if (error) {
+      res.status(503).json({
+        success: false,
+        code: 'MEMBERSHIP_CHECK_UNAVAILABLE',
+        error: { code: 'MEMBERSHIP_CHECK_UNAVAILABLE', message: 'Unable To Check Membership Status' },
+      });
+      return true;
+    }
+    memberRow = data || null;
+  }
+  if (!memberRow && playerId) {
+    const { data, error } = await supabase
+      .from('commander_members')
+      .select(memberCols)
+      .eq('venue_id', venueId)
+      .eq('user_id', String(playerId).trim())
+      .limit(1)
+      .maybeSingle();
+    if (error) {
+      res.status(503).json({
+        success: false,
+        code: 'MEMBERSHIP_CHECK_UNAVAILABLE',
+        error: { code: 'MEMBERSHIP_CHECK_UNAVAILABLE', message: 'Unable To Check Membership Status' },
+      });
+      return true;
+    }
+    memberRow = data || null;
+  }
+  if (!memberRow && playerPhone) {
+    const digits = String(playerPhone).replace(/\D/g, '').slice(-10);
+    if (digits.length === 10) {
+      const { data: candidates, error } = await supabase
+        .from('commander_members')
+        .select(memberCols)
+        .eq('venue_id', venueId)
+        .limit(500);
+      if (error) {
+        res.status(503).json({
+          success: false,
+          code: 'MEMBERSHIP_CHECK_UNAVAILABLE',
+          error: { code: 'MEMBERSHIP_CHECK_UNAVAILABLE', message: 'Unable To Check Membership Status' },
+        });
+        return true;
+      }
+      memberRow =
+        (candidates || []).find(
+          (m) => String(m?.phone || '').replace(/\D/g, '').slice(-10) === digits
+        ) || null;
+    }
+  }
+
+  if (membershipRequired) {
+    const verdict = tableMembershipFields(memberRow, { membership_required: true });
+    if (verdict.membership_valid !== true) {
+      res.status(403).json({
+        success: false,
+        code: 'MEMBERSHIP_NOT_ACTIVE',
+        error: {
+          code: 'MEMBERSHIP_NOT_ACTIVE',
+          message: 'Active Club Membership Is Required At This Venue',
+          membership_status: verdict.membership_status,
+        },
+      });
+      return true;
+    }
+  }
+
+  if (prepaidTimeRequired) {
+    const timeBalance = Number(memberRow?.time_balance_minutes || 0);
+    if (!Number.isFinite(timeBalance) || timeBalance <= 0) {
+      res.status(403).json({
+        success: false,
+        code: 'PREPAID_TIME_REQUIRED',
+        error: {
+          code: 'PREPAID_TIME_REQUIRED',
+          message: 'Positive Prepaid Card Time Balance Is Required At This Venue',
+          time_balance_minutes: Number.isFinite(timeBalance) ? timeBalance : 0,
+        },
+      });
+      return true;
+    }
+  }
+
+  return false;
 }
 
 async function handlePost(req, res, staff, user) {
@@ -177,6 +360,16 @@ async function handlePost(req, res, staff, user) {
         error: { code: 'VALIDATION_ERROR', message: 'Either player_id Or player_name Is Required' }
       });
     }
+
+    // Responsible Gaming + Membership / Texas Prepaid Card-Time Admission Gate (H-29)
+    const gateBlocked = await enforceVenueAdmissionGates(getSupabase(), res, {
+      venueId: venue_id,
+      playerId: player_id || null,
+      memberId: member_id || null,
+      playerPhone: safeBody.player_phone || (isSelfService ? user?.phone || null : null),
+      playerEmail: isSelfService ? user?.email || null : null,
+    });
+    if (gateBlocked) return;
 
     // Check if player already has an active session at this venue
     if (player_id) {

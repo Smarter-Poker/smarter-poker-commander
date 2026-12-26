@@ -2678,40 +2678,124 @@ export default async function handler(req, res) {
         });
       }
       const sb = getSupabase();
-      const updatedBy = manager.linked_user_id || manager.user_id || null;
-      const nowMs = Date.now();
-      const revState = await readDeviceRevocationState(sb, manager.venue_id, nowMs);
-      if (revState.error) {
-        return res.status(503).json({
+      const { data: tableRow, error: tableErr } = await sb
+        .from('commander_tables')
+        .select('id, table_number, table_name')
+        .eq('venue_id', manager.venue_id)
+        .eq('table_number', tableNum)
+        .maybeSingle();
+      if (tableErr) {
+        console.warn('[dealer/device-token] rotate_table_qr table read error:', tableErr.message || tableErr);
+        return res.status(500).json({
           success: false,
-          error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Verify Device Registry - Try Again' },
+          error: { code: 'DB_ERROR', message: 'Could Not Verify Table For QR Rotation' },
         });
       }
-      const revokeRes = await revokeTableDeviceCredentials(sb, manager.venue_id, tableNum, updatedBy);
+      if (!tableRow) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: `Table ${tableNum} Does Not Exist In This Room` },
+        });
+      }
+
+      const updatedBy = manager?.linked_user_id || manager?.user_id || null;
+      const nowMs = Date.now();
+      const revokeRes = await revokeTableDeviceCredentials(sb, manager.venue_id, tableNum, {
+        now: nowMs,
+        updatedBy,
+      });
       if (revokeRes?.error) {
         return res.status(500).json({
           success: false,
           error: { code: 'REVOKE_FAILED', message: 'Could Not Revoke Prior Table QR' },
         });
       }
-      const rotatedDeviceId = `tablet-${manager.venue_id}-table-${tableNum}-${crypto.randomBytes(4).toString('hex')}`;
-      const pairingCode = signPairingCode({
-        device_id: rotatedDeviceId,
-        venue_id: manager.venue_id,
+
+      const revokeTarget = { tableNumber: tableNum, cutoff: revokeRes.revoked_before_ms };
+      await syncRevokedRegistries(sb, manager.venue_id, revokeTarget, updatedBy);
+      await cleanupDisplayRows(sb, manager.venue_id, revokeTarget);
+
+      const freshState = await readDeviceRevocationState(sb, manager.venue_id);
+      if (freshState.error) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Verify Device Registry - Try Again' },
+        });
+      }
+
+      const tableCutoff = Math.max(
+        Number(revokeRes.revoked_before_ms) || 0,
+        Number(freshState.revoked_table_versions?.[String(tableNum)]) || 0
+      );
+      const mintNowMs = Math.max(Date.now(), tableCutoff + 1);
+      const version = Number(freshState.version) || 0;
+      const newNonce = crypto.randomBytes(8).toString('hex');
+      const rotatedDeviceId = `paired-${manager.venue_id}-table-${tableNum}-v${version}-${newNonce}-${mintNowMs}`;
+      const expiresAt = new Date(mintNowMs + PAIRING_CODE_TTL_MS).toISOString();
+
+      let pairingCode;
+      try {
+        pairingCode = signPairingCode({
+          deviceId: rotatedDeviceId,
+          venueId: manager.venue_id,
+          tableNumber: tableNum,
+          version,
+          ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+          nonce: newNonce,
+          now: mintNowMs,
+        });
+      } catch (signErr) {
+        console.warn('[dealer/device-token] rotate_table_qr sign error:', signErr?.message || signErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SIGNING_UNAVAILABLE', message: 'Could Not Mint Replacement Table QR' },
+        });
+      }
+
+      const pairingUrl = `/commander/tablet/${tableNum}?venue=${encodeURIComponent(String(manager.venue_id))}&pair=${encodeURIComponent(pairingCode)}`;
+      const { error: seedErr } = await sb
+        .from('commander_table_displays')
+        .upsert({
+          device_id: rotatedDeviceId,
+          venue_id: manager.venue_id,
+          device_name: tableRow.table_name ? `${tableRow.table_name} Tablet` : `Table ${tableNum} Tablet`,
+          device_type: 'tablet',
+          is_online: false,
+          last_heartbeat: null,
+          config: {
+            pairing_pending: true,
+            pairing_nonce: newNonce,
+            pairing_expires_at: expiresAt,
+            table_number: tableNum,
+            rotated_at: new Date(mintNowMs).toISOString(),
+          },
+        }, { onConflict: 'device_id', ignoreDuplicates: false });
+
+      if (seedErr) {
+        console.warn('[dealer/device-token] rotate_table_qr display seed error:', seedErr.message || seedErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Could Not Register Replacement Table QR' },
+        });
+      }
+
+      await audit('tablet_qr_rotated', manager, {
         table_number: tableNum,
-        version: Number(revState.version) || 0,
-        now: nowMs,
-      });
-      const expiresAt = new Date(nowMs + PAIRING_CODE_TTL_MS).toISOString();
-      await audit('tablet_qr_rotated', manager, { table_number: tableNum, device_id: rotatedDeviceId }, req);
+        device_id: rotatedDeviceId,
+        pairing_id: newNonce,
+      }, req);
       return res.status(200).json({
         success: true,
         data: {
           table_number: tableNum,
+          venue_id: manager.venue_id,
           device_id: rotatedDeviceId,
+          pairing_id: newNonce,
           pairing_code: pairingCode,
-          pairing_url: `/commander/tablet/${tableNum}?venue=${encodeURIComponent(String(manager.venue_id))}&pair=${encodeURIComponent(pairingCode)}`,
+          pairing_url: pairingUrl,
+          qr_url: pairingUrl,
           expires_at: expiresAt,
+          expires_in_seconds: PAIRING_CODE_TTL_SECONDS,
           rotated: true,
         },
       });

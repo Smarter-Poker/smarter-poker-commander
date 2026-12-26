@@ -316,6 +316,28 @@ function buildTabletAuthHeaders(extra = {}) {
     return headers;
 }
 
+export function ensureBagPhotoProofInit(url, init = {}) {
+    if (!url || !String(url).includes('/bag-and-tag')) return init;
+    if (!init || !init.body) return init;
+    try {
+        const parsed = typeof init.body === 'string'
+            ? JSON.parse(init.body)
+            : (typeof init.body === 'object' && !Array.isArray(init.body) ? init.body : null);
+        if (!parsed || typeof parsed !== 'object') return init;
+        const isPhotoPayload = Boolean(
+            parsed.photo_url || parsed.bag_photo_url || parsed.photo_proof || parsed.photo_data_url || parsed.bag_photo || parsed.bag_photo_data_url
+        );
+        if (isPhotoPayload && !parsed.action) {
+            const patched = { ...parsed, action: 'bag_photo_proof' };
+            return {
+                ...init,
+                body: typeof init.body === 'string' ? JSON.stringify(patched) : patched,
+            };
+        }
+    } catch { /* non-JSON body */ }
+    return init;
+}
+
 // This is a navigation hint, never staff authority. Public roster row IDs are
 // synthetic; only a staff/device view can supply real occupant identities.
 export function tabletPlayerActionTarget(seat, access) {
@@ -550,10 +572,13 @@ export default function TabletDisplay() {
                 const handled = Boolean(inspectRevocationRef.current(status, json, sentToken));
                 if (handled) wipeLocalTabletStateRef.current?.({ setRemoteBanner: false });
             },
-            fetchImpl: (url, init = {}) => fetch(url, {
-                ...init,
-                headers: buildTabletAuthHeaders({ ...extraHeaders, ...(init.headers || {}) }),
-            }),
+            fetchImpl: (url, init = {}) => {
+                const safeInit = ensureBagPhotoProofInit(url, init);
+                return fetch(url, {
+                    ...safeInit,
+                    headers: buildTabletAuthHeaders({ ...extraHeaders, ...(safeInit.headers || {}) }),
+                });
+            },
         });
     }, [venue, fallbackVenueId, tableNumber]);
 
@@ -1681,6 +1706,7 @@ export default function TabletDisplay() {
     const dealerScanInBusyRef = useRef(false);
     const handleBackgroundDealerBadge = useCallback(async (rawCode) => {
         if (preview || !tableNumber || dealerScanInBusyRef.current) return;
+        if (data?.access !== 'device' && data?.access !== 'staff') return;
         const code = String(rawCode || '').trim();
         if (!isDealerBadgeCode(code)) return;
         dealerScanInBusyRef.current = true;
@@ -2129,29 +2155,31 @@ export default function TabletDisplay() {
                             onAcknowledgeDirective={acknowledgeDirective}
                         />
                     )}
-                    <TabletFloorToolsBar
-                        venueId={venue || table?.venue_id || getVenueId()}
-                        tableNumber={tableNum}
-                        maxSeats={maxSeats}
-                        sessions={players}
-                        scannerEnabled={!preview && !anyModalOpen}
-                        onCardScanned={(scan) => {
-                            if (preview || !scan?.value) return;
-                            if (isDealerBadgeCode(scan.value)) {
-                                handleBackgroundDealerBadge(scan.value);
-                                return;
-                            }
-                            const isStaffFeltScan = scan?.kind === 'staff_badge' || /^(?:STAFF|DLR)-/i.test(String(scan?.value || ''));
-                            setSeatScanTarget(isStaffFeltScan || isTournamentTable ? null : firstOpenSeat);
-                            setSeatScanInitialCode(scan.value);
-                            setSeatScanIntent(isStaffFeltScan ? 'dealer' : 'auto');
-                            setSeatScanOpen(true);
-                        }}
-                        onSessionUpdated={() => {
-                            try { broadcastChange('sessions'); } catch { /* non-fatal */ }
-                            fetchData();
-                        }}
-                    />
+                    {canUseDealerTools && (
+                        <TabletFloorToolsBar
+                            venueId={venue || table?.venue_id || getVenueId()}
+                            tableNumber={tableNum}
+                            maxSeats={maxSeats}
+                            sessions={players}
+                            scannerEnabled={!preview && canUseDealerTools && !anyModalOpen}
+                            onCardScanned={(scan) => {
+                                if (preview || !canUseDealerTools || !scan?.value) return;
+                                if (isDealerBadgeCode(scan.value)) {
+                                    handleBackgroundDealerBadge(scan.value);
+                                    return;
+                                }
+                                const isStaffFeltScan = scan?.kind === 'staff_badge' || /^(?:STAFF|DLR)-/i.test(String(scan?.value || ''));
+                                setSeatScanTarget(isStaffFeltScan || isTournamentTable ? null : firstOpenSeat);
+                                setSeatScanInitialCode(scan.value);
+                                setSeatScanIntent(isStaffFeltScan ? 'dealer' : 'auto');
+                                setSeatScanOpen(true);
+                            }}
+                            onSessionUpdated={() => {
+                                try { broadcastChange('sessions'); } catch { /* non-fatal */ }
+                                fetchData();
+                            }}
+                        />
+                    )}
                 </div>
                 <div className="tt-mounted">
                 {/* Normal-Flow Table Controls Row: House Rules + Unified Sit Player / Concierge / Print / Service / Audit / Dealer */}
@@ -2170,15 +2198,15 @@ export default function TabletDisplay() {
                         borderBottom: '1px solid rgba(16,84,174,0.22)',
                     }}
                 >
-                {/* Left: Compact Table House Rules Toggle Chips */}
+                {/* Left: Compact Table House Rules Toggle Chips (paired/staff mode only) */}
                 <div className="cmd-tablet-rule-tools" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    {TABLE_HOUSE_RULE_CHIPS.map((rule) => {
+                    {canUseDealerTools && TABLE_HOUSE_RULE_CHIPS.map((rule) => {
                         const active = Boolean(houseRules[rule.key]);
                         return (
                             <SatinButton variant={active ? 'primary' : 'secondary'}
                                 key={rule.key}
                                 type="button"
-                                disabled={preview || Boolean(houseRuleSaving)}
+                                disabled={preview || !canUseDealerTools || Boolean(houseRuleSaving)}
                                 onClick={() => toggleHouseRule(rule.key, rule.label)}
                                 aria-pressed={active}
                                 style={{ padding: '6px 10px', borderRadius: 999, border: `1px solid ${active ? '#1054AE' : '#445E77'}`, color: active ? '#F2F7FF' : '#BDD0E2', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
@@ -2192,67 +2220,69 @@ export default function TabletDisplay() {
                 {/* Right: Unified Sit Player + QR Table Concierge + Print Seat Slip + Service + Audit + PIN Dealer Switch */}
                 <div className="cmd-tablet-action-tools" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <TabletFeedbackControls />
-                    <SatinButton variant="primary"
-                        type="button"
-                        disabled={preview}
-                        onClick={() => { setSeatScanInitialCode(''); setSeatScanTarget(isTournamentTable ? null : firstOpenSeat); setSeatScanIntent('auto'); setSeatScanOpen(true); }}
-                        aria-label={isTournamentTable ? 'Verify Player' : 'Sit Player By QR Camera'}
-                        style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
-                    >
-                        <QrCode size={14} color="currentColor" /> {isTournamentTable ? copy.verifyPlayer : copy.sitPlayer}
-                    </SatinButton>
-                    <SatinButton variant="secondary"
-                        type="button"
-                        disabled={preview}
-                        data-testid="tablet-dealer-scan-in-btn"
-                        onClick={() => { setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('dealer'); setSeatScanOpen(true); }}
-                        aria-label="Dealer Scan-In"
-                        style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
-                    >
-                        <QrCode size={14} color="#1054AE" /> Dealer Scan-In
-                    </SatinButton>
                     {canUseDealerTools && (
-                        <TabletDealerActions key={toolScope} players={players} tableNumber={tableNumber}
-                            tournamentId={isTournamentTable ? tournamentId : null}
-                            clock={clockData?.clock} levelRemaining={levelRemaining}
-                            fetchFn={buildGuardedFetch()} stats={clockData?.stats}
-                            onSaved={() => { broadcastChange('tournaments'); broadcastChange('tables'); fetchData(); }} />
+                        <>
+                            <SatinButton variant="primary"
+                                type="button"
+                                disabled={preview}
+                                onClick={() => { setSeatScanInitialCode(''); setSeatScanTarget(isTournamentTable ? null : firstOpenSeat); setSeatScanIntent('auto'); setSeatScanOpen(true); }}
+                                aria-label={isTournamentTable ? 'Verify Player' : 'Sit Player By QR Camera'}
+                                style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                            >
+                                <QrCode size={14} color="currentColor" /> {isTournamentTable ? copy.verifyPlayer : copy.sitPlayer}
+                            </SatinButton>
+                            <SatinButton variant="secondary"
+                                type="button"
+                                disabled={preview}
+                                data-testid="tablet-dealer-scan-in-btn"
+                                onClick={() => { setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('dealer'); setSeatScanOpen(true); }}
+                                aria-label="Dealer Scan-In"
+                                style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                            >
+                                <QrCode size={14} color="#1054AE" /> Dealer Scan-In
+                            </SatinButton>
+                            <TabletDealerActions key={toolScope} players={players} tableNumber={tableNumber}
+                                tournamentId={isTournamentTable ? tournamentId : null}
+                                clock={clockData?.clock} levelRemaining={levelRemaining}
+                                fetchFn={buildGuardedFetch()} stats={clockData?.stats}
+                                onSaved={() => { broadcastChange('tournaments'); broadcastChange('tables'); fetchData(); }} />
+                            <SatinButton variant="secondary"
+                                type="button"
+                                disabled={preview}
+                                onClick={() => setConciergeOpen(true)}
+                                aria-label="QR Table Concierge"
+                                style={{ padding: '8px 12px', borderRadius: 10, border: `1px solid ${conciergeCount > 0 ? '#1054AE' : '#445E77'}`, color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                            >
+                                <QrCode size={14} color="#1054AE" /> QR Table Concierge
+                                {conciergeCount > 0 && (
+                                    <span style={{
+                                        padding: '1px 6px', borderRadius: 999,
+                                        background: '#1054AE', color: '#FFFFFF',
+                                        fontSize: 11, fontWeight: 900
+                                    }}>
+                                        {conciergeCount}
+                                    </span>
+                                )}
+                            </SatinButton>
+                            <SatinButton variant="secondary"
+                                type="button"
+                                disabled={printingSlip}
+                                onClick={() => handlePrintSeatSlip(null)}
+                                aria-label="Print Seat Slip"
+                                style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, opacity: printingSlip ? 0.6 : 1 }}
+                            >
+                                <Printer size={14} color="#1054AE" /> Print Seat Slip
+                            </SatinButton>
+                            <SatinButton variant="secondary"
+                                type="button"
+                                data-tablet-action="service"
+                                onClick={() => { setServiceType('food'); setServiceSeat(''); setServiceOpen(true); }}
+                                style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                            >
+                                <TabletActionIcon action="service" state={serviceBusy ? 'busy' : serviceOpen ? 'active' : 'idle'} /> {copy.service}
+                            </SatinButton>
+                        </>
                     )}
-                    <SatinButton variant="secondary"
-                        type="button"
-                        disabled={preview}
-                        onClick={() => setConciergeOpen(true)}
-                        aria-label="QR Table Concierge"
-                        style={{ padding: '8px 12px', borderRadius: 10, border: `1px solid ${conciergeCount > 0 ? '#1054AE' : '#445E77'}`, color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
-                    >
-                        <QrCode size={14} color="#1054AE" /> QR Table Concierge
-                        {conciergeCount > 0 && (
-                            <span style={{
-                                padding: '1px 6px', borderRadius: 999,
-                                background: '#1054AE', color: '#FFFFFF',
-                                fontSize: 11, fontWeight: 900
-                            }}>
-                                {conciergeCount}
-                            </span>
-                        )}
-                    </SatinButton>
-                    <SatinButton variant="secondary"
-                        type="button"
-                        disabled={printingSlip}
-                        onClick={() => handlePrintSeatSlip(null)}
-                        aria-label="Print Seat Slip"
-                        style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, opacity: printingSlip ? 0.6 : 1 }}
-                    >
-                        <Printer size={14} color="#1054AE" /> Print Seat Slip
-                    </SatinButton>
-                    <SatinButton variant="secondary"
-                        type="button"
-                        data-tablet-action="service"
-                        onClick={() => { setServiceType('food'); setServiceSeat(''); setServiceOpen(true); }}
-                        style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
-                    >
-                        <TabletActionIcon action="service" state={serviceBusy ? 'busy' : serviceOpen ? 'active' : 'idle'} /> {copy.service}
-                    </SatinButton>
                     <SatinButton variant="secondary"
                         type="button"
                         disabled={preview}
@@ -2337,7 +2367,7 @@ export default function TabletDisplay() {
                 )}
 
                 {/* Automatic Red Escalation Alert — Away / TMW & Meal Lock Timer Expired (0:00) */}
-                {expiredSeatTimers.length > 0 && (
+                {canUseDealerTools && expiredSeatTimers.length > 0 && (
                     <TabletExpiredTimersAlert
                         expiredSeatTimers={expiredSeatTimers}
                         toolsBarH={toolsBarH}
@@ -2418,17 +2448,17 @@ export default function TabletDisplay() {
 
                                 {/* Dealer badge (tap to scan in incoming dealer with handoff summary) */}
                                 <div
-                                    role={preview ? undefined : 'button'}
-                                    tabIndex={preview ? undefined : 0}
-                                    aria-label={preview ? undefined : 'Scan Dealer In'}
-                                    onClick={preview ? undefined : () => { setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('dealer'); setSeatScanOpen(true); }}
-                                    onKeyDown={preview ? undefined : (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('dealer'); setSeatScanOpen(true); } }}
+                                    role={!canUseDealerTools ? undefined : 'button'}
+                                    tabIndex={!canUseDealerTools ? undefined : 0}
+                                    aria-label={!canUseDealerTools ? undefined : 'Scan Dealer In'}
+                                    onClick={!canUseDealerTools ? undefined : () => { setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('dealer'); setSeatScanOpen(true); }}
+                                    onKeyDown={!canUseDealerTools ? undefined : (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('dealer'); setSeatScanOpen(true); } }}
                                     className={seatClass(50, 'ca-seat--dealer')}
                                     style={{
                                         position: 'absolute', top: dealerPos.top, left: dealerPos.left,
                                         transform: 'translate(-50%, -50%)', textAlign: 'center', width: sp(100, 40), zIndex: 3,
                                         display: 'flex', flexDirection: 'column', alignItems: 'center',
-                                        cursor: preview ? 'default' : 'pointer',
+                                        cursor: !canUseDealerTools ? 'default' : 'pointer',
                                     }}
                                 >
                                     <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(64, 22))}>
@@ -2439,7 +2469,7 @@ export default function TabletDisplay() {
                                         <div className="ca-seat__name" style={{ fontSize: sp(13, 8), fontWeight: 700, color: dealer ? '#F2F7FF' : '#9FB3C8', maxWidth: sp(110, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                             {dealer?.name || 'No Dealer'}
                                         </div>
-                                        {!preview && <div className="ca-seat__meta">Tap To Scan</div>}
+                                        {canUseDealerTools && <div className="ca-seat__meta">Tap To Scan</div>}
                                     </div>
                                     {dealer?.started_at && (() => {
                                         const startMs = Date.parse(dealer.started_at);
@@ -2509,6 +2539,7 @@ export default function TabletDisplay() {
                                                     ? (isExpired ? '#EF4444' : isPaused ? '#1054AE' : isMealBreak ? '#1054AE' : isCritical ? '#EF4444' : seat.player?.is_tournament_player && seat.player?.verified === true ? '#F2F7FF' : 'rgba(16, 84, 174,0.55)')
                                                     : 'rgba(68,94,119,0.5)';
                                     const activateSeat = () => {
+                                        if (!canUseDealerTools) return;
                                         if (isOccupied) {
                                             setActiveSeatModal(seat);
                                         } else if (isTournamentTable) {
@@ -2627,34 +2658,36 @@ export default function TabletDisplay() {
                                                         }}>
                                                             {isMustMoveHold ? 'Must Move' : 'Incoming - Waitlist'} · {holdExpired ? copy.holdExpired : holdRemSec !== null ? `${formatTime(holdRemSec)} Hold` : 'Hold'}
                                                         </span>
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                                                            <SatinButton
-                                                                variant="primary"
-                                                                size="sm"
-                                                                disabled={preview || Boolean(holdActionBusyKey)}
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    handleSeatHoldAction(incomingHold, 'hold_arrived');
-                                                                }}
-                                                                style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
-                                                            >
-                                                                {copy.arrived}
-                                                            </SatinButton>
-                                                            {(holdExpired || hasStaffSess) && (
+                                                        {canUseDealerTools && (
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                                                                 <SatinButton
-                                                                    variant="danger"
+                                                                    variant="primary"
                                                                     size="sm"
                                                                     disabled={preview || Boolean(holdActionBusyKey)}
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
-                                                                        handleSeatHoldAction(incomingHold, 'hold_release_expired');
+                                                                        handleSeatHoldAction(incomingHold, 'hold_arrived');
                                                                     }}
                                                                     style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
                                                                 >
-                                                                    {copy.release}
+                                                                    {copy.arrived}
                                                                 </SatinButton>
-                                                            )}
-                                                        </div>
+                                                                {(holdExpired || hasStaffSess) && (
+                                                                    <SatinButton
+                                                                        variant="danger"
+                                                                        size="sm"
+                                                                        disabled={preview || Boolean(holdActionBusyKey)}
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation();
+                                                                            handleSeatHoldAction(incomingHold, 'hold_release_expired');
+                                                                        }}
+                                                                        style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+                                                                    >
+                                                                        {copy.release}
+                                                                    </SatinButton>
+                                                                )}
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 )}
                                                 {isOccupied && (isPaused || isMealBreak) && (
@@ -2709,7 +2742,7 @@ export default function TabletDisplay() {
                                                             >
                                                                 {copy.syncing}
                                                             </span>
-                                                        ) : (
+                                                        ) : canUseDealerTools ? (
                                                             <SatinButton
                                                                 variant="primary"
                                                                 size="sm"
@@ -2724,7 +2757,7 @@ export default function TabletDisplay() {
                                                             >
                                                                 {verifyingEntryId === seatEntryId ? '...' : copy.verify}
                                                             </SatinButton>
-                                                        )}
+                                                        ) : null}
                                                     </div>
                                                 )}
                                                 {seatAwayTimer && seatAwayRem !== null && (
@@ -2760,7 +2793,7 @@ export default function TabletDisplay() {
                                                 {isOccupied && seat.player?.membership_required === true && seat.player?.membership_valid === false && (
                                                     <div className="tt-membership-alert">Membership Check Required</div>
                                                 )}
-                                                {!isOccupied && !incomingHold && <div className="ca-seat__meta tt-open-hint">{isTournamentTable ? 'Sold At The Cage' : 'Tap To Seat'}</div>}
+                                                {!isOccupied && !incomingHold && canUseDealerTools && <div className="ca-seat__meta tt-open-hint">{isTournamentTable ? 'Sold At The Cage' : 'Tap To Seat'}</div>}
                                             </div>
                                         </div>
                                     );

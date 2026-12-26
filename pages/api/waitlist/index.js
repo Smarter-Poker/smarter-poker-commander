@@ -22,6 +22,7 @@ import { expireRemoteHolds, withHoldExpiry } from '../../../src/lib/commander/re
 import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
 import { readCashWaitlistContext, cashGameAdmission } from '../../../src/lib/commander/cashWaitlistAdmission';
 import { resolveMemberUserId } from '../../../src/lib/commander/resolveMemberUserId';
+import { enforceVenueAdmissionGates } from '../sessions/index';
 
 let _supabase = null;
 function getSupabase() {
@@ -325,41 +326,19 @@ export default async function handler(req, res) {
             error: { code: 'ALREADY_ON_WAITLIST', message: 'Player Already On This Waitlist' }
           });
         }
-
-        // RESPONSIBLE GAMING: Check for active venue or network self-exclusions (single .or() - never chained!)
-        const { data: exclusions, error: exclusionErr } = await getSupabase()
-          .from('commander_self_exclusions')
-          .select('id, exclusion_type, expires_at')
-          .eq('player_id', effectivePlayerId)
-          .is('lifted_at', null)
-          .or(`venue_id.eq.${venue_id},scope.eq.network`)
-          .limit(20);
-
-        if (exclusionErr) {
-          console.warn('Commander self-exclusion lookup error:', exclusionErr);
-          return res.status(500).json({
-            success: false,
-            error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Player Eligibility' }
-          });
-        }
-
-        const nowMs = Date.now();
-        const exclusion = (exclusions || []).find(
-          ex => !ex.expires_at || new Date(ex.expires_at).getTime() > nowMs
-        );
-
-        if (exclusion) {
-          return res.status(403).json({
-            success: false,
-            error: {
-              code: 'SELF_EXCLUDED',
-              message: 'You Have An Active Self-Exclusion And Cannot Join At This Time.',
-              exclusion_type: exclusion.exclusion_type,
-              expires_at: exclusion.expires_at
-            }
-          });
-        }
       }
+
+      // RESPONSIBLE GAMING + CLUB MEMBERSHIP / PREPAID CARD-TIME GATE (H-29):
+      // Runs unconditionally across player_id, member_id, and phone so member-only or
+      // phone-only excluded players (or expired/zero-time members at Texas/club venues)
+      // cannot be added at the desk.
+      const admissionBlocked = await enforceVenueAdmissionGates(getSupabase(), res, {
+        venueId: venue_id,
+        playerId: effectivePlayerId,
+        memberId: member_id || resolvedMember?.member?.id || null,
+        playerPhone: effectivePlayerPhone || null,
+      });
+      if (admissionBlocked) return;
 
       // The room's "Max Waitlist Size" setting (wave-2 QA D-8).
       const cap = await waitlistCapacity(getSupabase(), venue_id);

@@ -58,6 +58,100 @@ async function unpairedTabletBudget(supabase, venueId, tableNumber) {
   }
 }
 
+export async function verifyActiveVenueTablePresence(supabase, userId, venueId) {
+  try {
+    const uid = String(userId);
+    const [playerSessRes, gamesRes, membersRes, tournRes] = await Promise.all([
+      supabase
+        .from('commander_player_sessions')
+        .select('id, check_out_at, status')
+        .eq('venue_id', venueId)
+        .eq('player_id', uid)
+        .eq('status', 'active')
+        .limit(5),
+      supabase
+        .from('commander_games')
+        .select('id')
+        .eq('venue_id', venueId)
+        .in('status', ['waiting', 'running', 'breaking']),
+      supabase
+        .from('commander_members')
+        .select('id')
+        .eq('venue_id', venueId)
+        .eq('user_id', uid),
+      supabase
+        .from('commander_tournaments')
+        .select('id')
+        .eq('venue_id', venueId)
+        .in('status', ['running', 'paused', 'final_table']),
+    ]);
+
+    if (playerSessRes.error || gamesRes.error || membersRes.error || tournRes.error) {
+      return { error: playerSessRes.error || gamesRes.error || membersRes.error || tournRes.error };
+    }
+
+    if ((playerSessRes.data || []).some((s) => !s.check_out_at)) {
+      return { seated: true };
+    }
+
+    const gameIds = (gamesRes.data || []).map((g) => g.id).filter(Boolean);
+    if (gameIds.length > 0) {
+      const { data: seats, error: seatErr } = await supabase
+        .from('commander_seats')
+        .select('id')
+        .in('game_id', gameIds)
+        .eq('player_id', uid)
+        .in('status', ['occupied', 'away'])
+        .limit(1);
+      if (seatErr) return { error: seatErr };
+      if (Array.isArray(seats) && seats.length > 0) return { seated: true };
+    }
+
+    const memberIds = (membersRes.data || []).map((m) => m.id).filter(Boolean);
+    if (memberIds.length > 0) {
+      const [tblSessRes, tblSeatRes] = await Promise.all([
+        supabase
+          .from('commander_table_sessions')
+          .select('id')
+          .eq('venue_id', venueId)
+          .in('member_id', memberIds)
+          .in('status', ['active', 'paused', 'meal_break'])
+          .limit(1),
+        supabase
+          .from('commander_table_seats')
+          .select('seat_number')
+          .eq('venue_id', venueId)
+          .in('member_id', memberIds)
+          .in('status', ['occupied', 'away'])
+          .limit(1),
+      ]);
+      if (tblSessRes.error || tblSeatRes.error) {
+        return { error: tblSessRes.error || tblSeatRes.error };
+      }
+      if ((tblSessRes.data || []).length > 0 || (tblSeatRes.data || []).length > 0) {
+        return { seated: true };
+      }
+    }
+
+    const tournIds = (tournRes.data || []).map((t) => t.id).filter(Boolean);
+    if (tournIds.length > 0) {
+      const { data: entries, error: entErr } = await supabase
+        .from('commander_tournament_entries')
+        .select('id')
+        .in('tournament_id', tournIds)
+        .eq('player_id', uid)
+        .in('status', ['seated', 'active'])
+        .limit(1);
+      if (entErr) return { error: entErr };
+      if (Array.isArray(entries) && entries.length > 0) return { seated: true };
+    }
+
+    return { seated: false };
+  } catch (err) {
+    return { error: err };
+  }
+}
+
 /** A tablet sends a short note and how the player wants to pay; nothing else is stored for it. */
 function tabletDetails(details) {
   const d = details && typeof details === 'object' && !Array.isArray(details) ? details : {};
@@ -153,16 +247,15 @@ export default async function handler(req, res) {
       } catch { /* check tablet */ }
     }
 
-    const tabletTableNumber = parseInt(table_number, 10);
-    const isUnpairedTablet = !staff && !device && !user && source === 'table_tablet'
-      && !!venue_id && Number.isInteger(tabletTableNumber) && tabletTableNumber >= 1 && tabletTableNumber <= 9999;
-    if (!staff && !device && !user && !isUnpairedTablet) {
+    // M-15: Require verified staff, paired table tablet credential, OR an authenticated player
+    // with an ACTIVE table session / seated row at effectiveVenueId (unpaired anonymous browser writes are refused).
+    if (!staff && !device && !user) {
       return res.status(401).json({
         success: false,
-        error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' }
+        error: { code: 'AUTH_REQUIRED', message: 'Authentication Or Paired Table Tablet Credential Is Required' }
       });
     }
-    const isTablet = Boolean(device) || isUnpairedTablet;
+    const isTablet = Boolean(device);
 
     if (isTablet && request_type && !TABLET_REQUEST_TYPES.includes(request_type)) {
       return res.status(403).json({
@@ -172,8 +265,8 @@ export default async function handler(req, res) {
     }
 
     if (isTablet) {
-      const tabletVenue = device ? device.venue_id : venue_id;
-      const tabletTable = device ? device.table_number : tabletTableNumber;
+      const tabletVenue = device.venue_id;
+      const tabletTable = device.table_number;
       // Verify the table actually exists at this venue
       const { data: tableRow, error: tableErr } = await getSupabase()
         .from('commander_tables')
@@ -196,23 +289,6 @@ export default async function handler(req, res) {
       }
     }
 
-    if (isUnpairedTablet) {
-      const budget = await unpairedTabletBudget(getSupabase(), venue_id, tabletTableNumber);
-      if (budget.unavailable) {
-        return res.status(503).json({
-          success: false,
-          error: { code: 'SERVICE_UNAVAILABLE', message: 'Service Requests Are Briefly Unavailable - Try Again' }
-        });
-      }
-      if (!budget.ok) {
-        res.setHeader('Retry-After', String(budget.retry));
-        return res.status(429).json({
-          success: false,
-          error: { code: 'RATE_LIMITED', message: 'Too Many Service Requests From This Table. A Staff Member Can Pair This Tablet To Lift The Limit.' }
-        });
-      }
-    }
-
     if (staff && venue_id !== undefined && venue_id !== null && venue_id !== '') {
       if (denyCrossVenue(res, staff, { venue_id }, 'Service Request')) return;
     }
@@ -225,6 +301,24 @@ export default async function handler(req, res) {
           success: false,
           error: { code: 'MISSING_FIELDS', message: 'Venue ID And Request Type Are Required' }
         });
+      }
+
+      // M-15: For player-authenticated callers (!staff && !device), verify the player has an active
+      // table session or occupied seat at effectiveVenueId before accepting an in-seat service request.
+      if (!staff && !device && user?.id) {
+        const hasActiveSeat = await verifyActiveVenueTablePresence(getSupabase(), user.id, effectiveVenueId);
+        if (hasActiveSeat.error) {
+          return res.status(503).json({
+            success: false,
+            error: { code: 'SEAT_CHECK_UNAVAILABLE', message: 'Could Not Verify Table Session Right Now' }
+          });
+        }
+        if (!hasActiveSeat.seated) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'ACTIVE_SEAT_REQUIRED', message: 'You Must Have An Active Table Session At This Venue To Request In-Seat Service' }
+          });
+        }
       }
 
       // Validate request type

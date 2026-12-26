@@ -5,7 +5,8 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
-import { MANAGER_ROLES, denyUnlessRole, hasRole } from '../../../src/lib/commander/roleGuard';
+import { MANAGER_ROLES, CASHIER_ROLES, denyUnlessRole, hasRole } from '../../../src/lib/commander/roleGuard';
+import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -724,11 +725,27 @@ export function ownTokeView(staff, { dealerRows, savedRuns, dealerUserById, rost
   const mine = ownTokeDealerIds(staff, dealerRows, dealerUserById, rosterNames);
   return {
     dealerRows: dealerRows.filter((d) => mine.has(String(d.dealer_id))),
-    savedRuns: savedRuns.map((run) => ({
-      ...run,
-      notes: '',
-      rows: (run.rows || []).filter((r) => mine.has(String(r?.dealer_id))),
-    })),
+    savedRuns: savedRuns.map((run) => {
+      const ownRows = (run.rows || []).filter((r) => mine.has(String(r?.dealer_id)));
+      const myPayout = round2(ownRows.reduce((acc, r) => acc + (Number(r?.total_payout) || 0), 0));
+      const {
+        cash_toke_pool: _stripCashPool,
+        tournament_staff_pool: _stripTournPool,
+        total_pool: _stripTotalPool,
+        distributed_total: _stripDistTotal,
+        dealer_count: _stripDealerCount,
+        total_cash_downs: _stripCashDowns,
+        total_tournament_downs: _stripTournDowns,
+        total_downs: _stripTotalDowns,
+        ...safeRun
+      } = run;
+      return {
+        ...safeRun,
+        notes: '',
+        my_payout: myPayout,
+        rows: ownRows,
+      };
+    }),
   };
 }
 
@@ -777,7 +794,7 @@ export default async function handler(req, res) {
         window.rangeStartIso,
         window.rangeEndIso
       );
-      const fullView = hasRole(staff, MANAGER_ROLES);
+      const fullView = hasRole(staff, [...MANAGER_ROLES, ...CASHIER_ROLES]);
       const { dealerRows, savedRuns } = fullView ? loaded : ownTokeView(staff, loaded);
 
       const totalCashDowns = dealerRows.reduce((s, d) => s + d.cash_downs, 0);
@@ -848,6 +865,21 @@ export default async function handler(req, res) {
     }
 
     const sb = getSupabase();
+    if (await refuseIfDayClosed(sb, res, venueId)) return;
+
+    const rawIdemKey = req.headers?.['x-idempotency-key'] ?? body.idempotency_key;
+    let idemKey = null;
+    if (rawIdemKey !== undefined && rawIdemKey !== null && String(rawIdemKey).trim() !== '') {
+      const trimmedIdem = String(rawIdemKey).trim();
+      if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(trimmedIdem)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_IDEMPOTENCY_KEY', message: 'Invalid Idempotency Key Format' },
+        });
+      }
+      idemKey = trimmedIdem;
+    }
+
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
     const window = resolveDateWindow(body, timeZone, rolloverHour);
     if (window.error) {
@@ -855,6 +887,69 @@ export default async function handler(req, res) {
         success: false,
         error: { code: 'INVALID_DATE', message: window.error },
       });
+    }
+
+    if (idemKey) {
+      const { data: priorRuns, error: priorErr } = await sb
+        .from('commander_audit_logs')
+        .select('id, created_at, new_values, metadata')
+        .eq('venue_id', venueId)
+        .eq('action', TOKE_POOL_ACTION)
+        .eq('metadata->>idempotency_key', idemKey)
+        .limit(1);
+      if (priorErr) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'IDEMPOTENCY_UNAVAILABLE', message: 'Unable To Verify Idempotency Key' },
+        });
+      }
+      const prior = Array.isArray(priorRuns) ? priorRuns[0] : null;
+      if (prior) {
+        const pv = prior.new_values && typeof prior.new_values === 'object' ? prior.new_values : {};
+        const samePayload =
+          String(pv.start_date || '') === String(window.startKey) &&
+          String(pv.end_date || '') === String(window.endKey) &&
+          toCents(pv.cash_toke_pool) === toCents(cashTokePool) &&
+          toCents(pv.tournament_staff_pool) === toCents(tournamentStaffPool);
+        if (!samePayload) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'IDEMPOTENCY_CONFLICT',
+              message: 'Idempotency Key Already Used With Different Toke Pool Parameters',
+            },
+          });
+        }
+        const savedRows = Array.isArray(pv.rows) ? pv.rows : [];
+        return res.status(200).json({
+          success: true,
+          replayed: true,
+          data: {
+            run_id: prior.id,
+            replayed: true,
+            venue_id: venueId,
+            business_date: window.startKey,
+            start_date: window.startKey,
+            end_date: window.endKey,
+            period_label: pv.period_label || window.periodLabel,
+            rows: savedRows,
+            summary: {
+              dealer_count: Number(pv.dealer_count) || savedRows.length,
+              total_cash_downs: Number(pv.total_cash_downs) || 0,
+              total_tournament_downs: Number(pv.total_tournament_downs) || 0,
+              total_downs: Number(pv.total_downs) || 0,
+              cash_toke_pool: Number(pv.cash_toke_pool) || 0,
+              tournament_staff_pool: Number(pv.tournament_staff_pool) || 0,
+              total_pool: Number(pv.total_pool) || 0,
+              distributed_total: Number(pv.distributed_total) || 0,
+              reconciled: true,
+            },
+            adp_csv: buildPayrollCsv(savedRows, 'adp', pv.period_label || window.periodLabel),
+            gusto_csv: buildPayrollCsv(savedRows, 'gusto', pv.period_label || window.periodLabel),
+            finalized_at: prior.created_at || new Date().toISOString(),
+          },
+        });
+      }
     }
 
     const { dealerRows } = await loadVenueTokeData(
@@ -936,6 +1031,7 @@ export default async function handler(req, res) {
           tournament_staff_pool: distribution.summary.tournament_staff_pool,
           total_pool: distribution.summary.total_pool,
           reconciled: distribution.summary.reconciled,
+          ...(idemKey ? { idempotency_key: idemKey } : {}),
         },
         req,
       }

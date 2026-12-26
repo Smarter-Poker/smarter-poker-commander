@@ -87,6 +87,63 @@ export const TYPED_PHONE_SMS_LIMITS = Object.freeze({
   room: { endpoint: 'notifications/send:sms:room', max: 60, windowMinutes: 60, lockoutMinutes: 60 },
 });
 
+// M-26: Durable Postgres hourly venue SMS cap across ALL SMS sends (broadcasts,
+// player_id-only direct sends, typed-phone direct sends, and SMS retries).
+export const VENUE_HOURLY_SMS_CAP = Object.freeze({
+  endpoint: 'notifications/send:sms:venue-hourly',
+  max: 200,
+  windowMinutes: 60,
+  lockoutMinutes: 60,
+});
+
+async function checkVenueHourlySmsCap(venueId, count = 1) {
+  const hits = Math.max(1, Math.floor(Number(count) || 1));
+  if (hits > VENUE_HOURLY_SMS_CAP.max) {
+    return { ok: false, retry: VENUE_HOURLY_SMS_CAP.lockoutMinutes * 60 };
+  }
+  try {
+    for (let i = 0; i < hits; i += 1) {
+      const { data, error } = await getSupabase().rpc('fn_rate_limit_hit', {
+        p_identifier: `venue:${venueId}`,
+        p_identifier_type: 'venue',
+        p_endpoint: VENUE_HOURLY_SMS_CAP.endpoint,
+        p_max_requests: VENUE_HOURLY_SMS_CAP.max,
+        p_window_minutes: VENUE_HOURLY_SMS_CAP.windowMinutes,
+        p_lockout_minutes: VENUE_HOURLY_SMS_CAP.lockoutMinutes,
+      });
+      if (error || !data || typeof data.allowed !== 'boolean') {
+        console.error('[notifications/send] Venue hourly SMS cap unavailable:', error?.message || error || 'no answer');
+        return { unavailable: true };
+      }
+      if (data.allowed === false) {
+        return { ok: false, retry: Number(data.retry_after) || VENUE_HOURLY_SMS_CAP.lockoutMinutes * 60 };
+      }
+    }
+    return { ok: true };
+  } catch (e) {
+    console.error('[notifications/send] Venue hourly SMS cap exception:', e?.message || e);
+    return { unavailable: true };
+  }
+}
+
+async function denyVenueHourlySms(res, venueId, count = 1) {
+  const verdict = await checkVenueHourlySmsCap(venueId, count);
+  if (verdict.ok) return false;
+  if (verdict.unavailable) {
+    res.status(503).json({
+      success: false,
+      error: { code: 'LIMIT_CHECK_UNAVAILABLE', message: 'Could Not Check The Venue Hourly Text Message Limit, Try Again' },
+    });
+    return true;
+  }
+  res.setHeader('Retry-After', String(verdict.retry));
+  res.status(429).json({
+    success: false,
+    error: { code: 'SMS_RATE_LIMITED', message: 'Hourly Room Text Message Limit Reached. Try Again Later.' },
+  });
+  return true;
+}
+
 /** { ok: true } | { ok: false, retry } | { unavailable: true } */
 async function typedPhoneSmsLimit(venueId, phone) {
   const normalized = normalizePhoneNumber(String(phone || '')) || String(phone || '').replace(/\D/g, '');
@@ -475,9 +532,12 @@ export default async function handler(req, res) {
             code: 'USE_WAITLIST_DESK', message: 'Check The Current Seat Call At The Waitlist Desk'
           } });
         }
-        // A retried text to a typed number is another text to that number.
-        if ((existing.channel || 'in_app') === 'sms' && existing.metadata?.phone) {
-          if (await denyTypedPhoneSms(res, existing.venue_id ?? venue_id, existing.metadata.phone)) return;
+        // A retried text is counted against both the per-number/room cap and the durable hourly venue SMS cap.
+        if ((existing.channel || 'in_app') === 'sms') {
+          if (existing.metadata?.phone) {
+            if (await denyTypedPhoneSms(res, existing.venue_id ?? venue_id, existing.metadata.phone)) return;
+          }
+          if (await denyVenueHourlySms(res, existing.venue_id ?? venue_id, 1)) return;
         }
 
         noteWrite(await getSupabase()
@@ -642,6 +702,12 @@ export default async function handler(req, res) {
           }
         }
 
+        // M-26: Enforce durable Postgres hourly venue SMS cap before queuing/dispatching broadcast SMS.
+        if (requestedChannels.includes('sms')) {
+          const smsBroadcastCount = dispatchRows.filter((r) => r.channel === 'sms').length;
+          if (await denyVenueHourlySms(res, venue_id, Math.max(1, smsBroadcastCount))) return;
+        }
+
         // Batch insert in_app rows
         if (inAppRows.length > 0) {
           const { data: insertedInApp, error: inAppErr } = await getSupabase()
@@ -775,6 +841,11 @@ export default async function handler(req, res) {
       // and per-room limit, so picking a member cannot route around it.
       if (!phone && contact.phone && requestedChannels.includes('sms')) {
         if (await denyTypedPhoneSms(res, venue_id, contact.phone)) return;
+      }
+      // M-26: Every direct SMS send (including player_id-only sends whose phone lives in profiles)
+      // must pass the durable Postgres hourly venue SMS cap.
+      if (requestedChannels.includes('sms')) {
+        if (await denyVenueHourlySms(res, venue_id, 1)) return;
       }
 
       let playerPrefs = null;
