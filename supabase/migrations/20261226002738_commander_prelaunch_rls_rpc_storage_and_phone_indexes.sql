@@ -21,11 +21,18 @@ DROP POLICY IF EXISTS commander_freerolls_read ON public.commander_freerolls;
 CREATE POLICY commander_freerolls_read
   ON public.commander_freerolls
   FOR SELECT
-  TO anon, authenticated
+  TO authenticated
   USING (
     is_public = true
     OR public.fn_user_is_active_staff_at_venue(venue_id)
   );
+
+DROP POLICY IF EXISTS commander_freerolls_public_read ON public.commander_freerolls;
+CREATE POLICY commander_freerolls_public_read
+  ON public.commander_freerolls
+  FOR SELECT
+  TO anon
+  USING (is_public = true);
 
 DROP POLICY IF EXISTS commander_freeroll_qualifications_read ON public.commander_freeroll_qualifications;
 CREATE POLICY commander_freeroll_qualifications_read
@@ -65,6 +72,22 @@ CREATE POLICY join_attempts_insert_authenticated
   FOR INSERT
   TO authenticated
   WITH CHECK (user_id = (SELECT auth.uid()));
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+      FROM public.fn_policy_function_grant_gaps() g
+     WHERE g.table_name IN (
+       'commander_freerolls',
+       'commander_freeroll_qualifications',
+       'commander_high_hands',
+       'commander_home_join_attempts'
+     )
+  ) THEN
+    RAISE EXCEPTION 'commander RLS policy references a function one of its roles may not execute';
+  END IF;
+END $$;
 
 -- 3. Public storage bucket MIME/size bounds + AS RESTRICTIVE client write blocks (H-08)
 UPDATE storage.buckets

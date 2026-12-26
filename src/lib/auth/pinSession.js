@@ -47,7 +47,13 @@ const SESSION_TTL_MS = 30 * 60 * 1000; // 30 min
  * path for every admin request. Keep it in sync with pinSession.ts.
  */
 function getPinSessionSecret() {
-  return process.env.COMMANDER_PIN_SESSION_SECRET || process.env.SUPABASE_JWT_SECRET;
+  if (process.env.COMMANDER_PIN_SESSION_SECRET) {
+    return process.env.COMMANDER_PIN_SESSION_SECRET;
+  }
+  if (process.env.VERCEL_ENV === 'production') {
+    return '';
+  }
+  return process.env.SUPABASE_JWT_SECRET;
 }
 
 function base64UrlEncode(bytes) {

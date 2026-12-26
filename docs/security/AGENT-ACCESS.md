@@ -44,7 +44,7 @@ from. This document changes no token and no repository setting.
 
 ## This repository
 
-Repository secrets used by its workflows: PROBE_EMAIL, PROBE_PASSWORD, AUTOPILOT_APP_PRIVATE_KEY, GH_PAT, VERCEL_DEPLOY_HOOK (a deploy hook: anyone holding it can trigger a production build; CLAUDE.md forbids calling deploy hooks, so it should be retired). Vercel project `smarter-poker-commander` holds the runtime env (service role, SUPABASE_JWT_SECRET for the probe ticket, COMMANDER_STAFF_SESSION_SECRET, PROBE_LOGIN_*). The staff session is minted in one place (`completeCommanderLogin`) and the one auth authority is `src/lib/commander/auth.js` (CLAUDE.md 3.3, 3.6).
+Repository secrets used by its workflows: PROBE_EMAIL, PROBE_PASSWORD, AUTOPILOT_APP_PRIVATE_KEY, GH_PAT (`VERCEL_DEPLOY_HOOK` and `.github/workflows/manual-deploy.yml` are retired). Vercel project `smarter-poker-commander` holds the runtime env (service role, SUPABASE_JWT_SECRET for the probe ticket, dedicated COMMANDER_STAFF_SESSION_SECRET, dedicated COMMANDER_PIN_SESSION_SECRET, dedicated ACCOUNTING_TOKEN_KEY, PROBE_LOGIN_*). The staff session is minted in one place (`completeCommanderLogin`) and the one auth authority is `src/lib/commander/auth.js` (CLAUDE.md 3.3, 3.6).
 
 ## How production actions are recorded
 
