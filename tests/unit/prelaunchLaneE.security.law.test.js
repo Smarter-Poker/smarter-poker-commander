@@ -1538,12 +1538,15 @@ describe('H-36: Squad Wildcard Rejection, EOD Digest SMS Budget & Self-Only Test
     });
     expect([401, 403]).toContain(anonPrivateByCode.statusCode);
 
+    // Non-member GET on squads/[id] strips invite_code & member PII so the World Hub join screen renders without leaking secrets
     const outsiderPrivateById = await call(squadByIdHandler, {
       method: 'GET',
       query: { id: 'sq-priv-1' },
       headers: { authorization: makeBearerToken(USER_2) },
     });
-    expect(outsiderPrivateById.statusCode).toBe(403);
+    expect(outsiderPrivateById.statusCode).toBe(200);
+    expect(outsiderPrivateById.body.data.squad.invite_code).toBeUndefined();
+    expect(JSON.stringify(outsiderPrivateById.body)).not.toContain('SHARK-99');
 
     // Durable fn_rate_limit_hit outage fails closed 503
     limiter.down = true;
