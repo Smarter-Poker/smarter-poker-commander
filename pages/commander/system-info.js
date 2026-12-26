@@ -14,6 +14,14 @@ const VenueScannerHealthDashboard = dynamic(
   () => import('../../src/components/commander/settings/VenueScannerHealthDashboard'),
   { ssr: false }
 );
+const BlackoutCrashBinderPanel = dynamic(
+  () => import('../../src/components/commander/system/BlackoutCrashBinderPanel'),
+  { ssr: false }
+);
+const LoadError = dynamic(
+  () => import('../../src/components/commander/shared/LoadError'),
+  { ssr: false }
+);
 const SystemInfoDetails = dynamic(
   () => import('../../src/components/commander/system/SystemInfoDetails'),
   {
@@ -26,12 +34,10 @@ const SystemInfoDetails = dynamic(
 import { RefreshCw, Loader2 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspace';
-import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import PageBar from '../../src/components/commander/shared/PageBar';
-import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { apiData, apiFailed, apiError, asArray, asObject, isPlainObject } from '../../src/lib/commander/apiShape';
 
@@ -61,7 +67,11 @@ function normaliseInfo(json) {
 }
 
 export default function SystemInfoPage() {
-  useEffect(() => { busEmit.sessionStart('commander-system-info'); }, []);
+  useEffect(() => {
+    import('../../src/engine/EventBus')
+      .then(({ busEmit }) => busEmit.sessionStart('commander-system-info'))
+      .catch(() => {});
+  }, []);
   const router = useRouter();
   const [info, setInfo] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -211,6 +221,7 @@ export default function SystemInfoPage() {
               />
             )}
             {/* Device and owner tools sit below the room's health, and still show when it cannot load. */}
+            {staff && <BlackoutCrashBinderPanel venueId={staff.venue_id} venueName={venueName} />}
             {staff && <VenueScannerHealthDashboard venueId={staff.venue_id} />}
             {staff && <DeviceActions key={staff.venue_id} venueName={venueName} />}
             {staff?.role === 'owner' && <TestBatchReview key={'batch-' + staff.venue_id} staff={staff} />}

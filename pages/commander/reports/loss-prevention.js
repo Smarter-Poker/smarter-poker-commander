@@ -1,0 +1,491 @@
+/**
+ * Visual FinCEN Title 31 & Cashier Loss-Prevention Dashboard (Phase 2 — Item #2)
+ * /commander/reports/loss-prevention
+ *
+ * 7/14/30-day rolling window radar for:
+ *  - 24h Rolling $10,000 FinCEN CTR Triggers
+ *  - $8,000 Near-Threshold Structuring Watch Alerts
+ *  - Split Cash-Out Flags (>= 2 cash-outs in 24h totaling >= $5,000)
+ *  - High-Void Cashier Velocity & Manual Comp / Card-Time Outliers
+ *  - Cashier Drawer Variance Summary & Live Penny-Exact Ledger Invariant Badge
+ *  - 1-Click ADP / Gusto Formula-Safe Payroll CSV Download (`?format=payroll_csv`)
+ */
+import { useState, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/router';
+import {
+  ShieldAlert,
+  ShieldCheck,
+  AlertTriangle,
+  Download,
+  RefreshCw,
+  DollarSign,
+  Users,
+  Clock,
+  Loader2,
+  Building2,
+} from 'lucide-react';
+import SEOHead from '../../../src/components/seo/SEOHead';
+import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace from '../../../src/components/commander/shared/CobaltWorkspace';
+import PageBar from '../../../src/components/commander/shared/PageBar';
+import LoadError from '../../../src/components/commander/shared/LoadError';
+import { SatinPanel, SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import { busEmit } from '../../../src/engine/EventBus';
+import { getStaffData, getToken, getStaffSession } from '../../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
+
+const DAY_WINDOWS = [
+  { days: 7, label: '7 Days' },
+  { days: 14, label: '14 Days' },
+  { days: 30, label: '30 Days' },
+];
+
+function fmtUsd(val) {
+  const n = asNumber(val, 0);
+  const sign = n < 0 ? '-' : '';
+  return `${sign}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export default function LossPreventionReportPage() {
+  useEffect(() => { busEmit.sessionStart('commander-reports-loss-prevention'); }, []);
+  const router = useRouter();
+
+  const [days, setDays] = useState(7);
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [downloadingPayroll, setDownloadingPayroll] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [downloadError, setDownloadError] = useState('');
+  const [venueId, setVenueId] = useState(null);
+
+  useEffect(() => {
+    try {
+      const staff = getStaffData();
+      if (staff?.venue_id) setVenueId(staff.venue_id);
+    } catch { /* ignore */ }
+  }, []);
+
+  const fetchRadar = useCallback(async (windowDays = days, signal = undefined) => {
+    setLoading(true);
+    setDownloadError('');
+    try {
+      if (!getToken() && !getStaffSession()) {
+        router.replace('/commander/login');
+        return;
+      }
+      const qs = new URLSearchParams({
+        days: String(windowDays),
+        format: 'json',
+        ...(venueId ? { venue_id: String(venueId) } : {}),
+      });
+      const res = await commanderFetch(`/api/commander/reports/loss-prevention?${qs.toString()}`, signal ? { signal } : {});
+      const json = await readJson(res);
+      if (signal?.aborted) return;
+      if (apiFailed(res, json)) {
+        setReport(null);
+        setLoadError(apiError(res, json, 'FinCEN Title 31 & Loss Prevention'));
+        return;
+      }
+      setReport(asObject(apiData(json)));
+      setLoadError('');
+    } catch (err) {
+      if (err?.name === 'AbortError' || signal?.aborted) return;
+      setReport(null);
+      setLoadError('Could Not Load FinCEN Title 31 & Cashier Loss-Prevention Report');
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, [days, router, venueId]);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    fetchRadar(days, ctrl.signal);
+    return () => ctrl.abort();
+  }, [days, fetchRadar]);
+
+  const handleDownloadPayrollCsv = async () => {
+    if (downloadingPayroll) return;
+    setDownloadingPayroll(true);
+    setDownloadError('');
+    try {
+      const qs = new URLSearchParams({
+        days: String(days),
+        format: 'payroll_csv',
+        ...(venueId ? { venue_id: String(venueId) } : {}),
+      });
+      const res = await commanderFetch(`/api/commander/reports/loss-prevention?${qs.toString()}`);
+      if (!res.ok) {
+        setDownloadError('Could Not Export ADP / Gusto Payroll CSV');
+        return;
+      }
+      const csv = await res.text();
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `commander-payroll-${report?.venue_id || venueId || 'venue'}-${days}d.csv`;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => {
+        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+      }, 1000);
+    } catch {
+      setDownloadError('Network Error Exporting Payroll CSV');
+    } finally {
+      setDownloadingPayroll(false);
+    }
+  };
+
+  const fincen = asObject(report?.fincen_title31);
+  const lp = asObject(report?.loss_prevention);
+  const drawers = asObject(report?.drawer_variance_summary || lp.drawer_variance_summary);
+  const invariants = report?.ledger_invariants || null;
+  const ledgerHealthy = invariants ? invariants.healthy === true : true;
+
+  const ctrList = asArray(fincen.ctr_required);
+  const structuringList = asArray(fincen.structuring_watch);
+  const splitCashOuts = asArray(lp.split_cash_out_flags || fincen.split_cash_out_flags);
+  const voidFlags = asArray(lp.staff_void_flags);
+  const compFlags = asArray(lp.staff_comp_flags);
+  const timeFlags = asArray(lp.high_manual_time_adjustments);
+  const flaggedDrawers = asArray(drawers.flagged_drawers);
+
+  return (
+    <CommanderLayout title="Loss Prevention & Title 31 | Commander" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
+        <SEOHead
+          title="Commander - FinCEN Title 31 & Loss Prevention"
+          description="Visual FinCEN Title 31 CTR Structuring & Cashier Loss-Prevention Dashboard."
+          noindex={true}
+        />
+        <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+          <PageBar
+            title="FinCEN Title 31 &amp; Cashier Loss-Prevention Radar"
+            summary="Rolling 24-Hour $10,000 CTR Triggers, $8,000 Near-Threshold Structuring Watch, Split Cash-Outs, Cashier Void Velocity, Drawer Variance, And ADP / Gusto Payroll Export."
+            status={report?.period_start ? `${report.period_start} To ${report.period_end}` : `${days} Days`}
+            className="bg-[#0D192E] border-b border-[#1E3A5F] px-4 py-2"
+          >
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => router.push('/commander/enterprise')}
+                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Building2 className="w-4 h-4" />
+                Enterprise HQ
+              </SatinButton>
+              <SatinButton
+                variant="primary"
+                size="sm"
+                disabled={downloadingPayroll}
+                onClick={handleDownloadPayrollCsv}
+                data-testid="loss-prevention-payroll-csv-btn"
+                className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Download className="w-4 h-4" />
+                {downloadingPayroll ? 'Exporting CSV...' : 'ADP / Gusto Payroll CSV'}
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => fetchRadar(days)}
+                disabled={loading}
+                aria-label="Refresh Loss-Prevention Radar"
+                className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
+              >
+                <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
+              </SatinButton>
+            </div>
+          </PageBar>
+
+          <div className="max-w-7xl mx-auto px-4 py-5 space-y-5">
+            {/* Window Selector + Ledger Invariant Badge */}
+            <SatinPanel depth="raised" className="p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Lookback Window">
+                {DAY_WINDOWS.map((w) => (
+                  <SatinChip
+                    key={w.days}
+                    selected={days === w.days}
+                    onClick={() => setDays(w.days)}
+                    className="min-h-[44px] px-4 text-xs font-semibold"
+                  >
+                    {w.label}
+                  </SatinChip>
+                ))}
+              </div>
+
+              <div
+                data-testid="loss-prevention-ledger-badge"
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border ${
+                  ledgerHealthy
+                    ? 'bg-[#102238] border-[#0C55C0] text-[#F2F7FF]'
+                    : 'bg-[#0D192E] border-[#EF4444] text-[#EF4444]'
+                }`}
+              >
+                {ledgerHealthy ? <ShieldCheck className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
+                {ledgerHealthy
+                  ? 'Ledger Invariants Verified: Penny-Exact'
+                  : 'Ledger Invariant Alert — Immediate Audit Required'}
+              </div>
+            </SatinPanel>
+
+            {downloadError && (
+              <SatinPanel depth="inset" className="p-3 border border-[#EF4444] text-xs text-[#F2F7FF] flex items-center justify-between">
+                <span>{downloadError}</span>
+                <SatinButton variant="ghost" size="sm" onClick={() => setDownloadError('')} className="px-2 py-1 text-xs">
+                  Dismiss
+                </SatinButton>
+              </SatinPanel>
+            )}
+
+            {loading ? (
+              <SatinPanel depth="raised" className="py-16 flex items-center justify-center gap-2">
+                <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
+                <span className="text-sm text-[#BDD0E2]">Scanning Rolling 24-Hour Cash Aggregation &amp; Cage Velocity...</span>
+              </SatinPanel>
+            ) : loadError ? (
+              <LoadError message={loadError} onRetry={() => fetchRadar(days)} />
+            ) : (
+              <>
+                {/* Top Summary Radar Metrics */}
+                <section aria-label="Compliance Summary" className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                  <RadarMetric
+                    label="Mandatory $10K CTRs"
+                    value={String(ctrList.length)}
+                    sub="24h Rolling >= $10,000"
+                    danger={ctrList.length > 0}
+                  />
+                  <RadarMetric
+                    label="$8K Structuring Watch"
+                    value={String(structuringList.length)}
+                    sub="$8,000–$9,999 Or >= 3 Splits"
+                    danger={structuringList.length > 0}
+                  />
+                  <RadarMetric
+                    label="Split Cash-Out Flags"
+                    value={String(splitCashOuts.length)}
+                    sub=">= 2 Cash-Outs >= $5,000 / 24h"
+                    danger={splitCashOuts.length > 0}
+                  />
+                  <RadarMetric
+                    label="High-Void Cashiers"
+                    value={String(voidFlags.length)}
+                    sub=">= 3 Voids Or >= $1,000"
+                    danger={voidFlags.length > 0}
+                  />
+                  <RadarMetric
+                    label="Net Drawer Variance"
+                    value={fmtUsd(drawers.net_variance_usd)}
+                    sub={`${asNumber(drawers.flagged_drawers_count, 0)} Flagged Drawer(s)`}
+                    danger={asNumber(drawers.flagged_drawers_count, 0) > 0}
+                  />
+                </section>
+
+                {/* 1. Mandatory $10,000 FinCEN CTR Triggers */}
+                <SatinPanel depth="raised" className="p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-bold text-[#F2F7FF] flex items-center gap-2">
+                        <ShieldAlert className="w-5 h-5 text-[#EF4444]" />
+                        24-Hour Rolling $10,000 FinCEN CTR Triggers ({ctrList.length})
+                      </h2>
+                      <p className="text-xs text-[#BDD0E2]">
+                        Patrons Crossing $10,000.00 In Physical Currency In Or Out Within Any Rolling 24-Hour Window Require FinCEN Form 112.
+                      </p>
+                    </div>
+                  </div>
+                  {ctrList.length === 0 ? (
+                    <SatinPanel depth="inset" className="p-4 text-xs text-[#BDD0E2]">
+                      Zero Patrons Crossed The $10,000 Rolling 24-Hour Currency Threshold In This Window.
+                    </SatinPanel>
+                  ) : (
+                    <div className="space-y-2">
+                      {ctrList.map((row) => (
+                        <SatinPanel key={row.patron_key} depth="row" className="p-3 flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <div className="font-bold text-[#F2F7FF]">{row.player_name}</div>
+                            <div className="text-xs text-[#BDD0E2]">
+                              Direction: <strong className="uppercase text-[#F2F7FF]">{row.trigger_direction}</strong>
+                              {' · '}{row.tx_count_24h} Cash Transaction(s)
+                            </div>
+                          </div>
+                          <div className="text-right text-xs">
+                            <div className="font-bold text-[#EF4444]">
+                              In {fmtUsd(row.rolling_24h_cash_in)} · Out {fmtUsd(row.rolling_24h_cash_out)}
+                            </div>
+                            {row.window_end_at && (
+                              <div className="text-[#BDD0E2]">Peak: {new Date(row.window_end_at).toLocaleString('en-US')}</div>
+                            )}
+                          </div>
+                        </SatinPanel>
+                      ))}
+                    </div>
+                  )}
+                </SatinPanel>
+
+                {/* 2. $8,000 Near-Threshold Structuring Alerts & Split Cash-Out Flags */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <SatinPanel depth="raised" className="p-4 space-y-3">
+                    <div>
+                      <h2 className="text-base font-bold text-[#F2F7FF] flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 text-[#0C55C0]" />
+                        $8,000 Near-Threshold Structuring Watch ({structuringList.length})
+                      </h2>
+                      <p className="text-xs text-[#BDD0E2]">
+                        Rolling 24-Hour Currency Between $8,000–$9,999.99 Or 3+ Split Transactions Totaling $6,000+.
+                      </p>
+                    </div>
+                    {structuringList.length === 0 ? (
+                      <SatinPanel depth="inset" className="p-4 text-xs text-[#BDD0E2]">
+                        No Near-Threshold Structuring Patterns Detected.
+                      </SatinPanel>
+                    ) : (
+                      <div className="space-y-2">
+                        {structuringList.map((row) => (
+                          <SatinPanel key={row.patron_key} depth="row" className="p-3 flex items-center justify-between gap-2 text-xs">
+                            <div>
+                              <div className="font-bold text-[#F2F7FF]">{row.player_name}</div>
+                              <div className="text-[#BDD0E2]">{row.tx_count_24h} Cash Transaction(s) In 24h</div>
+                            </div>
+                            <div className="text-right font-bold text-[#F2F7FF]">
+                              In {fmtUsd(row.rolling_24h_cash_in)} / Out {fmtUsd(row.rolling_24h_cash_out)}
+                            </div>
+                          </SatinPanel>
+                        ))}
+                      </div>
+                    )}
+                  </SatinPanel>
+
+                  <SatinPanel depth="raised" className="p-4 space-y-3">
+                    <div>
+                      <h2 className="text-base font-bold text-[#F2F7FF] flex items-center gap-2">
+                        <DollarSign className="w-4 h-4 text-[#0C55C0]" />
+                        Split Cash-Out Velocity Flags ({splitCashOuts.length})
+                      </h2>
+                      <p className="text-xs text-[#BDD0E2]">
+                        Patrons With 2 Or More Separate Cash-Outs Within 24 Hours Totaling $5,000 Or More.
+                      </p>
+                    </div>
+                    {splitCashOuts.length === 0 ? (
+                      <SatinPanel depth="inset" className="p-4 text-xs text-[#BDD0E2]">
+                        No Split Cash-Out Clusters Detected.
+                      </SatinPanel>
+                    ) : (
+                      <div className="space-y-2">
+                        {splitCashOuts.map((row) => (
+                          <SatinPanel key={row.patron_key} depth="row" className="p-3 flex items-center justify-between gap-2 text-xs">
+                            <div>
+                              <div className="font-bold text-[#F2F7FF]">{row.player_name}</div>
+                              <div className="text-[#BDD0E2]">{row.cash_out_count_24h} Cash-Outs Within 24h</div>
+                            </div>
+                            <div className="font-bold text-[#EF4444]">{fmtUsd(row.rolling_24h_cash_out)}</div>
+                          </SatinPanel>
+                        ))}
+                      </div>
+                    )}
+                  </SatinPanel>
+                </div>
+
+                {/* 3. High-Void Cashier Velocity, Comp Outliers & Manual Time Adjustments */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <SatinPanel depth="raised" className="p-4 space-y-3">
+                    <div>
+                      <h2 className="text-base font-bold text-[#F2F7FF] flex items-center gap-2">
+                        <Users className="w-4 h-4 text-[#0C55C0]" />
+                        Cashier Void &amp; Comp Velocity Anomalies ({voidFlags.length + compFlags.length})
+                      </h2>
+                      <p className="text-xs text-[#BDD0E2]">
+                        Staff Exceeding Void Thresholds (3+ Voids Or $1,000+) Or High Manual Comp Awards ($250+).
+                      </p>
+                    </div>
+                    {voidFlags.length === 0 && compFlags.length === 0 ? (
+                      <SatinPanel depth="inset" className="p-4 text-xs text-[#BDD0E2]">
+                        Zero Cashier Void Or Comp Velocity Anomalies In This Period.
+                      </SatinPanel>
+                    ) : (
+                      <div className="space-y-2">
+                        {voidFlags.map((v) => (
+                          <SatinPanel key={`void-${v.actor}`} depth="row" className="p-3 flex items-center justify-between gap-2 text-xs">
+                            <div>
+                              <div className="font-bold text-[#F2F7FF]">{v.actor}</div>
+                              <div className="text-[#BDD0E2]">High Void Velocity ({v.void_count} Voids)</div>
+                            </div>
+                            <div className="font-bold text-[#EF4444]">{fmtUsd(v.void_amount_usd)} Voided</div>
+                          </SatinPanel>
+                        ))}
+                        {compFlags.map((c) => (
+                          <SatinPanel key={`comp-${c.actor}`} depth="row" className="p-3 flex items-center justify-between gap-2 text-xs">
+                            <div>
+                              <div className="font-bold text-[#F2F7FF]">{c.actor}</div>
+                              <div className="text-[#BDD0E2]">Manual Comp Issuance ({c.award_count} Awards)</div>
+                            </div>
+                            <div className="font-bold text-[#F2F7FF]">{fmtUsd(c.award_amount_usd)} Comps</div>
+                          </SatinPanel>
+                        ))}
+                      </div>
+                    )}
+                  </SatinPanel>
+
+                  {/* 4. Drawer Variance Summary & High Manual Time Adjustments */}
+                  <SatinPanel depth="raised" className="p-4 space-y-3">
+                    <div>
+                      <h2 className="text-base font-bold text-[#F2F7FF] flex items-center gap-2">
+                        <Clock className="w-4 h-4 text-[#0C55C0]" />
+                        Drawer Variance Summary &amp; High Card-Time Grants
+                      </h2>
+                      <p className="text-xs text-[#BDD0E2]">
+                        Closed Drawers: {asNumber(drawers.closed_drawers, 0)} · Open Drawers: {asNumber(drawers.open_drawers, 0)} · Absolute Variance: {fmtUsd(drawers.abs_variance_usd)}
+                      </p>
+                    </div>
+                    {flaggedDrawers.length === 0 && timeFlags.length === 0 ? (
+                      <SatinPanel depth="inset" className="p-4 text-xs text-[#BDD0E2]">
+                        Zero Drawer Variances (&gt;= $5) And Zero High Manual Card-Time Adjustments (&gt;= 180m).
+                      </SatinPanel>
+                    ) : (
+                      <div className="space-y-2">
+                        {flaggedDrawers.map((d) => (
+                          <SatinPanel key={`drw-${d.id}`} depth="row" className="p-3 flex items-center justify-between gap-2 text-xs">
+                            <div>
+                              <div className="font-bold text-[#F2F7FF]">{d.staff_name} ({d.business_date})</div>
+                              <div className="text-[#BDD0E2]">{d.variance_note || `Expected ${fmtUsd(d.expected_cash)} · Counted ${fmtUsd(d.counted_cash)}`}</div>
+                            </div>
+                            <div className="font-bold text-[#EF4444]">Variance {fmtUsd(d.variance)}</div>
+                          </SatinPanel>
+                        ))}
+                        {timeFlags.slice(0, 8).map((t) => (
+                          <SatinPanel key={`tm-${t.id}`} depth="row" className="p-3 flex items-center justify-between gap-2 text-xs">
+                            <div>
+                              <div className="font-bold text-[#F2F7FF]">{t.actor_name}</div>
+                              <div className="text-[#BDD0E2]">{t.reason || 'Manual Card-Time Adjustment'}</div>
+                            </div>
+                            <div className="font-bold text-[#F2F7FF]">
+                              {t.delta_minutes > 0 ? `+${t.delta_minutes}m` : `${t.delta_minutes}m`}
+                            </div>
+                          </SatinPanel>
+                        ))}
+                      </div>
+                    )}
+                  </SatinPanel>
+                </div>
+              </>
+            )}
+          </div>
+        </main>
+      </CobaltWorkspace>
+    </CommanderLayout>
+  );
+}
+
+function RadarMetric({ label, value, sub, danger = false }) {
+  return (
+    <SatinPanel depth="raised" className="p-3.5 space-y-1">
+      <div className="text-xs font-semibold text-[#BDD0E2]">{label}</div>
+      <div className={`text-2xl font-extrabold ${danger ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>{value}</div>
+      <div className="text-[11px] text-[#BDD0E2]">{sub}</div>
+    </SatinPanel>
+  );
+}

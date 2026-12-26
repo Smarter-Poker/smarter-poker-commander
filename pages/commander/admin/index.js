@@ -1070,6 +1070,20 @@ export default function AdminDashboard() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 py-2">
+              <Link
+                href="/commander/enterprise"
+                className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 transition-colors"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                Enterprise HQ
+              </Link>
+              <Link
+                href="/commander/reports/loss-prevention"
+                className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 transition-colors"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                Loss Prevention
+              </Link>
               {activeStaffOwnsVenue && (
                 <Link className="sd-button" href="/commander/admin?setup=staff-pin" shallow>Set Up Staff PIN</Link>
               )}

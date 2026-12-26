@@ -41,6 +41,7 @@ import {
 import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
 import { syncTierAndAlert } from '../../../src/lib/commander/hostAlerts';
 import { checkRgSuppression, stripRewardsEncouragement } from '../../../src/lib/commander/rgSuppression';
+import { requiresWaiverResign } from '../../../src/lib/commander/waiverVersionGate';
 
 let _supabase = null;
 function getSupabase() {
@@ -357,6 +358,15 @@ export default async function handler(req, res) {
     }
     const fullAccess = isFloorCaller || isOwnAccount;
 
+    // Block members carrying an active Stripe dispute/refund payment hold
+    if (member.payment_hold === true) {
+      return res.status(403).json({
+        success: false,
+        code: 'PAYMENT_HOLD_ACTIVE',
+        error: 'Membership Has An Active Payment Hold. Please See The Front Desk.',
+      });
+    }
+
     // Fail-closed compliance gate: banned, suspended, pending kiosk payment, note-tag & DB self-exclusion
     const elig = await checkMemberScanEligibility(getSupabase(), {
       member,
@@ -382,12 +392,35 @@ export default async function handler(req, res) {
     const isExpiredByDate = member.membership_expires &&
       new Date(member.membership_expires) < new Date();
 
+    // Check venue waiver version requirement before recording check-in
+    let requiredWaiverVersion = null;
+    let clubBylawsText = null;
+    let waiverRequired = false;
+    if (member.venue_id) {
+      try {
+        const { data: vsRow, error: vsErr } = await getSupabase()
+          .from('commander_venue_settings')
+          .select('required_waiver_version, club_bylaws_text')
+          .eq('venue_id', member.venue_id)
+          .maybeSingle();
+        if (!vsErr && vsRow) {
+          requiredWaiverVersion = vsRow.required_waiver_version || null;
+          clubBylawsText = vsRow.club_bylaws_text || null;
+          waiverRequired = requiresWaiverResign(
+            requiredWaiverVersion,
+            member.signed_waiver_version || member.waiver_version || null,
+          );
+        }
+      } catch { /* non-fatal if mock omits commander_venue_settings */ }
+    }
+
     // Record the check-in (mirrors the staff flow in members/checkin.js),
     // deduped so the page's 30s polling doesn't inflate visit counts.
     const now = new Date().toISOString();
     const lastVisitMs = member.last_visit ? new Date(member.last_visit).getTime() : 0;
     const isRestricted =
       isComplianceBlocked ||
+      waiverRequired ||
       member.membership_status === 'banned' ||
       member.membership_status === 'suspended' ||
       member.membership_status === 'self_excluded';
@@ -520,6 +553,12 @@ export default async function handler(req, res) {
       active_games: activeGames,
       waitlist_entries: waitlistEntries,
       limited: !fullAccess,
+      waiver_required: waiverRequired,
+      required_waiver_version: requiredWaiverVersion,
+      ...(waiverRequired ? {
+        signed_waiver_version: member.signed_waiver_version || member.waiver_version || null,
+        club_bylaws_text: clubBylawsText || '',
+      } : {}),
     };
     if (fullAccess) {
       data.time_balance_minutes = member.time_balance_minutes || 0;

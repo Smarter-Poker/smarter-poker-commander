@@ -53,6 +53,10 @@ const Wave5TdOperationsPanels = dynamic(
   () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
   { ssr: false }
 );
+const TdaAutoBalancePanel = dynamic(
+  () => import('../../../../src/components/commander/td/TdaAutoBalancePanel'),
+  { ssr: false }
+);
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
@@ -1629,6 +1633,16 @@ export default function TDTablesMap() {
                 </span>
               ))}
             </div>
+          </div>
+        )}
+
+        {tournamentId && (
+          <div className="mb-4">
+            <TdaAutoBalancePanel
+              tournamentId={tournamentId}
+              onBalanced={() => { fetchFloor(); broadcastChange('tournaments'); }}
+              onToast={setToast}
+            />
           </div>
         )}
 

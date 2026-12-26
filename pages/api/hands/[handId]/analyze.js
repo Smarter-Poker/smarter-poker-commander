@@ -177,23 +177,53 @@ export default async function handler(req, res) {
         });
       }
 
-      // Enforce 15-minute anti-cheating RFID/stream broadcast delay for non-staff viewers
-      const embargoIso =
-        hand?.player_cards?.embargo_until || hand?.metadata?.embargo_until || hand?.available_at || null;
-      if (embargoIso) {
-        const embargoMs = new Date(embargoIso).getTime();
-        if (Number.isFinite(embargoMs) && embargoMs > Date.now()) {
-          const isStaff = await isVenueStaffForHand(supabase, hand.venue_id, user.id);
-          if (!isStaff) {
-            return res.status(403).json({
-              success: false,
-              error: {
-                code: 'STREAM_DELAY_ACTIVE',
-                message: 'RFID Hand History Is Under 15-Minute Anti-Cheating Broadcast Delay',
-                available_at: new Date(embargoMs).toISOString(),
-              },
-            });
+      // Enforce venue's configured anti-cheating RFID/stream broadcast delay (default 15m) for non-staff viewers
+      let configuredDelayMinutes = 15;
+      if (hand.venue_id) {
+        try {
+          const { data: vsRow, error: vsErr } = await supabase
+            .from('commander_venue_settings')
+            .select('rfid_delay_minutes')
+            .eq('venue_id', hand.venue_id)
+            .maybeSingle();
+          if (vsErr) console.warn('[hands/analyze] venue settings warning:', vsErr.message);
+          const parsedDelay = Number(vsRow?.rfid_delay_minutes);
+          if (Number.isFinite(parsedDelay) && parsedDelay >= 5 && parsedDelay <= 120) {
+            configuredDelayMinutes = Math.round(parsedDelay);
           }
+        } catch {
+          /* default to 15 minutes when venue settings are unavailable */
+        }
+      }
+
+      const ingestedIso = hand?.player_cards?.ingested_at || hand?.created_at || null;
+      const explicitEmbargoIso =
+        hand?.player_cards?.embargo_until || hand?.metadata?.embargo_until || hand?.available_at || null;
+      const isRfidHand = Boolean(hand?.rfid_captured || hand?.player_cards?.source || explicitEmbargoIso);
+
+      let embargoMs = NaN;
+      if (isRfidHand && ingestedIso) {
+        const baseMs = new Date(ingestedIso).getTime();
+        if (Number.isFinite(baseMs)) {
+          embargoMs = baseMs + configuredDelayMinutes * 60_000;
+        }
+      }
+      if (!Number.isFinite(embargoMs) && explicitEmbargoIso) {
+        embargoMs = new Date(explicitEmbargoIso).getTime();
+      }
+
+      if (Number.isFinite(embargoMs) && embargoMs > Date.now()) {
+        const isStaff = await isVenueStaffForHand(supabase, hand.venue_id, user.id);
+        if (!isStaff) {
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'STREAM_DELAY_ACTIVE',
+              message: `RFID Hand History Is Under ${configuredDelayMinutes}-Minute Anti-Cheating Broadcast Delay`,
+              delay_minutes: configuredDelayMinutes,
+              available_at: new Date(embargoMs).toISOString(),
+            },
+          });
         }
       }
 

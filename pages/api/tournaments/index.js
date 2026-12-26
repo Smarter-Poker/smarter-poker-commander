@@ -50,6 +50,10 @@ import {
 import {
   cloneTournamentSeriesWithOffset,
 } from '../../../src/lib/commander/tournamentOperationsWave8';
+import {
+  loadVenueJurisdictionSettings,
+  evaluateJurisdictionGameCompliance,
+} from '../../../src/lib/commander/jurisdictionCompliance';
 
 /**
  * A tournament still marked scheduled or registration more than this long
@@ -1011,6 +1015,25 @@ async function createTournament(req, res, staff) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'House Fee Must Be Zero Or Greater' }
+      });
+    }
+
+    // Statutory Jurisdiction Compliance Check (Charity Max Buy-In Cap & Texas Ch. 47 Lock)
+    const jurisdiction = await loadVenueJurisdictionSettings(getSupabase(), venue_id);
+    const tCompliance = evaluateJurisdictionGameCompliance(
+      jurisdiction,
+      {
+        ...req.body,
+        buyin_amount: parsedBuyin,
+        buyin_fee: parsedFee,
+      },
+      { entityType: 'tournament' },
+    );
+    if (!tCompliance.allowed) {
+      return res.status(tCompliance.status).json({
+        success: false,
+        code: tCompliance.code,
+        error: { code: tCompliance.code, message: tCompliance.message, details: tCompliance.details },
       });
     }
 

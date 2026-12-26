@@ -79,6 +79,10 @@ const CloseDayLockAndAdjustments = dynamic(
   () => import('../../src/components/commander/close-day/CloseDayHistoryModal').then((m) => m.CloseDayLockAndAdjustments),
   { ssr: false }
 );
+const CloseDayExecutiveAndAccountingPanel = dynamic(
+  () => import('../../src/components/commander/close-day/CloseDayExecutiveAndAccountingPanel'),
+  { ssr: false }
+);
 
 export default function CloseDay() {
   const [now] = useClientNow();
@@ -808,6 +812,10 @@ export default function CloseDay() {
 
           {!loadError && cardTimeAdjustments && (
             <CloseDayCardTimeCard cardTimeAdjustments={cardTimeAdjustments} />
+          )}
+
+          {!loadError && venueId && (
+            <CloseDayExecutiveAndAccountingPanel ctx={{ ...stepCtx, staff }} />
           )}
 
           <CloseDayHistoryModal ctx={stepCtx} />

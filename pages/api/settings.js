@@ -59,6 +59,12 @@ import {
 } from '../../src/lib/commander/posSettingsSchema';
 import { sanitizePaSchedule } from '../../src/lib/commander/paScheduler';
 import { isFeederOrder } from '../../src/lib/commander/feederOrder';
+import {
+  sanitizeClubCode,
+  sanitizeTwilioPhoneNumber,
+  sanitizeRequiredWaiverVersion,
+  sanitizeClubBylawsText,
+} from '../../src/lib/commander/waiverVersionGate';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
 // The canonical venue type is read-only here. It controls the cashier's club
@@ -146,6 +152,10 @@ const ALLOWED_FIELDS = [
   'desk_customization',
   'security_gate_enabled',
   'manual_time_manager_threshold_minutes',
+  'club_code',
+  'twilio_phone_number',
+  'required_waiver_version',
+  'club_bylaws_text',
 ];
 
 const NUMERIC_BOUNDS = {
@@ -931,6 +941,26 @@ function validateSettingsPayload(updates) {
     if (myQhErr) return myQhErr;
   }
 
+  if (updates.club_code !== undefined) {
+    const cc = sanitizeClubCode(updates.club_code);
+    if (!cc.ok) return cc.error;
+  }
+
+  if (updates.twilio_phone_number !== undefined) {
+    const tp = sanitizeTwilioPhoneNumber(updates.twilio_phone_number);
+    if (!tp.ok) return tp.error;
+  }
+
+  if (updates.required_waiver_version !== undefined) {
+    const wv = sanitizeRequiredWaiverVersion(updates.required_waiver_version);
+    if (!wv.ok) return wv.error;
+  }
+
+  if (updates.club_bylaws_text !== undefined) {
+    const cb = sanitizeClubBylawsText(updates.club_bylaws_text);
+    if (!cb.ok) return cb.error;
+  }
+
   if (updates.venue_profile?.timezone) {
     if (!isValidTimeZone(updates.venue_profile.timezone)) {
       return 'Invalid IANA Timezone Identifier';
@@ -1103,6 +1133,10 @@ function hydrateExtendedSettings(row) {
     scheduled_reports: normalizeScheduledReports(ext.scheduled_reports),
     email_configured: emailConfigured(),
     twilio_configured: isTwilioConfigured(),
+    club_code: base.club_code ?? null,
+    twilio_phone_number: base.twilio_phone_number ?? null,
+    required_waiver_version: base.required_waiver_version ?? null,
+    club_bylaws_text: base.club_bylaws_text ?? null,
   };
 }
 
@@ -1238,7 +1272,7 @@ export default async function handler(req, res) {
     let themePrefOnly = null;
     if (req.method === 'GET') {
       staff = await guardStaffOrTvRead(req, res, getSupabase, { allowKinds: ['tv', 'kiosk', 'tablet'] });
-    } else if (req.method === 'PUT') {
+    } else if (req.method === 'PUT' || req.method === 'PATCH') {
       const bodyObj = req.body && typeof req.body === 'object' ? req.body : {};
       interestListOnly = interestListOnlyUpdate(bodyObj);
       quietHoursOnly = !interestListOnly ? quietHoursSelfOnlyUpdate(bodyObj) : null;
@@ -1307,6 +1341,20 @@ export default async function handler(req, res) {
             venue_profile: venueProfileForDesk(venueRow, staff.venue_id),
           }, staff),
         });
+      }
+
+      if (req.method === 'POST') {
+        const { action, phone } = req.body || {};
+        if (
+          !action
+          && req.body
+          && typeof req.body === 'object'
+          && ['club_code', 'twilio_phone_number', 'required_waiver_version', 'club_bylaws_text'].some(
+            (k) => req.body[k] !== undefined,
+          )
+        ) {
+          req.method = 'PUT';
+        }
       }
 
       if (req.method === 'POST') {
@@ -1452,7 +1500,7 @@ export default async function handler(req, res) {
         });
       }
 
-      if (req.method === 'PUT') {
+      if (req.method === 'PUT' || req.method === 'PATCH') {
         if (themePrefOnly) {
           const prefErr = validateMyThemePreference(themePrefOnly.preference);
           if (prefErr) {
@@ -1538,6 +1586,14 @@ export default async function handler(req, res) {
               filtered[key] = (updates[key] === null || updates[key] === '')
                 ? 240
                 : Math.round(Number(updates[key]));
+            } else if (key === 'club_code') {
+              filtered[key] = sanitizeClubCode(updates[key]).value;
+            } else if (key === 'twilio_phone_number') {
+              filtered[key] = sanitizeTwilioPhoneNumber(updates[key]).value;
+            } else if (key === 'required_waiver_version') {
+              filtered[key] = sanitizeRequiredWaiverVersion(updates[key]).value;
+            } else if (key === 'club_bylaws_text') {
+              filtered[key] = sanitizeClubBylawsText(updates[key]).value;
             } else if (NUMERIC_BOUNDS[key]) {
               filtered[key] = coerceBoundedNumber(key, updates[key]);
             } else {

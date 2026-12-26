@@ -14,13 +14,12 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import CobaltWorkspace, { CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../src/components/commander/shared/PageBar';
-import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import ReportFreshnessBar from '../../src/components/commander/reports/ReportFreshnessBar';
-import ReportPresetsBar from '../../src/components/commander/reports/ReportPresetsBar';
+const LoadError = dynamic(() => import('../../src/components/commander/shared/LoadError'), { ssr: false });
+const ReportPresetsBar = dynamic(() => import('../../src/components/commander/reports/ReportPresetsBar'), { ssr: false });
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
-import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import {
@@ -181,7 +180,11 @@ const PERIOD_OPTIONS = [
 ];
 
 export default function AnalyticsPage() {
-  useEffect(() => { busEmit.sessionStart('commander-analytics'); }, []);
+  useEffect(() => {
+    import('../../src/engine/EventBus')
+      .then(({ busEmit }) => busEmit.sessionStart('commander-analytics'))
+      .catch(() => {});
+  }, []);
   const router = useRouter();
   const venueTimeZone = useVenueTimeZone();
 

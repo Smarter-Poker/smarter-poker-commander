@@ -15,7 +15,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey, businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
-import { denyUnlessRole, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES, isManagerRole } from '../../../src/lib/commander/roleGuard';
+import { checkSameOwnerChainSecurityWatchlist } from '../../../src/lib/commander/chainSecurityWatchlist';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { memberRowFor, maySeeMemberIdDocuments } from '../../../src/lib/commander/memberPrivacy';
 import { withIdExpired, venueTodayKey } from '../../../src/lib/commander/memberIdExpiry';
@@ -643,6 +644,29 @@ async function handleCreate(req, res, staff) {
       });
     }
 
+    // Same-Owner Multi-Club Security & Trespass Watchlist Check (#22)
+    const chainWatch = await checkSameOwnerChainSecurityWatchlist(sb, {
+      venueId: Number(venue_id),
+      firstName: trimmedFirst,
+      lastName: trimmedLast,
+      dob: dobResult.value || null,
+      phone: trimmedPhone || null,
+      userId: targetUserId || emailLookupUserId || null,
+    });
+    const chainOverrideApproved = Boolean(req.body?.override_approved === true && isManagerRole(staff));
+    if (
+      chainWatch.requires_hard_override
+      && req.body?.require_manager_override !== false
+      && !chainOverrideApproved
+    ) {
+      return res.status(403).json({
+        success: false,
+        code: 'CHAIN_SECURITY_BAN_OVERRIDE_REQUIRED',
+        error: 'Player Is Banned At A Same-Owner Sibling Club. Manager Override Approval Is Required.',
+        chain_security_alert: chainWatch,
+      });
+    }
+
     // Check duplicate / banned / self-excluded member by normalized id_number in same venue.
     if (normalizeIdNumberToken(trimmedIdNumber).length >= 4) {
       const idPattern = buildNormalizedIdNumberPattern(trimmedIdNumber);
@@ -875,15 +899,26 @@ async function handleCreate(req, res, staff) {
 
     if (!member) return res.status(500).json({ success: false, error: 'Failed To Create Member' });
 
+    const chainSecurityAlert = chainWatch.flagged
+      ? {
+          ...chainWatch,
+          ...(chainOverrideApproved
+            ? { override_approved: true, override_by: staff?.id || null }
+            : {}),
+        }
+      : null;
+
     const safeCreated = memberRowFor(staff, member);
     return res.status(201).json({
       success: true,
+      ...(chainSecurityAlert ? { chain_security_alert: chainSecurityAlert } : {}),
       data: {
         member: {
           ...safeCreated,
           effective_photo_url: resolveEffectiveMemberPhoto(linkedProfile?.avatar_url, safeCreated?.photo_url),
         },
         ...(linkedProfile ? { linked_profile: linkedProfile } : {}),
+        chain_security_alert: chainSecurityAlert,
       },
     });
   } catch (err) {

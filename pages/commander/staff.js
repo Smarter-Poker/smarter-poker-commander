@@ -64,6 +64,10 @@ const BadgeCheckPanel = dynamic(
   () => import('../../src/components/commander/staff/BadgeCheckPanel'),
   { ssr: false },
 );
+const StaffPasskeyManagerPanel = dynamic(
+  () => import('../../src/components/commander/security/StaffPasskeyManagerPanel'),
+  { ssr: false },
+);
 
 const ID_TYPES = [
   { value: 'drivers_license', label: "Driver's License" },
@@ -672,6 +676,14 @@ export default function CommanderStaffPage() {
             staffSession={currentStaff}
             onCleared={(msg) => setToast({ type: 'success', text: msg })}
           />
+
+          {venueId && (
+            <StaffPasskeyManagerPanel
+              venueId={venueId}
+              currentStaff={currentStaff}
+              onNotify={setToast}
+            />
+          )}
 
           {/* Visible Error Banner */}
           {error && (

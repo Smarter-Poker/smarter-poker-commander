@@ -67,6 +67,7 @@ const HighHandsLiveBoard = dynamic(() => import('../../src/components/commander/
 const HighHandsHistoryPanel = dynamic(() => import('../../src/components/commander/high-hands/HighHandsHistoryPanel'), { ssr: false, loading: PanelLoadingFallback });
 const HighHandsPayoutModal = dynamic(() => import('../../src/components/commander/high-hands/HighHandsPayoutModal'), { ssr: false });
 const JackpotPoolLedgerPanel = dynamic(() => import('../../src/components/commander/promotions/JackpotPoolLedgerPanel'), { ssr: false });
+const PromoEscrowLedgerPanel = dynamic(() => import('../../src/components/commander/promotions/PromoEscrowLedgerPanel'), { ssr: false });
 const PromoDualCustodyModal = dynamic(() => import('../../src/components/commander/promotions/PromoDualCustodyModal'), { ssr: false });
 const FeltPhotoLightboxModal = dynamic(() => import('../../src/components/commander/promotions/FeltPhotoLightboxModal'), { ssr: false });
 const SignedPromoPassModal = dynamic(() => import('../../src/components/commander/promotions/SignedPromoPassModal'), { ssr: false });
@@ -742,6 +743,7 @@ export default function HighHands() {
                 <div className="border-t border-[#2A4560] p-4"><JackpotPoolLedgerPanel venueId={venueId} staffRole={staffRole} /></div>
               )}
             </div>
+            {venueId && <PromoEscrowLedgerPanel venueId={venueId} onNotify={setMessage} />}
           </div>
         )}
 

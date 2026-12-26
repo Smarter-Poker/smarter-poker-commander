@@ -21,6 +21,10 @@ import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { isInternalPairingRow } from '../../src/lib/commander/tvPairing';
 import { isTvDevice } from '../../src/lib/commander/tvSchedule';
 import { classifyTvHealth } from '../../src/lib/commander/displayPrefs';
+import {
+  verifyStaffWebAuthnAssertion,
+  resolveExpectedWebAuthnContext,
+} from '../../src/lib/commander/webauthnPasskey';
 
 const TV_HEARTBEAT_STALE_MS = 2 * 60 * 1000;
 const DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES = 240;
@@ -806,8 +810,37 @@ async function listHandoffs(req, res, staff) {
   }
 }
 
+async function snapshotVenuePromoEscrowBalanceCents(supabase, venueId) {
+  try {
+    const vInt = Number(venueId);
+    if (!Number.isFinite(vInt) || vInt <= 0) return 0;
+    let q = supabase
+      .from('commander_jackpot_ledger')
+      .select('pool_key, balance_after_cents, created_at, id')
+      .eq('venue_id', vInt);
+    if (typeof q?.order === 'function') {
+      q = q.order('created_at', { ascending: false }).order('id', { ascending: false });
+    }
+    if (typeof q?.limit === 'function') q = q.limit(500);
+    const res = await q.then((r) => r, () => ({ data: [], error: null }));
+    if (res?.error || !Array.isArray(res?.data)) return 0;
+    const seenPools = new Set();
+    let totalCents = 0;
+    for (const row of res.data) {
+      const pk = String(row?.pool_key || 'main_jackpot');
+      if (seenPools.has(pk)) continue;
+      seenPools.add(pk);
+      const bal = Math.round(Number(row?.balance_after_cents) || 0);
+      if (bal > 0) totalCents += bal;
+    }
+    return totalCents;
+  } catch {
+    return 0;
+  }
+}
+
 async function acknowledgeHandoff(req, res, staff) {
-  const { handoff_id, staff_name, pin_code, incoming_staff_id } = req.body || {};
+  const { handoff_id, staff_name, pin_code, incoming_staff_id, webauthn_assertion } = req.body || {};
 
   if (!handoff_id) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Handoff ID Required' } });
@@ -816,7 +849,7 @@ async function acknowledgeHandoff(req, res, staff) {
   const supabase = getSupabase();
   const { data: target, error: targetErr } = await supabase
     .from('commander_shift_handoffs')
-    .select('id, venue_id, status')
+    .select('id, venue_id, status, outgoing_staff_id, outgoing_staff_name')
     .eq('id', handoff_id)
     .maybeSingle();
 
@@ -832,17 +865,16 @@ async function acknowledgeHandoff(req, res, staff) {
   if (denyCrossVenue(res, staff, target, 'Shift Handoff')) return;
 
   try {
-    // SH-P0-5 + SH-P1-2: the acknowledger is the PIN counter-signer when a PIN
-    // is given, else the verified session itself. 2026-12-09: the request may
-    // no longer name who acknowledged: without a PIN the id and the name come
-    // from the session, and naming a different staff member needs that
-    // member's PIN.
+    // SH-P0-5 + SH-P1-2 + Phase 2 #16: counter-signature accepts a verified WebAuthn
+    // hardware passkey assertion, a verified 4-digit PIN, or the authenticated session.
     const sessionStaffId = staff.id || staff.user_id || staff.linked_user_id || null;
     let verifiedIncomingId = sessionStaffId;
     let verifiedIncomingName = String(staff.display_name || staff.name || staff_name || '').trim();
     const hasPin = pin_code !== undefined && pin_code !== null && String(pin_code).trim() !== '';
+    const hasWebAuthn = Boolean(webauthn_assertion && typeof webauthn_assertion === 'object');
+    let countersignMethod = 'session';
 
-    if (!hasPin && incoming_staff_id !== undefined && incoming_staff_id !== null && incoming_staff_id !== ''
+    if (!hasPin && !hasWebAuthn && incoming_staff_id !== undefined && incoming_staff_id !== null && incoming_staff_id !== ''
       && String(incoming_staff_id) !== String(sessionStaffId)) {
       return res.status(403).json({
         success: false,
@@ -850,7 +882,29 @@ async function acknowledgeHandoff(req, res, staff) {
       });
     }
 
-    if (hasPin) {
+    if (hasWebAuthn) {
+      const { rpId, allowedOrigins } = resolveExpectedWebAuthnContext(req, {
+        expectedRpId: webauthn_assertion.rp_id,
+        expectedOrigin: webauthn_assertion.expected_origin,
+      });
+      const passkeyRes = await verifyStaffWebAuthnAssertion(supabase, {
+        venueId: target.venue_id,
+        assertion: webauthn_assertion,
+        purpose: 'shift_handoff',
+        expectedRpId: rpId,
+        expectedOrigin: allowedOrigins,
+        requiredRoles: SUPERVISOR_ROLES,
+      });
+      if (!passkeyRes.valid) {
+        return res.status(passkeyRes.status || 401).json({
+          success: false,
+          error: { code: passkeyRes.code || 'INVALID_PASSKEY', message: passkeyRes.message || 'Passkey Counter-Signature Failed' },
+        });
+      }
+      verifiedIncomingId = passkeyRes.staff.id;
+      verifiedIncomingName = passkeyRes.staff.display_name || passkeyRes.staff.name || verifiedIncomingName || 'Floor Staff';
+      countersignMethod = 'webauthn';
+    } else if (hasPin) {
       // 2026-12-08 (wave 2): wrong counter-sign PINs draw on the session's guess budget.
       const pinGate = await openPinGate(supabase, { staff, venueId: target.venue_id, tag: 'shift-handoff' });
       if (pinGate.refusal) return sendPinRefusal(res, pinGate.refusal);
@@ -865,6 +919,7 @@ async function acknowledgeHandoff(req, res, staff) {
       }
       verifiedIncomingId = pinStaff.id;
       verifiedIncomingName = pinStaff.display_name || pinStaff.name || verifiedIncomingName || 'Floor Staff';
+      countersignMethod = 'pin';
     }
 
     if (!verifiedIncomingName) {
@@ -874,11 +929,28 @@ async function acknowledgeHandoff(req, res, staff) {
       });
     }
 
-    // SH-P0-4: a duplicate Acknowledge is a 409 Conflict, checked after the PIN
+    // Two-Person Separation-of-Duties Guard (#16): outgoing filer cannot counter-sign their own handoff
+    if (
+      target.outgoing_staff_id
+      && verifiedIncomingId
+      && String(verifiedIncomingId) === String(target.outgoing_staff_id)
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'SELF_COUNTERSIGN_FORBIDDEN',
+          message: 'Incoming Shift Counter-Signer Must Be A Different Supervisor Than The Outgoing Filer',
+        },
+      });
+    }
+
+    // SH-P0-4: a duplicate Acknowledge is a 409 Conflict, checked after the PIN/Passkey
     // so the one who signed can be told so.
     if (target.status !== 'pending') {
       return await answerSignedHandoff(res, supabase, target.venue_id, handoff_id, verifiedIncomingId);
     }
+
+    const promoEscrowBalanceCents = await snapshotVenuePromoEscrowBalanceCents(supabase, target.venue_id);
 
     const { data: handoff, error } = await supabase
       .from('commander_shift_handoffs')
@@ -887,6 +959,8 @@ async function acknowledgeHandoff(req, res, staff) {
         incoming_staff_name: verifiedIncomingName,
         acknowledged_at: new Date().toISOString(),
         status: 'acknowledged',
+        countersign_method: countersignMethod,
+        promo_escrow_balance_cents: promoEscrowBalanceCents,
       })
       .eq('id', handoff_id)
       .eq('venue_id', target.venue_id)
@@ -907,8 +981,12 @@ async function acknowledgeHandoff(req, res, staff) {
       targetType: 'commander_shift_handoffs',
       targetId: handoff_id,
       targetName: 'Shift Handoff',
-      changes: { incoming: verifiedIncomingName },
-      message: `Shift Handoff Acknowledged By ${verifiedIncomingName}`,
+      changes: {
+        incoming: verifiedIncomingName,
+        countersign_method: countersignMethod,
+        promo_escrow_balance_cents: promoEscrowBalanceCents,
+      },
+      message: `Shift Handoff Acknowledged By ${verifiedIncomingName} (${countersignMethod.toUpperCase()})`,
     });
 
     return res.status(200).json({ success: true, data: { handoff: normalizeHandoff(handoff) } });

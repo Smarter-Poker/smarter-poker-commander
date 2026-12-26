@@ -1003,6 +1003,75 @@
         "locked",
         "voided"
       ]
+    },
+    "commander_dealer_toke_settlements": {
+      "payment_method": [
+        "cash",
+        "payroll",
+        "chip_exchange"
+      ],
+      "settlement_type": [
+        "cash_chip_tipout",
+        "tournament_toke_pool"
+      ]
+    },
+    "commander_game_interest_commitments": {
+      "status": [
+        "interested",
+        "seat_locked",
+        "seated",
+        "withdrawn",
+        "expired"
+      ]
+    },
+    "commander_game_interest_pools": {
+      "status": [
+        "gathering",
+        "launching",
+        "launched",
+        "expired",
+        "cancelled"
+      ]
+    },
+    "commander_service_menu_items": {
+      "category": [
+        "Beverages",
+        "Food",
+        "Snacks",
+        "Bar",
+        "Merchandise",
+        "Table Supplies"
+      ]
+    },
+    "commander_staff_webauthn_credentials": {
+      "algorithm": [
+        "ES256",
+        "RS256"
+      ]
+    },
+    "commander_surveillance_bookmarks": {
+      "event_type": [
+        "hand_dispute",
+        "large_cash_count",
+        "security_incident",
+        "payout_verification",
+        "chip_fill_custody",
+        "manual_tag"
+      ],
+      "severity": [
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ]
+    },
+    "commander_webauthn_challenges": {
+      "purpose": [
+        "register",
+        "override",
+        "cage_second_factor",
+        "shift_handoff"
+      ]
     }
   },
   "required": {
@@ -1707,6 +1776,44 @@
     "commander_waitlist_merge_undo": [
       "request_id",
       "snapshot",
+      "venue_id"
+    ],
+    "commander_dealer_toke_settlements": [
+      "business_date",
+      "dealer_name",
+      "gross_amount_cents",
+      "settlement_type",
+      "venue_id"
+    ],
+    "commander_game_interest_commitments": [
+      "player_name",
+      "pool_id",
+      "venue_id"
+    ],
+    "commander_game_interest_pools": [
+      "game_type",
+      "stakes",
+      "venue_id"
+    ],
+    "commander_service_menu_items": [
+      "name",
+      "venue_id"
+    ],
+    "commander_staff_webauthn_credentials": [
+      "credential_id",
+      "public_key_spki",
+      "staff_id",
+      "venue_id"
+    ],
+    "commander_surveillance_bookmarks": [
+      "camera_channel",
+      "event_type",
+      "venue_id"
+    ],
+    "commander_webauthn_challenges": [
+      "challenge",
+      "expires_at",
+      "purpose",
       "venue_id"
     ]
   }

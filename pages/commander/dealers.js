@@ -46,6 +46,10 @@ const DealerRotationSchedulePanel = dynamic(
   () => import('../../src/components/commander/dealers/DealerRotationSchedulePanel'),
   { ssr: false }
 );
+const DealerTokeSettlementPanel = dynamic(
+  () => import('../../src/components/commander/dealers/DealerTokeSettlementPanel'),
+  { ssr: false }
+);
 
 const GAME_CERTIFICATIONS = [
   { value: 'nlh', label: "No Limit Hold'em" },
@@ -1341,6 +1345,7 @@ export default function DealersPage() {
             />
           )}
           {venueId && <DealerRotationSchedulePanel venueId={venueId} refreshKey={rosterVersion} />}
+          {venueId && <DealerTokeSettlementPanel venueId={venueId} onNotify={setToast} />}
           {loadError ? (
             <LoadError message={loadError} onRetry={() => fetchAll()} />
           ) : activeTab === 'dealers' ? (

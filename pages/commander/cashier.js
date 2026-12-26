@@ -20,7 +20,6 @@ import { useRouter } from 'next/router';
 import { Loader2 } from 'lucide-react';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedgeState';
-import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 const LoadError = dynamic(() => import('../../src/components/commander/shared/LoadError'), { ssr: false });
@@ -81,6 +80,7 @@ const CageVaultMarkersDrawer = dynamic(() => import('../../src/components/comman
 const CashierPreorderPickupBanner = dynamic(() => import('../../src/components/commander/cashier/CashierPreorderPickupBanner'), { ssr: false });
 const CashierSelectedPlayerCard = dynamic(() => import('../../src/components/commander/cashier/CashierSelectedPlayerCard'), { ssr: false });
 const CashierOperationalAlerts = dynamic(() => import('../../src/components/commander/cashier/CashierOperationalAlerts'), { ssr: false, loading: () => null });
+const CashierTitle31RadarBanner = dynamic(() => import('../../src/components/commander/cashier/CashierTitle31RadarBanner'), { ssr: false, loading: () => null });
 const PrinterHealthBanner = dynamic(() => import('../../src/components/commander/print/PrinterHealthBanner'), { ssr: false });
 
 const QUICK_AMOUNTS = [50, 100, 200, 300, 500, 1000];
@@ -90,7 +90,11 @@ export default function Cashier() {
   const router = useRouter();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
-  useEffect(() => { busEmit.sessionStart('commander-cashier'); }, []);
+  useEffect(() => {
+    import('../../src/engine/EventBus')
+      .then(({ busEmit }) => busEmit.sessionStart('commander-cashier'))
+      .catch(() => {});
+  }, []);
 
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
@@ -915,6 +919,9 @@ export default function Cashier() {
               />
             </div>
             <PrinterHealthBanner className="mt-3" />
+            {venueId && !practiceMode && (
+              <CashierTitle31RadarBanner venueId={venueId} fallbackAlertCount={title31AlertCount} />
+            )}
 
             {!showMoreTools && (preorderCount > 0 || runnerFillCount > 0 || title31AlertCount > 0) && (
               <CashierOperationalAlerts

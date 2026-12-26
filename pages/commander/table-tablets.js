@@ -20,10 +20,9 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import { Loader2, Battery, BatteryCharging, BatteryLow, Wifi, WifiOff, Camera, CameraOff, Printer, Tablet, ScanLine } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import LoadError from '../../src/components/commander/shared/LoadError';
+const LoadError = dynamic(() => import('../../src/components/commander/shared/LoadError'), { ssr: false });
 import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
-import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from "../../src/components/commander/shared/ConfirmModal";
@@ -44,7 +43,7 @@ import { tabletHaptic } from '../../src/lib/commander/tabletFeedback';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
 import { floorAttentionRows, floorFeeds } from '../../src/lib/commander/floorAttention';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
-import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
+const FloorDataStatus = dynamic(() => import('../../src/components/commander/shared/FloorDataStatus'), { ssr: false });
 import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
 import { alternatesWaitingNotice } from '../../src/lib/commander/alternatesNotice';
 import { tournamentChargeBody } from '../../src/lib/commander/tournamentChargeKey';
@@ -407,7 +406,11 @@ export default function TableTabletsPage() {
   const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
-  useEffect(() => { busEmit.sessionStart('commander-table-tablets'); }, []);
+  useEffect(() => {
+    import('../../src/engine/EventBus')
+      .then(({ busEmit }) => busEmit.sessionStart('commander-table-tablets'))
+      .catch(() => {});
+  }, []);
     const router = useRouter();
     const [tables, setTables] = useState([]);
     const [loading, setLoading] = useState(true);

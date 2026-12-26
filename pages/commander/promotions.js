@@ -78,6 +78,10 @@ const PromotionsNowPanel = dynamic(
   () => import('../../src/components/commander/promotions/PromotionsNowPanel'),
   { ssr: false }
 );
+const PromoEscrowLedgerPanel = dynamic(
+  () => import('../../src/components/commander/promotions/PromoEscrowLedgerPanel'),
+  { ssr: false }
+);
 const PromotionsLedgerTab = dynamic(
   () => import('../../src/components/commander/promotions/PromotionsLedgerTab'),
   { ssr: false }
@@ -1755,6 +1759,7 @@ export default function PromotionsPage() {
             />
           ) : activeTab === 'ledger' ? (
             <>
+              {venueId && <PromoEscrowLedgerPanel venueId={venueId} onNotify={setToast} />}
               <PromoPhase4FinancePanel venueId={venueId} staff={staff} />
               <PromotionsLedgerTab venueId={venueId} today={today} />
             </>

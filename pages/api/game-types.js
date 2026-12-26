@@ -13,6 +13,10 @@ import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { fieldsError } from '../../src/lib/commander/inputBounds';
 import { runInBatches } from '../../src/lib/commander/batchAsync';
+import {
+  loadVenueJurisdictionSettings,
+  evaluateJurisdictionGameCompliance,
+} from '../../src/lib/commander/jurisdictionCompliance';
 
 // 2026-12-10 (security leftovers): text and the PUT's sort_order / is_active
 // were stored exactly as sent (any length, any JSON type). Exported for tests.
@@ -106,8 +110,8 @@ export default async function handler(req, res) {
 
       const venueId = staff.venue_id;
 
-      if (!['GET', 'POST', 'PUT', 'DELETE'].includes(req.method)) {
-        res.setHeader('Allow', 'GET, POST, PUT, DELETE');
+      if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+        res.setHeader('Allow', 'GET, POST, PUT, PATCH, DELETE');
         return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
@@ -149,14 +153,39 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, error: 'Name, Short Code, And Stakes Are Required' });
         }
 
+        const jurisdiction = await loadVenueJurisdictionSettings(getSupabase(), venueId);
+        const compliancePre = evaluateJurisdictionGameCompliance(jurisdiction, body, { entityType: 'game_type' });
+        if (!compliancePre.allowed) {
+          return res.status(compliancePre.status).json({
+            success: false,
+            code: compliancePre.code,
+            error: { code: compliancePre.code, message: compliancePre.message, details: compliancePre.details },
+          });
+        }
+
         const min_buyin = body.min_buyin !== undefined ? Number(body.min_buyin) : 100;
         const max_buyin = body.max_buyin !== undefined ? Number(body.max_buyin) : 0;
         const max_players = body.max_players !== undefined ? Number(body.max_players) : 9;
-        const rake_type = ['pot', 'time', 'none'].includes(body.rake_type) ? body.rake_type : 'pot';
-        const rake_percent = body.rake_percent !== undefined ? Number(body.rake_percent) : 5.00;
-        const rake_cap = body.rake_cap !== undefined ? Number(body.rake_cap) : 15.00;
+        const rake_type = ['pot', 'time', 'none'].includes(body.rake_type)
+          ? body.rake_type
+          : (jurisdiction.texas_compliance_mode ? 'time' : 'pot');
+        const rake_percent = body.rake_percent !== undefined ? Number(body.rake_percent) : (rake_type === 'pot' ? 5.00 : 0);
+        const rake_cap = body.rake_cap !== undefined ? Number(body.rake_cap) : (rake_type === 'pot' ? 15.00 : 0);
         const time_rate = body.time_rate !== undefined ? Number(body.time_rate) : 0;
         const sort_order = body.sort_order !== undefined ? Number(body.sort_order) : 0;
+
+        const complianceResolved = evaluateJurisdictionGameCompliance(
+          jurisdiction,
+          { ...body, min_buyin, max_buyin, rake_type, rake_percent, rake_cap },
+          { entityType: 'game_type' },
+        );
+        if (!complianceResolved.allowed) {
+          return res.status(complianceResolved.status).json({
+            success: false,
+            code: complianceResolved.code,
+            error: { code: complianceResolved.code, message: complianceResolved.message, details: complianceResolved.details },
+          });
+        }
 
         const validationErr = validateGameTypeNumbers({
           min_buyin, max_buyin, max_players, rake_percent, rake_cap, time_rate,
@@ -207,8 +236,8 @@ export default async function handler(req, res) {
         return res.status(201).json({ success: true, data });
       }
 
-      // PUT - Update game type or batch reorder
-      if (req.method === 'PUT') {
+      // PUT / PATCH - Update game type or batch reorder
+      if (req.method === 'PUT' || req.method === 'PATCH') {
         if (!['owner', 'manager'].includes(staff.role)) {
           return res.status(403).json({ success: false, error: 'Manager Access Required' });
         }
@@ -262,7 +291,7 @@ export default async function handler(req, res) {
         // Load existing row to validate cross-field min_buyin <= max_buyin on partial updates
         const { data: existingRow, error: existingErr } = await getSupabase()
           .from('commander_game_types')
-          .select('id, min_buyin, max_buyin')
+          .select('id, min_buyin, max_buyin, rake_type, rake_percent, rake_cap')
           .eq('id', id)
           .eq('venue_id', venueId)
           .maybeSingle();
@@ -276,6 +305,27 @@ export default async function handler(req, res) {
 
         const effectiveMinBuyin = body.min_buyin !== undefined ? body.min_buyin : existingRow.min_buyin;
         const effectiveMaxBuyin = body.max_buyin !== undefined ? body.max_buyin : existingRow.max_buyin;
+
+        const jurisdiction = await loadVenueJurisdictionSettings(getSupabase(), venueId);
+        const putCompliance = evaluateJurisdictionGameCompliance(
+          jurisdiction,
+          {
+            ...body,
+            min_buyin: effectiveMinBuyin,
+            max_buyin: effectiveMaxBuyin,
+            ...(body.rake_type !== undefined ? { rake_type: body.rake_type } : {}),
+            ...(body.rake_percent !== undefined ? { rake_percent: body.rake_percent } : {}),
+            ...(body.rake_cap !== undefined ? { rake_cap: body.rake_cap } : {}),
+          },
+          { entityType: 'game_type' },
+        );
+        if (!putCompliance.allowed) {
+          return res.status(putCompliance.status).json({
+            success: false,
+            code: putCompliance.code,
+            error: { code: putCompliance.code, message: putCompliance.message, details: putCompliance.details },
+          });
+        }
 
         const validationErr = validateGameTypeNumbers({
           min_buyin: effectiveMinBuyin,

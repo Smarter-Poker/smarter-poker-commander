@@ -35,7 +35,7 @@ import { getPrintJobRole, isManualCashSeatJob, isExpiredPrintClaim, PREPARED_PRI
 import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import LoadError from '../../src/components/commander/shared/LoadError';
+const LoadError = dynamic(() => import('../../src/components/commander/shared/LoadError'), { ssr: false });
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { playToneSequence } from '../../src/lib/commander/soundEngine';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
@@ -81,8 +81,7 @@ import {
   printEscPosReceipt,
   recordPrintAudit,
 } from '../../src/lib/commander/escposPrinter';
-import { busEmit } from '../../src/engine/EventBus';
-import PageHelp from '../../src/components/commander/shared/PageHelp';
+const PageHelp = dynamic(() => import('../../src/components/commander/shared/PageHelp'), { ssr: false });
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../src/hooks/useEscapeToClose';
@@ -701,7 +700,11 @@ function buildHtmlForAnyJob(job) {
 }
 
 export default function PrintStation() {
-  useEffect(() => { busEmit.sessionStart('commander-print-station'); }, []);
+  useEffect(() => {
+    import('../../src/engine/EventBus')
+      .then(({ busEmit }) => busEmit.sessionStart('commander-print-station'))
+      .catch(() => {});
+  }, []);
 
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
   const [openReviews, setOpenReviews] = useState([]);
@@ -1139,7 +1142,7 @@ export default function PrintStation() {
               label: titleFor(fresh[0]),
             });
             if (chimeOnRef.current) playNewJobChime();
-            try { busEmit.screenShake('light'); } catch { /* ignore */ }
+            import('../../src/engine/EventBus').then((m) => m.busEmit.screenShake('light')).catch(() => {});
           }
         }
       }

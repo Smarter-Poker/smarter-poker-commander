@@ -76,6 +76,10 @@ const StreamBroadcastHistory = dynamic(
   () => import('../../src/components/commander/streaming/StreamBroadcastHistory'),
   { ssr: false }
 );
+const RfidSmartTablePanel = dynamic(
+  () => import('../../src/components/commander/streaming/RfidSmartTablePanel'),
+  { ssr: false }
+);
 
 const STREAM_OVERLAY_ROUTE = '/commander/displays/stream-overlay';
 const OVERLAY_BG_OPTIONS = [
@@ -592,6 +596,8 @@ export default function StreamingPage() {
           />
 
           <StreamHealthPanel venueId={venueId} streamsVersion={healthVersion} />
+
+          <RfidSmartTablePanel venueId={venueId} onNotify={setToast} />
 
           {initialLoading ? (
             <div className="flex justify-center py-12">
