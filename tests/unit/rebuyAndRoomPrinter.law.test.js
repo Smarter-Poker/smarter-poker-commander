@@ -56,9 +56,9 @@ describe('the rebuy receipt', () => {
     expect(sent.thermalReceipts.map((r) => r.copyLabel)).toEqual(FINANCIAL_RECEIPT_COPIES);
     expect(sent.html.match(/TOURNAMENT REBUY RECEIPT/g)).toHaveLength(3);
     for (const text of ['ADA', 'Turbo', '40.00', 'Total Rebuy Amount', 'CHIPS', '20,000']) expect(sent.html).toContain(text);
-    expect(sent.thermalReceipts[0]).toMatchObject({ title: 'TOURNAMENT REBUY RECEIPT', qrCode: 'TICKET' });
+    expect(sent.thermalReceipts[1]).toMatchObject({ title: 'TOURNAMENT REBUY RECEIPT', qrCode: 'TICKET' });
     expect(sent.thermalReceipts[0].highlightBoxes).toEqual([{ label: expect.any(String), value: 6 }, { label: expect.any(String), value: 2 }]);
-    expect(sent.thermalReceipts[1].qrCode).toBeFalsy(); // only the player's copy seats anyone
+    expect(sent.thermalReceipts.map(r => r.qrCode)).toEqual([undefined, 'TICKET', undefined]);
   });
   it('goes to the room printer when this desk did not print it, and says so when neither did', async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ success: true, data: {} }), { status: 201 }));

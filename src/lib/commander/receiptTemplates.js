@@ -181,7 +181,8 @@ ${body}
 /* ── Seat Change Card ─────────────────────────────────────────── */
 
 // Paper the dealer or the house files. It never carries the player's seat ticket.
-const HOUSE_COPY_RE = /DEALER|CASINO|HOUSE|CASHIER|CAGE|CLUB|OFFICE|CASA|CAJA|CRUPIER/i;
+// Only the dealer's paper authorizes a tournament seat scan. Unknown labels fail closed.
+const dealerCopy = label => /^(?:dealer(?:['’]s)?(?: copy)?|copia del crupier)$/i.test(String(label || '').trim());
 export const SEAT_TICKET_CAPTION = 'Scan At Your Table To Be Seated';
 
 /**
@@ -233,7 +234,7 @@ const NARROW_SEAT_CHANGE_CSS = `
 /** One physical card for one move. */
 function seatChangeCardFragment(r, copyLabel) {
   const receipt = r || {};
-  const verifyUrl = resolveSeatSlipVerificationUrl(receipt.seat_slip_reference);
+  const verifyUrl = dealerCopy(copyLabel) && !receipt.seat_ticket && resolveSeatSlipVerificationUrl(receipt.seat_slip_reference);
   const logo = receipt.venueLogoUrl || receipt.venue_logo_url;
   const location = [receipt.venue_city, receipt.venue_state].filter(Boolean).join(', ');
   const buyin = Number(receipt.buyin_amount);
@@ -258,7 +259,7 @@ function seatChangeCardFragment(r, copyLabel) {
   <div class="divider"></div>
   <div class="footer-line">${escapeHtml(fmtDate(receipt.timestamp))}&nbsp;&nbsp;${escapeHtml(fmtTime(receipt.timestamp))}</div>
   ${verifyUrl ? `<div class="logo-wrap">${buildQrSvgMarkup(verifyUrl, 32)}<div>${SEAT_SLIP_VERIFY_CAPTION}</div></div>` : ''}
-  ${HOUSE_COPY_RE.test(copyLabel) ? '' : seatTicketHtmlBlock(receipt.seat_ticket)}
+  ${!dealerCopy(copyLabel) ? '' : seatTicketHtmlBlock(receipt.seat_ticket)}
   <div class="customer-copy">${escapeHtml(copyLabel)}</div>
 </div>`;
 }
@@ -621,10 +622,8 @@ function normalizeBuyinFields(receipt, copyLabel, options = {}) {
     && Number(options.reprintNumber ?? r.reprintNumber ?? r.reprint_number) > 0
     ? Number(options.reprintNumber ?? r.reprintNumber ?? r.reprint_number)
     : 0;
-  // Signed seat ticket QR: on the copy the player keeps, never on the paper the
-  // dealer or the house files.
   const rawCopy = String(copyLabel ?? r.copyLabel ?? r.copy_label ?? '');
-  const seatTicket = HOUSE_COPY_RE.test(rawCopy) ? '' : String(r.seatTicket ?? r.seat_ticket ?? '').trim();
+  const seatTicket = !dealerCopy(rawCopy) ? '' : String(r.seatTicket ?? r.seat_ticket ?? '').trim();
   const reprintBanner = reprintNumber > 0
     ? (labels.lang === 'es' ? `*** REIMPRESIÓN #${reprintNumber} ***` : `*** REPRINT #${reprintNumber} ***`)
     : labels.reprintBanner;
@@ -675,6 +674,7 @@ function normalizeBuyinFields(receipt, copyLabel, options = {}) {
     reprintNumber,
     reprintBanner,
     barcodeCode,
+    dealerPaper: dealerCopy(rawCopy),
     seatTicket,
     mediaRelease,
     disclaimer,
@@ -702,7 +702,7 @@ function buildOptional1dBarcodeHtml(code) {
 function buyinReceiptFragment(receipt, copyLabel, options = {}) {
   const f = normalizeBuyinFields(receipt, copyLabel, options);
   const L = f.labels;
-  const verifyHtml = `${seatTicketHtmlBlock(f.seatTicket, L.seatTicketCaption)}${receiptVerificationHtmlBlock(f.r)}`;
+  const verifyHtml = f.seatTicket ? seatTicketHtmlBlock(f.seatTicket, L.seatTicketCaption) : f.dealerPaper ? receiptVerificationHtmlBlock(f.r) : '';
   const barcode1dHtml = buildOptional1dBarcodeHtml(f.barcodeCode);
   const reprintHtml = f.isReprint ? `<div class="reprint-banner">${escapeHtml(f.reprintBanner)}</div>` : '';
   const logoHtml = receiptLogoHtml(f.venueLogoUrl);
@@ -1940,7 +1940,7 @@ export function buildJobHtml(job) {
 export function buildBuyinThermalPayload(receipt, copyLabel, options = {}) {
   const f = normalizeBuyinFields(receipt, copyLabel, options);
   const L = f.labels;
-  const verifyUrl = resolveReceiptVerificationUrl(f.r);
+  const verifyUrl = f.dealerPaper && !f.seatTicket && resolveReceiptVerificationUrl(f.r);
 
   const lines = [];
   if (f.scheduledStart) {
@@ -2015,7 +2015,7 @@ export function buildBuyinThermalPayload(receipt, copyLabel, options = {}) {
 
 function buildSeatChangeThermalPayload(r, copyLabel) {
   const receipt = r || {};
-  const verifyUrl = resolveSeatSlipVerificationUrl(receipt.seat_slip_reference);
+  const verifyUrl = dealerCopy(copyLabel) && !receipt.seat_ticket && resolveSeatSlipVerificationUrl(receipt.seat_slip_reference);
   const location = [receipt.venue_city, receipt.venue_state].filter(Boolean).join(', ');
   const buyin = Number(receipt.buyin_amount);
   const hasFrom = receipt.from_table !== null && receipt.from_table !== undefined && receipt.from_table !== '';
@@ -2039,7 +2039,7 @@ function buildSeatChangeThermalPayload(r, copyLabel) {
     ],
     lines,
     ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: SEAT_SLIP_VERIFY_CAPTION } : {}),
-    ...(receipt.seat_ticket && !HOUSE_COPY_RE.test(copyLabel) ? { qrCode: receipt.seat_ticket, qrCaption: SEAT_TICKET_CAPTION } : {}),
+    ...(receipt.seat_ticket && dealerCopy(copyLabel) ? { qrCode: receipt.seat_ticket, qrCaption: SEAT_TICKET_CAPTION } : {}),
     footer: [copyLabel, 'Smarter.Poker'],
   };
 }

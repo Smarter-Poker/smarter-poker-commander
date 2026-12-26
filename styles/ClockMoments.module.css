@@ -114,6 +114,8 @@
 /* Accent edge per moment: cobalt, teal or silver. */
 .level_up, .final_table { --moment-edge: #1054AE; }
 .break_start, .break_end, .in_money { --moment-edge: #0e8fa0; }
+.knockout { overflow: hidden; }
+.knockout .dock { height: 100%; box-sizing: border-box; }
 .bubble, .knockout { --moment-edge: #C9D4E0; }
 
 @keyframes heroIn {

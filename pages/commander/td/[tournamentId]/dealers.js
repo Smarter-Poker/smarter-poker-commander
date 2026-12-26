@@ -7,6 +7,8 @@
  * supports configurable push intervals, Send On Break, and Dead Spread.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets.
  */
+import DealerStrings from '../../../../src/components/commander/dealers/DealerStrings';
+import { dealerStrings } from '../../../../src/lib/commander/dealerStrings';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
@@ -538,6 +540,7 @@ export default function TDDealers() {
 
         {/* ===== TABLES ===== */}
         <div className="px-4 pt-3 space-y-2">
+          <DealerStrings groups={dealerStrings(tables)} />
           {tables.length === 0 && (
             <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
               <p className="text-sm text-[#BDD0E2]">
@@ -592,7 +595,7 @@ export default function TDDealers() {
                         From Table {t.next_dealer.from_table_number}
                       </span>
                     ) : (
-                      <span className="text-xs text-[#BDD0E2]">Next: Nobody</span>
+                      <span className="text-xs text-[#BDD0E2]">{t.from_relief ? 'Next: Relief' : 'Next: Nobody'}</span>
                     )}
                   </div>
                 </div>

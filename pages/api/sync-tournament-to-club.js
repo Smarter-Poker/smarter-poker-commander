@@ -16,7 +16,7 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../src/lib/commander/pagedRead';
-import { prizePoolCounts } from '../../src/lib/commander/prizePoolCounts';
+import { prizePoolCounts, tournamentEntryTotal } from '../../src/lib/commander/prizePoolCounts';
 import { buildPayoutTable, collectedPrizePool, effectivePrizePool } from './tournaments/[id]/payout';
 
 let _supabase = null;
@@ -297,7 +297,7 @@ export default async function handler(req, res) {
               const counts = prizePoolCounts(entries);
               const collected = collectedPrizePool(tournament, counts);
               const effectivePool = effectivePrizePool(tournament, collected);
-              const totalEntries = counts.entries > 0 ? counts.entries : (Number(tournament.current_entries) || 0);
+              const totalEntries = counts.entries > 0 ? tournamentEntryTotal(counts) : (Number(tournament.current_entries) || 0);
               const payoutTable = buildPayoutTable(tournament, effectivePool, totalEntries);
               const slotByPos = new Map((payoutTable.rows || []).map((r) => [Number(r.position), r]));
 

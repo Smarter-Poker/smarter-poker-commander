@@ -259,7 +259,7 @@ describe('LAW: Wave 5 Commander Cache Coherency, Single-Flight Coalescing & TOAS
 
     const liveClockSrc = read('pages/api/displays/live-clock.js');
     expect(liveClockSrc).toContain(
-      ".select('desk_logo_url:desk_customization->>logoUrl')"
+      ".select('club_logo_url, desk_logo_url:desk_customization->>logoUrl')"
     );
 
     const tourneySrc = read('pages/api/tournaments/index.js');

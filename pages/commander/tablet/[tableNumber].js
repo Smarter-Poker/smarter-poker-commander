@@ -14,6 +14,7 @@
  * - Real-time via Supabase Realtime (sessions, rotations, games, entries, tournaments, announcements, promotions, high_hands) + 10s fallback polling
  * - Promotion & room announcement marquee ticker (heartbeat handled automatically by tablet-data.js)
  */
+import DealerStrings from '../../../src/components/commander/dealers/DealerStrings';
 import { classifyDown, formatDownClock } from '../../../src/lib/commander/dealerDownAlerts';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
@@ -2126,6 +2127,7 @@ export default function TabletDisplay() {
                         tableNum={tableNum}
                         onNotify={setToastMsg}
                     />
+                    {isTournamentTable && <DealerStrings groups={data?.dealer_strings} current={tableNum} />}
                     {/* Feeder line (paired tablet or staff only; the public view carries no feeder_status) */}
                     {!isTournamentTable && data?.feeder_status && <TabletFeederPanel status={data.feeder_status} />}
                     {(!isOnline || justReconnected) && (

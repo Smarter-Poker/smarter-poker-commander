@@ -125,6 +125,12 @@ describe('de-duplication across reconnects and reloads', () => {
 });
 
 describe('moment settings', () => {
+  it('defaults the chip strip notice on and preserves the opt-out across other edits', () => {
+    expect(clockMomentSettings({}).eliminationTicker).toBe(true);
+    const off = setClockMoments({}, { eliminationTicker: false });
+    expect(clockMomentSettings(setClockMoments(off, { intensity: 'subtle' })).eliminationTicker).toBe(false);
+    expect(setClockMoments(off, { eliminationTicker: true })).toEqual({});
+  });
   it('stores only what differs from the defaults and validates on every path', () => {
     expect(cleanClockMoments(undefined)).toBeNull();
     expect(cleanClockMoments({ intensity: 'full', off: [] })).toBeNull();

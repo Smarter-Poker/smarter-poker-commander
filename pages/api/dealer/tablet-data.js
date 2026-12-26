@@ -20,6 +20,7 @@
  * No response carries member_number, dealer employee id or skill rating;
  * member_id goes to staff sessions only.
  */
+import { dealerStrings } from '../../../src/lib/commander/dealerStrings';
 import { normalizeDownMinutes } from '../../../src/lib/commander/dealerDownAlerts';
 import { normalizeToolSwitches } from '../../../src/lib/commander/tournamentToolSwitches';
 import { tabletBackground } from '../../../src/lib/commander/tabletBackground';
@@ -699,6 +700,7 @@ export default async function handler(req, res) {
               rotationRes,
               venueRes,
               tournamentRes,
+              stringTablesRes,
               promoRes,
               announcementRes,
               tournamentEntriesRes,
@@ -752,6 +754,13 @@ export default async function handler(req, res) {
                       .eq('id', tableData.tournament_id)
                       .eq('venue_id', resolvedVenueId)
                       .maybeSingle()
+                  : Promise.resolve(noRows),
+              hasLinkedTournament
+                  ? getSupabase().from('commander_tables')
+                      .select('table_number, features')
+                      .eq('venue_id', resolvedVenueId)
+                      .eq('tournament_id', tableData.tournament_id)
+                      .eq('mode', 'tournament')
                   : Promise.resolve(noRows),
               resolvedVenueId
                   ? getSupabase()
@@ -1444,6 +1453,8 @@ export default async function handler(req, res) {
                       membership_required: !isTournamentTable && policy.membership_required,
                       cash_time_billing_required: !isTournamentTable && policy.cash_time_billing_required,
                   },
+                  dealer_strings: hasLinkedTournament && !stringTablesRes.error
+                      ? dealerStrings(stringTablesRes.data, tournamentRes.data?.settings?.dealer_string_ends) : [],
                   tournament: tournamentRes.error ? null : tableTournamentDetails(tournamentRes.data),
                   venue_name,
                   venue_logo_url: venueSettings?.club_logo_url || venueRes.data?.logo_url || null,

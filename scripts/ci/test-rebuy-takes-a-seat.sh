@@ -43,6 +43,9 @@ T=22222222-0000-4000-8000-000000000001
 e() { printf '33333333-0000-4000-8000-%012d' "$1"; }
 bust() { q "select finish_position from public.commander_claim_finish_position('$1','$T')"; }
 rebuy() { q "select (r->>'replayed')||' '||(r->'entry'->>'status')||' '||coalesce(r->'entry'->>'table_number','-')||' '||(r->'entry'->>'current_chips') from public.commander_txn_tournament_rebuy('$1','$T',8000,${4:-5},1,1,50,'P',NULL,'$2','${3:-chips}',true) r"; }
+chair=supabase/migrations/20261226210325_commander_rebuy_previous_chair_last.sql
+"${psql[@]}" -f "$chair"
+is "select $(sed -n '1s/^-- @live-proof: //p' "$chair")" t 'chair proof'
 at() { q "select status||' '||coalesce(table_number,0)||'/'||coalesce(seat_number,0) from commander_tournament_entries where id='$1'"; }
 
 # Two tables of three: Ann, Bob on 1; Cy, Walk Up on 2.
@@ -65,6 +68,13 @@ is "select rebuy_count from commander_tournament_entries where id='$(e 1)'" 2 'a
 q "update commander_tournament_entries set rebuy_count=1, table_number=2, seat_number=3 where id='$(e 1)'"
 # Table 2 is full. Bob rebuys before his bust was recorded: same table is the only one open, and he still gets a chair.
 [[ "$(rebuy "$(e 2)" k2 cash)" = 'false seated 1 8000' ]]
+is "select seat_number from commander_tournament_entries where id='$(e 2)'" 1 'another chair on same table'
+q "update commander_tables set max_seats=1 where table_number=1"
+q "update commander_tournament_entries set metadata=jsonb_set(metadata,'{rebuy_from,seat}','1'),seat_number=null where id='$(e 2)'"
+is "select seat_number from public.commander_claim_open_seat('$(e 2)','$T',null,1)" 1 'last available chair'
+q "update commander_tables set max_seats=2 where table_number=1"
+is "select seat_number from public.commander_claim_open_seat('$(e 2)','$T',null,1)" 2 'avoid previous lowest chair'
+q "update commander_tables set max_seats=3 where table_number=1; update commander_tournament_entries set seat_number=1 where id='$(e 2)'"
 # Refusals charge nothing: the cap, a paid prize, a card.
 refused "select public.commander_txn_tournament_rebuy('$(e 1)','$T',8000,1,1,1,50,'P',NULL,'k3','cash',true)" 'maximum of 1 rebuys'
 q "update commander_tournament_entries set payout_amount=10 where id='$(e 4)'"

@@ -24,7 +24,7 @@ import { isTournamentDirector } from '../../../../src/lib/commander/tournamentRo
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 import { computeTotalPausedMs } from './clock';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
-import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { prizePoolCounts, tournamentEntryTotal } from '../../../../src/lib/commander/prizePoolCounts';
 import { entryMoneyDue, settlementOfEntry } from '../../../../src/lib/commander/tournamentBuyInSettlement';
 
 const TOURNAMENT_CORRECTION_ACTIONS = ['ticket_correction', 'seat_correction', 'correct_chip_count'];
@@ -139,7 +139,7 @@ async function registrationReport(req, res, tournamentId, staff) {
         // collected = entries*buyin + rebuys*rebuy_amount + addons*addon_amount;
         // pool = actual_prizepool when set, else max(collected, guaranteed_pool).
         const nonCancelled = (entries || []).filter(e => e.status !== 'cancelled');
-        const totalEntries = nonCancelled.length;
+        const totalEntries = tournamentEntryTotal(prizePoolCounts(nonCancelled));
         const totalRebuys = nonCancelled.reduce((sum, e) => sum + (e.rebuy_count || 0), 0);
         const totalAddons = nonCancelled.filter(e => e.addon_taken).length;
         const buyinAmount = tournament?.buyin_amount || 0;
@@ -298,7 +298,7 @@ async function cashierReport(req, res, tournamentId, staff) {
         const buyinFee = tournament?.buyin_fee || 0;
 
         const nonCancelled = (entries || []).filter(e => e.status !== 'cancelled');
-        const entryCount = nonCancelled.length;
+        const entryCount = tournamentEntryTotal(prizePoolCounts(nonCancelled));
         const totalRebuys = nonCancelled.reduce((sum, e) => sum + (e.rebuy_count || 0), 0);
         const totalAddons = nonCancelled.filter(e => e.addon_taken).length;
 

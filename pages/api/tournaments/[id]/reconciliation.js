@@ -78,7 +78,7 @@ import {
 } from '../../../../src/lib/commander/tournamentOperationsWave8';
 import { DEALER_BONUS_NOTE, dealerBonusFiled, entryMoneyDue } from '../../../../src/lib/commander/tournamentBuyInSettlement';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
-import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { prizePoolCounts, tournamentEntryTotal } from '../../../../src/lib/commander/prizePoolCounts';
 import { isReportable } from '../../../../src/lib/commander/w2gRules';
 
 let _supabase = null;
@@ -311,7 +311,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const prizePool = money(effectivePrizePool(tournament, collectedPool));
   const overlay = money(Math.max(0, (Number(tournament.guaranteed_pool) || 0) - collectedPool));
 
-  const payoutTable = buildPayoutTable(tournament, prizePool, counts.entries);
+  const payoutTable = buildPayoutTable(tournament, prizePool, tournamentEntryTotal(counts));
   const paidPlaces = payoutTable.rows.filter(r => Number(r.amount) > 0).length;
 
   // ── Cash transactions ────────────────────────────────────────────────────
@@ -778,7 +778,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       {
         id: tournament.id,
         name: tournament.name || 'Tournament',
-        total_entries: totalEntries,
+        total_entries: tournamentEntryTotal(counts),
         prize_pool: prizePool,
         tax_forms_count: w2gFlaggedPayouts.length,
         tda_rulings_count: (Array.isArray(tSettings.wave5_floor_dispatch)
@@ -801,7 +801,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       scheduled_start: tournament.scheduled_start || tournament.created_at,
       buyin_amount: buyinAmount,
       buyin_fee: buyinFee,
-      total_entries: totalEntries,
+      total_entries: tournamentEntryTotal(counts),
       currency: wave8Currency,
       venue_name: tournament.poker_venues?.name || 'Poker Room',
     },

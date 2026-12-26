@@ -5,7 +5,7 @@ import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/li
 function fixture(axis = 'x') {
   const animations = [];
   const track = { animate: vi.fn((frames, options) => {
-    const animation = { currentTime: 0, cancel: vi.fn(), frames, options };
+    const animation = { currentTime: 0, pause: vi.fn(), play: vi.fn(), cancel: vi.fn(), frames, options };
     animations.push(animation);
     return animation;
   }) };
@@ -13,6 +13,19 @@ function fixture(axis = 'x') {
 }
 
 describe('continuous clock conveyor', () => {
+  it('pauses in place for a named bust, even when the updated stacks resize the track', () => {
+    const { motion, animations } = fixture();
+    motion.update(960, true);
+    animations[0].currentTime = 12500;
+    motion.setPaused(true);
+    expect(animations[0].pause).toHaveBeenCalledOnce();
+    motion.update(830, true);
+    expect(animations[1].pause).toHaveBeenCalledOnce();
+    motion.setPaused(false);
+    expect(animations[1].play).toHaveBeenCalledOnce();
+    expect(animations[1].currentTime).toBe(12500);
+  });
+
   it('keeps the same linear compositor animation across identical live polls', () => {
     const { motion, animations, track } = fixture();
     motion.update(960, true);
@@ -33,23 +46,17 @@ describe('continuous clock conveyor', () => {
     expect(animations[1].currentTime).toBe(12500);
     expect(animations[1].options.duration).toBe(50000);
   });
-  it('holds the first and last payout pages, then resets at the next cycle', () => {
+  it('travels a full payout list at constant speed through the seam and a resize', () => {
     const { motion, animations } = fixture('y');
     motion.update(240, true);
-    expect(animations[0].options.duration).toBe(14000);
-    expect(animations[0].frames).toEqual([
-      { transform: 'translate3d(0,0,0)', offset: 0 },
-      { transform: 'translate3d(0,0,0)', offset: 2000 / 14000 },
-      { transform: 'translate3d(0,-240px,0)', offset: 1 - 2000 / 14000 },
-      { transform: 'translate3d(0,-240px,0)', offset: 1 },
-    ]);
-    animations[0].currentTime = 16500; // Half a second of travel in the next cycle.
+    expect(animations[0].options).toEqual({ duration: 10000, easing: 'linear', iterations: Infinity });
+    expect(animations[0].frames).toEqual([{ transform: 'translate3d(0,0,0)' }, { transform: 'translate3d(0,-240px,0)' }]);
+    animations[0].currentTime = 16500;
     motion.update(480, true);
-    expect(animations[1].currentTime).toBe(2500);
-    expect(animations[1].frames[3].transform).toBe('translate3d(0,-480px,0)');
+    expect(animations[1].currentTime).toBe(6500);
     animations[1].currentTime = 18000;
     motion.update(120, true);
-    expect(animations[2].currentTime).toBe(7000); // Bottom hold begins after the list shrinks.
+    expect(animations[2].currentTime).toBe(3000);
   });
   it('cancels for manual/reduced motion/empty content and releases on unmount', () => {
     const { motion, animations, track } = fixture();

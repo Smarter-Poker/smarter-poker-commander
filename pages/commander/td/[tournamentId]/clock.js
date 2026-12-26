@@ -1695,7 +1695,7 @@ export default function TDClock() {
     ? calculateOverlayRadar({
         guaranteedPool: guaranteedPoolAmount,
         buyinAmount: Number(tournament.buyin_amount) || 0,
-        entriesCount: Number(stats.total_entries) || 0,
+        entriesCount: Number(stats.initial_entries ?? stats.total_entries) || 0,
         reentriesCount: Number(stats.total_rebuys) || 0,
         lateRegRemainingMinutes,
         elapsedMinutes

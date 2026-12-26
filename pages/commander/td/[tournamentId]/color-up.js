@@ -390,7 +390,7 @@ export default function TDColorUp() {
     const startingChips = Number(floor?.tournament?.starting_chips) || 20000;
     const expectedEntries = Math.max(
       players.length,
-      Number(floor?.stats?.total_entries) || Number(floor?.tournament?.max_entries) || 50
+      Number(floor?.stats?.initial_entries ?? floor?.stats?.total_entries) || Number(floor?.tournament?.max_entries) || 50
     );
     const expectedReentries = Number(floor?.stats?.total_rebuys) || 15;
     return calculateChipInventory({
@@ -1706,7 +1706,7 @@ ${raceOrder.map(r => `<tr>
           tournamentName={floor?.tournament?.name || 'Tournament'}
           guaranteedPool={Number(floor?.tournament?.guaranteed_pool) || 0}
           buyinAmount={Number(floor?.tournament?.buyin_amount) || 0}
-          entriesCount={Number(floor?.stats?.total_entries) || players.length}
+          entriesCount={Number(floor?.stats?.initial_entries ?? floor?.stats?.total_entries) || players.length}
           reentriesCount={Number(floor?.stats?.total_rebuys) || 0}
           addonAmount={Number(floor?.tournament?.addon_cost) || 0}
           addonsCount={Number(floor?.stats?.total_addons) || 0}

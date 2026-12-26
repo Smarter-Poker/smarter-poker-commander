@@ -113,7 +113,7 @@ describe('cards printed for a move', () => {
   it('puts it on the player copy of a table-break card and on the move slip', () => {
     const move = { player_name: 'Pat', from_table: 7, from_seat: 4, to_table: 5, to_seat: 1, seat_ticket: ticketFor(1) };
     expect(buildSeatChangeCardsHtml([move]).match(/data-seat-ticket-qr/g)).toHaveLength(1);
-    expect(buildThermalReceiptsForJob({ job_type: 'table_break', payload: { receipts: [move] } }).map((c) => c.qrCode)).toEqual([undefined, ticketFor(1)]);
+    expect(buildThermalReceiptsForJob({ job_type: 'table_break', payload: { receipts: [move] } }).map((c) => c.qrCode)).toEqual([ticketFor(1), undefined]);
     const slip = formatTableMoveSlip(move);
     expect(slip.thermal.qrCode).toBe(ticketFor(1));
     expect(slip.html).toContain('data-seat-ticket-qr');

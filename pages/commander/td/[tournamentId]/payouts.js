@@ -553,7 +553,7 @@ export default function TDPayouts() {
     const effectiveBountyPool = bountyPool > 0
         ? bountyPool
         : ((isPKO || isMysteryBounty || tournamentType === 'bounty') && bountyPerEntry > 0
-            ? bountyPerEntry * ((Number(calcData?.total_entries) || 0) + (Number(calcData?.total_rebuys) || 0))
+            ? bountyPerEntry * (Number(calcData?.total_entries) || 0)
             : 0);
     const isBountyEvent = effectiveBountyPool > 0 || isPKO || isMysteryBounty || tournamentType === 'bounty';
     const mysteryRows = useMemo(() => isMysteryBounty ? mysteryPayouts(entries) : [], [isMysteryBounty, entries]);

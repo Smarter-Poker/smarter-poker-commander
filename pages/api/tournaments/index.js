@@ -1,3 +1,4 @@
+import { prizePoolCounts, tournamentEntryTotal } from '../../../src/lib/commander/prizePoolCounts';
 import { withChipsIssued } from '../../../src/lib/commander/chipsIssued';
 import { COMPLETED_WINDOW_MS } from '../../../src/lib/commander/tournamentManager';
 import { filterBatchQuery } from '../../../src/lib/commander/testDataFilter';
@@ -565,6 +566,7 @@ async function withPrizePools(stored) {
     }
     return list.map((t) => ({
       ...t,
+      total_entries: tournamentEntryTotal(prizePoolCounts(byId.get(t.id) || [])),
       prize_pool: prizePoolForRow(t, byId.get(t.id) || []),
       collected_pool: collectedPoolForRow(t, byId.get(t.id) || []),
     }));

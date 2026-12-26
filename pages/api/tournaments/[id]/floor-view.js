@@ -1,4 +1,5 @@
 import { buyBackWindows } from '../../../../src/lib/commander/liveTournaments';
+import { dealerStrings } from '../../../../src/lib/commander/dealerStrings';
 import { withChipsIssued } from '../../../../src/lib/commander/chipsIssued';
 import { lateRegistrationIsOpen } from '../../../../src/lib/commander/registrationWindow';
 import { clockMysteryInventory } from '../../../../src/lib/commander/clockMysteryInventory';
@@ -39,7 +40,7 @@ import {
   evaluateTdaPenaltyAndRuling,
 } from '../../../../src/lib/commander/tournamentOperationsWave8';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
-import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { prizePoolCounts, tournamentEntryTotal } from '../../../../src/lib/commander/prizePoolCounts';
 
 let _supabase = null;
 function getSupabase() {
@@ -448,7 +449,7 @@ export default async function handler(req, res) {
         needsTableConfigs && tableNumbers.length > 0
           ? getSupabase()
               .from('commander_tables')
-              .select('table_number, max_seats')
+              .select('table_number, max_seats, features, tournament_id')
               .eq('venue_id', tournament.venue_id)
               .in('table_number', tableNumbers)
               .limit(100)
@@ -540,8 +541,8 @@ export default async function handler(req, res) {
       });
 
       // Calculate stats
-      const totalRebuys = entries.reduce((sum, e) => sum + (e.rebuy_count || 0), 0);
-      const totalAddons = entries.filter(e => e.addon_taken).length;
+
+
       // Field maths: bagged players still own their chips and are still in the
       // tournament, so they count toward total chips and the average stack.
       // Excluding them made the average stack jump overnight and made the
@@ -631,6 +632,7 @@ export default async function handler(req, res) {
       }
 
       // Compute remaining_seconds dynamically (mirrors clock.js logic)
+      let remainingMs = 0;
       let remaining_seconds = 0;
       const tournamentSettings = tournament.settings || {};
       let clockState = tournamentSettings.clock_state || null;
@@ -698,13 +700,15 @@ export default async function handler(req, res) {
       const currentLevelMinutes = currentBlinds
         ? (currentBlinds.duration ?? currentBlinds.duration_minutes ?? 0)
         : 0;
+      const measuredAt = Date.now();
       if (currentLevelMinutes > 0 && clockState && clockState.levelStartedAt) {
         const levelDuration = currentLevelMinutes * 60 * 1000;
         const elapsed = clockState.isRunning
-          ? Date.now() - new Date(clockState.levelStartedAt).getTime() - (clockState.pausedDuration || 0)
+          ? measuredAt - new Date(clockState.levelStartedAt).getTime() - (clockState.pausedDuration || 0)
           : clockState.pausedAt
             ? new Date(clockState.pausedAt).getTime() - new Date(clockState.levelStartedAt).getTime() - (clockState.pausedDuration || 0)
             : 0;
+        remainingMs = Math.max(0, levelDuration - elapsed);
         remaining_seconds = Math.max(0, Math.floor((levelDuration - elapsed) / 1000));
       }
 
@@ -850,6 +854,8 @@ export default async function handler(req, res) {
             clock_state: {
               ...(clockState || {}),
               remaining_seconds,
+              remaining_ms: remainingMs,
+              server_now_ms: measuredAt,
               pause_reason: tournament.status === 'paused' ? (clockState?.pause_reason || null) : null,
               total_paused_ms: computeTotalPausedMs(clockState, tournament.status === 'paused', Date.now()),
               ...(isDeviceCaller && Array.isArray(clockState?.pause_history)
@@ -875,7 +881,8 @@ export default async function handler(req, res) {
       };
 
       if (want('stats')) data.stats = {
-            total_entries: poolCounts.entries,
+            initial_entries: poolCounts.entries,
+            total_entries: tournamentEntryTotal(poolCounts),
             // Field count: bagged players are still in the tournament. This is
             // the number the TD reads out, the number eliminate.js derives a
             // finish position from, and the number the payout screen sizes the
@@ -887,12 +894,16 @@ export default async function handler(req, res) {
             // a screen that needs seat occupancy does not have to guess.
             players_seated: seatedEntries.length,
             players_eliminated: eliminatedEntries.length,
+            ...(!isDeviceCaller && want('stacks') ? {
+              last_eliminated: eliminatedEntries.filter(e => e.eliminated_at)
+                .sort((a, b) => Date.parse(b.eliminated_at) - Date.parse(a.eliminated_at))[0]?.player_name || null,
+            } : {}),
             players_registered: registeredEntries.length,
             players_verified: verifiedEntriesCount,
             players_pending_verification: pendingVerificationCount,
             players_alternate: entries.filter(e => e.status === 'alternate').length,
-            total_rebuys: totalRebuys,
-            total_addons: totalAddons,
+            total_rebuys: poolCounts.rebuys,
+            total_addons: poolCounts.addons,
             prize_pool: prizePool,
             collected_pool: collectedPool,
             overlay_amount: overlayAmount,
@@ -944,7 +955,10 @@ export default async function handler(req, res) {
               : seatConflicts
       };
 
-      if (want('tables')) data.tables = tables;
+      if (want('tables')) {
+        data.tables = tables;
+        data.dealer_strings = dealerStrings((dbTablesRes.data || []).filter(t => t.tournament_id === tournament.id), tournamentSettings.dealer_string_ends);
+      }
 
       // Waiting alternates in queue order, full entries list, and eliminated roster
       // are staff-only (omitted for paired single-table devices).

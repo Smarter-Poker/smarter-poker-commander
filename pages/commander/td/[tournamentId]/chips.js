@@ -531,7 +531,7 @@ export default function TDChipCounts() {
     const t = floor?.tournament || {};
     const s = floor?.stats || {};
     const nonCancelledEntries = (floor?.entries || []).filter(e => e.status !== 'cancelled');
-    const entriesCount = s.total_entries != null ? (Number(s.total_entries) || 0) : nonCancelledEntries.length;
+    const entriesCount = Number(s.initial_entries ?? s.total_entries ?? nonCancelledEntries.length) || 0;
     const rebuysCount = s.total_rebuys != null
       ? (Number(s.total_rebuys) || 0)
       : nonCancelledEntries.reduce((sum, e) => sum + (Number(e.rebuy_count) || 0), 0);
@@ -1217,7 +1217,7 @@ ${unseatedBlock}
                   </span>
                 </div>
                 <p className="text-xs text-[#9FB3C8]">
-                  Formula: {accounting.entriesCount.toLocaleString()} Entries × {accounting.startingChips.toLocaleString()}
+                  Formula: {accounting.entriesCount.toLocaleString()} Initial Entries × {accounting.startingChips.toLocaleString()}
                   {accounting.rebuysCount > 0 ? ` + ${accounting.rebuysCount.toLocaleString()} Rebuys × ${accounting.rebuyChips.toLocaleString()}` : ''}
                   {accounting.addonsCount > 0 ? ` + ${accounting.addonsCount.toLocaleString()} Add-Ons × ${accounting.addonChips.toLocaleString()}` : ''}
                   {' = '}<span className="font-semibold text-[#F2F7FF]" style={{ color: varianceColor }}>{accounting.expected.toLocaleString()}</span>

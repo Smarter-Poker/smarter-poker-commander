@@ -98,6 +98,11 @@ export function computePublicPayoutAmount(payout, prizePool) {
   return pct > 0 && pool > 0 ? Math.round((pool * pct) / 100) : 0;
 }
 
+function displayedEntries(t, entries, payouts) {
+  return payouts?.total_entries ?? t.total_entries ??
+    ((entries.length || Number(t.current_entries) || 0) + entries.reduce((n, e) => n + (Number(e?.rebuy_count) || 0), 0));
+}
+
 export function computePublicPrizePool(tournament, entries, publicPayouts) {
   if (publicPayouts && Number(publicPayouts.prize_pool) > 0) {
     return Number(publicPayouts.prize_pool);
@@ -535,7 +540,7 @@ export default function TournamentPublic() {
       const remainingCount = countRemainingPlayers(entries, t);
 
       const content = t.status === 'completed'
-        ? `Tournament Results: ${t.name} | $${t.buyin_amount ?? 0} Buy-In | ${entries.length || t.current_entries || 0} Entries | $${localPrizePool.toLocaleString()} Prize Pool | ${url}`
+        ? `Tournament Results: ${t.name} | $${t.buyin_amount ?? 0} Buy-In | ${displayedEntries(t, entries, publicPayouts)} Entries | $${localPrizePool.toLocaleString()} Prize Pool | ${url}`
         : `Playing In: ${t.name} | $${t.buyin_amount ?? 0} Buy-In | ${remainingCount} Players Remaining | ${url}`;
 
       const res = await commanderFetch(`/api/commander/tournaments/${id}/story`, {
@@ -655,7 +660,7 @@ export default function TournamentPublic() {
   const payoutStructure = officialPlaces.length > 0
     ? officialPlaces
     : (asArray(t.payout_structure).length > 0 ? asArray(t.payout_structure) : asArray(t.custom_payouts));
-  const allEntries = entries.length || t.current_entries || 0;
+  const allEntries = displayedEntries(t, entries, publicPayouts);
   const prizePool = computePublicPrizePool(t, entries, publicPayouts);
   const isCompleted = t.status === 'completed';
   const isLive = ['running', 'break', 'paused', 'hand_for_hand', 'final_table'].includes(t.status);
@@ -706,7 +711,7 @@ export default function TournamentPublic() {
     const issued = Number(t.total_chips_in_play) || 0;
     if (issued > 0) return issued;
     const summed = activeEntries.reduce((sum, e) => sum + (Number(e?.current_chips) || 0), 0);
-    return summed || (allEntries * (Number(t.starting_chips) || 0));
+    return summed || ((entries.length || Number(t.current_entries) || 0) * (Number(t.starting_chips) || 0));
   })();
 
   const lateRegStackOn = isToolOn(publicToolSwitches, 'late_reg_stack');

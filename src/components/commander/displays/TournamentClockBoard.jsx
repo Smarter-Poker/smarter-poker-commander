@@ -181,7 +181,7 @@ export default function TournamentClockBoard({ layout, ...props }) {
 
 function ClockBoard({ countdown, level, status, statusDetail, totalEntries, playersRemaining,
   averageStack, totalChips, blinds, blindsTitle = 'Current Blinds', ante, nextRound, nextRoundTitle, registration, progress = 0,
-  prizePool, payouts = [], mysteryRows = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
+  prizePool, payouts = [], mysteryRows = [], nextBreak, colorUp, leaders = [], eliminationName, qr, onTimerClick,
   showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s, layout, facts, screen, bilingual = null }) {
   const custom = Boolean(layout);
   // Phase 6: the board look can switch on High Contrast and Larger Text.
@@ -363,7 +363,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
     const frame = { 'data-clock-tile': id, ...(look.finish ? { 'data-clock-finish': look.finish } : null) };
     if (id === 'chip_leaders') return <section className={styles.leaders + finish} aria-label="Top 10 Chip Leaders" key={id} {...frame} style={place || undefined}>
       {!look.hideLabel && <h2>{look.label ? <span>{look.label}</span> : <><small>Top 10</small><span>{tr('Chip Leaders')}</span></>}</h2>}
-      <ContinuousClockTicker axis="x" count={top10.length} viewportClass={styles.leaderViewport} label="Chip Leader List">
+      <ContinuousClockTicker axis="x" count={top10.length} viewportClass={styles.leaderViewport} label="Chip Leader List" notice={eliminationName && `${eliminationName} ${tr('Was Just Eliminated')}`}>
         {top10.length ? top10.map((p, i) => <span className={styles.leader} key={i}>
           <span>{i + 1}</span><strong>{p.name || 'Player'}</strong><b>{chips(p.chips)}</b>
         </span>) : <span className={styles.pending}>Awaiting Chip Counts</span>}
@@ -387,7 +387,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
     </div>
     {registration && <div className={styles.registration}><ClockStateIcon cue={clockRegistrationCue(registration)} />{registration}</div>}
     <div className={styles.progress} role="progressbar" aria-label="Level Progress" aria-valuenow={levelProgress}>
-      <span style={{ width: `${levelProgress}%` }} />
+      <span style={{ transform: `scaleX(${levelProgress / 100})` }} />
     </div>
   </div>;
   // On the grid the blinds may sit in a narrower cell than the default panel: their width is also capped by the cell.
@@ -442,7 +442,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
     </div>
     {(leadersItem || strip || qr) && <div className={styles.bottom} {...access}>
       {leadersItem ? (custom ? drawStrip(leadersItem) : <section className={styles.leaders} aria-label="Top 10 Chip Leaders"><h2><small>Top 10</small><span>{tr('Chip Leaders')}</span></h2>
-        <ContinuousClockTicker axis="x" count={top10.length} viewportClass={styles.leaderViewport} label="Chip Leader List">
+        <ContinuousClockTicker axis="x" count={top10.length} viewportClass={styles.leaderViewport} label="Chip Leader List" notice={eliminationName && `${eliminationName} ${tr('Was Just Eliminated')}`}>
           {top10.length ? top10.map((p, i) => <span className={styles.leader} key={i}>
             <span>{i + 1}</span><strong>{p.name || 'Player'}</strong><b>{chips(p.chips)}</b>
           </span>) : <span className={styles.pending}>Awaiting Chip Counts</span>}

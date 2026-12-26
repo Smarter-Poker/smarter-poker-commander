@@ -9,7 +9,7 @@
  *  2. A ticket runs the same tournament path as a card, for a member and for a
  *     walk-up with no card, and never registers anyone.
  *  3. Every refusal says why, and a repeat scan writes nothing.
- *  4. Every printed tournament receipt carries the code, on the player's copy.
+ *  4. Every printed tournament receipt carries the code, on the dealer's copy.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -318,18 +318,18 @@ describe('every tournament receipt carries the ticket', () => {
     expect((await call(seatTicketApi, { query: { id: EVENT, entryId: E(2) }, headers: await staffHeader(MANAGER) })).statusCode).toBe(409);
   });
 
-  it('prints it on the player copy in all three layouts, thermal and browser, and not on house paper', () => {
+  it('prints it on the dealer copy in all three layouts, thermal and browser, and not on house paper', () => {
     const receipt = { ...buildSampleTournamentReceipt(), seat_ticket: ticketFor(1) };
     for (const { id: templateId } of TOURNAMENT_RECEIPT_TEMPLATES) {
-      expect(buildBuyinReceiptHtml(receipt, 'CUSTOMER COPY', { templateId }), templateId).toContain('data-seat-ticket-qr');
-      expect(buildBuyinReceiptHtml(receipt, 'CUSTOMER COPY', { templateId })).toContain(SEAT_TICKET_CAPTION);
-      expect(buildBuyinThermalPayload(receipt, 'CUSTOMER COPY', { templateId })).toMatchObject({ qrCode: ticketFor(1), qrCaption: SEAT_TICKET_CAPTION });
-      for (const copy of ['DEALER COPY', 'CASINO COPY', 'HOUSE COPY']) {
+      expect(buildBuyinReceiptHtml(receipt, 'DEALER COPY', { templateId }), templateId).toContain('data-seat-ticket-qr');
+      expect(buildBuyinReceiptHtml(receipt, 'DEALER COPY', { templateId })).toContain(SEAT_TICKET_CAPTION);
+      expect(buildBuyinThermalPayload(receipt, 'DEALER COPY', { templateId })).toMatchObject({ qrCode: ticketFor(1), qrCaption: SEAT_TICKET_CAPTION });
+      for (const copy of ['PLAYER COPY', 'CUSTOMER COPY', 'CASHIER / CASINO COPY', 'CASINO COPY', 'HOUSE COPY', 'COPIA DE CAJA / CASINO']) {
         expect(buildBuyinReceiptHtml(receipt, copy, { templateId })).not.toContain('data-seat-ticket-qr');
         expect(buildBuyinThermalPayload(receipt, copy, { templateId }).qrCode).toBeUndefined();
       }
     }
-    const [queued] = buildThermalReceiptsForJob({ job_type: 'buyin', payload: { receipts: [{ ...receipt, copyLabel: 'CUSTOMER COPY' }] } });
+    const [queued] = buildThermalReceiptsForJob({ job_type: 'buyin', payload: { receipts: [{ ...receipt, copyLabel: 'DEALER COPY' }] } });
     expect(queued.qrCode).toBe(ticketFor(1));
   });
 
@@ -342,7 +342,7 @@ describe('every tournament receipt carries the ticket', () => {
     const change = { player_name: 'Pat', to_table: 3, to_seat: 2, seat_ticket: ticketFor(1) };
     expect(buildSeatChangeCardsHtml([change]).match(/data-seat-ticket-qr/g)).toHaveLength(1);
     const cards = buildThermalReceiptsForJob({ job_type: 'seat_change', payload: { receipts: [change] } });
-    expect(cards.map((c) => c.qrCode)).toEqual([undefined, ticketFor(1)]);
+    expect(cards.map((c) => c.qrCode)).toEqual([ticketFor(1), undefined]);
   });
 
   it('source law: each screen that prints one passes the server code on, and none signs its own', () => {

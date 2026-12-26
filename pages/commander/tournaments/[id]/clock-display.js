@@ -50,6 +50,7 @@ import { clockScreenList, clockScreenView, hasClockScreens } from '../../../../s
 import { clockMomentSettings, clockMomentSnapshot, createClockMomentLedger, stepClockMoments } from '../../../../src/lib/commander/clockMoments';
 import { clockPortraitView, resolveTvClockScreen, tvClockIsPortrait, tvClockView } from '../../../../src/lib/commander/clockTvView';
 import { clockBlindsText, clockBreakBlinds, clockShowsNextRoundLine } from '../../../../src/lib/commander/clockBreakBlinds';
+import { countdownDeadline, countdownTick } from '../../../../src/lib/commander/clockCountdown';
 import ClockMomentLayer from '../../../../src/components/commander/displays/ClockMomentLayer';
 import { resolveTvOrientation } from '../../../../src/lib/commander/displayPrefs';
 import { useClockTileFeeds } from '../../../../src/lib/commander/useClockTileFeeds';
@@ -485,7 +486,6 @@ export default function ClockDisplay() {
   const [momentQueue, setMomentQueue] = useState([]);
   const momentLedgerRef = useRef(null);
   const momentSnapRef = useRef(null);
-  const momentExtrasRef = useRef({ lastEliminated: null });
   // A TV mounted portrait (by its settings, or a portrait screen with no setting) draws the portrait version.
   const [viewportPortrait, setViewportPortrait] = useState(false);
   useEffect(() => {
@@ -895,7 +895,7 @@ export default function ClockDisplay() {
         setData(preview);
         setLoadError(null);
         const remaining = preview.clock.clock_state.remaining_seconds;
-        clockAnchorRef.current = { remainingSeconds: remaining, syncedServerMs: now };
+        clockAnchorRef.current = { deadline: now + remaining * 1000 };
         setSeconds(remaining);
         return;
       }
@@ -988,6 +988,7 @@ export default function ClockDisplay() {
               clock_state: {
                 status: clockStatus,
                 remaining_seconds: clockInfo.timeRemaining ?? 0,
+                remaining_ms: clockInfo.remaining_ms,
                 levelStartedAt: clockInfo.levelStartedAt || null,
                 pausedAt: clockInfo.pausedAt || null,
                 pause_reason: clockInfo.pauseReason || null,
@@ -996,7 +997,7 @@ export default function ClockDisplay() {
               },
             },
             stats: {
-              total_entries: mergedTourney.current_entries ?? 0,
+              total_entries: pubPayouts.total_entries ?? ((Number(mergedTourney.current_entries) || 0) + (Number(pubPayouts.total_rebuys) || 0)),
               players_remaining: mergedTourney.players_remaining ?? 0,
               total_chips: mergedTourney.total_chips_in_play ?? 0,
               prize_pool: pubPayouts.prize_pool ?? mergedTourney.actual_prizepool ?? 0,
@@ -1006,6 +1007,7 @@ export default function ClockDisplay() {
               total_rebuys: pubPayouts.total_rebuys,
               total_addons: pubPayouts.total_addons,
               players_eliminated: pubPayouts.players_eliminated,
+              last_eliminated: pubChips.last_eliminated,
               tables_active: pubPayouts.tables_active,
               payouts: asArray(pubPayouts.places),
               player_stacks: asArray(pubChips.players).map(p => ({
@@ -1086,28 +1088,16 @@ export default function ClockDisplay() {
       }
 
       if (Number.isFinite(cs.remaining_seconds) && (cs.remaining_seconds > 0 || (cs.remaining_seconds === 0 && cs.status !== 'not_started'))) {
-        const adjustedSec = (cs.status === 'running' && drift)
-          ? Math.max(0, Math.round(cs.remaining_seconds - drift.oneWaySec))
-          : cs.remaining_seconds;
         if (cs.status === 'running') {
-          const syncedServerMs = drift
-            ? Math.floor((reqEndMs + serverOffsetRef.current) / 1000) * 1000
-            : (reqEndMs + serverOffsetRef.current);
-          clockAnchorRef.current = {
-            remainingSeconds: adjustedSec,
-            syncedServerMs,
-          };
+          const anchor = countdownDeadline(clockAnchorRef.current, clockObj.current_level,
+            Number.isFinite(cs.remaining_ms) ? cs.remaining_ms : cs.remaining_seconds * 1000,
+            reqEndMs, (drift?.oneWaySec || 0) * 1000);
+          clockAnchorRef.current = anchor;
+          setSeconds(countdownTick(anchor.deadline, reqEndMs).seconds);
         } else {
           clockAnchorRef.current = null;
+          setSeconds(cs.remaining_seconds);
         }
-        setSeconds(prev => {
-          if (cs.status !== 'running') return cs.remaining_seconds;
-          if (drift) {
-            return (prev == null || Math.abs(prev - adjustedSec) >= 1) ? adjustedSec : prev;
-          }
-          if (prev == null || Math.abs(prev - cs.remaining_seconds) > 3) return cs.remaining_seconds;
-          return prev;
-        });
       } else if (cs.remaining_seconds === 0 || cs.remaining_seconds === undefined) {
         clockAnchorRef.current = null;
         if (cs.status !== 'running') {
@@ -1330,7 +1320,7 @@ export default function ClockDisplay() {
           // The same payout ladder the board shows: the event's structure first, then the feed's places.
           placesPaid: asArray(tourney.payout_structure).length || asArray(tourney.custom_payouts).length || placesPaid || null,
           playersEliminated: payload.stats?.players_eliminated ?? null,
-          lastEliminated: momentExtrasRef.current.lastEliminated,
+          lastEliminated: payload.stats?.last_eliminated,
           started: !['scheduled', 'registration', 'registering'].includes(tourney.status),
           atMs: Date.now() + serverOffsetRef.current,
         });
@@ -1545,10 +1535,8 @@ export default function ClockDisplay() {
       const scheduleNext = () => {
         if (cancelled || !isRunningRef.current) return;
         const anchor = clockAnchorRef.current;
-        const estServerNowMs = Date.now() + serverOffsetRef.current;
-        if (anchor && Number.isFinite(anchor.syncedServerMs)) {
-          const elapsedSec = Math.max(0, Math.floor((estServerNowMs - anchor.syncedServerMs) / 1000));
-          const computed = Math.max(0, anchor.remainingSeconds - elapsedSec);
+        if (Number.isFinite(anchor?.deadline)) {
+          const computed = countdownTick(anchor.deadline, Date.now()).seconds;
           const prevSec = prevTickSecRef.current;
           const lvlKey = currentLevelKeyRef.current;
           const cfg = deviceConfigRef.current;
@@ -1602,8 +1590,7 @@ export default function ClockDisplay() {
           prevTickSecRef.current = computed;
           setSeconds(prev => (prev !== computed ? computed : prev));
         }
-        const mod = ((estServerNowMs % 1000) + 1000) % 1000;
-        const delay = Math.max(40, (1000 - mod) + 20);
+        const delay = anchor ? Math.max(5, countdownTick(anchor.deadline, Date.now()).delay) : 1000;
         timerRef.current = setTimeout(scheduleNext, delay);
       };
       scheduleNext();
@@ -1612,7 +1599,7 @@ export default function ClockDisplay() {
       cancelled = true;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [data?.clock?.clock_state?.status, loadError, ended]);
+  }, [data?.clock?.clock_state?.status, data?.clock?.current_level, data?.clock?.clock_state?.remaining_ms, loadError, ended]);
 
   // Keep Fire TV remote navigation. The approved board scrolls payouts by
   // default; a remote page selection lets the viewer inspect a six-place group.
@@ -1850,13 +1837,10 @@ export default function ClockDisplay() {
             setServerOffsetMs(drift2.offsetMs);
           }
           if (!skipSecondsOverride && cs.remaining_seconds !== undefined && cs.remaining_seconds > 0) {
-            const adj = (cs.status === 'running' && drift2)
-              ? Math.max(0, Math.round(cs.remaining_seconds - drift2.oneWaySec))
-              : cs.remaining_seconds;
-            setSeconds(adj);
             clockAnchorRef.current = cs.status === 'running'
-              ? { remainingSeconds: adj, syncedServerMs: refreshEndMs + serverOffsetRef.current }
-              : null;
+              ? countdownDeadline(null, clock2.current_level, cs.remaining_ms ?? cs.remaining_seconds * 1000,
+                refreshEndMs, (drift2?.oneWaySec || 0) * 1000) : null;
+            setSeconds(clockAnchorRef.current ? countdownTick(clockAnchorRef.current.deadline, refreshEndMs).seconds : cs.remaining_seconds);
           } else if (cs.status !== 'running') {
             clockAnchorRef.current = null;
           }
@@ -1916,7 +1900,6 @@ export default function ClockDisplay() {
     refreshKey: `${data?.stats?.players_remaining ?? ''}.${data?.stats?.total_entries ?? ''}`,
   });
 
-  momentExtrasRef.current.lastEliminated = tileFeeds.extras?.last_eliminated?.name || null;
 
   const publicPageUrl = publicOrigin && id
     ? `${publicOrigin}/commander/tournaments/${id}/public`
@@ -2415,7 +2398,7 @@ export default function ClockDisplay() {
         data-clock-tv-screen={tvView?.screen_id || undefined}
         data-clock-contrast={highContrast ? 'high' : undefined}
       >
-        {momentQueue[0] && (
+        {momentQueue[0] && momentQueue[0].kind !== 'knockout' && (
           <ClockMomentLayer moment={momentQueue[0]} intensity={momentSettings.intensity} tr={tr}
             onDone={key => setMomentQueue(queue => queue.filter(item => item.key !== key))} />
         )}
@@ -2655,10 +2638,14 @@ export default function ClockDisplay() {
               <DisplayPreviewBackButton fallbackHref={id ? `/commander/td/${id}/clock` : '/commander/displays'} />
             </div>
           )}
+        {momentQueue[0]?.kind === 'knockout' && (
+          <ClockMomentLayer moment={momentQueue[0]} intensity={momentSettings.intensity} tr={tr}
+            onDone={key => setMomentQueue(queue => queue.filter(item => item.key !== key))} />
+        )}
           <ClockDisplayHeader
             venueName={venueBrand.name || roomBrand.name || (String(getStaffData()?.venue_id) === String(resolvedVenueId) ? getStaffData()?.venue_name : '')}
             title={(t.name || tr('Tournament')) + (rehearsalScene ? ' · Preview' : '')}
-            logo={venueBrand.logo_url || roomBrand.logo_url}
+            logo={roomBrand.logo_url || venueBrand.logo_url}
             fallbackLogo={roomBrand.custom_logo_url}
             logoPosition={clockLogoPosition(screenOpts.layout)}
             tr={tr}
@@ -3028,7 +3015,7 @@ export default function ClockDisplay() {
             prizePool={prizePool} showPrizePool={screenOpts.show_prize_pool !== false} showPayouts={screenOpts.show_payouts !== false}
             payouts={remainingPayouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) }))}
             nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
-            leaders={chipLeaders} payoutPage={payoutPage}
+            leaders={chipLeaders} eliminationName={momentSettings.eliminationTicker && momentQueue[0]?.kind === 'knockout' ? momentQueue[0].name : null} payoutPage={payoutPage}
             tr={tr} layout={screenOpts.layout} facts={clockFacts} screen={screenPick?.screen.id} bilingual={bilingual}
             denominations={screenOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
             qr={showQr && !previewParam && phonePageUrl ? <><ClockQr target={phonePageUrl} minModulePixels={3} label="Live Tournament Phone View QR Code" /><span>{tr('Live Updates')}</span></> : null}

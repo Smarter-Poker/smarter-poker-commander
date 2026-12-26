@@ -407,6 +407,7 @@ export default function DealerRotationDisplay() {
                 <span className="px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-lg font-bold">
                   T{slot.table_number} · {slot.dealer_name || 'Unassigned'}
                 </span>
+                {slot.is_break_table && <b aria-label="Break" className="mr-6 text-[#BDD0E2]">B</b>}
               </span>
             ))}
           </div>

@@ -899,7 +899,7 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
 
     const proHtml = buildBuyinReceiptHtml(
       { ...potawatomi, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
-      'PLAYER COPY',
+      'DEALER COPY',
       { templateId: 'modern-high-contrast', isReprint: true }
     );
     expect(proHtml).toContain('data-receipt-template="modern-high-contrast"');
@@ -1134,11 +1134,11 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     });
     const payloadEn = buildBuyinThermalPayload(
       { ...sample, seat_ticket: '', verification_url: '/commander/verify-receipt?t=v1.abc.def' },
-      'PLAYER COPY',
+      'DEALER COPY',
       { templateId: 'championship-mspt', lang: 'en', isReprint: true }
     );
     expect(payloadEn.total).toBe('$ 1,110.00');
-    expect(payloadEn.copyLabel).toBe('PLAYER COPY');
+    expect(payloadEn.copyLabel).toBe('DEALER COPY');
     expect(payloadEn.footer).toEqual([]);
     expect(payloadEn.reprintBanner).toBe('*** REPRINT ***');
     expect(payloadEn.signatureCaption).toBe('Floor / Player Initials');
@@ -1146,10 +1146,10 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
 
     const payloadEs = buildBuyinThermalPayload(
       { ...sample, seat_ticket: '', verification_url: '/commander/verify-receipt?t=v1.abc.def' },
-      'PLAYER COPY',
+      'DEALER COPY',
       { templateId: 'championship-mspt', lang: 'es', isReprint: true }
     );
-    expect(payloadEs.copyLabel).toBe('COPIA DEL JUGADOR');
+    expect(payloadEs.copyLabel).toBe('COPIA DEL CRUPIER');
     expect(payloadEs.footer).toEqual([]);
     expect(payloadEs.reprintBanner).toBe('*** REIMPRESIÓN ***');
     expect(payloadEs.signatureCaption).toBe('Iniciales / Firma De Piso');
@@ -1158,7 +1158,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     // Thermal paper has room for one QR: the seat ticket takes it when present.
     const seatEs = buildBuyinThermalPayload(
       { ...sample, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
-      'PLAYER COPY',
+      'DEALER COPY',
       { lang: 'es' }
     );
     expect(seatEs.qrCaption).toBe('Escanea En Tu Mesa Para Sentarte');

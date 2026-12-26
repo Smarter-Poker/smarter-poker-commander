@@ -1,0 +1,3 @@
+The clock and waiting list prefer the room logo. Tournament screens count each rebuy as another entry and retain separate buy-in fees. Dealer strings show break positions and follow assigned tables. The dealer copy carries the seating QR. Prize and leader lists scroll continuously.
+
+Rebuys prefer another table, then another seat, then the previous seat only when necessary. The timer follows the measured level deadline. Elimination badges stay in the header. Clock Builder > Moments includes a default-on name notice that pauses and resumes the chip leaders. Public names retain the room display permission rules.

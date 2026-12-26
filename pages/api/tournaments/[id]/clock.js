@@ -114,7 +114,7 @@ import { loadScreenClockPreset } from '../../../../src/lib/commander/screenClock
 import { describeNextColorUp } from '../../../../src/lib/commander/colorUpDisplay';
 import { sanitizePaSchedule } from '../../../../src/lib/commander/paScheduler';
 import { isStaleWrite } from '../../../../src/lib/commander/dbErrors';
-import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { prizePoolCounts, tournamentEntryTotal } from '../../../../src/lib/commander/prizePoolCounts';
 import { dealPayoutTable, dealSavedForFirst } from '../../../../src/lib/commander/recordedDeal';
 
 /**
@@ -826,7 +826,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
             () => getSupabase()
               .from('commander_tournament_entries')
               // finish_position, payout_amount, created_at, payout_status/paid_at feed chips, payouts & exception radar.
-              .select('id, player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, finish_position, payout_amount, payout_status, paid_at, created_at')
+              .select('id, player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, finish_position, payout_amount, payout_status, paid_at, created_at, eliminated_at')
               .eq('tournament_id', tournamentId)
               .neq('status', 'cancelled'),
             { maxRows: 50000 }
@@ -1041,7 +1041,10 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
 
       if (include.includes('chips')) {
         const fullNames = Boolean(fullNamesResolved);
+        const latestBust = entries.filter(e => e.status === 'eliminated' && e.eliminated_at)
+          .sort((a, b) => Date.parse(b.eliminated_at) - Date.parse(a.eliminated_at))[0];
         publicChips = {
+          last_eliminated: latestBust ? (fullNames ? latestBust.player_name : publicAlias(latestBust.player_name)) : null,
           updated_at: tournament.updated_at,
           // Public chip counts board. FIELD list, not seat occupancy: a
           // 'bagged' player still owns their stack and is still in the event,
@@ -1072,7 +1075,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         // saved structure (or the standard field-size band), the satellite
         // seat schedule and the room's denomination rounding.
         const isDeal = Array.isArray(tournament.final_payouts) && tournament.final_payouts.length > 0;
-        const built = isDeal ? null : buildPayoutTable(tournament, pool, poolCounts.entries);
+        const built = isDeal ? null : buildPayoutTable(tournament, pool, tournamentEntryTotal(poolCounts));
         const table = isDeal
           ? dealPayoutTable(tournament.final_payouts, entries, dealSavedForFirst(tournament))
           : built.rows.map(r => ({
@@ -1104,6 +1107,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           bounty_per_entry: bountyPortionPerEntry(tournament),
           // Room totals for the wall clock's optional tiles. Counts only, the
           // same definitions the staff floor view reports.
+          total_entries: tournamentEntryTotal(poolCounts),
           total_rebuys: totalRebuys,
           total_addons: totalAddons,
           players_eliminated: entries.filter(e => e.status === 'eliminated').length,
@@ -1302,8 +1306,9 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       ? loadedEntries.filter((e) => e?.created_at && Date.parse(e.created_at) >= recentWindowStartMs).length
       : Number(settings.recent_entries_30m) || 0;
     const recentBusts30m = Number(settings.recent_busts_30m) || 0;
+    const fieldEntries = wantsEntries ? tournamentEntryTotal(prizePoolCounts(loadedEntries)) : Number(tournament.current_entries) || 0;
     const paceDriftOverflow = computeLivePaceDriftAndOverflow({
-      totalEntries: Math.max(0, Number(tournament.current_entries) || loadedEntries.length || 0),
+      totalEntries: fieldEntries,
       activePlayers: activePlayersNow,
       elapsedMinutes: elapsedPlayMinutes,
       plannedTotalMinutes,
@@ -1492,7 +1497,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       }),
       cash_floor_surge: predictCashFloorSurgeFromTournament({
         activePlayers: activePlayersNow,
-        totalEntries: Math.max(0, Number(tournament.current_entries) || loadedEntries.length || 0),
+        totalEntries: fieldEntries,
         minutesToLateRegClose: wave5LateRegMins,
         playersToBubble: Math.max(0, activePlayersNow - (Number(tournament.paying_places) || 0)),
         historicalCashConversionRate: Number(settings.wave5_cash_conversion_rate) || 0.28,
@@ -1800,6 +1805,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           status: tournament.status,
           current_level: currentLevel,
           current_entries: tournament.current_entries,
+          total_entries: fieldEntries,
           players_remaining: tournament.players_remaining,
           average_stack: tournament.average_stack,
           total_chips_in_play: tournament.total_chips_in_play
@@ -1812,6 +1818,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
             ? settings.hand_for_hand_state
             : null,
           timeRemaining: remainingSeconds, // in seconds
+          remaining_ms: timeRemaining,
           levelDuration: (currentBlind?.duration ?? currentBlind?.duration_minutes ?? 0), // in minutes
           levelStartedAt: clockState?.levelStartedAt,
           pausedAt: tournament.status === 'paused' ? (openPauseEntry?.pausedAt || clockState?.pause_started_at || clockState?.pausedAt || null) : null,

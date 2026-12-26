@@ -24,7 +24,7 @@ export function usePrefersReducedMotion() {
  */
 export default function ClockMomentLayer({ moment, intensity = 'full', reducedMotion = false, tr = text => text, onDone }) {
   const systemReduced = usePrefersReducedMotion();
-  const mode = reducedMotion || systemReduced ? 'reduced' : intensity === 'subtle' ? 'subtle' : 'full';
+  const mode = reducedMotion || systemReduced ? 'reduced' : moment?.kind === 'knockout' || intensity === 'subtle' ? 'subtle' : 'full';
   const key = moment?.key;
   useEffect(() => {
     if (!key) return undefined;
