@@ -273,6 +273,7 @@ export default function RegisterPage() {
   // Step 3: Plan & Terms
   const [selectedTier, setSelectedTier] = useState(lockedTier || 'home_game');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const [agreedToDpa, setAgreedToDpa] = useState(false);
 
   useEffect(() => {
     if (!paidMembershipsTouched) {
@@ -534,6 +535,10 @@ export default function RegisterPage() {
       setError('Please Agree To Terms And Conditions');
       return false;
     }
+    if (stepNum === 3 && !agreedToDpa) {
+      setError('Please Accept The Operator Data Processing Agreement, TCPA SMS Compliance, And ID Custody Terms');
+      return false;
+    }
 
     return true;
   };
@@ -582,6 +587,10 @@ export default function RegisterPage() {
     if (lockedTier && step === 2) {
       if (!agreedToTerms) {
         setError('Please Agree To Terms And Conditions');
+        return;
+      }
+      if (!agreedToDpa) {
+        setError('Please Accept The Operator Data Processing Agreement, TCPA SMS Compliance, And ID Custody Terms');
         return;
       }
       handleSubmit();
@@ -674,6 +683,10 @@ export default function RegisterPage() {
         setError('Please Agree To Terms And Conditions');
         return;
       }
+      if (!agreedToDpa) {
+        setError('Please Accept The Operator Data Processing Agreement, TCPA SMS Compliance, And ID Custody Terms');
+        return;
+      }
     } else if (!validateStep(3)) {
       return;
     }
@@ -724,6 +737,9 @@ export default function RegisterPage() {
           selectedTier,
           existingAccount,
           skipPayment: true,
+          dpaAccepted: agreedToDpa,
+          dpaVersion: '2026-12-25',
+          requireDpaAcceptance: true,
           rewardsSetup: wantRewards
             ? { wantRewards: true, rules: buildRewardRulesPayload({ ...rewardsDraft, enabled: true }) }
             : { wantRewards: false },
@@ -1638,6 +1654,18 @@ export default function RegisterPage() {
                       </a>
                     </label>
                   </div>
+                  <div className="flex items-start gap-3">
+                    <input
+                      type="checkbox"
+                      id="dpa-inline"
+                      checked={agreedToDpa}
+                      onChange={(e) => setAgreedToDpa(e.target.checked)}
+                      className="mt-1 w-4 h-4 rounded accent-[#0C55C0]"
+                    />
+                    <label htmlFor="dpa-inline" className="text-sm text-[#BDD0E2] cursor-pointer">
+                      I Accept The B2B Operator SaaS &amp; Data Processing Agreement (DPA v2026-12-25), Confirm TCPA Opt-In Consent For Player SMS Alerts, And Acknowledge Venue Custody Responsibility For Scanned Government ID Records.
+                    </label>
+                  </div>
                 </div>
               )}
             </div>
@@ -1718,6 +1746,18 @@ export default function RegisterPage() {
                   >
                     Privacy Policy
                   </a>
+                </label>
+              </div>
+              <div className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  id="dpa-agreement"
+                  checked={agreedToDpa}
+                  onChange={(e) => setAgreedToDpa(e.target.checked)}
+                  className="mt-1 w-4 h-4 rounded accent-[#0C55C0]"
+                />
+                <label htmlFor="dpa-agreement" className="text-sm text-[#BDD0E2] cursor-pointer">
+                  I Accept The B2B Operator SaaS &amp; Data Processing Agreement (DPA v2026-12-25), Confirm TCPA Opt-In Consent For Player SMS Alerts, And Acknowledge Venue Custody Responsibility For Scanned Government ID Records.
                 </label>
               </div>
             </div>
@@ -1866,7 +1906,7 @@ export default function RegisterPage() {
               <SatinButton variant="primary"
                 type="button"
                 onClick={nextStep}
-                disabled={loading || (lockedTier && !agreedToTerms)}
+                disabled={loading || (lockedTier && (!agreedToTerms || !agreedToDpa))}
                 className="px-8 py-3 hover:bg-[#0A4AA8] text-white rounded-lg font-semibold disabled:opacity-50 flex items-center gap-2 transition-colors"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -1888,7 +1928,7 @@ export default function RegisterPage() {
               <SatinButton variant="primary"
                 type="button"
                 onClick={handleSubmit}
-                disabled={loading || !agreedToTerms}
+                disabled={loading || !agreedToTerms || !agreedToDpa}
                 className="px-8 py-3 hover:bg-[#0A4AA8] text-white rounded-lg font-semibold disabled:opacity-50 flex items-center gap-2 transition-colors"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}

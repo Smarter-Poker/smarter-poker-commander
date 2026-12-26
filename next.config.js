@@ -277,11 +277,21 @@ const nextConfig = {
       ...sharedCspDirectives,
       "frame-ancestors 'self' https://smarter.poker https://*.smarter.poker",
     ].join('; ');
+    const unframedCspPolicy = [
+      ...sharedCspDirectives,
+      "frame-ancestors 'none'",
+    ].join('; ');
     // Public embed board (/commander/displays/embed) is intentionally framed on
     // external poker room websites (copyable <iframe> snippet on /commander/qr-code).
     const embedCspPolicy = [
       ...sharedCspDirectives,
       "frame-ancestors 'self' https: http:",
+    ].join('; ');
+    // League standings embed board (/commander/displays/league-embed/*) allows
+    // controlled HTTPS framing only.
+    const leagueEmbedCspPolicy = [
+      ...sharedCspDirectives,
+      "frame-ancestors 'self' https:",
     ].join('; ');
     // Geolocation MUST be `(self)` so Wave T Haversine GPS waitlist check-in on
     // /commander/waitlist/status/[id] can call navigator.geolocation.getCurrentPosition.
@@ -327,8 +337,30 @@ const nextConfig = {
       { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
       { key: 'X-Content-Type-Options', value: 'nosniff' },
     ];
+    const authPageHeaders = [
+      { key: 'Content-Security-Policy', value: unframedCspPolicy },
+      { key: 'Permissions-Policy', value: permissionsPolicy },
+      { key: 'Referrer-Policy', value: 'no-referrer' },
+      { key: 'X-Content-Type-Options', value: 'nosniff' },
+      { key: 'X-Frame-Options', value: 'DENY' },
+      { key: 'Cache-Control', value: 'private, no-store' },
+      { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+    ];
+    const unframedStandaloneHeaders = [
+      { key: 'Content-Security-Policy', value: unframedCspPolicy },
+      { key: 'Permissions-Policy', value: permissionsPolicy },
+      { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+      { key: 'X-Content-Type-Options', value: 'nosniff' },
+      { key: 'X-Frame-Options', value: 'DENY' },
+    ];
     const embedPageHeaders = [
       { key: 'Content-Security-Policy', value: embedCspPolicy },
+      { key: 'Permissions-Policy', value: permissionsPolicy },
+      { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+      { key: 'X-Content-Type-Options', value: 'nosniff' },
+    ];
+    const leagueEmbedPageHeaders = [
+      { key: 'Content-Security-Policy', value: leagueEmbedCspPolicy },
       { key: 'Permissions-Policy', value: permissionsPolicy },
       { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
       { key: 'X-Content-Type-Options', value: 'nosniff' },
@@ -389,6 +421,22 @@ const nextConfig = {
         ],
       },
       {
+        source: '/auth/:path*',
+        headers: authPageHeaders,
+      },
+      {
+        source: '/tv',
+        headers: unframedStandaloneHeaders,
+      },
+      {
+        source: '/404',
+        headers: unframedStandaloneHeaders,
+      },
+      {
+        source: '/500',
+        headers: unframedStandaloneHeaders,
+      },
+      {
         source: '/commander',
         headers: strictPageHeaders,
       },
@@ -429,7 +477,11 @@ const nextConfig = {
       {
         // The league standings widget rooms put on their own websites.
         source: '/commander/displays/league-embed',
-        headers: embedPageHeaders,
+        headers: leagueEmbedPageHeaders,
+      },
+      {
+        source: '/commander/displays/league-embed/:path*',
+        headers: leagueEmbedPageHeaders,
       },
     ];
   },

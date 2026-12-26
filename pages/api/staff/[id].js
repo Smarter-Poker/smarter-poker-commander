@@ -46,11 +46,24 @@ export function redactAuditUpdates(updates) {
   return out;
 }
 
-function sanitizeStaffRow(row, hadPin = false) {
+function isCallerOwnStaffRow(row, callerStaff) {
+  if (!row || !callerStaff) return false;
+  if (callerStaff.id && row.id && String(row.id) === String(callerStaff.id)) return true;
+  const callerUid = callerStaff.user_id || callerStaff.linked_user_id || null;
+  if (!callerUid) return false;
+  return (
+    (row.user_id && String(row.user_id) === String(callerUid))
+    || (row.linked_user_id && String(row.linked_user_id) === String(callerUid))
+  );
+}
+
+function sanitizeStaffRow(row, hadPin = false, { includeQr = false } = {}) {
   if (!row || typeof row !== 'object') return row;
-  const { pin_code, pin_hash, ...rest } = row;
+  const { pin_code, pin_hash, qr_code, ...rest } = row;
   return {
     ...rest,
+    ...(includeQr && qr_code ? { qr_code } : {}),
+    has_qr: Boolean(qr_code),
     has_pin: Boolean(pin_hash || pin_code || hadPin),
   };
 }
@@ -99,6 +112,12 @@ async function handlePatch(req, res, id) {
       return res.status(authResult.error.status).json({
         success: false,
         error: { code: authResult.error.code, message: authResult.error.message }
+      });
+    }
+    if (authResult.staff?.override === true) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'OVERRIDE_NOT_PERMITTED', message: 'Temporary Override Sessions Cannot Modify Staff Accounts' }
       });
     }
     // Staff and role changes (PIN resets included) ask for the second factor
@@ -230,11 +249,14 @@ async function handlePatch(req, res, id) {
         );
       }
 
+      const canReceiveQr =
+        String(authResult.staff?.role || '').toLowerCase() === 'owner'
+        || isCallerOwnStaffRow(target, authResult.staff);
       return res.status(200).json({
         success: true,
         data: {
-          staff: sanitizeStaffRow(rotatedStaff),
-          qr_code: nextQrCode,
+          staff: sanitizeStaffRow(rotatedStaff, false, { includeQr: canReceiveQr }),
+          ...(canReceiveQr ? { qr_code: nextQrCode } : {}),
           rotated_at: rotatedAt,
         },
       });
@@ -532,7 +554,11 @@ async function handlePatch(req, res, id) {
     }
     return res.status(200).json({
       success: true,
-      data: { staff: sanitizeStaffRow(staff, updatingPin) }
+      data: {
+        staff: sanitizeStaffRow(staff, updatingPin, {
+          includeQr: isCallerOwnStaffRow(staff || target, authResult.staff),
+        }),
+      }
     });
   } catch (error) {
     console.warn('Commander staff PATCH error:', error);
@@ -551,6 +577,12 @@ async function handleDelete(req, res, id) {
       return res.status(authResult.error.status).json({
         success: false,
         error: { code: authResult.error.code, message: authResult.error.message }
+      });
+    }
+    if (authResult.staff?.override === true) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'OVERRIDE_NOT_PERMITTED', message: 'Temporary Override Sessions Cannot Modify Staff Accounts' }
       });
     }
     // Staff and role changes (PIN resets included) ask for the second factor

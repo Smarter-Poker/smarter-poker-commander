@@ -28,6 +28,38 @@ const DEFAULT_MENU = [
 
 const QUICK_AMOUNTS = [5, 10, 20, 25, 50];
 
+export function isKioskCompQrScan(raw) {
+  const token = parseCardPayload(raw);
+  if (!token || token.length > 300) return false;
+  return /^CMD-\d+-[A-Za-z0-9_-]{4,}$/i.test(token) || /^CMDV2\./i.test(token);
+}
+
+export function scrubKioskStaffStorage(storage = typeof window !== 'undefined' ? window.localStorage : null) {
+  if (!storage) return;
+  try {
+    for (const k of ['commander_staff', 'commander_token', 'smarter-poker-auth', 'commander_staff_override']) {
+      try { storage.removeItem(k); } catch { /* ignore */ }
+    }
+    const keysToRemove = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const k = storage.key(i);
+      if (!k) continue;
+      if (k.startsWith('commander_offline_qr_cache_v1_') || (k.startsWith('sb-') && k.endsWith('-auth-token'))) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      try { storage.removeItem(k); } catch { /* ignore */ }
+    }
+  } catch { /* ignore */ }
+  if (typeof window !== 'undefined' && window.sessionStorage) {
+    try {
+      window.sessionStorage.removeItem('commander_staff_override');
+      window.sessionStorage.removeItem('commander_accounts_cache');
+    } catch { /* ignore */ }
+  }
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -58,6 +90,7 @@ function formatMinutes(totalMins) {
 export default function KioskCompRedemptionPanel({
   venueId,
   staffHeader = '',
+  deviceCredential = '',
   venueName = '',
   venueLogoUrl = '',
   scannedCode = null,
@@ -81,10 +114,19 @@ export default function KioskCompRedemptionPanel({
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState(null);
 
-  const authHeaders = useMemo(
-    () => (staffHeader ? { 'Content-Type': 'application/json', 'x-staff-session': staffHeader } : { 'Content-Type': 'application/json' }),
-    [staffHeader]
-  );
+  const authHeaders = useMemo(() => {
+    const base = { 'Content-Type': 'application/json' };
+    if (deviceCredential) base['x-device-credential'] = deviceCredential;
+    if (staffHeader) base['x-staff-session'] = staffHeader;
+    return base;
+  }, [staffHeader, deviceCredential]);
+
+  const readHeaders = useMemo(() => {
+    const base = {};
+    if (deviceCredential) base['x-device-credential'] = deviceCredential;
+    if (staffHeader) base['x-staff-session'] = staffHeader;
+    return base;
+  }, [staffHeader, deviceCredential]);
 
   // Load venue kiosk comp redemption menu and time_billing_rate
   useEffect(() => {
@@ -93,7 +135,7 @@ export default function KioskCompRedemptionPanel({
     const loadMenu = async () => {
       try {
         const res = await commanderFetch(`/api/commander/comps/kiosk-redeem?venue_id=${encodeURIComponent(venueId)}`, {
-          headers: staffHeader ? { 'x-staff-session': staffHeader } : {},
+          headers: readHeaders,
         });
         const json = await res.json().catch(() => null);
         if (!cancelled && res.ok && json?.success) {
@@ -106,32 +148,37 @@ export default function KioskCompRedemptionPanel({
     };
     loadMenu();
     return () => { cancelled = true; };
-  }, [venueId, staffHeader]);
+  }, [venueId, readHeaders]);
 
   const handleLookup = useCallback(async (overrideRaw) => {
     const raw = parseCardPayload(overrideRaw !== undefined ? overrideRaw : scanInput);
     if (!raw || !venueId) return;
     onStopCamera?.();
+    if (!isKioskCompQrScan(raw)) {
+      setError('Please Scan Your Physical Player QR Card Or Mobile Pass. Sequential Member Numbers Are Not Accepted.');
+      return;
+    }
     setLookingUp(true);
     setError('');
     try {
-      const res = await commanderFetch('/api/commander/members/scan', {
+      const res = await commanderFetch('/api/commander/kiosk/comp-lookup', {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify({ qr_code: raw, venue_id: venueId, record_visit: false }),
+        body: JSON.stringify({ qr_code: raw, venue_id: venueId }),
       });
       const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success || !apiData(json).member) {
-        setError(extractError(json, 'Member Card Not Recognized. Try Scanning Again Or Enter Your Member Number.'));
+      const d = apiData(json);
+      if (!res.ok || !json?.success || !d?.member_id) {
+        setError(extractError(json, 'Player QR Card Not Recognized. Please Scan Your Card Or See The Desk.'));
         return;
       }
-      const found = apiData(json).member;
-      const st = String(found.membership_status || 'active').toLowerCase();
-      if (st === 'banned' || st === 'suspended') {
-        setError(st === 'banned' ? 'Member Is Banned From This Venue. Please See Staff.' : 'Member Account Is Suspended. Please See Staff.');
-        return;
-      }
-      setMember(found);
+      setMember({
+        id: d.member_id,
+        member_id: d.member_id,
+        first_name: d.first_name || 'Member',
+        last_initial: d.last_initial || '',
+        comp_balance: asNumber(d.comp_balance, 0),
+      });
       setVerifiedScanCode(raw);
       setSelectedCategory(null);
       setAmountInput('');
@@ -188,14 +235,15 @@ export default function KioskCompRedemptionPanel({
       if (!intentKey) setIntentKey(stableKey);
       const { isSilentAutoPrintEnabled } = await import('../../../lib/commander/escposPrinter');
       const localSilentPrint = isSilentAutoPrintEnabled();
-      const scannedQr = verifiedScanCode || member.qr_code || scanInput.trim() || '';
+      const scannedQr = verifiedScanCode || scanInput.trim() || '';
+      const targetMemberId = member.member_id || member.id;
 
       const res = await commanderFetch('/api/commander/comps/kiosk-redeem', {
         method: 'POST',
         headers: authHeaders,
         body: JSON.stringify({
           venue_id: venueId,
-          member_id: member.id,
+          member_id: targetMemberId,
           ...(scannedQr ? { qr_code: scannedQr } : {}),
           amount: parsedAmount,
           redemption_type: selectedCategory,
@@ -380,8 +428,7 @@ export default function KioskCompRedemptionPanel({
           <SatinButton variant="secondary" disabled={submitting} onClick={() => {
             setMember(null); setVerifiedScanCode(''); setSelectedCategory(null); setAmountInput(''); setScanInput(''); setIntentKey(''); setError('');
           }}>Switch Card</SatinButton>
-          <div className={styles.member}><strong>{member.first_name} {member.last_name}</strong>
-            {member.member_number && <span>Member #{member.member_number}</span>}
+          <div className={styles.member}><strong>{member.first_name} {member.last_initial || ''}</strong>
           </div>
         </div>
       ) : (
@@ -390,10 +437,10 @@ export default function KioskCompRedemptionPanel({
             <SatinButton variant="primary" disabled={lookingUp || cameraActive} className="companion-face face-scan-card" onClick={() => onStartCamera(handleLookup)}>Scan Player Card</SatinButton>
             <span aria-hidden="true" className={styles.or}>Or</span>
           </>}
-          <label className={styles.memberField} htmlFor="reward-member">Member Number
+          <label className={styles.memberField} htmlFor="reward-member">Player Card QR Code
             <input id="reward-member" type="text" value={scanInput} disabled={lookingUp}
-              onChange={event => setScanInput(event.target.value)} placeholder="Member Number"
-              aria-label="Member QR Code Or Member Number" autoFocus />
+              onChange={event => setScanInput(event.target.value)} placeholder="Scan Player QR Card"
+              aria-label="Player Card QR Code" autoFocus />
           </label>
           {cameraActive && <div className={styles.camera}><video ref={videoRef} playsInline muted />
             <SatinButton variant="secondary" onClick={onStopCamera}>Stop Camera</SatinButton></div>}

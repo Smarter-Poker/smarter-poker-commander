@@ -11,25 +11,61 @@
  * /commander/exports?accounting=<provider>-connected (or -failed).
  * Nothing about the tokens or the code is logged or shown.
  */
+import crypto from 'node:crypto';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { logAction } from '../../../src/lib/commander/audit';
 import { MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { verifyOAuthState } from '../../../src/lib/commander/accountingTokens';
 import {
-  accountingProviders, CONNECTIONS_TABLE, getAccountingSupabase, isProviderId, readConnection, sealTokens, sendError,
+  accountingProviders, CONNECTIONS_TABLE, getAccountingSupabase, isConnected, isProviderId, readConnection, sealTokens, sendError,
 } from '../../../src/lib/commander/accountingServer';
 
 const EXPORTS_PATH = '/commander/exports';
+const ACCOUNTING_OAUTH_NONCE_COOKIE = 'commander_accounting_oauth_nonce';
+
+function clearNonceCookie(res) {
+  res.setHeader(
+    'Set-Cookie',
+    `${ACCOUNTING_OAUTH_NONCE_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/api; Max-Age=0`
+  );
+}
+
+function readNonceCookie(req) {
+  const raw = req?.headers?.cookie;
+  if (typeof raw !== 'string' || !raw) return null;
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim();
+    if (key !== ACCOUNTING_OAUTH_NONCE_COOKIE) continue;
+    try {
+      return decodeURIComponent(part.slice(eq + 1).trim());
+    } catch {
+      return part.slice(eq + 1).trim();
+    }
+  }
+  return null;
+}
+
+function verifyStateNonceCookie(cookieNonce, stateNonce) {
+  if (typeof cookieNonce !== 'string' || !cookieNonce || typeof stateNonce !== 'string' || !stateNonce) {
+    return false;
+  }
+  const a = Buffer.from(cookieNonce, 'utf8');
+  const b = Buffer.from(stateNonce, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 function back(res, outcome, reason) {
+  clearNonceCookie(res);
   const q = new URLSearchParams({ accounting: outcome });
   if (reason) q.set('reason', reason);
   res.setHeader('Location', `${EXPORTS_PATH}?${q.toString()}`);
   return res.status(302).end();
 }
 
-/** The staff named in the state may still connect this venue's books. */
-export async function staffMayConnect(supabase, venueId, staffId) {
+/** Resolve the staff member's access level for connecting/overwriting venue books. */
+export async function resolveStaffConnectAccess(supabase, venueId, staffId) {
   const { data: rows, error } = await supabase
     .from('commander_staff')
     .select('id, venue_id, role, is_active')
@@ -39,7 +75,13 @@ export async function staffMayConnect(supabase, venueId, staffId) {
     .limit(1);
   if (error) throw error;
   const row = Array.isArray(rows) ? rows[0] : null;
-  if (row) return MANAGER_ROLES.includes(String(row.role || '').toLowerCase());
+  if (row) {
+    const role = String(row.role || '').toLowerCase();
+    return {
+      allowed: MANAGER_ROLES.includes(role),
+      isOwner: role === 'owner',
+    };
+  }
   // An owner signed in by platform account (no staff row): their live subscription.
   const { data: subs, error: subErr } = await supabase
     .from('commander_subscriptions')
@@ -49,7 +91,14 @@ export async function staffMayConnect(supabase, venueId, staffId) {
     .in('status', ['active', 'trialing'])
     .limit(1);
   if (subErr) throw subErr;
-  return Array.isArray(subs) && subs.length > 0;
+  const hasOwnerSub = Array.isArray(subs) && subs.length > 0;
+  return { allowed: hasOwnerSub, isOwner: hasOwnerSub };
+}
+
+/** The staff named in the state may still connect this venue's books. */
+export async function staffMayConnect(supabase, venueId, staffId) {
+  const access = await resolveStaffConnectAccess(supabase, venueId, staffId);
+  return access.allowed;
 }
 
 export default async function handler(req, res) {
@@ -63,6 +112,12 @@ export default async function handler(req, res) {
   const query = req.query || {};
   const verdict = verifyOAuthState(typeof query.state === 'string' ? query.state : '');
   if (!verdict.ok || !isProviderId(verdict.provider)) return back(res, 'connect-failed', verdict.code || 'STATE_TAMPERED');
+  const cookieNonce = readNonceCookie(req);
+  if (verdict.cookieBound || cookieNonce !== null) {
+    if (!verifyStateNonceCookie(cookieNonce, verdict.nonce)) {
+      return back(res, 'connect-failed', 'STATE_NONCE_MISMATCH');
+    }
+  }
   const provider = verdict.provider;
   const venueId = parseInt(verdict.venueId, 10);
   if (!Number.isInteger(venueId)) return back(res, `${provider}-failed`, 'STATE_TAMPERED');
@@ -75,11 +130,15 @@ export default async function handler(req, res) {
 
   try {
     const supabase = getAccountingSupabase();
-    if (!(await staffMayConnect(supabase, venueId, verdict.staffId))) {
+    const access = await resolveStaffConnectAccess(supabase, venueId, verdict.staffId);
+    if (!access.allowed) {
       return back(res, `${provider}-failed`, 'NOT_ALLOWED');
     }
-    const got = await impl.exchangeCode(query.code, query);
     const previous = await readConnection(supabase, venueId, provider);
+    if (isConnected(previous) && !access.isOwner) {
+      return back(res, `${provider}-failed`, 'OWNER_REQUIRED');
+    }
+    const got = await impl.exchangeCode(query.code, query);
     // Reconnecting the same organisation keeps the account mapping; another
     // organisation has another chart of accounts, so its mapping starts empty.
     const keepMap = previous && previous.external_org_id === got.external_org_id && previous.account_map

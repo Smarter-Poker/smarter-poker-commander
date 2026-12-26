@@ -25,31 +25,36 @@ import { supabase } from '../../../src/lib/supabase';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { SatinButton, SatinPanel } from '../../../src/components/commander/shared/Satin';
 import { qrImageUrl } from '../../../src/lib/commander/qrSymbol';
+import {
+  sanitizeDisplayQrUrl,
+  normalizeCashierPairingCode as normalizeCashierDisplayPairCode,
+  derivePairedCashierMirrorTopic as deriveCashierMirrorChannelName,
+  verifyCashierMirrorEnvelope,
+} from '../../../src/components/commander/cashier/useCustomerDisplayMirror';
+
+export {
+  sanitizeDisplayQrUrl,
+  normalizeCashierDisplayPairCode,
+  deriveCashierMirrorChannelName,
+  verifyCashierMirrorEnvelope,
+};
 
 const PAPERLESS_QR_CLEAR_MS = 15000;
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 const STATION_ART_ROOT = `${ASSET_PREFIX}/images/commander/cashier-station`;
 const IDLE_HERO_BANNER = `${ASSET_PREFIX}/images/commander/cashier-station/hero-cage-desk-640.webp`;
 
-function sanitizeDisplayQrUrl(raw) {
-  const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s || s.length > 600) return '';
-  if (s.startsWith('/commander/')) return s;
-  try {
-    const u = new URL(s);
-    if (u.protocol === 'https:' || u.hostname === 'localhost' || u.hostname === '127.0.0.1') {
-      return u.toString();
-    }
-  } catch { /* ignore */ }
-  return '';
-}
+export const CASHIER_DISPLAY_PAIR_KEY_PREFIX = 'commander_cashier_display_pair_code:';
 
 export const CASHIER_DISPLAY_CHANNEL = 'commander_cashier_customer_display';
 export const CASHIER_DISPLAY_LANG_KEY = 'commander_cashier_display_lang';
 
 export const CASHIER_MIRROR_EVENT = 'cashier_snapshot';
-export function getCashierMirrorChannelName(venueId) {
-  return `commander-cashier-mirror-${venueId}`;
+export function getCashierMirrorChannelName(venueId, topicDigest = '') {
+  const vid = String(venueId ?? '').trim();
+  const cleanDigest = String(topicDigest ?? '').trim();
+  if (!vid || !/^[0-9a-f]{32,64}$/i.test(cleanDigest)) return '';
+  return `commander-cashier-mirror-${vid}-${cleanDigest}`;
 }
 
 const DISPLAY_COPY = {
@@ -239,7 +244,8 @@ function normalizeSnapshot(payload) {
         : null,
     status: payload.status ? String(payload.status).toLowerCase() : 'active',
     receiptVerificationUrl: sanitizeDisplayQrUrl(payload.receiptVerificationUrl || payload.receipt_verification_url),
-    digitalPassUrl: sanitizeDisplayQrUrl(payload.digitalPassUrl || payload.digital_pass_url),
+    // C-07: Never mirror or display digitalPassUrl / raw member card QRs on the cage monitor.
+    digitalPassUrl: '',
     autoClearMs: Number.isFinite(Number(payload.autoClearMs)) && Number(payload.autoClearMs) >= 3000
       ? Number(payload.autoClearMs)
       : PAPERLESS_QR_CLEAR_MS,
@@ -264,6 +270,9 @@ export default function CashierCustomerDisplay() {
   const [now] = useClientNow({ intervalMs: 1000 });
   const [receivedSnapshot, setReceivedSnapshot] = useState(null);
   const [resolvedVenueId, setResolvedVenueId] = useState('');
+  const [pairingCode, setPairingCode] = useState('');
+  const [pairDraft, setPairDraft] = useState('');
+  const [pairEditorOpen, setPairEditorOpen] = useState(false);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [lang, setLang] = useState('en');
   const wakeLockRef = useRef(null);
@@ -380,31 +389,75 @@ export default function CashierCustomerDisplay() {
     };
   }, [applyRawSnapshot, resolvedVenueId]);
 
-  // Cross-device Supabase Realtime Broadcast listener for separate tablets / iPads
+  // Load saved 6-digit cage pairing code (or same-origin cashier terminal pairing code)
   useEffect(() => {
     if (typeof window === 'undefined' || !resolvedVenueId) {
+      setPairingCode('');
+      return;
+    }
+    try {
+      const savedDisplayCode = normalizeCashierDisplayPairCode(
+        window.localStorage.getItem(`${CASHIER_DISPLAY_PAIR_KEY_PREFIX}${resolvedVenueId}`)
+      );
+      const sameBrowserTerminalCode = normalizeCashierDisplayPairCode(
+        window.localStorage.getItem(`commander_cashier_terminal_pair_code:${resolvedVenueId}`)
+      );
+      const effective = savedDisplayCode || sameBrowserTerminalCode || '';
+      setPairingCode(effective);
+      setPairDraft(effective);
+    } catch {
+      setPairingCode('');
+    }
+  }, [resolvedVenueId]);
+
+  const handleSavePairingCode = (e) => {
+    e?.preventDefault?.();
+    const normalized = normalizeCashierDisplayPairCode(pairDraft);
+    if (!normalized || !resolvedVenueId) return;
+    try {
+      window.localStorage.setItem(`${CASHIER_DISPLAY_PAIR_KEY_PREFIX}${resolvedVenueId}`, normalized);
+    } catch { /* ignore */ }
+    setPairingCode(normalized);
+    setPairEditorOpen(false);
+  };
+
+  // Cross-device Supabase Realtime Broadcast listener (paired HMAC channel only — never predictable venueId channel)
+  useEffect(() => {
+    const cleanCode = normalizeCashierDisplayPairCode(pairingCode);
+    if (typeof window === 'undefined' || !resolvedVenueId || !cleanCode) {
       setRealtimeConnected(false);
       return undefined;
     }
 
     let active = true;
-    const channelName = getCashierMirrorChannelName(resolvedVenueId);
     let rtChannel = null;
 
-    try {
-      rtChannel = supabase
-        .channel(channelName, { config: { broadcast: { self: false } } })
-        .on('broadcast', { event: CASHIER_MIRROR_EVENT }, (message) => {
-          if (!active) return;
-          applyRawSnapshot(message?.payload ?? message);
-        })
-        .subscribe((status) => {
-          if (!active) return;
-          setRealtimeConnected(status === 'SUBSCRIBED');
-        });
-    } catch {
-      setRealtimeConnected(false);
-    }
+    deriveCashierMirrorChannelName(resolvedVenueId, cleanCode)
+      .then((channelName) => {
+        if (!active || !channelName) return;
+        try {
+          rtChannel = supabase
+            .channel(channelName, { config: { broadcast: { self: false } } })
+            .on('broadcast', { event: CASHIER_MIRROR_EVENT }, (message) => {
+              if (!active) return;
+              const rawEnvelope = message?.payload ?? message;
+              verifyCashierMirrorEnvelope(rawEnvelope, resolvedVenueId, cleanCode)
+                .then((verifiedPayload) => {
+                  if (active && verifiedPayload) applyRawSnapshot(verifiedPayload);
+                })
+                .catch(() => {});
+            })
+            .subscribe((status) => {
+              if (!active) return;
+              setRealtimeConnected(status === 'SUBSCRIBED');
+            });
+        } catch {
+          setRealtimeConnected(false);
+        }
+      })
+      .catch(() => {
+        if (active) setRealtimeConnected(false);
+      });
 
     return () => {
       active = false;
@@ -417,7 +470,7 @@ export default function CashierCustomerDisplay() {
         }
       }
     };
-  }, [resolvedVenueId, applyRawSnapshot]);
+  }, [resolvedVenueId, pairingCode, applyRawSnapshot]);
 
   // Screen wake lock for dedicated cage monitor
   useEffect(() => {
@@ -606,12 +659,69 @@ export default function CashierCustomerDisplay() {
                   {copy.welcomeBody}
                 </p>
                 {resolvedVenueId ? (
-                  <div
-                    className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-full border border-[#46627D] text-xs sm:text-sm font-semibold text-[#FFFFFF]"
-                    style={{ backgroundImage: 'var(--sd-cobalt)', boxShadow: 'var(--sd-key-depth)' }}
-                  >
-                    <CheckCircle2 className="w-4 h-4 text-[#FFFFFF]" aria-hidden="true" />
-                    {copy.displayReady}
+                  <div className="space-y-4">
+                    <div
+                      className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-full border border-[#46627D] text-xs sm:text-sm font-semibold text-[#FFFFFF]"
+                      style={{ backgroundImage: 'var(--sd-cobalt)', boxShadow: 'var(--sd-key-depth)' }}
+                    >
+                      <CheckCircle2 className="w-4 h-4 text-[#FFFFFF]" aria-hidden="true" />
+                      {copy.displayReady}
+                    </div>
+                    {(!pairingCode || pairEditorOpen) ? (
+                      <form
+                        onSubmit={handleSavePairingCode}
+                        data-testid="cashier-display-pair-form"
+                        className="max-w-sm mx-auto pt-2 space-y-3"
+                      >
+                        <label
+                          htmlFor="cashier-pair-code-input"
+                          className="block text-xs font-bold uppercase tracking-wider text-[#BDD0E2]"
+                        >
+                          {lang === 'es' ? 'Código De Vinculación De Caja (6 Dígitos)' : '6-Digit Cage Terminal Pairing Code'}
+                        </label>
+                        <input
+                          id="cashier-pair-code-input"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          maxLength={6}
+                          value={pairDraft}
+                          onChange={(e) => setPairDraft(e.target.value.replace(/\D+/g, '').slice(0, 6))}
+                          placeholder="000000"
+                          className="w-full px-4 py-3 rounded-xl bg-[#040D18] border border-[#46627D] text-center text-2xl font-mono tracking-[0.35em] text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
+                        />
+                        <div className="flex items-center justify-center gap-2">
+                          <SatinButton
+                            variant="primary"
+                            type="submit"
+                            disabled={pairDraft.length !== 6}
+                            className="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold"
+                          >
+                            {lang === 'es' ? 'Vincular Monitor' : 'Pair Cage Monitor'}
+                          </SatinButton>
+                          {pairingCode && (
+                            <SatinButton
+                              variant="secondary"
+                              type="button"
+                              onClick={() => { setPairDraft(pairingCode); setPairEditorOpen(false); }}
+                              className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold"
+                            >
+                              {lang === 'es' ? 'Cancelar' : 'Cancel'}
+                            </SatinButton>
+                          )}
+                        </div>
+                      </form>
+                    ) : (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => { setPairDraft(pairingCode); setPairEditorOpen(true); }}
+                          className="text-xs font-semibold text-[#9FB3C8] underline"
+                        >
+                          {lang === 'es' ? 'Cambiar Código De Vinculación' : 'Change Cage Pairing Code'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div

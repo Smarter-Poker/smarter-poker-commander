@@ -51,6 +51,12 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'GET Or POST Allowed' } });
     }
     if (!applyRateLimit(req, res, LIMITS.write)) return;
+    if (!process.env.CRON_SECRET || !String(process.env.CRON_SECRET).trim()) {
+      return res.status(503).json({
+        success: false,
+        error: { code: 'CRON_NOT_CONFIGURED', message: 'Cron Secret Not Configured' },
+      });
+    }
     if (!verifyCronSecret(req)) {
       return res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Invalid Cron Secret' } });
     }
