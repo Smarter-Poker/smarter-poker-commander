@@ -181,7 +181,7 @@ export default function TournamentClockBoard({ layout, ...props }) {
 
 function ClockBoard({ countdown, level, status, statusDetail, totalEntries, playersRemaining,
   averageStack, totalChips, blinds, blindsTitle = 'Current Blinds', ante, nextRound, nextRoundTitle, registration, progress = 0,
-  prizePool, payouts = [], mysteryRows = [], nextBreak, colorUp, leaders = [], eliminationName, qr, onTimerClick,
+  prizePool, payouts = [], mysteryRows = [], nextBreak, breakActive = false, colorUp, leaders = [], eliminationName, qr, onTimerClick,
   showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s, layout, facts, screen, bilingual = null }) {
   const custom = Boolean(layout);
   // Phase 6: the board look can switch on High Contrast and Larger Text.
@@ -378,6 +378,8 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
     </section>;
   }
 
+  const breakInline = nextBreak && nextBreak !== '--:--' && !breakActive &&
+    (!allowed('next_break') ? false : grid ? !grid.cells.next_break : ![...zones.left, ...zones.right].includes('next_break'));
   const timerFrame = place => <div className={styles.timeFrame} data-clock-section="timer" style={place || undefined}>
     <div className={styles.level}>{tr(`Level ${level}`)}</div>
     {status && <div className={styles.status}><ClockStateIcon cue={clockStatusCue(status)} />{status}</div>}
@@ -385,7 +387,12 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
     <div className={styles.timerWindow} style={longTimer ? { fontSize: `${87.5 / timerText.length}cqw` } : undefined}>
       <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={longTimer ? { '--countdown-fit': `${100 / timerWidth}cqw` } : undefined} onClick={onTimerClick}>{countdown}</div>
     </div>
-    {registration && <div className={styles.registration}><ClockStateIcon cue={clockRegistrationCue(registration)} />{registration}</div>}
+    {(registration || breakActive || breakInline) && <div className={styles.registration} style={breakInline ? { fontSize: '1.52cqw' } : undefined}>
+      {breakActive ? tr('Play Resumes In') + ' ' + countdown : <>
+        {registration && <><ClockStateIcon cue={clockRegistrationCue(registration)} />{registration}</>}
+        {breakInline && <span>{registration ? ' · ' : ''}{tr('Next Break')} {nextBreak}</span>}
+      </>}
+    </div>}
     <div className={styles.progress} role="progressbar" aria-label="Level Progress" aria-valuenow={levelProgress}>
       <span style={{ transform: `scaleX(${levelProgress / 100})` }} />
     </div>

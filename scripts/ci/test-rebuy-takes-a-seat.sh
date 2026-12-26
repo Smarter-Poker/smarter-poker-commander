@@ -115,3 +115,17 @@ for f in "commander_claim_open_seat(uuid,uuid,text,integer)" "commander_claim_fi
   is "select has_function_privilege('service_role','public.$f','EXECUTE')::text||has_function_privilege('anon','public.$f','EXECUTE')||has_function_privilege('authenticated','public.$f','EXECUTE')" 'truefalsefalse' "grants on $f"
 done
 echo 'Passed rebuys: another table first, one chair, replay, refusals, alternates, dealer check cleared, finishing places and grants.'
+
+# The released tournament table leaves its dealer string in the same transaction.
+"${psql[@]}" <<'SQL'
+ALTER TABLE commander_tables ADD id uuid DEFAULT gen_random_uuid(), ADD mode text DEFAULT 'tournament', ADD current_game_id uuid;
+CREATE TABLE commander_dealer_rotations (venue_id integer, table_id uuid, started_at timestamptz DEFAULT now() - interval '5 min', ended_at timestamptz, duration_minutes integer, game_id uuid);
+INSERT INTO commander_dealer_rotations(venue_id,table_id) SELECT venue_id,id FROM commander_tables;
+INSERT INTO commander_dealer_rotations(venue_id,table_id,game_id) SELECT venue_id,id,gen_random_uuid() FROM commander_tables WHERE table_number=1;
+SQL
+release=supabase/migrations/20261226214422_commander_release_tournament_down.sql
+"${psql[@]}" -f "$release"
+is "select $(sed -n '1s/^-- @live-proof: //p' "$release")" t 'release trigger enabled'
+q "update commander_tables set tournament_id=null,mode='inactive' where table_number=1"
+is "select count(*) from commander_dealer_rotations where ended_at is not null and duration_minutes=5 and game_id is null" 1 'released table leaves the rotation'
+is "select count(*) from commander_dealer_rotations where ended_at is null" 2 'cash and other table untouched'

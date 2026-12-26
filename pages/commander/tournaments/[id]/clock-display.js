@@ -50,7 +50,7 @@ import { clockScreenList, clockScreenView, hasClockScreens } from '../../../../s
 import { clockMomentSettings, clockMomentSnapshot, createClockMomentLedger, stepClockMoments } from '../../../../src/lib/commander/clockMoments';
 import { clockPortraitView, resolveTvClockScreen, tvClockIsPortrait, tvClockView } from '../../../../src/lib/commander/clockTvView';
 import { clockBlindsText, clockBreakBlinds, clockShowsNextRoundLine } from '../../../../src/lib/commander/clockBreakBlinds';
-import { countdownDeadline, countdownTick } from '../../../../src/lib/commander/clockCountdown';
+import { countdownDeadline, countdownTick, pairedClockTournament, clockVoiceRequested } from '../../../../src/lib/commander/clockCountdown';
 import ClockMomentLayer from '../../../../src/components/commander/displays/ClockMomentLayer';
 import { resolveTvOrientation } from '../../../../src/lib/commander/displayPrefs';
 import { useClockTileFeeds } from '../../../../src/lib/commander/useClockTileFeeds';
@@ -395,7 +395,7 @@ export default function ClockDisplay() {
   // and ante only, in the preset's colours, for dealer tablets and floor screens. Always silent.
   const dealerView = router.query.view === 'dealer';
   const mutedParam = dealerView || router.query.muted === '1' || router.query.muted === 'true';
-  const voiceParam = router.query.voice === '1' || router.query.voice === 'true';
+  const voiceParam = router.query.voice;
   const presetQueryParam = typeof router.query.preset === 'string' ? router.query.preset : null;
 
   const [data, setData] = useState(null);
@@ -594,7 +594,7 @@ export default function ClockDisplay() {
     mutedRef.current = effectivelyMuted;
     const wantsVoice = voiceOverride !== null
       ? voiceOverride
-      : (voiceParam || Boolean(preset?.display_options?.voice_announcements));
+      : clockVoiceRequested(voiceParam, preset?.display_options?.voice_announcements);
     const voicePolicy = resolveTvVoicePolicy(deviceConfig);
     voiceEnabledRef.current = Boolean(!effectivelyMuted && wantsVoice && voicePolicy.allowed);
     const resolvedVoice = resolveEffectiveDisplayVoice({
@@ -928,8 +928,7 @@ export default function ClockDisplay() {
         const tData = apiData(tRes);
         const cData = apiData(cRes);
         const tObj = asObject(tData.tournament);
-        const cTourney = asObject(cData.tournament);
-        const mergedTourney = { ...cTourney, ...tObj };
+        const mergedTourney = pairedClockTournament(tObj, cData);
         // The public clock can outlive the staff-only tournament read. Only
         // mystery events carry this aggregate on that feed.
         if (!mergedTourney.tournament_type && Array.isArray(cData.wave3_telemetry?.mystery_vault?.tiers)) {
@@ -1152,7 +1151,7 @@ export default function ClockDisplay() {
       });
       const canSpeakNow = voiceEnabledRef.current && !mutedRef.current && voicePolicy.allowed;
 
-      if (levelChanged) {
+      if (levelChanged && !onBreakNow) {
         const playedChime = displayOpts.sound_level_change !== false;
         if (playedChime) {
           playAlert('level', soundPack);
@@ -1169,11 +1168,8 @@ export default function ClockDisplay() {
             ? (bbVal > 0 && anteVal === bbVal ? `, Big Blind Ante ${anteVal}` : `, Ante ${anteVal}`)
             : '';
           const blindSpeech = bbVal > 0 ? ` Blinds Are Now ${sbVal} And ${bbVal}${anteVoice}.` : '';
-          const rawTvVol = deviceConfigRef.current?.config?.pa_volume;
-          const tvVolScale = Number.isFinite(Number(rawTvVol))
-            ? (Number(rawTvVol) > 1 ? Math.min(1, Math.max(0, Number(rawTvVol) / 100)) : Math.min(1, Math.max(0, Number(rawTvVol))))
-            : 1;
-          const effectivePaVolume = Math.min(1, Math.max(0, (voicePolicy.volume ?? 1) * tvVolScale));
+          // Voice policy already applies the device volume.
+          const effectivePaVolume = voicePolicy.volume ?? 1;
           let dynamicPlayed = false;
           try {
             const dynamicRes = playDynamicBlindAnnouncement({
@@ -1739,7 +1735,7 @@ export default function ClockDisplay() {
     if (!tObj || tObj.id !== id) return;
     const mutedNow = Boolean(isMuted || mutedParam || previewParam || isTvSecondaryAudioMuted(deviceConfig));
     const voiceEnabledNow = Boolean(
-      !mutedNow && (voiceOverride !== null ? voiceOverride : (voiceParam || preset?.display_options?.voice_announcements))
+      !mutedNow && (voiceOverride !== null ? voiceOverride : clockVoiceRequested(voiceParam, preset?.display_options?.voice_announcements))
     );
     if (!voiceEnabledNow) return;
     const structure = parseBlinds(tObj.blind_structure);
@@ -1892,6 +1888,7 @@ export default function ClockDisplay() {
   const currentLevelIdx = data?.clock?.current_level || 0;
   const currentRow = blindStructure[currentLevelIdx] || null;
   const isBreak = clockOnBreak(data, currentRow);
+  const visibleScreen = isBreak && rotationEnabled ? SCREENS.CLOCK : activeScreen;
   const tileFeeds = useClockTileFeeds({
     tournamentId: id && data?.tournament?.id === id ? id : null,
     venueId: data?.tournament?.venue_id ?? venueId,
@@ -2088,7 +2085,7 @@ export default function ClockDisplay() {
     || isWithinTvQuietHours(deviceConfig?.config?.audio_profile?.quiet_hours, new Date(), deviceConfig?.time_zone)
     ? 0 : currentVoicePolicy.volume;
   const effectiveVoiceOn = Boolean(
-    !effectiveMuted && currentVoicePolicy.allowed && (voiceOverride !== null ? voiceOverride : (voiceParam || displayOpts.voice_announcements))
+    !effectiveMuted && currentVoicePolicy.allowed && (voiceOverride !== null ? voiceOverride : clockVoiceRequested(voiceParam, displayOpts.voice_announcements))
   );
   const effectiveAnnouncerVoice = resolveEffectiveDisplayVoice({
     overrideVoice: announcerVoiceOverride,
@@ -2990,7 +2987,7 @@ export default function ClockDisplay() {
         )}
 
         {/* ===== MAIN CONTENT - SCREEN SWITCHER ===== */}
-        {activeScreen === SCREENS.CLOCK && (
+        {visibleScreen === SCREENS.CLOCK && (
           <TournamentClockBoard
             countdown={formatClock(displaySeconds)} level={currentLevel}
             status={(isBreak || currentRow?.is_break)
@@ -2999,6 +2996,7 @@ export default function ClockDisplay() {
                 ? (isH4H ? `${tr('PAUSED')} · ${tr('HAND FOR HAND')}` : tr('PAUSED'))
                 : isH4H ? tr('HAND FOR HAND') : null}
             statusDetail={boardStatusDetail}
+            breakActive={isBreak}
             registration={['scheduled', 'registration', 'registering'].includes(t.status) && clockState.status !== 'running'
               ? tr('Registration Open') : t.late_registration_levels > 0 ? (stats.late_reg_open ? tr('Late Reg Open') : tr('Late Reg Closed')) : null}
             totalEntries={totalEntries} playersRemaining={playersIn} averageStack={avgStack} totalChips={totalChips}
@@ -3025,7 +3023,7 @@ export default function ClockDisplay() {
         )}
 
         {/* ===== PAYOUTS SCREEN ===== */}
-        {activeScreen === SCREENS.PAYOUTS && (
+        {visibleScreen === SCREENS.PAYOUTS && (
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 28, overflowY: 'auto' }}>
             <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: 3, color: '#F2F7FF', marginBottom: 20, textTransform: 'uppercase' }}>
               Prize Pool: {formatMoney(prizePool)}
@@ -3051,7 +3049,7 @@ export default function ClockDisplay() {
         )}
 
         {/* ===== CHIP LEADERS SCREEN ===== */}
-        {activeScreen === SCREENS.LEADERS && (
+        {visibleScreen === SCREENS.LEADERS && (
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '20px 36px', overflow: 'hidden' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
               <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: 2, color: '#F2F7FF', textTransform: 'uppercase' }}>
@@ -3094,7 +3092,7 @@ export default function ClockDisplay() {
         )}
 
         {/* ===== SEATING SCREEN ===== */}
-        {activeScreen === SCREENS.SEATING && (
+        {visibleScreen === SCREENS.SEATING && (
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '18px 28px', overflow: 'hidden' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
               <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: 2, color: '#F2F7FF', textTransform: 'uppercase' }}>
@@ -3152,7 +3150,7 @@ export default function ClockDisplay() {
         )}
 
         {/* ===== SCHEDULE SCREEN ===== */}
-        {activeScreen === SCREENS.SCHEDULE && (
+        {visibleScreen === SCREENS.SCHEDULE && (
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
             <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: 3, color: '#F2F7FF', marginBottom: 18, textTransform: 'uppercase' }}>
               Blind Schedule
@@ -3190,7 +3188,7 @@ export default function ClockDisplay() {
         )}
 
         {/* ===== ICM / CHOP CALCULATOR SCREEN ===== */}
-        {activeScreen === SCREENS.ICM && (
+        {visibleScreen === SCREENS.ICM && (
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: 20, overflow: 'hidden' }} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16, marginBottom: 12, flexShrink: 0 }}>
               <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: 3, opacity: 0.7, textTransform: 'uppercase' }}>
