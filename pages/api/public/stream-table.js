@@ -90,6 +90,20 @@ export function resolveEffectiveStreamDelayMinutes(stream) {
     : 15;
 }
 
+export function shouldSuppressStreamLiveSeats(stream) {
+  const delayMinutes = resolveEffectiveStreamDelayMinutes(stream);
+  if (delayMinutes <= 0) return false;
+  const safeCfg = sanitizeOverlayConfig(stream?.overlay_config);
+  if (safeCfg.showPlayerNames === false) return true;
+  if (
+    safeCfg.showPlayerNames === true
+    || Boolean(safeCfg.overlayTheme || safeCfg.overlay_theme || safeCfg.rfidEnabled)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function sanitizePublicStreamTablePayload({
   venue,
   table,
@@ -102,8 +116,7 @@ export function sanitizePublicStreamTablePayload({
 } = {}) {
   const maxSeats = Math.max(2, Math.min(12, Math.floor(Number(table?.max_seats) || 9)));
   const delayMinutes = resolveEffectiveStreamDelayMinutes(stream);
-  // M-25: Never expose real-time physical table seat occupancy while a broadcast delay is active.
-  const suppressLiveSeats = delayMinutes > 0;
+  const suppressLiveSeats = shouldSuppressStreamLiveSeats(stream);
   const bySeat = new Map();
   if (!suppressLiveSeats) {
     for (const row of Array.isArray(seatRows) ? seatRows : []) {
@@ -222,15 +235,14 @@ export default async function handler(req, res) {
       });
     }
 
-    if (!stream) {
+    if (!stream || String(stream.status || '').trim().toLowerCase() === 'disabled') {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Stream Not Configured For Table' },
       });
     }
 
-    const effectiveDelayMinutes = resolveEffectiveStreamDelayMinutes(stream);
-    const suppressLiveSeats = effectiveDelayMinutes > 0;
+    const suppressLiveSeats = shouldSuppressStreamLiveSeats(stream);
 
     const [gamesRes, sessionsRes, tableSeatsRes, rotationsRes, settingsRes] = await Promise.all([
       supabase

@@ -150,7 +150,11 @@ async function getEvent(req, res, id) {
 
     // The exact location (address, location notes, notes for attendees)
     // follows the host's address rule: see homeGameLocation.js.
-    const viewerEvent = homeGameForViewer(event, user.id, sanitizedMyRsvp, { mayEdit: isAdmin });
+    const isOpenRsvpGame = String(event.address_visible_to || '').trim().toLowerCase() === 'rsvp';
+    const effectiveRsvp = isOpenRsvpGame && sanitizedMyRsvp?.response === 'yes'
+      ? { ...sanitizedMyRsvp, is_confirmed: true }
+      : sanitizedMyRsvp;
+    const viewerEvent = homeGameForViewer(event, user.id, effectiveRsvp, { mayEdit: isAdmin });
     await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: viewerEvent, source: 'event' });
 
     return res.status(200).json({

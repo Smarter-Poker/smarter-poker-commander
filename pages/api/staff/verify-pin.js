@@ -378,16 +378,6 @@ export default async function handler(req, res) {
           },
         });
       }
-      // C-01: Never mint a purpose === 'override' session from a badge QR scan without PIN verification.
-      if (hasBadgeQr && body.purpose === 'override' && !cleanPin) {
-        return res.status(403).json({
-          success: false,
-          error: {
-            code: 'PIN_REQUIRED_FOR_OVERRIDE',
-            message: 'Supervisor PIN Code Is Required Along With Badge Scan For Override Sessions',
-          },
-        });
-      }
       const budget = budgetFor(caller, String(venue_id));
 
       const rl = await checkCallerBurstRate(req, venue_id, caller);
@@ -459,6 +449,15 @@ export default async function handler(req, res) {
         // C-01: Never mint an owner/manager/admin session (even for unlock_tablet) or
         // any override session from a badge scan unless pin_code is provided and verified
         // against that exact staff member.
+        if (!dbError && body.purpose === 'override' && !cleanPin) {
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'PIN_REQUIRED_FOR_OVERRIDE',
+              message: 'Supervisor PIN Code Is Required Along With Badge Scan For Override Sessions',
+            },
+          });
+        }
         if (staff && !dbError) {
           const resolvedRole = String(staff.role || '').trim().toLowerCase();
           const requiresPinForBadge =

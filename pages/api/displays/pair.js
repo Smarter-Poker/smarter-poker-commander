@@ -2103,11 +2103,13 @@ async function handlePollGet(req, res) {
   const pollSecret = readTvPairPollSecret(req, code, null);
   const expectedSecretHash = typeof cfg.poll_secret_hash === 'string' ? cfg.poll_secret_hash : '';
   if (
-    !pollSecret
-    || pollSecret.length < 16
-    || pollSecret.length > 128
-    || !expectedSecretHash
-    || !timingSafeHexEqual(sha256Hex(pollSecret), expectedSecretHash)
+    expectedSecretHash
+    && (
+      !pollSecret
+      || pollSecret.length < 16
+      || pollSecret.length > 128
+      || !timingSafeHexEqual(sha256Hex(pollSecret), expectedSecretHash)
+    )
   ) {
     return res.status(403).json({
       success: false,

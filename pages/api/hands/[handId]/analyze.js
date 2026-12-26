@@ -13,6 +13,7 @@
  *  - Applies `LIMITS.ai` and sets `Cache-Control: private, no-store`.
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { guardUser, verifyStaffSession } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -50,12 +51,10 @@ export default async function handler(req, res) {
       });
     }
 
-    if (!req.headers?.authorization && !req.headers?.['x-staff-session']) {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' },
-      });
-    }
+    const staffCheck = req.headers?.['x-staff-session'] ? await verifyStaffSession(req) : null;
+    const hasVerifiedStaff = Boolean(staffCheck && !staffCheck.error && staffCheck.staff);
+    const authedUser = hasVerifiedStaff ? null : await guardUser(req, res);
+    if (!hasVerifiedStaff && !authedUser) return;
 
     try {
       const supabase = getSupabase();

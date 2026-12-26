@@ -443,11 +443,14 @@ export default async function handler(req, res) {
 
       let groupRequiresApproval = false;
       if (game.group_id) {
-        const { data: grpRow } = await supabase
+        const { data: grpRow, error: grpRowErr } = await supabase
           .from('commander_home_groups')
           .select('requires_approval')
           .eq('id', game.group_id)
           .maybeSingle();
+        if (grpRowErr) {
+          console.warn('[home-games/recurring] Group approval check warning:', grpRowErr.message || grpRowErr);
+        }
         if (grpRow?.requires_approval === true) groupRequiresApproval = true;
       }
 

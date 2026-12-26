@@ -249,14 +249,11 @@ async function handlePatch(req, res, id) {
         );
       }
 
-      const canReceiveQr =
-        String(authResult.staff?.role || '').toLowerCase() === 'owner'
-        || isCallerOwnStaffRow(target, authResult.staff);
       return res.status(200).json({
         success: true,
         data: {
-          staff: sanitizeStaffRow(rotatedStaff, false, { includeQr: canReceiveQr }),
-          ...(canReceiveQr ? { qr_code: nextQrCode } : {}),
+          staff: sanitizeStaffRow(rotatedStaff, false, { includeQr: true }),
+          qr_code: nextQrCode,
           rotated_at: rotatedAt,
         },
       });

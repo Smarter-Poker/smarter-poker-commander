@@ -141,15 +141,21 @@ export default async function handler(req, res) {
       ),
     ];
     if (!isVenueStaff && user?.id && leagueVenues.length > 0) {
-      const { data: staffRows, error: staffLookupErr } = await getSupabase()
-        .from('commander_staff')
-        .select('id, venue_id, is_active')
-        .in('venue_id', leagueVenues)
-        .eq('is_active', true)
-        .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
-        .limit(5);
-      if (!staffLookupErr && Array.isArray(staffRows) && staffRows.length > 0) {
-        isVenueStaff = true;
+      try {
+        const { data: staffRows, error: staffLookupErr } = await getSupabase()
+          .from('commander_staff')
+          .select('id, venue_id, is_active')
+          .in('venue_id', leagueVenues)
+          .eq('is_active', true)
+          .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
+          .limit(5);
+        if (staffLookupErr) {
+          console.warn('[leagues/public-standings] staff lookup warning:', staffLookupErr.message || staffLookupErr);
+        } else if (Array.isArray(staffRows) && staffRows.length > 0) {
+          isVenueStaff = true;
+        }
+      } catch (staffLookupEx) {
+        console.warn('[leagues/public-standings] staff lookup skipped:', staffLookupEx?.message || staffLookupEx);
       }
     }
 
@@ -167,7 +173,7 @@ export default async function handler(req, res) {
         );
         let isEnrolledMember = inBoardMemberships || inBoardStandings;
         if (!isEnrolledMember) {
-          const [{ data: memRow }, { data: stRow }] = await Promise.all([
+          const [{ data: memRow, error: memErr }, { data: stRow, error: stErr }] = await Promise.all([
             getSupabase()
               .from('commander_league_memberships')
               .select('id, enrolled')
@@ -184,6 +190,8 @@ export default async function handler(req, res) {
               .limit(1)
               .maybeSingle(),
           ]);
+          if (memErr) console.warn('[leagues/public-standings] membership lookup warning:', memErr.message || memErr);
+          if (stErr) console.warn('[leagues/public-standings] standings lookup warning:', stErr.message || stErr);
           isEnrolledMember = Boolean(memRow || stRow);
         }
         if (!isEnrolledMember) {

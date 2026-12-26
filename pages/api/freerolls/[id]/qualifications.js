@@ -154,6 +154,7 @@ async function recordMandatoryOverrideAudit(supabase, actionName, params) {
   const row = {
     venue_id: params.venueId ?? null,
     staff_id: params.staffId ?? null,
+    actor_type: 'staff',
     actor_name: params.actorName || null,
     action: actionName,
     action_category: 'promotion',

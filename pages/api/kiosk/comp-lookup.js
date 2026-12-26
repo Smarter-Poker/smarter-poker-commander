@@ -12,6 +12,7 @@
  * `date_of_birth`, `address`, `notes`, `member_number`, or `title31_rolling_24h`.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { guardKioskOrStaff } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -70,7 +71,9 @@ export default async function handler(req, res) {
     }
     if (!applyRateLimit(req, res, LIMITS.write)) return;
 
-    const caller = await guardKioskOrStaff(req, res, getSupabase);
+    const caller = req.headers?.['x-device-credential']
+      ? await guardKioskOrStaff(req, res, getSupabase)
+      : await guardStaff(req, res);
     if (!caller) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};

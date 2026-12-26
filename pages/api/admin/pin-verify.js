@@ -195,11 +195,14 @@ export default async function handler(req, res) {
     // verify and auto-upgrade cleanly without double-incrementing fail_count on wrong PINs.
     let storedPinRow = null;
     try {
-      const { data: pinRow } = await supabase
+      const { data: pinRow, error: pinRowErr } = await supabase
         .from('commander_admin_pins')
         .select('user_id, pin_hash, locked_until')
         .eq('user_id', user.id)
         .maybeSingle();
+      if (pinRowErr) {
+        console.warn('[pin-verify] commander_admin_pins read warning:', pinRowErr.message || pinRowErr);
+      }
       storedPinRow = pinRow || null;
     } catch {
       storedPinRow = null;

@@ -10,6 +10,7 @@ import * as commanderAuth from '../../../src/lib/commander/auth';
 import { denyUnlessRole, hasRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { exclusionAppliesToVenue } from '../../../src/lib/commander/selfExclusionGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -66,13 +67,12 @@ async function writeExclusionAuditLog(supabase, {
     const staffId = staff && staff !== true && staff.id ? String(staff.id) : null;
     const userId = (staff && staff !== true ? (staff.user_id || staff.linked_user_id || null) : null)
       || (user?.id ? String(user.id) : null);
-    const actorType = staff ? 'staff' : 'player';
+    const actorType = staff ? 'staff' : 'user';
     const actorName = (staff && staff !== true ? (staff.display_name || staff.name || staff.role) : null)
       || user?.email
       || (staff ? 'Manager' : 'Player');
-    const ip = req?.headers?.['x-forwarded-for']?.split(',')[0]?.trim()
-      || req?.socket?.remoteAddress
-      || null;
+    const resolvedAddress = req ? trustedClientAddress(req) : null;
+    const ip = resolvedAddress && resolvedAddress !== 'unknown' ? resolvedAddress : null;
     const { error } = await supabase.from('commander_audit_logs').insert({
       venue_id: venueId !== undefined ? venueId : null,
       staff_id: staffId,

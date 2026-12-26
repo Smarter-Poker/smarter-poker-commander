@@ -394,7 +394,8 @@ export default async function handler(req, res) {
     const bodyText = String(params.Body || '').trim();
 
     // A5: Rate-limit AFTER signature validation by From phone number (never by Twilio's shared egress IPs).
-    if (!applyRateLimit(buildPhoneScopedRateLimitReq(req, fromPhone), res, LIMITS.write)) return;
+    req = buildPhoneScopedRateLimitReq(req, fromPhone);
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
 
     const last10 = normalizePhoneLast10(fromPhone);
     const cmd = parseInboundSmsCommand(bodyText);

@@ -122,23 +122,16 @@ async function handleGet(req, res, id) {
       )
     );
 
-    // M-24 / H-36: Private squads require verified creator or member auth on GET
-    if (squad.is_private === true) {
-      if (!viewerId) {
-        return res.status(401).json({
-          success: false,
-          error: { code: 'AUTH_REQUIRED', message: 'Authentication Required To View Private Squad' }
-        });
-      }
-      if (!inSquad) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'Only Squad Members May View A Private Squad' }
+    if (!inSquad) {
+      delete squad.invite_code;
+      if (Array.isArray(squad.commander_waitlist_group_members)) {
+        squad.commander_waitlist_group_members = squad.commander_waitlist_group_members.map((m) => {
+          if (!m || typeof m !== 'object') return m;
+          const { phone: _phone, email: _email, notes: _notes, ...publicMember } = m;
+          return publicMember;
         });
       }
     }
-
-    if (!inSquad) delete squad.invite_code;
 
     const responseBody = {
       success: true,

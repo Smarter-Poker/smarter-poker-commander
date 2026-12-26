@@ -365,7 +365,7 @@ export default async function handler(req, res) {
             if (!staffLookupErr && staffRow?.id) safeStaffId = staffRow.id;
             else if (!safeUserId) safeUserId = caller.staffId;
           }
-          await supabase.from('commander_audit_logs').insert({
+          const { error: idemInsErr } = await supabase.from('commander_audit_logs').insert({
             venue_id: session.venue_id,
             staff_id: safeStaffId,
             user_id: safeUserId,
@@ -383,6 +383,9 @@ export default async function handler(req, res) {
               payment_method: paymentMethod,
             },
           });
+          if (idemInsErr) {
+            console.warn('[dealer/sessions/add-time] idempotency audit insert warning:', idemInsErr.message || idemInsErr);
+          }
         } catch (idemAuditErr) {
           console.warn('[dealer/sessions/add-time] idempotency audit warning:', idemAuditErr?.message || idemAuditErr);
         }

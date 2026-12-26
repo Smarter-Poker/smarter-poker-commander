@@ -501,92 +501,94 @@ export default function MembershipKiosk() {
   // Load paired kiosk device credential (or bootstrap from a one-time staff
   // setup session, minting a kiosk device credential and scrubbing staff tokens
   // when locked) synchronously before browser paint.
+  const bootstrapKioskSession = (state) => {
+    const params = new URLSearchParams(window.location.search);
+    const requestedLock = params.get('lock') === '1';
+    const storedLock = window.localStorage.getItem('commander_kiosk_locked') === '1';
+    const existingDevice = readStoredKioskCredential();
+
+    if (existingDevice?.token && existingDevice?.venueId) {
+      if (existingDevice.venueName) setVenueName(existingDevice.venueName);
+      setVenueId(existingDevice.venueId);
+      setKioskDeviceToken(existingDevice.token);
+      window.localStorage.setItem(KIOSK_DEVICE_TOKEN_KEY, existingDevice.token);
+      window.localStorage.setItem('commander_kiosk_locked', '1');
+      scrubStaffStorageForLockedKiosk();
+      setStaffHeader('');
+      setStaffMissing(false);
+      return;
+    }
+
+    const staffStr = getStaffSession();
+    if (!staffStr) {
+      setStaffMissing(true);
+      return;
+    }
+    const staffData = JSON.parse(staffStr);
+    if (staffData.venue_name) setVenueName(staffData.venue_name);
+    if (!staffData.venue_id) {
+      setStaffMissing(true);
+      return;
+    }
+    setVenueId(staffData.venue_id);
+    try {
+      window.localStorage.setItem(
+        KIOSK_VENUE_META_KEY,
+        JSON.stringify({ venue_id: staffData.venue_id, venue_name: staffData.venue_name || '' })
+      );
+    } catch { /* ignore */ }
+    const existingForVenue = getDeviceCredential(staffData.venue_id, null);
+    if (existingForVenue) {
+      setKioskDeviceToken(existingForVenue);
+      window.localStorage.setItem(KIOSK_DEVICE_TOKEN_KEY, existingForVenue);
+      window.localStorage.setItem('commander_kiosk_locked', '1');
+      scrubStaffStorageForLockedKiosk();
+      setStaffHeader('');
+      return;
+    }
+    setStaffHeader(staffStr);
+    if (requestedLock || storedLock) {
+      try {
+        for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+          const k = window.localStorage.key(i);
+          if (k && k.startsWith('commander_offline_qr_cache_v1_')) {
+            window.localStorage.removeItem(k);
+          }
+        }
+      } catch { /* ignore */ }
+    }
+    pairDevice({
+      venueId: staffData.venue_id,
+      tableNumber: null,
+      staffSession: staffStr,
+      kind: 'kiosk',
+    }).then((paired) => {
+      if (state.cancelled || !paired) return;
+      const minted = getDeviceCredential(staffData.venue_id, null);
+      if (!minted) return;
+      try {
+        window.localStorage.setItem(KIOSK_DEVICE_TOKEN_KEY, minted);
+        window.localStorage.setItem('commander_kiosk_locked', '1');
+      } catch { /* ignore */ }
+      setKioskDeviceToken(minted);
+      setKioskLocked(true);
+      scrubStaffStorageForLockedKiosk();
+      setStaffHeader('');
+    }).catch(() => {});
+  };
+
   useIsomorphicLayoutEffect(() => {
     setLang(getCommanderLang());
-    let cancelled = false;
+    const state = { cancelled: false };
     try {
-      const params = new URLSearchParams(window.location.search);
-      const requestedLock = params.get('lock') === '1';
-      const storedLock = window.localStorage.getItem('commander_kiosk_locked') === '1';
-      const existingDevice = readStoredKioskCredential();
-
-      if (existingDevice?.token && existingDevice?.venueId) {
-        if (existingDevice.venueName) setVenueName(existingDevice.venueName);
-        setVenueId(existingDevice.venueId);
-        setKioskDeviceToken(existingDevice.token);
-        window.localStorage.setItem(KIOSK_DEVICE_TOKEN_KEY, existingDevice.token);
-        // Active kiosk device credential ALWAYS defaults /commander/kiosk into locked kiosk mode
-        // and scrubs any residual staff session / offline QR cache from localStorage.
-        window.localStorage.setItem('commander_kiosk_locked', '1');
-        scrubStaffStorageForLockedKiosk();
-        setStaffHeader('');
-        setStaffMissing(false);
-      } else {
-        const staffStr = getStaffSession();
-        if (staffStr) {
-          const staffData = JSON.parse(staffStr);
-          if (staffData.venue_name) setVenueName(staffData.venue_name);
-          if (staffData.venue_id) {
-            setVenueId(staffData.venue_id);
-            try {
-              window.localStorage.setItem(
-                KIOSK_VENUE_META_KEY,
-                JSON.stringify({ venue_id: staffData.venue_id, venue_name: staffData.venue_name || '' })
-              );
-            } catch { /* ignore */ }
-            const existingForVenue = getDeviceCredential(staffData.venue_id, null);
-            if (existingForVenue) {
-              setKioskDeviceToken(existingForVenue);
-              window.localStorage.setItem(KIOSK_DEVICE_TOKEN_KEY, existingForVenue);
-              window.localStorage.setItem('commander_kiosk_locked', '1');
-              scrubStaffStorageForLockedKiosk();
-              setStaffHeader('');
-            } else {
-              setStaffHeader(staffStr);
-              if (requestedLock || storedLock) {
-                // Immediately scrub offline QR cache; mint kiosk device token and drop staff session.
-                try {
-                  for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
-                    const k = window.localStorage.key(i);
-                    if (k && k.startsWith('commander_offline_qr_cache_v1_')) {
-                      window.localStorage.removeItem(k);
-                    }
-                  }
-                } catch { /* ignore */ }
-              }
-              pairDevice({
-                venueId: staffData.venue_id,
-                tableNumber: null,
-                staffSession: staffStr,
-                kind: 'kiosk',
-              }).then((paired) => {
-                if (cancelled || !paired) return;
-                const minted = getDeviceCredential(staffData.venue_id, null);
-                if (!minted) return;
-                try {
-                  window.localStorage.setItem(KIOSK_DEVICE_TOKEN_KEY, minted);
-                  window.localStorage.setItem('commander_kiosk_locked', '1');
-                } catch { /* ignore */ }
-                setKioskDeviceToken(minted);
-                setKioskLocked(true);
-                scrubStaffStorageForLockedKiosk();
-                setStaffHeader('');
-              }).catch(() => {});
-            }
-          } else {
-            setStaffMissing(true);
-          }
-        } else {
-          setStaffMissing(true);
-        }
-      }
+      bootstrapKioskSession(state);
     } catch (e) {
       console.warn('[kiosk.js]', e);
       setStaffMissing(true);
     } finally {
       setSessionChecked(true);
     }
-    return () => { cancelled = true; };
+    return () => { state.cancelled = true; };
   }, []);
 
   useWakeLock();
@@ -633,7 +635,8 @@ export default function MembershipKiosk() {
         || window.localStorage.getItem(KIOSK_DEVICE_TOKEN_KEY)
         || readStoredKioskCredential()?.token
       );
-      if (params.get('lock') === '1' || (hasActiveDeviceToken && params.get('lock') !== '0')) {
+      if (params.get('lock') === '1') window.localStorage.setItem('commander_kiosk_locked', '1');
+      if (hasActiveDeviceToken && params.get('lock') !== '0') {
         window.localStorage.setItem('commander_kiosk_locked', '1');
       }
       if (params.get('mode') === 'lobby_checkin') {

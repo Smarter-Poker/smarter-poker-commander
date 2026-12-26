@@ -85,13 +85,14 @@ async function recalculateVenueTrustScore(supabase, venueId) {
   }
   if (allReviews && allReviews.length > 0) {
     const avgRating = allReviews.reduce((sum, r) => sum + Number(r.overall_rating || 0), 0) / allReviews.length;
-    noteWrite(
-      await supabase
-        .from('poker_venues')
-        .update({ trust_score: parseFloat(avgRating.toFixed(1)) })
-        .eq('id', venueId),
-      'venues/[id]/reviews:poker_venues.update'
-    );
+    const trustRes = await supabase
+      .from('poker_venues')
+      .update({ trust_score: parseFloat(avgRating.toFixed(1)) })
+      .eq('id', venueId);
+    if (trustRes?.error) {
+      console.error('[venues/reviews] trust_score update error:', trustRes.error.message || trustRes.error);
+    }
+    noteWrite(trustRes, 'venues/[id]/reviews:poker_venues.update');
   }
 }
 

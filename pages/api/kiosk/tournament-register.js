@@ -12,6 +12,7 @@
 import { registrationRefusal } from '../../../src/lib/commander/registrationWindow';
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../src/lib/commander/auth';
 import { guardKioskOrStaff } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import {
@@ -72,7 +73,9 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardKioskOrStaff(req, res, getSupabase);
+    const staff = req.headers?.['x-device-credential']
+      ? await guardKioskOrStaff(req, res, getSupabase)
+      : await guardStaff(req, res);
     if (!staff) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -147,7 +150,8 @@ export default async function handler(req, res) {
     );
     const hasVerifiedOtp = Boolean(rawPhone && phone_proof && verifyPhoneProof(rawPhone, phone_proof));
 
-    if (!isRealQr && !hasVerifiedOtp) {
+    const hasRawQrInput = qr_code !== undefined && qr_code !== null && String(qr_code).trim() !== '';
+    if ((staff?.isKioskDevice && !isRealQr && !hasVerifiedOtp) || (hasRawQrInput && !isRealQr)) {
       return res.status(403).json({
         success: false,
         code: 'QR_OR_OTP_REQUIRED',

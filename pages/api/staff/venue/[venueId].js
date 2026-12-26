@@ -115,11 +115,8 @@ export default async function handler(req, res) {
         });
       }
 
-      const rows = await attachLinkedMemberNumbers(
-        getSupabase(),
-        (staff || []).map((row) => sanitizeStaffRow(row, manager)),
-        venueId
-      );
+      const sanitizedStaff = (staff || []).map((row) => sanitizeStaffRow(row, manager));
+      const rows = await attachLinkedMemberNumbers(getSupabase(), sanitizedStaff, venueId);
 
       return res.status(200).json({
         success: true,

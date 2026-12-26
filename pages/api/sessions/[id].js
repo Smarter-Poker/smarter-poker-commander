@@ -152,7 +152,7 @@ async function vacateSessionSeatsInVenue(supabase, session, sessionId) {
 
         if (matchingSeats.length > 0) {
           const seatIds = matchingSeats.map((s) => s.id);
-          await supabase
+          const { error: vacateSeatsErr } = await supabase
             .from('commander_seats')
             .update({
               status: 'empty',
@@ -163,6 +163,9 @@ async function vacateSessionSeatsInVenue(supabase, session, sessionId) {
               session_id: null,
             })
             .in('id', seatIds);
+          if (vacateSeatsErr) {
+            console.warn('[sessions/[id]] commander_seats vacate warning:', vacateSeatsErr.message || vacateSeatsErr);
+          }
 
           const tableIdByGame = new Map(venueGames.map((g) => [String(g.id), g.table_id]));
           for (const s of matchingSeats) {
@@ -175,17 +178,22 @@ async function vacateSessionSeatsInVenue(supabase, session, sessionId) {
           }
 
           for (const gid of affectedGameIds) {
-            const { data: rem } = await supabase
+            const { data: rem, error: remErr } = await supabase
               .from('commander_seats')
               .select('id')
               .eq('game_id', gid)
               .in('status', ['occupied', 'away']);
-            if (Array.isArray(rem)) {
-              await supabase
+            if (remErr) {
+              console.warn('[sessions/[id]] remaining seats count warning:', remErr.message || remErr);
+            } else if (Array.isArray(rem)) {
+              const { error: gameCntErr } = await supabase
                 .from('commander_games')
                 .update({ current_players: rem.length })
                 .eq('id', gid)
                 .eq('venue_id', venueId);
+              if (gameCntErr) {
+                console.warn('[sessions/[id]] commander_games player count warning:', gameCntErr.message || gameCntErr);
+              }
             }
           }
         }
@@ -242,7 +250,7 @@ async function vacateSessionSeatsInVenue(supabase, session, sessionId) {
             Boolean(normName) &&
             String(ts.player_name || '').trim().toLowerCase() === normName;
           if (matchesExactSeat || matchesMember || matchesNamedSeat) {
-            await supabase
+            const { error: tsVacateErr } = await supabase
               .from('commander_table_seats')
               .update({
                 status: 'empty',
@@ -255,6 +263,9 @@ async function vacateSessionSeatsInVenue(supabase, session, sessionId) {
               .eq('venue_id', venueId)
               .eq('table_number', ts.table_number)
               .eq('seat_number', ts.seat_number);
+            if (tsVacateErr) {
+              console.warn('[sessions/[id]] commander_table_seats vacate warning:', tsVacateErr.message || tsVacateErr);
+            }
           }
         }
       }
