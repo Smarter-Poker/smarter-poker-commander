@@ -271,6 +271,7 @@ export const NAV_ROUTE_FEATURES = {
     '/commander/displays/promotions': 'tv_displays',
     '/commander/displays/leaderboard': 'tv_displays',
     '/commander/displays/combined': 'tv_displays',
+    '/commander/displays/service-queue': 'tv_displays',
     '/commander/streaming': 'tv_displays',              // charity+
     '/commander/notifications': 'promotions',            // charity+
     '/commander/announcements': 'promotions',            // charity+
@@ -282,7 +283,9 @@ export const NAV_ROUTE_FEATURES = {
 
     // ── REPORTS & SYSTEM CARD ──
     '/commander/reports': 'reports',                     // charity+
+    '/commander/enterprise': 'reports',                  // charity+
     '/commander/arena-ledger': 'reports',                // charity+
+    '/commander/reports/loss-prevention': 'reports',
     '/commander/reports/daily-summary': 'reports',
     '/commander/reports/revenue': 'reports',
     '/commander/reports/staff-activity': 'reports',

@@ -131,6 +131,7 @@ export const SENSITIVE_ROUTES = [
   '/commander/exports',            // Data exports
   '/commander/churn-prediction',   // Business intelligence
   '/commander/arena-ledger',       // Full venue financial ledger and audit CSV export
+  '/commander/enterprise',         // Multi-club chain financial and operational rollup
   '/commander/system-info',        // Device revocation and test-batch purge controls
 ];
 

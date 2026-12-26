@@ -6,10 +6,13 @@
  * Tier-gated sidebar: items show 🔒 when locked for current tier.
  * 
  * Props:
- *   title       - page title for <Head> tag
- *   children    - page content
+ *   title            - page title for <Head> tag
+ *   children         - page content
  *   renderGlobalHeader - optional renderer receiving { profileAvatar, onOpenMenu }
  *   renderAccountMenu  - optional personal account menu actions receiving { role, closeMenu }
+ *   headerExtra      - optional node or render function rendered directly above <PageHeaderSlot />
+ *   headerStatusSlot - alias for headerExtra
+ *   onChangeOwnPin   - optional callback rendering 'Change My PIN' in the slide-out menu for signed-in staff
  */
 import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
@@ -20,8 +23,9 @@ import { X, Users, Clock, Layout, Map, Bell, Trophy,
 , Printer } from 'lucide-react';
 import CommanderErrorBoundary from './CommanderErrorBoundary';
 import PageHeaderSlot from './PageHeaderSlot';
-const ThemeModeToggleLazy = lazy(() => import('./ThemeModeToggle'));
-import { isPersonalHomeHost, homeHostMenuItem, canAccessRoute, getTierConfig, getMinimumTier, hasFeature, NAV_ROUTE_FEATURES } from '../../../lib/commander/tierConfig';
+import FloorCallAlert from './FloorCallAlert';
+import ThemeModeToggle from './ThemeModeToggle';
+import { isPersonalHomeHost, homeHostMenuItem, canAccessRoute, getTierConfig, getMinimumTier, hasFeature, NAV_ROUTE_FEATURES, evaluateSubscriptionLiveShiftAccess } from '../../../lib/commander/tierConfig';
 import { saveStaffOverride, readStaffOverride, clearStaffOverride } from '../../../lib/commander/staffOverride';
 import { canRoleAccessRoute, sensitiveRootFor } from '../../../lib/commander/roleAccess';
 import { resolveRouteGate, isPublicDocOrSetupRoute, SECURITY_GATE_STORAGE_KEY, SUBSCRIPTION_UPDATED_EVENT } from '../../../lib/commander/routeGate';
@@ -37,16 +41,12 @@ import PushNotificationProvider from './PushNotificationProvider';
 import useBusBridge from '../../../lib/commander/useBusBridge';
 import dynamic from 'next/dynamic';
 import { refreshStaffSession, isStaffSessionHealthy, readAccessToken } from '../../../lib/commander/staffSession';
+import { broadcastAuthSyncEvent, subscribeAuthSyncEvents } from '../../../lib/commander/crossTabAuthSync';
+import { ClubButtonsSurface, ClubButton, ClubIconButton, ClubNavItem } from '../../club-buttons/ClubButtons';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
-// Commander-only WebP header artwork must resolve to commander.smarter.poker
-// in production even when this page is proxied through smarter.poker/commander/*.
-const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
-
-const FloorCallAlert = dynamic(() => import('./FloorCallAlert'));
 const AccountSwitcher = dynamic(() => import('./AccountSwitcher'));
-const PinLockoutHeaderPill = dynamic(() => import('../../../../../../src/components/commander/staff/PinLockoutHeaderPill'), { ssr: false });
 
 // Create the lazy type per opening so the existing error boundary's Retry
 // remounts it with a fresh import after a failed chunk request.
@@ -105,6 +105,7 @@ const NAV_ITEMS = [
 // hidden unless staff choose it on this device, and one tap brings it all back.
 const MENU_ESSENTIALS_KEY = 'commander_menu_essentials_only';
 const STAFF_LANG_KEY = 'commander_staff_lang';
+const PIN_DIGITS_REGEX = /^\d{4}$/;
 
 // club-page-reminder:start
 // Offered to whoever runs the room, on the dashboard only, at most weekly.
@@ -115,7 +116,15 @@ function shouldOfferClubPageReminder({ role, pathname, lastDismissed, now }) {
 }
 // club-page-reminder:end
 
-export default function CommanderLayout({ children, title, renderGlobalHeader, renderAccountMenu }) {
+export default function CommanderLayout({
+  children,
+  title,
+  renderGlobalHeader,
+  renderAccountMenu,
+  headerExtra,
+  headerStatusSlot,
+  onChangeOwnPin,
+}) {
   // ── Cross-tab EventBus bridge ──
   useBusBridge();
   const router = useRouter();
@@ -158,6 +167,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
   const [clubPageId, setClubPageId] = useState(null); // Set when venue has an existing club page
   const [showUpgradeModal, setShowUpgradeModal] = useState(null); // null or { label, requiredTier }
   const [currentTier, setCurrentTier] = useState('home_game');
+  const [subStatus, setSubStatus] = useState('active');
+  const [subPastDueSince, setSubPastDueSince] = useState(null);
   // False until this device has a recorded plan. A room whose plan is not
   // recorded keeps every page (never lock a paying room out on a guess).
   const [tierKnown, setTierKnown] = useState(false);
@@ -192,11 +203,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
     return () => window.removeEventListener('commander:session-expiring', handler);
   }, []);
 
-  // ── UNAUTHORIZED BANNER ──
-  // commanderFetch used to swallow every 401 and hand callers a fabricated
-  // HTTP 200, so an expired session painted a plausible but invented screen.
-  // It now passes the 401 through and announces it once; this turns that into
-  // something the floor can actually see and act on.
+  // An expired Commander session must remain visible rather than painting
+  // plausible but unauthorized empty data after commanderFetch reports a 401.
   //
   // 2026-09-03: commanderFetch now re-mints the signed staff session from the
   // live Smarter.Poker session and retries before it ever announces a 401, so
@@ -261,6 +269,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
       const sub = JSON.parse(localStorage.getItem('commander_subscription') || '{}');
       if (sub.tier) { setCurrentTier(sub.tier); setTierKnown(true); }
       else { setTierKnown(false); }
+      setSubStatus(sub.status || 'active');
+      setSubPastDueSince(sub.past_due_since || sub.updated_at || null);
     } catch (e) { console.warn('[App] Handled exception:', e); }
   };
 
@@ -331,6 +341,15 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
     // stripped, so '/commander/settings#x' matched no sensitive route and the
     // PIN gate never asked: any gated page opened by adding a hash.
     const path = router.asPath.split(/[?#]/)[0];
+    // Kiosk confinement: while a walk-up player kiosk lock is active on this
+    // browser, refuse every route outside /commander/kiosk and bounce back.
+    try {
+      if (localStorage.getItem('commander_kiosk_locked') === '1' && path !== '/commander/kiosk') {
+        blockRoute();
+        router.replace('/commander/kiosk?lock=1').catch(() => {});
+        return undefined;
+      }
+    } catch (_) { /* storage unavailable */ }
     if (path === '/commander/dashboard' || path === '/commander/login' || path === '/commander') {
       setGateStatus('allowed');
       return undefined;
@@ -340,6 +359,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
         setGateStatus('allowed');
         return undefined;
       }
+      // Keep page content AND dead-end PIN keypad hidden while redirecting
+      // unauthenticated visitors straight to sign-in with return URL preserved.
       setGateStatus('checking');
       try {
         if (path.startsWith('/commander/') && path !== '/commander/login') {
@@ -415,8 +436,9 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
           if (enabled === true) {
             try { localStorage.setItem(SECURITY_GATE_STORAGE_KEY, 'on'); } catch (_) {}
           }
-          // Only transition to blocked if still holding in 'checking'; never wipe
-          // pinInput mid-typing or re-block an unlock when already blocked.
+          // Only transition to blocked if we were still holding in 'checking';
+          // when already blocked ('sensitive_gate_on'), do not wipe pinInput
+          // mid-typing or re-block a session the operator just unlocked.
           if (verdict.status === 'checking') blockRoute();
         }
       })
@@ -430,78 +452,169 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
     };
   }, [staff, staffLoaded, router.asPath, gateSyncTick]);
 
-  // Clear any cached PIN verifications and pending card-adjustment keys when an
-  // elevated override expires or is ended manually so the lower-role terminal
-  // cannot reuse the departing manager's cached PIN window.
+  const signingOutRef = useRef(false);
+  const overrideReloadingRef = useRef(false);
+  const pinLockoutTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (pinLockoutTimerRef.current) {
+      clearTimeout(pinLockoutTimerRef.current);
+      pinLockoutTimerRef.current = null;
+    }
+  }, []);
+
   const clearOverridePinCaches = () => {
     try {
-      const prefixes = ['cmd_verified_pin_', 'commander.card_adj.', 'commander.bulk_time_credit.'];
       Object.keys(sessionStorage || {}).forEach((k) => {
-        if (prefixes.some((p) => k.startsWith(p))) sessionStorage.removeItem(k);
+        if (
+          k.startsWith('cmd_verified_pin_') ||
+          k.startsWith('commander.card_adj.') ||
+          k.startsWith('commander.bulk_time_credit.') ||
+          k.startsWith('pin_unlock_')
+        ) {
+          sessionStorage.removeItem(k);
+        }
       });
-    } catch { /* private mode */ }
+    } catch (_) { /* storage unavailable */ }
   };
 
   const hasOverrideOrCachedPins = () => {
     try {
       if (sessionStorage.getItem('commander_staff_override')) return true;
-      const prefixes = ['cmd_verified_pin_', 'commander.card_adj.', 'commander.bulk_time_credit.'];
-      return Object.keys(sessionStorage || {}).some((k) => prefixes.some((p) => k.startsWith(p)));
-    } catch {
+      return Object.keys(sessionStorage || {}).some((k) => (
+        k.startsWith('cmd_verified_pin_') ||
+        k.startsWith('commander.card_adj.') ||
+        k.startsWith('commander.bulk_time_credit.') ||
+        k.startsWith('pin_unlock_')
+      ));
+    } catch (_) {
       return false;
     }
   };
 
-  // Cross-tab logout and manager override revocation listener (loaded lazily to keep First-Load JS flat).
-  const authSyncRef = useRef(null);
-  const broadcastAuthSyncEvent = (type) => {
-    if (authSyncRef.current?.broadcastAuthSyncEvent) {
-      authSyncRef.current.broadcastAuthSyncEvent(type);
-      return;
-    }
-    import('../../../../../../src/lib/commander/crossTabAuthSync')
-      .then((mod) => mod?.broadcastAuthSyncEvent?.(type))
-      .catch(() => {});
+  const clearClientAuthAndSessionStorage = () => {
+    try {
+      localStorage.removeItem('smarter-poker-auth');
+      localStorage.removeItem('smarter-poker-auth-backup');
+      localStorage.removeItem('sp-cached-header-user');
+      localStorage.removeItem('sp-vip-status');
+      localStorage.removeItem('sp-vip-tier');
+      localStorage.removeItem('sp-vip-proof');
+      const localSensitivePrefixes = [
+        'commander_cashier_customer_snapshot:',
+        'commander_payer_ein_',
+        'commander_offline_receipts:',
+        'commander_offline_qr_cache_v1_',
+        'commander_offline_',
+        'commander_branding:',
+        'commander_closeout_',
+        'commander_colorup_denoms_',
+        'commander_schedule_targets_',
+        'commander_seat_timers_',
+        'commander_house_rules_',
+        'commander_floor_phone_',
+        'cmd_push_interval_',
+        'commander_device_club:',
+      ];
+      Object.keys(localStorage || {})
+        .filter(
+          (k) =>
+            (k.startsWith('sb-') && k.endsWith('-auth-token')) ||
+            localSensitivePrefixes.some((p) => k.startsWith(p)),
+        )
+        .forEach((k) => localStorage.removeItem(k));
+    } catch (e) { console.warn('[App] Handled exception:', e); }
+
+    [
+      'commander_staff',
+      'commander_token',
+      'commander_kiosk_locked',
+      'commander_kiosk_device_token',
+      'commander_venue',
+      'commander_subscription',
+      'commander_remember',
+      'commander_security_gate',
+      'commander_login_origin',
+      'commander_branding',
+      'commander_active_venue_id',
+      'commander_expired_recovery_ts',
+      'club_page_popup_dismissed',
+      'commander_header_portrait',
+      'commander_offline_write_queue',
+      'commander_offline_idb_queue',
+      'commander_offline_actions',
+      'commander_offline_queue',
+      'commander_offline_outbox',
+      'commander_offline_mutations',
+      'commander_conflict_bus_v1',
+      'commander_sandbox_mode',
+      'commander_venue_tz',
+    ].forEach((k) => { try { localStorage.removeItem(k); } catch { /* private mode */ } });
+
+    try {
+      const sessionSensitivePrefixes = [
+        'pin_unlock_',
+        'cmd_verified_pin_',
+        'commander.card_adj.',
+        'commander.bulk_time_credit.',
+        'commander.prepaid.',
+        'commander.membership.',
+        'cmd_cage_bank_',
+        'commander_tournament_list_',
+        'commander_op_key_',
+        'commander_director_',
+        'commander_ticket_',
+      ];
+      Object.keys(sessionStorage || {}).forEach((k) => {
+        if (sessionSensitivePrefixes.some((p) => k.startsWith(p))) sessionStorage.removeItem(k);
+      });
+      [
+        'commander_accounts_v2_cache',
+        'commander_nav_history',
+        'commander_staff_override',
+        'commander_return_url',
+        'commander_auto_bridge_ts',
+        'commander_expired_recovery_ts',
+        'commander_last_confirmed_clock',
+        'commander_starter_blueprint',
+        'commander_club_switch_notice',
+        'commander_first_party_perf_v1',
+        'sp_auth_confirmed',
+      ].forEach((k) => sessionStorage.removeItem(k));
+      sessionStorage.setItem('commander_explicit_logout', '1');
+    } catch (e) { console.warn('[App] Handled exception:', e); }
   };
 
+  // Cross-tab logout & override-end synchronization (BroadcastChannel + localStorage fallback).
   useEffect(() => {
-    let active = true;
-    let unsubscribe = () => {};
-    import('../../../../../../src/lib/commander/crossTabAuthSync')
-      .then((mod) => {
-        if (!active || !mod) return;
-        authSyncRef.current = mod;
-        unsubscribe = mod.subscribeAuthSyncEvents((evt) => {
-          if (evt?.type === 'logout') {
-            clearStaffOverride();
-            clearOverridePinCaches();
-            try { sessionStorage.setItem('commander_explicit_logout', '1'); } catch { /* private mode */ }
-            window.location.href = '/commander/login';
-            return;
-          }
-          if (evt?.type === 'override_ended' && hasOverrideOrCachedPins()) {
-            clearStaffOverride();
-            clearOverridePinCaches();
-            setOverride(null);
-            window.location.reload();
-          }
-        });
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      unsubscribe();
-    };
+    return subscribeAuthSyncEvents((evt) => {
+      if (evt?.type === 'logout') {
+        if (signingOutRef.current) return;
+        signingOutRef.current = true;
+        clearStaffOverride();
+        clearOverridePinCaches();
+        clearClientAuthAndSessionStorage();
+        setOverride(null);
+        setStaff(null);
+        window.location.href = '/commander/login';
+        return;
+      }
+
+      if (evt?.type === 'override_ended') {
+        if (overrideReloadingRef.current) return;
+        const shouldReload = hasOverrideOrCachedPins();
+        clearStaffOverride();
+        clearOverridePinCaches();
+        setOverride(null);
+        if (!shouldReload) return;
+        overrideReloadingRef.current = true;
+        window.location.reload();
+      }
+    });
   }, []);
 
-  // Live Manager PIN Lockout Alert Indicator (hidden on /commander/staff where the full banner sits).
-  const canSeeLockoutPill = gateStatus === 'allowed'
-    && /^(owner|manager|admin)$/i.test(override?.session?.role || staff?.role || '')
-    && Boolean(staff?.venue_id)
-    && router.pathname !== '/commander/staff';
-
-  // The override ends on time even if nobody touches the screen: drop it and
-  // reload, which puts the PIN gate back in front of the page.
+  // The override ends on time even if nobody touches the screen: drop it,
+  // broadcast to other tabs, and reload, which puts the PIN gate back in front of the page.
   useEffect(() => {
     if (!override?.expires_at) return undefined;
     const ms = Math.max(0, Number(override.expires_at) - Date.now());
@@ -587,52 +700,27 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
   };
 
   /**
-   * SIGN OUT — the redirect always fired; the sign-out did not.
-   *
-   * 2026-09-04, "Sign Out silently fails". The old body looked bulletproof and
-   * was not, for four reasons:
-   *
-   * 1. `try { await supabase.auth.signOut(); } catch {}` CANNOT SEE FAILURE.
-   *    GoTrue resolves with { error } instead of throwing for everything that
-   *    is not 401/403/404 — offline, 5xx, and the GoTrue 429 saturation this
-   *    repo hit on 2026-09-01. On that path it returns BEFORE _removeSession(),
-   *    so the session in localStorage survives. The catch never ran and the
-   *    return value was never read.
-   * 2. IT NEVER REMOVED THE SUPABASE SESSION ITSELF. Seven `commander_*` keys
-   *    were cleared; `smarter-poker-auth` and the `sb-*-auth-token` keys were
-   *    not. So after (1), the platform session was still on the device.
-   * 3. THE LOGIN PAGE THEN SIGNED THE USER STRAIGHT BACK IN. login.js does a
-   *    deliberate silent sign-in whenever a Supabase session exists. With the
-   *    session surviving and `commander_staff` freshly deleted, it re-minted
-   *    the staff session and bounced to the dashboard. The user saw a flash of
-   *    the login page and landed back where they started — the clearest
-   *    possible "nothing happened". `commander_explicit_logout` below tells
-   *    that page to stand down exactly once.
-   * 4. THE SERVER-SIDE PIN COOKIE OUTLIVED THE LOGOUT. `commander_admin_session`
-   *    is HttpOnly with a 30-minute TTL, so only the server can clear it, and
-   *    /api/admin/pin-logout — written for this — had no caller anywhere in the
-   *    repo. On a shared floor terminal the next person walked into
-   *    /commander/admin/* with no PIN. That is a security defect, not a
-   *    cosmetic one.
-   *
-   * The API path is /api/commander/* on purpose: next.config.js rewrites it to
-   * /api/* on this origin, and the World Hub forwards the same prefix from
-   * smarter.poker. A bare /api/* 404s when Commander is served through the hub.
+   * HARDENED SIGN OUT:
+   * 1. Revoke the HttpOnly server-side PIN cookie via /api/commander/admin/pin-logout.
+   * 2. Call supabase?.auth?.signOut() and inspect { error } (GoTrue resolves with
+   *    { error } instead of throwing on offline/5xx/429 and skips _removeSession).
+   * 3. Unconditionally remove platform auth tokens (smarter-poker-auth, backup,
+   *    sb-*-auth-token) and all Commander localStorage/sessionStorage sensitive state.
+   * 4. Set commander_explicit_logout = '1' so login.js stands down once instead of
+   *    silently re-authenticating, broadcast cross-tab logout, then best-effort purge
+   *    IndexedDB & SW caches.
    */
-  const signingOutRef = useRef(false);
   const handleLogout = async () => {
-    if (signingOutRef.current) return; // second tap while the first is in flight
+    if (signingOutRef.current) return;
     signingOutRef.current = true;
 
-    // Kill the server-side PIN grant first — it is the only piece the client
-    // cannot clear on its own, and it must die even if everything below throws.
     try {
       await fetch('/api/commander/admin/pin-logout', {
         method: 'POST',
         credentials: 'include',
         keepalive: true,
       });
-    } catch { /* best effort — the local clear below still runs */ }
+    } catch { /* best effort - local clear still runs */ }
 
     try {
       const supabase = await loadSupabase().catch(() => null);
@@ -642,99 +730,13 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
       console.warn('[CommanderLayout] signOut threw:', e?.message || e);
     }
 
-    // Local clear runs unconditionally. This — not signOut — is what makes the
-    // sign-out real.
-    try {
-      // The platform session itself, plus whatever GoTrue left behind.
-      localStorage.removeItem('smarter-poker-auth');
-      localStorage.removeItem('smarter-poker-auth-backup');
-      localStorage.removeItem('sp-cached-header-user');
-      localStorage.removeItem('sp-vip-status');
-      localStorage.removeItem('sp-vip-tier');
-      localStorage.removeItem('sp-vip-proof');
-      const localSensitivePrefixes = [
-        'commander_cashier_customer_snapshot:',
-        'commander_payer_ein_',
-        'commander_offline_receipts:',
-        'commander_closeout_',
-        'commander_colorup_denoms_',
-        'commander_schedule_targets_',
-        'commander_seat_timers_',
-        'commander_house_rules_',
-        'commander_floor_phone_',
-        'cmd_push_interval_',
-        'commander_device_club:',
-      ];
-      Object.keys(localStorage || {})
-        .filter(
-          k =>
-            (k.startsWith('sb-') && k.endsWith('-auth-token')) ||
-            localSensitivePrefixes.some(p => k.startsWith(p))
-        )
-        .forEach(k => localStorage.removeItem(k));
-    } catch (e) { console.warn('[App] Handled exception:', e); }
-
-    [
-      'commander_staff',
-      'commander_venue',
-      'commander_subscription',
-      'commander_remember',
-      'commander_security_gate',
-      'commander_login_origin',
-      'commander_branding',
-      // Left behind before: the next operator on this terminal inherited the
-      // previous one's venue and recovery state.
-      'commander_active_venue_id',
-      'commander_expired_recovery_ts',
-      'club_page_popup_dismissed',
-      'commander_header_portrait',
-      'commander_offline_write_queue',
-      'commander_offline_idb_queue',
-      'commander_conflict_bus_v1',
-      'commander_sandbox_mode',
-      'commander_venue_tz',
-    ].forEach(k => { try { localStorage.removeItem(k); } catch { /* private mode */ } });
-
-    try {
-      const sessionSensitivePrefixes = [
-        'pin_unlock_',
-        'cmd_verified_pin_',
-        'commander.card_adj.',
-        'commander.bulk_time_credit.',
-        'commander.prepaid.',
-        'commander.membership.',
-        'cmd_cage_bank_',
-        'commander_tournament_list_',
-        'commander_op_key_',
-        'commander_director_',
-        'commander_ticket_',
-      ];
-      Object.keys(sessionStorage || {}).forEach(k => {
-        if (sessionSensitivePrefixes.some(p => k.startsWith(p))) sessionStorage.removeItem(k);
-      });
-      // The Switch Account drawer read this cache before any auth check, so the
-      // next user saw the previous user's club list.
-      [
-        'commander_accounts_v2_cache',
-        'commander_nav_history',
-        'commander_staff_override',
-        'commander_return_url',
-        'commander_auto_bridge_ts',
-        'commander_expired_recovery_ts',
-        'commander_last_confirmed_clock',
-        'commander_starter_blueprint',
-        'commander_club_switch_notice',
-        'commander_first_party_perf_v1',
-        'sp_auth_confirmed',
-      ].forEach(k => sessionStorage.removeItem(k));
-      // Read once by login.js, which then deletes it. Without this the silent
-      // sign-in undoes the logout — see (3) above.
-      sessionStorage.setItem('commander_explicit_logout', '1');
-    } catch (e) { console.warn('[App] Handled exception:', e); }
+    clearStaffOverride();
+    clearOverridePinCaches();
+    clearClientAuthAndSessionStorage();
 
     broadcastAuthSyncEvent('logout');
 
-    // Purge offline mutation IndexedDB and Service Worker caches so shared
+    // Best-effort purge of offline IndexedDB and Service Worker caches so shared
     // floor tablets retain zero cage/player/venue state across shifts.
     try {
       await Promise.allSettled([
@@ -769,7 +771,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
       setPinError('Too Many Attempts - Wait 30 Seconds');
       return;
     }
-    if (!pinInput || pinInput.length !== 4) {
+    if (!PIN_DIGITS_REGEX.test(pinInput) || pinInput.length !== 4) {
       setPinError('Enter 4-Digit PIN');
       return;
     }
@@ -788,16 +790,18 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
     setPinLoading(true);
     setPinError('');
     try {
-      const rawStaffSession = typeof window !== 'undefined' ? localStorage.getItem('commander_staff') : null;
       const pinHeaders = { 'Content-Type': 'application/json' };
-      if (rawStaffSession) pinHeaders['x-staff-session'] = rawStaffSession;
+      try {
+        const rawStaff = localStorage.getItem('commander_staff');
+        if (rawStaff) pinHeaders['x-staff-session'] = rawStaff;
+      } catch (_) { /* storage unavailable */ }
       const res = await fetch('/api/commander/staff/verify-pin', {
         method: 'POST',
         headers: pinHeaders,
         body: JSON.stringify({
           venue_id: venueId,
           pin_code: pinInput,
-          ...(canRoleAccessRoute(staff?.role, router.asPath.split(/[?#]/)[0]) ? {} : { purpose: 'override' }),
+          purpose: 'override',
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -810,12 +814,19 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
         return;
       }
       if (verdict.outcome !== 'granted') {
+        setPinInput('');
         const nextAttempts = pinAttempts + 1;
         setPinAttempts(nextAttempts);
         if (nextAttempts >= 5) {
           setPinLockout(true);
           setPinError('Too Many Failed Attempts - Locked For 30 Seconds');
-          setTimeout(() => { setPinLockout(false); setPinAttempts(0); setPinError(''); }, 30000);
+          if (pinLockoutTimerRef.current) clearTimeout(pinLockoutTimerRef.current);
+          pinLockoutTimerRef.current = setTimeout(() => {
+            pinLockoutTimerRef.current = null;
+            setPinLockout(false);
+            setPinAttempts(0);
+            setPinError('');
+          }, 30000);
         } else {
           setPinError(`Invalid PIN (${5 - nextAttempts} Attempts Remaining)`);
         }
@@ -845,6 +856,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
         }
         setGateStatus('allowed');
       } else {
+        setPinInput('');
         setPinError(`Access Denied - The ${verifiedRole} Role Does Not Have Permission For This Page`);
       }
     } catch (e) {
@@ -878,6 +890,10 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
   const homeHost = isPersonalHomeHost(staff, tierKnown, currentTier);
   const currentTierLabel = currentTierConfig?.name || 'Home Game';
   const { logoUrl: clubLogoUrl } = useClubBranding();
+  const resolvedHeaderExtra = headerExtra ?? headerStatusSlot ?? null;
+  const headerExtraContent = typeof resolvedHeaderExtra === 'function'
+    ? resolvedHeaderExtra({ staff, override, gateStatus, pathname: router.pathname })
+    : resolvedHeaderExtra;
 
   return (
     <>
@@ -886,15 +902,9 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
         {title && <title>{title} | Club Commander</title>}
       </Head>
 
-      {/* 2026-11-27 (Dan: "the header and profile pic aren't the same as how
-          they are for every other global header"): same artwork as the hub
-          (images/global-header/global-header-desktop.png, byte-identical), so
-          the same geometry as World Hub UniversalHeader - an opaque black disc
-          centred on the baked ornament (r 56 of 1648x168) masks the ring, and
-          the photo's only frame is the 0.5px hairline on the slot (hub
-          GLOBAL_HEADER_PROFILE_FRAME_LAW.md). The old 7.5% box with a 58% x .78
-          slot painted an oval photo inside the visible chrome ring. */}
       <style dangerouslySetInnerHTML={{ __html: `
+        /* Fonts self-hosted via next/font CSS vars: --font-orbitron, --font-inter */
+
         .cmd-upgrade-loading {
           position: fixed; right: 16px; bottom: 16px; z-index: 10001;
           display: flex; align-items: center; gap: 12px; padding: 12px;
@@ -904,6 +914,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
           box-shadow: var(--sd-panel-depth, 0 4px 12px #0009);
         }
         .cmd-upgrade-loading button { min-height: 44px; padding: 8px 14px; }
+
+        /* ── GLOBAL COMMANDER HEADER ── */
         .cmd-global-header {
           display: flex;
           align-items: center;
@@ -963,6 +975,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
         @media (min-width: 640px) {
           .cmd-global-venue { font-size: 16px; }
         }
+
+        /* ── HAMBURGER BUTTON ── */
         .cmd-hamburger {
           background: none;
           border: none;
@@ -982,6 +996,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
           width: auto;
           display: block;
         }
+
+        /* ── BACK IMAGE BUTTON ── */
         .cmd-back-img-btn {
           background: none;
           border: none;
@@ -1000,6 +1016,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
           width: auto;
           display: block;
         }
+
+        /* ── SLIDE-OUT MENU ── */
         .cmd-menu-overlay {
           position: fixed;
           inset: 0;
@@ -1123,6 +1141,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
           letter-spacing: 0.5px;
           text-transform: uppercase;
         }
+
+        /* ── HUB BUTTON (dashboard only) ── */
         .cmd-hub-btn {
           background: none;
           border: none;
@@ -1141,15 +1161,17 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
           width: auto;
           display: block;
         }
+
+        /* ── MANAGER OVERRIDE BAR + PAGE PLAN LOCK (2026-12-07) ── */
         .cmd-override-bar {
           display: flex; align-items: center; justify-content: space-between; gap: 12px;
           flex-wrap: wrap; margin: 8px 16px 0; padding: 10px 14px; border-radius: 12px;
-          background: #0C2A4A; border: 1px solid #1054AE; color: #F2F7FF;
+          background: var(--sd-surface, #0C2A4A); border: 1px solid var(--sd-blue, #1054AE); color: var(--sd-text, #F2F7FF);
           font-size: 13px; font-weight: 700;
         }
         .cmd-override-end {
-          min-height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid #1054AE;
-          background: #040D18; color: #F2F7FF; font-weight: 700; font-size: 13px; cursor: pointer;
+          min-height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--sd-blue, #1054AE);
+          background: var(--sd-control, #040D18); color: var(--sd-text, #F2F7FF); font-weight: 700; font-size: 13px; cursor: pointer;
         }
         .cmd-plan-lock { display: flex; justify-content: center; padding: 32px 16px 48px; }
         .cmd-plan-lock__card { width: 100%; max-width: 440px; padding: 28px 24px; text-align: center; }
@@ -1157,9 +1179,11 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
           width: 56px; height: 56px; border-radius: 14px; margin: 0 auto 14px;
           display: flex; align-items: center; justify-content: center; background: #0C55C0;
         }
-        .cmd-plan-lock__title { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: #F2F7FF; }
-        .cmd-plan-lock__body { margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: #BDD0E2; }
+        .cmd-plan-lock__title { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: var(--sd-text, #F2F7FF); }
+        .cmd-plan-lock__body { margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: var(--sd-silver, #BDD0E2); }
         .cmd-plan-lock__actions { display: flex; flex-direction: column; gap: 10px; }
+
+        /* ── PIN GATE MODAL ── */
         .cmd-pin-gate-overlay {
           position: relative;
           min-height: 70vh;
@@ -1278,6 +1302,55 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
           width: 24px;
           height: 24px;
         }
+
+        /* #ClubButtons Commander mode: denser hardware, same shared material DNA. */
+        .cmd-clubbuttons .cmd-global-header {
+          background: linear-gradient(180deg, #171b20 0%, #080a0d 68%, #030405 100%);
+          border-bottom: 1px solid #777e85;
+          box-shadow: inset 0 -3px 0 #050607, 0 8px 20px rgba(0,0,0,.42);
+        }
+        .cmd-clubbuttons .cmd-hamburger,
+        .cmd-clubbuttons .cmd-hub-btn,
+        .cmd-clubbuttons .cmd-back-img-btn,
+        .cmd-clubbuttons .cmd-menu-close {
+          width: 48px;
+          min-width: 48px;
+          height: 48px;
+          padding: 12px;
+        }
+        .cmd-clubbuttons .cmd-menu-panel {
+          width: min(320px, 88vw);
+          padding: 12px 8px;
+          background: linear-gradient(145deg, #22282e 0, #080a0d 7%, #030405 92%, #171b20 100%);
+          border-right: 1px solid #a9afb5;
+          box-shadow: 16px 0 38px rgba(0,0,0,.66), inset -4px 0 0 #11151a;
+        }
+        .cmd-clubbuttons .cmd-menu-item.cb-nav-item {
+          background: var(--club-shell-nav) center / 100% 100% no-repeat;
+          border: 0;
+          min-height: 48px;
+          margin: 2px 0;
+          padding: 10px 18px;
+          color: #d7dbdf;
+        }
+        .cmd-clubbuttons .cmd-menu-item.cb-nav-item:hover,
+        .cmd-clubbuttons .cmd-menu-item.cb-nav-item.active {
+          background: var(--club-shell-nav) center / 100% 100% no-repeat;
+          color: #fff;
+        }
+        .cmd-clubbuttons .cmd-menu-item.cb-nav-item.active {
+          filter: brightness(1.12) drop-shadow(0 0 7px rgba(0,168,255,.24));
+        }
+        .cmd-clubbuttons .cmd-pin-gate-modal {
+          border-radius: 0;
+          border: 1px solid rgba(215,219,223,.58);
+          background: linear-gradient(145deg, #22282e, #050607 12% 88%, #171b20);
+          box-shadow: inset 0 0 0 4px #050607, inset 0 0 0 5px rgba(215,219,223,.28), 0 18px 56px rgba(0,0,0,.72);
+          clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 12px) 100%, 12px 100%, 0 calc(100% - 12px), 0 12px);
+        }
+
+        /* The approved desktop artwork is the single header at every width.
+           Portrait and landscape mobile only scale this complete one-row image. */
         .cmd-approved-header {
           position: sticky;
           top: 0;
@@ -1290,17 +1363,11 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
           line-height: 0;
           isolation: isolate;
         }
-        .cmd-approved-header__picture {
-          display: block;
-          width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
-          margin-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
-          aspect-ratio: 1648 / 168;
-          overflow: hidden;
-        }
         .cmd-approved-header__art {
           display: block;
-          width: 100%;
-          height: 100%;
+          width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+          height: auto;
+          margin-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
           aspect-ratio: 1648 / 168;
           object-fit: contain;
           object-position: center;
@@ -1329,7 +1396,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
           touch-action: manipulation;
         }
         .cmd-approved-header__button:focus-visible {
-          outline: 3px solid #20a9ff;
+          outline: 3px solid #f2f7ff;
           outline-offset: -3px;
           box-shadow: 0 0 0 2px #000;
         }
@@ -1337,6 +1404,14 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
         .cmd-approved-header__menu { left: 1.7%; width: 7%; }
         .cmd-approved-header__back { left: 8%; width: 12%; }
         .cmd-approved-header__hub { left: 19.1%; width: 12.9%; }
+        /* 2026-11-27 (Dan: "the header and profile pic aren't the same as how
+           they are for every other global header"): same artwork as the hub
+           (images/global-header/global-header-desktop.png, byte-identical), so
+           the same geometry as World Hub UniversalHeader - an opaque black disc
+           centred on the baked ornament (r 56 of 1648x168) masks the ring, and
+           the photo's only frame is the 0.5px hairline on the slot (hub
+           GLOBAL_HEADER_PROFILE_FRAME_LAW.md). The old 7.5% box with a 58% x .78
+           slot painted an oval photo inside the visible chrome ring. */
         .cmd-approved-header .cmd-approved-header__button { min-height: 0; }
         .cmd-approved-header__profile {
           top: 14.58%;
@@ -1354,7 +1429,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
           background: #000;
         }
         .cmd-approved-header__profile:focus-visible {
-          background: radial-gradient(closest-side, rgba(16, 84, 174, 0.32), rgba(16, 84, 174, 0) 78%), #000;
+          background: radial-gradient(closest-side, rgba(54, 186, 255, 0.32), rgba(54, 186, 255, 0) 78%), #000;
         }
         .cmd-approved-header__wallet { left: 73.2%; width: 7.1%; }
         .cmd-approved-header__vip { left: 79.9%; width: 6.5%; }
@@ -1402,19 +1477,23 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
         }
       ` }} />
 
+      <ClubButtonsSurface mode="commander" className="cmd-clubbuttons">
       <CommanderErrorBoundary>
-
         {typeof renderGlobalHeader === 'function' ? renderGlobalHeader({
           profileAvatar,
           onOpenMenu: () => setMenuOpen(true),
         }) : (
         <header className="cmd-approved-header" data-artwork="approved-global-header">
-        {/* 2026-11-28: the same approved artwork as WebP (41 KB at 1648w, 16 KB at 824w,
-            against 302 KB of PNG); the PNG stays as the fallback source. */}
-        <picture className="cmd-approved-header__picture">
-          <source type="image/webp" srcSet={`${ASSET_PREFIX}/images/global-header/global-header-824.webp 824w, ${ASSET_PREFIX}/images/global-header/global-header-desktop.webp 1648w`} sizes="100vw" />
-          <img src={`${ASSET_PREFIX}/images/global-header/global-header-desktop.png`} alt="" width="1648" height="168" className="cmd-approved-header__art" aria-hidden="true" fetchpriority="high" decoding="sync" />
-        </picture>
+          <img
+            src="/images/global-header/global-header-desktop.png"
+            alt=""
+            width="1648"
+            height="168"
+            className="cmd-approved-header__art"
+            aria-hidden="true"
+            fetchpriority="high"
+            decoding="sync"
+          />
           <div className="cmd-approved-header__controls">
             <button type="button" className="cmd-approved-header__button cmd-approved-header__menu" onClick={() => setMenuOpen(true)} aria-label="Open Menu" />
             <button type="button" className="cmd-approved-header__button cmd-approved-header__back" onClick={() => router.back()} aria-label="Go Back" />
@@ -1438,6 +1517,47 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
         )}
 
         {/* ── GLOBAL HEADER BAR ── */}
+        {/* ── 72-HOUR LIVE-SHIFT BILLING GRACE BANNER ── */}
+        {(() => {
+          const shiftBilling = evaluateSubscriptionLiveShiftAccess({
+            subscriptionStatus: subStatus,
+            pastDueSince: subPastDueSince,
+            route: router.pathname,
+          });
+          if (!shiftBilling.showBillingBanner) return null;
+          const hrsLeft = Math.max(0, Math.ceil((shiftBilling.graceRemainingMs || 0) / 3600000));
+          const canManageBilling = /^(owner|manager|admin)$/i.test(staff?.role || '');
+          return (
+            <div
+              className="cmd-status-banner"
+              data-testid="live-shift-billing-grace-banner"
+              style={{
+                background: 'var(--sd-navy, #102238)',
+                borderBottom: '1px solid var(--sd-line, #445e77)',
+                padding: '8px 16px',
+                display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'space-between', flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <AlertTriangle size={16} style={{ color: 'var(--sd-danger-ink, #EF4444)', flexShrink: 0 }} />
+                <span style={{ fontSize: 12, color: 'var(--sd-text, #F2F7FF)', fontWeight: 600 }}>
+                  {shiftBilling.inGrace
+                    ? `Subscription Past Due - 72h Live-Shift Protection Active (${hrsLeft}h Remaining). Cashier, Tournaments, And Close-Day Stay Open.`
+                    : 'Subscription Renewal Required - Protected Live-Shift Surfaces Remain Accessible Until Shift Close.'}
+                </span>
+              </div>
+              {canManageBilling && (
+                <ClubButton
+                  compact
+                  onClick={() => router.push('/commander/settings?tab=subscription')}
+                >
+                  Update Billing
+                </ClubButton>
+              )}
+            </div>
+          );
+        })()}
+
         {/* ── OFFLINE DETECTION BANNER ── */}
         {isOffline && (
           <div className="cmd-status-banner cmd-status-banner--danger" data-offline-banner="" style={{
@@ -1467,15 +1587,13 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
                 Your Session Is Not Valid For This Data. Some Panels May Be Empty.
               </span>
             </div>
-            <button
+            <ClubButton
+              variant="danger"
+              compact
               onClick={() => { window.location.href = '/commander/login?expired=1'; }}
-              style={{
-                background: '#DC2626', color: '#fff', border: 'none', borderRadius: 6,
-                padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-              }}
             >
               Sign In Again
-            </button>
+            </ClubButton>
           </div>
         )}
 
@@ -1508,7 +1626,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
               <div className="cmd-menu-header">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   {clubLogoUrl ? (
-                    <div style={{
+                    <div className="cmd-menu-logo-frame" style={{
                       width: 28, height: 28, borderRadius: 6, overflow: 'hidden',
                       border: '1px solid rgba(255,255,255,0.15)', flexShrink: 0,
                     }}>
@@ -1517,9 +1635,9 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
                   ) : null}
                   <span className="cmd-menu-header-text">{venueName}</span>
                 </div>
-                <button className="cmd-menu-close" onClick={() => setMenuOpen(false)}>
+                <ClubIconButton label="Close Menu" className="cmd-menu-close" onClick={() => setMenuOpen(false)}>
                   <X size={18} />
-                </button>
+                </ClubIconButton>
               </div>
               {/* Tier badge */}
               {tierKnown && (
@@ -1527,15 +1645,16 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
                   {currentTierLabel} Plan
                 </div>
               )}
-              <Suspense fallback={null}><ThemeModeToggleLazy /></Suspense>
+              <ThemeModeToggle />
               <AccountSwitcher />
-              <button
+              <ClubNavItem
                 className="cmd-menu-item"
                 style={{ color: 'var(--sd-text, #F2F7FF)', fontWeight: 600 }}
                 onClick={() => { setMenuOpen(false); router.push('/hub'); }}
+                icon={<Globe size={18} />}
               >
-                <Globe size={18} /> Back To Hub
-              </button>
+                Back To Hub
+              </ClubNavItem>
               <div className="cmd-menu-divider" />
               {NAV_ITEMS.map((item, idx) => {
                 if (homeHost && !homeHostMenuItem(item.href)) return null;
@@ -1549,18 +1668,20 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
                 if (isRoleBlocked) return null; // Don't show in menu at all
                 if (!homeHost) if (essentialsOnly && !item.essential && !isActive) return null;
                 return (
-                  <button
+                  <ClubNavItem
                     key={item.href}
                     className={`cmd-menu-item ${isActive ? 'active' : ''} ${isLocked ? 'locked' : ''}`}
                     onClick={() => handleNavClick(item)}
+                    active={isActive}
+                    icon={<Icon size={18} />}
                   >
-                    <Icon size={18} /> {item.label}
+                    {item.label}
                     {isLocked && (
                       <span className="cmd-menu-lock-badge">
                         <Lock size={12} /> Upgrade
                       </span>
                     )}
-                  </button>
+                  </ClubNavItem>
                 );
               })}
               {staff?.role && typeof renderAccountMenu === 'function' && renderAccountMenu({
@@ -1568,16 +1689,21 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
                 closeMenu: () => setMenuOpen(false),
               })}
               <div className="cmd-menu-divider" />
-              {!homeHost && <button type="button" className="cmd-menu-item" onClick={toggleEssentialsOnly}>
-                <Layout size={18} />
+              {!homeHost && <ClubNavItem
+                className="cmd-menu-item"
+                onClick={toggleEssentialsOnly}
+                icon={<Layout size={18} />}
+              >
                 {essentialsOnly ? 'Show All Screens' : 'Show Essentials Only'}
-              </button>}
-              <button type="button" className="cmd-menu-item" onClick={toggleStaffLang}>
-                <Globe size={18} />
+              </ClubNavItem>}
+              <ClubNavItem
+                onClick={toggleStaffLang}
+                icon={<Globe size={18} />}
+              >
                 <span data-no-translate="true">{staffLang === 'es' ? 'English' : 'Español'}</span>
-              </button>
+              </ClubNavItem>
               {/* Dynamic Club Page Link */}
-              {homeHost ? <a className="cmd-menu-item" href="https://smarter.poker/hub/commander/home-games"><Globe size={18} /> My Home Games</a> : <button
+              {homeHost ? <a className="cmd-menu-item" href="https://smarter.poker/hub/commander/home-games"><Globe size={18} /> My Home Games</a> : <ClubNavItem
                 className="cmd-menu-item"
                 style={{ color: 'var(--sd-text, #F2F7FF)', fontWeight: 600 }}
                 onClick={() => {
@@ -1588,13 +1714,30 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
                     window.location.href = '/hub/social-media?createPage=true';
                   }
                 }}
+                icon={clubPageId ? <Globe size={18} /> : <FileText size={18} />}
               >
-                {clubPageId ? <Globe size={18} /> : <FileText size={18} />}
                 {clubPageId ? 'My Club Page' : 'Create Club Page'}
-              </button>}
-              <button className="cmd-menu-item danger" onClick={handleLogout}>
-                <LogOut size={18} /> Sign Out
-              </button>
+              </ClubNavItem>}
+              {typeof onChangeOwnPin === 'function' && staff && (
+                <ClubNavItem
+                  className={override ? 'cmd-menu-item locked' : 'cmd-menu-item'}
+                  data-testid="cmd-change-own-pin-btn"
+                  disabled={Boolean(override)}
+                  aria-disabled={override ? 'true' : undefined}
+                  title={override ? 'End Manager Override To Change Your PIN' : 'Change My PIN'}
+                  onClick={() => {
+                    if (override) return;
+                    setMenuOpen(false);
+                    onChangeOwnPin(staff);
+                  }}
+                  icon={<Lock size={18} />}
+                >
+                  {override ? 'Change My PIN (End Override First)' : 'Change My PIN'}
+                </ClubNavItem>
+              )}
+              <ClubNavItem className="cmd-menu-item danger" onClick={handleLogout} icon={<LogOut size={18} />}>
+                Sign Out
+              </ClubNavItem>
             </div>
           </>
         )}
@@ -1612,25 +1755,40 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
           />
         )}
 
-        {/* ── CLUB PAGE CREATION POPUP (#SMARTERDESIGN, 2026-11-27) ── */}
+        {/* ── CLUB PAGE CREATION POPUP ── */}
         {showClubPagePopup && !homeHost && (
-          <div className="cmd-clubpage" role="presentation">
-            <div className="cmd-clubpage__scrim" onClick={dismissClubPagePopup} />
-            <div className="sd-panel cmd-clubpage__card" role="dialog" aria-modal="true" aria-labelledby="cmd-clubpage-title">
-              <div className="cmd-clubpage__icon" aria-hidden="true">
+          <div style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div onClick={dismissClubPagePopup} style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.7)' }} />
+            <div className="cmd-club-page-modal" style={{
+              position: 'relative', background: 'var(--sd-surface, linear-gradient(135deg, #0f0f0f 0%, #1a1a2e 100%))',
+              borderRadius: 16, width: '90%', maxWidth: 440, padding: 28,
+              boxShadow: '0 12px 48px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.1)',
+              border: '2px solid var(--sd-border, rgba(255,255,255,0.12))'
+            }}>
+              {/* Header icon */}
+              <div style={{ width: 56, height: 56, borderRadius: 14, background: 'linear-gradient(135deg, #1054AE, #1054AE)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2">
                   <rect x="2" y="3" width="20" height="18" rx="2" />
                   <path d="M8 21V3" />
                   <path d="M16 3v18" />
                 </svg>
               </div>
-              <h2 id="cmd-clubpage-title" className="cmd-clubpage__title">Create Your Club Page</h2>
-              <p className="cmd-clubpage__body">
-                Set Up A Public Page For <strong>{venueName}</strong> On Smarter.Poker Social. Attract New Players And Keep Your Regulars Updated.
+              <h2 style={{ margin: '0 0 6px', fontSize: 20, fontWeight: 800, color: 'var(--sd-text, #fff)', textAlign: 'center', fontFamily: 'Inter, sans-serif' }}>Create Your Club Page</h2>
+              <p style={{ margin: '0 0 20px', fontSize: 14, color: 'var(--sd-silver, #999)', textAlign: 'center', lineHeight: 1.5, fontFamily: 'Inter, sans-serif' }}>
+                Set up a public page for <strong style={{ color: 'var(--sd-text, #ddd)' }}>{venueName}</strong> on Smarter.Poker Social. Attract new players and keep your regulars updated.
               </p>
-              <div className="cmd-clubpage__actions">
-                <button type="button" className="sd-button sd-primary" onClick={() => { dismissClubPagePopup(); window.location.href = '/hub/social-media?createPage=true'; }}>Create Club Page</button>
-                <button type="button" className="sd-button" onClick={dismissClubPagePopup}>Remind Me Later</button>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <button onClick={() => { dismissClubPagePopup(); window.location.href = '/hub/social-media?createPage=true'; }} style={{
+                  padding: '12px 24px', borderRadius: 10, border: 'none',
+                  background: 'linear-gradient(135deg, #1054AE, #1054AE)', color: '#fff',
+                  fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'Inter, sans-serif',
+                  boxShadow: '0 4px 16px rgba(16, 84, 174,0.4)'
+                }}>Create Club Page</button>
+                <button onClick={dismissClubPagePopup} style={{
+                  padding: '10px 20px', borderRadius: 10, border: '2px solid var(--sd-border, rgba(255,255,255,0.15))',
+                  background: 'transparent', color: 'var(--sd-silver, #888)',
+                  fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'Inter, sans-serif'
+                }}>Remind Me Later</button>
               </div>
             </div>
           </div>
@@ -1646,11 +1804,13 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
               <h2 className="cmd-pin-gate-title">Access Restricted</h2>
               <p className="cmd-pin-gate-subtitle">
                 This Page Requires Elevated Permissions.<br />
-                Enter An Authorized PIN To Continue.
+                Enter An Authorized 4-Digit PIN To Continue.
               </p>
               <input
                 type="password"
                 inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="off"
                 maxLength={4}
                 className="cmd-pin-gate-input"
                 placeholder="• • • •"
@@ -1663,19 +1823,21 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
                 autoFocus
               />
               {pinError && <div className="cmd-pin-gate-error">{pinError}</div>}
-              <button
+              <ClubButton
                 className="cmd-pin-gate-btn"
                 onClick={handlePinSubmit}
                 disabled={pinLoading || pinInput.length !== 4}
+                loading={pinLoading}
               >
-                {pinLoading ? 'Verifying...' : 'Unlock'}
-              </button>
-              <button
+                Unlock
+              </ClubButton>
+              <ClubButton
                 className="cmd-pin-gate-back"
+                variant="secondary"
                 onClick={returnFromGate}
               >
                 ← Back
-              </button>
+              </ClubButton>
             </div>
           </div>
         )}
@@ -1687,7 +1849,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
         {gateStatus !== 'allowed' ? null : (
           <PushNotificationProvider>
             <CommanderEffectsProvider>
-              {canSeeLockoutPill && <PinLockoutHeaderPill venueId={staff.venue_id} />}
+              {headerExtraContent}
               {/* #SMARTERDESIGN page image header (2026-11-27), filled by the app. */}
               <PageHeaderSlot title={title} />
               {override && (
@@ -1721,6 +1883,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
           </PushNotificationProvider>
         )}
       </CommanderErrorBoundary>
+      </ClubButtonsSurface>
     </>
   );
 }
