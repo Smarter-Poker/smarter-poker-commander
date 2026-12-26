@@ -27,7 +27,7 @@
  */
 import { notifySeatTables } from '../../../../src/lib/commander/seatTableSync';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../../src/lib/commander/auth';
+import { guardStaff, verifyPin } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { enqueuePrintJob } from '../../../../src/lib/commander/printQueue';
@@ -38,7 +38,9 @@ import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { frozenDayClockState } from '../../../../src/lib/commander/dayClock';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { denyNonDirector, denyTableStaff, isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { hasRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { resolveApprovingStaff } from '../../../../src/lib/commander/dualCustody';
 import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 import { auditChipsInPlay } from '../../../../src/lib/commander/tournamentAnalytics';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
@@ -244,10 +246,89 @@ async function handleBagPhotoProof(req, res, tournamentId) {
   const venueScopeActor = caller.access === 'staff' ? caller.staff : { venue_id: caller.venueId };
   if (denyCrossVenue(res, venueScopeActor, tournament)) return;
 
+  if (caller.access === 'staff' && denyTableStaff(res, caller.staff)) {
+    return;
+  }
+
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const proofObj = (body.bag_photo_proof && typeof body.bag_photo_proof === 'object' && !Array.isArray(body.bag_photo_proof))
     ? body.bag_photo_proof
     : {};
+
+  // Server-side verification of optional distinct second staff credential / PIN.
+  // Client-supplied `dual_pin_verified` is NEVER trusted.
+  let dualPinVerified = false;
+  let secondApproverId = null;
+  const hasOverrideCredential = Boolean(req?.headers?.['x-staff-override'] || body.override_staff_session);
+  const rawSecondPin = body.second_staff_pin
+    ?? proofObj.second_staff_pin
+    ?? body.verifier_pin
+    ?? proofObj.verifier_pin
+    ?? body.manager_pin
+    ?? proofObj.manager_pin;
+  const hasSecondPin = rawSecondPin !== undefined && rawSecondPin !== null && String(rawSecondPin).trim() !== '';
+
+  if (hasOverrideCredential) {
+    const terminalContext = caller.access === 'staff' ? caller.staff : { venue_id: tournament.venue_id };
+    const approving = await resolveApprovingStaff(req, terminalContext);
+    if (approving.error || !approving.overrideUsed || !approving.staff || approving.staff.is_active === false) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'INVALID_SECOND_STAFF_PIN',
+          message: approving.error?.message || 'Second Staff Override Session Could Not Be Verified',
+        },
+      });
+    }
+    if (String(approving.staff.venue_id) !== String(tournament.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'WRONG_VENUE', message: 'Second Staff Member Is Not Authorized For This Venue' },
+      });
+    }
+    const primaryIdentity = caller.access === 'staff' ? (caller.staff?.id || caller.staff?.user_id || null) : null;
+    const secondaryIdentity = approving.staff.id || approving.staff.user_id || null;
+    if (primaryIdentity && secondaryIdentity && String(primaryIdentity) === String(secondaryIdentity)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'DISTINCT_STAFF_REQUIRED', message: 'Dual Verification Requires A Distinct Second Staff Member' },
+      });
+    }
+    if (['cashier', 'security'].includes(String(approving.staff.role || '').toLowerCase())) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Second Staff Verifier Must Hold Floor, Director, Or Table Authority' },
+      });
+    }
+    dualPinVerified = true;
+    secondApproverId = secondaryIdentity;
+  } else if (hasSecondPin) {
+    const cleanPin = String(rawSecondPin).trim();
+    const pinStaff = /^\d{4,12}$/.test(cleanPin) ? await verifyPin(tournament.venue_id, cleanPin) : null;
+    if (!pinStaff || pinStaff.is_active === false || String(pinStaff.venue_id) !== String(tournament.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'INVALID_SECOND_STAFF_PIN',
+          message: 'Second Staff PIN Did Not Match An Active Staff Member At This Venue',
+        },
+      });
+    }
+    if (caller.access === 'staff' && caller.staff?.id && String(pinStaff.id) === String(caller.staff.id)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'DISTINCT_STAFF_REQUIRED', message: 'Dual Verification Requires A Distinct Second Staff Member' },
+      });
+    }
+    if (['cashier', 'security'].includes(String(pinStaff.role || '').toLowerCase())) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Second Staff Verifier Must Hold Floor, Director, Or Table Authority' },
+      });
+    }
+    dualPinVerified = true;
+    secondApproverId = pinStaff.id || null;
+  }
 
   const rawTableNum = body.table_number ?? proofObj.table_number;
   if (caller.access === 'device' && rawTableNum !== undefined && rawTableNum !== null && rawTableNum !== '') {
@@ -300,8 +381,28 @@ async function handleBagPhotoProof(req, res, tournamentId) {
   const bagSealNumber = rawSeal !== undefined && rawSeal !== null && String(rawSeal).trim()
     ? String(rawSeal).trim().slice(0, 80)
     : null;
-  const rawVerifiedChips = body.verified_chips ?? proofObj.verified_chips ?? body.chip_count ?? proofObj.chip_count;
+  const rawVerifiedChips = body.verified_chips
+    ?? proofObj.verified_chips
+    ?? body.chip_count
+    ?? proofObj.chip_count
+    ?? body.current_chips
+    ?? proofObj.current_chips
+    ?? body.chips
+    ?? proofObj.chips;
   const hasExplicitChips = rawVerifiedChips !== undefined && rawVerifiedChips !== null && rawVerifiedChips !== '';
+
+  const isDirectorCaller = caller.access === 'staff'
+    && (isTournamentDirector(caller.staff) || hasRole(caller.staff, SUPERVISOR_ROLES));
+  if (hasExplicitChips && !isDirectorCaller && !dualPinVerified) {
+    return res.status(403).json({
+      success: false,
+      error: {
+        code: 'DUAL_PIN_REQUIRED',
+        message: 'Updating Authoritative Bag Chip Counts Requires Tournament Director Authority Or A Paired Tablet With A Verified Second Staff PIN',
+      },
+    });
+  }
+
   const parsedChips = hasExplicitChips ? Number(rawVerifiedChips) : Number(entry.current_chips || 0);
   if (hasExplicitChips && (!Number.isFinite(parsedChips) || parsedChips < 0)) {
     return res.status(400).json({
@@ -324,10 +425,6 @@ async function handleBagPhotoProof(req, res, tournamentId) {
   const playerPinConfirm = Boolean(
     body.player_pin_confirm ?? proofObj.player_pin_confirm ?? body.player_confirmed ?? proofObj.player_confirmed
   );
-  const explicitDualPin = body.dual_pin_verified ?? proofObj.dual_pin_verified;
-  const dualPinVerified = explicitDualPin !== undefined
-    ? Boolean(explicitDualPin)
-    : Boolean(dealerBadge && playerPinConfirm);
 
   const capturedAt = new Date().toISOString();
   const prevMeta = (entry.metadata && typeof entry.metadata === 'object' && !Array.isArray(entry.metadata))
@@ -348,6 +445,7 @@ async function handleBagPhotoProof(req, res, tournamentId) {
     player_pin_confirm: playerPinConfirm,
     player_confirmed: playerPinConfirm,
     dual_pin_verified: dualPinVerified,
+    ...(secondApproverId ? { second_verifier_staff_id: secondApproverId } : {}),
     captured_at: capturedAt,
     verified_by: caller.access === 'staff' ? (caller.staff?.id || 'staff') : `tablet:${caller.tableNumber}`,
   };

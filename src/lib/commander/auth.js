@@ -1156,7 +1156,13 @@ function evaluatePinStaffClaims(staffRow, sessionData) {
     }
   }
 
+  if (sessionData.override === true) {
+    staff.override = true;
+  }
   const receiptAuthorization = receiptAuthorizationClaim(sessionData);
+  if (receiptAuthorization) {
+    staff.receipt_auth = receiptAuthorization;
+  }
   return receiptAuthorization ? { staff, receiptAuthorization } : { staff };
 }
 

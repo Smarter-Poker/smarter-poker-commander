@@ -4,7 +4,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
-import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { denyUnlessRole } from '../../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -19,6 +19,7 @@ import {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_FORMATS = new Set(['json', 'html', 'iris_csv', 'tax_form_html']);
+const CLOSEOUT_TAX_ROLES = ['owner', 'manager', 'admin', 'gm', 'cashier'];
 
 let _supabase = null;
 function getSupabase() {
@@ -48,7 +49,7 @@ export default async function handler(req, res) {
 
     const guard = await guardStaff(req, res);
     if (!guard) return;
-    if (denyUnlessRole(res, guard, SUPERVISOR_ROLES, 'Viewing Freeroll Closeout Packet')) return;
+    if (denyUnlessRole(res, guard, CLOSEOUT_TAX_ROLES, 'Viewing Freeroll Regulatory Closeout And Tax Exports')) return;
 
     const freerollId = req.query?.id;
     if (!freerollId || typeof freerollId !== 'string' || !UUID_RE.test(freerollId)) {

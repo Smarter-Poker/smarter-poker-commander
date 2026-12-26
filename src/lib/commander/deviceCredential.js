@@ -891,6 +891,52 @@ export async function guardStaffOrTvRead(req, res, supabaseOrGetter, { allowKind
 }
 
 /**
+ * Guard for walk-up Player Kiosk routes (`/api/kiosk/*`).
+ * Accepts EITHER a paired kiosk floor credential (`x-device-credential` with
+ * `kind === 'kiosk'`, verified against live/cached room revocation state) OR
+ * an active signed `x-staff-session`.
+ *
+ * Returns a caller object carrying `venue_id` (compatible with `denyCrossVenue`)
+ * and `isKioskDevice: true` when authenticated via device credential, or `null`
+ * after sending 401/403/503.
+ */
+export async function guardKioskOrStaff(req, res, supabaseOrGetter) {
+  if (res && typeof res.setHeader === 'function' && !res.headersSent) {
+    res.setHeader('Cache-Control', 'private, no-store');
+  }
+  const token = headerValue(req, DEVICE_CREDENTIAL_HEADER);
+  if (!token) {
+    const staff = await guardStaff(req, res);
+    return staff || null;
+  }
+
+  const caller = await resolveFloorCaller(req, supabaseOrGetter);
+  if (caller.kind === 'staff') return caller.staff;
+  if (caller.kind === 'error') {
+    res.status(caller.error.status).json({ success: false, error: caller.error });
+    return null;
+  }
+  if (caller.kind === 'device') {
+    if (caller.device.kind !== 'kiosk') {
+      res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'A Paired Player Kiosk Credential Is Required' },
+      });
+      return null;
+    }
+    return {
+      id: `kiosk:${caller.device.pairing_id}`,
+      venue_id: caller.device.venue_id,
+      role: 'kiosk_device',
+      isKioskDevice: true,
+      device: caller.device,
+    };
+  }
+  const staff = await guardStaff(req, res);
+  return staff || null;
+}
+
+/**
  * Privacy-safe display name: "First L." from a stored full name, a single
  * name as is, "Player" when there is none. The same rule the TV feed
  * (displays/[deviceId]/content.js) and the public waitlist already apply.
@@ -933,6 +979,7 @@ const deviceCredential = {
   revokeSingleDeviceCredential,
   resolveFloorCaller,
   guardStaffOrTvRead,
+  guardKioskOrStaff,
   shortDisplayName,
 };
 export default deviceCredential;

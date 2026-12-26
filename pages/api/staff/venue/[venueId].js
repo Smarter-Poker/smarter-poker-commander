@@ -20,11 +20,25 @@ function getSupabase() {
     return _supabase;
 }
 
-function sanitizeStaffRow(row) {
+function isCallerOwnStaffRow(row, callerStaff) {
+  if (!row || !callerStaff) return false;
+  if (callerStaff.id && row.id && String(row.id) === String(callerStaff.id)) return true;
+  const callerUid = callerStaff.user_id || callerStaff.linked_user_id || null;
+  if (!callerUid) return false;
+  return (
+    (row.user_id && String(row.user_id) === String(callerUid))
+    || (row.linked_user_id && String(row.linked_user_id) === String(callerUid))
+  );
+}
+
+function sanitizeStaffRow(row, callerStaff = null) {
   if (!row || typeof row !== 'object') return row;
-  const { pin_code, pin_hash, ...rest } = row;
+  const { pin_code, pin_hash, qr_code, ...rest } = row;
+  const includeQr = isCallerOwnStaffRow(row, callerStaff);
   return {
     ...rest,
+    ...(includeQr && qr_code ? { qr_code } : {}),
+    has_qr: Boolean(qr_code),
     has_pin: Boolean(pin_hash || pin_code),
   };
 }
@@ -101,7 +115,11 @@ export default async function handler(req, res) {
         });
       }
 
-      const rows = await attachLinkedMemberNumbers(getSupabase(), (staff || []).map(sanitizeStaffRow), venueId);
+      const rows = await attachLinkedMemberNumbers(
+        getSupabase(),
+        (staff || []).map((row) => sanitizeStaffRow(row, manager)),
+        venueId
+      );
 
       return res.status(200).json({
         success: true,

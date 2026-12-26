@@ -45,11 +45,24 @@ function getSupabase() {
 
 const VALID_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'cashier', 'brush', 'dealer', 'security'];
 
-function sanitizeStaffRow(row, hadPin = false) {
+function isCallerOwnStaffRow(row, callerStaff) {
+  if (!row || !callerStaff) return false;
+  if (callerStaff.id && row.id && String(row.id) === String(callerStaff.id)) return true;
+  const callerUid = callerStaff.user_id || callerStaff.linked_user_id || null;
+  if (!callerUid) return false;
+  return (
+    (row.user_id && String(row.user_id) === String(callerUid))
+    || (row.linked_user_id && String(row.linked_user_id) === String(callerUid))
+  );
+}
+
+function sanitizeStaffRow(row, hadPin = false, { includeQr = false } = {}) {
   if (!row || typeof row !== 'object') return row;
-  const { pin_code, pin_hash, ...rest } = row;
+  const { pin_code, pin_hash, qr_code, ...rest } = row;
   return {
     ...rest,
+    ...(includeQr && qr_code ? { qr_code } : {}),
+    has_qr: Boolean(qr_code),
     has_pin: Boolean(pin_hash || pin_code || hadPin),
   };
 }
@@ -130,7 +143,9 @@ async function handleGet(req, res) {
       });
     }
 
-    const staffRows = (Array.isArray(staff) ? staff : []).map((row) => sanitizeStaffRow(row));
+    const staffRows = (Array.isArray(staff) ? staff : []).map((row) =>
+      sanitizeStaffRow(row, false, { includeQr: isCallerOwnStaffRow(row, authResult.staff) })
+    );
     const enriched = await attachLinkedMemberNumbers(getSupabase(), staffRows, venue_id);
 
     return res.status(200).json({
@@ -156,6 +171,12 @@ async function handlePost(req, res) {
       return res.status(authResult.error.status).json({
         success: false,
         error: { code: authResult.error.code, message: authResult.error.message }
+      });
+    }
+    if (authResult.staff?.override === true) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'OVERRIDE_NOT_PERMITTED', message: 'Temporary Override Sessions Cannot Create Staff Or Issue Passes' }
       });
     }
     // Staff and role changes (PIN resets included) ask for the second factor
@@ -548,9 +569,12 @@ async function handlePost(req, res) {
       });
     }
 
+    const canReceiveQr =
+      String(authResult.staff?.role || '').toLowerCase() === 'owner'
+      || isCallerOwnStaffRow(staff, authResult.staff);
     return res.status(201).json({
       success: true,
-      data: { staff: sanitizeStaffRow(staff, Boolean(cleanPin)) }
+      data: { staff: sanitizeStaffRow(staff, Boolean(cleanPin), { includeQr: canReceiveQr }) }
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
@@ -580,6 +604,12 @@ async function handlePatch(req, res) {
         error: { code: authResult.error.code, message: authResult.error.message },
       });
     }
+    if (authResult.staff?.override === true) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'OVERRIDE_NOT_PERMITTED', message: 'Temporary Override Sessions Cannot Rotate Staff Badges' },
+      });
+    }
     if (!(await guardStaffSecondFactor(req, res, authResult.staff))) return undefined;
 
     const staffId = String(body.staff_id || body.id || '').trim();
@@ -593,7 +623,7 @@ async function handlePatch(req, res) {
 
     const { data: existing, error: readErr } = await getSupabase()
       .from('commander_staff')
-      .select('id, venue_id, display_name, qr_code')
+      .select('id, venue_id, role, user_id, linked_user_id, display_name, qr_code')
       .eq('id', staffId)
       .eq('venue_id', venueId)
       .maybeSingle();
@@ -602,6 +632,12 @@ async function handlePatch(req, res) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Staff Member Not Found At This Venue' },
+      });
+    }
+    if (String(existing.role || '').toLowerCase() === 'owner' && String(authResult.staff?.role || '').toLowerCase() !== 'owner') {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Only Owners Can Rotate An Owner Badge QR' },
       });
     }
 
@@ -633,12 +669,16 @@ async function handlePatch(req, res) {
       }
     ).catch(() => {});
 
+    const canReceiveQr =
+      String(authResult.staff?.role || '').toLowerCase() === 'owner'
+      || isCallerOwnStaffRow(existing, authResult.staff);
     return res.status(200).json({
       success: true,
       data: {
         id: updated?.id || existing.id,
         display_name: updated?.display_name || existing.display_name,
-        qr_code: updated?.qr_code || nextQr,
+        has_qr: true,
+        ...(canReceiveQr ? { qr_code: updated?.qr_code || nextQr } : {}),
       },
     });
   } catch (error) {

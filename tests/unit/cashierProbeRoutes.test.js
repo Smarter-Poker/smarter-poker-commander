@@ -37,6 +37,11 @@ vi.mock('../../src/lib/commander/ctrTracking', async (orig) => ({
   ...await orig(),
   runNightlyCtrTracking: vi.fn(async () => { ctr.calls += 1; return ctr.result; }),
 }));
+const rollup = { result: null, calls: 0, deps: null };
+vi.mock('../../src/lib/commander/dailyAnalyticsRollup', async (orig) => ({
+  ...await orig(),
+  runNightlyAnalyticsRollup: vi.fn(async (_db, deps) => { rollup.calls += 1; rollup.deps = deps; return rollup.result; }),
+}));
 const db = { inserts: [] };
 vi.mock('../../src/lib/supabaseServerClient', () => ({
   createClient: () => ({
@@ -65,6 +70,8 @@ beforeEach(() => {
   recon.report = { ok: true, venues_seen: 2, checked: 2, findings: [], errors: [], legs_unavailable: {} };
   ctr.calls = 0;
   ctr.result = { ok: true, venues: 2, days_checked: 6, ctrs_recorded: 1, alerts_logged: 0, open_overdue: 0, errors: [] };
+  rollup.calls = 0;
+  rollup.result = { ok: true, venues: 1, days_stored: 1, days_left: 0, errors: [] };
   watch.calls = 0;
   watch.result = { ok: true, flags: [], errors: [], venues_checked: 2, skipped_for_time: 0 };
 });
@@ -202,6 +209,23 @@ describe('/api/internal/cage-reconciliation: outcome', () => {
     expect(res.statusCode).toBe(500);
     expect(res.body.failure_code).toBe('VENUE_UNREADABLE');
     expect(db.inserts.at(-1).row.error).toContain('CTR recording: timeout');
+  });
+
+  it('stores daily analytics every night with the Refresh calculation, and a day it could not store fails the run', async () => {
+    const clean = mockRes();
+    await (await load())(ticketReq(), clean);
+    expect(clean.body.analytics_rollup).toMatchObject({ days_stored: 1 });
+    expect(rollup.deps.rollUpDay).toBe((await import('../../pages/api/analytics/daily')).rollUpVenueDay);
+    recon.throws = new Error('no database');
+    await (await load())(ticketReq(), mockRes());
+    expect(rollup.calls).toBe(2);
+    expect(db.inserts.at(-1).row.result.analytics_rollup).toMatchObject({ days_stored: 1 });
+    recon.throws = null;
+    rollup.result = { ...rollup.result, ok: false, errors: [{ venue_id: 1996, error: 'Daily Analytics: 2026-12-25: timeout' }] };
+    const broken = mockRes();
+    await (await load())(ticketReq(), broken);
+    expect(broken.statusCode).toBe(500);
+    expect(db.inserts.at(-1).row.error).toContain('Daily Analytics: 2026-12-25: timeout');
   });
 
   it('passes the ledger classifier to the check', async () => {

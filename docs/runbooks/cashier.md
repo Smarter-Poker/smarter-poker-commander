@@ -312,6 +312,13 @@ that disagrees with it has a defect in its own computation (the 2026-12-17
 cashier bar that left out the opening bank is the example). Fix the screen's
 function, never the rows. Nothing is changed by the check.
 
+**Daily analytics (2026-12-25).** The same run stores each room's finished
+business days in `commander_analytics_daily` (`analytics_rollup` on the run
+record). An error that starts `Daily Analytics:` names the venue and the date
+that could not be stored; the reports for that day are missing until a later
+run stores it. Nothing to do by hand: the next night looks back 30 days. A
+manager can store one day at once with Refresh on Daily Analytics.
+
 ## 4. Undoing mistakes with the existing UI
 
 **A duplicate charge** (the same buy-in recorded twice): Cashier page,

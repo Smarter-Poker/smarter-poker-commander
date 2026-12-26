@@ -5,11 +5,22 @@
  * this with the staff session header and then sends the browser there; with
  * `redirect=1` the route answers the 302 itself.
  */
+import crypto from 'node:crypto';
 import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { signOAuthState } from '../../../src/lib/commander/accountingTokens';
-import { accountingProviders, isProviderId, sendError, venueIdFrom } from '../../../src/lib/commander/accountingServer';
+import {
+  accountingProviders,
+  getAccountingSupabase,
+  isConnected,
+  isProviderId,
+  readConnection,
+  sendError,
+  venueIdFrom,
+} from '../../../src/lib/commander/accountingServer';
+
+export const ACCOUNTING_OAUTH_NONCE_COOKIE = 'commander_accounting_oauth_nonce';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -20,6 +31,9 @@ export default async function handler(req, res) {
   if (!applyRateLimit(req, res, LIMITS.auth)) return;
   const staff = await guardManager(req, res);
   if (!staff) return;
+  if (staff?.override === true) {
+    return sendError(res, 403, 'OVERRIDE_NOT_PERMITTED', 'Temporary Override Sessions Cannot Connect Accounting Integrations');
+  }
   const provider = String(req.query?.provider || '');
   if (!isProviderId(provider)) return sendError(res, 400, 'UNKNOWN_PROVIDER', 'Unknown Accounting Provider');
   const venueId = venueIdFrom(req.query?.venue_id, staff);
@@ -32,7 +46,18 @@ export default async function handler(req, res) {
   }
 
   try {
-    const state = signOAuthState({ venueId, provider, staffId: staff.id });
+    const supabase = getAccountingSupabase();
+    const existing = await readConnection(supabase, venueId, provider);
+    if (isConnected(existing) && String(staff.role || '').toLowerCase() !== 'owner') {
+      return sendError(res, 403, 'FORBIDDEN', 'Only The Venue Owner May Overwrite An Active Accounting Connection');
+    }
+
+    const nonce = crypto.randomBytes(16).toString('base64url');
+    const state = signOAuthState({ venueId, provider, staffId: staff.id, nonce, cookieBound: true });
+    res.setHeader(
+      'Set-Cookie',
+      `${ACCOUNTING_OAUTH_NONCE_COOKIE}=${nonce}; HttpOnly; Secure; SameSite=Lax; Path=/api; Max-Age=600`
+    );
     const url = impl.authorizeUrl(state);
     if (String(req.query?.redirect || '') === '1') {
       res.setHeader('Location', url);

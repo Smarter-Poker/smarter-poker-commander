@@ -11,10 +11,13 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { resolveStaffByQrScan } from '../../../src/lib/commander/staffQrResolver';
+import { isGuestDealerPassToken, verifyGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
 import {
   signCustodyTicketToken,
   verifyCustodyTicketToken,
@@ -43,6 +46,7 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Custody Ticket')) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const action = String(body.action || 'sign').trim().toLowerCase();
@@ -111,7 +115,45 @@ export default async function handler(req, res) {
       }
 
       const sb = getSupabase();
-      const handoffMessage = `2-Scan Custody ${stage}: ${verified.payload.t} #${verified.payload.id} (Table ${verified.payload.tb}) confirmed by ${badgeCode}`;
+      let verifiedBadgeHolder = null;
+      if (isGuestDealerPassToken(badgeCode)) {
+        const guestCheck = verifyGuestDealerPass(badgeCode, venueId);
+        if (!guestCheck.ok) {
+          return res.status(guestCheck.status || 403).json({
+            success: false,
+            code: guestCheck.code || 'INVALID_GUEST_PASS',
+            error: guestCheck.error || 'Invalid Or Expired Guest Dealer Pass',
+          });
+        }
+        verifiedBadgeHolder = {
+          kind: 'guest_dealer',
+          name: guestCheck.pass.dealerName,
+          pass_id: guestCheck.pass.passId,
+        };
+      } else {
+        const staffCheck = await resolveStaffByQrScan(sb, {
+          venueId,
+          rawInput: badgeCode,
+          allowMemberNumber: false,
+          allowLegacyEmployeeMember: false,
+          notStaffError: 'Scanned Badge Does Not Belong To An Active Venue Employee.',
+        });
+        if (!staffCheck.ok || !staffCheck.staff) {
+          return res.status(staffCheck.status === 400 ? 400 : 403).json({
+            success: false,
+            code: staffCheck.code || 'INVALID_STAFF_BADGE',
+            error: staffCheck.error || 'Scanned Badge Does Not Belong To An Active Venue Employee.',
+          });
+        }
+        verifiedBadgeHolder = {
+          kind: 'staff',
+          staff_id: staffCheck.staff.id,
+          name: staffCheck.staff.display_name || badgeCode,
+          role: staffCheck.staff.role || null,
+        };
+      }
+
+      const handoffMessage = `2-Scan Custody ${stage}: ${verified.payload.t} #${verified.payload.id} (Table ${verified.payload.tb}) confirmed by ${verifiedBadgeHolder.name}`;
       const { error: logErr } = await sb
         .from('commander_activity_log')
         .insert({
@@ -119,13 +161,16 @@ export default async function handler(req, res) {
           event_type: 'custody_scan_handoff',
           message: handoffMessage,
           detail: handoffMessage,
-          actor_name: staff?.display_name || staff?.name || badgeCode,
+          actor_name: staff?.display_name || staff?.name || verifiedBadgeHolder.name,
           table_number: verified.payload.tb || null,
           metadata: {
             ticket_id: verified.payload.id,
             ticket_type: verified.payload.t,
             amount_cents: verified.payload.a,
             badge_code: badgeCode,
+            badge_staff_id: verifiedBadgeHolder.staff_id || null,
+            badge_holder_name: verifiedBadgeHolder.name,
+            badge_holder_kind: verifiedBadgeHolder.kind,
             stage,
             kid: verified.kid,
           },

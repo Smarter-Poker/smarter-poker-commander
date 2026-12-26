@@ -15,6 +15,16 @@
 import { clearCachedVerifiedStaffPin } from './commander/staffPinCache';
 import { clearAllOfflineQrCaches } from './commander/offlineQrCache';
 
+/** All offline mutation queue localStorage keys cleared on sign-out and operator/club switch. */
+export const OFFLINE_QUEUE_LOCAL_KEYS = [
+  'commander_offline_write_queue',
+  'commander_offline_idb_queue',
+  'commander_offline_actions',
+  'commander_offline_queue',
+  'commander_offline_outbox',
+  'commander_offline_mutations',
+];
+
 /** localStorage keys that must not survive a sign-out. */
 export const LOGOUT_LOCAL_KEYS = [
   // The platform session itself (and its recovery backup).
@@ -24,7 +34,8 @@ export const LOGOUT_LOCAL_KEYS = [
   'sp-vip-status',
   'sp-vip-tier',
   'sp-vip-proof',
-  // Commander's own session state.
+  // Commander's own session, token, and kiosk state.
+  'commander_token',
   'commander_staff',
   'commander_venue',
   'commander_subscription',
@@ -34,11 +45,12 @@ export const LOGOUT_LOCAL_KEYS = [
   'commander_branding',
   'commander_active_venue_id',
   'commander_expired_recovery_ts',
+  'commander_kiosk_locked',
+  'commander_kiosk_device_token',
   'club_page_popup_dismissed',
   // Cached profile, offline mutation queues, conflicts, and venue state.
   'commander_header_portrait',
-  'commander_offline_write_queue',
-  'commander_offline_idb_queue',
+  ...OFFLINE_QUEUE_LOCAL_KEYS,
   'commander_conflict_bus_v1',
   'commander_sandbox_mode',
   'commander_venue_tz',
@@ -46,8 +58,10 @@ export const LOGOUT_LOCAL_KEYS = [
 
 /** Exact localStorage keys holding operator/cage/venue state cleared on staff or venue switch. */
 export const SENSITIVE_SWITCH_LOCAL_KEYS = [
-  'commander_offline_write_queue',
-  'commander_offline_idb_queue',
+  'commander_token',
+  'commander_kiosk_locked',
+  'commander_kiosk_device_token',
+  ...OFFLINE_QUEUE_LOCAL_KEYS,
   'commander_conflict_bus_v1',
   'commander_branding',
   'commander_header_portrait',
@@ -56,8 +70,10 @@ export const SENSITIVE_SWITCH_LOCAL_KEYS = [
   'commander_venue_tz',
 ];
 
-/** Dynamic localStorage key prefixes holding player, cage, tax EIN, or floor state. */
+/** Dynamic localStorage key prefixes holding player, cage, tax EIN, branding, QR cache, or floor state. */
 export const SENSITIVE_LOCAL_PREFIXES = [
+  'commander_offline_qr_cache_v1_',
+  'commander_branding:',
   'commander_cashier_customer_snapshot:',
   'commander_payer_ein_',
   'commander_offline_receipts:',
@@ -253,7 +269,11 @@ export function purgeSensitiveOperatorStorageSync({
  */
 export async function purgeSensitiveOperatorState(options = {}) {
   purgeSensitiveOperatorStorageSync(options);
-  await Promise.allSettled([purgeOfflineIndexedDB(), purgeServiceWorkerCaches()]);
+  await Promise.allSettled([
+    clearAdminPinSession(),
+    purgeOfflineIndexedDB(),
+    purgeServiceWorkerCaches(),
+  ]);
 }
 
 /** Clear every trace of the session from this device synchronously. Never throws. */
@@ -306,5 +326,9 @@ export async function commanderSignOut(supabase) {
 
   clearCommanderSessionStorage();
   await Promise.allSettled([purgeOfflineIndexedDB(), purgeServiceWorkerCaches()]);
-  window.location.href = '/commander/login';
+  if (typeof window !== 'undefined' && window.location) {
+    window.location.href = '/commander/login';
+  }
 }
+
+export const commanderLogout = commanderSignOut;

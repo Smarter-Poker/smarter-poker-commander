@@ -8,6 +8,12 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { TOURNAMENT_DIRECTOR_ROLES } from '../../../../src/lib/commander/tournamentRoles';
+import {
+  checkPlayerSelfExclusion,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../../src/lib/commander/selfExclusionGuard';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import {
   readDedicatedRows,
@@ -90,6 +96,25 @@ function mergeDedicatedSatelliteTickets(dedicatedRows, jsonbTickets, tournamentI
   return merged;
 }
 
+const SATELLITE_TICKET_VIEW_ROLES = Array.from(
+  new Set([...CASHIER_VIEW_ROLES, ...TOURNAMENT_DIRECTOR_ROLES])
+);
+const SATELLITE_TOKEN_PRINT_ROLES = ['owner', 'manager', 'admin', 'gm', 'dualrate', 'cashier'];
+
+function redactSatelliteBearerToken(ticket) {
+  if (!ticket || typeof ticket !== 'object') return ticket;
+  const {
+    voucher_token: _vt,
+    signed_token: _st,
+    voucher_qr_data_url: _qr,
+    ...safeTicket
+  } = ticket;
+  return {
+    ...safeTicket,
+    token_redacted: true,
+  };
+}
+
 function attachSignedSatelliteQr(ticket, venueId, sourceTournamentId) {
   if (!ticket || typeof ticket !== 'object' || !ticket.id || !ticket.voucher_code) return ticket;
   try {
@@ -104,6 +129,7 @@ function attachSignedSatelliteQr(ticket, venueId, sourceTournamentId) {
     const qrDataUrl = buildReceiptQrSvgDataUrl(signedToken);
     return {
       ...ticket,
+      voucher_token: signedToken,
       signed_token: signedToken,
       ...(qrDataUrl ? { voucher_qr_data_url: qrDataUrl } : {}),
     };
@@ -134,6 +160,14 @@ export default async function handler(req, res) {
       ? await guardManager(req, res)
       : await guardStaff(req, res);
     if (!staff) return;
+
+    if (
+      req.method === 'GET'
+      && staff !== true
+      && denyUnlessRole(res, staff, SATELLITE_TICKET_VIEW_ROLES, 'Viewing Satellite Vouchers')
+    ) {
+      return;
+    }
 
     const { id: tournamentId } = req.query;
     if (!tournamentId || typeof tournamentId !== 'string') {
@@ -190,10 +224,41 @@ export default async function handler(req, res) {
         : jsonbTickets;
 
     if (req.method === 'GET') {
+      const requestedTicketId = typeof req.query?.ticket_id === 'string' && req.query.ticket_id.trim()
+        ? req.query.ticket_id.trim()
+        : null;
+      const wantsBearerToken = (
+        req.query?.include_tokens === '1'
+        || req.query?.include_tokens === 'true'
+        || req.query?.for_print === '1'
+        || req.query?.for_print === 'true'
+        || req.query?.reissue === '1'
+        || req.query?.reissue === 'true'
+        || Boolean(requestedTicketId)
+      );
+
+      if (wantsBearerToken && !hasRole(staff, SATELLITE_TOKEN_PRINT_ROLES)) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Printing Or Reissuing Signed Satellite Bearer Tokens Requires Cashier, Manager, Or Owner Access',
+          },
+        });
+      }
+
+      const filteredTickets = requestedTicketId
+        ? existingTickets.filter((t) => String(t?.id || '') === requestedTicketId)
+        : existingTickets;
+
       return res.status(200).json({
         success: true,
         data: {
-          tickets: existingTickets.map((t) => attachSignedSatelliteQr(t, tournament.venue_id, tournamentId)),
+          tickets: filteredTickets.map((t) => (
+            wantsBearerToken
+              ? attachSignedSatelliteQr(t, tournament.venue_id, tournamentId)
+              : redactSatelliteBearerToken(t)
+          )),
         },
       });
     }
@@ -274,6 +339,25 @@ export default async function handler(req, res) {
 
     let autoRegistered = false;
     let targetEntryId = null;
+
+    if (playerId) {
+      const rgVerdict = await checkPlayerSelfExclusion(supabase, {
+        venueId: tournament.venue_id,
+        playerId,
+      });
+      if (rgVerdict?.unavailable) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
+        });
+      }
+      if (rgVerdict?.excluded) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'SELF_EXCLUDED', message: 'Player Has An Active Self-Exclusion And Cannot Receive A Satellite Voucher' },
+        });
+      }
+    }
 
     if (autoRegister && targetTournament) {
       // Idempotently check if player is already registered in target tournament

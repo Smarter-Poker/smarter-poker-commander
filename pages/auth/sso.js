@@ -25,7 +25,7 @@ import { loginWithDeviceClub } from '../../src/lib/commander/deviceClub';
  * If the user already holds a valid session on this origin, the one-time
  * token is skipped: nothing to exchange, straight to the dashboard.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { Loader2, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { supabase } from '../../src/lib/supabase';
@@ -42,11 +42,44 @@ export default function SSOPage() {
   const router = useRouter();
   const [status, setStatus] = useState('loading'); // 'loading' | 'error' | 'success'
   const [error, setError] = useState(null);
+  const capturedParamsRef = useRef(null);
+  const exchangeStartedRef = useRef(false);
+
+  // Immediately strip ?token=... (and any query secrets) from the browser
+  // address bar on mount after capturing parameters in memory (H-04).
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!capturedParamsRef.current) {
+      const sp = new URLSearchParams(window.location.search || '');
+      const queryObj = Object.fromEntries(sp.entries());
+      capturedParamsRef.current = {
+        token: sp.get('token') || '',
+        uid: sp.get('uid') || '',
+        queryObj,
+      };
+    }
+    if (window.location.search && window.history && typeof window.history.replaceState === 'function') {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
 
   useEffect(() => {
-    if (!router.isReady) return;
-    const { token, uid } = router.query;
-    const explicitReturn = extractSafeRedirectParam(router.query, null, {
+    if (!router.isReady && !capturedParamsRef.current) return;
+    if (exchangeStartedRef.current) return;
+
+    const captured = capturedParamsRef.current || {};
+    const ssoToken = captured.token || (typeof router.query?.token === 'string' ? router.query.token : '');
+    const ssoUid = captured.uid || (typeof router.query?.uid === 'string' ? router.query.uid : '');
+    const mergedQuery = { ...(captured.queryObj || {}), ...(router.query || {}) };
+
+    if (!router.isReady && !ssoToken && !ssoUid) return;
+    exchangeStartedRef.current = true;
+
+    if (typeof window !== 'undefined' && window.location.search && window.history?.replaceState) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+
+    const explicitReturn = extractSafeRedirectParam(mergedQuery, null, {
       allowedPrefixes: ['/commander'],
       disallowPrefixes: ['/commander/login'],
     });
@@ -68,32 +101,41 @@ export default function SSOPage() {
 
     async function exchangeToken() {
       try {
-        // Already signed in on this origin (e.g. the user re-opened an old
-        // SSO link, or two tabs raced)? Nothing to exchange.
+        let existingSession = null;
         try {
           const { data: { session } } = await supabase.auth.getSession();
-          if (session?.user && (!uid || session.user.id === uid)) {
-            await finish(session.user, session.access_token);
-            return;
+          if (session?.user && (!ssoUid || session.user.id === ssoUid)) {
+            existingSession = session;
           }
         } catch { /* fall through to the token exchange */ }
 
-        if (!token || !uid) {
+        // H-04: Always burn/consume the one-time SSO token via /api/auth/sso-exchange
+        // whenever token + uid are present, even if a local Supabase session already
+        // exists on this origin, so no unconsumed single-use token survives in the DB.
+        let data = {};
+        let exchangeOk = false;
+        if (ssoToken && ssoUid) {
+          const res = await fetch('/api/auth/sso-exchange', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: ssoToken, uid: ssoUid }),
+          }).catch(() => null);
+          data = res ? await res.json().catch(() => ({})) : {};
+          exchangeOk = Boolean(res?.ok && data?.token);
+        }
+
+        if (existingSession) {
+          await finish(existingSession.user, existingSession.access_token);
+          return;
+        }
+
+        if (!ssoToken || !ssoUid) {
           setError('Invalid SSO Link. Please Sign In Manually.');
           setStatus('error');
           return;
         }
 
-        // Exchange the one-time token for a Supabase session
-        const res = await fetch('/api/auth/sso-exchange', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token, uid }),
-        });
-
-        const data = await res.json().catch(() => ({}));
-
-        if (!res.ok || !data.token) {
+        if (!exchangeOk) {
           setError(data.error || 'SSO Failed. The Link May Have Expired. Please Sign In Again.');
           setStatus('error');
           return;

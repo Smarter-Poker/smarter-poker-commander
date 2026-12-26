@@ -4,7 +4,9 @@
  * POST /api/commander/tournaments/[id]/mystery-bounty - Configure envelopes or execute atomic draw
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardStaff, guardManager } from '../../../../src/lib/commander/auth';
+import { guardStaff, guardManager, verifyPin } from '../../../../src/lib/commander/auth';
+import { resolveApprovingStaff } from '../../../../src/lib/commander/dualCustody';
+import { hasRole, MANAGER_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -323,6 +325,71 @@ export default async function handler(req, res) {
           },
         });
       }
+      let manualOverrideAudit = null;
+      if (requestedTierId && !signedTierId) {
+        if (body.manual_override !== true) {
+          timer.flush();
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'BOUNTY_ENVELOPE_REQUIRED',
+              message: 'Direct tier_id Selection Requires A Signed BOUNTY1. Envelope Or Explicit Manager Dual-Custody Override',
+            },
+          });
+        }
+        const managerRoles = [...MANAGER_ROLES, 'gm'];
+        let overrideApprover = null;
+        const approving = await resolveApprovingStaff(req, staff);
+        if (
+          !approving.error
+          && approving.overrideUsed
+          && approving.staff?.id
+          && String(approving.staff.id) !== String(staff.id)
+          && hasRole(approving.staff, managerRoles)
+        ) {
+          overrideApprover = approving.staff;
+        }
+        if (!overrideApprover) {
+          const rawSecondPin =
+            body.second_manager_pin
+            ?? body.approver_pin
+            ?? body.manager_pin
+            ?? body.second_staff_pin
+            ?? null;
+          const cleanPin = rawSecondPin != null ? String(rawSecondPin).trim() : '';
+          if (/^\d{4,12}$/.test(cleanPin)) {
+            const pinStaff = await verifyPin(tournament.venue_id, cleanPin);
+            if (
+              pinStaff
+              && pinStaff.is_active !== false
+              && pinStaff.id
+              && String(pinStaff.id) !== String(staff.id)
+              && hasRole(pinStaff, managerRoles)
+            ) {
+              overrideApprover = pinStaff;
+            }
+          }
+        }
+        if (!overrideApprover) {
+          timer.flush();
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'DUAL_CUSTODY_REQUIRED',
+              message: 'A Verified Distinct Second Manager PIN Is Required For Manual Mystery Bounty Tier Override',
+            },
+          });
+        }
+        manualOverrideAudit = {
+          manual_override: true,
+          override_approved_by: overrideApprover.id,
+          override_approver_name: overrideApprover.display_name || overrideApprover.name || 'Manager',
+          override_reason:
+            typeof body.override_reason === 'string' && body.override_reason.trim()
+              ? body.override_reason.trim().slice(0, 240)
+              : 'Manual Tier Override',
+        };
+      }
       const explicitTierId = signedTierId || requestedTierId;
       const result = drawMysteryBountyEnvelope(currentConfig, {
         winnerName,
@@ -339,15 +406,19 @@ export default async function handler(req, res) {
           error: { code: 'POOL_EMPTY', message: result.error },
         });
       }
-      drawRecord = resolvedEnvelopeCode
-        ? { ...result.draw, envelope_code: resolvedEnvelopeCode }
+      const drawExtras = {
+        ...(resolvedEnvelopeCode ? { envelope_code: resolvedEnvelopeCode } : {}),
+        ...(manualOverrideAudit || {}),
+      };
+      drawRecord = Object.keys(drawExtras).length > 0
+        ? { ...result.draw, ...drawExtras }
         : result.draw;
-      nextConfig = resolvedEnvelopeCode && Array.isArray(result.config?.draws)
+      nextConfig = Object.keys(drawExtras).length > 0 && Array.isArray(result.config?.draws)
         ? {
             ...result.config,
             draws: result.config.draws.map((d, i) => (
               (result.draw?.id ? d?.id === result.draw.id : i === 0)
-                ? { ...d, envelope_code: resolvedEnvelopeCode }
+                ? { ...d, ...drawExtras }
                 : d
             )),
           }
@@ -564,7 +635,19 @@ export default async function handler(req, res) {
           targetId: String(tournament.id),
           targetName: tournament.name || 'Tournament',
           metadata: drawRecord
-            ? { winner_name: drawRecord.winner_name, amount_usd: drawRecord.amount_usd, tier_id: drawRecord.tier_id }
+            ? {
+                winner_name: drawRecord.winner_name,
+                amount_usd: drawRecord.amount_usd,
+                tier_id: drawRecord.tier_id,
+                ...(drawRecord.manual_override
+                  ? {
+                      manual_override: true,
+                      override_approved_by: drawRecord.override_approved_by || null,
+                      override_approver_name: drawRecord.override_approver_name || null,
+                      override_reason: drawRecord.override_reason || null,
+                    }
+                  : {}),
+              }
             : { tier_count: Array.isArray(nextConfig.tiers) ? nextConfig.tiers.length : 0, pull_queue_size: nextPullQueue.length, unlocked: nextUnlocked },
           req,
         }

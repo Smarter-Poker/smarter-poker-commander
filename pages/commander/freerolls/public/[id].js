@@ -375,6 +375,15 @@ function normalizePublicStandings(raw) {
   };
 }
 
+export function serializeJsonLd(value) {
+  return JSON.stringify(value ?? null)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 export default function PublicFreerollStandingsPage() {
   const router = useRouter();
   const freerollId = typeof router.query.id === 'string' ? router.query.id.trim() : '';
@@ -713,7 +722,7 @@ export default function PublicFreerollStandingsPage() {
         <meta name="twitter:image" content={ogImageUrl} />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(sportsEventJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(sportsEventJsonLd) }}
         />
       </Head>
 
