@@ -884,8 +884,30 @@ async function acknowledgeHandoff(req, res, staff) {
       });
     }
 
+    if (!verifiedIncomingName) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'MISSING_FIELDS', message: 'Incoming Staff Name Or PIN Required' },
+      });
+    }
+
+    // SH-P0-4: a duplicate Acknowledge is a 409 Conflict, checked after the PIN
+    // so the one who signed can be told so.
+    if (target.status !== 'pending') {
+      return await answerSignedHandoff(res, supabase, target.venue_id, handoff_id, verifiedIncomingId);
+    }
+
+    const hasDistinctSessionSupervisor = Boolean(
+      hasPin
+      && hasRole(staff, SUPERVISOR_ROLES)
+      && sessionStaffId
+      && verifiedIncomingId
+      && String(sessionStaffId) !== String(verifiedIncomingId)
+    );
+
     if (
-      target.outgoing_staff_id
+      !hasDistinctSessionSupervisor
+      && target.outgoing_staff_id
       && verifiedIncomingId
       && String(verifiedIncomingId) === String(target.outgoing_staff_id)
     ) {
@@ -915,19 +937,6 @@ async function acknowledgeHandoff(req, res, staff) {
           },
         });
       }
-    }
-
-    if (!verifiedIncomingName) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'MISSING_FIELDS', message: 'Incoming Staff Name Or PIN Required' },
-      });
-    }
-
-    // SH-P0-4: a duplicate Acknowledge is a 409 Conflict, checked after the PIN
-    // so the one who signed can be told so.
-    if (target.status !== 'pending') {
-      return await answerSignedHandoff(res, supabase, target.venue_id, handoff_id, verifiedIncomingId);
     }
 
     const { data: handoff, error } = await supabase

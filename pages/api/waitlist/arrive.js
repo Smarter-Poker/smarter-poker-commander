@@ -140,7 +140,7 @@ export default async function handler(req, res) {
       && settings.desk_customization.tc_config.floor_qr_token.trim().length >= 16;
 
     if (qrToken) {
-      if (!verifyFloorQrToken(qrToken, venue_id, settings)) {
+      if (!verifyFloorQrToken(qrToken, venue_id, settings, Date.now(), { allowPrintedVenuePrefix: false })) {
         if (floorQrTokenUncheckable(qrToken)) {
           return res.status(503).json({
             success: false,

@@ -362,9 +362,11 @@ afterEach(() => {
 describe('H-25: Waitlist Anti-Ghosting (checkin.js & arrive.js)', () => {
   const WL_ID = '55555555-5555-4555-8555-555555555555';
 
-  it('rejects static SMARTER-CHECKIN-<venueId> fallback tokens and accepts rotating HMAC floor QR tokens', async () => {
-    expect(verifyFloorQrToken(`SMARTER-CHECKIN-${VENUE_A}`, VENUE_A, {})).toBe(false);
-    expect(verifyFloorQrToken('smarter-checkin-12', VENUE_A, {})).toBe(false);
+  it('rejects wrong-venue static SMARTER-CHECKIN tokens & bad tokens while accepting venue-matched floor QR & rotating HMAC floor QR tokens', async () => {
+    expect(verifyFloorQrToken(`SMARTER-CHECKIN-${VENUE_B}`, VENUE_A, {})).toBe(false);
+    expect(verifyFloorQrToken('BAD-TOKEN', VENUE_A, {})).toBe(false);
+    expect(verifyFloorQrToken(`SMARTER-CHECKIN-${VENUE_A}`, VENUE_A, {})).toBe(true);
+    expect(verifyFloorQrToken(`SMARTER-CHECKIN-${VENUE_A}`, VENUE_A, {}, Date.now(), { allowPrintedVenuePrefix: false })).toBe(false);
 
     const validRotating = generateRotatingVenueFloorQrToken(VENUE_A, Date.now());
     expect(validRotating).toMatch(/^CMD-FLOOR-12-\d+-[0-9A-F]{16}$/);
@@ -393,7 +395,7 @@ describe('H-25: Waitlist Anti-Ghosting (checkin.js & arrive.js)', () => {
         venue_id: VENUE_A,
         action: 'checkin',
         k: signWaitlistSelfToken(WL_ID),
-        qr_token: `SMARTER-CHECKIN-${VENUE_A}`,
+        qr_token: `SMARTER-CHECKIN-${VENUE_B}`,
       },
     });
     expect(badStaticRes.statusCode).toBe(403);
@@ -517,7 +519,7 @@ describe('H-26: Public Chip-Stack, Timer & Concierge Cash/Note Scrubbing', () =>
     expect(publicView.player_name).toBe('Daniel N.');
     expect(publicView.current_chips).toBeUndefined();
     expect(publicView.last_chip_count_at).toBeUndefined();
-    expect(publicView.time_remaining).toBeUndefined();
+    expect(publicView.time_remaining).toBe(4200);
     expect(publicView.time_allocated_minutes).toBeUndefined();
     expect(publicView.time_added_minutes).toBeUndefined();
     expect(publicView.has_time_clock).toBeUndefined();

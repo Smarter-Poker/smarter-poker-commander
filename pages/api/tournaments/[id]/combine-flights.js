@@ -37,13 +37,16 @@ function getSupabase() {
  *     unlinked walk-ins who happen to share the same `player_name` are NEVER
  *     merged into one player or stripped of their chip bag.
  */
-export function flightBagIdentityKey(entry, fallbackIndex = 0) {
+export function flightBagIdentityKey(entry, fallbackIndex = 0, { dedupeWalkInsByName = false } = {}) {
   if (entry?.player_id && String(entry.player_id).trim()) {
     return `pid:${String(entry.player_id).trim()}`;
   }
   const memberId = entry?.member_id ?? entry?.metadata?.member_id;
   if (memberId && String(memberId).trim()) {
     return `mid:${String(memberId).trim()}`;
+  }
+  if (dedupeWalkInsByName && entry?.player_name && String(entry.player_name).trim()) {
+    return `name:${String(entry.player_name).trim().toLowerCase()}`;
   }
   const entryId = entry?.metadata?.source_entry_id ?? entry?.id;
   if (entryId && String(entryId).trim()) {
@@ -55,9 +58,9 @@ export function flightBagIdentityKey(entry, fallbackIndex = 0) {
 /**
  * Pure Best-Stack-Forward merge engine exported for direct unit testing.
  * Keeps the largest chip bag per unique verified player/member identity
- * (never merging unlinked walk-ins by display name) and records surrendered duplicate bags.
+ * and records surrendered duplicate bags.
  */
-export function mergeFlightBags(baggedEntries = [], { bestStackForward = true } = {}) {
+export function mergeFlightBags(baggedEntries = [], { bestStackForward = true, dedupeWalkInsByName = true } = {}) {
   const list = Array.isArray(baggedEntries) ? baggedEntries : [];
   if (!bestStackForward) {
     return {
@@ -72,7 +75,7 @@ export function mergeFlightBags(baggedEntries = [], { bestStackForward = true } 
 
   for (let idx = 0; idx < list.length; idx += 1) {
     const entry = list[idx];
-    const key = flightBagIdentityKey(entry, idx);
+    const key = flightBagIdentityKey(entry, idx, { dedupeWalkInsByName });
     const chips = Number(entry.current_chips) || 0;
     const existing = byPlayer.get(key);
     if (!existing) {
@@ -164,7 +167,10 @@ export default async function handler(req, res) {
       });
     }
 
-    const merged = mergeFlightBags(baggedEntries, { bestStackForward: Boolean(best_stack_forward) });
+    const merged = mergeFlightBags(baggedEntries, {
+      bestStackForward: Boolean(best_stack_forward),
+      dedupeWalkInsByName: false,
+    });
 
     // Prevent duplicate Day 2 inserts if combine was already run
     const { rows: existingDay2Entries } = await readAllPages(
@@ -176,11 +182,11 @@ export default async function handler(req, res) {
       { maxRows: 50000 }
     );
     const existingKeys = new Set(
-      (existingDay2Entries || []).map((e, idx) => flightBagIdentityKey(e, idx))
+      (existingDay2Entries || []).map((e, idx) => flightBagIdentityKey(e, idx, { dedupeWalkInsByName: false }))
     );
 
     const toInsert = merged.advancing
-      .filter((e, idx) => !existingKeys.has(flightBagIdentityKey(e, idx)))
+      .filter((e, idx) => !existingKeys.has(flightBagIdentityKey(e, idx, { dedupeWalkInsByName: false })))
       .map((e) => ({
         tournament_id: day2Id,
         player_id: e.player_id || null,
@@ -243,11 +249,11 @@ export default async function handler(req, res) {
             0,
             (Number(effectiveFlight.buyin_amount) || 0) - bountyPortionPerEntry(effectiveFlight)
           );
-          flightPool = collectedPrizePool(effectiveFlight, {
+          const effectiveFlightCounts = {
+            ...fCounts,
             entries: flightEntries,
-            rebuys: fCounts.rebuys,
-            addons: fCounts.addons,
-          }) || (flightEntries * perEntryNet);
+          };
+          flightPool = collectedPrizePool(effectiveFlight, effectiveFlightCounts) || (flightEntries * perEntryNet);
         }
       }
       combinedPrizePool += Math.max(0, Number(flightPool) || 0);

@@ -114,7 +114,12 @@ function fixFor(code) {
 
 async function checkCode(client, venueId, code, expectedStaffId) {
   if (!code) return { ok: false, reason: 'No Badge Code On File', fix: 'Print A New Badge From Staff' };
-  const resolved = await resolveStaffByQrScan(client, { venueId, rawInput: code, allowLegacyEmployeeMember: true });
+  const resolved = await resolveStaffByQrScan(client, {
+    venueId,
+    rawInput: code,
+    allowLegacyEmployeeMember: true,
+    allowMemberNumber: true,
+  });
   if (!resolved.ok) {
     return {
       ok: false,

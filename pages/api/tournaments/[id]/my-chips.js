@@ -215,8 +215,9 @@ export default async function handler(req, res) {
           return res.status(200).json({
               success: true,
               data: {
+                  previous_chips: authoritativeChips,
                   authoritative_chips: authoritativeChips,
-                  current_chips: authoritativeChips,
+                  current_chips: selfReportedChips,
                   self_reported_chips: selfReportedChips,
                   self_reported_at: selfReportedAt,
                   tournament_name: tournament.name

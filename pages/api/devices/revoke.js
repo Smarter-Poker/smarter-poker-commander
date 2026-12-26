@@ -310,7 +310,7 @@ export default async function handler(req, res) {
         const targetPid = revokedDeviceIdToDeactivate ? extractPairingId(revokedDeviceIdToDeactivate) : null;
         const { data: onlineRows, error: listDispErr } = await supabase
           .from('commander_table_displays')
-          .select('id, device_id, table_number')
+          .select('id, device_id, config')
           .eq('venue_id', venueId)
           .limit(250);
         if (!listDispErr && Array.isArray(onlineRows)) {
@@ -320,8 +320,12 @@ export default async function handler(req, res) {
               if (!rowDid) return false;
               if (revokedDeviceIdToDeactivate && rowDid === revokedDeviceIdToDeactivate) return true;
               if (targetPid && extractPairingId(rowDid) === targetPid) return true;
-              if (!revokedDeviceIdToDeactivate && revokedTableNum !== null && Number(row?.table_number) === revokedTableNum) {
-                return true;
+              if (!revokedDeviceIdToDeactivate && revokedTableNum !== null) {
+                const hbMatch = /-table-(\d+)-v\d+-/.exec(rowDid);
+                const rowTableNum = hbMatch
+                  ? Number(hbMatch[1])
+                  : (row?.config && typeof row.config === 'object' ? Number(row.config.table_number) : NaN);
+                if (rowTableNum === revokedTableNum) return true;
               }
               return false;
             })

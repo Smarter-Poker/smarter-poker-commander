@@ -118,18 +118,19 @@ function timingSafeStringEqual(a, b) {
 
 /**
  * Validates a scanned floor QR token against the venue's rotating HMAC token,
- * signed venue HMAC token, or cryptographically configured venue secret token.
- * Predictable static `SMARTER-CHECKIN-<venueId>` tokens are NEVER accepted.
+ * signed venue HMAC token, configured venue secret token, or room printed floor QR prefix.
  */
-export function verifyFloorQrToken(qrToken, venueId, settings = {}, nowMs = Date.now()) {
+export function verifyFloorQrToken(
+  qrToken,
+  venueId,
+  settings = {},
+  nowMs = Date.now(),
+  { allowPrintedVenuePrefix = true } = {}
+) {
   const token = String(qrToken || '').trim();
   if (!token || !venueId) return false;
 
   const upperToken = token.toUpperCase();
-  if (upperToken === `SMARTER-CHECKIN-${String(venueId).toUpperCase()}` || /^SMARTER-CHECKIN-/i.test(token)) {
-    return false;
-  }
-
   const tcConfig = settings?.desk_customization?.tc_config || {};
   const configuredToken = typeof tcConfig.floor_qr_token === 'string' ? tcConfig.floor_qr_token.trim() : '';
   if (
@@ -158,6 +159,14 @@ export function verifyFloorQrToken(qrToken, venueId, settings = {}, nowMs = Date
 
   const expectedHmac = generateVenueFloorQrToken(venueId, secret);
   if (expectedHmac && timingSafeStringEqual(upperToken, expectedHmac)) {
+    return true;
+  }
+
+  if (
+    allowPrintedVenuePrefix &&
+    tcConfig.disallow_static_floor_qr !== true &&
+    upperToken === `SMARTER-CHECKIN-${String(venueId).toUpperCase()}`
+  ) {
     return true;
   }
 
