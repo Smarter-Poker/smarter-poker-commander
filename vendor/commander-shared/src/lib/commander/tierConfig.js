@@ -211,28 +211,37 @@ export const NAV_ROUTE_FEATURES = {
     '/commander/dashboard': null,
     '/commander/settings': null,
     '/commander/qr-code': null,
+    '/commander/docs': null,
+    '/commander/install': null,
 
     // ── WAITLIST CARD ── (home_game core)
+    '/commander/waitlist': 'waitlist',
     '/commander/waitlist/desk': 'waitlist',
+    '/commander/desk-display': 'waitlist',
     '/commander/members': 'members_free',
     '/commander/kiosk': 'kiosk',                      // charity+
+    '/commander/print-station': 'kiosk',              // charity+
     '/commander/member-import': 'member_import',       // charity+
     '/commander/membership-plans': 'membership_plans', // club only
     '/commander/displays/waitlist': 'tv_displays',     // charity+
 
     // ── TOURNAMENTS CARD ── (home_game core)
     '/commander/tournaments': 'tournaments',
+    '/commander/td': 'tournaments',
     '/commander/reports/tournament-results': 'reports', // charity+
     '/commander/leagues': 'tournaments',
     '/commander/tournament-controls': 'tournaments',
     '/commander/tournament-settings': 'tournaments',
     '/commander/tournament-clocks': 'tournaments',
+    '/commander/tournament-leaderboards': 'tournaments',
     '/commander/clock-setup': 'tournaments',
     '/commander/tournament-maintenance': 'tournaments',
 
     // ── TABLES & FLOOR CARD ──
     '/commander/tables': 'tables',
+    '/commander/table': 'tables',
     '/commander/table-assignments': 'floor_map',       // charity+
+    '/commander/table-tablets': 'floor_map',           // charity+
     '/commander/floor': 'floor_map',                   // charity+
     '/commander/open-game': 'open_cash_game',
     '/commander/must-move': 'floor_map',               // charity+
@@ -245,6 +254,7 @@ export const NAV_ROUTE_FEATURES = {
     '/commander/staff': 'staff_management',             // all plans
     '/commander/poker-room': 'staff_schedule',          // charity+
     '/commander/schedule': 'staff_schedule',             // charity+
+    '/commander/time-clock': 'staff_schedule',           // charity+
     '/commander/shift-handoff': 'staff_schedule',        // charity+
     '/commander/cashier': 'reports',                     // charity+
     '/commander/time-billing': 'time_billing',           // club only
@@ -254,6 +264,7 @@ export const NAV_ROUTE_FEATURES = {
 
     // ── DISPLAYS & PROMOTIONS CARD ──
     '/commander/displays': 'tv_displays',               // charity+
+    '/commander/lobby': 'tv_displays',                  // charity+
     '/commander/displays/tables': 'tv_displays',
     '/commander/displays/dealers': 'tv_displays',
     '/commander/displays/announcements': 'tv_displays',
@@ -262,12 +273,16 @@ export const NAV_ROUTE_FEATURES = {
     '/commander/displays/combined': 'tv_displays',
     '/commander/streaming': 'tv_displays',              // charity+
     '/commander/notifications': 'promotions',            // charity+
+    '/commander/announcements': 'promotions',            // charity+
     '/commander/promotions': 'promotions',               // charity+
+    '/commander/freerolls': 'promotions',                // charity+
+    '/commander/leaderboard-builder': 'promotions',      // charity+
     '/commander/comps': 'comps',                         // charity+
     '/commander/high-hands': 'promotions',               // charity+
 
     // ── REPORTS & SYSTEM CARD ──
     '/commander/reports': 'reports',                     // charity+
+    '/commander/arena-ledger': 'reports',                // charity+
     '/commander/reports/daily-summary': 'reports',
     '/commander/reports/revenue': 'reports',
     '/commander/reports/staff-activity': 'reports',
@@ -289,6 +304,23 @@ export const NAV_ROUTE_FEATURES = {
 };
 
 /**
+ * Resolve the feature key governing a route (exact match or longest parent prefix).
+ */
+export function resolveRouteFeatureKey(route) {
+    const clean = String(route || '').split('?')[0].split('#')[0];
+    if (Object.prototype.hasOwnProperty.call(NAV_ROUTE_FEATURES, clean)) {
+        return NAV_ROUTE_FEATURES[clean];
+    }
+    let bestPrefix = null;
+    for (const prefix of Object.keys(NAV_ROUTE_FEATURES)) {
+        if (clean.startsWith(prefix + '/') && (!bestPrefix || prefix.length > bestPrefix.length)) {
+            bestPrefix = prefix;
+        }
+    }
+    return bestPrefix ? NAV_ROUTE_FEATURES[bestPrefix] : undefined;
+}
+
+/**
  * Check if a feature is available for a given tier
  * @param {string} tier - 'home_game', 'charity', or 'club'
  * @param {string} featureKey - feature key from the features object
@@ -298,7 +330,7 @@ export function hasFeature(tier, featureKey) {
     const normalized = normalizeTier(tier);
     const tierConfig = TIERS[normalized];
     if (!tierConfig) return false;
-    if (!featureKey) return true; // null featureKey = allowed for all
+    if (!featureKey) return true; // null/undefined featureKey = allowed for all
     return !!tierConfig.features[featureKey];
 }
 
@@ -309,8 +341,69 @@ export function hasFeature(tier, featureKey) {
  * @returns {boolean}
  */
 export function canAccessRoute(tier, route) {
-    const featureKey = NAV_ROUTE_FEATURES[route];
+    const featureKey = resolveRouteFeatureKey(route);
     return hasFeature(tier, featureKey);
+}
+
+/**
+ * 72-Hour Live-Shift Billing Grace Mode.
+ * Never freezes an open cashier drawer, player cash-out, running tournament
+ * clock/payout, Close-Day Z-Report, Responsible Gaming, or tax/audit export
+ * mid-shift when a club's Stripe card declines.
+ */
+export const LIVE_SHIFT_GRACE_MS = 72 * 60 * 60 * 1000;
+
+export const LIVE_SHIFT_NEVER_LOCK_PREFIXES = [
+    '/commander/cashier',
+    '/commander/close-day',
+    '/commander/shift-handoff',
+    '/commander/td',
+    '/commander/tournaments',
+    '/commander/responsible-gaming',
+    '/commander/reports/tax-compliance',
+    '/commander/exports',
+    '/commander/settings',
+    '/commander/dashboard',
+];
+
+export function evaluateSubscriptionLiveShiftAccess({
+    subscriptionStatus = 'active',
+    pastDueSince = null,
+    route = '',
+    nowMs = Date.now(),
+} = {}) {
+    const status = String(subscriptionStatus || 'active').toLowerCase();
+    const clean = String(route || '').split('?')[0].split('#')[0];
+    const isProtectedShiftSurface = LIVE_SHIFT_NEVER_LOCK_PREFIXES.some(
+        (prefix) => clean === prefix || clean.startsWith(prefix + '/')
+    );
+
+    if (status === 'active' || status === 'trialing' || COMMANDER_FREE_MODE) {
+        return { allowed: true, inGrace: false, graceRemainingMs: 0, showBillingBanner: false };
+    }
+
+    const sinceMs = pastDueSince ? Date.parse(pastDueSince) : NaN;
+    const elapsedMs = Number.isFinite(sinceMs) ? Math.max(0, nowMs - sinceMs) : 0;
+    const inGraceWindow = (status === 'past_due' || status === 'unpaid') && elapsedMs < LIVE_SHIFT_GRACE_MS;
+    const graceRemainingMs = inGraceWindow ? Math.max(0, LIVE_SHIFT_GRACE_MS - elapsedMs) : 0;
+
+    if (inGraceWindow || isProtectedShiftSurface) {
+        return {
+            allowed: true,
+            inGrace: inGraceWindow,
+            protectedShiftContinuity: !inGraceWindow && isProtectedShiftSurface,
+            graceRemainingMs,
+            showBillingBanner: true,
+        };
+    }
+
+    return {
+        allowed: false,
+        inGrace: false,
+        protectedShiftContinuity: false,
+        graceRemainingMs: 0,
+        showBillingBanner: true,
+    };
 }
 
 /**

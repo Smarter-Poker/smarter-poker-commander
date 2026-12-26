@@ -9,9 +9,11 @@ export default function VenueCard({ venue, games = [], waitlistCounts = {} }) {
   const runningGames = games.filter(g => g.status === 'running');
   const totalWaiting = Object.values(waitlistCounts || {}).reduce((a, b) => a + b, 0);
 
+  const locationLabel = [venue?.city, venue?.state].filter(Boolean).join(', ');
+
   return (
     <Link
-      href={`/hub/commander/venue/${venue.id}`}
+      href={`/hub/commander/venues/${venue.id}`}
       className="block cmd-panel cmd-corner-lights p-6 hover:shadow-[0_0_30px_rgba(16, 84, 174,0.3)] transition-all group"
     >
       {/* Corner glow lights */}
@@ -36,7 +38,7 @@ export default function VenueCard({ venue, games = [], waitlistCounts = {} }) {
               </h3>
               <p className="text-sm text-[#9FB3C8] flex items-center gap-2 mt-1 font-medium">
                 <MapPin className="w-4 h-4" />
-                {venue.city}, {venue.state}
+                {locationLabel || 'Live Poker Venue'}
               </p>
             </div>
           </div>

@@ -4,7 +4,7 @@
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-24",
   "tableCount": 174,
-  "rpcCount": 155,
+  "rpcCount": 157,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -4768,6 +4768,21 @@
         "p_transactions",
         "p_actor"
       ]
+    },
+    "fn_commander_member_is_self_excluded": {
+      "params": [
+        "p_member_id",
+        "p_user_id",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261226002200_commander_prelaunch_rls_rpc_storage_and_phone_indexes.sql"
+    },
+    "commander_lookup_phone_last10": {
+      "params": [
+        "p_phone_last10",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261226002200_commander_prelaunch_rls_rpc_storage_and_phone_indexes.sql"
     }
   }
 }
