@@ -25,11 +25,18 @@ import {
   baselineDifferences, compositionChanges, evaluateFloorSandboxGuard, FloorSandboxRefusal,
   SANDBOX_MEMBER_BATCH,
 } from './floorSandboxGuard.mjs';
+import { DEVICE_REVOCATION_CACHE_TTL_MS } from '../commander/deviceRevocationCache.js';
 
 export const SANDBOX_GAME = Object.freeze({ game_type: 'nlh', stakes: '1/2' });
 export const FLOOR_CALL_REASON = 'floor_assistance';
 const SEAT = 3;
 const TABLET_PROBE_SEAT = 1;
+// Each production server remembers a venue's removed tablets for the cache time, so
+// a server that did not handle the removal may honour the old credential until then.
+// The promise is that it stops inside that time (2026-12-26: asked instantly, the
+// check raised eight false alarms in three days).
+export const REVOKED_DEVICE_GRACE_MS = DEVICE_REVOCATION_CACHE_TTL_MS + 5_000;
+const REVOKED_DEVICE_RETRY_MS = 1_000;
 const requestId = () => globalThis.crypto.randomUUID();
 const ACTIVE_CALL = ['pending', 'acknowledged', 'en_route'];
 const FORBIDDEN_TABLET_PII_KEYS = Object.freeze([
@@ -274,7 +281,7 @@ const seatOf = (game, name) => (game?.commander_seats || []).find((s) => s.statu
  *   ui.resolveFloorCall({ description }) - claim and resolve on /commander/floor-calls
  *   ui.checkpoint(name, { path, expectText }) - open a screen, assert, screenshot
  */
-export async function runFloorSandbox({ api, publicApi = null, venueId, runTag, step = (_n, fn) => fn(), ui = {} }) {
+export async function runFloorSandbox({ api, publicApi = null, venueId, runTag, step = (_n, fn) => fn(), ui = {}, clock = { now: () => Date.now(), sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }) } }) {
   const checkpoint = ui.checkpoint || (async () => {});
   const before = await step('Bring the sandbox to its baseline', async () => {
     const left = await restoreBaseline(api, venueId);
@@ -683,15 +690,26 @@ export async function runFloorSandbox({ api, publicApi = null, venueId, runTag, 
       }
       tokenRevoked = true;
       if (typeof publicApi === 'function') {
-        const deviceAfter = await publicApi('GET', `/api/commander/dealer/tablet-data?table=${t2.table_number}&venue_id=${venueId}`, undefined, {
-          headers: { 'x-device-credential': minted.token },
-        });
-        const afterData = deviceAfter?.body?.data ?? deviceAfter?.body;
-        const rejectedOrPublic =
-          [401, 403].includes(deviceAfter?.status)
-          || (deviceAfter?.status === 200 && afterData?.access === 'public');
-        if (!rejectedOrPublic) {
-          throw new Error(`Revoked device credential was not rejected or downgraded to public (HTTP ${deviceAfter?.status}, access=${afterData?.access ?? 'none'})`);
+        const askAfter = async () => {
+          const answer = await publicApi('GET', `/api/commander/dealer/tablet-data?table=${t2.table_number}&venue_id=${venueId}`, undefined, {
+            headers: { 'x-device-credential': minted.token },
+          });
+          const data = answer?.body?.data ?? answer?.body;
+          return {
+            status: answer?.status,
+            access: data?.access,
+            refused: [401, 403].includes(answer?.status) || (answer?.status === 200 && data?.access === 'public'),
+          };
+        };
+        const deadline = clock.now() + REVOKED_DEVICE_GRACE_MS;
+        let after = await askAfter();
+        // Only an answer that still grants the device waits. An error is never waited out.
+        while (!after.refused && after.status === 200 && after.access === 'device' && clock.now() < deadline) {
+          await clock.sleep(REVOKED_DEVICE_RETRY_MS);
+          after = await askAfter();
+        }
+        if (!after.refused) {
+          throw new Error(`Revoked device credential was not rejected or downgraded to public (HTTP ${after.status}, access=${after.access ?? 'none'}, ${REVOKED_DEVICE_GRACE_MS / 1000}s after removal)`);
         }
       }
     } finally {
