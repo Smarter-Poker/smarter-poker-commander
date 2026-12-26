@@ -953,6 +953,7 @@ export default function ClockDisplay() {
           payload = {
             server_now_ms: cData.server_now_ms ?? clockInfo.server_now_ms ?? null,
             _fallbackStartMs: fallbackStartMs,
+            dealer_strings: pubChips.dealer_strings,
             defaultAnnouncerVoice: cData.defaultAnnouncerVoice || null,
             voiceRouting: cData.voiceRouting || null,
             customPaClips: asArray(cData.customPaClips),
@@ -3347,7 +3348,7 @@ export default function ClockDisplay() {
         )}
 
         {!rehearsalScene && resolvedVenueId
-          ? <FloorStatusStrip venueId={resolvedVenueId} deviceConfig={deviceConfig} showPoweredBy={true} />
+          ? <FloorStatusStrip venueId={resolvedVenueId} strings={data?.dealer_strings} deviceConfig={deviceConfig} showPoweredBy={true} />
           : <FloorStatusStrip venueId={null} deviceConfig={deviceConfig} showPoweredBy={true} />}
       </div>
       </TvDisplayShell>

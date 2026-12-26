@@ -114,6 +114,7 @@ import { loadScreenClockPreset } from '../../../../src/lib/commander/screenClock
 import { describeNextColorUp } from '../../../../src/lib/commander/colorUpDisplay';
 import { sanitizePaSchedule } from '../../../../src/lib/commander/paScheduler';
 import { isStaleWrite } from '../../../../src/lib/commander/dbErrors';
+import { dealerStrings } from '../../../../src/lib/commander/dealerStrings';
 import { prizePoolCounts, tournamentEntryTotal } from '../../../../src/lib/commander/prizePoolCounts';
 import { dealPayoutTable, dealSavedForFirst } from '../../../../src/lib/commander/recordedDeal';
 
@@ -1043,7 +1044,12 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         const fullNames = Boolean(fullNamesResolved);
         const latestBust = entries.filter(e => e.status === 'eliminated' && e.eliminated_at)
           .sort((a, b) => Date.parse(b.eliminated_at) - Date.parse(a.eliminated_at))[0];
+        const stringEnds = tournament.settings?.dealer_string_ends;
+        const occupied = new Set(entries.filter(e => ['seated', 'active'].includes(e.status) && e.table_number != null).map(e => e.table_number));
         publicChips = {
+          ...(fullNames && Array.isArray(stringEnds) && stringEnds.length ? {
+            dealer_strings: dealerStrings([...occupied].map(table_number => ({ table_number })), stringEnds),
+          } : {}),
           last_eliminated: latestBust ? (fullNames ? latestBust.player_name : publicAlias(latestBust.player_name)) : null,
           updated_at: tournament.updated_at,
           // Public chip counts board. FIELD list, not seat occupancy: a

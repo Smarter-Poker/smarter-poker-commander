@@ -71,7 +71,7 @@ async function room(context: BrowserContext, baseURL: string | undefined, displa
         stats: { total_entries: 64, players_remaining: state.players, total_chips: 1280000, prize_pool: 48000, players_eliminated: state.eliminated, last_eliminated: 'Pat Q.',
           player_stacks: [{ name: 'Alex R.', chips: 160000 }] },
         alerts: { on_break: onBreak, final_table: false, hand_for_hand: false },
-        tables: [],
+        tables: [], dealer_strings: [[5,6,7,9,10,11],[12,13,14,15,16,17]],
       };
     }
     return route.fulfill({ headers, json: { success: true, data } });
@@ -95,6 +95,7 @@ test('each moment plays once on a running clock, from real clock facts, and neve
   await page.goto(clockUrl());
   await expect(page.getByRole('timer', { name: 'Tournament Countdown' })).toBeVisible();
   await page.clock.runFor(4000);
+  await expect(page.locator('[data-dealer-strings] b')).toHaveText(['B', 'B']);
   // The first reading never plays anything.
   await expect(moment(page)).toHaveCount(0);
 
