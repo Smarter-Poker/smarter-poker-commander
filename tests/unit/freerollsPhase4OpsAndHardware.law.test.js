@@ -561,11 +561,20 @@ describe('Phase 4.3 — Single-Use Signed RSVP Nonces, Instant Alternate Promoti
       jti: 'nonce-decline-q1-001',
     });
 
-    // Unauthenticated 1-tap GET link from SMS/Push
+    // Unauthenticated GET link from SMS/Push is scanner-safe (L-07) and requires POST confirmation
     mockDb.staff = null;
-    const rFirst = mockRes();
+    const rPreview = mockRes();
     await qualificationsHandler(
       { method: 'GET', query: { id: FR_ID, rsvp_token: declineToken }, headers: {} },
+      rPreview
+    );
+    expect(rPreview.statusCode).toBe(200);
+    expect(rPreview.body.data.confirmation_required).toBe(true);
+    expect(rPreview.body.data.proposed_rsvp_status).toBe('declined');
+
+    const rFirst = mockRes();
+    await qualificationsHandler(
+      { method: 'POST', query: { id: FR_ID }, body: { rsvp_token: declineToken }, headers: {} },
       rFirst
     );
     expect(rFirst.statusCode).toBe(200);
@@ -579,10 +588,10 @@ describe('Phase 4.3 — Single-Use Signed RSVP Nonces, Instant Alternate Promoti
     expect(mockDb.tables.commander_notifications).toHaveLength(1);
     expect(mockDb.tables.commander_notifications[0].player_id).toBe(P2_ID);
 
-    // Second tap of the same single-use jti token is rejected with 409 TOKEN_ALREADY_USED
+    // Second submission of the same single-use jti token is rejected with 409 TOKEN_ALREADY_USED
     const rReplay = mockRes();
     await qualificationsHandler(
-      { method: 'GET', query: { id: FR_ID, rsvp_token: declineToken }, headers: {} },
+      { method: 'POST', query: { id: FR_ID }, body: { rsvp_token: declineToken }, headers: {} },
       rReplay
     );
     expect(rReplay.statusCode).toBe(409);

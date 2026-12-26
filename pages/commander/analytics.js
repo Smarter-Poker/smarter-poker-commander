@@ -57,12 +57,12 @@ const AnalyticsReport = dynamic(
   }
 );
 
-function csvCell(val) {
+export function csvCell(val) {
   if (val === null || val === undefined) return '';
   const str = String(val);
   let safe = str;
-  if (/^[=+\-@\t\r]/.test(safe)) safe = `'${safe}`;
-  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe !== str) {
+  if (/^\s*[=+\-@\t\r]/.test(safe)) safe = `'${safe}`;
+  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== str) {
     return `"${safe.replace(/"/g, '""')}"`;
   }
   return safe;

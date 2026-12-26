@@ -5,7 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { fieldsError } from '../../../src/lib/commander/inputBounds';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaff, guardCageSecondFactor } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -121,6 +121,160 @@ async function handleGet(req, res, sessionId) {
   }
 }
 
+async function vacateSessionSeatsInVenue(supabase, session, sessionId) {
+  if (!session?.venue_id) return;
+  try {
+    const venueId = session.venue_id;
+    const { data: venueGames, error: gamesErr } = await supabase
+      .from('commander_games')
+      .select('id, table_id')
+      .eq('venue_id', venueId);
+    if (gamesErr || !Array.isArray(venueGames)) return;
+
+    const gameIds = venueGames.map((g) => g.id).filter(Boolean);
+    const affectedTableIds = new Set();
+    const affectedGameIds = new Set();
+    const vacatedSeatPairs = [];
+
+    if (gameIds.length > 0) {
+      const { data: activeSeats, error: seatsErr } = await supabase
+        .from('commander_seats')
+        .select('id, game_id, seat_number, player_id, player_name, session_id, status')
+        .in('game_id', gameIds)
+        .in('status', ['occupied', 'away', 'reserved']);
+
+      if (!seatsErr && Array.isArray(activeSeats)) {
+        const matchingSeats = activeSeats.filter((s) => {
+          if (s.session_id && String(s.session_id) === String(sessionId)) return true;
+          if (session.player_id && s.player_id && String(s.player_id) === String(session.player_id)) return true;
+          return false;
+        });
+
+        if (matchingSeats.length > 0) {
+          const seatIds = matchingSeats.map((s) => s.id);
+          const { error: vacateSeatsErr } = await supabase
+            .from('commander_seats')
+            .update({
+              status: 'empty',
+              player_id: null,
+              player_name: null,
+              seated_at: null,
+              away_since: null,
+              session_id: null,
+            })
+            .in('id', seatIds);
+          if (vacateSeatsErr) {
+            console.warn('[sessions/[id]] commander_seats vacate warning:', vacateSeatsErr.message || vacateSeatsErr);
+          }
+
+          const tableIdByGame = new Map(venueGames.map((g) => [String(g.id), g.table_id]));
+          for (const s of matchingSeats) {
+            affectedGameIds.add(s.game_id);
+            const tid = tableIdByGame.get(String(s.game_id));
+            if (tid) {
+              affectedTableIds.add(tid);
+              vacatedSeatPairs.push({ tableId: tid, seatNumber: Number(s.seat_number) });
+            }
+          }
+
+          for (const gid of affectedGameIds) {
+            const { data: rem, error: remErr } = await supabase
+              .from('commander_seats')
+              .select('id')
+              .eq('game_id', gid)
+              .in('status', ['occupied', 'away']);
+            if (remErr) {
+              console.warn('[sessions/[id]] remaining seats count warning:', remErr.message || remErr);
+            } else if (Array.isArray(rem)) {
+              const { error: gameCntErr } = await supabase
+                .from('commander_games')
+                .update({ current_players: rem.length })
+                .eq('id', gid)
+                .eq('venue_id', venueId);
+              if (gameCntErr) {
+                console.warn('[sessions/[id]] commander_games player count warning:', gameCntErr.message || gameCntErr);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    let linkedMemberIds = [];
+    if (session.player_id) {
+      const { data: memberRows, error: mErr } = await supabase
+        .from('commander_members')
+        .select('id')
+        .eq('venue_id', venueId)
+        .eq('user_id', session.player_id);
+      if (!mErr && Array.isArray(memberRows)) {
+        linkedMemberIds = memberRows.map((m) => String(m.id)).filter(Boolean);
+      }
+    }
+
+    let tableNumbersForVacated = new Map();
+    if (affectedTableIds.size > 0) {
+      const { data: tblRows, error: tblErr } = await supabase
+        .from('commander_tables')
+        .select('id, table_number')
+        .eq('venue_id', venueId)
+        .in('id', Array.from(affectedTableIds));
+      if (!tblErr && Array.isArray(tblRows)) {
+        tableNumbersForVacated = new Map(tblRows.map((t) => [String(t.id), Number(t.table_number)]));
+      }
+    }
+
+    const exactTableSeatKeys = new Set(
+      vacatedSeatPairs
+        .map((p) => {
+          const tn = tableNumbersForVacated.get(String(p.tableId));
+          return Number.isInteger(tn) && Number.isInteger(p.seatNumber) ? `${tn}:${p.seatNumber}` : null;
+        })
+        .filter(Boolean)
+    );
+
+    if (linkedMemberIds.length > 0 || exactTableSeatKeys.size > 0 || session.player_name) {
+      const { data: tableSeats, error: tsErr } = await supabase
+        .from('commander_table_seats')
+        .select('venue_id, table_number, seat_number, status, member_id, player_name')
+        .eq('venue_id', venueId)
+        .in('status', ['occupied', 'away', 'reserved']);
+
+      if (!tsErr && Array.isArray(tableSeats)) {
+        const normName = String(session.player_name || '').trim().toLowerCase();
+        for (const ts of tableSeats) {
+          const key = `${Number(ts.table_number)}:${Number(ts.seat_number)}`;
+          const matchesExactSeat = exactTableSeatKeys.has(key);
+          const matchesMember = ts.member_id && linkedMemberIds.includes(String(ts.member_id));
+          const matchesNamedSeat =
+            Boolean(normName) &&
+            String(ts.player_name || '').trim().toLowerCase() === normName;
+          if (matchesExactSeat || matchesMember || matchesNamedSeat) {
+            const { error: tsVacateErr } = await supabase
+              .from('commander_table_seats')
+              .update({
+                status: 'empty',
+                player_name: null,
+                member_id: null,
+                seated_at: null,
+                away_status: null,
+                away_since: null,
+              })
+              .eq('venue_id', venueId)
+              .eq('table_number', ts.table_number)
+              .eq('seat_number', ts.seat_number);
+            if (tsVacateErr) {
+              console.warn('[sessions/[id]] commander_table_seats vacate warning:', tsVacateErr.message || tsVacateErr);
+            }
+          }
+        }
+      }
+    }
+  } catch (vacErr) {
+    console.warn('[sessions/[id]] vacateSessionSeatsInVenue warning:', vacErr?.message || vacErr);
+  }
+}
+
 async function handlePatch(req, res, sessionId, staff) {
   try {
     const { action, games_played, total_buyin, comps_earned, notes } = req.body || {};
@@ -159,6 +313,15 @@ async function handlePatch(req, res, sessionId, staff) {
         success: false,
         error: { code: 'NOT_FOUND', message: 'Session Not Found' }
       });
+    }
+
+    // M-12: Enforce cage second-factor when settling money on checkout or modifying financials
+    const isSettlingMoney =
+      total_buyin !== undefined ||
+      comps_earned !== undefined ||
+      (action === 'checkout' && (Number(session.total_buyin) > 0 || Number(session.comps_earned) > 0));
+    if ((action === 'checkout' || isSettlingMoney) && !(await guardCageSecondFactor(req, res, staff))) {
+      return;
     }
 
     const updates = {};
@@ -228,6 +391,11 @@ async function handlePatch(req, res, sessionId, staff) {
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Update Session' }
       });
+    }
+
+    // M-12: Vacate any occupied commander_seats / commander_table_seats in this venue on checkout/abandon
+    if (action === 'checkout' || action === 'abandon') {
+      await vacateSessionSeatsInVenue(getSupabase(), session, sessionId);
     }
 
     return res.status(200).json({

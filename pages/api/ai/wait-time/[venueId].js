@@ -10,8 +10,10 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { businessDateKey, dayOfWeekOfKey, zonedParts } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { loadMergedNames, mergedNameResolver } from '../../../../src/lib/commander/waitlistMergedNames';
+
+const POSITIVE_VENUE_ID_RE = /^[1-9]\d{0,9}$/;
+const WAIT_TIME_HISTORY_LIMIT = 500;
 
 let _supabase = null;
 function getSupabase() {
@@ -37,14 +39,16 @@ export default async function handler(req, res) {
       });
     }
 
-    const { venueId } = req.query;
+    const rawVenueId = Array.isArray(req.query?.venueId) ? req.query.venueId[0] : req.query?.venueId;
+    const venueIdStr = rawVenueId !== undefined && rawVenueId !== null ? String(rawVenueId).trim() : '';
 
-    if (!venueId) {
+    if (!venueIdStr || !POSITIVE_VENUE_ID_RE.test(venueIdStr)) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Positive Integer Venue ID Required' }
       });
     }
+    const venueId = Number(venueIdStr);
 
     try {
       // Resolve venue-local hour and day-of-week (never server UTC)
@@ -55,7 +59,7 @@ export default async function handler(req, res) {
       const todayKey = businessDateKey(now, timeZone);
       const dayOfWeek = todayKey ? dayOfWeekOfKey(todayKey) : 0;
 
-      // Get current waitlist counts, active games, and 30d history in parallel
+      // Get current waitlist counts, active games, and bounded recent 30d history sample in parallel
       const historySinceIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
       const [waitlistRes, gamesRes, historyRes] = await Promise.all([
         getSupabase()
@@ -70,14 +74,13 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .eq('status', 'running')
           .limit(200),
-        readAllPages(
-          () => getSupabase()
-            .from('commander_waitlist_history')
-            .select('id, game_type, stakes, wait_time_minutes, was_seated, created_at')
-            .eq('venue_id', venueId)
-            .gte('created_at', historySinceIso),
-          { maxRows: 50000 }
-        ).then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error })),
+        getSupabase()
+          .from('commander_waitlist_history')
+          .select('id, game_type, stakes, wait_time_minutes, was_seated, created_at')
+          .eq('venue_id', venueId)
+          .gte('created_at', historySinceIso)
+          .order('created_at', { ascending: false })
+          .limit(WAIT_TIME_HISTORY_LIMIT),
       ]);
 
       if (waitlistRes.error) throw waitlistRes.error;
@@ -210,6 +213,7 @@ export default async function handler(req, res) {
       // Sort by waitlist size
       predictions.sort((a, b) => b.current_waitlist - a.current_waitlist);
 
+      res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
       return res.status(200).json({
         success: true,
         data: {

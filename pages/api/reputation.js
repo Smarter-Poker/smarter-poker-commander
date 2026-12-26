@@ -173,24 +173,40 @@ async function getReputation(req, res, staff) {
         });
       }
 
-      // S2-P1-15: Member resolution scoped to this venue
-      const { data: memberMatches, error: memberErr } = await supabase
-        .from('commander_members')
-        .select('id, first_name, last_name, member_number, phone')
-        .eq('venue_id', venueId)
-        .eq('id', rawPlayerId)
-        .limit(5);
+      // S2-P1-15 & M-05: Require target player to be a member, session, waitlist, or reviewed patron at caller's venue BEFORE querying global profiles
+      const [memberByIdRes, memberByUserRes] = await Promise.all([
+        supabase
+          .from('commander_members')
+          .select('id, user_id, first_name, last_name, member_number, phone')
+          .eq('venue_id', venueId)
+          .eq('id', rawPlayerId)
+          .limit(5),
+        supabase
+          .from('commander_members')
+          .select('id, user_id, first_name, last_name, member_number, phone')
+          .eq('venue_id', venueId)
+          .in('user_id', [rawPlayerId])
+          .limit(5),
+      ]);
 
-      if (memberErr) throw memberErr;
+      if (memberByIdRes.error) throw memberByIdRes.error;
+      if (memberByUserRes.error && String(memberByUserRes.error.code || '') !== '42703') {
+        throw memberByUserRes.error;
+      }
+
+      const memberMatches = [
+        ...(Array.isArray(memberByIdRes.data) ? memberByIdRes.data : []),
+        ...(Array.isArray(memberByUserRes.data) ? memberByUserRes.data : []),
+      ];
 
       const candidateSet = new Set([rawPlayerId]);
-      for (const m of memberMatches || []) {
+      for (const m of memberMatches) {
         if (m.id) candidateSet.add(String(m.id));
+        if (m.user_id) candidateSet.add(String(m.user_id));
       }
       const candidateIds = Array.from(candidateSet);
 
       // RP-P0-4 & S2-P1-15: Always scope player reviews AND aggregate score strictly to this venue
-      // (never leak global cross-venue commander_player_reputation_scores).
       let reviewQuery = supabase
         .from('commander_player_reputation')
         .select('id, player_id, venue_id, reliability, sportsmanship, etiquette, communication, comment, context, reviewer_type, created_at')
@@ -204,14 +220,62 @@ async function getReputation(req, res, staff) {
         reviewQuery = reviewQuery.in('player_id', candidateIds);
       }
 
-      const [reviewsRes, resolvedNames] = await Promise.all([
-        reviewQuery,
-        resolvePlayerNames(supabase, venueId, candidateIds)
-      ]);
-
+      const reviewsRes = await reviewQuery;
       if (reviewsRes.error) throw reviewsRes.error;
-
       const allVenueReviews = reviewsRes.data || [];
+
+      let hasVenueRelationship = memberMatches.length > 0 || allVenueReviews.length > 0;
+      if (!hasVenueRelationship) {
+        const [tableSessRes, waitlistRes] = await Promise.all([
+          supabase
+            .from('commander_table_sessions')
+            .select('id')
+            .eq('venue_id', venueId)
+            .in('member_id', candidateIds)
+            .limit(1),
+          supabase
+            .from('commander_waitlist')
+            .select('id')
+            .eq('venue_id', venueId)
+            .in('player_id', candidateIds)
+            .limit(1),
+        ]);
+        if (tableSessRes.error && String(tableSessRes.error.code || '') !== '42703') {
+          throw tableSessRes.error;
+        }
+        if (waitlistRes.error && String(waitlistRes.error.code || '') !== '42703') {
+          throw waitlistRes.error;
+        }
+        let playerSessHit = false;
+        if (!(tableSessRes.data?.length > 0) && !(waitlistRes.data?.length > 0)) {
+          const pSessRes = await supabase
+            .from('commander_player_sessions')
+            .select('id')
+            .eq('venue_id', venueId)
+            .in('player_id', candidateIds)
+            .limit(1);
+          if (!pSessRes.error && Array.isArray(pSessRes.data) && pSessRes.data.length > 0) {
+            playerSessHit = true;
+          }
+        }
+        hasVenueRelationship = Boolean(
+          tableSessRes.data?.length > 0
+          || waitlistRes.data?.length > 0
+          || playerSessHit
+        );
+      }
+
+      if (!hasVenueRelationship) {
+        return res.status(404).json({
+          success: false,
+          error: {
+            code: 'PLAYER_NOT_IN_VENUE',
+            message: 'Player Not Found In This Venue',
+          },
+        });
+      }
+
+      const resolvedNames = await resolvePlayerNames(supabase, venueId, candidateIds);
       const venueScore = computeAggregateFromReviews(rawPlayerId, allVenueReviews);
       const resolvedName = candidateIds
         .map((id) => resolvedNames.nameMap[id])

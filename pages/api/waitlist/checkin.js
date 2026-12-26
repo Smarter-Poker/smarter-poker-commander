@@ -62,15 +62,17 @@ export function haversineDistanceMeters(lat1, lng1, lat2, lng2) {
   return Math.round(2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h))));
 }
 
+const FLOOR_QR_WINDOW_MS = 5 * 60 * 1000;
+
 /**
- * Builds an HMAC-signed daily/venue floor QR token for venues without a custom static token.
+ * Builds an HMAC-signed floor QR token for venues without a custom token.
  */
 export function generateVenueFloorQrToken(venueId, secret = process.env.SUPABASE_JWT_SECRET) {
   // 2026-12-10 route audit (CMD-F): this fell back to a constant written in
   // this file when the environment value was missing, so the "signed" code of
   // every room could be worked out by anyone. With no secret nothing is
   // signed; the route answers 503 for a signed code it cannot check.
-  if (!secret) return null;
+  if (!secret || !venueId) return null;
   const sig = crypto
     .createHmac('sha256', String(secret))
     .update(`floor-qr:${venueId}`)
@@ -80,36 +82,91 @@ export function generateVenueFloorQrToken(venueId, secret = process.env.SUPABASE
   return `CMD-FLOOR-${venueId}-${sig}`;
 }
 
+/**
+ * Builds a rotating time-windowed HMAC floor QR token (`CMD-FLOOR-<venueId>-<window>-<sig>`).
+ */
+export function generateRotatingVenueFloorQrToken(
+  venueId,
+  nowMs = Date.now(),
+  secret = process.env.SUPABASE_JWT_SECRET
+) {
+  if (!secret || !venueId) return null;
+  const windowBucket = Math.floor(Number(nowMs) / FLOOR_QR_WINDOW_MS);
+  if (!Number.isFinite(windowBucket) || windowBucket <= 0) return null;
+  const sig = crypto
+    .createHmac('sha256', String(secret))
+    .update(`floor-qr-rot:${venueId}:${windowBucket}`)
+    .digest('hex')
+    .slice(0, 16)
+    .toUpperCase();
+  return `CMD-FLOOR-${venueId}-${windowBucket}-${sig}`;
+}
+
 /** True when a scanned code is the signed form and there is no secret to check it with. */
 export function floorQrTokenUncheckable(qrToken, secret = process.env.SUPABASE_JWT_SECRET) {
   return !secret && /^CMD-FLOOR-/i.test(String(qrToken || '').trim());
 }
 
+function timingSafeStringEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || a.length !== b.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Validates a scanned floor QR token against the venue's configured token,
- * deterministic venue HMAC token, or venue-scoped kiosk prefix.
+ * Validates a scanned floor QR token against the venue's rotating HMAC token,
+ * signed venue HMAC token, configured venue secret token, or room printed floor QR prefix.
  */
-export function verifyFloorQrToken(qrToken, venueId, settings = {}) {
+export function verifyFloorQrToken(
+  qrToken,
+  venueId,
+  settings = {},
+  nowMs = Date.now(),
+  { allowPrintedVenuePrefix = true } = {}
+) {
   const token = String(qrToken || '').trim();
   if (!token || !venueId) return false;
 
+  const upperToken = token.toUpperCase();
   const tcConfig = settings?.desk_customization?.tc_config || {};
   const configuredToken = typeof tcConfig.floor_qr_token === 'string' ? tcConfig.floor_qr_token.trim() : '';
-  if (configuredToken && token.length === configuredToken.length) {
-    try {
-      if (crypto.timingSafeEqual(Buffer.from(token), Buffer.from(configuredToken))) {
-        return true;
-      }
-    } catch { /* length mismatch */ }
-  }
-
-  const expectedHmac = generateVenueFloorQrToken(venueId);
-  if (expectedHmac && token.toUpperCase() === expectedHmac) {
+  if (
+    configuredToken &&
+    configuredToken.length >= 16 &&
+    !/^SMARTER-CHECKIN-/i.test(configuredToken) &&
+    timingSafeStringEqual(token, configuredToken)
+  ) {
     return true;
   }
 
-  // Also accept standard venue check-in QR payload `SMARTER-CHECKIN-<venueId>`
-  if (token.toUpperCase() === `SMARTER-CHECKIN-${venueId}`) {
+  const secret = process.env.SUPABASE_JWT_SECRET;
+  if (secret) {
+    const currentBucket = Math.floor(Number(nowMs) / FLOOR_QR_WINDOW_MS);
+    for (const offset of [0, -1, 1]) {
+      const candidate = generateRotatingVenueFloorQrToken(
+        venueId,
+        (currentBucket + offset) * FLOOR_QR_WINDOW_MS,
+        secret
+      );
+      if (candidate && timingSafeStringEqual(upperToken, candidate)) {
+        return true;
+      }
+    }
+  }
+
+  const expectedHmac = generateVenueFloorQrToken(venueId, secret);
+  if (expectedHmac && timingSafeStringEqual(upperToken, expectedHmac)) {
+    return true;
+  }
+
+  if (
+    allowPrintedVenuePrefix &&
+    tcConfig.disallow_static_floor_qr !== true &&
+    upperToken === `SMARTER-CHECKIN-${String(venueId).toUpperCase()}`
+  ) {
     return true;
   }
 

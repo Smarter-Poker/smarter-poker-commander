@@ -58,6 +58,12 @@ export default async function handler(req, res) {
       if (!Number.isInteger(count) || count < 1 || count > 200) {
           return res.status(400).json({ success: false, error: 'Count Must Be Between 1 And 200' });
       }
+      const parsedMaxSeats = typeof max_seats === 'number' || (typeof max_seats === 'string' && /^-?\d+$/.test(max_seats.trim()))
+          ? Number(max_seats)
+          : NaN;
+      if (!Number.isInteger(parsedMaxSeats) || parsedMaxSeats < 2 || parsedMaxSeats > 10) {
+          return res.status(400).json({ success: false, error: 'Max Seats Must Be An Integer Between 2 And 10' });
+      }
 
       try {
           // 1. Verify venue exists
@@ -88,7 +94,7 @@ export default async function handler(req, res) {
                       venue_id,
                       table_number: i,
                       table_name: `Table ${i}`,
-                      max_seats: parseInt(max_seats) || 9,
+                      max_seats: parsedMaxSeats,
                       status: 'available',
                   });
               }
@@ -119,15 +125,31 @@ export default async function handler(req, res) {
               .update({ poker_tables: count })
               .eq('id', venue_id), 'tables/provision-tables:poker_venues.update');
 
-          // Audit log
-          if (_auth && _auth.id) {
+          // Audit log (M-16: safe Path-2 owner staff_id FK handling)
+          if (_auth && _auth !== true) {
+              const candId = _auth.id ? String(_auth.id).trim() : '';
+              const isPath2Owner = _auth.role === 'owner' && candId && String(_auth.user_id || '') === candId;
+              let safeStaffId = null;
+              let safeUserId = _auth.user_id || _auth.linked_user_id || null;
+              if (candId && !isPath2Owner) {
+                  const { data: staffRow, error: staffErr } = await getSupabase()
+                      .from('commander_staff')
+                      .select('id')
+                      .eq('id', candId)
+                      .maybeSingle();
+                  if (!staffErr && staffRow?.id) safeStaffId = staffRow.id;
+                  else if (!safeUserId) safeUserId = candId;
+              } else if (candId && !safeUserId) {
+                  safeUserId = candId;
+              }
               await logAction({ action: 'provision_tables', category: 'table' }, {
                   venueId: venue_id,
-                  staffId: _auth.id,
+                  staffId: safeStaffId,
+                  userId: safeUserId,
                   targetId: venue_id,
                   targetType: 'poker_venues',
                   targetName: venue.name,
-                  metadata: { count_requested: count, tables_created: tablesToInsert.length },
+                  metadata: { count_requested: count, tables_created: tablesToInsert.length, max_seats: parsedMaxSeats },
                   req
               });
           }

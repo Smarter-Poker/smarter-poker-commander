@@ -13,7 +13,13 @@ import { registrationRefusal } from '../../../src/lib/commander/registrationWind
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardKioskOrStaff } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import {
+  lookupVenueMemberByScan,
+  parseScanPayload,
+} from '../../../src/lib/commander/memberQrLookup';
+import { verifyPhoneProof } from '../../../src/lib/commander/phoneProof';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -67,7 +73,9 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardStaff(req, res);
+    const staff = req.headers?.['x-device-credential']
+      ? await guardKioskOrStaff(req, res, getSupabase)
+      : await guardStaff(req, res);
     if (!staff) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -103,8 +111,15 @@ export default async function handler(req, res) {
       });
     }
 
-    // POST: Self-register member at kiosk
-    const { tournament_id, member_id, player_name: rawName, player_phone: rawPhone } = body;
+    // POST: Self-register member at kiosk (C-09: requires real QR scan or verified SMS phone_proof; blocks member_number / partial-name enumeration)
+    const {
+      tournament_id,
+      member_id,
+      qr_code,
+      phone_proof,
+      player_name: rawName,
+      player_phone: rawPhone,
+    } = body;
     if (!tournament_id) {
       return res.status(400).json({ success: false, error: 'Tournament ID Is Required' });
     }
@@ -128,12 +143,69 @@ export default async function handler(req, res) {
       return res.status(409).json({ success: false, error: eligibility.reason });
     }
 
+    const parsedQr = parseScanPayload(qr_code);
+    const isRealQr = Boolean(
+      parsedQr
+      && parsedQr.length <= 300
+      && (/^CMD-\d+-[A-Za-z0-9_-]{4,}$/i.test(parsedQr) || /^CMDV2\./i.test(parsedQr))
+    );
+    const hasVerifiedOtp = Boolean(rawPhone && phone_proof && verifyPhoneProof(rawPhone, phone_proof));
+
+    const hasRawQrInput = qr_code !== undefined && qr_code !== null && String(qr_code).trim() !== '';
+    if ((staff?.isKioskDevice && !isRealQr && !hasVerifiedOtp) || (hasRawQrInput && !isRealQr)) {
+      return res.status(403).json({
+        success: false,
+        code: 'QR_OR_OTP_REQUIRED',
+        error: 'Scan Your Physical Player QR Card Or Verify Your Mobile Phone Code To Register At The Kiosk',
+      });
+    }
+
     let resolvedName = typeof rawName === 'string' ? rawName.trim().slice(0, 100) : '';
     let resolvedPhone = typeof rawPhone === 'string' ? rawPhone.trim().slice(0, 32) : '';
     let resolvedMemberId = null;
     let resolvedPlayerId = null;
 
-    if (member_id) {
+    if (isRealQr) {
+      const lookup = await lookupVenueMemberByScan(supabase, {
+        venueId: tournament.venue_id,
+        rawInput: qr_code,
+        allowMemberNumber: false,
+        allowUuid: false,
+        allowPhone: false,
+        detectOtherClubQr: false,
+      });
+      if (!lookup.ok || !lookup.member) {
+        return res.status(lookup.status === 503 ? 503 : 404).json({
+          success: false,
+          code: lookup.code || 'CARD_NOT_RECOGNIZED',
+          error: lookup.status === 503
+            ? lookup.error
+            : 'QR Card Not Recognized At This Venue. Please Scan Your Card Or See The Desk.',
+        });
+      }
+      const member = lookup.member;
+      const status = String(member.membership_status || '').toLowerCase();
+      if (
+        status === 'banned'
+        || status === 'suspended'
+        || status === 'self_excluded'
+        || status === 'erased'
+        || String(member.notes || '').includes('[GDPR_ERASED]')
+        || String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:')
+      ) {
+        return res.status(403).json({
+          success: false,
+          error: 'Member Account Is Not Eligible For Tournament Registration',
+          code: 'SELF_EXCLUDED',
+        });
+      }
+      resolvedMemberId = member.id;
+      resolvedPlayerId = member.user_id || null;
+      resolvedName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || resolvedName;
+      if (!resolvedPhone && member.phone) {
+        resolvedPhone = member.phone;
+      }
+    } else if (member_id && !staff?.isKioskDevice) {
       const { data: member, error: memberErr } = await supabase
         .from('commander_members')
         .select('id, user_id, venue_id, first_name, last_name, phone, membership_status, notes')
@@ -152,6 +224,7 @@ export default async function handler(req, res) {
           || status === 'self_excluded'
           || status === 'erased'
           || String(member.notes || '').includes('[GDPR_ERASED]')
+          || String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:')
         ) {
           return res.status(403).json({
             success: false,
@@ -178,7 +251,7 @@ export default async function handler(req, res) {
     const excl = await checkPlayerSelfExclusion(supabase, {
       venueId: tournament.venue_id,
       playerId: resolvedPlayerId,
-      memberId: resolvedMemberId || member_id || null,
+      memberId: resolvedMemberId || (!staff?.isKioskDevice ? member_id : null) || null,
       playerPhone: resolvedPhone || null,
     });
     if (excl && excl.excluded) {

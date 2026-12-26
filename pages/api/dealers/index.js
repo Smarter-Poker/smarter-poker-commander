@@ -57,7 +57,9 @@ async function withBadges(rows, venueId, staff, outsidePool) {
 // Auth: STAFF - requires valid staff session
 export default async function handler(req, res) {
   try {
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
@@ -86,7 +88,7 @@ export default async function handler(req, res) {
       }
 
       const selectColumns = staff.isTvDevice
-        ? 'id, venue_id, name, employee_id, current_status, is_active, skill_level, certified_games, break_started_at'
+        ? 'id, venue_id, name, current_status, is_active, skill_level, certified_games, break_started_at'
         : '*';
       // Dealers whose break-table break is over come back before the roster is read.
       const timedBreaks = await settleBreakTableBreaks(getSupabase(), effectiveVenueId);
@@ -105,7 +107,6 @@ export default async function handler(req, res) {
             id: d.id,
             venue_id: d.venue_id,
             name: d.name,
-            employee_id: d.employee_id,
             current_status: d.current_status,
             is_active: d.is_active,
             skill_level: d.skill_level,

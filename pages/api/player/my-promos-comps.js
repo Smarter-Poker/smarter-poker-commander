@@ -37,6 +37,83 @@ function roundMoney(value) {
   return Math.round(n * 100) / 100;
 }
 
+const PUBLIC_HIGH_HAND_STATUSES = ['verified', 'approved', 'paid', 'active'];
+const SAFE_PLAYER_NOTIFICATION_META_KEYS = Object.freeze([
+  'offer_title',
+  'offer_code',
+  'offer_type',
+  'comp_amount',
+  'comp_credited',
+  'sub_type',
+  'event_type',
+  'delta_minutes',
+  'before_minutes',
+  'after_minutes',
+  'venue_id',
+  'promotion_id',
+  'leaderboard_id',
+]);
+
+export function sanitizePlayerNotification(row) {
+  if (!row || typeof row !== 'object') return row;
+  const rawMeta = row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
+    ? row.metadata
+    : null;
+  let safeMeta = null;
+  if (rawMeta) {
+    safeMeta = {};
+    for (const key of SAFE_PLAYER_NOTIFICATION_META_KEYS) {
+      if (rawMeta[key] !== undefined) {
+        safeMeta[key] = rawMeta[key];
+      }
+    }
+  }
+  return {
+    id: row.id,
+    venue_id: row.venue_id,
+    notification_type: row.notification_type,
+    channel: row.channel,
+    title: row.title,
+    message: row.message,
+    status: row.status,
+    read_at: row.read_at || null,
+    sent_at: row.sent_at || null,
+    created_at: row.created_at || null,
+    metadata: safeMeta,
+  };
+}
+
+export function maskHighHandPlayerName(rawName) {
+  const clean = String(rawName || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return 'Player';
+  const parts = clean.split(' ');
+  if (parts.length === 1) {
+    return parts[0].length > 2 ? `${parts[0].slice(0, 2)}***` : parts[0];
+  }
+  const first = parts[0];
+  const lastInitial = parts[parts.length - 1].charAt(0).toUpperCase();
+  return lastInitial ? `${first} ${lastInitial}.` : first;
+}
+
+function sanitizeHighHandForPlayer(hh) {
+  const cleanedNotes = typeof hh.notes === 'string'
+    ? hh.notes.replace(/\[[A-Z0-9_:-]+[^\]]*\]/gi, '').replace(/\s{2,}/g, ' ').trim() || null
+    : null;
+  return {
+    id: hh.id,
+    venue_id: hh.venue_id,
+    player_name: maskHighHandPlayerName(hh.player_name),
+    cards: hh.cards,
+    hand_rank: hh.hand_rank,
+    prize_amount: hh.prize_amount,
+    table_number: hh.table_number,
+    notes: cleanedNotes,
+    status: hh.status,
+    verified: Boolean(hh.verified),
+    created_at: hh.created_at,
+  };
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -76,7 +153,7 @@ export default async function handler(req, res) {
     const [membersRes, compBalancesRes, awardsRes, notificationsRes] = await Promise.all([
       supabase
         .from('commander_members')
-        .select('id, venue_id, user_id, first_name, last_name, member_number, membership_tier, membership_status, membership_expires, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, time_balance_minutes, total_visits, total_hours_played, last_visit, date_of_birth')
+        .select('id, venue_id, user_id, first_name, last_name, member_number, membership_tier, membership_status, membership_expires, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, time_balance_minutes, total_visits, total_hours_played, last_visit, date_of_birth, notes')
         .eq('user_id', userId)
         .limit(100),
       supabase
@@ -110,7 +187,8 @@ export default async function handler(req, res) {
     const memberships = Array.isArray(membersRes.data) ? membersRes.data : [];
     const compBalances = Array.isArray(compBalancesRes.data) ? compBalancesRes.data : [];
     const recentAwards = Array.isArray(awardsRes.data) ? awardsRes.data : [];
-    const recentNotifications = Array.isArray(notificationsRes.data) ? notificationsRes.data : [];
+    const recentNotifications = (Array.isArray(notificationsRes.data) ? notificationsRes.data : [])
+      .map(sanitizePlayerNotification);
 
     const venueIdSet = new Set();
     for (const m of memberships) if (m.venue_id != null) venueIdSet.add(m.venue_id);
@@ -167,7 +245,8 @@ export default async function handler(req, res) {
         .from('commander_high_hands')
         .select('id, venue_id, player_name, cards, hand_rank, prize_amount, table_number, notes, status, verified, created_at')
         .in('venue_id', venueIds)
-        .in('status', ['verified', 'pending'])
+        .eq('verified', true)
+        .in('status', PUBLIC_HIGH_HAND_STATUSES)
         .order('created_at', { ascending: false })
         .limit(50),
       supabase
@@ -242,6 +321,64 @@ export default async function handler(req, res) {
       });
     }
 
+    // Evaluate fail-closed Responsible Gaming suppression for EVERY venue in venueIds
+    const memberByVenue = new Map(memberships.map((m) => [String(m.venue_id), m]));
+    const rgSuppressedByVenue = new Map();
+    await Promise.all(
+      venueIds.map(async (vid) => {
+        const key = String(vid);
+        const m = memberByVenue.get(key) || null;
+        if (m) {
+          const rg = await checkRgSuppression(supabase, {
+            venueId: Number(vid),
+            memberId: m.id,
+            member: m,
+          });
+          rgSuppressedByVenue.set(key, Boolean(rg.suppressed));
+          return;
+        }
+        // Unlinked comp-only venue: check player_id self-exclusions and spending limits fail-closed
+        try {
+          const [exRes, limRes] = await Promise.all([
+            supabase
+              .from('commander_self_exclusions')
+              .select('id, venue_id, scope, exclusion_status, expires_at, lifted_at')
+              .eq('player_id', userId)
+              .is('lifted_at', null)
+              .limit(20),
+            supabase
+              .from('commander_spending_limits')
+              .select('*')
+              .eq('player_id', userId)
+              .limit(20),
+          ]);
+          if (exRes.error || limRes.error) {
+            rgSuppressedByVenue.set(key, true);
+            return;
+          }
+          const hasActiveExcl = (exRes.data || []).some((ex) => {
+            if (ex.lifted_at) return false;
+            if (ex.expires_at && new Date(ex.expires_at).getTime() <= Date.now()) return false;
+            const sc = String(ex.scope || '').toLowerCase();
+            return sc === 'global' || sc === 'platform' || sc === 'all_venues' || String(ex.venue_id) === key;
+          });
+          const hasLimit = (limRes.data || []).some((r) => r && r.enabled !== false && (
+            r.cooling_off_enabled === true
+            || Number(r.daily_limit) > 0
+            || Number(r.weekly_limit) > 0
+            || Number(r.monthly_limit) > 0
+            || Number(r.session_limit) > 0
+            || Number(r.loss_limit) > 0
+            || Number(r.time_limit_hours) > 0
+            || Number(r.session_duration_limit) > 0
+          ));
+          rgSuppressedByVenue.set(key, hasActiveExcl || hasLimit);
+        } catch {
+          rgSuppressedByVenue.set(key, true);
+        }
+      })
+    );
+
     // Fetch per-venue Earned Rewards progress for each linked member (non-blocking;
     // returns null whenever the venue has not configured or enabled rewards).
     const playRewardsByVenue = new Map();
@@ -258,10 +395,8 @@ export default async function handler(req, res) {
             if (!earned || earned.configured !== true || earned.enabled !== true) {
               return [String(m.venue_id), null];
             }
-            // Responsible Gaming (Phase 5): no next-tier nudge or promo for a
-            // member who may not be encouraged. Fails closed.
-            const rg = await checkRgSuppression(supabase, { venueId: Number(m.venue_id), memberId: m.id });
-            return [String(m.venue_id), rg.suppressed ? stripRewardsEncouragement(earned) : earned];
+            const isSuppressed = rgSuppressedByVenue.get(String(m.venue_id)) !== false;
+            return [String(m.venue_id), isSuppressed ? stripRewardsEncouragement(earned) : earned];
           } catch {
             return [String(m.venue_id), null];
           }
@@ -273,7 +408,6 @@ export default async function handler(req, res) {
     }
 
     const venueById = new Map((venuesRes.data || []).map((v) => [String(v.id), v]));
-    const memberByVenue = new Map(memberships.map((m) => [String(m.venue_id), m]));
     const compByVenue = new Map(compBalances.map((cb) => [String(cb.venue_id), cb]));
     const leaderboardById = new Map((leaderboardsRes.data || []).map((lb) => [String(lb.id), lb]));
     const settingsByVenue = new Map((settingsRes.data || []).map((s) => [String(s.venue_id), s]));
@@ -302,12 +436,16 @@ export default async function handler(req, res) {
       const liveBalance = member ? (memberCompBal > 0 || !compRec ? memberCompBal : recordCompBal) : recordCompBal;
       totalCompBalance = roundMoney(totalCompBalance + liveBalance);
 
-      const activePromotions = (promosRes.data || [])
-        .filter((p) => String(p.venue_id) === key && p.is_active !== false);
+      const isRgSuppressed = rgSuppressedByVenue.get(key) === true;
+
+      const activePromotions = isRgSuppressed
+        ? []
+        : (promosRes.data || []).filter((p) => String(p.venue_id) === key && p.is_active !== false);
 
       const currentHighHands = (highHandsRes.data || [])
-        .filter((hh) => String(hh.venue_id) === key)
-        .slice(0, 5);
+        .filter((hh) => String(hh.venue_id) === key && hh.verified === true && PUBLIC_HIGH_HAND_STATUSES.includes(String(hh.status || '').toLowerCase()))
+        .slice(0, 5)
+        .map(sanitizeHighHandForPlayer);
 
       const venueLeaderboards = [];
       for (const entry of entryById.values()) {
@@ -350,7 +488,7 @@ export default async function handler(req, res) {
         : [];
       const venueTz = venueRow.timezone || 'America/Chicago';
       const monthlyHours = computeMonthlyHoursFromSessions(memberSessions, nowDate, venueTz);
-      const milestoneProgress = member
+      const milestoneProgress = !isRgSuppressed && member
         ? {
             ...computeMemberMilestoneProgress({
               policy: milestonePolicy,
@@ -415,6 +553,7 @@ export default async function handler(req, res) {
         recent_notifications: venueNotifications,
         milestones: milestoneProgress,
         play_rewards: playRewardsByVenue.get(key) || null,
+        rg_suppressed: isRgSuppressed,
       };
     });
 

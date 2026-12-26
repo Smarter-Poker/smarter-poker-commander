@@ -13,7 +13,7 @@
  *  - isVenueAllowedInScope(scope, venueId)
  */
 import { verifyManagerSession, getUser } from './auth';
-import { verifyPinSession, readSessionCookieFromHeader } from '../auth/pinSession';
+import { verifyPinSession, readSessionCookieFromHeader } from '../auth/pinSession.js';
 
 export function parseAllowlist(raw) {
   return new Set(
@@ -135,17 +135,51 @@ export async function resolveAdminScope(req, res, supabase, options = {}) {
     staff = verified.staff;
   }
 
+  if (staff?.override === true) {
+    return {
+      ok: false,
+      isSuperAdmin: false,
+      allowedVenueIds: [],
+      roleByVenue: {},
+      staff: null,
+      user: null,
+      status: 403,
+      error: { code: 'OVERRIDE_NOT_PERMITTED', message: 'Temporary Override Sessions Cannot Access Admin Endpoints' },
+    };
+  }
+
   const user = options.user !== undefined ? options.user : await getUser(req, res).catch(() => null);
   const userId = user?.id || staff.user_id || staff.linked_user_id || null;
 
-  // H-01: When an HttpOnly `commander_admin_session` PIN cookie is present on the
-  // request, verify its signature/TTL AND bind `pinSession.userId` to the active
-  // caller `userId`. Prevents a second manager/operator on a shared browser from
-  // inheriting a prior owner's 30-minute Admin PIN unlock cookie.
-  const pinCookieRaw = readSessionCookieFromHeader(req?.headers?.cookie || '');
-  if (pinCookieRaw) {
-    const pinSession = await verifyPinSession(pinCookieRaw).catch(() => null);
-    if (!pinSession || !userId || String(pinSession.userId) !== String(userId)) {
+  // H-01: Require a valid commander_admin_session cookie bound to the caller's userId
+  // on every /api/admin/* call (pin-setup/verify/logout do not call resolveAdminScope).
+  const skipCookieCheck =
+    options.requirePinSession === false
+    || (supabase === null && Boolean(options.staff) && options.user !== undefined);
+  if (!skipCookieCheck) {
+    const cookieHeader = req?.headers?.cookie || '';
+    const cookieVal = readSessionCookieFromHeader(cookieHeader);
+    const pinSession = await verifyPinSession(cookieVal).catch(() => null);
+    if (!pinSession) {
+      return {
+        ok: false,
+        isSuperAdmin: false,
+        allowedVenueIds: [],
+        roleByVenue: {},
+        staff: null,
+        user: null,
+        status: 401,
+        error: { code: 'ADMIN_PIN_REQUIRED', message: 'Admin PIN Session Required' },
+      };
+    }
+    const candidateIds = [user?.id, staff?.user_id, staff?.linked_user_id]
+      .filter(Boolean)
+      .map(String);
+    if (
+      !userId
+      || (String(pinSession.userId) !== String(userId) && !candidateIds.includes(String(pinSession.userId)))
+      || (user?.id && String(pinSession.userId) !== String(user.id))
+    ) {
       return {
         ok: false,
         isSuperAdmin: false,
@@ -155,8 +189,8 @@ export async function resolveAdminScope(req, res, supabase, options = {}) {
         user: null,
         status: 403,
         error: {
-          code: 'ADMIN_PIN_USER_MISMATCH',
-          message: 'Admin PIN Session Belongs To Another Operator - Please Re-Verify Your Admin PIN',
+          code: 'ADMIN_PIN_IDENTITY_MISMATCH',
+          message: 'Admin PIN Session Does Not Match Authenticated Account',
         },
       };
     }
@@ -180,12 +214,18 @@ export async function resolveAdminScope(req, res, supabase, options = {}) {
     };
   }
 
+  // H-01: Restrict /api/admin/* venue scope strictly to active venue owners (never managers).
   const venueIds = new Set();
   const roleByVenue = {};
-  if (staff.venue_id !== undefined && staff.venue_id !== null && staff.venue_id !== '') {
+  if (
+    String(staff.role || '').toLowerCase() === 'owner'
+    && staff.venue_id !== undefined
+    && staff.venue_id !== null
+    && staff.venue_id !== ''
+  ) {
     const vid = String(staff.venue_id);
     venueIds.add(vid);
-    roleByVenue[vid] = staff.role || 'manager';
+    roleByVenue[vid] = 'owner';
   }
 
   if (userId && supabase) {
@@ -195,13 +235,13 @@ export async function resolveAdminScope(req, res, supabase, options = {}) {
         .from('commander_staff')
         .select('venue_id, role')
         .eq('user_id', uid)
-        .in('role', ['owner', 'manager', 'admin'])
+        .eq('role', 'owner')
         .eq('is_active', true),
       supabase
         .from('commander_staff')
         .select('venue_id, role')
         .eq('linked_user_id', uid)
-        .in('role', ['owner', 'manager', 'admin'])
+        .eq('role', 'owner')
         .eq('is_active', true),
       supabase
         .from('commander_subscriptions')
@@ -229,12 +269,15 @@ export async function resolveAdminScope(req, res, supabase, options = {}) {
 
     const staffRows = [...(staffByUser.data || []), ...(staffByLinked.data || [])];
     for (const row of staffRows) {
-      if (row.venue_id !== null && row.venue_id !== undefined && row.venue_id !== '') {
+      if (
+        String(row.role || '').toLowerCase() === 'owner'
+        && row.venue_id !== null
+        && row.venue_id !== undefined
+        && row.venue_id !== ''
+      ) {
         const vid = String(row.venue_id);
         venueIds.add(vid);
-        if (!roleByVenue[vid] || row.role === 'owner' || row.role === 'admin') {
-          roleByVenue[vid] = row.role;
-        }
+        roleByVenue[vid] = 'owner';
       }
     }
 
@@ -245,6 +288,19 @@ export async function resolveAdminScope(req, res, supabase, options = {}) {
         roleByVenue[vid] = 'owner';
       }
     }
+  }
+
+  if (venueIds.size === 0) {
+    return {
+      ok: false,
+      isSuperAdmin: false,
+      allowedVenueIds: [],
+      roleByVenue: {},
+      staff,
+      user,
+      status: 403,
+      error: { code: 'OWNER_ROLE_REQUIRED', message: 'Owner Or Platform Admin Role Required' },
+    };
   }
 
   return {

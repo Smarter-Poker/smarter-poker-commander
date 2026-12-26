@@ -24,6 +24,38 @@ import {
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { respondToTrustDbError } from '../../../../src/lib/home-games/trustDbError';
 import { respondToHomeGamesDbError } from '../../../../src/lib/home-games/homeGamesDbError';
+import { trustedClientAddress } from '../../../../src/lib/trustedClientAddress';
+
+async function enforceGroupInviteCodeBudget(req, res, supabase, userId = null) {
+  const identifier = userId
+    ? `user:${String(userId).trim().toLowerCase()}`
+    : `ip:${String(trustedClientAddress(req) || 'unknown').trim().slice(0, 64)}`;
+  const identifierType = userId ? 'user' : 'ip';
+  try {
+    const { data, error } = await supabase.rpc('fn_rate_limit_hit', {
+      p_identifier: identifier,
+      p_endpoint: 'home-games/groups:invite-code',
+      p_max_requests: 20,
+      p_window_minutes: 10,
+      p_lockout_minutes: 15,
+      p_identifier_type: identifierType,
+    });
+    if (error || !data || typeof data.allowed !== 'boolean') {
+      res.status(503).json({ success: false, error: 'Invite Code Verification Temporarily Unavailable' });
+      return false;
+    }
+    if (data.allowed === false) {
+      const retry = Math.max(1, Number(data.retry_after) || 900);
+      res.setHeader('Retry-After', String(retry));
+      res.status(429).json({ success: false, error: 'Too Many Invite Code Lookups. Try Again Later.' });
+      return false;
+    }
+    return true;
+  } catch {
+    res.status(503).json({ success: false, error: 'Invite Code Verification Temporarily Unavailable' });
+    return false;
+  }
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -43,7 +75,11 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    if (req.method !== 'GET') { const _u = await guardUser(req, res); if (!_u) return; }
+    let authedUser = null;
+    if (req.method !== 'GET') {
+      authedUser = await guardUser(req, res);
+      if (!authedUser) return;
+    }
 
     let { id } = req.query;
 
@@ -65,6 +101,7 @@ export default async function handler(req, res) {
       if (!sp) return res.status(404).json({ success: false, error: 'Group Not Found' });
       id = sp.linked_entity_id;
     } else if (isInviteCode && req.method !== 'GET') {
+      if (!(await enforceGroupInviteCodeBudget(req, res, getSupabase(), authedUser?.id || null))) return;
       const { data: inviteGroup, error: inviteGroupError } = await getSupabase()
         .from('commander_home_groups')
         .select('id')
@@ -102,8 +139,11 @@ async function getGroup(req, res, id) {
   try {
     const userId = (await getUser(req, res))?.id || null;
 
-    // Check if request is via invite code
+    // Check if request is via invite code (M-24: durable Postgres fn_rate_limit_hit guess budget)
     const isInviteCode = id.length === 8 && /^[A-Z0-9]+$/.test(id.toUpperCase());
+    if (isInviteCode) {
+      if (!(await enforceGroupInviteCodeBudget(req, res, getSupabase(), userId))) return;
+    }
 
     // First read only the safe boundary projection. Memberships, invite
     // credentials, exact location and settings are not read until the caller

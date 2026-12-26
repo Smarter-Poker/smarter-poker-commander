@@ -12,13 +12,24 @@
  */
 export const HOME_GAME_LOCATION_FIELDS = Object.freeze(['address', 'location_notes', 'notes_for_attendees']);
 
-/** The host's address rule, exactly as the event detail route has applied it. */
+/**
+ * The host's address rule (H-34):
+ *  - Defaults `address_visible_to` to `'approved'` whenever unset/empty.
+ *  - Even under `'rsvp'`, requires `myRsvp.response === 'yes' && myRsvp.is_confirmed === true`
+ *    before revealing the host's private physical street address / gate code.
+ */
 export function mayReadHomeGameAddress(event, userId, myRsvp) {
   if (!event || !userId) return false;
   if (event.host_id && String(event.host_id) === String(userId)) return true;
-  if (event.address_visible_to === 'all') return true;
-  if (event.address_visible_to === 'rsvp' && myRsvp?.response === 'yes') return true;
-  if (event.address_visible_to === 'approved' && myRsvp?.is_confirmed === true) return true;
+  const visibility = String(event.address_visible_to || '').trim().toLowerCase() || 'approved';
+  if (visibility === 'all') return true;
+  if (
+    (visibility === 'rsvp' || visibility === 'approved') &&
+    myRsvp?.response === 'yes' &&
+    myRsvp?.is_confirmed === true
+  ) {
+    return true;
+  }
   return false;
 }
 

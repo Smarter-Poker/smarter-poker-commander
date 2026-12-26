@@ -196,16 +196,69 @@ export default async function handler(req, res) {
           }
         : null);
 
-      // 3. Query spending limits across ALL candidate IDs (fail closed on error).
-      const { data: limitRows, error: limitsErr } = await supabase
-        .from('commander_spending_limits')
-        .select('*')
-        .in('player_id', candidateIds)
-        .limit(10);
+      // 3. Query spending limits across ALL candidate IDs across BOTH player_id and member_id (fail closed on error),
+      //    aggregating with Math.min so the strictest active limit always wins (C-13).
+      const [limByPlayerRes, limByMemberRes] = await Promise.all([
+        supabase
+          .from('commander_spending_limits')
+          .select('*')
+          .in('player_id', candidateIds)
+          .limit(25),
+        supabase
+          .from('commander_spending_limits')
+          .select('*')
+          .in('member_id', candidateIds)
+          .limit(25),
+      ]);
 
-      if (limitsErr) throw limitsErr;
+      if (limByPlayerRes.error) throw limByPlayerRes.error;
+      if (limByMemberRes.error && String(limByMemberRes.error.code || '') !== '42703') {
+        throw limByMemberRes.error;
+      }
 
-      const activeLimits = (limitRows || []).find((l) => l && l.enabled !== false) || null;
+      const seenLimitKeys = new Set();
+      const activeLimitRows = [];
+      for (const row of [...(limByPlayerRes.data || []), ...(limByMemberRes.data || [])]) {
+        if (!row || row.enabled === false) continue;
+        const k = row.id ? `id:${row.id}` : `pm:${row.player_id || ''}:${row.member_id || ''}`;
+        if (seenLimitKeys.has(k)) continue;
+        seenLimitKeys.add(k);
+        activeLimitRows.push(row);
+      }
+
+      const strictestField = (keys) => {
+        const vals = [];
+        for (const r of activeLimitRows) {
+          for (const k of keys) {
+            const n = Number(r[k]);
+            if (Number.isFinite(n) && n > 0) vals.push(n);
+          }
+        }
+        return vals.length > 0 ? Math.min(...vals) : null;
+      };
+
+      const activeLimits = activeLimitRows.length > 0
+        ? (() => {
+            const sessionLim = strictestField(['session_limit', 'buy_in_limit']);
+            const timeLim = strictestField(['time_limit_hours', 'session_duration_limit']);
+            const alertsEnabled = activeLimitRows.some((r) => r.alerts_enabled !== undefined)
+              ? activeLimitRows.some((r) => r.alerts_enabled !== false)
+              : true;
+            return {
+              ...activeLimitRows[0],
+              daily_limit: strictestField(['daily_limit']),
+              weekly_limit: strictestField(['weekly_limit']),
+              monthly_limit: strictestField(['monthly_limit']),
+              session_limit: sessionLim,
+              buy_in_limit: sessionLim,
+              loss_limit: strictestField(['loss_limit']),
+              time_limit_hours: timeLim,
+              session_duration_limit: timeLim,
+              enabled: true,
+              alerts_enabled: alertsEnabled,
+            };
+          })()
+        : null;
 
       // 4. Evaluate spending, loss & time limits accurately (daily, weekly, monthly, session, loss, time).
       let limitReached = false;

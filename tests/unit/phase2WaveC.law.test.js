@@ -201,7 +201,7 @@ describe('Phase 2 Wave C — Cage, Statutory Compliance, Escrow, WebAuthn, TDA &
 
   it('Item #16: Shift Handoff enforces two-person separation-of-duties (refuses self-countersign), supports WebAuthn or PIN, and snapshots promo_escrow_balance_cents', () => {
     const handoffApi = readSrc('pages/api/shift-handoff.js');
-    expect(handoffApi).toContain('SELF_COUNTERSIGN_FORBIDDEN');
+    expect(handoffApi).toContain('SELF_HANDOFF_FORBIDDEN');
     expect(handoffApi).toContain('verifyStaffWebAuthnAssertion');
     expect(handoffApi).toContain('promo_escrow_balance_cents');
     expect(handoffApi).toContain('countersign_method');

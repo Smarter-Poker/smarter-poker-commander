@@ -35,7 +35,9 @@ function roomIdOf(staff) {
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
@@ -43,6 +45,14 @@ export default async function handler(req, res) {
     // any player's seat preferences and staff notes for a bare player_id.
     const _staff = await guardStaff(req, res);
     if (!_staff) return;
+
+    // M-14: Fail closed when staff venue_id is null or invalid on both GET and POST.
+    if (roomIdOf(_staff) === null) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'A Valid Room Session Is Required' }
+      });
+    }
 
     // 2026-08-20 audit fix (second pass): guardStaff alone still let staff at
     // ANY venue read and overwrite ANY player's preferences and staff notes,
@@ -76,11 +86,9 @@ export default async function handler(req, res) {
 // terminals) or a request with no player_id is left to the route's own
 // validation rather than being silently allowed through.
 async function playerIsAtVenue(playerId, staff) {
+  const venueId = roomIdOf(staff);
+  if (venueId === null) return false;
   if (!playerId) return true; // handlers below return their own 400
-  const venueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
-    ? staff.venue_id
-    : null;
-  if (venueId === null) return true;
 
   const [sessionsRes, waitlistRes] = await Promise.all([
     getSupabase()

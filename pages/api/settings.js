@@ -19,6 +19,7 @@ import { clearVenueTimeZoneCache, clearVenueRolloverCache } from '../../src/lib/
 import { normalizeDualApprovalThresholds } from '../../src/lib/commander/auditChain';
 import { emailConfigured } from '../../src/lib/commander/emailSender';
 import { isTwilioConfigured, sendSMS } from '../../src/lib/commander/twilio';
+import { checkSmsDestination } from '../../src/lib/commander/smsSendGuard';
 import { normalizeScheduledReports } from '../../src/lib/commander/scheduledReportsConfig';
 import { logAction, AuditActions } from '../../src/lib/commander/audit';
 import { hasRole, MANAGER_ROLES, WAITLIST_ROLES } from '../../src/lib/commander/roleGuard';
@@ -1378,26 +1379,22 @@ export default async function handler(req, res) {
             ...(curTc.pos_print_settings || {}),
             cloudPrntEnabled: true,
           });
-          const nextDesk = {
-            ...curDesk,
-            tc_config: {
-              ...curTc,
-              pos_print_settings: nextPos,
-              cloudprnt_token_hash: tokenHash,
-            },
-          };
-          const { error: saveErr } = await supabase
-            .from('commander_venue_settings')
-            .upsert(
-              {
-                venue_id: staff.venue_id,
-                desk_customization: nextDesk,
-                updated_at: new Date().toISOString(),
-                updated_by: staff.id,
-              },
-              { onConflict: 'venue_id' }
-            );
-          if (saveErr) {
+          const posSave = await setDeskKey(supabase, {
+            venueId: staff.venue_id,
+            path: ['tc_config', 'pos_print_settings'],
+            value: nextPos,
+            updatedBy: staff.id,
+          });
+          if (posSave.error) {
+            return res.status(500).json({ success: false, error: 'Failed To Rotate CloudPRNT Token' });
+          }
+          const hashSave = await setDeskKey(supabase, {
+            venueId: staff.venue_id,
+            path: ['tc_config', 'cloudprnt_token_hash'],
+            value: tokenHash,
+            updatedBy: staff.id,
+          });
+          if (hashSave.error) {
             return res.status(500).json({ success: false, error: 'Failed To Rotate CloudPRNT Token' });
           }
           clearVenueSettingsCache(staff.venue_id);
@@ -1415,40 +1412,22 @@ export default async function handler(req, res) {
         if (action === 'rotate_stream_deck_token') {
           const token = `sd_${crypto.randomBytes(24).toString('base64url')}`;
           const tokenHash = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
-          const { data: existingRow, error: existingErr } = await supabase
-            .from('commander_venue_settings')
-            .select('desk_customization')
-            .eq('venue_id', staff.venue_id)
-            .maybeSingle();
-          if (existingErr) {
-            return res.status(500).json({ success: false, error: 'Failed To Load Venue Settings' });
+          const hashSave = await setDeskKey(supabase, {
+            venueId: staff.venue_id,
+            path: ['tc_config', 'stream_deck_token_hash'],
+            value: tokenHash,
+            updatedBy: staff.id,
+          });
+          if (hashSave.error) {
+            return res.status(500).json({ success: false, error: 'Failed To Rotate Stream Deck Token' });
           }
-          const curDesk = existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
-            ? existingRow.desk_customization
-            : {};
-          const curTc = curDesk.tc_config && typeof curDesk.tc_config === 'object'
-            ? { ...curDesk.tc_config }
-            : {};
-          delete curTc.stream_deck_token;
-          const nextDesk = {
-            ...curDesk,
-            tc_config: {
-              ...curTc,
-              stream_deck_token_hash: tokenHash,
-            },
-          };
-          const { error: saveErr } = await supabase
-            .from('commander_venue_settings')
-            .upsert(
-              {
-                venue_id: staff.venue_id,
-                desk_customization: nextDesk,
-                updated_at: new Date().toISOString(),
-                updated_by: staff.id,
-              },
-              { onConflict: 'venue_id' }
-            );
-          if (saveErr) {
+          const clearPlainSave = await setDeskKey(supabase, {
+            venueId: staff.venue_id,
+            path: ['tc_config', 'stream_deck_token'],
+            value: null,
+            updatedBy: staff.id,
+          });
+          if (clearPlainSave.error) {
             return res.status(500).json({ success: false, error: 'Failed To Rotate Stream Deck Token' });
           }
           clearVenueSettingsCache(staff.venue_id);
@@ -1470,18 +1449,50 @@ export default async function handler(req, res) {
         if (cleaned.length < 10) {
           return res.status(400).json({ success: false, error: 'Enter A Valid Phone Number For Test SMS' });
         }
+        const to = cleaned.startsWith('+')
+          ? cleaned
+          : cleaned.length === 10
+            ? `+1${cleaned}`
+            : `+${cleaned}`;
+
+        const destination = checkSmsDestination(to);
+        if (!destination.ok) {
+          return res.status(400).json({
+            success: false,
+            code: 'INVALID_SMS_DESTINATION',
+            error: 'Enter A Valid Supported Mobile Or Phone Number In An Allowed Country For Test SMS',
+          });
+        }
+
+        const { data: rlData, error: rlErr } = await supabase.rpc('fn_rate_limit_hit', {
+          p_identifier: `venue:${staff.venue_id}`,
+          p_endpoint: 'commander/settings:test_sms',
+          p_max_requests: 5,
+          p_window_minutes: 60,
+          p_lockout_minutes: 60,
+        });
+        const rlRow = Array.isArray(rlData) ? rlData[0] : rlData;
+        if (rlErr || !rlRow || typeof rlRow.allowed !== 'boolean') {
+          return res.status(503).json({
+            success: false,
+            code: 'RATE_LIMIT_UNAVAILABLE',
+            error: 'Test SMS Rate Limiter Is Temporarily Unavailable',
+          });
+        }
+        if (!rlRow.allowed) {
+          return res.status(429).json({
+            success: false,
+            code: 'RATE_LIMITED',
+            error: 'Test SMS Limit Reached For This Venue. Please Try Again Later.',
+          });
+        }
+
         if (!isTwilioConfigured()) {
           return res.status(400).json({
             success: false,
             error: 'Twilio SMS Is Not Configured On This Server',
           });
         }
-
-        const to = cleaned.startsWith('+')
-          ? cleaned
-          : cleaned.length === 10
-            ? `+1${cleaned}`
-            : `+${cleaned}`;
 
         const sent = await sendSMS(
           to,

@@ -19,7 +19,7 @@ import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCage
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
 import { recordToolUse } from '../../../../src/lib/commander/toolUsage';
-import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { denyNonDirector, isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { releaseEventTables } from '../../../../src/lib/commander/releaseEventTables';
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
 import {
@@ -1183,7 +1183,9 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       ? settings.clock_audit_log.slice(-50).map((entry) => ({
           id: entry?.id || null,
           action: entry?.action || null,
-          actor_name: entry?.actor_name || null,
+          actor_name: entry?.actor_name
+            ? (fullNamesResolved ? entry.actor_name : publicAlias(entry.actor_name))
+            : null,
           at: entry?.at || null,
           level: Number.isFinite(Number(entry?.level)) ? Number(entry.level) : null,
           remaining_seconds: Number.isFinite(Number(entry?.remaining_seconds)) ? Number(entry.remaining_seconds) : null,
@@ -1372,18 +1374,24 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       vipLateRegNudges = vipEval.vipLateRegNudges;
     }
 
+    const rawFeatureMoments = (Array.isArray(settings.feature_moments) ? settings.feature_moments : []).slice(-20);
+    const publicSafeFeatureMoments = fullNamesResolved
+      ? rawFeatureMoments
+      : rawFeatureMoments.map((m) => {
+          if (!m || typeof m !== 'object') return m;
+          const next = { ...m };
+          if (next.player_name) next.player_name = publicAlias(next.player_name);
+          if (next.opponent_name) next.opponent_name = publicAlias(next.opponent_name);
+          if (next.actor_name) next.actor_name = publicAlias(next.actor_name);
+          if (next.tagged_by) next.tagged_by = publicAlias(next.tagged_by);
+          if ('player_id' in next) next.player_id = null;
+          return next;
+        });
+
     const wave4Telemetry = {
       pace_drift_overflow: paceDriftOverflow,
       vip_late_reg_nudges: vipLateRegNudges,
-      feature_moments: (Array.isArray(settings.feature_moments) ? settings.feature_moments : [])
-        .slice(-20)
-        .map((m) => {
-          if (!m || typeof m !== 'object' || fullNamesResolved) return m;
-          return {
-            ...m,
-            player_name: m.player_name ? publicAlias(m.player_name) : null,
-          };
-        }),
+      feature_moments: publicSafeFeatureMoments,
       jurisdiction_compliance: {
         preset: settings.jurisdiction_preset || null,
         code: settings.jurisdiction_code || null,
@@ -1470,15 +1478,6 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           };
         })();
 
-    const rawBreakChips = Array.isArray(settings.wave5_break_chips) ? settings.wave5_break_chips : [];
-    const sanitizedBreakChips = fullNamesResolved
-      ? rawBreakChips
-      : rawBreakChips.map((s) => (
-          s && typeof s === 'object'
-            ? { ...s, player_id: null, player_name: publicAlias(s.player_name || 'Player') }
-            : s
-        ));
-
     const wave5Telemetry = {
       floor_dispatch_queue: sanitizedFloorDispatchQueue,
       mixed_game_rotation: computeMixedGameRotationState({
@@ -1512,7 +1511,15 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         alreadyEnteredIds: loadedEntries.map((e) => e?.player_id).filter(Boolean),
       }),
       break_chip_counts: reconcileBreakChipCounts(
-        sanitizedBreakChips,
+        (Array.isArray(settings.wave5_break_chips) ? settings.wave5_break_chips : []).map((s) => {
+          if (fullNamesResolved || !s || typeof s !== 'object') return s;
+          const { verified_by: _stripVerifiedBy, ...rest } = s;
+          return {
+            ...rest,
+            player_id: null,
+            player_name: publicAlias(s.player_name || 'Player'),
+          };
+        }),
         { totalChipsInPlay: Number(tournament.total_chips_in_play) || 0 }
       ),
       active_penalties: wave5ActivePenalties,
@@ -1533,12 +1540,41 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
             swapHistory: fullNamesResolved && Array.isArray(team.swap_history) ? team.swap_history : [],
             mandatoryMinSwaps: Number(team.mandatory_min_swaps ?? 1),
           });
+          if (fullNamesResolved) {
+            return {
+              ...evaluated,
+              team_name: team.team_name || null,
+              table_number: team.table_number ?? null,
+              members: Array.isArray(team.members) ? team.members : [],
+              swap_history: Array.isArray(team.swap_history) ? team.swap_history : [],
+              updated_at: team.updated_at || null,
+            };
+          }
           return {
             ...evaluated,
+            active_member_id: null,
+            active_player_name:
+              evaluated.active_player_name && evaluated.active_player_name !== 'Unassigned'
+                ? publicAlias(evaluated.active_player_name)
+                : evaluated.active_player_name,
             team_name: team.team_name || null,
             table_number: team.table_number ?? null,
-            members: safeMembers,
-            swap_history: fullNamesResolved && Array.isArray(team.swap_history) ? team.swap_history : [],
+            members: (Array.isArray(team.members) ? team.members : []).map((m) => {
+              if (!m || typeof m !== 'object') return m;
+              return {
+                name: publicAlias(m.name || m.player_name || 'Player'),
+                ...(m.player_name !== undefined ? { player_name: publicAlias(m.player_name) } : {}),
+              };
+            }),
+            swap_history: (Array.isArray(team.swap_history) ? team.swap_history : []).map((sh) => {
+              if (!sh || typeof sh !== 'object') return sh;
+              return {
+                swapped_at: sh.swapped_at || null,
+                table_number: sh.table_number ?? null,
+                ...(sh.from_player_name ? { from_player_name: publicAlias(sh.from_player_name) } : {}),
+                ...(sh.to_player_name ? { to_player_name: publicAlias(sh.to_player_name) } : {}),
+              };
+            }),
             updated_at: team.updated_at || null,
           };
         }),
@@ -4618,6 +4654,25 @@ export async function handleClockAction(req, res, tournamentId, staff) {
             success: false,
             error: { code: 'LEVEL_CONFLICT', message: 'Level Already Advanced By Another Client' }
           });
+        }
+        const isSystemAutoAdvance = staff?.role === 'system' || req.body?.server_auto === true;
+        if (!isSystemAutoAdvance && !isTournamentDirector(staff)) {
+          const currentDurationMs = levelDurationMs(tournament, clockState);
+          if (!serverAdvanceDue({
+            status: tournament.status,
+            clockState,
+            levelDurationMs: currentDurationMs,
+            nowMs: Date.now(),
+            graceMs: 0,
+          })) {
+            return res.status(409).json({
+              success: false,
+              error: {
+                code: 'LEVEL_NOT_ELAPSED',
+                message: 'Current Blind Level Timer Has Not Elapsed On The Server Clock',
+              }
+            });
+          }
         }
         const blindStructure = parseBlindStructure(tournament.blind_structure);
         const prevLevelIdx = Number(tournament.current_level || 0);

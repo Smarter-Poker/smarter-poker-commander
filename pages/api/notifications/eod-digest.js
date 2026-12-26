@@ -22,6 +22,37 @@ import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/
 import { fetchOwnerEmails, OWNER_EMAIL_SETTING } from '../../../src/lib/commander/weeklyOwnerReport';
 import { escapeHtml } from '../../../src/lib/commander/reportExport';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { isSmsNumberSuppressed } from '../../../src/lib/commander/smsSafety';
+import { checkSmsDestination } from '../../../src/lib/commander/smsSendGuard';
+
+export const EOD_DIGEST_SMS_BUDGET = Object.freeze({
+  endpoint: 'notifications/eod-digest:sms:venue',
+  max: 10,
+  windowMinutes: 60,
+  lockoutMinutes: 60,
+});
+
+async function checkEodSmsVenueBudget(supabase, venueId) {
+  try {
+    const { data, error } = await supabase.rpc('fn_rate_limit_hit', {
+      p_identifier: `venue:${venueId}`,
+      p_endpoint: EOD_DIGEST_SMS_BUDGET.endpoint,
+      p_max_requests: EOD_DIGEST_SMS_BUDGET.max,
+      p_window_minutes: EOD_DIGEST_SMS_BUDGET.windowMinutes,
+      p_lockout_minutes: EOD_DIGEST_SMS_BUDGET.lockoutMinutes,
+      p_identifier_type: 'venue',
+    });
+    if (error || !data || typeof data.allowed !== 'boolean') {
+      return { unavailable: true };
+    }
+    if (data.allowed === false) {
+      return { allowed: false, retryAfter: Math.max(1, Number(data.retry_after) || 3600) };
+    }
+    return { allowed: true };
+  } catch {
+    return { unavailable: true };
+  }
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -289,17 +320,50 @@ export default async function handler(req, res) {
       : parseRecipientPhones(savedRecipients);
 
     let sentCount = 0;
+    let skippedCount = 0;
     let channel = 'log_only';
 
     if (isTwilioConfigured() && recipientPhones.length > 0) {
+      // H-36: Enforce durable Postgres fn_rate_limit_hit SMS budget + suppression + destination guard
+      const eligiblePhones = [];
       for (const phone of recipientPhones) {
-        const smsRes = await sendSMS(phone, digestText);
-        if (smsRes?.success) {
-          sentCount += 1;
+        const dest = checkSmsDestination(phone);
+        if (!dest?.ok) {
+          skippedCount += 1;
+          continue;
         }
+        if (await isSmsNumberSuppressed(supabase, phone)) {
+          skippedCount += 1;
+          continue;
+        }
+        eligiblePhones.push(phone);
       }
-      if (sentCount > 0) {
-        channel = 'sms';
+
+      if (eligiblePhones.length > 0) {
+        const budget = await checkEodSmsVenueBudget(supabase, venueId);
+        if (budget.unavailable) {
+          return res.status(503).json({
+            success: false,
+            error: 'SMS Rate Limit Check Temporarily Unavailable',
+          });
+        }
+        if (!budget.allowed) {
+          res.setHeader('Retry-After', String(budget.retryAfter));
+          return res.status(429).json({
+            success: false,
+            error: 'Hourly EOD Digest SMS Budget Exceeded For This Venue',
+          });
+        }
+
+        for (const phone of eligiblePhones) {
+          const smsRes = await sendSMS(phone, digestText);
+          if (smsRes?.success) {
+            sentCount += 1;
+          }
+        }
+        if (sentCount > 0) {
+          channel = 'sms';
+        }
       }
     }
 

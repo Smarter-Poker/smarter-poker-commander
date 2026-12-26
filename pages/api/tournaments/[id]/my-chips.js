@@ -55,7 +55,7 @@ export default async function handler(req, res) {
       if (req.method === 'GET') {
           const { data: myEntry, error: myEntryErr } = await getSupabase()
               .from('commander_tournament_entries')
-              .select('id, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, finish_position, payout_amount, registered_at, created_at')
+              .select('id, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, finish_position, payout_amount, registered_at, created_at, metadata')
               .eq('tournament_id', tournamentId)
               .eq('player_id', user.id)
               .neq('status', 'cancelled')
@@ -71,6 +71,13 @@ export default async function handler(req, res) {
           if (!myEntry) {
               return res.status(200).json({ success: true, data: { entry: null, queue_position: null } });
           }
+
+          const { metadata: entryMeta, ...publicEntry } = myEntry;
+          const hydratedEntry = {
+              ...publicEntry,
+              self_reported_chips: entryMeta?.self_reported_chips ?? null,
+              self_reported_at: entryMeta?.self_reported_at ?? null,
+          };
 
           let queuePosition = null;
           let alternatesAhead = null;
@@ -96,7 +103,7 @@ export default async function handler(req, res) {
 
           return res.status(200).json({
               success: true,
-              data: { entry: myEntry, queue_position: queuePosition, alternates_ahead: alternatesAhead }
+              data: { entry: hydratedEntry, queue_position: queuePosition, alternates_ahead: alternatesAhead }
           });
       }
 
@@ -121,10 +128,10 @@ export default async function handler(req, res) {
               });
           }
 
-          // Verify tournament exists and is running
+          // Verify tournament exists and allows player chip self-reporting
           const { data: tournament, error: tErr } = await getSupabase()
               .from('commander_tournaments')
-              .select('id, status, name')
+              .select('id, status, name, settings')
               .eq('id', tournamentId)
               .maybeSingle();
 
@@ -132,16 +139,24 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
           }
 
-          // commander_tournaments_status_check allows
-          //   scheduled | registration | running | paused | final_table
-          //   | completed | cancelled
-          // There is no 'break' - the break toggle in clock.js sets status
-          // 'paused' and flips clock_state.on_break. So this list tested for a
-          // value that can never occur while OMITTING the one that actually
-          // happens, and self-report returned 400 NOT_RUNNING for the whole
-          // break: precisely the interval in which players count their stacks.
-          // The feature was dead exactly when it was needed.
-          if (!['running', 'paused', 'final_table'].includes(tournament.status)) {
+          const tSettings = (tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings))
+              ? tournament.settings
+              : {};
+          if (tSettings.allow_player_self_report_chips === false) {
+              return res.status(403).json({
+                  success: false,
+                  error: { code: 'SELF_REPORT_DISABLED', message: 'Player Chip Self-Reporting Is Disabled For This Tournament' }
+              });
+          }
+
+          if (tournament.status === 'final_table') {
+              return res.status(403).json({
+                  success: false,
+                  error: { code: 'FINAL_TABLE_LOCKED', message: 'Player Chip Self-Reporting Is Disabled At The Final Table' }
+              });
+          }
+
+          if (!['running', 'paused'].includes(tournament.status)) {
               return res.status(400).json({ success: false, error: { code: 'NOT_RUNNING', message: 'Tournament Is Not Currently Running' } });
           }
 
@@ -170,22 +185,25 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: { code: 'NOT_REGISTERED', message: 'You Are Not Registered In This Tournament' } });
           }
 
-          // Update chip count
-          const previousChips = entry.current_chips || 0;
-          const newChips = Math.floor(parsedChips);
+          // Isolate player self-reports from authoritative current_chips (which feeds
+          // ICM/Chip-Chop deals, Day-2 bag-and-tag, and milestone satellites).
+          const authoritativeChips = Number(entry.current_chips) || 0;
+          const selfReportedChips = Math.floor(parsedChips);
+          const selfReportedAt = new Date().toISOString();
 
           const { error: updateErr } = await getSupabase()
               .from('commander_tournament_entries')
               .update({
-                  current_chips: newChips,
                   metadata: {
                       ...(entry.metadata || {}),
-                      last_self_reported: new Date().toISOString(),
-                      previous_chips: previousChips,
+                      self_reported_chips: selfReportedChips,
+                      self_reported_at: selfReportedAt,
+                      last_self_reported: selfReportedAt,
                       reported_by: 'player'
                   }
               })
-              .eq('id', entry.id);
+              .eq('id', entry.id)
+              .eq('tournament_id', tournamentId);
 
           const refusal = updateErr && chipCountRefusal(updateErr);
           if (refusal) return res.status(409).json(refusal);
@@ -197,8 +215,11 @@ export default async function handler(req, res) {
           return res.status(200).json({
               success: true,
               data: {
-                  previous_chips: previousChips,
-                  current_chips: newChips,
+                  previous_chips: authoritativeChips,
+                  authoritative_chips: authoritativeChips,
+                  current_chips: authoritativeChips,
+                  self_reported_chips: selfReportedChips,
+                  self_reported_at: selfReportedAt,
                   tournament_name: tournament.name
               }
           });

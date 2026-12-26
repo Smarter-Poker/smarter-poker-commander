@@ -2678,15 +2678,28 @@ export default async function handler(req, res) {
         });
       }
       const sb = getSupabase();
-      const updatedBy = manager.linked_user_id || manager.user_id || null;
-      const nowMs = Date.now();
-      const revState = await readDeviceRevocationState(sb, manager.venue_id, nowMs);
-      if (revState.error) {
-        return res.status(503).json({
+      const { data: tableRow, error: tableErr } = await sb
+        .from('commander_tables')
+        .select('id, table_number, table_name')
+        .eq('venue_id', manager.venue_id)
+        .eq('table_number', tableNum)
+        .maybeSingle();
+      if (tableErr) {
+        console.warn('[dealer/device-token] rotate_table_qr table read error:', tableErr.message || tableErr);
+        return res.status(500).json({
           success: false,
-          error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Verify Device Registry - Try Again' },
+          error: { code: 'DB_ERROR', message: 'Could Not Verify Table For QR Rotation' },
         });
       }
+      if (!tableRow) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: `Table ${tableNum} Does Not Exist In This Room` },
+        });
+      }
+
+      const updatedBy = manager?.linked_user_id || manager?.user_id || null;
+      const nowMs = Date.now();
       const revokeRes = await revokeTableDeviceCredentials(sb, manager.venue_id, tableNum, { now: nowMs, updatedBy });
       if (revokeRes?.error) {
         return res.status(500).json({
@@ -2694,14 +2707,25 @@ export default async function handler(req, res) {
           error: { code: 'REVOKE_FAILED', message: 'Could Not Revoke Prior Table QR' },
         });
       }
+
       const revokeTarget = { tableNumber: tableNum, cutoff: revokeRes.revoked_before_ms };
       await syncRevokedRegistries(sb, manager.venue_id, revokeTarget, updatedBy);
       await cleanupDisplayRows(sb, manager.venue_id, revokeTarget);
 
+      const revState = await readDeviceRevocationState(sb, manager.venue_id);
+      if (revState.error) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Verify Device Registry - Try Again' },
+        });
+      }
+
       const issuedAt = Math.max(nowMs + 1, Number(revokeRes?.revoked_before_ms || 0) + 1);
+      const tableCutoff = Number(revState.revoked_table_versions?.[String(tableNum)]) || 0;
+      const mintNowMs = Math.max(issuedAt, Date.now(), tableCutoff + 1);
       const pairingNonce = crypto.randomBytes(8).toString('hex');
       const currentVersion = Number(revState.version) || 0;
-      const rotatedDeviceId = `paired-${manager.venue_id}-table-${tableNum}-v${currentVersion}-${pairingNonce}-${issuedAt}`;
+      const rotatedDeviceId = `paired-${manager.venue_id}-table-${tableNum}-v${currentVersion}-${pairingNonce}-${mintNowMs}`;
       let pairingCode;
       try {
         pairingCode = signPairingCode({
@@ -2711,7 +2735,7 @@ export default async function handler(req, res) {
           version: currentVersion,
           ttlSeconds: PAIRING_CODE_TTL_SECONDS,
           nonce: pairingNonce,
-          now: issuedAt,
+          now: mintNowMs,
         });
       } catch (signErr) {
         console.warn('[dealer/device-token] rotate_table_qr signing failed:', signErr?.message || signErr);
@@ -2720,7 +2744,7 @@ export default async function handler(req, res) {
           error: { code: 'SIGNING_UNAVAILABLE', message: 'Could Not Sign Rotated Table QR' },
         });
       }
-      const expiresAt = new Date(issuedAt + PAIRING_CODE_TTL_MS).toISOString();
+      const expiresAt = new Date(mintNowMs + PAIRING_CODE_TTL_MS).toISOString();
       const pairingUrl = `/commander/tablet/${tableNum}?venue=${encodeURIComponent(String(manager.venue_id))}&pair=${encodeURIComponent(pairingCode)}`;
       const pairingLabel = `T${String(tableNum).padStart(2, '0')}-${pairingNonce.slice(0, 4).toUpperCase()}`;
 
@@ -2729,7 +2753,7 @@ export default async function handler(req, res) {
         .upsert({
           device_id: rotatedDeviceId,
           venue_id: manager.venue_id,
-          device_name: `Table ${tableNum} Tablet`,
+          device_name: tableRow.table_name ? `${tableRow.table_name} Tablet` : `Table ${tableNum} Tablet`,
           device_type: 'tablet',
           is_online: false,
           last_heartbeat: null,
@@ -2738,6 +2762,7 @@ export default async function handler(req, res) {
             pairing_nonce: pairingNonce,
             pairing_expires_at: expiresAt,
             table_number: tableNum,
+            rotated_at: new Date(mintNowMs).toISOString(),
           },
         }, { onConflict: 'device_id', ignoreDuplicates: false });
 
@@ -2765,6 +2790,7 @@ export default async function handler(req, res) {
         success: true,
         data: {
           table_number: tableNum,
+          venue_id: manager.venue_id,
           device_id: rotatedDeviceId,
           pairing_id: pairingNonce,
           pairing_label: pairingLabel,

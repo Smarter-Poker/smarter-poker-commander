@@ -8,7 +8,8 @@ import { advanceDealerString, loadRoomDownMinutes } from './push-string';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../src/lib/commander/auth';
 import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
-import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, hasRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { staffByRosterRow } from '../../../src/lib/commander/dealerRosterSync';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -242,8 +243,80 @@ async function createRotation(req, res) {
     // rate, floor). Those moves are floor and above. A dealer tablet still
     // sends break, return and a push OFF its own table (no table_id), so
     // those stay open to the tablet's session.
-    if (!isDealerTabletRotationAction(action, table_id)
-        && denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Moving Dealers')) return;
+    if (!isDealerTabletRotationAction(action, table_id)) {
+      if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Moving Dealers')) return;
+    } else if (!hasRole(staff, SUPERVISOR_ROLES)) {
+      // M-12: Non-supervisor callers may only push/break/return their OWN verified dealer identity or badge.
+      const { data: dealerRow, error: dealerReadErr } = await getSupabase()
+        .from('commander_dealers')
+        .select('id, venue_id, name, user_id, employee_id, is_active')
+        .eq('id', dealer_id)
+        .eq('venue_id', effectiveVenueId)
+        .maybeSingle();
+      if (dealerReadErr) {
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Failed To Verify Dealer Identity' },
+        });
+      }
+      if (!dealerRow) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Dealer Not Found In This Venue' },
+        });
+      }
+
+      const staffUserIds = [staff.user_id, staff.linked_user_id].filter(Boolean).map(String);
+      let isOwnDealer =
+        (staff.id && String(staff.id) === String(dealerRow.id)) ||
+        (dealerRow.user_id && staffUserIds.includes(String(dealerRow.user_id)));
+
+      if (!isOwnDealer) {
+        const mapped = staffByRosterRow([staff], [dealerRow]).get(String(dealerRow.id));
+        if (mapped && staff.id && String(mapped.id) === String(staff.id)) {
+          isOwnDealer = true;
+        }
+      }
+
+      // Shared dealer-tablet session (no conflicting linked user_id on staff or dealerRow)
+      if (!isOwnDealer && staffUserIds.length === 0 && !dealerRow.user_id) {
+        isOwnDealer = true;
+      }
+
+      const rawBadge = typeof (body.dealer_badge ?? body.badge_code ?? body.qr_code) === 'string'
+        ? String(body.dealer_badge ?? body.badge_code ?? body.qr_code).trim()
+        : '';
+      if (!isOwnDealer && rawBadge) {
+        const { data: badgeStaff, error: badgeErr } = await getSupabase()
+          .from('commander_staff')
+          .select('id, user_id, linked_user_id, display_name, role, is_active, qr_code')
+          .eq('venue_id', effectiveVenueId)
+          .eq('qr_code', rawBadge)
+          .eq('is_active', true)
+          .maybeSingle();
+        if (!badgeErr && badgeStaff) {
+          const badgeUsers = [badgeStaff.user_id, badgeStaff.linked_user_id].filter(Boolean).map(String);
+          const badgeMapped = staffByRosterRow([badgeStaff], [dealerRow]).get(String(dealerRow.id));
+          if (
+            String(badgeStaff.id) === String(dealerRow.id) ||
+            (dealerRow.user_id && badgeUsers.includes(String(dealerRow.user_id))) ||
+            (badgeMapped && String(badgeMapped.id) === String(badgeStaff.id))
+          ) {
+            isOwnDealer = true;
+          }
+        }
+      }
+
+      if (!isOwnDealer) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Supervisor Permission Or Verified Own Dealer Badge Is Required For Break Actions',
+          },
+        });
+      }
+    }
 
     const change = { dealer_id, table_id: table_id || null, action: action || 'assign' };
     for (const field of ['expected_rotation', 'expected_status', 'expected_target_rotation']) {

@@ -202,8 +202,8 @@ export default async function handler(req, res) {
         return res.status(200).json(response);
       }
 
+      if (denyTableStaff(res, _g)) return;
       const mystery = String(tournament.tournament_type || '').trim().toLowerCase() === 'mystery_bounty';
-      if (mystery && denyTableStaff(res, _g)) return;
 
       if (entry.status === 'eliminated') {
         return res.status(400).json({ success: false, error: { code: 'ALREADY_ELIMINATED', message: 'Player Already Eliminated' } });

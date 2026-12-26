@@ -106,9 +106,7 @@ export default async function handler(req, res) {
       return sendOk(res, (codesRes.data || []).map((c) => ({ ...c, ...(counts[c.id] || { redemptions: 0, discount_total: 0 }) })));
     }
 
-    if (!MANAGER_ROLES.includes(String(staff.role || '').toLowerCase())) {
-      return res.status(403).json({ success: false, error: 'Manager Role Required' });
-    }
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Managing Membership Promo Codes')) return;
     const body = req.body || {};
     if (body.id) {
       if (!UUID.test(String(body.id)) || typeof body.is_active !== 'boolean') {

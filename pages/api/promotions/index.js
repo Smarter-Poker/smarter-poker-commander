@@ -5,7 +5,7 @@
  * POST /api/commander/promotions - Create promotion (or resource='jackpot' for BBJ management)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import * as commanderAuth from '../../../src/lib/commander/auth';
 import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -16,6 +16,8 @@ import { normalizePromotionFields } from '../../../src/lib/commander/promotionFi
 import { recordPromoPayout } from '../../../src/lib/commander/cageTags';
 import { splitPayoutKey } from '../../../src/lib/commander/splitPayoutKey';
 import { refusePromoPayoutIfIdExpired } from '../../../src/lib/commander/promoPayoutIdStop';
+import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
+import { resolveApprovingStaff } from '../../../src/lib/commander/dualCustody';
 import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTotals';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { annotateRunningNow, onlyRunningWindowed } from '../../../src/lib/commander/promotionSchedule';
@@ -33,6 +35,7 @@ import {
   beginPromoIdempotency,
   refuseIneligiblePromoPlayer,
   enforcePromoDualCustody,
+  refuseLoweringPromoDualCustodyThreshold,
   validateFeltPhotoProof,
   draftPromoW2gTaxEvent,
   enqueuePromoPayoutSlip,
@@ -40,6 +43,8 @@ import {
   sendOptedInBigWinRoomAlerts,
   executeProgressiveBackupAutoSeed,
 } from '../../../src/lib/commander/promotionCompliance';
+
+const { guardStaff } = commanderAuth;
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 
 let _supabase = null;
@@ -59,6 +64,8 @@ export default async function handler(req, res) {
 
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const _g = req.method === 'GET'
@@ -121,11 +128,16 @@ async function readPromotionSettings(req, res, staff) {
   return res.status(200).json({ success: true, data: settings });
 }
 
-async function savePromotionSettings(req, res, staff) {
+async function savePromotionSettings(req, res, terminalStaff) {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const resolved = await resolveApprovingStaff(req, terminalStaff);
+  if (resolved.error) {
+    return res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
+  }
+  const staff = resolved.staff;
   const venueId = body.venue_id || (staff && staff !== true ? staff.venue_id : null);
   if (!venueId) return res.status(400).json({ success: false, error: 'Venue ID Required' });
-  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Promotion Settings')) return undefined;
+  if (denyCrossVenue(res, terminalStaff, { venue_id: venueId }, 'Promotion Settings')) return undefined;
   if (!canDo(staff, 'promotion.settings')) {
     return res.status(403).json({ success: false, code: 'FORBIDDEN', error: reasonFor('promotion.settings') });
   }
@@ -151,7 +163,16 @@ async function savePromotionSettings(req, res, staff) {
     if (!Number.isFinite(t) || t < 0 || t > 1000000) {
       return res.status(400).json({ success: false, error: 'Dual Custody Threshold Must Be Between $0 And $1,000,000' });
     }
-    patches.push({ path: DUAL_CUSTODY_THRESHOLD_PATH, value: Math.round(t * 100) / 100 });
+    const roundedThreshold = Math.round(t * 100) / 100;
+    if (await refuseLoweringPromoDualCustodyThreshold(getSupabase(), req, res, {
+      venueId,
+      actorStaff: staff,
+      terminalStaff,
+      nextThreshold: roundedThreshold,
+    })) {
+      return undefined;
+    }
+    patches.push({ path: DUAL_CUSTODY_THRESHOLD_PATH, value: roundedThreshold });
   }
   if (hasBigWinAlerts) {
     if (typeof body.big_win_player_alerts_enabled !== 'boolean') {
@@ -519,6 +540,22 @@ async function handleJackpotMutation(req, res, staff) {
     }
 
     if (action === 'payout_jackpot') {
+      const resolvedPayoutActor = await resolveApprovingStaff(req, staff);
+      if (resolvedPayoutActor.error) {
+        return res.status(resolvedPayoutActor.error.status).json({ success: false, error: resolvedPayoutActor.error.message });
+      }
+      const actorStaff = resolvedPayoutActor.staff;
+      if (!canDo(actorStaff, 'jackpot.payout')) {
+        return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required' });
+      }
+      if ('guardCageSecondFactor' in commanderAuth
+          && typeof commanderAuth.guardCageSecondFactor === 'function'
+          && !(await commanderAuth.guardCageSecondFactor(req, res, actorStaff))) {
+        return;
+      }
+      if (await refuseIfDayClosed(getSupabase(), res, existing.venue_id)) {
+        return;
+      }
       const totalPayout = Number(body.payout_amount ?? existing.current_amount ?? 0);
       const idem = await beginPromoIdempotency(getSupabase(), req, res, {
         venueId: existing.venue_id,

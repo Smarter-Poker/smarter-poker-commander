@@ -36,6 +36,7 @@ import { TV_PAIR_POLL_MS } from '../src/lib/requestPace/publicRoomBudget.mjs';
 const PAIRED_TV_STORAGE_KEY = 'commander_paired_tv_v1';
 const PENDING_CODE_STORAGE_KEY = 'commander_pending_pair_code_v1';
 const PENDING_TIME_KEY = PENDING_CODE_STORAGE_KEY + '_issued';
+const PENDING_SECRET_KEY = 'commander_pending_pair_secret_v1';
 const AUTO_RETRY_FIRST_MS = 5000;
 const AUTO_RETRY_MAX_MS = 60000;
 const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -67,7 +68,51 @@ function readOrCreatePendingCode(forceFresh = false) {
   try {
     sessionStorage.setItem(PENDING_CODE_STORAGE_KEY, fresh);
     sessionStorage.setItem(PENDING_TIME_KEY, String(Date.now()));
+    sessionStorage.removeItem(PENDING_SECRET_KEY);
   } catch { /* session storage unavailable */ }
+  return fresh;
+}
+
+function generatePollSecret() {
+  const bytes = new Uint8Array(32);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 32; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return out;
+}
+
+function readStoredPollSecret(code) {
+  if (typeof window === 'undefined' || !code) return '';
+  try {
+    const raw = sessionStorage.getItem(PENDING_SECRET_KEY);
+    if (!raw) return '';
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.code === code && typeof parsed.secret === 'string' && parsed.secret.length >= 16) {
+      return parsed.secret;
+    }
+  } catch { /* ignore */ }
+  return '';
+}
+
+function storePollSecret(code, secret) {
+  if (typeof window === 'undefined' || !code || typeof secret !== 'string' || secret.length < 16) return;
+  try {
+    sessionStorage.setItem(PENDING_SECRET_KEY, JSON.stringify({ code, secret }));
+  } catch { /* ignore */ }
+}
+
+function ensurePollSecret(code) {
+  const existing = readStoredPollSecret(code);
+  if (existing) return existing;
+  const fresh = generatePollSecret();
+  storePollSecret(code, fresh);
   return fresh;
 }
 
@@ -93,6 +138,7 @@ export default function TvPairingPage() {
   }, [status, retryResume]);
   const [pairedInfo, setPairedInfo] = useState(null);
   const announcedCodeRef = useRef('');
+  const pollSecretRef = useRef('');
   const pollClaimRef = useRef(null);
 
   const rawVenueParam = router.query.v ?? router.query.venue ?? router.query.venue_id;
@@ -122,6 +168,7 @@ export default function TvPairingPage() {
   const resetPairing = useCallback(() => {
     launchedRef.current = false;
     announcedCodeRef.current = '';
+    pollSecretRef.current = '';
     clearAllTvCredentials();
     const nextCode = readOrCreatePendingCode(true);
     setPairCode(nextCode);
@@ -236,6 +283,7 @@ export default function TvPairingPage() {
       if (cancelled || launchedRef.current) return;
       // A fresh code replaces an expired one on screen. Saved pairings are not touched.
       announcedCodeRef.current = '';
+      pollSecretRef.current = '';
       renewedAtRef.current = Date.now();
       setPairCode(readOrCreatePendingCode(true));
     }, Math.max(0, (Math.max(issuedAt || 0, renewedAtRef.current) || Date.now()) + TV_PAIR_TTL_MS - Date.now()));
@@ -245,9 +293,18 @@ export default function TvPairingPage() {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       inFlight = true;
       try {
+        let activeSecret = pollSecretRef.current || ensurePollSecret(pairCode);
+        if (activeSecret && !pollSecretRef.current) {
+          pollSecretRef.current = activeSecret;
+        }
+
         const res = await fetch(
           `/api/commander/displays/pair?code=${encodeURIComponent(pairCode)}&device_id=${encodeURIComponent(deviceId)}`,
-          { cache: 'no-store' }
+          {
+            cache: 'no-store',
+            credentials: 'same-origin',
+            headers: activeSecret ? { 'x-tv-poll-secret': activeSecret } : {},
+          }
         );
         if (!res.ok || cancelled) return;
         const json = await res.json().catch(() => null);
@@ -276,34 +333,59 @@ export default function TvPairingPage() {
               device_name: data.device_name || '',
             }));
             sessionStorage.removeItem(PENDING_CODE_STORAGE_KEY);
+            sessionStorage.removeItem(PENDING_SECRET_KEY);
           } catch { /* ignore */ }
+          pollSecretRef.current = '';
           setPairedInfo({
             ...data,
             target_url: data.target_url || `/commander/displays/waitlist?device_id=${encodeURIComponent(data.device_id)}&venue_id=${encodeURIComponent(data.venue_id)}`,
           });
           setStatus('paired');
         } else if (!cancelled && announcedCodeRef.current !== pairCode) {
-          // Announce this waiting /tv screen once so staff "Search For TVs"
-          // discovers Fire TV Sticks and native Kiosk APKs automatically.
+          // H-35: Announce this waiting /tv screen once with our cryptographic
+          // poll_secret so staff "Search For TVs" discovers Fire TV Sticks and
+          // subsequent claim polls stay bound to this TV browser session.
           announcedCodeRef.current = pairCode;
           const w = Math.round(window.innerWidth || window.screen?.width || 0);
           const h = Math.round(window.innerHeight || window.screen?.height || 0);
           const announced = await fetch('/api/commander/displays/pair', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(activeSecret ? { 'x-tv-poll-secret': activeSecret } : {}),
+            },
             body: JSON.stringify({
               action: 'announce',
               source: 'tv_short',
               preferred_code: pairCode,
               preferred_device_id: deviceId,
+              ...(activeSecret ? { poll_secret: activeSecret } : {}),
               ...(requestedVenueId ? { venue_id: requestedVenueId } : {}),
               screen_resolution: w > 0 && h > 0 ? `${w}x${h}` : '',
               orientation: h > w ? 'portrait' : 'landscape',
               tv_label: detectTvBrandFromUA(typeof navigator !== 'undefined' ? navigator.userAgent : ''),
             }),
           }).catch(() => null);
-          if (!cancelled && !announced?.ok) setStatus('unavailable');
-          else if (!cancelled) autoRetriesRef.current = 0;
+          if (cancelled) return;
+          if (announced?.status === 409) {
+            announcedCodeRef.current = '';
+            pollSecretRef.current = '';
+            setPairCode(readOrCreatePendingCode(true));
+            return;
+          }
+          if (!announced?.ok) {
+            setStatus('unavailable');
+            return;
+          }
+          const annJson = await announced.json().catch(() => null);
+          const annData = apiData(annJson);
+          if (typeof annData?.poll_secret === 'string' && annData.poll_secret.length >= 16) {
+            activeSecret = annData.poll_secret;
+            pollSecretRef.current = activeSecret;
+            storePollSecret(pairCode, activeSecret);
+          }
+          autoRetriesRef.current = 0;
         }
       } catch { /* retry next tick */ } finally {
         inFlight = false;

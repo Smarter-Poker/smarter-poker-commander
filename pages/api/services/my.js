@@ -75,16 +75,23 @@ export default async function handler(req, res) {
 
       if (error) throw error;
 
+      const safeRequests = (requests || []).map((row) => {
+        if (!row || typeof row !== 'object') return row;
+        const { notes: _staffNotes, ...rest } = row;
+        return rest;
+      });
+
       return res.status(200).json({
         success: true,
         data: {
-          requests: (requests || [])
+          requests: safeRequests
             .map((row) => {
               const norm = normalizeServiceRequestRecord(row);
               if (!norm) return null;
+              const { notes: _omitNotes, ...cleanNorm } = norm;
               return {
-                ...norm,
-                venue_name: norm.venue_name || row?.poker_venues?.name || null,
+                ...cleanNorm,
+                venue_name: cleanNorm.venue_name || row?.poker_venues?.name || null,
               };
             })
             .filter(Boolean),

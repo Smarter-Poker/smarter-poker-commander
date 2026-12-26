@@ -48,6 +48,23 @@ async function recordErrorMetric(venueId, error, context = {}) {
   } catch (err) { console.warn('[App] Handled exception:', err?.message || err); }
 }
 
+export function sanitizeErrorRequestContext(req) {
+  const rawUrl = typeof req?.url === 'string' ? req.url : '';
+  const pathname = rawUrl.split('?')[0] || null;
+  const queryKeys = req?.query && typeof req.query === 'object'
+    ? Object.keys(req.query).slice(0, 25)
+    : [];
+  const bodyKeys = req?.body && typeof req.body === 'object' && !Array.isArray(req.body)
+    ? Object.keys(req.body).slice(0, 25)
+    : [];
+  return {
+    url: pathname,
+    method: req?.method || null,
+    query_keys: queryKeys,
+    body_keys: bodyKeys,
+  };
+}
+
 /**
  * Performance monitoring wrapper
  */
@@ -62,7 +79,7 @@ export function withPerformanceMonitoring(handler, operationName) {
       const duration = Date.now() - startTime;
       if (duration > 1000) {
         captureMessage(`Slow operation: ${operationName}`, 'warning', {
-          extra: { duration, url: req.url }
+          extra: { duration, url: sanitizeErrorRequestContext(req).url }
         });
       }
 
@@ -70,7 +87,7 @@ export function withPerformanceMonitoring(handler, operationName) {
     } catch (error) {
       captureException(error, {
         action: operationName,
-        extra: { url: req.url, method: req.method }
+        extra: sanitizeErrorRequestContext(req)
       });
       throw error;
     }
@@ -86,12 +103,7 @@ export function withErrorHandling(handler) {
       return await handler(req, res);
     } catch (error) {
       captureException(error, {
-        extra: {
-          url: req.url,
-          method: req.method,
-          query: req.query,
-          body: req.body ? JSON.stringify(req.body).substring(0, 500) : null
-        }
+        extra: sanitizeErrorRequestContext(req)
       });
 
       // Don't expose internal errors to clients

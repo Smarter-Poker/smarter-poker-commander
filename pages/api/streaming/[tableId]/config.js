@@ -20,6 +20,26 @@ function getSupabase() {
   return _supabase;
 }
 
+const OVERLAY_SECRET_KEY_RE = /(?:stream[_-]?key|rtmp[_-]?key|rtmp[_-]?url|ingest[_-]?url|ingest[_-]?key|api[_-]?key|access[_-]?token|refresh[_-]?token|bearer|secret|password|private[_-]?key|auth[_-]?token|webhook[_-]?secret|whip[_-]?token)/i;
+
+export function stripOverlaySecrets(input, depth = 0) {
+  if (depth > 4 || !input || typeof input !== 'object') return input;
+  if (Array.isArray(input)) {
+    return input.slice(0, 50).map((v) => stripOverlaySecrets(v, depth + 1));
+  }
+  const clean = {};
+  for (const [key, val] of Object.entries(input)) {
+    if (OVERLAY_SECRET_KEY_RE.test(key)) continue;
+    if (typeof val === 'string' && /^(?:rtmps?:\/\/|srt:\/\/)/i.test(val.trim())) {
+      continue;
+    }
+    clean[key] = typeof val === 'object' && val !== null
+      ? stripOverlaySecrets(val, depth + 1)
+      : val;
+  }
+  return clean;
+}
+
 // Auth: STAFF - requires valid staff session scoped to table's venue
 export default async function handler(req, res) {
   try {
@@ -71,8 +91,20 @@ export default async function handler(req, res) {
       });
     }
 
+    if (
+      overlay_config !== undefined &&
+      overlay_config !== null &&
+      (typeof overlay_config !== 'object' || Array.isArray(overlay_config) || JSON.stringify(overlay_config).length > 8000)
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Invalid Overlay Configuration' }
+      });
+    }
+
+    // M-25: Strip / redact any stream keys, RTMP ingest URLs, or secrets from overlay_config
     let safeOverlay = overlay_config && typeof overlay_config === 'object' && !Array.isArray(overlay_config)
-      ? overlay_config
+      ? stripOverlaySecrets(overlay_config)
       : {};
 
     // Restrict disabling hole-card security lock to owners and managers.
@@ -169,9 +201,13 @@ export default async function handler(req, res) {
         result = data;
       }
 
+      const safeResult = result && typeof result === 'object'
+        ? { ...result, overlay_config: stripOverlaySecrets(result.overlay_config || {}) }
+        : result;
+
       return res.status(200).json({
         success: true,
-        data: { stream: result }
+        data: { stream: safeResult }
       });
     } catch (error) {
       console.warn('Update stream config error:', error);

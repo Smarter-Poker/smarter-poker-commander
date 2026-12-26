@@ -646,6 +646,7 @@ describe('Live TV Discovery + 6-Char Code Pairing Handshake (/api/displays/pair)
     const tvPickup = await call(pairHandler, {
       method: 'GET',
       query: { code: 'Q7W8E9', device_id: 'tv-q7w8e9' },
+      headers: { 'x-tv-poll-secret': shortAnn.body.data.poll_secret },
     });
     expect(tvPickup.statusCode).toBe(200);
     expect(tvPickup.body.data.paired).toBe(true);
@@ -792,6 +793,7 @@ describe('Forensic Hardening & Anti-Regression Suite (Cross-Protocol, Re-Pair, B
     const getPoll1 = await call(pairHandler, {
       method: 'GET',
       query: { code: 'L7M4P2', device_id: 'tv-l7m4p2' },
+      headers: { 'x-tv-poll-secret': ann.body.data.poll_secret },
     });
     expect(getPoll1.statusCode).toBe(200);
     expect(getPoll1.body.data.paired).toBe(true);
@@ -801,6 +803,7 @@ describe('Forensic Hardening & Anti-Regression Suite (Cross-Protocol, Re-Pair, B
     const getPoll2 = await call(pairHandler, {
       method: 'GET',
       query: { code: 'L7M4P2', device_id: 'tv-l7m4p2' },
+      headers: { 'x-tv-poll-secret': ann.body.data.poll_secret },
     });
     expect(getPoll2.statusCode).toBe(200);
     expect(getPoll2.body.data.paired).toBe(false);

@@ -12,6 +12,8 @@
  *  - Returns real 500 on GET DB errors instead of swallowing them as empty settings.
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
+import { verifyManagerSession } from '../../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { resolveAdminScope, isVenueAllowedInScope } from '../../../../../src/lib/commander/adminAuth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { cleanAdminSettingsFields } from '../../../../../src/lib/commander/adminSettingsFields';
@@ -118,20 +120,44 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
-    const scope = await resolveAdminScope(req, res, supabase);
-    if (!scope.ok) {
-      return res.status(scope.status || 401).json({ success: false, error: scope.error });
-    }
-    const staff = scope.staff;
-
     const { id } = req.query;
-    if (!id) {
-      return res.status(400).json({ success: false, error: 'Venue ID Required' });
-    }
+    let staff = null;
+    let isOwnerOrAdmin = false;
 
-    const { authorized, isOwnerOrAdmin } = authorizeVenueAccess(scope, id);
-    if (!authorized) {
-      return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
+    const scope = await resolveAdminScope(req, res, supabase);
+    if (scope.ok) {
+      staff = scope.staff;
+      if (!id) {
+        return res.status(400).json({ success: false, error: 'Venue ID Required' });
+      }
+      const access = authorizeVenueAccess(scope, id);
+      if (!access.authorized) {
+        return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
+      }
+      isOwnerOrAdmin = access.isOwnerOrAdmin;
+    } else {
+      const mgrVerified = await verifyManagerSession(req);
+      if (mgrVerified.error || !mgrVerified.staff) {
+        return res.status(mgrVerified.error?.status || scope.status || 401).json({
+          success: false,
+          error: mgrVerified.error || scope.error,
+        });
+      }
+      if (mgrVerified.staff.override === true) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'OVERRIDE_NOT_PERMITTED', message: 'Temporary Override Sessions Cannot Access Admin Endpoints' },
+        });
+      }
+      if (!id) {
+        return res.status(400).json({ success: false, error: 'Venue ID Required' });
+      }
+      if (denyCrossVenue(res, mgrVerified.staff, { venue_id: id }, 'Venue Settings')) {
+        return;
+      }
+      staff = mgrVerified.staff;
+      const mgrRole = String(mgrVerified.staff.role || '').toLowerCase();
+      isOwnerOrAdmin = mgrRole === 'owner' || mgrRole === 'admin';
     }
 
     if (!['GET', 'PATCH'].includes(req.method)) {

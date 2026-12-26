@@ -20,6 +20,82 @@ function getSupabase() {
     return _supabase;
 }
 
+async function hasVerifiedVenueHistory(supabase, venueId, userId) {
+  const uid = String(userId);
+  const [sessRes, memRes, wlRes, tournRes] = await Promise.all([
+    supabase
+      .from('commander_player_sessions')
+      .select('id')
+      .eq('venue_id', venueId)
+      .eq('player_id', uid)
+      .limit(1),
+    supabase
+      .from('commander_members')
+      .select('id')
+      .eq('venue_id', venueId)
+      .eq('user_id', uid)
+      .limit(1),
+    supabase
+      .from('commander_waitlist')
+      .select('id, status, checked_in_at')
+      .eq('venue_id', venueId)
+      .eq('player_id', uid)
+      .limit(20),
+    supabase
+      .from('commander_tournaments')
+      .select('id')
+      .eq('venue_id', venueId)
+      .limit(100),
+  ]);
+
+  if (sessRes.error || memRes.error || wlRes.error || tournRes.error) {
+    throw sessRes.error || memRes.error || wlRes.error || tournRes.error;
+  }
+
+  if ((sessRes.data || []).length > 0 || (memRes.data || []).length > 0) {
+    return true;
+  }
+  if ((wlRes.data || []).some((w) => w?.status === 'seated' || Boolean(w?.checked_in_at))) {
+    return true;
+  }
+  const tournIds = (tournRes.data || []).map((t) => t.id).filter(Boolean);
+  if (tournIds.length > 0) {
+    const { data: entries, error: entErr } = await supabase
+      .from('commander_tournament_entries')
+      .select('id')
+      .in('tournament_id', tournIds)
+      .eq('player_id', uid)
+      .limit(1);
+    if (entErr) throw entErr;
+    if ((entries || []).length > 0) return true;
+  }
+  return false;
+}
+
+async function recalculateVenueTrustScore(supabase, venueId) {
+  const { data: allReviews, error: allReviewsErr } = await supabase
+    .from('commander_venue_reviews')
+    .select('overall_rating')
+    .eq('venue_id', venueId)
+    .eq('is_published', true);
+
+  if (allReviewsErr) {
+    console.error('[venues/reviews] rating recalculation lookup error:', allReviewsErr.message || allReviewsErr);
+    return;
+  }
+  if (allReviews && allReviews.length > 0) {
+    const avgRating = allReviews.reduce((sum, r) => sum + Number(r.overall_rating || 0), 0) / allReviews.length;
+    const trustRes = await supabase
+      .from('poker_venues')
+      .update({ trust_score: parseFloat(avgRating.toFixed(1)) })
+      .eq('id', venueId);
+    if (trustRes?.error) {
+      console.error('[venues/reviews] trust_score update error:', trustRes.error.message || trustRes.error);
+    }
+    noteWrite(trustRes, 'venues/[id]/reviews:poker_venues.update');
+  }
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -141,6 +217,19 @@ export default async function handler(req, res) {
           });
         }
 
+        // M-26: Require verified venue check-in / session / member history before allowing
+        // a review to be published or mutate poker_venues.trust_score.
+        const verifiedVisit = await hasVerifiedVenueHistory(getSupabase(), id, user.id);
+        if (!verifiedVisit) {
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'VERIFIED_VISIT_REQUIRED',
+              message: 'Verified Check-In, Session, Or Club Membership At This Venue Is Required To Submit A Review'
+            }
+          });
+        }
+
         // Check if user already reviewed this venue
         const { data: existing, error: existingErr } = await getSupabase()
           .from('commander_venue_reviews')
@@ -176,6 +265,8 @@ export default async function handler(req, res) {
 
           if (error) throw error;
 
+          await recalculateVenueTrustScore(getSupabase(), id);
+
           return res.status(200).json({
             success: true,
             data: { review: data, updated: true }
@@ -204,24 +295,7 @@ export default async function handler(req, res) {
 
         if (error) throw error;
 
-        // Update venue review count and rating
-        const { data: allReviews, error: allReviewsErr } = await getSupabase()
-          .from('commander_venue_reviews')
-          .select('overall_rating')
-          .eq('venue_id', id)
-          .eq('is_published', true);
-
-        if (allReviewsErr) {
-          console.error('[venues/reviews] rating recalculation lookup error:', allReviewsErr.message || allReviewsErr);
-        } else if (allReviews && allReviews.length > 0) {
-          const avgRating = allReviews.reduce((sum, r) => sum + r.overall_rating, 0) / allReviews.length;
-          noteWrite(await getSupabase()
-            .from('poker_venues')
-            .update({
-              trust_score: parseFloat(avgRating.toFixed(1))
-            })
-            .eq('id', id), 'venues/[id]/reviews:poker_venues.update');
-        }
+        await recalculateVenueTrustScore(getSupabase(), id);
 
         return res.status(201).json({
           success: true,

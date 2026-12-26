@@ -204,6 +204,7 @@ describe('staffQrResolver — Dual Player/Employee Recognition & Strict Venue Is
     const result = await resolveStaffByQrScan(sb, {
       venueId: 1996,
       rawInput: 'JAQK-00033',
+      allowMemberNumber: true,
     });
 
     expect(result.ok).toBe(true);

@@ -5,6 +5,8 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
+import { verifyStaffSession, guardUser } from '../../../../src/lib/commander/auth';
+import { hasRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
@@ -16,6 +18,260 @@ function getSupabase() {
         _supabase = createClient(url, key);
     }
     return _supabase;
+}
+
+/**
+ * Resolve which seat(s) in `hand` belonged to `identityIds` (caller user.id + linked member_ids)
+ * STRICTLY from `hand.player_seat_map` (or explicit per-hand `hand.players` records when
+ * `player_seat_map` is absent). NEVER queries live `commander_seats` occupancy.
+ */
+export function resolveCallerSeatsInHand(hand, identityIds) {
+  const idSet = new Set(
+    (Array.isArray(identityIds) ? identityIds : [identityIds])
+      .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+      .map((v) => String(v).trim())
+  );
+  const seats = new Set();
+  if (!hand || idSet.size === 0) return seats;
+
+  const seatMap = hand.player_seat_map;
+  if (seatMap && typeof seatMap === 'object' && !Array.isArray(seatMap)) {
+    for (const [key, val] of Object.entries(seatMap)) {
+      if (idSet.has(String(key).trim())) {
+        const seatNum = Number(typeof val === 'object' && val !== null ? (val.seat ?? val.seat_number) : val);
+        if (Number.isInteger(seatNum) && seatNum > 0) seats.add(seatNum);
+      } else if (val !== null && val !== undefined) {
+        if (typeof val === 'object') {
+          const candIds = [val.player_id, val.user_id, val.member_id, val.id]
+            .filter(Boolean)
+            .map((x) => String(x).trim());
+          if (candIds.some((cid) => idSet.has(cid))) {
+            const seatNum = Number(val.seat ?? val.seat_number ?? key);
+            if (Number.isInteger(seatNum) && seatNum > 0) seats.add(seatNum);
+          }
+        } else if (idSet.has(String(val).trim())) {
+          const seatNum = Number(key);
+          if (Number.isInteger(seatNum) && seatNum > 0) seats.add(seatNum);
+        }
+      }
+    }
+    return seats;
+  }
+
+  // Only when player_seat_map is completely absent on legacy rows, check immutable per-hand players list
+  if (Array.isArray(hand.players)) {
+    for (const p of hand.players) {
+      if (!p || typeof p !== 'object') continue;
+      const candIds = [p.player_id, p.user_id, p.member_id, p.id]
+        .filter(Boolean)
+        .map((x) => String(x).trim());
+      if (candIds.some((cid) => idSet.has(cid))) {
+        const seatNum = Number(p.seat ?? p.seat_number);
+        if (Number.isInteger(seatNum) && seatNum > 0) seats.add(seatNum);
+      }
+    }
+  }
+  return seats;
+}
+
+/**
+ * Determine which seats legitimately showed hole cards at showdown (excluding folded/mucked hands).
+ */
+export function resolveShowdownVisibleSeats(hand) {
+  const foldedOrMucked = new Set();
+  const explicitlyShown = new Set();
+
+  if (!hand || typeof hand !== 'object') return explicitlyShown;
+
+  if (Array.isArray(hand.mucked_seats)) {
+    for (const s of hand.mucked_seats) {
+      const n = Number(s);
+      if (Number.isInteger(n)) foldedOrMucked.add(n);
+    }
+  }
+  if (Array.isArray(hand.folded_seats)) {
+    for (const s of hand.folded_seats) {
+      const n = Number(s);
+      if (Number.isInteger(n)) foldedOrMucked.add(n);
+    }
+  }
+
+  if (Array.isArray(hand.actions)) {
+    for (const act of hand.actions) {
+      if (!act || typeof act !== 'object') continue;
+      const seatNum = Number(act.seat ?? act.seat_number);
+      const kind = String(act.action ?? act.type ?? '').trim().toLowerCase();
+      if (Number.isInteger(seatNum)) {
+        if (kind === 'fold' || kind === 'muck' || act.mucked === true || act.folded === true) {
+          foldedOrMucked.add(seatNum);
+        } else if ((kind === 'show' || kind === 'showdown' || act.shown === true) && act.mucked !== true) {
+          explicitlyShown.add(seatNum);
+        }
+      }
+    }
+  }
+
+  if (Array.isArray(hand.players)) {
+    for (const p of hand.players) {
+      if (!p || typeof p !== 'object') continue;
+      const seatNum = Number(p.seat ?? p.seat_number);
+      if (!Number.isInteger(seatNum)) continue;
+      const st = String(p.status || '').trim().toLowerCase();
+      if (p.folded === true || p.mucked === true || st === 'folded' || st === 'mucked') {
+        foldedOrMucked.add(seatNum);
+      } else if (p.shown === true || p.showed_cards === true || st === 'shown') {
+        explicitlyShown.add(seatNum);
+      }
+    }
+  }
+
+  for (const list of [hand.shown_seats, hand.showdown_seats]) {
+    if (Array.isArray(list)) {
+      for (const s of list) {
+        const n = Number(s);
+        if (Number.isInteger(n) && !foldedOrMucked.has(n)) explicitlyShown.add(n);
+      }
+    }
+  }
+
+  if (Array.isArray(hand.winners)) {
+    for (const w of hand.winners) {
+      if (!w || typeof w !== 'object') continue;
+      const seatNum = Number(w.seat ?? w.seat_number);
+      if (!Number.isInteger(seatNum) || foldedOrMucked.has(seatNum) || w.mucked === true) continue;
+      if (w.shown === true || (Boolean(w.hand_name) && w.mucked !== true && w.uncontested !== true)) {
+        explicitlyShown.add(seatNum);
+      }
+    }
+  }
+
+  for (const s of foldedOrMucked) {
+    explicitlyShown.delete(s);
+  }
+  return explicitlyShown;
+}
+
+/**
+ * Scrubs unshown / mucked / folded opponent hole cards from a hand object for player-facing views.
+ */
+export function scrubHandForPlayer(hand, callerSeats) {
+  if (!hand || typeof hand !== 'object') return hand;
+  const ownSeats = callerSeats instanceof Set ? callerSeats : new Set(callerSeats || []);
+  const shownSeats = resolveShowdownVisibleSeats(hand);
+  const canSeeSeat = (seat) => {
+    const n = Number(seat);
+    return Number.isInteger(n) && (ownSeats.has(n) || shownSeats.has(n));
+  };
+
+  const scrubbedPlayerCards = {};
+  if (hand.player_cards && typeof hand.player_cards === 'object' && !Array.isArray(hand.player_cards)) {
+    for (const [seatKey, cards] of Object.entries(hand.player_cards)) {
+      if (canSeeSeat(seatKey)) {
+        scrubbedPlayerCards[seatKey] = cards;
+      }
+    }
+  }
+
+  const scrubEntry = (item) => {
+    if (!item || typeof item !== 'object') return item;
+    const seatNum = item.seat ?? item.seat_number;
+    if (seatNum !== undefined && seatNum !== null && canSeeSeat(seatNum)) {
+      return { ...item };
+    }
+    const copy = { ...item };
+    delete copy.cards;
+    delete copy.hole_cards;
+    delete copy.hand_cards;
+    return copy;
+  };
+
+  const out = {
+    ...hand,
+    player_cards: scrubbedPlayerCards,
+  };
+  if (Array.isArray(hand.actions)) out.actions = hand.actions.map(scrubEntry);
+  if (Array.isArray(hand.players)) out.players = hand.players.map(scrubEntry);
+  if (Array.isArray(hand.winners)) out.winners = hand.winners.map(scrubEntry);
+  if (hand.mucked_cards) delete out.mucked_cards;
+  return out;
+}
+
+export async function resolveHandAccess(req, res, supabase, hand) {
+  const venueId = hand?.venue_id ?? hand?.commander_tables?.venue_id ?? hand?.commander_tables?.poker_venues?.id ?? null;
+
+  // 1. Check signed supervisor staff session for this venue
+  const staffRes = await verifyStaffSession(req);
+  if (!staffRes.error && staffRes.staff) {
+    const staff = staffRes.staff;
+    if (
+      venueId !== null &&
+      String(staff.venue_id) === String(venueId) &&
+      hasRole(staff, SUPERVISOR_ROLES)
+    ) {
+      return { authorized: true, isSupervisor: true, user: null, callerSeats: new Set() };
+    }
+  }
+
+  // 2. Otherwise require authenticated user JWT
+  const user = await guardUser(req, res);
+  if (!user) return { authorized: false, responseSent: true };
+
+  // Check if user is active supervisor staff (or venue owner) at hand.venue_id
+  if (venueId !== null) {
+    const [byUser, byLinked, venueOwner] = await Promise.all([
+      supabase
+        .from('commander_staff')
+        .select('id, role')
+        .eq('venue_id', venueId)
+        .eq('user_id', String(user.id))
+        .eq('is_active', true),
+      supabase
+        .from('commander_staff')
+        .select('id, role')
+        .eq('venue_id', venueId)
+        .eq('linked_user_id', String(user.id))
+        .eq('is_active', true),
+      supabase
+        .from('poker_venues')
+        .select('id, claimed_by, primary_contact_id')
+        .eq('id', venueId)
+        .maybeSingle(),
+    ]);
+    if (byUser.error || byLinked.error || venueOwner.error) {
+      throw byUser.error || byLinked.error || venueOwner.error;
+    }
+    const staffRows = [...(byUser.data || []), ...(byLinked.data || [])];
+    const hasSupervisorStaff = staffRows.some((s) => hasRole(s, SUPERVISOR_ROLES));
+    const isOwner = Boolean(
+      venueOwner.data &&
+      (String(venueOwner.data.claimed_by || '') === String(user.id) ||
+        String(venueOwner.data.primary_contact_id || '') === String(user.id))
+    );
+    if (hasSupervisorStaff || isOwner) {
+      return { authorized: true, isSupervisor: true, user, callerSeats: new Set() };
+    }
+  }
+
+  // 3. Look up caller's linked commander_members IDs at hand.venue_id and verify hand.player_seat_map
+  const identityIds = [String(user.id)];
+  if (venueId !== null) {
+    const { data: memberRows, error: memberErr } = await supabase
+      .from('commander_members')
+      .select('id')
+      .eq('venue_id', venueId)
+      .eq('user_id', String(user.id));
+    if (memberErr) throw memberErr;
+    for (const m of memberRows || []) {
+      if (m?.id) identityIds.push(String(m.id));
+    }
+  }
+
+  const callerSeats = resolveCallerSeatsInHand(hand, identityIds);
+  if (callerSeats.size === 0) {
+    return { authorized: false, isSupervisor: false, user, callerSeats };
+  }
+
+  return { authorized: true, isSupervisor: false, user, callerSeats };
 }
 
 export default async function handler(req, res) {
@@ -32,29 +288,11 @@ export default async function handler(req, res) {
 
     const { handId } = req.query;
 
-    // Require authentication
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' }
-      });
-    }
-
     try {
-      const token = authHeader.replace('Bearer ', '');
-      const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-      const user = authData?.user;
-
-      if (authError || !user) {
-        return res.status(401).json({
-          success: false,
-          error: { code: 'AUTH_REQUIRED', message: 'Invalid Token' }
-        });
-      }
+      const supabase = getSupabase();
 
       // Get hand with related data
-      const { data: hand, error } = await getSupabase()
+      const { data: hand, error } = await supabase
         .from('commander_hand_history')
         .select(`
           *,
@@ -69,13 +307,32 @@ export default async function handler(req, res) {
         .maybeSingle();
 
       if (error || !hand) {
+        if (!req.headers.authorization && !req.headers['x-staff-session']) {
+          return res.status(401).json({
+            success: false,
+            error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' }
+          });
+        }
         return res.status(404).json({
           success: false,
           error: { code: 'NOT_FOUND', message: 'Hand Not Found' }
         });
       }
 
-      // Format actions by street
+      const access = await resolveHandAccess(req, res, supabase, hand);
+      if (access.responseSent) return;
+      if (!access.authorized) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'You Were Not Seated In This Hand' }
+        });
+      }
+
+      const viewHand = access.isSupervisor
+        ? hand
+        : scrubHandForPlayer(hand, access.callerSeats);
+
+      // Format actions by street (using scrubbed actions for non-supervisors)
       const actionsByStreet = {
         preflop: [],
         flop: [],
@@ -83,8 +340,8 @@ export default async function handler(req, res) {
         river: []
       };
 
-      if (hand.actions) {
-        hand.actions.forEach(action => {
+      if (Array.isArray(viewHand.actions)) {
+        viewHand.actions.forEach(action => {
           const street = action.street || 'preflop';
           if (actionsByStreet[street]) {
             actionsByStreet[street].push(action);
@@ -92,74 +349,40 @@ export default async function handler(req, res) {
         });
       }
 
-      // 2026-07-25 audit fix: only participants of this hand's game may view
-      // it - gate by the hand's player_seat_map or a seat record for the game.
-      const inSeatMap = hand.player_seat_map &&
-        typeof hand.player_seat_map === 'object' &&
-        hand.player_seat_map[user.id] != null;
-      if (!inSeatMap) {
-        const gameId = hand.game_id || hand.commander_games?.id;
-        let seatCount = 0;
-        if (gameId) {
-          const { count, error: seatErr } = await getSupabase()
-            .from('commander_seats')
-            .select('id', { count: 'exact', head: true })
-            .eq('game_id', gameId)
-            .eq('player_id', user.id);
-          if (seatErr) {
-            console.error('[hands/[handId]] seat verification error:', seatErr.message || seatErr);
-            return res.status(500).json({
-              success: false,
-              error: { code: 'SERVER_ERROR', message: 'Failed To Verify Game Participation' }
-            });
-          }
-          seatCount = count || 0;
-        }
-        if (!seatCount) {
-          return res.status(403).json({
-            success: false,
-            error: { code: 'FORBIDDEN', message: 'You Did Not Play In This Game' }
-          });
-        }
-      }
-
-      // Determine player's seat strictly from player_seat_map.
-      // 2026-07-25 audit fix: never fall back to the first seat's cards -
-      // that leaked other players' hole cards.
-      let playerSeat = null;
+      const ownSeatList = Array.from(access.callerSeats);
+      const playerSeat = ownSeatList.length > 0 ? ownSeatList[0] : null;
       let playerCards = [];
-
-      if (inSeatMap && hand.player_cards && typeof hand.player_cards === 'object') {
-        playerSeat = hand.player_seat_map[user.id];
-        playerCards = hand.player_cards[playerSeat] || [];
+      if (access.isSupervisor) {
+        playerCards = viewHand.player_cards || {};
+      } else if (playerSeat != null && viewHand.player_cards && typeof viewHand.player_cards === 'object') {
+        playerCards = viewHand.player_cards[playerSeat] || viewHand.player_cards[String(playerSeat)] || [];
       }
 
       // Determine winner info
-      const winners = hand.winners || [];
+      const winners = viewHand.winners || [];
       const isWinner = winners.some(
-        w => (playerSeat != null && w.seat === playerSeat) || w.player_id === user.id
+        w => (playerSeat != null && Number(w.seat) === Number(playerSeat)) || (access.user && String(w.player_id) === String(access.user.id))
       );
-      // 2026-07-25 audit fix: profit was fabricated (pot/2 or -pot/4) and
-      // presented as real - actual per-player accounting is not available.
       const profit = null;
       const winningHand = winners[0]?.hand_name || null;
 
-      // Format response
       const formattedHand = {
-        id: hand.id,
-        hand_number: hand.hand_number,
+        id: viewHand.id,
+        hand_number: viewHand.hand_number,
         game_type: `${hand.commander_games?.stakes || ''} ${hand.commander_games?.game_type || 'NLH'}`.trim(),
         venue_name: hand.commander_tables?.poker_venues?.name || 'Unknown Venue',
         player_seat: playerSeat,
         player_cards: playerCards,
-        board: hand.board || [],
-        pot_size: hand.pot_size || 0,
+        shown_cards: viewHand.player_cards || {},
+        board: viewHand.board || [],
+        pot_size: viewHand.pot_size || 0,
         profit: profit,
         result: isWinner ? 'won' : 'lost',
         winning_hand: winningHand,
         actions_by_street: actionsByStreet,
-        rfid_captured: hand.rfid_captured,
-        created_at: hand.created_at
+        winners,
+        rfid_captured: viewHand.rfid_captured,
+        created_at: viewHand.created_at
       };
 
       return res.status(200).json({

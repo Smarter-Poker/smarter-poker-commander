@@ -21,6 +21,12 @@ import { hasRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 import { logAction } from '../../../src/lib/commander/audit';
 import { formatHoursMinutes } from '../../../src/lib/commander/cardTimeSlip';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/publicMemberPassLookup';
+import {
+  getExcludedPlayerIdsForVenue,
+  evaluateMemberExclusionRecord,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_REASON = 'Bulk seated player time credit';
@@ -232,7 +238,65 @@ export default async function handler(req, res) {
       }
     }
 
-    const targets = Array.from(dedupedByMember.values());
+    const rawTargets = Array.from(dedupedByMember.values());
+    let skippedIneligibleCount = 0;
+    let targets = rawTargets;
+
+    if (rawTargets.length > 0) {
+      const targetIds = rawTargets.map((t) => t.member_id);
+      const [memberRowsRes, excludedRes] = await Promise.all([
+        supabase
+          .from('commander_members')
+          .select('id, user_id, first_name, last_name, membership_status, notes')
+          .eq('venue_id', venueId)
+          .in('id', targetIds),
+        getExcludedPlayerIdsForVenue(supabase, venueId),
+      ]);
+      if (memberRowsRes.error) {
+        console.warn('[bulk-time-credit] member lookup error:', memberRowsRes.error.message || memberRowsRes.error);
+        return res.status(503).json({
+          success: false,
+          error: 'Could Not Verify Member Eligibility For Bulk Card-Time Credit',
+        });
+      }
+      if (excludedRes.error) {
+        console.warn('[bulk-time-credit] exclusion lookup error:', excludedRes.error.message || excludedRes.error);
+        return res.status(503).json({
+          success: false,
+          code: 'EXCLUSION_CHECK_UNAVAILABLE',
+          error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+        });
+      }
+      const excludedIds = excludedRes.excludedIds || new Set();
+      const memberById = new Map((memberRowsRes.data || []).map((m) => [String(m.id), m]));
+      const nowMs = Date.now();
+
+      targets = [];
+      for (const candidate of rawTargets) {
+        const mRow = memberById.get(String(candidate.member_id)) || null;
+        if (mRow) {
+          const st = String(mRow.membership_status || '').trim().toLowerCase();
+          const isExcluded = excludedIds.has(String(mRow.id))
+            || (mRow.user_id && excludedIds.has(String(mRow.user_id)))
+            || evaluateMemberExclusionRecord({ member: mRow, nowMs }).excluded;
+          if (
+            isLawfullyErasedMember(mRow)
+            || st === 'banned'
+            || st === 'suspended'
+            || st === 'self_excluded'
+            || isExcluded
+          ) {
+            skippedIneligibleCount += 1;
+            continue;
+          }
+        } else if (excludedIds.has(String(candidate.member_id))) {
+          skippedIneligibleCount += 1;
+          continue;
+        }
+        targets.push(candidate);
+      }
+    }
+
     const actorStaffId = actorStaff?.id && UUID_RE.test(String(actorStaff.id))
       ? String(actorStaff.id)
       : null;
@@ -445,6 +509,7 @@ export default async function handler(req, res) {
             replayed_count: replayedCount,
             failed_count: failedCount,
             skipped_walkin_count: skippedWalkinCount,
+            skipped_ineligible_count: skippedIneligibleCount,
             total_minutes_credited: totalMinutesCredited,
             affected_tables: affectedTables,
           },
@@ -466,6 +531,7 @@ export default async function handler(req, res) {
         replayed_count: replayedCount,
         failed_count: failedCount,
         skipped_walkin_count: skippedWalkinCount,
+        skipped_ineligible_count: skippedIneligibleCount,
         total_minutes_credited: totalMinutesCredited,
         affected_tables: affectedTables,
         results,

@@ -22,11 +22,13 @@
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { deriveSessionSubkey } from '../../../src/lib/commander/auth';
-import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { resolveAnonKey, SUPABASE_URL_FALLBACK } from '../../../src/lib/supabaseKeys';
+import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
+import { venueCoordinates } from '../../../src/lib/commander/waitlistArrival';
+import { verifyFloorQrToken, floorQrTokenUncheckable } from './checkin';
 
 export const DEFAULT_ARRIVAL_GEOFENCE_METERS = 250;
 export const LOBBY_QR_PREFIX = 'LOBBYQR1';
@@ -143,10 +145,13 @@ export function verifyVenueLobbyQrToken(rawToken, venueId, settingsRow = null) {
 function resolveVenueGeofenceTarget(settingsRow, venueRow) {
   const sLat = parseStrictCoord(settingsRow?.geofence_lat, 90);
   const sLng = parseStrictCoord(settingsRow?.geofence_lng, 180);
-  const vLat = parseStrictCoord(venueRow?.latitude, 90);
-  const vLng = parseStrictCoord(venueRow?.longitude, 180);
+  const room = venueRow ? venueCoordinates(venueRow) : null;
+  const vLat = parseStrictCoord(venueRow?.latitude ?? room?.latitude, 90);
+  const vLng = parseStrictCoord(venueRow?.longitude ?? room?.longitude, 180);
 
-  const radiusRaw = Number(settingsRow?.geofence_radius_meters);
+  const radiusRaw = Number(
+    settingsRow?.geofence_radius_meters ?? settingsRow?.desk_customization?.tc_config?.geofence_radius_meters
+  );
   const radiusMeters = Number.isFinite(radiusRaw) && radiusRaw > 0
     ? Math.min(5000, Math.max(25, Math.round(radiusRaw)))
     : DEFAULT_ARRIVAL_GEOFENCE_METERS;
@@ -245,18 +250,23 @@ export default async function handler(req, res) {
         .maybeSingle(),
       supabase
         .from('poker_venues')
-        .select('id, name, latitude, longitude')
+        .select('id, name, lat, latitude, lng, longitude')
         .eq('id', venue_id)
         .maybeSingle(),
       supabase
         .from('commander_members')
-        .select('id, user_id, venue_id, phone, membership_status, payment_hold, payment_hold_reason, notes')
+        .select('id, user_id, venue_id, phone, email, membership_status, payment_hold, payment_hold_reason, notes')
         .eq('venue_id', venue_id)
         .eq('user_id', user.id)
         .maybeSingle(),
     ]);
-    if (settingsErr) console.warn('[waitlist/arrive] settings lookup warning:', settingsErr.message);
-    if (venueErr) console.warn('[waitlist/arrive] venue lookup warning:', venueErr.message);
+    if (settingsErr || venueErr) {
+      console.warn('[waitlist/arrive] venue/settings lookup error:', settingsErr || venueErr);
+      return res.status(503).json({
+        success: false,
+        error: { code: 'VERIFICATION_UNAVAILABLE', message: 'Failed To Verify Venue Location' },
+      });
+    }
     if (memberErr) console.warn('[waitlist/arrive] member lookup warning:', memberErr.message);
 
     // Responsible Gaming self-exclusion & Stripe payment_hold checks
@@ -274,7 +284,8 @@ export default async function handler(req, res) {
       venueId: venue_id,
       playerId: user.id,
       memberId: memberRow?.id || null,
-      playerPhone: memberRow?.phone || null,
+      playerPhone: memberRow?.phone || user.phone || null,
+      playerEmail: memberRow?.email || user.email || null,
     });
     if (!excl || excl.unavailable) {
       return res.status(503).json({
@@ -291,19 +302,35 @@ export default async function handler(req, res) {
         error: {
           code: 'SELF_EXCLUDED',
           message: excl.reason || 'Player Is Currently Self-Excluded',
+          exclusion_type: excl.exclusion_type,
+          expires_at: excl.expires_at,
         },
       });
     }
 
     const target = resolveVenueGeofenceTarget(settingsRow, venueRow);
     const hasVenueGeofence = target.lat !== null && target.lng !== null;
+    const configuredQr = Boolean(
+      (typeof settingsRow?.desk_customization?.tc_config?.floor_qr_token === 'string'
+        && settingsRow.desk_customization.tc_config.floor_qr_token.trim().length >= 16)
+      || (typeof settingsRow?.desk_customization?.tc_config?.lobby_qr_token === 'string'
+        && settingsRow.desk_customization.tc_config.lobby_qr_token.trim().length >= 8)
+    );
 
     let arrivalMethod = null;
     let distanceMeters = null;
 
     if (rawQrToken !== null && rawQrToken !== undefined && String(rawQrToken).trim() !== '') {
-      const qrValid = verifyVenueLobbyQrToken(String(rawQrToken), venue_id, settingsRow);
+      const tokenStr = String(rawQrToken).trim();
+      const qrValid = verifyVenueLobbyQrToken(tokenStr, venue_id, settingsRow)
+        || verifyFloorQrToken(tokenStr, venue_id, settingsRow || {}, Date.now(), { allowPrintedVenuePrefix: false });
       if (!qrValid) {
+        if (!tokenStr.startsWith(`${LOBBY_QR_PREFIX}.`) && floorQrTokenUncheckable(tokenStr)) {
+          return res.status(503).json({
+            success: false,
+            error: { code: 'FLOOR_CODE_UNAVAILABLE', message: 'Floor Check-In Codes Cannot Be Verified Right Now' },
+          });
+        }
         return res.status(403).json({
           success: false,
           error: {
@@ -313,22 +340,22 @@ export default async function handler(req, res) {
         });
       }
       arrivalMethod = 'lobby_qr';
-    } else if (hasCoordFields || hasVenueGeofence) {
-      if (!hasVenueGeofence) {
-        return res.status(409).json({
-          success: false,
-          error: {
-            code: 'GEOFENCE_UNCONFIGURED',
-            message: 'Venue Geofence Coordinates Are Not Configured — Scan The Lobby QR Code At The Desk',
-          },
-        });
-      }
+    } else if (hasCoordFields || hasVenueGeofence || configuredQr) {
       if (playerLat === null || playerLng === null) {
         return res.status(400).json({
           success: false,
           error: {
             code: 'LOCATION_REQUIRED',
             message: 'GPS Coordinates Or Venue Lobby QR Token Required To Verify Arrival',
+          },
+        });
+      }
+      if (!hasVenueGeofence) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'GEOFENCE_UNCONFIGURED',
+            message: 'Venue Geofence Coordinates Are Not Configured — Scan The Lobby QR Code At The Desk',
           },
         });
       }
@@ -350,7 +377,6 @@ export default async function handler(req, res) {
       }
       arrivalMethod = 'geofence';
     }
-
     const now = new Date().toISOString();
     const activeForPlayer = query => query
       .eq('player_id', user.id)

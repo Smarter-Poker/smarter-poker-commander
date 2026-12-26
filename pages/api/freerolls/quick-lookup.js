@@ -28,9 +28,9 @@ function sendError(res, status, code, message) {
   });
 }
 
-function sanitizeSearchTerm(raw) {
+export function sanitizeSearchTerm(raw) {
   return String(raw || '')
-    .replace(/[%_,()]/g, ' ')
+    .replace(/[%_,()."\\';:]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .substring(0, 80);

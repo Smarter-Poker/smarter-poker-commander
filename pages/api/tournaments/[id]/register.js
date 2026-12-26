@@ -8,7 +8,8 @@
  */
 import { createHash, randomUUID } from 'crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../../src/lib/commander/auth';
+import { guardStaff, verifyPin } from '../../../../src/lib/commander/auth';
+import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES, MANAGER_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import {
   sendPushNotification,
@@ -76,6 +77,9 @@ import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tour
 
 
 
+const REGISTER_POST_ROLES = [...CASHIER_VIEW_ROLES, 'td'];
+const FREEROLL_OVERRIDE_ROLES = [...MANAGER_ROLES, 'gm'];
+
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -105,6 +109,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       return handleFindMySeat(req, res, id, _staff);
     } else if (req.method === 'POST') {
+      if (denyUnlessRole(res, _staff, REGISTER_POST_ROLES, 'Registering Tournament Players')) return;
       return handleRegister(req, res, id, _staff);
     } else if (req.method === 'DELETE') {
       return handleUnregister(req, res, id, _staff);
@@ -547,6 +552,12 @@ async function handleRegister(req, res, tournamentId, staff) {
  * @returns {Promise<{ status: number, body: object }>}
  */
 export async function registerPlayerForTournament({ tournamentId, body = {}, staff, req, atomicWrite = null }) {
+  if (staff && staff !== true && !hasRole(staff, REGISTER_POST_ROLES)) {
+    return _result(403, {
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'Registering Tournament Players Is Not Available For Your Role' },
+    });
+  }
   // The registration screen reuses one UUID for repeated submissions of the
   // same ticket. The entry primary key rejects the second insert before any
   // cash or seat side effects, including for a walk-in with no player_id.
@@ -1150,9 +1161,9 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // Wave 4.7: Cash-Hours & League-Points Auto-Qualification Gate for Freerolls / Invitationals
     const freerollRules = tournament.settings?.freeroll_qualification;
     let freerollQualification = null;
-    if (Number(freerollRules?.min_cash_hours) > 0 && player_id) {
+    if (Number(freerollRules?.min_cash_hours) > 0 || Number(freerollRules?.min_league_points) > 0) {
       let memberIdForSessions = venueMemberId || null;
-      if (!memberIdForSessions) {
+      if (!memberIdForSessions && player_id) {
         const { data: linkedMember, error: linkedMemberErr } = await getSupabase()
           .from('commander_members')
           .select('id')
@@ -1166,34 +1177,36 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         }
       }
 
-      let sessQuery = getSupabase()
-        .from('commander_table_sessions')
-        .select('id, member_id, duration_minutes, started_at, ended_at')
-        .eq('venue_id', tournament.venue_id)
-        .eq('member_id', memberIdForSessions || player_id);
-
-      const lookbackDays = Number(freerollRules?.lookback_days);
-      if (Number.isFinite(lookbackDays) && lookbackDays > 0) {
-        const sinceIso = new Date(Date.now() - lookbackDays * 24 * 3600 * 1000).toISOString();
-        sessQuery = sessQuery.gte('started_at', sinceIso);
-      }
-
-      const { data: sessionRows, error: sessErr } = await sessQuery.limit(500);
-      if (sessErr) {
-        console.warn('[register.js] Freeroll cash sessions lookup warning:', sessErr.message || sessErr);
-      }
-
-      const nowSessionMs = Date.now();
       let cashMinutesPlayed = 0;
-      for (const s of sessionRows || []) {
-        const explicitMins = Number(s?.duration_minutes ?? s?.minutes_played ?? s?.minutes);
-        if (Number.isFinite(explicitMins) && explicitMins > 0) {
-          cashMinutesPlayed += explicitMins;
-        } else if (s?.started_at) {
-          const sMs = new Date(s.started_at).getTime();
-          const eMs = s?.ended_at ? new Date(s.ended_at).getTime() : nowSessionMs;
-          if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs) {
-            cashMinutesPlayed += Math.round((eMs - sMs) / 60000);
+      if (memberIdForSessions || player_id) {
+        let sessQuery = getSupabase()
+          .from('commander_table_sessions')
+          .select('id, member_id, duration_minutes, started_at, ended_at')
+          .eq('venue_id', tournament.venue_id)
+          .eq('member_id', memberIdForSessions || player_id);
+
+        const lookbackDays = Number(freerollRules?.lookback_days);
+        if (Number.isFinite(lookbackDays) && lookbackDays > 0) {
+          const sinceIso = new Date(Date.now() - lookbackDays * 24 * 3600 * 1000).toISOString();
+          sessQuery = sessQuery.gte('started_at', sinceIso);
+        }
+
+        const { data: sessionRows, error: sessErr } = await sessQuery.limit(500);
+        if (sessErr) {
+          console.warn('[register.js] Freeroll cash sessions lookup warning:', sessErr.message || sessErr);
+        }
+
+        const nowSessionMs = Date.now();
+        for (const s of sessionRows || []) {
+          const explicitMins = Number(s?.duration_minutes ?? s?.minutes_played ?? s?.minutes);
+          if (Number.isFinite(explicitMins) && explicitMins > 0) {
+            cashMinutesPlayed += explicitMins;
+          } else if (s?.started_at) {
+            const sMs = new Date(s.started_at).getTime();
+            const eMs = s?.ended_at ? new Date(s.ended_at).getTime() : nowSessionMs;
+            if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs) {
+              cashMinutesPlayed += Math.round((eMs - sMs) / 60000);
+            }
           }
         }
       }
@@ -1222,9 +1235,47 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         });
       }
 
+      let overrideApprover = null;
+      if (!qual.qualified && body?.override_qualification) {
+        if (hasRole(staff, FREEROLL_OVERRIDE_ROLES)) {
+          overrideApprover = staff;
+        } else {
+          if (req) {
+            const approving = await resolveApprovingStaff(req, staff);
+            if (!approving.error && approving.overrideUsed && hasRole(approving.staff, FREEROLL_OVERRIDE_ROLES)) {
+              overrideApprover = approving.staff;
+            }
+          }
+          if (!overrideApprover && body?.manager_pin !== undefined && body?.manager_pin !== null) {
+            const cleanPin = String(body.manager_pin).trim();
+            if (/^\d{4,12}$/.test(cleanPin)) {
+              const pinStaff = await verifyPin(tournament.venue_id, cleanPin);
+              if (pinStaff && pinStaff.is_active !== false && hasRole(pinStaff, FREEROLL_OVERRIDE_ROLES)) {
+                overrideApprover = pinStaff;
+              }
+            }
+          }
+        }
+
+        if (!overrideApprover) {
+          return _result(403, {
+            success: false,
+            error: {
+              code: 'MANAGER_APPROVAL_REQUIRED',
+              message: 'Manager PIN Or Manager Role Is Required To Override Freeroll Qualification',
+            },
+          });
+        }
+      }
+
       freerollQualification = {
         ...qual,
-        ...(body?.override_qualification && !qual.qualified ? { override_applied: true } : {}),
+        ...(body?.override_qualification && !qual.qualified
+          ? {
+              override_applied: true,
+              override_approved_by: overrideApprover?.id || null,
+            }
+          : {}),
       };
     }
 

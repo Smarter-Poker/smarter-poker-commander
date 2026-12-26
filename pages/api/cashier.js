@@ -58,7 +58,7 @@ import { readTableCash } from '../../src/lib/commander/cashierFloor';
 import { broadcastTableSync } from '../../src/lib/commander/tableTabletAuth';
 import { gateCashierRowOnExpiredId } from '../../src/lib/commander/expiredIdStop';
 
-const { guardStaff, guardCageSecondFactor } = commanderAuth;
+const { guardStaff } = commanderAuth;
 
 export async function resolveVerifiedActor(req, terminalStaff) {
   const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
@@ -79,6 +79,16 @@ export async function resolveVerifiedActor(req, terminalStaff) {
     return { error: { status: 403, message: 'Override Staff Is Not Authorized For This Venue' } };
   }
   return { staff: verified.staff, overrideUsed: true };
+}
+
+async function guardCageSecondFactor(req, res, terminalStaff) {
+  if (req?._cage2faChecked) return true;
+  const resolved = await resolveVerifiedActor(req, terminalStaff);
+  if (resolved.error) {
+    res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
+    return false;
+  }
+  return commanderAuth.guardCageSecondFactor(req, res, resolved.staff);
 }
 
 let _supabase = null;
@@ -581,13 +591,14 @@ export async function handlePost(req, res, staff, operation) {
       return res.status(400).json({ success: false, error: 'Amount Must Be Greater Than Zero' });
     }
 
+    const postApprovalMeta = {};
     if (isTableChipOp && await refuseWithoutDualCustody(res, {
-      venueId: venue_id, amount: parsedAmount, actorStaff,
+      venueId: venue_id, amount: parsedAmount, actorStaff, terminalStaff: staff, req, approvalOut: postApprovalMeta,
       what: type === 'chip_fill' ? 'A Chip Fill' : 'A Table Credit',
     })) return;
 
     if (type === 'cash_out' && await refuseHighDollarCashOut(getSupabase(), res, {
-      venueId: venue_id, amount: parsedAmount, actorStaff,
+      venueId: venue_id, amount: parsedAmount, actorStaff, terminalStaff: staff, req, approvalOut: postApprovalMeta,
     })) return;
 
     const defaultMethod = isTableChipOp ? 'chips' : 'cash';
@@ -806,7 +817,7 @@ export async function handlePost(req, res, staff, operation) {
     let cageDownRgFlag = null;
     if (INFLOW_RG_TYPES.has(type) && (linkedMemberId || req.body?.user_id)) {
       const rg = await guardCashierMemberInflow(getSupabase(), res, {
-        venueId: venue_id, memberId: linkedMemberId, userId: req.body?.user_id, amount: baseRow.amount, excludeIdempotencyKeys: [idempotencyKey],
+        venueId: venue_id, memberId: linkedMemberId, userId: req.body?.user_id, sessionId: boundSessionId, amount: baseRow.amount, excludeIdempotencyKeys: [idempotencyKey],
       }, { afterTheFact: cageDown });
       if (rg.answered) return;
       cageDownRgFlag = rg.flag;
@@ -894,6 +905,8 @@ export async function handlePost(req, res, staff, operation) {
         method: normalizedMethod,
         table_number: baseRow.table_number,
         ...(linkedMemberId ? { member_id: linkedMemberId } : {}),
+        ...(postApprovalMeta.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}),
+        ...(postApprovalMeta.approver_id ? { dual_custody_approver_id: postApprovalMeta.approver_id } : {}),
         ...(cageDown ? { cage_down: { serial: cageDownEntry.serial, row: cageDownEntry.row, occurred_at: cageDownEntry.occurredAt, ...(cageDownRgFlag ? { rg_flag: cageDownRgFlag } : {}), ...(cageDownIdFlag ? { id_flag: cageDownIdFlag } : {}) } } : {}),
       },
       req,
@@ -977,7 +990,7 @@ function refuseWithoutDualCustody(res, args) {
   return sharedRefuseWithoutDualCustody(getSupabase(), res, args);
 }
 
-async function respondPrepaid(req,res,{data,error},actor,action,fallbackMemberId = null) {
+async function respondPrepaid(req,res,{data,error},actor,action,fallbackMemberId = null,approvalMeta = null) {
   if (error) {
     if (['22023','P0002','23505'].includes(error.code)) {
       return res.status(409).json({ success:false, error:error.code === '22023' ? error.message : 'Prepaid Card Operation Could Not Be Confirmed' });
@@ -990,7 +1003,7 @@ async function respondPrepaid(req,res,{data,error},actor,action,fallbackMemberId
   if (!data.replayed) {
     await logAction({action,category:'cashier'},{
       venueId:saved.venue_id,staffId:actor.id,targetId:saved.id,targetType:'commander_cash_transactions',
-      targetName:saved.player_name,metadata:{amount:saved.amount,method:saved.payment_method},req,
+      targetName:saved.player_name,metadata:{amount:saved.amount,method:saved.payment_method,...(approvalMeta?.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}),...(approvalMeta?.approver_id ? { dual_custody_approver_id: approvalMeta.approver_id } : {})},req,
     });
     await notifyPrepaidActiveTables(getSupabase(), saved.venue_id, prepaidMemberId);
   }
@@ -1002,7 +1015,7 @@ async function respondPrepaid(req,res,{data,error},actor,action,fallbackMemberId
   });
 }
 
-async function respondMembership(req, res, { data, error }, actor, action) {
+async function respondMembership(req, res, { data, error }, actor, action, approvalMeta = null) {
   if (error) {
     if (error.code === '22023') {
       return res.status(409).json({ success: false, code: 'MEMBERSHIP_NOT_POSTED', not_posted: true, error: error.message });
@@ -1017,7 +1030,7 @@ async function respondMembership(req, res, { data, error }, actor, action) {
   if (action === 'cashier_membership' && data.member_id) await afterMembershipSale(getSupabase(), saved, data);
   if (!data.replayed) await logAction({ action, category: 'cashier' }, {
     venueId: saved.venue_id, staffId: actor.id, targetId: saved.id, targetType: 'commander_cash_transactions',
-    targetName: saved.player_name, metadata: { amount: saved.amount, method: saved.payment_method, memberId: data.member_id }, req,
+    targetName: saved.player_name, metadata: { amount: saved.amount, method: saved.payment_method, memberId: data.member_id, ...(approvalMeta?.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}), ...(approvalMeta?.approver_id ? { dual_custody_approver_id: approvalMeta.approver_id } : {}) }, req,
   });
   const receipt = { ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actor) };
   if (action === 'cashier_void') receipt.void_transaction_id = await readSettledVoidReference(saved);
@@ -1157,7 +1170,7 @@ export async function handlePatch(req, res, staff, operation) {
 
     const { data: existing, error: fetchErr } = await getSupabase()
       .from('commander_cash_transactions')
-      .select('id, voided_at, venue_id, type, created_at, amount, session_id, tournament_id, player_name, notes, idempotency_key, prepaid_receipt_id, prepaid_void_receipt_id')
+      .select('id, voided_at, venue_id, type, created_at, amount, processed_by, session_id, tournament_id, player_name, notes, idempotency_key, prepaid_receipt_id, prepaid_void_receipt_id')
       .eq('id', transaction_id)
       .maybeSingle();
 
@@ -1203,8 +1216,10 @@ export async function handlePatch(req, res, staff, operation) {
       return res.status(400).json({ success: false, error: 'Transaction Already Voided', data: existing });
     }
 
+    const voidApprovalMeta = {};
     if (await refuseWithoutDualCustody(res, {
-      venueId: existing.venue_id, amount: existing.amount, actorStaff, what: 'A Void',
+      venueId: existing.venue_id, amount: existing.amount, actorStaff, terminalStaff: staff, req,
+      processedBy: existing.processed_by, approvalOut: voidApprovalMeta, what: 'A Void',
     })) return;
 
     if (!existing.voided_at && !void_reason) {
@@ -1219,7 +1234,7 @@ export async function handlePatch(req, res, staff, operation) {
         p_today: businessDateKey(new Date(), timeZone, rolloverHour),
         p_original_day: businessDateKey(new Date(existing.created_at), timeZone, rolloverHour),
       });
-      return respondMembership(req, res, result, actorStaff, 'cashier_void');
+      return respondMembership(req, res, result, actorStaff, 'cashier_void', voidApprovalMeta);
     }
 
     if (cardSale) {
@@ -1229,7 +1244,7 @@ export async function handlePatch(req, res, staff, operation) {
         p_reason:void_reason,p_today:businessDateKey(new Date(), timeZone, rolloverHour),
         p_original_day:businessDateKey(new Date(existing.created_at), timeZone, rolloverHour),
       });
-      return respondPrepaid(req,res,result,actorStaff,'cashier_void');
+      return respondPrepaid(req,res,result,actorStaff,'cashier_void',null,voidApprovalMeta);
     }
 
     // What the sale took goes back with it, or nothing is voided.
@@ -1246,7 +1261,11 @@ export async function handlePatch(req, res, staff, operation) {
       staffId: actorStaff.id,
       targetId: transaction_id,
       targetType: 'commander_cash_transactions',
-      metadata: { reason: void_reason },
+      metadata: {
+        reason: void_reason,
+        ...(voidApprovalMeta.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}),
+        ...(voidApprovalMeta.approver_id ? { dual_custody_approver_id: voidApprovalMeta.approver_id } : {}),
+      },
       req,
     });
 

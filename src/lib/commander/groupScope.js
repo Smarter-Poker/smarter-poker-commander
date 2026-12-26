@@ -13,6 +13,7 @@ import { businessDateKey, isDateKey } from './businessDate';
 export const MAX_GROUP_VENUES = 25;
 
 const SAFE_USER_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const ACTIVE_SUBSCRIPTION_STATUSES = ['active', 'trialing'];
 
 function roundMoney(v) {
   const n = Number(v);
@@ -33,44 +34,84 @@ function toPosInt(v) {
 
 /**
  * Strictly resolve every venue_id the authenticated staff member is authorized
- * to view in a consolidated multi-venue group report.
+ * to view in a consolidated multi-venue financial/tax group report (M-04).
  *
- * Authorization sources (all verified against live `poker_venues` rows):
- *  1. `staff.venue_id` (the active session's venue)
- *  2. Active `commander_staff` memberships for `staff.user_id` (or `linked_user_id`)
- *     holding a manager/owner/admin role (`MANAGER_ROLES`)
- *  3. `poker_venues` explicitly `claimed_by` `staff.user_id`
+ * Multi-venue rollup authorization rules (verified against live DB records):
+ *  1. Every venue included in a multi-venue (`>= 2` venues) financial/tax rollup
+ *     MUST have either:
+ *       (a) an active `commander_staff` row with `role === 'owner'` and
+ *           `is_active === true` for `staff.user_id` / `staff.linked_user_id`
+ *           (or `staff.id` for the active primary venue), OR
+ *       (b) BOTH `poker_venues.claimed_by === rawUserId` AND an active
+ *           `commander_subscriptions` row (`status IN ('active', 'trialing')`
+ *           and `owner_id === rawUserId`).
+ *     Bare `poker_venues.claimed_by` without an active subscription NEVER grants
+ *     financial/tax rollup access, and a non-owner `manager` hired at multiple
+ *     independently-owned rooms NEVER consolidates cross-venue financials.
+ *  2. A single-venue `manager` (`MANAGER_ROLES`) with zero multi-venue owner
+ *     scope sees ONLY their own verified active `staff.venue_id` (1 venue).
  *
  * Client-supplied `venue_ids` are NEVER accepted here; use
  * `validateRequestedGroupVenues()` afterward to refuse any unauthorized ID.
- *
- * @param {object} supabase - Service-role Supabase client
- * @param {object} staff - Verified staff session from `guardManager`
- * @returns {Promise<Array<{ venue_id: number, id: number, name: string, city: string, state: string, timezone: string, venue_type: string, is_primary: boolean }>>}
  */
 export async function resolveAuthorizedGroupVenues(supabase, staff) {
   if (!supabase || !staff || typeof staff !== 'object') return [];
 
   const primaryVenueId = toPosInt(staff.venue_id);
-  const candidateIds = new Set();
-  if (primaryVenueId) candidateIds.add(primaryVenueId);
-
   const rawUserId = typeof staff.user_id === 'string' && staff.user_id.trim()
     ? staff.user_id.trim()
     : (typeof staff.linked_user_id === 'string' ? staff.linked_user_id.trim() : '');
-  if (rawUserId && SAFE_USER_ID_RE.test(rawUserId)) {
-    const [staffRowsRes, claimedVenuesRes] = await Promise.all([
+  const safeUserId = rawUserId && SAFE_USER_ID_RE.test(rawUserId) ? rawUserId : '';
+  const rawStaffId = staff.id !== undefined && staff.id !== null ? String(staff.id).trim() : '';
+
+  const ownerVenueIds = new Set();
+  const sessionRole = String(staff.role || '').trim().toLowerCase();
+  let primaryManagerVerified = Boolean(primaryVenueId && MANAGER_ROLES.includes(sessionRole));
+
+  if (primaryVenueId && rawStaffId && SAFE_USER_ID_RE.test(rawStaffId)) {
+    const { data: primaryRow, error: primaryErr } = await supabase
+      .from('commander_staff')
+      .select('id, venue_id, role, is_active')
+      .eq('id', rawStaffId)
+      .eq('venue_id', primaryVenueId)
+      .maybeSingle();
+    if (primaryErr) {
+      console.warn('[groupScope] Primary staff row lookup failed:', primaryErr.message);
+      throw primaryErr;
+    }
+    if (primaryRow) {
+      const primaryRole = String(primaryRow.role || '').trim().toLowerCase();
+      const isActiveManager = primaryRow.is_active !== false && MANAGER_ROLES.includes(primaryRole);
+      primaryManagerVerified = isActiveManager;
+      if (primaryRow.is_active !== false && primaryRole === 'owner') {
+        ownerVenueIds.add(primaryVenueId);
+      }
+    } else if (sessionRole === 'owner') {
+      ownerVenueIds.add(primaryVenueId);
+    }
+  } else if (primaryVenueId && sessionRole === 'owner') {
+    ownerVenueIds.add(primaryVenueId);
+  }
+
+  if (safeUserId) {
+    const [staffRowsRes, claimedVenuesRes, subRowsRes] = await Promise.all([
       supabase
         .from('commander_staff')
         .select('venue_id, role')
         .eq('is_active', true)
         .in('role', MANAGER_ROLES)
-        .or(`user_id.eq.${rawUserId},linked_user_id.eq.${rawUserId}`)
+        .or(`user_id.eq.${safeUserId},linked_user_id.eq.${safeUserId}`)
         .limit(MAX_GROUP_VENUES),
       supabase
         .from('poker_venues')
-        .select('id')
-        .eq('claimed_by', rawUserId)
+        .select('id, claimed_by')
+        .eq('claimed_by', safeUserId)
+        .limit(MAX_GROUP_VENUES),
+      supabase
+        .from('commander_subscriptions')
+        .select('venue_id, owner_id, status')
+        .eq('owner_id', safeUserId)
+        .in('status', ACTIVE_SUBSCRIPTION_STATUSES)
         .limit(MAX_GROUP_VENUES),
     ]);
 
@@ -80,20 +121,58 @@ export async function resolveAuthorizedGroupVenues(supabase, staff) {
     }
     for (const row of staffRowsRes.data || []) {
       const vid = toPosInt(row?.venue_id);
-      if (vid) candidateIds.add(vid);
+      if (!vid) continue;
+      const role = String(row?.role || '').trim().toLowerCase();
+      if (role === 'owner') {
+        ownerVenueIds.add(vid);
+      }
+      if (vid === primaryVenueId && MANAGER_ROLES.includes(role)) {
+        primaryManagerVerified = true;
+      }
     }
 
     if (claimedVenuesRes.error) {
       console.warn('[groupScope] Claimed venues lookup failed:', claimedVenuesRes.error.message);
       throw claimedVenuesRes.error;
     }
-    for (const row of claimedVenuesRes.data || []) {
-      const vid = toPosInt(row?.id);
-      if (vid) candidateIds.add(vid);
+    if (subRowsRes.error && String(subRowsRes.error.code || '') !== '42P01') {
+      console.warn('[groupScope] Subscriptions lookup failed:', subRowsRes.error.message);
+      throw subRowsRes.error;
+    }
+
+    const activeSubscribedVenueIds = new Set();
+    for (const sub of subRowsRes.data || []) {
+      const vid = toPosInt(sub?.venue_id);
+      const st = String(sub?.status || '').trim().toLowerCase();
+      if (vid && ACTIVE_SUBSCRIPTION_STATUSES.includes(st)) {
+        activeSubscribedVenueIds.add(vid);
+      }
+    }
+    for (const claimed of claimedVenuesRes.data || []) {
+      const vid = toPosInt(claimed?.id);
+      if (vid && activeSubscribedVenueIds.has(vid)) {
+        ownerVenueIds.add(vid);
+      }
     }
   }
 
-  const idList = [...candidateIds].slice(0, MAX_GROUP_VENUES);
+  let authorizedIds = [];
+  if (ownerVenueIds.size >= 2) {
+    authorizedIds = [...ownerVenueIds];
+  } else if (ownerVenueIds.size === 1) {
+    const [onlyOwnedVid] = [...ownerVenueIds];
+    if (primaryVenueId && primaryManagerVerified && onlyOwnedVid !== primaryVenueId) {
+      // Caller is logged into a venue where they are only a hired manager (not owner);
+      // never merge that non-owned venue with another owned venue into a multi-venue rollup.
+      authorizedIds = [primaryVenueId];
+    } else {
+      authorizedIds = [onlyOwnedVid];
+    }
+  } else if (primaryVenueId && primaryManagerVerified) {
+    authorizedIds = [primaryVenueId];
+  }
+
+  const idList = authorizedIds.slice(0, MAX_GROUP_VENUES);
   if (idList.length === 0) return [];
 
   const { data: venuesData, error: venuesErr } = await supabase

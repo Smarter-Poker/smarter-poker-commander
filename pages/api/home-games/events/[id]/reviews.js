@@ -4,7 +4,7 @@
  * POST /api/commander/home-games/events/:id/reviews
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
-import { guardUser } from '../../../../../src/lib/commander/auth';
+import { guardUser, getUser } from '../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
@@ -42,11 +42,11 @@ export default async function handler(req, res) {
       if (!userObj) return; 
     }
     const { id } = req.query;
-    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!id || typeof id !== 'string' || !UUID_RE.test(id)) {
+    const SAFE_EVENT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+    if (!id || typeof id !== 'string' || !SAFE_EVENT_ID_RE.test(id)) {
       return res.status(400).json({
         success: false,
-        error: { code: 'INVALID_EVENT_ID', message: 'Valid Home Game Event UUID Required' }
+        error: { code: 'INVALID_EVENT_ID', message: 'Valid Home Game Event ID Required' }
       });
     }
 
@@ -75,7 +75,68 @@ export default async function handler(req, res) {
 
 async function handleGet(req, res, eventId) {
   try {
-    const { data: reviews, error } = await getSupabase()
+    const supabase = getSupabase();
+    const { data: game, error: gameErr } = await supabase
+      .from('commander_home_games')
+      .select('id, group_id, host_id')
+      .eq('id', eventId)
+      .maybeSingle();
+
+    if (gameErr) throw gameErr;
+    if (!game) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Home Game Not Found' }
+      });
+    }
+
+    let groupObj = null;
+    if (game.group_id) {
+      const { data: grp, error: grpErr } = await supabase
+        .from('commander_home_groups')
+        .select('id, owner_id, is_private')
+        .eq('id', game.group_id)
+        .maybeSingle();
+      if (grpErr) throw grpErr;
+      groupObj = grp || null;
+    }
+
+    const isPrivateGroup = Boolean(
+      game.group_id ? (groupObj ? groupObj.is_private !== false : true) : false
+    );
+
+    // M-24: Require verified group membership (or host/owner) before reading private home-game event reviews
+    if (isPrivateGroup) {
+      const viewer = await getUser(req, res);
+      if (!viewer?.id) {
+        return res.status(401).json({
+          success: false,
+          error: { code: 'AUTH_REQUIRED', message: 'Sign In To View Private Home Game Reviews' }
+        });
+      }
+      const viewerId = String(viewer.id);
+      const isHostOrOwner =
+        String(game.host_id || '') === viewerId ||
+        String(groupObj?.owner_id || '') === viewerId;
+      if (!isHostOrOwner) {
+        const { data: membership, error: memErr } = await supabase
+          .from('commander_home_members')
+          .select('id, status')
+          .eq('group_id', game.group_id)
+          .eq('user_id', viewerId)
+          .eq('status', 'approved')
+          .maybeSingle();
+        if (memErr) throw memErr;
+        if (!membership) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'FORBIDDEN', message: 'Group Membership Required To View Private Home Game Reviews' }
+          });
+        }
+      }
+    }
+
+    const { data: reviews, error } = await supabase
       .from('commander_home_game_reviews')
       .select(`
         id, game_id, reviewer_id, rating, game_quality, host_rating, location_rating, review_text, is_edited, created_at, updated_at,

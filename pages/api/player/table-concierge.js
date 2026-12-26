@@ -33,6 +33,7 @@ import {
   denyWrongDeviceTable,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
 
 const MAX_QUEUE_ENTRIES = 100;
 const DEDUPE_WINDOW_MS = 60 * 1000;
@@ -67,14 +68,14 @@ function extractConciergeQueue(deskCustomization) {
  * Strict non-PII projection for every concierge queue item returned to clients.
  * Never exposes player phone, email, name, IP address, or member identifiers.
  */
-function sanitizeConciergeItem(item, activeBacklogCount = 0) {
+function sanitizeConciergeItem(item, activeBacklogCount = 0, { trusted = false } = {}) {
   if (!item || typeof item !== 'object') return null;
   const typeMeta = getConciergeRequestType(item.request_type);
   const etaMinutes = Number.isFinite(Number(item.eta_minutes))
     ? Math.max(1, Math.round(Number(item.eta_minutes)))
     : estimateConciergeEtaMinutes(item.request_type, activeBacklogCount);
 
-  return {
+  const shaped = {
     id: String(item.id || ''),
     venue_id: parsePositiveInt(item.venue_id),
     table_number: parsePositiveInt(item.table_number),
@@ -85,10 +86,6 @@ function sanitizeConciergeItem(item, activeBacklogCount = 0) {
     priority: Number.isFinite(Number(item.priority))
       ? Number(item.priority)
       : (typeMeta ? typeMeta.priority : 2),
-    note: typeof item.note === 'string' ? item.note.slice(0, 140) : '',
-    amount_usd: Number.isFinite(Number(item.amount_usd)) && Number(item.amount_usd) >= 0
-      ? Math.round(Number(item.amount_usd) * 100) / 100
-      : 0,
     status: String(item.status || 'pending').trim().toLowerCase(),
     eta_minutes: etaMinutes,
     created_at: item.created_at || null,
@@ -97,6 +94,15 @@ function sanitizeConciergeItem(item, activeBacklogCount = 0) {
     completed_at: item.completed_at || null,
     cancelled_at: item.cancelled_at || null,
   };
+
+  if (trusted) {
+    shaped.note = typeof item.note === 'string' ? item.note.slice(0, 140) : '';
+    shaped.amount_usd = Number.isFinite(Number(item.amount_usd)) && Number(item.amount_usd) >= 0
+      ? Math.round(Number(item.amount_usd) * 100) / 100
+      : 0;
+  }
+
+  return shaped;
 }
 
 function isRapidDuplicate(existing, normalized, nowMs) {
@@ -228,6 +234,16 @@ export default async function handler(req, res) {
         }
       }
 
+      const floorCaller = await resolveFloorCaller(req, supabase);
+      if (floorCaller.kind === 'error') {
+        return res.status(floorCaller.error.status).json({ success: false, error: floorCaller.error });
+      }
+      const isTrustedReader = (floorCaller.kind === 'staff' && String(floorCaller.staff?.venue_id) === String(venueId))
+        || (floorCaller.kind === 'device'
+          && floorCaller.device?.kind === 'tablet'
+          && String(floorCaller.device?.venue_id) === String(venueId)
+          && (tableFilter === null || Number(floorCaller.device?.table_number) === Number(tableFilter)));
+
       const { data: settingsRow, error: settingsErr } = await supabase
         .from('commander_venue_settings')
         .select(DESK_VERSION_COLUMNS)
@@ -246,7 +262,7 @@ export default async function handler(req, res) {
         : activeVenueQueue;
 
       const sanitized = filteredActive
-        .map((item) => sanitizeConciergeItem(item, activeVenueQueue.length))
+        .map((item) => sanitizeConciergeItem(item, activeVenueQueue.length, { trusted: isTrustedReader }))
         .filter(Boolean);
 
       return res.status(200).json({
@@ -524,13 +540,13 @@ export default async function handler(req, res) {
 
     const activeAfter = prioritizeConciergeQueue(boundedQueue);
     const sanitizedActive = activeAfter
-      .map((item) => sanitizeConciergeItem(item, activeAfter.length))
+      .map((item) => sanitizeConciergeItem(item, activeAfter.length, { trusted: true }))
       .filter(Boolean);
 
     return res.status(200).json({
       success: true,
       data: {
-        request: sanitizeConciergeItem(updatedItem, activeAfter.length),
+        request: sanitizeConciergeItem(updatedItem, activeAfter.length, { trusted: true }),
         requests: sanitizedActive,
         total_active: sanitizedActive.length,
       },

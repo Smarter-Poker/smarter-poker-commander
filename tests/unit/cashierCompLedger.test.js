@@ -14,12 +14,13 @@ vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 
 const { default: cashier } = await import('../../pages/api/cashier.js');
 const CASHIER = staffRow('00000000-0000-4000-8000-0000000000c1', 12, 'cashier');
+const MANAGER = staffRow('00000000-0000-4000-8000-0000000000m1', 12, 'manager');
 const MEMBER = '00000000-0000-4000-8000-0000000000a1';
 
 let db;
 beforeEach(() => {
   db = harness.reset({
-    commander_staff: [CASHIER],
+    commander_staff: [CASHIER, MANAGER],
     poker_venues: [{ id: 12, timezone: 'America/Chicago' }],
     commander_venue_settings: [{ venue_id: 12, room_open: true, desk_customization: {} }],
     commander_members: [{ id: MEMBER, venue_id: 12, first_name: 'Pat', last_name: 'R', membership_status: 'active', comp_balance: 100, comp_lifetime_redeemed: 0 }],
@@ -35,7 +36,12 @@ const post = async (body, key = 'cashier_key-0001') => call(cashier, {
   body: { venue_id: 12, type: 'buy_in', player_name: 'Pat R', member_id: MEMBER, amount: 40, payment_method: 'comp', ...body },
 });
 const doVoid = async (id) => call(cashier, {
-  method: 'PATCH', headers: await staffHeader(CASHIER), body: { transaction_id: id, void_reason: 'Wrong Player' },
+  method: 'PATCH',
+  headers: {
+    ...(await staffHeader(CASHIER)),
+    'x-staff-override': (await staffHeader(MANAGER))['x-staff-session'],
+  },
+  body: { transaction_id: id, void_reason: 'Wrong Player' },
 });
 
 describe('comps at the cashier', () => {

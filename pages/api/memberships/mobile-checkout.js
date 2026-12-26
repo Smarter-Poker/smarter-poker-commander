@@ -27,6 +27,7 @@ import { getUser } from '../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { parseScanPayload, escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import { lookupPublicMemberPass } from '../../../src/lib/commander/publicMemberPassLookup';
+import { checkCashierMemberInflowEligibility } from '../../../src/lib/commander/cashier/cashierInflowGuards';
 import { callBilling } from '../../../src/lib/commander/billingRelay';
 import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 import {
@@ -46,6 +47,12 @@ function isPurchasablePaidPlan(plan) {
 const CARD_QR = /^CMD-(\d{1,10})-([A-Za-z0-9]{6,64})$/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STRIPE_SESSION_RE = /^cs_(test_|live_)?[A-Za-z0-9_]{8,120}$/;
+const SAFE_RETURN_PATH_RE = /^\/commander\/[A-Za-z0-9/_-]{1,160}$/;
+
+const CARD_MISS_ENDPOINT = 'mobile-checkout:card-fail';
+const CARD_MISS_MAX = 15;
+const CARD_MISS_WINDOW_MINUTES = 5;
+const CARD_MISS_LOCKOUT_MINUTES = 10;
 
 let _supabase = null;
 function getSupabase() {
@@ -57,6 +64,57 @@ function getSupabase() {
   return _supabase;
 }
 
+export function validateCheckoutReturnPath(raw, venueId) {
+  const defaultPath = `/commander/rewards/${venueId}`;
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { ok: true, path: defaultPath };
+  }
+  const str = String(raw).trim();
+  if (
+    str.includes('//')
+    || str.includes('..')
+    || str.includes('\\')
+    || str.includes('%')
+    || str.includes('@')
+    || str.includes(':')
+    || str.includes('?')
+    || str.includes('#')
+    || !SAFE_RETURN_PATH_RE.test(str)
+  ) {
+    return { ok: false, path: defaultPath };
+  }
+  return { ok: true, path: str };
+}
+
+async function readCardLockoutSeconds(db, venueId) {
+  try {
+    const { data, error } = await db.rpc('fn_rate_limit_blocked', {
+      p_identifier: `venue:${venueId}`,
+      p_endpoint: CARD_MISS_ENDPOINT,
+      p_identifier_type: 'venue',
+    });
+    if (error) return null;
+    const seconds = Number(data);
+    return Number.isFinite(seconds) ? Math.max(0, seconds) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function recordCardLookupMiss(db, venueId) {
+  try {
+    const { error } = await db.rpc('fn_rate_limit_hit', {
+      p_identifier: `venue:${venueId}`,
+      p_endpoint: CARD_MISS_ENDPOINT,
+      p_max_requests: CARD_MISS_MAX,
+      p_window_minutes: CARD_MISS_WINDOW_MINUTES,
+      p_lockout_minutes: CARD_MISS_LOCKOUT_MINUTES,
+      p_identifier_type: 'venue',
+    });
+    if (error) console.warn('[mobile-checkout] card miss counter warning:', error.message || error);
+  } catch { /* non-fatal */ }
+}
+
 async function resolveAuthenticatedMember(db, req, body) {
   const rawPassToken = typeof body.pass_token === 'string' && body.pass_token.trim()
     ? body.pass_token.trim()
@@ -65,7 +123,10 @@ async function resolveAuthenticatedMember(db, req, body) {
   if (rawPassToken) {
     const lookup = await lookupPublicMemberPass(db, rawPassToken, { logTag: 'memberships/mobile-checkout' });
     if (!lookup.ok || !lookup.member) {
-      return { error: 'Invalid Or Expired Digital Pass Token', status: 401 };
+      return { error: 'Invalid Or Expired Digital Pass Token', status: lookup.httpStatus === 503 ? 503 : 401 };
+    }
+    if (isLawfullyErasedMember(lookup.member)) {
+      return { error: 'Member Record Is Not Eligible For Online Checkout', code: 'MEMBER_ERASED', status: 403 };
     }
     if (lookup.isReplaced || lookup.isBlocked) {
       return { error: 'This Member Card Cannot Be Renewed Online. Please See The Desk.', status: 403 };
@@ -81,10 +142,17 @@ async function resolveAuthenticatedMember(db, req, body) {
   const rawCode = typeof body.code === 'string' ? body.code.trim() : '';
   if (rawCode) {
     const parsed = parseScanPayload(rawCode);
-    const candidate = parsed?.qr || rawCode;
+    const candidate = (typeof parsed === 'string' ? parsed : parsed?.qr) || rawCode;
     const match = CARD_QR.exec(candidate);
     if (!match || Number(match[1]) !== venueId) {
       return { error: 'Invalid Member Card QR Code For This Club', status: 401 };
+    }
+    const lockedSeconds = await readCardLockoutSeconds(db, venueId);
+    if (lockedSeconds === null) {
+      return { error: 'Card Verification Is Temporarily Unavailable. Please Retry.', code: 'RATE_LIMIT_UNAVAILABLE', status: 503 };
+    }
+    if (lockedSeconds > 0) {
+      return { error: 'Too Many Unrecognized Card Attempts. Please Try Again Shortly.', code: 'CARD_LOOKUP_LOCKED', status: 429, retryAfter: Math.ceil(lockedSeconds) };
     }
     const { data: member, error } = await db
       .from('commander_members')
@@ -93,8 +161,17 @@ async function resolveAuthenticatedMember(db, req, body) {
       .ilike('qr_code', escapeIlikeExact(candidate))
       .maybeSingle();
     if (error) throw error;
-    if (!member || isLawfullyErasedMember(member)) return { error: 'Member Card Not Found At This Club', status: 404 };
-    if (evaluateMemberExclusionRecord({ member }).excluded) {
+    if (!member) {
+      await recordCardLookupMiss(db, venueId);
+      return { error: 'Member Card Not Found At This Club', status: 404 };
+    }
+    if (isLawfullyErasedMember(member)) {
+      return { error: 'Member Record Is Not Eligible For Online Checkout', code: 'MEMBER_ERASED', status: 403 };
+    }
+    if (
+      evaluateMemberExclusionRecord({ member }).excluded
+      || ['banned', 'suspended', 'self_excluded'].includes(String(member.membership_status || '').toLowerCase())
+    ) {
       return { error: 'This Member Card Is Restricted', status: 403 };
     }
     return { member, venueId, authKind: 'card_qr' };
@@ -111,8 +188,14 @@ async function resolveAuthenticatedMember(db, req, body) {
     .eq('user_id', user.id)
     .maybeSingle();
   if (error) throw error;
-  if (!member || isLawfullyErasedMember(member)) return { error: 'No Linked Member Card Found At This Club', status: 404 };
-  if (evaluateMemberExclusionRecord({ member }).excluded) {
+  if (!member) return { error: 'No Linked Member Card Found At This Club', status: 404 };
+  if (isLawfullyErasedMember(member)) {
+    return { error: 'Member Record Is Not Eligible For Online Checkout', code: 'MEMBER_ERASED', status: 403 };
+  }
+  if (
+    evaluateMemberExclusionRecord({ member }).excluded
+    || ['banned', 'suspended', 'self_excluded'].includes(String(member.membership_status || '').toLowerCase())
+  ) {
     return { error: 'This Member Card Is Restricted', status: 403 };
   }
   return { member, venueId, authKind: 'user_session' };
@@ -136,13 +219,24 @@ export default async function handler(req, res) {
 
     const auth = await resolveAuthenticatedMember(db, req, body);
     if (auth.error) {
-      return res.status(auth.status).json({ success: false, error: auth.error });
+      if (auth.retryAfter) {
+        res.setHeader('Retry-After', String(auth.retryAfter));
+      }
+      return res.status(auth.status).json({
+        success: false,
+        ...(auth.code ? { code: auth.code } : {}),
+        error: auth.error,
+      });
     }
     const { member, venueId } = auth;
 
-    // Fail-closed Responsible Gaming self-exclusion & privacy tombstone verification
+    // Mandatory fail-closed Responsible Gaming self-exclusion & privacy tombstone gate across all mobile checkout actions
     if (isLawfullyErasedMember(member)) {
-      return res.status(403).json({ success: false, error: 'This Member Account Is Closed' });
+      return res.status(403).json({
+        success: false,
+        code: 'MEMBER_ERASED',
+        error: 'Member Record Is Not Eligible For Online Checkout',
+      });
     }
     const exclusion = await checkPlayerSelfExclusion(db, {
       venueId,
@@ -151,12 +245,17 @@ export default async function handler(req, res) {
       playerEmail: member.email || null,
     });
     if (!exclusion || exclusion.unavailable) {
-      return res.status(503).json({ success: false, error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE });
+      return res.status(503).json({
+        success: false,
+        code: 'EXCLUSION_CHECK_UNAVAILABLE',
+        error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+      });
     }
     if (exclusion.excluded) {
       return res.status(403).json({
         success: false,
-        error: 'Online Membership Checkout Is Blocked By An Active Self-Exclusion',
+        code: 'SELF_EXCLUDED',
+        error: 'Online Membership Renewal Is Blocked By An Active Responsible Gaming Exclusion',
       });
     }
 
@@ -219,6 +318,16 @@ export default async function handler(req, res) {
     }
 
     if (action === 'create_checkout') {
+      const returnPathCheck = validateCheckoutReturnPath(body.return_path, venueId);
+      if (!returnPathCheck.ok) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_RETURN_PATH',
+          error: 'Return Path Must Be A Safe First-Party Commander Path',
+        });
+      }
+      const returnPath = returnPathCheck.path;
+
       const planId = typeof body.plan_id === 'string' ? body.plan_id.trim() : '';
       if (!UUID_RE.test(planId)) {
         return res.status(400).json({ success: false, error: 'A Valid Membership Plan Is Required' });
@@ -244,12 +353,20 @@ export default async function handler(req, res) {
         });
       }
 
+      // Enforce Responsible Gaming voluntary spending / session / loss / time limits
+      const rgEligibility = await checkCashierMemberInflowEligibility(db, {
+        venueId,
+        memberId: member.id,
+        userId: member.user_id || null,
+        amount: amountCents / 100,
+      });
+      if (!rgEligibility.ok) {
+        return res.status(rgEligibility.status).json(rgEligibility.body);
+      }
+
       const operationId = typeof body.operation_id === 'string' && UUID_RE.test(body.operation_id.trim())
         ? body.operation_id.trim()
         : randomUUID();
-      const returnPath = typeof body.return_path === 'string' && body.return_path.startsWith('/commander/')
-        ? body.return_path.split('?')[0]
-        : `/commander/rewards/${venueId}`;
       const origin = 'https://commander.smarter.poker';
       const successUrl = `${origin}${returnPath}?checkout_session_id={CHECKOUT_SESSION_ID}`;
       const cancelUrl = `${origin}${returnPath}?checkout=canceled`;
@@ -303,6 +420,16 @@ export default async function handler(req, res) {
       });
     }
     const paidCents = Number(read.amount_total_cents ?? read.amount_cents);
+    const rgConfirmCheck = await checkCashierMemberInflowEligibility(db, {
+      venueId,
+      memberId: member.id,
+      userId: member.user_id || null,
+      amount: Number.isFinite(paidCents) && paidCents > 0 ? paidCents / 100 : 0,
+    });
+    if (!rgConfirmCheck.ok) {
+      return res.status(rgConfirmCheck.status).json(rgConfirmCheck.body);
+    }
+
     const { data: fulfilled, error: fulErr } = await db.rpc('commander_fulfill_mobile_membership_checkout', {
       p_venue: venueId,
       p_member: member.id,

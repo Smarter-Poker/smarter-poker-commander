@@ -249,8 +249,9 @@ export default async function handler(req, res) {
         return res.status(200).json(INVALID_ANSWER);
       }
 
-      const cleanPin = !hasBadgeQr ? String(pin_code).trim() : '';
-      if (!hasBadgeQr && !isEnterableStaffPin(cleanPin)) {
+      const hasPinInput = pin_code !== undefined && pin_code !== null && String(pin_code).trim() !== '';
+      const cleanPin = hasPinInput ? String(pin_code).trim() : '';
+      if ((!hasBadgeQr && !cleanPin) || (cleanPin && !isEnterableStaffPin(cleanPin))) {
         return res.status(400).json({
           success: false,
           error: { code: 'VALIDATION_ERROR', message: STAFF_PIN_SET_MESSAGE },
@@ -303,6 +304,7 @@ export default async function handler(req, res) {
           venueId: String(venue_id),
           rawInput: qr_code,
           allowLegacyEmployeeMember: true,
+          allowMemberNumber: false,
         });
         if (resolved.ok && resolved.staff) {
           let linkedMemberNumber = resolved.member?.member_number || null;
@@ -431,6 +433,7 @@ export default async function handler(req, res) {
               rawInput: qr_code,
               select: badgeSelect,
               allowLegacyEmployeeMember: false,
+              allowMemberNumber: false,
               notStaffError: 'Invalid Badge Or Employee Card',
             });
             if (resolved.status === 503) {
@@ -440,6 +443,45 @@ export default async function handler(req, res) {
             }
           } catch (resolverErr) {
             dbError = resolverErr;
+          }
+        }
+
+        // C-01: Never mint an owner/manager/admin session (even for unlock_tablet) or
+        // any override session from a badge scan unless pin_code is provided and verified
+        // against that exact staff member.
+        if (!dbError && body.purpose === 'override' && !cleanPin) {
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'PIN_REQUIRED_FOR_OVERRIDE',
+              message: 'Supervisor PIN Code Is Required Along With Badge Scan For Override Sessions',
+            },
+          });
+        }
+        if (staff && !dbError) {
+          const resolvedRole = String(staff.role || '').trim().toLowerCase();
+          const requiresPinForBadge =
+            body.purpose === 'override'
+            || resolvedRole === 'owner'
+            || resolvedRole === 'manager'
+            || resolvedRole === 'admin';
+          if (requiresPinForBadge && !cleanPin) {
+            return res.status(403).json({
+              success: false,
+              error: {
+                code: 'PIN_REQUIRED_FOR_ELEVATED_ROLE',
+                message: 'PIN Code Verification Is Required For Owner Or Manager Badge Scans',
+              },
+            });
+          }
+          if (cleanPin) {
+            const { data: verifiedStaffId, error: pinVerifyErr } = await getSupabase()
+              .rpc('fn_verify_staff_pin', { p_venue_id: String(venue_id), p_pin: cleanPin });
+            if (pinVerifyErr) {
+              dbError = pinVerifyErr;
+            } else if (!verifiedStaffId || String(verifiedStaffId) !== String(staff.id)) {
+              staff = null;
+            }
           }
         }
       } else {

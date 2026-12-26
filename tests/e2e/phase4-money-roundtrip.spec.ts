@@ -202,7 +202,20 @@ async function installRoundTripFixtures(page: Page, baseURL: string | undefined,
       });
     }
 
-    if (path === '/members/scan' && req.method() === 'POST') {
+    if ((path === '/members/scan' || path === '/kiosk/comp-lookup') && req.method() === 'POST') {
+      if (path === '/kiosk/comp-lookup') {
+        return route.fulfill({
+          json: {
+            success: true,
+            data: {
+              member_id: 'mem-1',
+              first_name: 'Jordan',
+              last_initial: 'A.',
+              comp_balance: state.memberBalance,
+            },
+          },
+        });
+      }
       return route.fulfill({
         json: {
           success: true,
@@ -913,7 +926,7 @@ test.describe('Phase 4 Full Money Round-Trips', () => {
     await page.getByRole('button', { name: /Redeem Points/i }).click();
     const panel = page.getByTestId('kiosk-comp-panel');
     await expect(panel).toBeVisible({ timeout: 30000 });
-    await panel.getByLabel('Member QR Code Or Member Number').fill('MEM-4201');
+    await panel.getByLabel('Player Card QR Code').fill('CMD-990001-JORDAN01');
     await panel.getByRole('button', { name: 'Check Reward Balance' }).click();
     await expect(page.getByTestId('kiosk-comp-balance')).toHaveText('$100.00');
     await panel.getByLabel('Select Available Reward').selectOption('food_beverage');

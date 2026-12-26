@@ -37,7 +37,9 @@ const VALID_STATUSES = ['pending', 'acknowledged', 'in_progress', 'completed', '
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
@@ -162,9 +164,16 @@ async function handleGet(req, res, requestId) {
       });
     }
 
+    const safeRequest = staff
+      ? request
+      : (() => {
+          const { notes: _staffNotes, ...rest } = request;
+          return rest;
+        })();
+
     return res.status(200).json({
       success: true,
-      data: { request }
+      data: { request: safeRequest }
     });
   } catch (error) {
     console.warn('Commander service GET error:', error);
@@ -508,9 +517,10 @@ async function handleDelete(req, res, requestId) {
     }
 
     if (!updated) return res.status(409).json({ success: false, error: { message: 'Request Status Changed. Refresh To See Its Status.' } });
+    const { notes: _staffNotes, ...safeUpdated } = updated;
     return res.status(200).json({
       success: true,
-      data: { request: updated }
+      data: { request: safeUpdated }
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

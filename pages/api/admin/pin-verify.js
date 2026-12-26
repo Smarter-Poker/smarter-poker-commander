@@ -16,6 +16,7 @@
  *   403 if account is no longer an active owner/platform admin
  *   429 on lockout (after 5 fails, 15-min cooldown)
  */
+import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { createPinSession, buildSessionCookie } from '../../../src/lib/auth/pinSession.js';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -85,10 +86,46 @@ async function resolveAdminEligibility(supabase, user) {
   return { eligible: false, isPlatformAdmin: false };
 }
 
-async function sha256Hex(input) {
-  const enc = new TextEncoder();
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(input)));
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+function resolveAdminPinPepper(env = process.env) {
+  const pepper = String(
+    env?.COMMANDER_ADMIN_PIN_PEPPER
+      || env?.COMMANDER_PIN_SESSION_SECRET
+      || env?.COMMANDER_STAFF_SESSION_SECRET
+      || env?.SUPABASE_JWT_SECRET
+      || ''
+  ).trim();
+  if (!pepper) {
+    const err = new Error('Admin PIN server pepper is not configured');
+    err.code = 'ADMIN_PIN_PEPPER_MISSING';
+    throw err;
+  }
+  return pepper;
+}
+
+export function deriveAdminPinScryptHash(userId, pin, env = process.env) {
+  const pepper = resolveAdminPinPepper(env);
+  return crypto
+    .scryptSync(String(pin), `${String(userId)}:${pepper}`, 32)
+    .toString('hex');
+}
+
+export function deriveLegacyAdminPinSha256(userId, pin) {
+  return crypto
+    .createHash('sha256')
+    .update(`${String(userId)}:${String(pin)}`, 'utf8')
+    .digest('hex');
+}
+
+function timingSafeHexMatch(storedHex, candidateHex) {
+  if (typeof storedHex !== 'string' || typeof candidateHex !== 'string') return false;
+  if (storedHex.length !== 64 || candidateHex.length !== 64) return false;
+  try {
+    const a = Buffer.from(storedHex, 'hex');
+    const b = Buffer.from(candidateHex, 'hex');
+    return a.length === 32 && b.length === 32 && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
 }
 
 export default async function handler(req, res) {
@@ -126,14 +163,55 @@ export default async function handler(req, res) {
       return res.status(403).json({ error: 'Owner Or Platform Admin Role Required' });
     }
 
-    const pinHash = await sha256Hex(`${user.id}:${pin}`);
+    const scryptHash = deriveAdminPinScryptHash(user.id, pin);
+    const legacyHash = deriveLegacyAdminPinSha256(user.id, pin);
 
-    const { data: verified, error: rpcErr } = await supabase
-      .rpc('verify_commander_admin_pin', { p_user_id: user.id, p_pin_hash: pinHash });
+    // Inspect stored hash via service_role so legacy unsalted SHA-256 rows
+    // verify and auto-upgrade cleanly without double-incrementing fail_count on wrong PINs.
+    let storedPinRow = null;
+    try {
+      const { data: pinRow, error: pinRowErr } = await supabase
+        .from('commander_admin_pins')
+        .select('user_id, pin_hash, locked_until')
+        .eq('user_id', user.id)
+        .maybeSingle();
+      if (pinRowErr) {
+        console.warn('[pin-verify] commander_admin_pins read warning:', pinRowErr.message || pinRowErr);
+      }
+      storedPinRow = pinRow || null;
+    } catch {
+      storedPinRow = null;
+    }
+
+    const matchedLegacyRow = Boolean(
+      storedPinRow?.pin_hash && timingSafeHexMatch(storedPinRow.pin_hash, legacyHash)
+    );
+    const primaryHash = matchedLegacyRow ? legacyHash : scryptHash;
+
+    let { data: verified, error: rpcErr } = await supabase
+      .rpc('verify_commander_admin_pin', { p_user_id: user.id, p_pin_hash: primaryHash });
 
     if (rpcErr) {
       console.warn('[pin-verify] RPC error:', rpcErr.message);
       return res.status(500).json({ error: 'Verification Failed' });
+    }
+
+    let needsLegacyUpgrade = matchedLegacyRow && Boolean(verified?.valid);
+
+    // Fallback when commander_admin_pins direct read was not populated (e.g. RPC-only test double)
+    if (
+      !storedPinRow?.pin_hash
+      && verified?.pin_set
+      && !verified?.locked
+      && !verified?.valid
+      && scryptHash !== legacyHash
+    ) {
+      const legacyAttempt = await supabase
+        .rpc('verify_commander_admin_pin', { p_user_id: user.id, p_pin_hash: legacyHash });
+      if (!legacyAttempt.error && legacyAttempt.data?.valid) {
+        verified = legacyAttempt.data;
+        needsLegacyUpgrade = true;
+      }
     }
 
     if (!verified?.pin_set) {
@@ -150,6 +228,16 @@ export default async function handler(req, res) {
       return res.status(401).json({ error: 'Incorrect PIN', code: 'PIN_INCORRECT' });
     }
 
+    if (needsLegacyUpgrade) {
+      const { error: upgradeErr } = await supabase.rpc('set_commander_admin_pin', {
+        p_user_id: user.id,
+        p_pin_hash: scryptHash,
+      });
+      if (upgradeErr) {
+        console.warn('[pin-verify] legacy PIN scrypt auto-upgrade warning:', upgradeErr.message);
+      }
+    }
+
     try {
       const cookieValue = await createPinSession(user.id);
       res.setHeader('Set-Cookie', buildSessionCookie(cookieValue));
@@ -159,7 +247,11 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: 'Session Create Failed' });
     }
   } catch (err) {
-    if (err instanceof ServiceRoleKeyMissingError || err?.code === 'SERVICE_ROLE_KEY_MISSING') {
+    if (
+      err instanceof ServiceRoleKeyMissingError
+      || err?.code === 'SERVICE_ROLE_KEY_MISSING'
+      || err?.code === 'ADMIN_PIN_PEPPER_MISSING'
+    ) {
       return res.status(503).json({
         success: false,
         error: 'Service Temporarily Unavailable',

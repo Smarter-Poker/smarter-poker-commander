@@ -2,13 +2,9 @@
  * Squad Invite Link API
  * GET  /api/commander/squads/join/:code - Look up a squad by invite code
  * POST /api/commander/squads/join/:code - Join the squad as the verified user
- *
- * 2026-07-25 audit fix: invite links (/hub/commander/squads/join/CODE) had no
- * backing endpoint - the WH page mistakenly called the home-games join route.
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardUser } from '../../../../src/lib/commander/auth';
-import { checkMemoryRateLimit } from '../../../../src/lib/commander/rateLimit';
+import { guardUser, getUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { trustedClientAddress } from '../../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -25,21 +21,48 @@ function getSupabase() {
 }
 
 const CLOSED_STATUSES = ['disbanded', 'closed'];
+export const SQUAD_INVITE_CODE_RE = /^[A-Z0-9-]{4,16}$/;
 
-async function findSquadByCode(code) {
-  // invite_code is stored uppercase; match case-insensitively.
+export function normalizeSquadInviteCode(code) {
   const normalized = String(code || '').trim().toUpperCase();
-  if (!normalized) return null;
+  if (!normalized || !SQUAD_INVITE_CODE_RE.test(normalized)) return null;
+  return normalized;
+}
+
+async function checkSquadCodeGuessBudget(supabase, { identifier, identifierType }) {
+  try {
+    const { data, error } = await supabase.rpc('fn_rate_limit_hit', {
+      p_identifier: identifier,
+      p_endpoint: 'squads/join-code:guess',
+      p_max_requests: 20,
+      p_window_minutes: 10,
+      p_lockout_minutes: 15,
+      p_identifier_type: identifierType,
+    });
+    if (error || !data || typeof data.allowed !== 'boolean') {
+      return { unavailable: true };
+    }
+    if (data.allowed === false) {
+      return { allowed: false, retryAfter: Math.max(1, Number(data.retry_after) || 900) };
+    }
+    return { allowed: true };
+  } catch {
+    return { unavailable: true };
+  }
+}
+
+async function findSquadByCode(normalizedCode) {
+  if (!normalizedCode) return null;
 
   const { data: squad, error } = await getSupabase()
     .from('commander_waitlist_groups')
     .select('id, name, game_type, stakes, venue_id, max_size, is_private, invite_code, group_status, leader_id')
-    .ilike('invite_code', normalized)
+    .eq('invite_code', normalizedCode)
     .maybeSingle();
 
   if (error) {
     console.warn('Squad invite lookup error:', error);
-    return null;
+    throw error;
   }
   return squad || null;
 }
@@ -47,32 +70,32 @@ async function findSquadByCode(code) {
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
-  if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // Rate-limit code lookups by IP (invite codes are guessable strings).
-    const ip = trustedClientAddress(req);
-    const rl = checkMemoryRateLimit(`squad-invite:${ip}`, 20, 60000);
-    if (!rl.allowed) {
-      return res.status(429).json({
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      return res.status(405).json({
         success: false,
-        error: { code: 'RATE_LIMITED', message: 'Too Many Requests' }
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
       });
     }
 
-    const { code } = req.query;
-
-    if (req.method === 'GET') {
-      return handleLookup(req, res, code);
-    } else if (req.method === 'POST') {
-      return handleJoin(req, res, code);
+    // H-36: Validate strict alphanumeric+hyphen invite code format (rejects %, _, wildcards)
+    const normalizedCode = normalizeSquadInviteCode(req.query?.code);
+    if (!normalizedCode) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_INVITE_CODE', message: 'Invalid Squad Invite Code Format' }
+      });
     }
 
-    return res.status(405).json({
-      success: false,
-      error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
-    });
+    if (req.method === 'GET') {
+      return handleLookup(req, res, normalizedCode);
+    }
+    return handleJoin(req, res, normalizedCode);
 
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
@@ -81,9 +104,29 @@ export default async function handler(req, res) {
   }
 }
 
-async function handleLookup(req, res, code) {
+async function handleLookup(req, res, normalizedCode) {
   try {
-    const squad = await findSquadByCode(code);
+    const supabase = getSupabase();
+    const ip = String(trustedClientAddress(req) || 'unknown').trim().slice(0, 64);
+    const budget = await checkSquadCodeGuessBudget(supabase, {
+      identifier: `ip:${ip}`,
+      identifierType: 'ip',
+    });
+    if (budget.unavailable) {
+      return res.status(503).json({
+        success: false,
+        error: { code: 'LIMIT_CHECK_UNAVAILABLE', message: 'Invite Verification Temporarily Unavailable' }
+      });
+    }
+    if (!budget.allowed) {
+      res.setHeader('Retry-After', String(budget.retryAfter));
+      return res.status(429).json({
+        success: false,
+        error: { code: 'RATE_LIMITED', message: 'Too Many Invite Code Attempts. Try Again Later.' }
+      });
+    }
+
+    const squad = await findSquadByCode(normalizedCode);
 
     if (!squad || CLOSED_STATUSES.includes(squad.group_status)) {
       return res.status(404).json({
@@ -92,13 +135,44 @@ async function handleLookup(req, res, code) {
       });
     }
 
-    const { count: memberCount, error: countErr } = await getSupabase()
+    const { data: members, error: membersErr } = await supabase
       .from('commander_waitlist_group_members')
-      .select('id', { count: 'exact', head: true })
+      .select('id, player_id, member_status')
       .eq('group_id', squad.id);
-    if (countErr) {
-      console.error('[squads/join/[code]] member count error:', countErr.message || countErr);
+    if (membersErr) {
+      console.error('[squads/join/[code]] member lookup error:', membersErr.message || membersErr);
+      throw membersErr;
     }
+
+    // H-36 / M-24: Private squads require verified creator or member auth on GET
+    if (squad.is_private === true) {
+      const viewer = await getUser(req, res);
+      if (!viewer?.id) {
+        return res.status(401).json({
+          success: false,
+          error: { code: 'AUTH_REQUIRED', message: 'Sign In To View This Private Squad' }
+        });
+      }
+      const viewerId = String(viewer.id);
+      const isCreatorOrMember =
+        String(squad.leader_id) === viewerId ||
+        (squad.created_by && String(squad.created_by) === viewerId) ||
+        (members || []).some(
+          (m) =>
+            String(m.player_id) === viewerId &&
+            !['removed', 'declined', 'left'].includes(String(m.member_status || '').toLowerCase())
+        );
+      if (!isCreatorOrMember) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Private Squad Membership Required' }
+        });
+      }
+    }
+
+    const memberCount = (members || []).filter(
+      (m) => !['removed', 'declined', 'left'].includes(String(m.member_status || '').toLowerCase())
+    ).length;
 
     return res.status(200).json({
       success: true,
@@ -110,7 +184,7 @@ async function handleLookup(req, res, code) {
           stakes: squad.stakes,
           venue_id: squad.venue_id,
           max_size: squad.max_size,
-          member_count: memberCount || 0,
+          member_count: memberCount,
           group_status: squad.group_status
         }
       }
@@ -124,13 +198,32 @@ async function handleLookup(req, res, code) {
   }
 }
 
-async function handleJoin(req, res, code) {
+async function handleJoin(req, res, normalizedCode) {
   // Identity comes from the verified session user, never the request body.
   const user = await guardUser(req, res);
   if (!user) return;
 
   try {
-    const squad = await findSquadByCode(code);
+    const supabase = getSupabase();
+    const budget = await checkSquadCodeGuessBudget(supabase, {
+      identifier: `user:${String(user.id).toLowerCase()}`,
+      identifierType: 'user',
+    });
+    if (budget.unavailable) {
+      return res.status(503).json({
+        success: false,
+        error: { code: 'LIMIT_CHECK_UNAVAILABLE', message: 'Invite Verification Temporarily Unavailable' }
+      });
+    }
+    if (!budget.allowed) {
+      res.setHeader('Retry-After', String(budget.retryAfter));
+      return res.status(429).json({
+        success: false,
+        error: { code: 'RATE_LIMITED', message: 'Too Many Invite Code Attempts. Try Again Later.' }
+      });
+    }
+
+    const squad = await findSquadByCode(normalizedCode);
 
     if (!squad || CLOSED_STATUSES.includes(squad.group_status)) {
       return res.status(404).json({

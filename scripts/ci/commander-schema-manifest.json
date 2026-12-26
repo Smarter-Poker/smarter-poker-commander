@@ -4,7 +4,7 @@
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-26",
   "tableCount": 183,
-  "rpcCount": 162,
+  "rpcCount": 164,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -1390,10 +1390,10 @@
       "earned_rules_revision": "string | null",
       "earned_computed_at": "string | null",
       "household_primary_member_id": "string | null",
-      "signed_waiver_version": "string | null",
-      "signed_waiver_at": "string | null",
       "payment_hold": "boolean",
-      "payment_hold_reason": "string | null"
+      "payment_hold_reason": "string | null",
+      "signed_waiver_at": "string | null",
+      "signed_waiver_version": "string | null"
     },
     "commander_membership_gift_passes": {
       "id": "string",
@@ -2085,8 +2085,8 @@
       "trial_extended": "boolean | null",
       "updated_at": "string | null",
       "venue_id": "number | null",
-      "past_due_since": "string | null",
-      "billing_hold_reason": "string | null"
+      "billing_hold_reason": "string | null",
+      "past_due_since": "string | null"
     },
     "commander_system_log": {
       "action": "string",
@@ -2574,17 +2574,17 @@
       "required_waiver_version": "string | null",
       "stream_likeness_required": "boolean",
       "twilio_phone_number": "string | null",
-      "texas_compliance_mode": "boolean",
       "charity_max_buyin": "number | null",
-      "rfid_ingest_key_hash": "string | null",
-      "rfid_delay_minutes": "number",
-      "rfid_last_heartbeat_at": "string | null",
-      "nvr_camera_map": "Json",
-      "webpush_first_failover_seconds": "number",
       "geofence_lat": "number | null",
       "geofence_lng": "number | null",
       "geofence_radius_meters": "number",
-      "linked_club_arena_club_id": "string | null"
+      "linked_club_arena_club_id": "string | null",
+      "nvr_camera_map": "Json",
+      "rfid_delay_minutes": "number",
+      "rfid_ingest_key_hash": "string | null",
+      "rfid_last_heartbeat_at": "string | null",
+      "texas_compliance_mode": "boolean",
+      "webpush_first_failover_seconds": "number"
     },
     "commander_waitlist": {
       "accept_split": "boolean | null",
@@ -4973,6 +4973,13 @@
         "p_venue_id"
       ]
     },
+    "commander_lookup_phone_last10": {
+      "params": [
+        "p_phone_last10",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261226002738_commander_prelaunch_rls_rpc_storage_and_phone_indexes.sql"
+    },
     "commander_reverse_knockout_bounty": {
       "params": [
         "p_cash",
@@ -4997,6 +5004,14 @@
         "p_reason",
         "p_venue"
       ]
+    },
+    "fn_commander_member_is_self_excluded": {
+      "params": [
+        "p_member_id",
+        "p_user_id",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261226002738_commander_prelaunch_rls_rpc_storage_and_phone_indexes.sql"
     },
     "commander_append_jackpot_escrow_entry": {
       "params": [

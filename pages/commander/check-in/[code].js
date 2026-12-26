@@ -14,6 +14,7 @@
  * Mobile-optimized, auto-refreshes via Realtime + polling.
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
+import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
@@ -72,7 +73,38 @@ const TIER_COLORS = {
 
 export default function PlayerCheckIn() {
   const router = useRouter();
-  const { code } = router.query;
+  const rawRouteCode = typeof router.query.code === 'string' ? router.query.code.trim() : '';
+  const [storedCardCode, setStoredCardCode] = useState('');
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const storageKey = 'commander_checkin_card_code';
+    if (rawRouteCode && rawRouteCode !== 'pass') {
+      setStoredCardCode(rawRouteCode);
+      try { window.sessionStorage.setItem(storageKey, rawRouteCode); } catch { /* ignore */ }
+    } else {
+      try {
+        const saved = window.sessionStorage.getItem(storageKey) || '';
+        if (saved) setStoredCardCode(saved);
+      } catch { /* ignore */ }
+    }
+    // L-04: Token hygiene — scrub query capability tokens & sensitive card QR code from address bar
+    if (window.history?.replaceState && (rawRouteCode || window.location.search)) {
+      try {
+        const cleanUrl = new URL(window.location.href);
+        for (const sensitiveParam of ['k', 'token', 't', 'key', 'auth']) {
+          cleanUrl.searchParams.delete(sensitiveParam);
+        }
+        const safePath = rawRouteCode && rawRouteCode !== 'pass'
+          ? '/commander/check-in/pass'
+          : cleanUrl.pathname;
+        const nextHref = `${safePath}${cleanUrl.search}${cleanUrl.hash}`;
+        if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== nextHref) {
+          window.history.replaceState(window.history.state, '', nextHref);
+        }
+      } catch { /* ignore history API errors */ }
+    }
+  }, [rawRouteCode]);
+  const code = (rawRouteCode && rawRouteCode !== 'pass' ? rawRouteCode : '') || storedCardCode;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
@@ -269,30 +301,42 @@ export default function PlayerCheckIn() {
   };
 
   if (loading) return (
-    <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
-      <div className="text-center">
-        <Loader2 className="w-10 h-10 text-[#F2F7FF] animate-spin mx-auto mb-4" />
-        <p className="text-[#BDD0E2] text-sm">Loading Your Account...</p>
+    <>
+      <Head>
+        <meta name="referrer" content="no-referrer" />
+        <meta name="robots" content="noindex, nofollow" />
+      </Head>
+      <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+        <div className="text-center">
+          <Loader2 className="w-10 h-10 text-[#F2F7FF] animate-spin mx-auto mb-4" />
+          <p className="text-[#BDD0E2] text-sm">Loading Your Account...</p>
+        </div>
       </div>
-    </div>
+    </>
   );
 
   if (error) return (
-    <div className="min-h-screen bg-[#040D18] flex items-center justify-center p-6">
-      <div className="text-center max-w-sm">
-        <XCircle className="w-16 h-16 text-[#EF4444] mx-auto mb-4" />
-        <h2 className="text-xl font-bold text-white mb-2">Check-In Unavailable</h2>
-        <p className="text-[#BDD0E2]">{error}</p>
-        <p className="text-sm text-[#BDD0E2] mt-4">Show This Screen To Staff For Help.</p>
-        <SatinButton variant="primary"
-          type="button"
-          onClick={() => fetchMember(undefined, true)}
-          className="mt-5 px-6 py-3 rounded-xl text-white text-sm font-semibold active:bg-[#0A4AA8] inline-flex items-center gap-2"
-        >
-          <RefreshCw className="w-4 h-4" /> Try Again
-        </SatinButton>
+    <>
+      <Head>
+        <meta name="referrer" content="no-referrer" />
+        <meta name="robots" content="noindex, nofollow" />
+      </Head>
+      <div className="min-h-screen bg-[#040D18] flex items-center justify-center p-6">
+        <div className="text-center max-w-sm">
+          <XCircle className="w-16 h-16 text-[#EF4444] mx-auto mb-4" />
+          <h2 className="text-xl font-bold text-white mb-2">Check-In Unavailable</h2>
+          <p className="text-[#BDD0E2]">{error}</p>
+          <p className="text-sm text-[#BDD0E2] mt-4">Show This Screen To Staff For Help.</p>
+          <SatinButton variant="primary"
+            type="button"
+            onClick={() => fetchMember(undefined, true)}
+            className="mt-5 px-6 py-3 rounded-xl text-white text-sm font-semibold active:bg-[#0A4AA8] inline-flex items-center gap-2"
+          >
+            <RefreshCw className="w-4 h-4" /> Try Again
+          </SatinButton>
+        </div>
       </div>
-    </div>
+    </>
   );
 
   const rawTierKey = String(member?.membership_tier || 'standard').toLowerCase();
@@ -317,6 +361,9 @@ export default function PlayerCheckIn() {
 
   return (
     <>
+      <Head>
+        <meta name="referrer" content="no-referrer" />
+      </Head>
       <SEOHead
         title={venue?.name ? `${venue.name} Check-In | Club Commander` : 'Player Check-In | Club Commander'}
         description="Club Commander Self-Service Player Check-In And Live Time Balance."

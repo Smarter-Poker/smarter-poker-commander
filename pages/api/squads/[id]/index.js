@@ -23,7 +23,9 @@ function getSupabase() {
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
-  if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
@@ -114,9 +116,24 @@ async function handleGet(req, res, id) {
     const viewerId = viewer?.id ? String(viewer.id) : null;
     const inSquad = Boolean(viewerId) && (
       String(squad.leader_id) === viewerId
-      || (members || []).some((m) => String(m.player_id) === viewerId)
+      || (squad.created_by && String(squad.created_by) === viewerId)
+      || (members || []).some(
+        (m) =>
+          String(m.player_id) === viewerId &&
+          !['removed', 'declined', 'left'].includes(String(m.member_status || '').toLowerCase())
+      )
     );
-    if (!inSquad) delete squad.invite_code;
+
+    if (!inSquad) {
+      delete squad.invite_code;
+      if (Array.isArray(squad.commander_waitlist_group_members)) {
+        squad.commander_waitlist_group_members = squad.commander_waitlist_group_members.map((m) => {
+          if (!m || typeof m !== 'object') return m;
+          const { phone: _phone, email: _email, notes: _notes, ...publicMember } = m;
+          return publicMember;
+        });
+      }
+    }
 
     const responseBody = {
       success: true,

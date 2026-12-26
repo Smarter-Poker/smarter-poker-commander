@@ -84,6 +84,26 @@ function sanitizeHouseRuleKeys(rawList) {
   return out;
 }
 
+export function resolveEffectiveStreamDelayMinutes(stream) {
+  return Number.isFinite(Number(stream?.delay_minutes))
+    ? Math.max(0, Number(stream.delay_minutes))
+    : 15;
+}
+
+export function shouldSuppressStreamLiveSeats(stream) {
+  const delayMinutes = resolveEffectiveStreamDelayMinutes(stream);
+  if (delayMinutes <= 0) return false;
+  const safeCfg = sanitizeOverlayConfig(stream?.overlay_config);
+  if (safeCfg.showPlayerNames === false) return true;
+  if (
+    safeCfg.showPlayerNames === true
+    || Boolean(safeCfg.overlayTheme || safeCfg.overlay_theme || safeCfg.rfidEnabled)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function sanitizePublicStreamTablePayload({
   venue,
   table,
@@ -95,16 +115,20 @@ export function sanitizePublicStreamTablePayload({
   houseRules = [],
 } = {}) {
   const maxSeats = Math.max(2, Math.min(12, Math.floor(Number(table?.max_seats) || 9)));
+  const delayMinutes = resolveEffectiveStreamDelayMinutes(stream);
+  const suppressLiveSeats = shouldSuppressStreamLiveSeats(stream);
   const bySeat = new Map();
-  for (const row of Array.isArray(seatRows) ? seatRows : []) {
-    const seatNum = Number(row?.seat_number);
-    if (!Number.isInteger(seatNum) || seatNum < 1 || seatNum > maxSeats) continue;
-    if (bySeat.has(seatNum)) continue;
-    bySeat.set(seatNum, {
-      seat_number: seatNum,
-      player_name: redactBroadcastName(row.player_name, `Seat ${seatNum}`),
-      status: 'occupied',
-    });
+  if (!suppressLiveSeats) {
+    for (const row of Array.isArray(seatRows) ? seatRows : []) {
+      const seatNum = Number(row?.seat_number);
+      if (!Number.isInteger(seatNum) || seatNum < 1 || seatNum > maxSeats) continue;
+      if (bySeat.has(seatNum)) continue;
+      bySeat.set(seatNum, {
+        seat_number: seatNum,
+        player_name: redactBroadcastName(row.player_name, `Seat ${seatNum}`),
+        status: 'occupied',
+      });
+    }
   }
   const seats = Array.from(bySeat.values()).sort((a, b) => a.seat_number - b.seat_number);
 
@@ -129,7 +153,8 @@ export function sanitizePublicStreamTablePayload({
     },
     stream: {
       status: String(stream?.status || 'offline'),
-      delay_minutes: Number.isFinite(Number(stream?.delay_minutes)) ? Math.max(0, Number(stream.delay_minutes)) : 15,
+      delay_minutes: delayMinutes,
+      roster_suppressed_for_delay: suppressLiveSeats,
       overlay_config: sanitizeOverlayConfig(stream?.overlay_config),
     },
   };
@@ -210,12 +235,14 @@ export default async function handler(req, res) {
       });
     }
 
-    if (!stream) {
+    if (!stream || String(stream.status || '').trim().toLowerCase() === 'disabled') {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Stream Not Configured For Table' },
       });
     }
+
+    const suppressLiveSeats = shouldSuppressStreamLiveSeats(stream);
 
     const [gamesRes, sessionsRes, tableSeatsRes, rotationsRes, settingsRes] = await Promise.all([
       supabase
@@ -225,20 +252,24 @@ export default async function handler(req, res) {
         .eq('table_id', table.id)
         .in('status', ['waiting', 'running'])
         .limit(5),
-      supabase
-        .from('commander_table_sessions')
-        .select('seat_number, player_name, status')
-        .eq('venue_id', venueId)
-        .eq('table_number', table.table_number)
-        .in('status', ['active', 'paused', 'meal_break'])
-        .limit(20),
-      supabase
-        .from('commander_table_seats')
-        .select('seat_number, player_name, status')
-        .eq('venue_id', venueId)
-        .eq('table_number', table.table_number)
-        .eq('status', 'occupied')
-        .limit(20),
+      suppressLiveSeats
+        ? Promise.resolve({ data: [], error: null })
+        : supabase
+            .from('commander_table_sessions')
+            .select('seat_number, player_name, status')
+            .eq('venue_id', venueId)
+            .eq('table_number', table.table_number)
+            .in('status', ['active', 'paused', 'meal_break'])
+            .limit(20),
+      suppressLiveSeats
+        ? Promise.resolve({ data: [], error: null })
+        : supabase
+            .from('commander_table_seats')
+            .select('seat_number, player_name, status')
+            .eq('venue_id', venueId)
+            .eq('table_number', table.table_number)
+            .eq('status', 'occupied')
+            .limit(20),
       supabase
         .from('commander_dealer_rotations')
         .select('dealer_name, ended_at')
@@ -270,11 +301,13 @@ export default async function handler(req, res) {
     }
 
     const activeGame = (gamesRes.data || []).find((g) => g.status === 'running') || (gamesRes.data || [])[0] || null;
-    let seatRows = Array.isArray(sessionsRes.data) && sessionsRes.data.length > 0
-      ? sessionsRes.data
-      : (Array.isArray(tableSeatsRes.data) ? tableSeatsRes.data : []);
+    let seatRows = suppressLiveSeats
+      ? []
+      : (Array.isArray(sessionsRes.data) && sessionsRes.data.length > 0
+          ? sessionsRes.data
+          : (Array.isArray(tableSeatsRes.data) ? tableSeatsRes.data : []));
 
-    if (seatRows.length === 0 && activeGame?.id) {
+    if (!suppressLiveSeats && seatRows.length === 0 && activeGame?.id) {
       const { data: gameSeats, error: gameSeatsErr } = await supabase
         .from('commander_seats')
         .select('seat_number, player_name, status')

@@ -865,7 +865,8 @@ describe('4. Input validation rejects negative/NaN prize_amount and invalid chip
       body: { chips: 42500 },
     });
     expect(okRes.statusCode).toBe(200);
-    expect(okRes.body.data.current_chips).toBe(42500);
+    expect(okRes.body.data.self_reported_chips).toBe(42500);
+    expect(okRes.body.data.current_chips).toBe(25000);
   });
 });
 

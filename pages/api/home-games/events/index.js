@@ -179,8 +179,12 @@ async function listEvents(req, res) {
     const events = data.map(event => {
       const myRsvp = event.commander_home_rsvps?.find(r => r.user_id === user.id);
       const { commander_home_rsvps: _rsvps, ...rest } = event;
+      const isOpenRsvpGame = String(rest.address_visible_to || '').trim().toLowerCase() === 'rsvp';
+      const effectiveRsvp = isOpenRsvpGame && myRsvp?.response === 'yes'
+        ? { ...myRsvp, is_confirmed: true }
+        : myRsvp;
       return {
-        ...homeGameForViewer(rest, user.id, myRsvp, { mayEdit: adminGroupIds.has(String(event.group_id)) }),
+        ...homeGameForViewer(rest, user.id, effectiveRsvp, { mayEdit: adminGroupIds.has(String(event.group_id)) }),
         // A group read carries the caller's whole reply, so the page can show
         // and re-send it. The all-groups list keeps the plain answer its
         // reader (the World Hub My Schedule) compares with 'yes'.

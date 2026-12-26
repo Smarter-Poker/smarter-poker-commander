@@ -891,8 +891,7 @@ export default function TDTablesMap() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          settings: {
-            ...(floor?.tournament?.settings || {}),
+          settings_patch: {
             break_order: next
           }
         })

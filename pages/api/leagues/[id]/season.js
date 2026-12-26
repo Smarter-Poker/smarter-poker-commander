@@ -110,6 +110,11 @@ import { duesReceiptPayload } from '../../../../src/lib/commander/seasonUi';
 import { entryIdentity } from '../../../../src/lib/commander/playerIdentity';
 import { templateRules } from '../templates';
 import { normalizeCashTxPaymentMethod } from '../../../../src/lib/commander/paymentMethods';
+import { sameOperatorVenueIds, verifySharedVenueOperator } from '../../../../src/lib/commander/crossVenueVouchers';
+import { CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+
+const LEAGUE_FINANCE_VIEW_ROLES = ['owner', 'manager', 'admin', 'gm', 'dualrate', 'cashier'];
+const LEAGUE_TAX_EXPORT_ROLES = ['owner', 'manager', 'admin', 'gm', 'cashier'];
 
 let _supabase = null;
 function getSupabase() {
@@ -272,6 +277,7 @@ async function handleView(req, res, league, staff) {
   }
 
   if (view === 'payouts') {
+    if (!requireRole(res, staff, CASHIER_VIEW_ROLES, 'Viewing Season Payouts')) return;
     const board = await loadLeagueBoard(sb, league, { sync: false });
     const plan = payoutPlan(board);
     const { data: paid, error } = await sb.from('commander_league_audit_log')
@@ -297,22 +303,47 @@ async function handleView(req, res, league, staff) {
   }
 
   if (view === 'revenue') {
+    if (!requireRole(res, staff, LEAGUE_FINANCE_VIEW_ROLES, 'Viewing League Financial Revenue')) return;
     return res.status(200).json({ success: true, data: await revenueView(sb, league) });
   }
   if (view === 'checklist') {
     return res.status(200).json({ success: true, data: await checklistView(sb, league) });
   }
   if (view === 'payout_export') {
-    if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES, 'Exporting Season Payouts')) return;
+    if (!requireRole(res, staff, LEAGUE_TAX_EXPORT_ROLES, 'Exporting Season Payouts')) return;
     return res.status(200).json({ success: true, data: await payoutExportView(sb, league) });
   }
 
   if (view === 'integrity') {
+    if (!requireRole(res, staff, LEAGUE_FINANCE_VIEW_ROLES, 'Viewing League Financial And Collusion Integrity')) return;
     return res.status(200).json({ success: true, data: await integrityView(sb, league) });
   }
 
   if (view === 'regional') {
-    return res.status(200).json({ success: true, data: await loadRegionalCircuitStandings(sb, league.id) });
+    const homeVenue = leagueHomeVenue(league, staff);
+    if (cfg.parent_league_id && String(cfg.parent_league_id) !== String(league.id)) {
+      const { data: parentLeague, error: pErr } = await sb
+        .from('commander_leagues')
+        .select('id, venue_id, venues')
+        .eq('id', cfg.parent_league_id)
+        .maybeSingle();
+      if (pErr) throw pErr;
+      if (parentLeague) {
+        const parentVenue = parentLeague.venue_id
+          ?? (Array.isArray(parentLeague.venues) ? Number(parentLeague.venues[0]) : null);
+        if (homeVenue && parentVenue && Number(homeVenue) !== Number(parentVenue)) {
+          const shared = await verifySharedVenueOperator(sb, homeVenue, parentVenue);
+          if (!shared.ok) {
+            return sendError(res, shared.error.status, shared.error.code, shared.error.message);
+          }
+        }
+      }
+    }
+    const regional = await loadRegionalCircuitStandings(sb, league.id);
+    if (regional?.exclusion_check_failed) {
+      return sendError(res, 503, 'RG_CHECK_UNAVAILABLE', 'Self-Exclusion Check Unavailable');
+    }
+    return res.status(200).json({ success: true, data: regional });
   }
 
   if (view === 'rulebook') {
@@ -353,6 +384,7 @@ async function handleView(req, res, league, staff) {
   }
 
   if (view === 'sponsor_roi') {
+    if (!requireRole(res, staff, LEAGUE_FINANCE_VIEW_ROLES, 'Viewing League Sponsor ROI')) return;
     const legacy = summarizeSponsorRoi(cfg);
     const { data: rpcRows, error: rpcErr } = await sb.rpc('commander_league_sponsor_roi', { p_league_id: league.id });
     if (rpcErr) {
@@ -626,6 +658,13 @@ async function handleAction(req, res, league, staff) {
   };
   const fn = handlers[action];
   if (!fn) return sendError(res, 400, 'VALIDATION_ERROR', 'Unknown League Action');
+  const ROSTER_MUTATION_ACTIONS = ['enroll', 'unenroll', 'set_team', 'review_roster_request'];
+  if (
+    ROSTER_MUTATION_ACTIONS.includes(action)
+    && ['completed', 'closed', 'cancelled'].includes(String(league.status || '').toLowerCase())
+  ) {
+    return sendError(res, 409, 'SEASON_FINALIZED', 'Cannot Mutate League Rosters On A Finalized Or Closed Season');
+  }
   if (STANDINGS_CHANGING_ACTIONS.includes(action) && await standingsArePublished(league)) {
     return sendError(res, 409, 'STANDINGS_FINALIZED', 'The Final Standings Are Published For Review. Reopen Them First To Change Points Or Players');
   }
@@ -646,7 +685,8 @@ async function handleAction(req, res, league, staff) {
  */
 export const STANDINGS_CHANGING_ACTIONS = Object.freeze([
   'adjust', 'void_adjustment', 'import_standings', 'merge_players', 'undo_merge',
-  'event_override', 'enroll', 'unenroll', 'cancel_week', 'restore_week', 'move_player',
+  'event_override', 'enroll', 'unenroll', 'set_team', 'review_roster_request',
+  'cancel_week', 'restore_week', 'move_player',
   'log_offline_event', 'import_csv', 'merge_duplicate_alias', 'award_early_bird', 'sync_cash_session',
 ]);
 
@@ -754,10 +794,36 @@ async function actVoidAdjustment(req, res, league, staff, body) {
 /** Mid-season switch: starting totals per player, recorded as 'import' adjustments. */
 async function actImport(req, res, league, staff, body) {
   if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES, 'Importing Starting Standings')) return;
+  const sb = getSupabase();
+  const homeVenue = leagueHomeVenue(league, staff);
+  const crossSourceVenueId = body.source_venue_id !== undefined && body.source_venue_id !== null && body.source_venue_id !== ''
+    ? Number(body.source_venue_id)
+    : null;
+  if (crossSourceVenueId !== null) {
+    const shared = await verifySharedVenueOperator(sb, homeVenue, crossSourceVenueId);
+    if (!shared.ok) return sendError(res, shared.error.status, shared.error.code, shared.error.message);
+  }
+  if (body.source_league_id && UUID_RE.test(String(body.source_league_id))) {
+    const { data: srcLg, error: srcErr } = await sb
+      .from('commander_leagues')
+      .select('id, venue_id, venues')
+      .eq('id', String(body.source_league_id))
+      .maybeSingle();
+    if (srcErr) throw srcErr;
+    if (!srcLg) return sendError(res, 404, 'NOT_FOUND', 'Source League Not Found');
+    const srcVenue = srcLg.venue_id ?? (Array.isArray(srcLg.venues) ? Number(srcLg.venues[0]) : null);
+    const shared = await verifySharedVenueOperator(sb, homeVenue, srcVenue);
+    if (!shared.ok) return sendError(res, shared.error.status, shared.error.code, shared.error.message);
+  }
   const rows = Array.isArray(body.rows) ? body.rows.slice(0, MAX_IMPORT_ROWS + 1) : [];
   if (!rows.length) return sendError(res, 400, 'VALIDATION_ERROR', 'No Rows To Import');
   if (rows.length > MAX_IMPORT_ROWS) return sendError(res, 400, 'VALIDATION_ERROR', `Import At Most ${MAX_IMPORT_ROWS} Players At Once`);
-  const sb = getSupabase();
+  for (const r of rows) {
+    if (r?.venue_id !== undefined && r?.venue_id !== null && Number(r.venue_id) !== Number(homeVenue)) {
+      const shared = await verifySharedVenueOperator(sb, homeVenue, r.venue_id);
+      if (!shared.ok) return sendError(res, shared.error.status, shared.error.code, shared.error.message);
+    }
+  }
   const cfg = parseLeagueConfig(league.scoring_system);
   const { rows: existingImports } = await readAllPages(() => sb.from('commander_league_adjustments')
     .select('id, player_key, points_delta, events_delta, wins_delta, cashes_delta, earnings_delta, knockouts_delta, adjustment_type, reason, venue_id, player_id, member_id, player_name')
@@ -1595,6 +1661,12 @@ async function actMovePlayer(req, res, league, staff, body) {
   const sb = getSupabase();
   const target = await loadLeagueForStaff(sb, res, toId, staff);
   if (!target) return;
+  const sourceHomeVenue = leagueHomeVenue(league, staff);
+  const targetHomeVenue = leagueHomeVenue(target, null);
+  if (sourceHomeVenue && targetHomeVenue && Number(sourceHomeVenue) !== Number(targetHomeVenue)) {
+    const shared = await verifySharedVenueOperator(sb, sourceHomeVenue, targetHomeVenue);
+    if (!shared.ok) return sendError(res, shared.error.status, shared.error.code, shared.error.message);
+  }
   const { data: st, error } = await sb.from('commander_league_standings').select('player_key, player_id, member_id, player_name, points, events_played, wins, cashes, earnings, knockouts')
     .eq('league_id', league.id).eq('player_key', key).maybeSingle();
   if (error) throw error;
@@ -2476,6 +2548,23 @@ async function actImportCsv(req, res, league, staff, body) {
   const csvText = String(body.csv_text || '').trim();
   if (!csvText) return sendError(res, 400, 'VALIDATION_ERROR', 'Paste CSV Rows Before Importing');
   const sb = getSupabase();
+  const homeVenue = leagueHomeVenue(league, staff);
+  if (body.source_venue_id !== undefined && body.source_venue_id !== null && body.source_venue_id !== '') {
+    const shared = await verifySharedVenueOperator(sb, homeVenue, body.source_venue_id);
+    if (!shared.ok) return sendError(res, shared.error.status, shared.error.code, shared.error.message);
+  }
+  if (body.source_league_id && UUID_RE.test(String(body.source_league_id))) {
+    const { data: srcLg, error: srcErr } = await sb
+      .from('commander_leagues')
+      .select('id, venue_id, venues')
+      .eq('id', String(body.source_league_id))
+      .maybeSingle();
+    if (srcErr) throw srcErr;
+    if (!srcLg) return sendError(res, 404, 'NOT_FOUND', 'Source League Not Found');
+    const srcVenue = srcLg.venue_id ?? (Array.isArray(srcLg.venues) ? Number(srcLg.venues[0]) : null);
+    const shared = await verifySharedVenueOperator(sb, homeVenue, srcVenue);
+    if (!shared.ok) return sendError(res, shared.error.status, shared.error.code, shared.error.message);
+  }
   const board = await loadLeagueBoard(sb, league, { sync: false, limit: 2000, includeIntegrity: false });
   const parsed = parseLeagueCsvImport(csvText, board?.standings || []);
   if (body.dry_run !== false) {
@@ -2534,54 +2623,79 @@ async function actReviewRosterRequest(req, res, league, staff, body) {
     return sendError(res, 400, 'VALIDATION_ERROR', 'Request Id And Decision (approved Or rejected) Required');
   }
   const sb = getSupabase();
+  const cfg = parseLeagueConfig(league.scoring_system);
   const reviewNote = cleanText(body.review_note, 200) || null;
   const reviewedAt = new Date().toISOString();
   const reviewer = staffName(staff);
 
-  let updatedReq = null;
+  let dbRow = null;
+  let legacyIdx = -1;
+  let rawSystem = null;
+  let existingLegacy = [];
+
   if (UUID_RE.test(requestId)) {
-    const { data: dbRow, error: selErr } = await sb
+    const { data: foundRow, error: selErr } = await sb
       .from('commander_league_roster_requests')
       .select('*')
       .eq('id', requestId)
       .eq('league_id', league.id)
       .maybeSingle();
     if (selErr) throw selErr;
-    if (dbRow) {
-      const { data: updRow, error: updErr } = await sb
-        .from('commander_league_roster_requests')
-        .update({
-          status: decision,
-          review_note: reviewNote,
-          reviewed_by_staff_id: staffUuid(staff),
-          reviewed_at: reviewedAt,
-        })
-        .eq('id', requestId)
-        .eq('league_id', league.id)
-        .select('*')
-        .maybeSingle();
-      if (updErr) throw updErr;
-      updatedReq = updRow || { ...dbRow, status: decision, review_note: reviewNote, reviewed_by_staff_id: staffUuid(staff), reviewed_at: reviewedAt };
+    dbRow = foundRow || null;
+  }
+
+  if (!dbRow) {
+    rawSystem = typeof league.scoring_system === 'object' && league.scoring_system
+      ? league.scoring_system
+      : sanitizeScoringSystemInput(league.scoring_system);
+    existingLegacy = Array.isArray(rawSystem.roster_requests) ? rawSystem.roster_requests : [];
+    legacyIdx = existingLegacy.findIndex((r) => String(r.id) === requestId);
+    if (legacyIdx === -1) return sendError(res, 404, 'NOT_FOUND', 'Roster Request Not Found');
+  }
+
+  const candidateReq = dbRow || existingLegacy[legacyIdx];
+  if (
+    decision === 'approved'
+    && candidateReq?.team_name
+    && candidateReq?.target_player_name
+    && candidateReq?.request_type !== 'remove_player'
+    && Number(cfg.team_max_size) > 0
+  ) {
+    const pKey = nameKey(candidateReq.target_player_name);
+    const exceptKey = candidateReq.request_type === 'substitute_player' && candidateReq.replacing_player_name
+      ? nameKey(candidateReq.replacing_player_name)
+      : pKey;
+    if (await teamIsFull(league, candidateReq.team_name, exceptKey, cfg.team_max_size)) {
+      return sendError(res, 409, 'TEAM_FULL', `${candidateReq.team_name} Already Has ${cfg.team_max_size} Players`);
     }
   }
 
-  if (!updatedReq) {
-    const rawSystem = typeof league.scoring_system === 'object' && league.scoring_system
-      ? league.scoring_system
-      : sanitizeScoringSystemInput(league.scoring_system);
-    const existing = Array.isArray(rawSystem.roster_requests) ? rawSystem.roster_requests : [];
-    const idx = existing.findIndex((r) => String(r.id) === requestId);
-    if (idx === -1) return sendError(res, 404, 'NOT_FOUND', 'Roster Request Not Found');
-
+  let updatedReq = null;
+  if (dbRow) {
+    const { data: updRow, error: updErr } = await sb
+      .from('commander_league_roster_requests')
+      .update({
+        status: decision,
+        review_note: reviewNote,
+        reviewed_by_staff_id: staffUuid(staff),
+        reviewed_at: reviewedAt,
+      })
+      .eq('id', requestId)
+      .eq('league_id', league.id)
+      .select('*')
+      .maybeSingle();
+    if (updErr) throw updErr;
+    updatedReq = updRow || { ...dbRow, status: decision, review_note: reviewNote, reviewed_by_staff_id: staffUuid(staff), reviewed_at: reviewedAt };
+  } else {
     updatedReq = {
-      ...existing[idx],
+      ...existingLegacy[legacyIdx],
       status: decision,
       review_note: reviewNote,
       reviewed_by_staff: reviewer,
       reviewed_at: reviewedAt,
     };
-    const nextList = [...existing];
-    nextList[idx] = updatedReq;
+    const nextList = [...existingLegacy];
+    nextList[legacyIdx] = updatedReq;
 
     const { error: upErr } = await sb
       .from('commander_leagues')
@@ -2831,7 +2945,7 @@ async function actPushCircuitRules(req, res, league, staff, body) {
 
   const { data: feeders, error: fErr } = await sb
     .from('commander_leagues')
-    .select('id, name, venue_id, scoring_system')
+    .select('id, name, venue_id, venues, scoring_system')
     .eq('scoring_system->>parent_league_id', String(league.id))
     .neq('status', 'cancelled')
     .limit(100);
@@ -2839,6 +2953,40 @@ async function actPushCircuitRules(req, res, league, staff, body) {
 
   if (!feeders || feeders.length === 0) {
     return res.status(200).json({ success: true, data: { updated_count: 0, feeders: [] } });
+  }
+
+  const homeVenue = leagueHomeVenue(league, staff);
+  const candidateFeederVenues = [
+    ...new Set(
+      feeders
+        .flatMap((f) => [f.venue_id, ...(Array.isArray(f.venues) ? f.venues : [])])
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n > 0)
+    ),
+  ];
+  let allowedVenues;
+  try {
+    const operatorCheck = await sameOperatorVenueIds(sb, homeVenue, candidateFeederVenues);
+    const authorizedList = Array.isArray(operatorCheck) ? operatorCheck : (operatorCheck?.authorized || []);
+    allowedVenues = new Set(authorizedList);
+  } catch {
+    return sendError(res, 503, 'VENUE_OWNERSHIP_CHECK_UNAVAILABLE', 'Cross-Venue Ownership Verification Unavailable');
+  }
+  if (homeVenue) allowedVenues.add(Number(homeVenue));
+
+  const unauthorizedFeeder = feeders.find((f) => {
+    const fVenues = [f.venue_id, ...(Array.isArray(f.venues) ? f.venues : [])]
+      .map(Number)
+      .filter((n) => Number.isInteger(n) && n > 0);
+    return fVenues.length === 0 || fVenues.some((vid) => !allowedVenues.has(vid));
+  });
+  if (unauthorizedFeeder) {
+    return sendError(
+      res,
+      403,
+      'CROSS_VENUE_UNAUTHORIZED',
+      'Cannot Push Regional Circuit Rules To Feeder Leagues At Unrelated Venues'
+    );
   }
 
   const parentCfg = parseLeagueConfig(league.scoring_system);
@@ -2992,7 +3140,7 @@ async function actAwardEarlyBird(req, res, league, staff, body) {
  * and records league audit receipt.
  */
 async function actPayDuesComp(req, res, league, staff, body) {
-  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Collecting Comp-Balance League Dues')) return;
+  if (!requireRole(res, staff, LEAGUE_FINANCE_VIEW_ROLES, 'Collecting Comp-Balance League Dues')) return;
   const memberId = String(body.member_id || '').trim();
   if (!UUID_RE.test(memberId)) {
     return sendError(res, 400, 'VALIDATION_ERROR', 'Valid member_id Required');

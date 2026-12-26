@@ -19,6 +19,14 @@
  * longer downstream of a throwing expression.
  */
 import { useState, useEffect, useCallback } from 'react';
+import { commanderFetch } from './commanderFetch';
+import {
+  LEGACY_BRANDING_CACHE_KEY,
+  brandingCacheKeyForVenue,
+} from '@smarter-poker/commander-shared/lib/commander/brandingCacheKey';
+import { sanitizeLogoUrl } from '@smarter-poker/commander-shared/lib/commander/useClubBranding';
+
+export { brandingCacheKeyForVenue, sanitizeLogoUrl };
 
 /**
  * 2026-12-08: the room name was ALWAYS the 'Poker Room' placeholder. This hook
@@ -46,7 +54,18 @@ function readCachedVenue() {
   }
 }
 
-const CACHE_KEY = 'commander_branding'; // Settings, logout and the club switcher invalidate this shared key.
+function readActiveVenueId() {
+  try {
+    const staff = JSON.parse(localStorage.getItem('commander_staff') || 'null');
+    if (staff?.venue_id) return staff.venue_id;
+    const venue = readCachedVenue();
+    return venue?.id || null;
+  } catch {
+    return null;
+  }
+}
+
+const CACHE_KEY = LEGACY_BRANDING_CACHE_KEY; // Legacy shared key cleared on write/invalidate.
 const CACHE_VERSION = 2;
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
@@ -58,11 +77,12 @@ export default function useClubBranding() {
   // Read cached data instantly
   useEffect(() => {
     try {
-      const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
+      const venueKey = brandingCacheKeyForVenue(readActiveVenueId());
+      const cached = JSON.parse(localStorage.getItem(venueKey) || localStorage.getItem(CACHE_KEY) || '{}');
       const currentCache = cached.cache_version === CACHE_VERSION;
       setClubName((currentCache && cached.club_name) || resolveClubName(null, readCachedVenue()) || PLACEHOLDER_CLUB_NAME);
       if (currentCache && cached.logo_url !== undefined) {
-        setLogoUrl(cached.logo_url || null);
+        setLogoUrl(sanitizeLogoUrl(cached.logo_url));
       }
     } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
   }, []);
@@ -70,13 +90,15 @@ export default function useClubBranding() {
   // Fetch fresh from API (with TTL cache)
   const refresh = useCallback(async () => {
     try {
-      const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
+      const activeVenueId = readActiveVenueId();
+      const venueKey = brandingCacheKeyForVenue(activeVenueId);
+      const cached = JSON.parse(localStorage.getItem(venueKey) || '{}');
       const now = Date.now();
 
       // Skip if cached recently
       if (cached.cache_version === CACHE_VERSION && cached.fetched_at && (now - cached.fetched_at) < CACHE_TTL && cached.club_name) {
         if (cached.logo_url !== undefined) {
-          setLogoUrl(cached.logo_url || null);
+          setLogoUrl(sanitizeLogoUrl(cached.logo_url));
           setIsLoading(false);
           return;
         }
@@ -85,13 +107,11 @@ export default function useClubBranding() {
       const staffSession = localStorage.getItem('commander_staff') || '';
       if (!staffSession) { setIsLoading(false); return; }
 
-      const res = await fetch('/api/commander/settings', {
-        headers: { 'x-staff-session': staffSession }
-      });
+      const res = await commanderFetch('/api/commander/settings');
       const json = await res.json();
 
       if (json.success && json.data) {
-        const url = json.data.club_logo_url || null;
+        const url = sanitizeLogoUrl(json.data.club_logo_url);
         setLogoUrl(url);
         const name = resolveClubName(json.data, readCachedVenue()) || PLACEHOLDER_CLUB_NAME;
         setClubName(name);
@@ -102,12 +122,17 @@ export default function useClubBranding() {
             .catch(() => {});
         }
 
-        localStorage.setItem(CACHE_KEY, JSON.stringify({
+        const writeKey = brandingCacheKeyForVenue(activeVenueId || json.data?.venue_id);
+        localStorage.setItem(writeKey, JSON.stringify({
           cache_version: CACHE_VERSION,
+          venue_id: activeVenueId || json.data?.venue_id || null,
           logo_url: url,
           club_name: name === PLACEHOLDER_CLUB_NAME ? null : name,
           fetched_at: now
         }));
+        if (writeKey !== CACHE_KEY) {
+          localStorage.removeItem(CACHE_KEY);
+        }
       }
     } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
     setIsLoading(false);
@@ -122,7 +147,10 @@ export default function useClubBranding() {
       bc.onmessage = (event) => {
         const msg = event?.data;
         if (msg && msg.type === 'data-changed' && msg.entity === 'settings') {
-          try { localStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
+          try {
+            localStorage.removeItem(brandingCacheKeyForVenue(readActiveVenueId()));
+            localStorage.removeItem(CACHE_KEY);
+          } catch { /* ignore */ }
           refresh();
         }
       };
@@ -134,7 +162,10 @@ export default function useClubBranding() {
 
   // Expose a manual refresh for after logo upload
   const invalidateCache = useCallback(() => {
-    localStorage.removeItem(CACHE_KEY);
+    try {
+      localStorage.removeItem(brandingCacheKeyForVenue(readActiveVenueId()));
+      localStorage.removeItem(CACHE_KEY);
+    } catch { /* ignore */ }
     refresh();
   }, [refresh]);
 

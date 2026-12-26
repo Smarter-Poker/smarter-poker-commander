@@ -5,6 +5,8 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -41,6 +43,13 @@ export default async function handler(req, res) {
     // Authenticate BEFORE probing database records (supports both PIN & owner staff sessions)
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (staff.venue_id == null || String(staff.venue_id).trim() === '') {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Venue Context Is Required To Balance Tables' },
+      });
+    }
+    if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Balancing Tables')) return;
 
     const { id: gameId } = req.query;
 
@@ -65,12 +74,15 @@ export default async function handler(req, res) {
         });
       }
 
-      // Enforce multi-tenant venue ownership
-      if (staff.venue_id != null && String(staff.venue_id) !== String(refGame.venue_id)) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' },
-        });
+      // Enforce fail-closed multi-tenant venue ownership (reject null venue_id on either side)
+      if (refGame.venue_id == null || String(refGame.venue_id).trim() === '' || denyCrossVenue(res, staff, refGame, 'Game')) {
+        if (!res.headersSent) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' },
+          });
+        }
+        return;
       }
 
       // Fetch all running games of the same type at this venue, then match normalized stakes

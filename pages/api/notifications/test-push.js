@@ -79,38 +79,17 @@ async function countVenueSubscriptions(supabase, venueId) {
   return endpoints.size;
 }
 
-async function resolveTargetUserId(supabase, { staff, venueId, memberId = null }) {
+async function resolveTargetUserId(supabase, { staff, memberId = null }) {
+  // H-36: Arbitrary req.body.member_id push targeting is forbidden — test pushes
+  // may ONLY target the authenticated staff caller's own linked device/account!
   if (memberId !== undefined && memberId !== null && String(memberId).trim() !== '') {
-    const cleanMemberId = validUuid(memberId);
-    if (!cleanMemberId) {
-      return { error: { status: 400, code: 'VALIDATION_ERROR', message: 'Invalid Target Member ID' } };
-    }
-    const { data: member, error: memErr } = await supabase
-      .from('commander_members')
-      .select('id, venue_id, user_id, first_name, last_name')
-      .eq('id', cleanMemberId)
-      .maybeSingle();
-    if (memErr) {
-      console.warn('[notifications/test-push] target member lookup error:', memErr.message || memErr);
-      return { error: { status: 500, code: 'DATABASE_ERROR', message: 'Could Not Verify Target Member' } };
-    }
-    if (!member) {
-      return { error: { status: 404, code: 'NOT_FOUND', message: 'Target Member Not Found' } };
-    }
-    if (String(member.venue_id) !== String(venueId)) {
-      return { error: { status: 403, code: 'FORBIDDEN', message: 'Target Member Does Not Belong To This Venue' } };
-    }
-    const memberUserId = validUuid(member.user_id);
-    if (!memberUserId) {
-      return {
-        error: {
-          status: 400,
-          code: 'UNLINKED_MEMBER',
-          message: 'Selected Member Does Not Have A Linked Smarter.Poker Account',
-        },
-      };
-    }
-    return { userId: memberUserId, member };
+    return {
+      error: {
+        status: 403,
+        code: 'FORBIDDEN_MEMBER_TARGET',
+        message: 'Test Push Notifications May Only Target Your Own Authenticated Account',
+      },
+    };
   }
 
   let staffUserId = validUuid(staff?.user_id) || validUuid(staff?.linked_user_id);
@@ -506,12 +485,38 @@ export default async function handler(req, res) {
     // title and text to every subscribed device of the room, or have the
     // server send to an address of its choosing. The test button is on
     // System Info, an owner and manager page.
+    if (body.member_id !== undefined && body.member_id !== null && String(body.member_id).trim() !== '') {
+      timer.flush();
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'FORBIDDEN_MEMBER_TARGET',
+          message: 'Test Push Notifications May Only Target Your Own Authenticated Account',
+        },
+      });
+    }
+
     if (denyUnlessRole(res, staff, MANAGER_ROLES, 'The Test Push')) {
       timer.flush();
       return;
     }
 
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+
+    const callerTarget = await resolveTargetUserId(supabase, { staff });
+    const hasExplicitSub = Boolean(
+      body.subscription && typeof body.subscription === 'object' && body.subscription.endpoint
+    );
+    if (hasExplicitSub && !callerTarget.userId) {
+      timer.flush();
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'NO_LINKED_USER',
+          message: 'No Linked Smarter.Poker Account Found For This Staff Session',
+        },
+      });
+    }
 
     const webpushConfigured = isWebPushConfigured(process.env);
     const activeSubscriptions = await countVenueSubscriptions(supabase, venueId);
@@ -561,6 +566,36 @@ export default async function handler(req, res) {
     };
 
     if (body.subscription && typeof body.subscription === 'object' && body.subscription.endpoint) {
+      const subEndpoint = String(body.subscription.endpoint || '').trim();
+      if (!isBrowserPushEndpoint(subEndpoint)) {
+        timer.flush();
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Invalid Push Subscription Endpoint' },
+        });
+      }
+      // Verify the explicit subscription belongs to the authenticated caller's own account
+      const { data: ownedSub, error: ownedErr } = await supabase
+        .from('commander_push_subscriptions')
+        .select('id, user_id')
+        .eq('endpoint', subEndpoint)
+        .eq('user_id', callerTarget.userId)
+        .eq('is_active', true)
+        .maybeSingle();
+      if (ownedErr) {
+        timer.flush();
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Could Not Verify Subscription Ownership' },
+        });
+      }
+      if (!ownedSub) {
+        timer.flush();
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Test Push May Only Be Sent To Your Own Registered Device Subscription' },
+        });
+      }
       const singleRes = await sendWebPushNotification(body.subscription, payload);
       const sent = singleRes?.sent || 0;
       const failed = singleRes?.ok ? 0 : 1;
@@ -595,10 +630,16 @@ export default async function handler(req, res) {
       });
     }
 
-    const venueRes = await sendWebPushToVenue(supabase, {
-      venueId,
-      payload,
-    });
+    const venueRes = callerTarget.userId
+      ? await sendWebPushToPlayer(supabase, {
+          venueId,
+          playerId: callerTarget.userId,
+          payload,
+        })
+      : await sendWebPushToVenue(supabase, {
+          venueId,
+          payload,
+        });
 
     const sent = Number(venueRes?.sent) || 0;
     const failed = Number(venueRes?.failed) || 0;

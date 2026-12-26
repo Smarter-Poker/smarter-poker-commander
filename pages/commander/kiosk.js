@@ -50,6 +50,12 @@ const GlobalFloorCallOverlay = dynamic(() => import('../../src/components/comman
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import {
+  DEVICE_CREDENTIAL_HEADER,
+  getDeviceCredential,
+  readAll as readAllDeviceCredentials,
+  pairDevice,
+} from '../../src/lib/commander/tabletCredentialClient';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { formatPhone, titleCase } from '../../src/lib/commander/formatters';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
@@ -116,6 +122,95 @@ function liveFormatPhone(value) {
 
 function normalizeScanToken(raw) {
   return parseCardPayload(raw);
+}
+
+const KIOSK_DEVICE_TOKEN_KEY = 'commander_kiosk_device_token';
+const KIOSK_VENUE_META_KEY = 'commander_kiosk_venue';
+
+export function isRealKioskQrScan(raw) {
+  const token = normalizeScanToken(raw);
+  if (!token || token.length > 300) return false;
+  return /^CMD-\d+-[A-Za-z0-9_-]{4,}$/i.test(token) || /^CMDV2\./i.test(token);
+}
+
+export function scrubStaffStorageForLockedKiosk(storage = typeof window !== 'undefined' ? window.localStorage : null) {
+  if (!storage) return;
+  try {
+    const exactStaffKeys = [
+      'commander_staff',
+      'commander_token',
+      'smarter-poker-auth',
+      'commander_staff_override',
+    ];
+    for (const k of exactStaffKeys) {
+      try { storage.removeItem(k); } catch { /* ignore */ }
+    }
+    const keysToRemove = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const k = storage.key(i);
+      if (!k) continue;
+      if (
+        k.startsWith('commander_offline_qr_cache_v1_')
+        || (k.startsWith('sb-') && k.endsWith('-auth-token'))
+      ) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      try { storage.removeItem(k); } catch { /* ignore */ }
+    }
+  } catch { /* ignore */ }
+  if (typeof window !== 'undefined' && window.sessionStorage) {
+    try {
+      window.sessionStorage.removeItem('commander_staff_override');
+      window.sessionStorage.removeItem('commander_accounts_cache');
+    } catch { /* ignore */ }
+  }
+}
+
+function readStoredKioskCredential(hintVenueId = null) {
+  if (typeof window === 'undefined') return null;
+  try {
+    let savedMeta = null;
+    try {
+      savedMeta = JSON.parse(window.localStorage.getItem(KIOSK_VENUE_META_KEY) || 'null');
+    } catch {
+      savedMeta = null;
+    }
+    const directToken = (window.localStorage.getItem(KIOSK_DEVICE_TOKEN_KEY) || '').trim();
+    const candidateVenue = hintVenueId || savedMeta?.venue_id || null;
+    if (candidateVenue) {
+      const slotToken = getDeviceCredential(candidateVenue, null) || directToken;
+      if (slotToken) {
+        return {
+          token: slotToken,
+          venueId: candidateVenue,
+          venueName: savedMeta?.venue_name || '',
+        };
+      }
+    }
+    const allSlots = readAllDeviceCredentials();
+    for (const [slotKey, entry] of Object.entries(allSlots)) {
+      if (!slotKey.endsWith(':room') || !entry?.token) continue;
+      if (entry.expires_at && new Date(entry.expires_at).getTime() <= Date.now()) continue;
+      const parsedVenueId = slotKey.slice(0, -':room'.length);
+      if (parsedVenueId) {
+        return {
+          token: entry.token,
+          venueId: /^\d+$/.test(parsedVenueId) ? Number(parsedVenueId) : parsedVenueId,
+          venueName: savedMeta?.venue_name || '',
+        };
+      }
+    }
+    if (directToken && savedMeta?.venue_id) {
+      return {
+        token: directToken,
+        venueId: savedMeta.venue_id,
+        venueName: savedMeta.venue_name || '',
+      };
+    }
+  } catch { /* ignore */ }
+  return null;
 }
 
 function escapeHtml(val) {
@@ -290,7 +385,17 @@ export default function MembershipKiosk() {
   const [venueName, setVenueName] = useState('');
   const [venueId, setVenueId] = useState(null);
   const [staffHeader, setStaffHeader] = useState('');
-  const announcementHeaders = useMemo(() => (staffHeader ? { 'x-staff-session': staffHeader } : undefined), [staffHeader]);
+  const [kioskDeviceToken, setKioskDeviceToken] = useState('');
+  const kioskAuthHeaders = useMemo(() => {
+    const headers = {};
+    if (kioskDeviceToken) headers[DEVICE_CREDENTIAL_HEADER] = kioskDeviceToken;
+    if (staffHeader) headers['x-staff-session'] = staffHeader;
+    return headers;
+  }, [kioskDeviceToken, staffHeader]);
+  const announcementHeaders = useMemo(
+    () => (Object.keys(kioskAuthHeaders).length > 0 ? kioskAuthHeaders : undefined),
+    [kioskAuthHeaders]
+  );
   const [staffMissing, setStaffMissing] = useState(false);
   const [sessionChecked, setSessionChecked] = useState(false);
   const [renewQuery, setRenewQuery] = useState(null); // { venueId, planId } when opened via Self-Renewal QR
@@ -381,10 +486,9 @@ export default function MembershipKiosk() {
     const controller = new AbortController();
     const loadHomeTournaments = async () => {
       try {
-        const headers = staffHeader ? { 'x-staff-session': staffHeader } : {};
         const res = await Promise.resolve(
           commanderFetch(`/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}`, {
-            headers,
+            headers: kioskAuthHeaders,
             signal: controller.signal,
           })
         ).catch(() => null);
@@ -406,7 +510,7 @@ export default function MembershipKiosk() {
       controller.abort();
       clearInterval(timer);
     };
-  }, [venueId, staffHeader, mode]);
+  }, [venueId, kioskAuthHeaders, mode]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
@@ -427,28 +531,97 @@ export default function MembershipKiosk() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Load staff session and language synchronously before browser paint so
-  // unpaired kiosks never flash the interactive home screen and Spanish
-  // kiosks never flash English.
+  // Load paired kiosk device credential (or bootstrap from a one-time staff
+  // setup session, minting a kiosk device credential and scrubbing staff tokens
+  // when locked) synchronously before browser paint.
+  const bootstrapKioskSession = (state) => {
+    const params = new URLSearchParams(window.location.search);
+    const requestedLock = params.get('lock') === '1';
+    const storedLock = window.localStorage.getItem('commander_kiosk_locked') === '1';
+    const existingDevice = readStoredKioskCredential();
+
+    if (existingDevice?.token && existingDevice?.venueId) {
+      if (existingDevice.venueName) setVenueName(existingDevice.venueName);
+      setVenueId(existingDevice.venueId);
+      setKioskDeviceToken(existingDevice.token);
+      window.localStorage.setItem(KIOSK_DEVICE_TOKEN_KEY, existingDevice.token);
+      window.localStorage.setItem('commander_kiosk_locked', '1');
+      scrubStaffStorageForLockedKiosk();
+      setStaffHeader('');
+      setStaffMissing(false);
+      return;
+    }
+
+    const staffStr = getStaffSession();
+    if (!staffStr) {
+      setStaffMissing(true);
+      return;
+    }
+    const staffData = JSON.parse(staffStr);
+    if (staffData.venue_name) setVenueName(staffData.venue_name);
+    if (!staffData.venue_id) {
+      setStaffMissing(true);
+      return;
+    }
+    setVenueId(staffData.venue_id);
+    try {
+      window.localStorage.setItem(
+        KIOSK_VENUE_META_KEY,
+        JSON.stringify({ venue_id: staffData.venue_id, venue_name: staffData.venue_name || '' })
+      );
+    } catch { /* ignore */ }
+    const existingForVenue = getDeviceCredential(staffData.venue_id, null);
+    if (existingForVenue) {
+      setKioskDeviceToken(existingForVenue);
+      window.localStorage.setItem(KIOSK_DEVICE_TOKEN_KEY, existingForVenue);
+      window.localStorage.setItem('commander_kiosk_locked', '1');
+      scrubStaffStorageForLockedKiosk();
+      setStaffHeader('');
+      return;
+    }
+    setStaffHeader(staffStr);
+    if (requestedLock || storedLock) {
+      try {
+        for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+          const k = window.localStorage.key(i);
+          if (k && k.startsWith('commander_offline_qr_cache_v1_')) {
+            window.localStorage.removeItem(k);
+          }
+        }
+      } catch { /* ignore */ }
+    }
+    pairDevice({
+      venueId: staffData.venue_id,
+      tableNumber: null,
+      staffSession: staffStr,
+      kind: 'kiosk',
+    }).then((paired) => {
+      if (state.cancelled || !paired) return;
+      const minted = getDeviceCredential(staffData.venue_id, null);
+      if (!minted) return;
+      try {
+        window.localStorage.setItem(KIOSK_DEVICE_TOKEN_KEY, minted);
+        window.localStorage.setItem('commander_kiosk_locked', '1');
+      } catch { /* ignore */ }
+      setKioskDeviceToken(minted);
+      setKioskLocked(true);
+      scrubStaffStorageForLockedKiosk();
+      setStaffHeader('');
+    }).catch(() => {});
+  };
+
   useIsomorphicLayoutEffect(() => {
     setLang(getCommanderLang());
+    const state = { cancelled: false };
     try {
-      const staffStr = getStaffSession();
-      if (staffStr) {
-        const staffData = JSON.parse(staffStr);
-        if (staffData.venue_name) setVenueName(staffData.venue_name);
-        if (staffData.venue_id) setVenueId(staffData.venue_id);
-        setStaffHeader(staffStr);
-        if (!staffData.venue_id) setStaffMissing(true);
-      } else {
-        setStaffMissing(true);
-      }
+      bootstrapKioskSession(state);
     } catch (e) {
       console.warn('[kiosk.js]', e);
       setStaffMissing(true);
     } finally {
       setSessionChecked(true);
     }
+    return () => { state.cancelled = true; };
   }, []);
 
   useWakeLock();
@@ -466,7 +639,7 @@ export default function MembershipKiosk() {
     try {
       const res = await commanderFetch('/api/commander/settings/kiosk-exit', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
         body: JSON.stringify({ pin: pin || '' }),
       });
       const json = await res.json().catch(() => ({}));
@@ -486,17 +659,29 @@ export default function MembershipKiosk() {
     } finally {
       setUnlockBusy(false);
     }
-  }, []);
+  }, [kioskAuthHeaders]);
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
+      const hasActiveDeviceToken = Boolean(
+        kioskDeviceToken
+        || window.localStorage.getItem(KIOSK_DEVICE_TOKEN_KEY)
+        || readStoredKioskCredential()?.token
+      );
       if (params.get('lock') === '1') window.localStorage.setItem('commander_kiosk_locked', '1');
+      if (hasActiveDeviceToken && params.get('lock') !== '0') {
+        window.localStorage.setItem('commander_kiosk_locked', '1');
+      }
       if (params.get('mode') === 'lobby_checkin') {
         setLobbyCheckInMode(true);
         setMode('checkin_scan');
       }
       const locked = window.localStorage.getItem('commander_kiosk_locked') === '1';
       setKioskLocked(locked);
+      if (locked && hasActiveDeviceToken) {
+        scrubStaffStorageForLockedKiosk();
+        setStaffHeader('');
+      }
       if (params.get('lock') === '0' && locked) tryUnlock('');
       if (params.get('mode') === 'renew') {
         const qVenue = params.get('venue') || '';
@@ -506,7 +691,7 @@ export default function MembershipKiosk() {
     } catch {
       setKioskLocked(false);
     }
-  }, [tryUnlock]);
+  }, [tryUnlock, kioskDeviceToken]);
 
   // Honor ?mode=renew on paired kiosks by opening member card lookup immediately,
   // and on player phones (no staff session) by loading public room/plan guidance.
@@ -632,7 +817,7 @@ export default function MembershipKiosk() {
     setGamesLoading(true);
     setGamesError('');
     try {
-      const headers = staffHeader ? { 'x-staff-session': staffHeader } : {};
+      const headers = kioskAuthHeaders;
       const [gtRes, tblRes, wlRes] = await Promise.all([
         commanderFetch(`/api/commander/game-types?venue_id=${venueId}`, { headers }).catch(() => null),
         commanderFetch(`/api/commander/tables?venue_id=${venueId}`, { headers }).catch(() => null),
@@ -722,7 +907,7 @@ export default function MembershipKiosk() {
     } finally {
       if (request === catalogRequest.current) setGamesLoading(false);
     }
-  }, [venueId, staffHeader]);
+  }, [venueId, kioskAuthHeaders]);
 
   useCommanderSync(venueId, () => { fetchGames(); }, { entities: ['waitlist', 'games', 'tables'] });
 
@@ -731,7 +916,7 @@ export default function MembershipKiosk() {
     const request = operation.current;
     try {
       const res = await commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
-        headers: { 'x-staff-session': staffHeader }
+        headers: kioskAuthHeaders
       });
       if (!res.ok) return [];
       const json = await res.json().catch(() => ({}));
@@ -754,7 +939,7 @@ export default function MembershipKiosk() {
         if (request !== operation.current) return [];
         const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
+          headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
           body: JSON.stringify({ checked_in_at: new Date().toISOString() })
         });
         if (patchRes.ok) {
@@ -772,7 +957,7 @@ export default function MembershipKiosk() {
   const recordMemberCheckIn = async (memberId) => {
     const res = await commanderFetch('/api/commander/members/checkin', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
+      headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
       body: JSON.stringify({ member_id: memberId })
     });
     const json = await res.json().catch(() => ({}));
@@ -1022,6 +1207,10 @@ export default function MembershipKiosk() {
     const rawCode = normalizeScanToken(overrideCode !== undefined ? overrideCode : scanQR);
     if (!rawCode || !venueId) return;
     stopCamera();
+    if (!isRealKioskQrScan(rawCode)) {
+      setScanError('Please Scan Your Official Club Member QR Card (Sequential Member Numbers Are Disabled On Walk-Up Kiosks).');
+      return;
+    }
     const request = ++operation.current;
     setSubmitting(true);
     setScanError('');
@@ -1029,8 +1218,8 @@ export default function MembershipKiosk() {
       // 1. Look up member without mutating visits yet (so banned/suspended checks + checkin API own the write)
       const res = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
-        body: JSON.stringify({ qr_code: rawCode, venue_id: venueId, record_visit: false })
+        headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
+        body: JSON.stringify({ qr_code: rawCode, venue_id: venueId, record_visit: false, allow_member_number: false })
       });
       const json = await res.json().catch(() => ({}));
       if (request !== operation.current) return;
@@ -1096,8 +1285,8 @@ export default function MembershipKiosk() {
     }
   };
 
-  // ── CHECK IN BY NAME (real waitlist + member DB write, zero fake success) ──
-  const handleNameCheckIn = async (bypassWaiver = false) => {
+  // ── CHECK IN BY NAME (waitlist-only exact-name check-in; never enumerates /api/commander/members directory) ──
+  const handleNameCheckIn = async () => {
     const q = checkinName.trim();
     if (!q || q.length < 2 || !venueId) return;
     const request = ++operation.current;
@@ -1105,106 +1294,70 @@ export default function MembershipKiosk() {
     setScanError('');
     setNoMatchPrompt(null);
     try {
-      const [wlRes, memRes] = await Promise.all([
-        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
-          headers: { 'x-staff-session': staffHeader }
-        }),
-        commanderFetch(`/api/commander/members?venue_id=${venueId}&search=${encodeURIComponent(q)}&limit=10`, {
-          headers: { 'x-staff-session': staffHeader }
-        })
-      ]);
-
+      const wlRes = await commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
+        headers: kioskAuthHeaders,
+      });
       const wlJson = wlRes.ok ? await wlRes.json().catch(() => ({})) : {};
-      const memJson = memRes.ok ? await memRes.json().catch(() => ({})) : {};
       if (request !== operation.current) return;
-
-      if (!wlRes.ok || !memRes.ok || !wlJson.success || !memJson.success) {
+      if (!wlRes.ok || !wlJson.success) {
         setScanError('Check-In Service Temporarily Unavailable. Please See Front Desk.');
         return;
       }
 
       const qLower = q.toLowerCase();
-      const membersList = asArray(memJson?.data?.members || memJson?.data);
-      const matchingMembers = membersList.filter(m => {
-        const full = `${m.first_name || ''} ${m.last_name || ''}`.trim().toLowerCase();
-        return full === qLower || full.includes(qLower);
-      });
-      const matchedMember = matchingMembers[0];
-
-      // Block banned/suspended members before any check-in write
-      if (matchedMember) {
-        const restrictedErr = checkMemberRestricted(matchedMember);
-        if (restrictedErr) {
-          setScanError(restrictedErr);
-          return;
-        }
-      }
-
-      const wlMatches = asArray(wlJson?.data).filter(entry =>
-        entry.player_name?.toLowerCase().includes(qLower) &&
+      const candidateMatches = asArray(wlJson?.data).filter(entry =>
+        String(entry.player_name || '').toLowerCase().includes(qLower) &&
         (entry.status === 'waiting' || entry.status === 'called') &&
         !entry.checked_in_at
       );
-
-      if (ambiguousLookup(matchingMembers, wlMatches)) {
+      const distinctPlayers = new Set(
+        candidateMatches.map(e => String(e.player_id || e.player_name || '').trim().toLowerCase()).filter(Boolean)
+      );
+      if (distinctPlayers.size > 1) {
         setScanError('Multiple Players Match. Scan Your Player Card Or See The Desk.');
         return;
       }
-      if (matchedMember && promptWaiverIfOutdated(matchedMember, matchedMember.qr_code, () => handleNameCheckIn(true), bypassWaiver === true)) {
+      const exactMatches = candidateMatches.filter(
+        entry => String(entry.player_name || '').trim().toLowerCase() === qLower
+      );
+      if (exactMatches.length === 0) {
+        setNoMatchPrompt({ name: q });
+        setScanError('No Matching Active Waitlist Entry Found. Scan Your Player Card Or See The Desk.');
         return;
       }
-      let memberCheckedIn = false;
-      let checkinPayload = null;
-      if (matchedMember) {
-        const ciRes = await recordMemberCheckIn(matchedMember.id);
-        if (request !== operation.current) return;
-        if (!ciRes.ok) {
-          setScanError(ciRes.error);
-          return;
-        }
-        memberCheckedIn = true;
-        checkinPayload = ciRes.data || null;
-      }
 
-      let wlCheckedGames = [];
-      for (const entry of wlMatches) {
+      const wlCheckedGames = [];
+      for (const entry of exactMatches) {
         const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
-          body: JSON.stringify({ checked_in_at: new Date().toISOString() })
+          headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
+          body: JSON.stringify({ checked_in_at: new Date().toISOString() }),
         });
         if (request !== operation.current) return;
         if (patchRes.ok) {
           wlCheckedGames.push(`${formatStakesLabel(entry.stakes)} ${String(entry.game_type || '').toUpperCase()}`.trim());
         }
       }
-      if (wlCheckedGames.length > 0) broadcastChange('waitlist');
-
-      if (memberCheckedIn || wlCheckedGames.length > 0) {
-        const displayName = matchedMember
-          ? `${matchedMember.first_name || ''} ${matchedMember.last_name || ''}`.trim()
-          : (wlMatches[0]?.player_name || q);
-        setCheckinIsWaitlisted(memberCheckedIn || wlCheckedGames.length > 0);
+      if (wlCheckedGames.length > 0) {
+        broadcastChange('waitlist');
+        const displayName = exactMatches[0]?.player_name || q;
+        setCheckinIsWaitlisted(true);
         setSuccessMeta({
           receiptTitle: 'Member Check-In Receipt',
           playerName: titleCase(displayName),
           fullName: displayName || '',
-          memberId: matchedMember?.id || null,
-          userId: matchedMember?.user_id || wlMatches[0]?.player_id || null,
-          playerId: matchedMember?.user_id || matchedMember?.id || wlMatches[0]?.player_id || null,
+          memberId: null,
+          userId: exactMatches[0]?.player_id || null,
+          playerId: exactMatches[0]?.player_id || null,
           gamesLabel: wlCheckedGames.join(', '),
-          milestonesAwarded: asArray(checkinPayload?.milestones_awarded),
-          winbackRedeemed: checkinPayload?.winback_redeemed || null,
+          milestonesAwarded: [],
+          winbackRedeemed: null,
         });
-        setSuccessMsg(
-          wlCheckedGames.length > 0
-            ? `${titleCase(displayName)} Checked In!\n${wlCheckedGames.join(', ')}`
-            : `${titleCase(displayName)} Checked In!`
-        );
+        setSuccessMsg(`${titleCase(displayName)} Checked In!\n${wlCheckedGames.join(', ')}`);
         setMode('success');
       } else {
         setNoMatchPrompt({ name: q });
-        setScanError('No Matching Member Or Waitlist Entry Found.');
+        setScanError('No Matching Active Waitlist Entry Found.');
       }
     } catch (err) {
       if (request !== operation.current) return;
@@ -1215,115 +1368,83 @@ export default function MembershipKiosk() {
     }
   };
 
-  // ── CHECK IN BY PHONE (real waitlist + member DB write, zero fake success) ──
-  const handlePhoneCheckIn = async (bypassWaiver = false) => {
+  // ── CHECK IN BY PHONE (waitlist-only exact 10-digit check-in; never enumerates /api/commander/members directory) ──
+  const handlePhoneCheckIn = async () => {
     const q = checkinPhone.replace(/\D/g, '');
-    if (!q || q.length < 7 || !venueId) return;
+    if (!q || q.length < 10 || !venueId) {
+      if (q && venueId) {
+        setScanError('Enter Your Full 10-Digit Phone Number Or Scan Your Player QR Card.');
+        setNoMatchPrompt({ phone: checkinPhone });
+      }
+      return;
+    }
     const request = ++operation.current;
     setSubmitting(true);
     setScanError('');
     setNoMatchPrompt(null);
     try {
-      const [wlRes, memRes] = await Promise.all([
-        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
-          headers: { 'x-staff-session': staffHeader }
-        }),
-        commanderFetch(`/api/commander/members?venue_id=${venueId}&search=${encodeURIComponent(q.slice(-10))}&limit=10`, {
-          headers: { 'x-staff-session': staffHeader }
-        })
-      ]);
-
+      const wlRes = await commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
+        headers: kioskAuthHeaders,
+      });
       const wlJson = wlRes.ok ? await wlRes.json().catch(() => ({})) : {};
-      const memJson = memRes.ok ? await memRes.json().catch(() => ({})) : {};
       if (request !== operation.current) return;
-
-      if (!wlRes.ok || !memRes.ok || !wlJson.success || !memJson.success) {
+      if (!wlRes.ok || !wlJson.success) {
         setScanError('Check-In Service Temporarily Unavailable. Please See Front Desk.');
         return;
       }
 
       const last10 = q.slice(-10);
-      const membersList = asArray(memJson?.data?.members || memJson?.data);
-      const matchingMembers = membersList.filter(m => {
-        const mPhone = String(m.phone || '').replace(/\D/g, '').slice(-10);
-        return mPhone && mPhone === last10;
-      });
-      const matchedMember = matchingMembers[0];
-
-      if (matchedMember) {
-        const restrictedErr = checkMemberRestricted(matchedMember);
-        if (restrictedErr) {
-          setScanError(restrictedErr);
-          return;
-        }
-      }
-
       const wlMatches = asArray(wlJson?.data).filter(entry => {
         const entryPhone = String(entry.player_phone || '').replace(/\D/g, '').slice(-10);
         return entryPhone && entryPhone === last10 &&
           (entry.status === 'waiting' || entry.status === 'called') &&
           !entry.checked_in_at;
       });
-
-      if (ambiguousLookup(matchingMembers, wlMatches)) {
+      const distinctPlayers = new Set(
+        wlMatches.map(e => String(e.player_id || e.player_name || '').trim().toLowerCase()).filter(Boolean)
+      );
+      if (distinctPlayers.size > 1) {
         setScanError('Multiple Players Match. Scan Your Player Card Or See The Desk.');
         return;
       }
-      if (matchedMember && promptWaiverIfOutdated(matchedMember, matchedMember.qr_code, () => handlePhoneCheckIn(true), bypassWaiver === true)) {
+      if (wlMatches.length === 0) {
+        setNoMatchPrompt({ phone: checkinPhone });
+        setScanError('No Matching Active Waitlist Entry Found. Scan Your Player Card Or See The Desk.');
         return;
       }
-      let memberCheckedIn = false;
-      let phoneCheckinPayload = null;
-      if (matchedMember) {
-        const ciRes = await recordMemberCheckIn(matchedMember.id);
-        if (request !== operation.current) return;
-        if (!ciRes.ok) {
-          setScanError(ciRes.error);
-          return;
-        }
-        memberCheckedIn = true;
-        phoneCheckinPayload = ciRes.data || null;
-      }
 
-      let wlCheckedGames = [];
+      const wlCheckedGames = [];
       for (const entry of wlMatches) {
         const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
-          body: JSON.stringify({ checked_in_at: new Date().toISOString() })
+          headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
+          body: JSON.stringify({ checked_in_at: new Date().toISOString() }),
         });
         if (request !== operation.current) return;
         if (patchRes.ok) {
           wlCheckedGames.push(`${formatStakesLabel(entry.stakes)} ${String(entry.game_type || '').toUpperCase()}`.trim());
         }
       }
-      if (wlCheckedGames.length > 0) broadcastChange('waitlist');
-
-      if (memberCheckedIn || wlCheckedGames.length > 0) {
-        const displayName = matchedMember
-          ? `${matchedMember.first_name || ''} ${matchedMember.last_name || ''}`.trim()
-          : (wlMatches[0]?.player_name || formatPhone(checkinPhone));
+      if (wlCheckedGames.length > 0) {
+        broadcastChange('waitlist');
+        const displayName = wlMatches[0]?.player_name || formatPhone(checkinPhone);
         setCheckinIsWaitlisted(true);
         setSuccessMeta({
           receiptTitle: 'Member Check-In Receipt',
           playerName: titleCase(displayName),
           fullName: displayName || '',
-          memberId: matchedMember?.id || null,
-          userId: matchedMember?.user_id || wlMatches[0]?.player_id || null,
-          playerId: matchedMember?.user_id || matchedMember?.id || wlMatches[0]?.player_id || null,
+          memberId: null,
+          userId: wlMatches[0]?.player_id || null,
+          playerId: wlMatches[0]?.player_id || null,
           gamesLabel: wlCheckedGames.join(', '),
-          milestonesAwarded: asArray(phoneCheckinPayload?.milestones_awarded),
-          winbackRedeemed: phoneCheckinPayload?.winback_redeemed || null,
+          milestonesAwarded: [],
+          winbackRedeemed: null,
         });
-        setSuccessMsg(
-          wlCheckedGames.length > 0
-            ? `${titleCase(displayName)} Checked In!\n${wlCheckedGames.join(', ')}`
-            : `${titleCase(displayName)} Checked In!`
-        );
+        setSuccessMsg(`${titleCase(displayName)} Checked In!\n${wlCheckedGames.join(', ')}`);
         setMode('success');
       } else {
         setNoMatchPrompt({ phone: checkinPhone });
-        setScanError('No Matching Member Or Waitlist Entry Found.');
+        setScanError('No Matching Active Waitlist Entry Found.');
       }
     } catch (err) {
       if (request !== operation.current) return;
@@ -1339,14 +1460,18 @@ export default function MembershipKiosk() {
     const rawCode = normalizeScanToken(overrideCode !== undefined ? overrideCode : scanQR);
     if (!rawCode || !venueId) return;
     stopCamera();
+    if (!isRealKioskQrScan(rawCode)) {
+      setScanError('Please Scan Your Official Club Member QR Card (Sequential Member Numbers Are Disabled On Walk-Up Kiosks).');
+      return;
+    }
     const request = ++operation.current;
     setSubmitting(true);
     setScanError('');
     try {
       const res = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
-        body: JSON.stringify({ qr_code: rawCode, venue_id: venueId, record_visit: false })
+        headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
+        body: JSON.stringify({ qr_code: rawCode, venue_id: venueId, record_visit: false, allow_member_number: false })
       });
       const json = await res.json().catch(() => ({}));
       if (request !== operation.current) return;
@@ -1393,7 +1518,7 @@ export default function MembershipKiosk() {
         if (!signupRequests.current.has(intent)) signupRequests.current.set(intent, crypto.randomUUID());
         const res = await commanderFetch('/api/commander/waitlist', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
+          headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
           body: JSON.stringify({
             venue_id: venueId,
             game_type: game.game_type,
@@ -1463,8 +1588,14 @@ export default function MembershipKiosk() {
 
   const handleAccountCard = (code) => {
     stopCamera();
+    const normalized = normalizeScanToken(code);
+    if (!isRealKioskQrScan(normalized)) {
+      setScanError('Please Scan Your Official Club Member QR Card (Sequential Member Numbers Are Disabled On Walk-Up Kiosks).');
+      return;
+    }
+    setScanError('');
     setAccountTab('Overview');
-    setAccountCard(normalizeScanToken(code));
+    setAccountCard(normalized);
     setMode('account');
   };
 
@@ -1752,6 +1883,7 @@ export default function MembershipKiosk() {
             <KioskCompRedemptionPanel
               venueId={venueId}
               staffHeader={staffHeader}
+              deviceCredential={kioskDeviceToken}
               venueName={displayVenueName}
               venueLogoUrl={logoUrl}
               scannedCode={compScannedCode}
@@ -2026,12 +2158,12 @@ export default function MembershipKiosk() {
                   </div>
                 )}
 
-                <div className="kiosk-card-lookup"><label htmlFor="checkin-card-code">Member Number</label><input id="checkin-card-code"
+                <div className="kiosk-card-lookup"><label htmlFor="checkin-card-code">Player QR Card</label><input id="checkin-card-code"
                   type="text"
                   value={scanQR}
                   onChange={e => setScanQR(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleScanCheckIn(e.currentTarget.value); } }}
-                  placeholder="Scan QR Or Enter Member Number..."
+                  placeholder="Scan Official Club Member QR Card..."
                   autoFocus
                   className="w-full bg-[#132A42] border-2 border-[#1054AE]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
                 />

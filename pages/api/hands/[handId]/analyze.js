@@ -2,19 +2,22 @@
  * Hand Analysis API
  * POST /api/commander/hands/[handId]/analyze
  *
- * Security & Integrity Hardening (Round 2A):
- *  - Uses `guardUser` for player hand analysis authentication
- *  - Enforces real ownership/participation verification (caller must be a
- *    participant in the hand or active staff at the hand's venue)
+ * Security & Integrity Hardening:
+ *  - Verifies caller participation strictly against `hand.player_seat_map`
+ *    (caller's `user.id` or linked `member_id` seated in THAT exact hand) or
+ *    active `SUPERVISOR_ROLES` staff at `hand.venue_id`.
+ *  - Scrubs all unshown (`mucked` / folded) opponent hole cards from AI prompt
+ *    inputs and player-facing responses so players never leak opponent RFID cards.
  *  - Returns an honest HTTP 501 `NOT_CONFIGURED` response unless a real AI
- *    analysis service endpoint and API key are configured
- *  - Applies `LIMITS.ai` and sets `Cache-Control: private, no-store`
+ *    analysis service endpoint and API key are configured.
+ *  - Applies `LIMITS.ai` and sets `Cache-Control: private, no-store`.
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { guardUser, verifyStaffSession } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
-import { guardUser } from '../../../../src/lib/commander/auth';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { resolveHandAccess, scrubHandForPlayer } from './index';
 
 let _supabase = null;
 function getSupabase() {
@@ -24,35 +27,6 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
-}
-
-function isHandParticipant(hand, userId) {
-  const uid = String(userId);
-  if (hand.player_id && String(hand.player_id) === uid) return true;
-  if (hand.user_id && String(hand.user_id) === uid) return true;
-  if (hand.recorded_by && String(hand.recorded_by) === uid) return true;
-  if (Array.isArray(hand.player_ids) && hand.player_ids.some((pid) => String(pid) === uid)) {
-    return true;
-  }
-  const seatCandidates = Array.isArray(hand.players)
-    ? hand.players
-    : Array.isArray(hand?.player_cards?.seats)
-      ? hand.player_cards.seats
-      : Array.isArray(hand?.player_cards)
-        ? hand.player_cards
-        : [];
-  if (
-    seatCandidates.some(
-      (p) =>
-        p &&
-        (String(p.player_id || '') === uid ||
-          String(p.user_id || '') === uid ||
-          String(p.id || '') === uid)
-    )
-  ) {
-    return true;
-  }
-  return false;
 }
 
 async function isVenueStaffForHand(supabase, venueId, userId) {
@@ -138,9 +112,6 @@ export default async function handler(req, res) {
 
     if (!applyRateLimit(req, res, LIMITS.ai)) return;
 
-    const user = await guardUser(req, res);
-    if (!user) return;
-
     const { handId } = req.query;
     if (!handId) {
       return res.status(400).json({
@@ -148,6 +119,11 @@ export default async function handler(req, res) {
         error: { code: 'VALIDATION_ERROR', message: 'Hand ID Required' },
       });
     }
+
+    const staffCheck = req.headers?.['x-staff-session'] ? await verifyStaffSession(req) : null;
+    const hasVerifiedStaff = Boolean(staffCheck && !staffCheck.error && staffCheck.staff);
+    const authedUser = hasVerifiedStaff ? null : await guardUser(req, res);
+    if (!hasVerifiedStaff && !authedUser) return;
 
     try {
       const supabase = getSupabase();
@@ -165,19 +141,33 @@ export default async function handler(req, res) {
         });
       }
 
-      // Real ownership / participation check (prevent IDOR across players/venues)
-      const authorized =
-        isHandParticipant(hand, user.id) ||
-        (await isVenueStaffForHand(supabase, hand.venue_id, user.id));
-
-      if (!authorized) {
+      const access = await resolveHandAccess(req, res, supabase, hand);
+      if (access.responseSent) return;
+      if (!access.authorized) {
         return res.status(403).json({
           success: false,
           error: { code: 'FORBIDDEN', message: 'Not Authorized To Analyze This Hand' },
         });
       }
 
-      // Enforce venue's configured anti-cheating RFID/stream broadcast delay (default 15m) for non-staff viewers
+      // Scrub unshown/mucked/folded opponent hole cards before sending to AI or returning
+      const safeHand = access.isSupervisor
+        ? hand
+        : (() => {
+            const scrubbed = scrubHandForPlayer(hand, access.callerSeats);
+            const copy = { ...scrubbed };
+            if (copy.player_seat_map && typeof copy.player_seat_map === 'object') {
+              const ownSeats = Array.from(access.callerSeats);
+              copy.player_seat_map = access.user?.id && ownSeats.length > 0
+                ? { [access.user.id]: ownSeats[0] }
+                : {};
+            }
+            return copy;
+          })();
+
+      const viewerUserId = access.user?.id || authedUser?.id || null;
+
+      // Enforce venue's configured anti-cheating RFID/stream broadcast delay (default 15m, range 5..120m) for non-staff viewers
       let configuredDelayMinutes = 15;
       if (hand.venue_id) {
         try {
@@ -202,18 +192,20 @@ export default async function handler(req, res) {
       const isRfidHand = Boolean(hand?.rfid_captured || hand?.player_cards?.source || explicitEmbargoIso);
 
       let embargoMs = NaN;
-      if (isRfidHand && ingestedIso) {
+      if (explicitEmbargoIso) {
+        embargoMs = new Date(explicitEmbargoIso).getTime();
+      }
+      if (!Number.isFinite(embargoMs) && isRfidHand && ingestedIso) {
         const baseMs = new Date(ingestedIso).getTime();
         if (Number.isFinite(baseMs)) {
           embargoMs = baseMs + configuredDelayMinutes * 60_000;
         }
       }
-      if (!Number.isFinite(embargoMs) && explicitEmbargoIso) {
-        embargoMs = new Date(explicitEmbargoIso).getTime();
-      }
 
-      if (Number.isFinite(embargoMs) && embargoMs > Date.now()) {
-        const isStaff = await isVenueStaffForHand(supabase, hand.venue_id, user.id);
+      if (Number.isFinite(embargoMs) && embargoMs > Date.now() && !access.isSupervisor && !hasVerifiedStaff) {
+        const isStaff = viewerUserId
+          ? await isVenueStaffForHand(supabase, hand.venue_id, viewerUserId)
+          : false;
         if (!isStaff) {
           return res.status(403).json({
             success: false,
@@ -227,7 +219,7 @@ export default async function handler(req, res) {
         }
       }
 
-      // 1. Primary custom GodMode analysis service when configured
+      // 1. Primary custom GodMode analysis service when configured (always passing scrubbed safeHand!)
       const analysisEndpoint = process.env.GODMODE_ANALYSIS_API_URL;
       const godmodeKey = process.env.GODMODE_API_KEY || process.env.OPENAI_API_KEY;
       if (analysisEndpoint && godmodeKey) {
@@ -238,9 +230,10 @@ export default async function handler(req, res) {
             Authorization: `Bearer ${godmodeKey}`,
           },
           body: JSON.stringify({
-            hand_id: hand.id,
-            user_id: user.id,
-            hand,
+            hand_id: safeHand.id,
+            user_id: viewerUserId,
+            player_seat: access.callerSeats.size > 0 ? Array.from(access.callerSeats)[0] : null,
+            hand: safeHand,
           }),
           signal: AbortSignal.timeout(15_000),
         });
@@ -277,12 +270,13 @@ export default async function handler(req, res) {
               {
                 role: 'user',
                 content: JSON.stringify({
-                  game_type: hand.game_type,
-                  stakes: hand.stakes,
-                  pot_size: hand.pot_size,
-                  board: hand.board || hand.board_cards,
-                  actions: hand.actions,
-                  winner: hand.winner_name,
+                  game_type: safeHand.game_type,
+                  stakes: safeHand.stakes,
+                  pot_size: safeHand.pot_size,
+                  board: safeHand.board || safeHand.board_cards,
+                  actions: safeHand.actions,
+                  player_cards: safeHand.player_cards,
+                  winner: safeHand.winner_name,
                 }),
               },
             ],
@@ -293,7 +287,7 @@ export default async function handler(req, res) {
             return res.status(200).json({
               success: true,
               data: {
-                hand_id: hand.id,
+                hand_id: safeHand.id,
                 analysis_engine: 'openai_gto_coach_v1',
                 ...parsed,
                 analyzed_at: new Date().toISOString(),
@@ -305,8 +299,8 @@ export default async function handler(req, res) {
         }
       }
 
-      // 3. When explicit live-LLM enforcement is requested (`?require_ai=1`) and no AI provider is configured, return honest 501
-      if (req.query?.require_ai === '1') {
+      // 3. Honest 501 when no live AI provider is configured unless deterministic fallback is explicitly requested (?allow_deterministic=1)
+      if (req.query?.allow_deterministic !== '1') {
         return res.status(501).json({
           success: false,
           error: {
@@ -316,10 +310,9 @@ export default async function handler(req, res) {
         });
       }
 
-      // 4. Deterministic street/pot-math analyzer so players never hit a dead 501 stub
       return res.status(200).json({
         success: true,
-        data: buildDeterministicHandAnalysis(hand, user.id),
+        data: buildDeterministicHandAnalysis(safeHand, viewerUserId),
       });
     } catch (error) {
       console.warn('Analyze API error:', error?.message || error);

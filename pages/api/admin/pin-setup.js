@@ -21,6 +21,7 @@
  * Body: { pin: string, current_pin?: string }
  * Returns: 200 on success, 400/401/403/409/429/500 on auth/validation errors
  */
+import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { verifyPinSession, readSessionCookieFromHeader } from '../../../src/lib/auth/pinSession.js';
@@ -106,10 +107,46 @@ async function resolveAdminEligibility(supabase, user) {
   return { eligible: false, isPlatformAdmin: false };
 }
 
-async function sha256Hex(input) {
-  const enc = new TextEncoder();
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(input)));
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+function resolveAdminPinPepper(env = process.env) {
+  const pepper = String(
+    env?.COMMANDER_ADMIN_PIN_PEPPER
+      || env?.COMMANDER_PIN_SESSION_SECRET
+      || env?.COMMANDER_STAFF_SESSION_SECRET
+      || env?.SUPABASE_JWT_SECRET
+      || ''
+  ).trim();
+  if (!pepper) {
+    const err = new Error('Admin PIN server pepper is not configured');
+    err.code = 'ADMIN_PIN_PEPPER_MISSING';
+    throw err;
+  }
+  return pepper;
+}
+
+export function deriveAdminPinScryptHash(userId, pin, env = process.env) {
+  const pepper = resolveAdminPinPepper(env);
+  return crypto
+    .scryptSync(String(pin), `${String(userId)}:${pepper}`, 32)
+    .toString('hex');
+}
+
+export function deriveLegacyAdminPinSha256(userId, pin) {
+  return crypto
+    .createHash('sha256')
+    .update(`${String(userId)}:${String(pin)}`, 'utf8')
+    .digest('hex');
+}
+
+function timingSafeHexMatch(storedHex, candidateHex) {
+  if (typeof storedHex !== 'string' || typeof candidateHex !== 'string') return false;
+  if (storedHex.length !== 64 || candidateHex.length !== 64) return false;
+  try {
+    const a = Buffer.from(storedHex, 'hex');
+    const b = Buffer.from(candidateHex, 'hex');
+    return a.length === 32 && b.length === 32 && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
 }
 
 export default async function handler(req, res) {
@@ -160,7 +197,7 @@ export default async function handler(req, res) {
   // Check whether this user already has an enrolled Admin PIN.
   const { data: existingPin, error: existingPinErr } = await supabase
     .from('commander_admin_pins')
-    .select('user_id, locked_until')
+    .select('user_id, pin_hash, locked_until')
     .eq('user_id', user.id)
     .maybeSingle();
 
@@ -195,10 +232,15 @@ export default async function handler(req, res) {
         });
       }
 
-      const currentPinHash = await sha256Hex(`${user.id}:${current_pin}`);
+      const currentScryptHash = deriveAdminPinScryptHash(user.id, current_pin);
+      const currentLegacyHash = deriveLegacyAdminPinSha256(user.id, current_pin);
+      const useLegacyHash = existingPin.pin_hash
+        && timingSafeHexMatch(existingPin.pin_hash, currentLegacyHash);
+      const hashToVerify = useLegacyHash ? currentLegacyHash : currentScryptHash;
+
       const { data: verified, error: verifyErr } = await supabase.rpc(
         'verify_commander_admin_pin',
-        { p_user_id: user.id, p_pin_hash: currentPinHash }
+        { p_user_id: user.id, p_pin_hash: hashToVerify }
       );
 
       if (verifyErr) {
@@ -224,7 +266,7 @@ export default async function handler(req, res) {
     }
   }
 
-  const pinHash = await sha256Hex(`${user.id}:${pin}`);
+  const pinHash = deriveAdminPinScryptHash(user.id, pin);
 
   const { error: rpcErr } = await supabase.rpc('set_commander_admin_pin', {
     p_user_id: user.id,
@@ -238,7 +280,11 @@ export default async function handler(req, res) {
 
     return res.status(200).json({ ok: true, is_platform_admin: isPlatformAdmin });
   } catch (err) {
-    if (err instanceof ServiceRoleKeyMissingError || err?.code === 'SERVICE_ROLE_KEY_MISSING') {
+    if (
+      err instanceof ServiceRoleKeyMissingError
+      || err?.code === 'SERVICE_ROLE_KEY_MISSING'
+      || err?.code === 'ADMIN_PIN_PEPPER_MISSING'
+    ) {
       return res.status(503).json({
         success: false,
         error: 'Service Temporarily Unavailable',

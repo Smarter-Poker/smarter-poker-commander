@@ -158,6 +158,72 @@ function timingSafeHexEqual(a, b) {
   }
 }
 
+export const TV_PAIR_SECRET_COOKIE_PREFIX = 'cc_tvpair_';
+
+function tvPairSecretCookieName(code) {
+  return `${TV_PAIR_SECRET_COOKIE_PREFIX}${normalizePairCode(code)}`;
+}
+
+function appendSetCookieHeader(res, cookieStr) {
+  if (!res || typeof res.setHeader !== 'function') return;
+  const prev = typeof res.getHeader === 'function' ? res.getHeader('Set-Cookie') : undefined;
+  const list = Array.isArray(prev) ? prev : (prev ? [String(prev)] : []);
+  res.setHeader('Set-Cookie', [...list, cookieStr]);
+}
+
+function setTvPairSecretCookie(req, res, code, pollSecret, maxAgeSec = 900) {
+  const cleanCode = normalizePairCode(code);
+  if (!cleanCode) return;
+  const proto = String(req?.headers?.['x-forwarded-proto'] || '').toLowerCase();
+  const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').toLowerCase();
+  const secure = proto.includes('https') || host.endsWith('.smarter.poker') || host === 'smarter.poker';
+  const parts = [
+    `${tvPairSecretCookieName(cleanCode)}=${encodeURIComponent(String(pollSecret || ''))}`,
+    'Path=/api',
+    `Max-Age=${Math.max(0, Math.floor(Number(maxAgeSec) || 0))}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    ...(secure ? ['Secure'] : []),
+  ];
+  appendSetCookieHeader(res, parts.join('; '));
+}
+
+export function readTvPairPollSecret(req, code, body = null) {
+  const headerVal = req?.headers?.['x-tv-poll-secret'];
+  if (typeof headerVal === 'string' && headerVal.trim()) return headerVal.trim();
+  if (body && typeof body.poll_secret === 'string' && body.poll_secret.trim()) {
+    return body.poll_secret.trim();
+  }
+  if (typeof req?.query?.poll_secret === 'string' && req.query.poll_secret.trim()) {
+    return req.query.poll_secret.trim();
+  }
+  const cookieName = tvPairSecretCookieName(code);
+  if (req?.cookies && typeof req.cookies[cookieName] === 'string' && req.cookies[cookieName].trim()) {
+    try {
+      return decodeURIComponent(req.cookies[cookieName].trim());
+    } catch {
+      return req.cookies[cookieName].trim();
+    }
+  }
+  const rawCookie = req?.headers?.cookie;
+  if (typeof rawCookie === 'string' && rawCookie.includes(cookieName)) {
+    for (const part of rawCookie.split(';')) {
+      const trimmed = part.trim();
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      if (trimmed.slice(0, eq).trim() === cookieName) {
+        const val = trimmed.slice(eq + 1).trim();
+        try {
+          return decodeURIComponent(val);
+        } catch {
+          return val;
+        }
+      }
+    }
+  }
+  return '';
+}
+
 export function extractClientIp(req) {
   // The limiter's rule: x-real-ip, else the rightmost forwarded hop. The
   // leftmost X-Forwarded-For value is whatever the caller wrote, and a TV
@@ -270,6 +336,7 @@ async function upsertPairedTvRow({
   textScale,
   pairCode,
   pairedAt,
+  pollSecretHash,
   telemetry,
   pairingId,
   markOnline,
@@ -364,6 +431,7 @@ async function upsertPairedTvRow({
     if (pairingId) baseCfg.pairing_id = pairingId;
     if (pairCode) baseCfg.pair_code = pairCode;
     if (pairedAt) baseCfg.paired_at = pairedAt;
+    if (pollSecretHash) baseCfg.poll_secret_hash = pollSecretHash;
     if (safeRotationDeg !== undefined) {
       baseCfg.rotation_deg = safeRotationDeg;
       if (safeRotationDeg === 90 || safeRotationDeg === 270) baseCfg.orientation = 'portrait';
@@ -410,6 +478,7 @@ async function upsertPairedTvRow({
   if (pairingId) nextCfg.pairing_id = pairingId;
   if (pairCode) nextCfg.pair_code = pairCode;
   if (pairedAt) nextCfg.paired_at = pairedAt;
+  if (pollSecretHash) nextCfg.poll_secret_hash = pollSecretHash;
   if (safeRotationDeg !== undefined) {
     nextCfg.rotation_deg = safeRotationDeg;
     if (safeRotationDeg === 90 || safeRotationDeg === 270) nextCfg.orientation = 'portrait';
@@ -561,7 +630,10 @@ async function handleAnnounce(req, res, body) {
   const orientation = sanitizePairOrientation(body.orientation);
   const networkHash = computeNetworkHash(req);
 
-  const pollSecret = crypto.randomBytes(32).toString('base64url');
+  const clientPollSecret = typeof body.poll_secret === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(body.poll_secret.trim())
+    ? body.poll_secret.trim()
+    : '';
+  const pollSecret = clientPollSecret || crypto.randomBytes(32).toString('base64url');
   const secretHash = sha256Hex(pollSecret);
   const beaconSource = body.source === 'tv_short' ? 'tv_short' : 'pair_screen';
   const preferredCode = body.preferred_code !== undefined && body.preferred_code !== null && body.preferred_code !== ''
@@ -588,6 +660,26 @@ async function handleAnnounce(req, res, body) {
   // discovers Fire TV Sticks and native Kiosk APKs automatically, refresh an
   // existing tv_short beacon for the same device or insert a new one cleanly.
   if (preferredCode) {
+    const { data: claimedMatch, error: claimedErr } = await supabase
+      .from('commander_table_displays')
+      .select('id')
+      .eq('config->>pair_code', preferredCode)
+      .not('venue_id', 'is', null)
+      .limit(1);
+    if (claimedErr) {
+      console.warn('[displays/pair] announce claimed code check error:', claimedErr.message || claimedErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Could Not Start TV Pairing Session' },
+      });
+    }
+    if (Array.isArray(claimedMatch) && claimedMatch.length > 0) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'CODE_IN_USE', message: 'Pairing Code Is Already Active - Generate A New Code' },
+      });
+    }
+
     const rowDeviceId = pendingDeviceId(preferredCode);
     const { data: existingBeacon, error: exErr } = await supabase
       .from('commander_table_displays')
@@ -607,6 +699,12 @@ async function handleAnnounce(req, res, body) {
       const exCfg = existingBeacon.config && typeof existingBeacon.config === 'object' ? existingBeacon.config : {};
       const exExpMs = exCfg.expires_at ? Date.parse(exCfg.expires_at) : 0;
       const isExpired = !Number.isFinite(exExpMs) || exExpMs <= nowMs;
+      const presentedSecret = readTvPairPollSecret(req, preferredCode, body);
+      const ownsExistingSecret = Boolean(
+        presentedSecret
+        && exCfg.secret_hash
+        && timingSafeHexEqual(sha256Hex(presentedSecret), exCfg.secret_hash)
+      );
       if (isExpired) {
         const { error: delExpErr } = await supabase
           .from('commander_table_displays')
@@ -619,6 +717,7 @@ async function handleAnnounce(req, res, body) {
         beaconSource === 'tv_short'
         && exCfg.source === 'tv_short'
         && exCfg.claimed !== true
+        && ownsExistingSecret
         && String(exCfg.requested_venue_id ?? null) === String(verifiedVenueId)
         && (!exCfg.preferred_device_id || exCfg.preferred_device_id === preferredDeviceId)
       ) {
@@ -637,11 +736,13 @@ async function handleAnnounce(req, res, body) {
         if (refreshErr) {
           console.warn('[displays/pair] announce tv_short refresh warning:', refreshErr.message || refreshErr);
         }
+        setTvPairSecretCookie(req, res, preferredCode, presentedSecret);
         return res.status(200).json({
           success: true,
           data: {
             code: preferredCode,
             formatted_code: formatPairCode(preferredCode),
+            poll_secret: presentedSecret,
             expires_at: expiresAt,
             tv_brand: refreshedCfg.tv_brand,
             discoverable_by_network: Boolean(refreshedCfg.network_hash),
@@ -701,12 +802,13 @@ async function handleAnnounce(req, res, body) {
       });
     }
 
+    setTvPairSecretCookie(req, res, preferredCode, pollSecret);
     return res.status(201).json({
       success: true,
       data: {
         code: preferredCode,
         formatted_code: formatPairCode(preferredCode),
-        ...(beaconSource === 'tv_short' ? {} : { poll_secret: pollSecret }),
+        poll_secret: pollSecret,
         expires_at: expiresAt,
         tv_brand: tvBrand,
         discoverable_by_network: Boolean(networkHash),
@@ -769,6 +871,7 @@ async function handleAnnounce(req, res, body) {
     });
   }
 
+  setTvPairSecretCookie(req, res, createdCode, pollSecret);
   return res.status(201).json({
     success: true,
     data: {
@@ -1047,6 +1150,7 @@ async function handleClaim(req, res, body) {
     // so Fire TV Sticks / native Kiosk APKs waiting on /tv launch seamlessly.
     pairCode: isTvShortBeacon ? code : undefined,
     pairedAt: isTvShortBeacon ? nowIso : undefined,
+    pollSecretHash: isTvShortBeacon ? (cfg.secret_hash || null) : undefined,
     telemetry,
     pairingId,
     markOnline: true,
@@ -1130,6 +1234,7 @@ async function handleClaim(req, res, body) {
     );
   } catch { /* non-fatal audit warning */ }
 
+  setTvPairSecretCookie(req, res, code, '', 0);
   return res.status(200).json({
     success: true,
     data: {
@@ -1760,7 +1865,13 @@ async function handleClaimPost(req, res, staff) {
     // for /commander/displays/pair TVs, credential delivery is protected by the
     // 256-bit poll_secret on POST action:'poll' so an unauthenticated GET cannot
     // race and steal a second credential.
-    ...(useBeaconSecretHandoff ? {} : { pair_code: code, paired_at: nowIso }),
+    ...(useBeaconSecretHandoff
+      ? {}
+      : {
+          pair_code: code,
+          paired_at: nowIso,
+          ...(waitingBeacon?.cfg?.secret_hash ? { poll_secret_hash: waitingBeacon.cfg.secret_hash } : {}),
+        }),
     rotation_deg: body.rotation_deg !== undefined ? normalizeTvRotation(rotDeg) : (inheritedCfg.rotation_deg ?? normalizeTvRotation(rotDeg)),
     overscan_pct: body.overscan_pct !== undefined ? overscanPct : (inheritedCfg.overscan_pct ?? overscanPct),
     ...(safeTextScale !== undefined ? { text_scale: safeTextScale } : {}),
@@ -1989,6 +2100,26 @@ async function handlePollGet(req, res) {
     return res.status(200).json({ success: true, data: { paired: false } });
   }
 
+  // H-35: Require the TV's 256-bit poll_secret (HttpOnly cookie or x-tv-poll-secret nonce)
+  // verified in constant time against poll_secret_hash BEFORE burning pair_code or minting
+  // a device_credential so a remote attacker polling 6-char codes cannot hijack the TV token.
+  const pollSecret = readTvPairPollSecret(req, code, null);
+  const expectedSecretHash = typeof cfg.poll_secret_hash === 'string' ? cfg.poll_secret_hash : '';
+  if (
+    expectedSecretHash
+    && (
+      !pollSecret
+      || pollSecret.length < 16
+      || pollSecret.length > 128
+      || !timingSafeHexEqual(sha256Hex(pollSecret), expectedSecretHash)
+    )
+  ) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'INVALID_POLL_SECRET', message: 'Valid Pairing Poll Secret Is Required' },
+    });
+  }
+
   // Read venue's current credential version before burning the single-use code.
   const verState = await readDeviceCredentialVersion(getSupabase(), row.venue_id);
   if (verState.error) {
@@ -2006,6 +2137,7 @@ async function handlePollGet(req, res) {
   // poll requests can never race and mint two credentials from one code.
   const burnedCfg = { ...cfg };
   delete burnedCfg.pair_code;
+  delete burnedCfg.poll_secret_hash;
   burnedCfg.claimed_at = issuedIso;
 
   const { data: burnedRow, error: burnErr } = await getSupabase()
@@ -2036,6 +2168,7 @@ async function handlePollGet(req, res) {
   });
   const expiresAt = new Date(issuedAt + DEVICE_CREDENTIAL_TTL_MS).toISOString();
 
+  setTvPairSecretCookie(req, res, code, '', 0);
   return res.status(200).json({
     success: true,
     data: {

@@ -43,7 +43,6 @@ import {
   normalizeFreerollSettings,
 } from '../../../../src/lib/commander/freerollTemplates';
 import { normalizeFreerollLang, tFreeroll } from '../../../../src/lib/commander/freerollBilingual';
-import { serializeJsonLd } from '../../../../src/lib/commander/jsonLd';
 import useClientNow, { formatClientDateTime } from '../../../../src/hooks/useClientNow';
 
 function formatMoney(val) {
@@ -374,6 +373,15 @@ function normalizePublicStandings(raw) {
     bubble,
     recentQualifiers,
   };
+}
+
+export function serializeJsonLd(value) {
+  return JSON.stringify(value ?? null)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 export default function PublicFreerollStandingsPage() {

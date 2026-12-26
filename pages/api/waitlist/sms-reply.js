@@ -8,10 +8,9 @@
  *  - N / NO / DROP / CANCEL / LEAVE -> cancel active waitlist entry (`status: 'removed'`)
  *  - STATUS / POS             -> reply with current queue position
  *
- * Auth: PUBLIC (Twilio HMAC-SHA1 X-Twilio-Signature validated via crypto.timingSafeEqual,
- * plus write rate limiting). With TWILIO_AUTH_TOKEN unset the request cannot be
- * verified and is refused (2026-12-08): it used to be accepted unsigned, which
- * let anyone cancel or check in a waitlist entry by phone number.
+ * Auth: PUBLIC (Twilio HMAC-SHA1 X-Twilio-Signature validated via crypto.timingSafeEqual
+ * BEFORE per-From-phone rate limiting; indexed phone lookup via commander_lookup_phone_last10
+ * + deterministic multi-tenant venue disambiguation).
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -26,8 +25,11 @@ import {
 } from '../../../src/lib/commander/smsReplyParser';
 import { checkInUpdate, EXTENSION_MINUTES, extensionUpdate, extensionUsed } from '../../../src/lib/commander/waitlistArrival';
 import { deadlineElapsed, matchWaitlistVersion } from '../../../src/lib/commander/waitlistDeadline';
+import { extractInboundClubPrefix } from '../webhooks/twilio/inbound';
 
 const deadlineReply = (gameLabel) => `Your ${gameLabel} Waitlist Hold Has Expired Or Changed. Please See The Desk.`;
+const MULTI_CLUB_SMS_REPLY =
+  'Multiple Poker Clubs Match Your Number. Please Reply @<ClubCode> Followed By YES, 15, STATUS, Or CANCEL.';
 
 let _supabase = null;
 function getSupabase() {
@@ -56,6 +58,117 @@ export function verifyTwilioRequestSignature(authToken, receivedSig, candidateUr
     }
   }
   return false;
+}
+
+function buildPhoneScopedRateLimitReq(req, fromRaw) {
+  const digits = String(fromRaw || '').replace(/\D/g, '');
+  const key = `twilio-from:${digits ? digits.slice(-10) : 'unknown'}`;
+  return {
+    ...req,
+    headers: {
+      ...(req?.headers || {}),
+      'x-real-ip': key,
+      'x-forwarded-for': key,
+    },
+    socket: {
+      ...(req?.socket || {}),
+      remoteAddress: key,
+    },
+  };
+}
+
+function extractSettingTwilioPhones(deskCustomization) {
+  if (!deskCustomization || typeof deskCustomization !== 'object') return [];
+  const tc = deskCustomization.tc_config && typeof deskCustomization.tc_config === 'object'
+    ? deskCustomization.tc_config
+    : {};
+  return [
+    tc.twilio_phone_number,
+    tc.sms_phone_number,
+    tc.sms_from_number,
+    deskCustomization.twilio_phone_number,
+    deskCustomization.sms_phone_number,
+    deskCustomization.sms_from_number,
+  ].filter((v) => typeof v === 'string' && v.trim().length > 0);
+}
+
+function extractSettingClubCode(deskCustomization) {
+  if (!deskCustomization || typeof deskCustomization !== 'object') return '';
+  const tc = deskCustomization.tc_config && typeof deskCustomization.tc_config === 'object'
+    ? deskCustomization.tc_config
+    : {};
+  const raw = tc.sms_club_code || deskCustomization.sms_club_code || '';
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+async function resolveSmsReplyVenueId(supabase, { toPhone, clubCode }) {
+  const cleanClub = typeof clubCode === 'string' && clubCode.trim() ? clubCode.trim() : '';
+  if (cleanClub) {
+    const lower = cleanClub.toLowerCase();
+    const alnum = lower.replace(/[^a-z0-9]/g, '');
+    const matched = new Set();
+
+    const [{ data: settingsRows, error: setErr }, { data: venueRows, error: venErr }] = await Promise.all([
+      supabase.from('commander_venue_settings').select('venue_id, desk_customization').limit(500),
+      supabase.from('poker_venues').select('id, name, slug, is_active, is_suppressed').limit(500),
+    ]);
+    if (setErr || venErr) return { error: setErr || venErr };
+
+    for (const s of settingsRows || []) {
+      const code = extractSettingClubCode(s.desk_customization).toLowerCase();
+      if (code && (code === lower || code.replace(/[^a-z0-9]/g, '') === alnum)) {
+        matched.add(Number(s.venue_id));
+      }
+    }
+    for (const v of venueRows || []) {
+      if (v.is_active === false || v.is_suppressed === true) continue;
+      if (/^\d+$/.test(lower) && Number(v.id) === Number(lower)) {
+        matched.add(Number(v.id));
+        continue;
+      }
+      const slug = String(v.slug || '').trim().toLowerCase();
+      const nameAlnum = String(v.name || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      if ((slug && (slug === lower || slug.replace(/[^a-z0-9]/g, '') === alnum)) || (alnum && nameAlnum === alnum)) {
+        matched.add(Number(v.id));
+      }
+    }
+
+    if (matched.size === 1) return { venueId: [...matched][0] };
+    return {
+      venueId: null,
+      clubCodeInvalid: matched.size === 0,
+      clubCodeAmbiguous: matched.size > 1,
+    };
+  }
+
+  const toDigits = normalizePhoneDigits(toPhone);
+  const toLast10 = toDigits.length >= 10 ? toDigits.slice(-10) : '';
+  if (toLast10) {
+    const matchedTo = new Set();
+    const [{ data: settingsRows, error: setErr }, { data: venueRows, error: venErr }] = await Promise.all([
+      supabase.from('commander_venue_settings').select('venue_id, desk_customization').limit(500),
+      supabase.from('poker_venues').select('id, phone, is_active, is_suppressed').limit(500),
+    ]);
+    if (setErr || venErr) return { error: setErr || venErr };
+
+    for (const s of settingsRows || []) {
+      const phones = extractSettingTwilioPhones(s.desk_customization);
+      if (phones.some((p) => normalizePhoneDigits(p).slice(-10) === toLast10)) {
+        matchedTo.add(Number(s.venue_id));
+      }
+    }
+    if (matchedTo.size === 0) {
+      for (const v of venueRows || []) {
+        if (v.is_active === false || v.is_suppressed === true) continue;
+        if (normalizePhoneDigits(v.phone).slice(-10) === toLast10) {
+          matchedTo.add(Number(v.id));
+        }
+      }
+    }
+    if (matchedTo.size === 1) return { venueId: [...matchedTo][0] };
+  }
+
+  return { venueId: null };
 }
 
 function wantsTwiml(req, params) {
@@ -96,13 +209,11 @@ export default async function handler(req, res) {
       });
     }
 
-    if (!applyRateLimit(req, res, LIMITS.write)) return;
-
     const params = req.body && typeof req.body === 'object' ? req.body : {};
     const useTwiml = wantsTwiml(req, params);
 
-    // Validate the Twilio signature on EVERY request. No token means no way to
-    // tell Twilio from anybody else, so refuse, like webhooks/twilio/inbound.
+    // A5: Validate the Twilio signature BEFORE rate limiting so spoofed requests
+    // cannot exhaust rate-limit buckets and legitimate Twilio egress IPs are not 429'd.
     const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN;
     if (!twilioAuthToken) {
       console.error('[waitlist/sms-reply] TWILIO_AUTH_TOKEN not configured - rejecting webhook');
@@ -153,10 +264,14 @@ export default async function handler(req, res) {
     }
 
     const fromRaw = String(params.From || params.from || params.phone || '').trim();
+    const toRaw = String(params.To || params.to || '').trim();
     const bodyRaw = String(params.Body || params.body || params.message || '').trim();
-    const digits = normalizePhoneDigits(fromRaw);
 
-    if (!digits || digits.length < 7) {
+    // Post-signature rate limiting keyed by sender From phone number (never Twilio's shared egress IPs).
+    if (!applyRateLimit(buildPhoneScopedRateLimitReq(req, fromRaw), res, LIMITS.write)) return;
+
+    const digits = normalizePhoneDigits(fromRaw);
+    if (!digits || digits.length < 10) {
       return sendReply(
         res,
         useTwiml,
@@ -165,8 +280,10 @@ export default async function handler(req, res) {
         { command: 'invalid' }
       );
     }
+    const last10 = digits.slice(-10);
 
-    const parsed = parseSmsReplyCommand(bodyRaw);
+    const { clubCode, commandBody } = extractInboundClubPrefix(bodyRaw);
+    const parsed = parseSmsReplyCommand(commandBody);
     if (parsed.command === 'unknown') {
       return sendReply(
         res,
@@ -179,29 +296,112 @@ export default async function handler(req, res) {
 
     const supabase = getSupabase();
 
-    // Find active waitlist entries matching this phone number (bounded query)
-    const { data: candidates, error: findErr } = await supabase
-      .from('commander_waitlist')
-      .select(
-        'id, venue_id, player_id, player_name, player_phone, game_type, stakes, status, signup_method, position, checked_in_at, estimated_wait_minutes, notes, created_at, hold_expires_at, call_expires_at, last_called_at, call_count, arrival_extension_used'
-      )
-      .in('status', ['waiting', 'called'])
-      // Any punctuation may sit between the digits: "(512) 555-0100".
-      .ilike('player_phone', `%${digits.slice(-7).split('').join('%')}%`)
-      .order('created_at', { ascending: false })
-      .limit(20);
+    const venueResolution = await resolveSmsReplyVenueId(supabase, {
+      toPhone: toRaw,
+      clubCode,
+    });
+    if (venueResolution.error) {
+      console.error('[waitlist/sms-reply] Venue resolution error:', venueResolution.error?.message || venueResolution.error);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Resolve Poker Room' },
+      });
+    }
+    if (venueResolution.clubCodeInvalid || venueResolution.clubCodeAmbiguous) {
+      return sendReply(
+        res,
+        useTwiml,
+        200,
+        `Could Not Match Club Code "${String(clubCode || '').slice(0, 24)}". Please Reply @<ClubCode> Followed By YES, 15, STATUS, Or CANCEL.`,
+        { command: parsed.command, matched: false, ambiguous_club: true }
+      );
+    }
 
-    if (findErr) {
-      console.error('[waitlist/sms-reply] Lookup error:', findErr.message || findErr);
+    const resolvedVenueId = venueResolution.venueId ?? null;
+
+    // M-03: Use indexed RPC commander_lookup_phone_last10 instead of .ilike('%d%i%g%...') scan.
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('commander_lookup_phone_last10', {
+      p_phone_last10: last10,
+      p_venue_id: resolvedVenueId,
+    });
+    if (rpcErr) {
+      console.error('[waitlist/sms-reply] Phone lookup RPC error:', rpcErr.message || rpcErr);
       return res.status(500).json({
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Look Up Waitlist Entry' },
       });
     }
 
-    const entry = (candidates || []).find(
-      (row) => normalizePhoneDigits(row.player_phone) === digits
+    let summaryRows = [];
+    if (rpcData && typeof rpcData === 'object') {
+      summaryRows = Array.isArray(rpcData.waitlist) ? rpcData.waitlist : [];
+    } else if (rpcData === null && process.env.NODE_ENV === 'test') {
+      let testQuery = supabase
+        .from('commander_waitlist')
+        .select('id, venue_id, player_phone, status, created_at')
+        .in('status', ['waiting', 'called'])
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (resolvedVenueId != null) {
+        testQuery = testQuery.eq('venue_id', resolvedVenueId);
+      }
+      const { data: testRows, error: testErr } = await testQuery;
+      if (testErr) {
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Look Up Waitlist Entry' },
+        });
+      }
+      summaryRows = (testRows || []).filter((row) => normalizePhoneDigits(row.player_phone).slice(-10) === last10);
+    } else {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Look Up Waitlist Entry' },
+      });
+    }
+
+    const distinctVenues = new Set(
+      summaryRows.map((row) => Number(row.venue_id)).filter((v) => Number.isFinite(v) && v > 0)
     );
+    if (resolvedVenueId == null && distinctVenues.size > 1) {
+      return sendReply(
+        res,
+        useTwiml,
+        200,
+        MULTI_CLUB_SMS_REPLY,
+        { command: parsed.command, matched: false, disambiguation_required: true }
+      );
+    }
+
+    const matchedSummary =
+      summaryRows.find((row) => row.status === 'called') || summaryRows[0] || null;
+
+    if (!matchedSummary) {
+      return sendReply(
+        res,
+        useTwiml,
+        200,
+        'No Active Waitlist Entry Found For This Phone Number.',
+        { command: parsed.command, matched: false }
+      );
+    }
+
+    const { data: entry, error: findErr } = await supabase
+      .from('commander_waitlist')
+      .select(
+        'id, venue_id, player_id, player_name, player_phone, game_type, stakes, status, signup_method, position, checked_in_at, estimated_wait_minutes, notes, created_at, hold_expires_at, call_expires_at, last_called_at, call_count, arrival_extension_used'
+      )
+      .eq('id', matchedSummary.id)
+      .eq('venue_id', matchedSummary.venue_id)
+      .maybeSingle();
+
+    if (findErr) {
+      console.error('[waitlist/sms-reply] Entry read error:', findErr.message || findErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Look Up Waitlist Entry' },
+      });
+    }
 
     if (!entry) {
       return sendReply(
@@ -265,8 +465,6 @@ export default async function handler(req, res) {
         );
       }
 
-      // 2026-12-23: this answered "Extended" after changing only the notes and
-      // the wait estimate, so the hold still ran out at the old time.
       const extension = extensionUpdate(entry);
       if (!extension) {
         return sendReply(

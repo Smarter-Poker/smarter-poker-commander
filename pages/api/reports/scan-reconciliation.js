@@ -10,10 +10,9 @@
 import { CASHIER_FAILURE_EVENT } from '../../../src/lib/commander/cashierFailureLog';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
-import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -21,6 +20,9 @@ import {
   signScanReconciliationDigest,
   buildReceiptQrSvgDataUrl,
 } from '../../../src/lib/commander/receiptVerification';
+
+const SCAN_RECONCILIATION_ROLES = Object.freeze([...MANAGER_ROLES, 'gm', 'cashier']);
+const CSV_FORMULA_PREFIX_RE = /^\s*[=+\-@\t\r]/;
 
 let _supabase = null;
 function getSupabase() {
@@ -50,6 +52,15 @@ function categorizeEventType(eventType) {
   return 'other_scans';
 }
 
+export function escapeCsvCell(val) {
+  if (val === null || val === undefined) return '';
+  const raw = String(val);
+  const safe = CSV_FORMULA_PREFIX_RE.test(raw) ? `'${raw}` : raw;
+  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== raw) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   try {
@@ -61,7 +72,7 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
-    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Scan Reconciliation Report')) return;
+    if (denyUnlessRole(res, staff, SCAN_RECONCILIATION_ROLES, 'Scan Reconciliation Report')) return;
 
     const requestedVenueId = req.query?.venue_id;
     const venueId = staff?.venue_id ?? requestedVenueId;

@@ -11,7 +11,7 @@ import { readDrawers } from '../../src/lib/commander/cashierDrawersRead';
 import { guardStaff, verifyPin } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { openPinGate, sendPinRefusal } from '../../src/lib/commander/pinGuessBudget';
-import { denyUnlessRole, SUPERVISOR_ROLES } from '../../src/lib/commander/roleGuard';
+import { denyUnlessRole, hasRole, SUPERVISOR_ROLES } from '../../src/lib/commander/roleGuard';
 import { recordStaffAction } from '../../src/lib/commander/staffAudit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -917,9 +917,26 @@ async function acknowledgeHandoff(req, res, staff) {
           error: { code: 'INVALID_PIN', message: 'Invalid Staff PIN. Please Try Again.' },
         });
       }
+      if (!hasRole(pinStaff, SUPERVISOR_ROLES)) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'SUPERVISOR_ROLE_REQUIRED',
+            message: 'Counter-Signing Shift Handoff Requires A Supervisor PIN (Owner, Manager, Floor, Or Dual Rate)',
+          },
+        });
+      }
       verifiedIncomingId = pinStaff.id;
       verifiedIncomingName = pinStaff.display_name || pinStaff.name || verifiedIncomingName || 'Floor Staff';
       countersignMethod = 'pin';
+    } else if (!hasRole(staff, SUPERVISOR_ROLES)) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'SUPERVISOR_ROLE_REQUIRED',
+          message: 'Acknowledging Shift Handoff Requires A Supervisor Role',
+        },
+      });
     }
 
     if (!verifiedIncomingName) {
@@ -929,25 +946,54 @@ async function acknowledgeHandoff(req, res, staff) {
       });
     }
 
-    // Two-Person Separation-of-Duties Guard (#16): outgoing filer cannot counter-sign their own handoff
-    if (
-      target.outgoing_staff_id
-      && verifiedIncomingId
-      && String(verifiedIncomingId) === String(target.outgoing_staff_id)
-    ) {
-      return res.status(403).json({
-        success: false,
-        error: {
-          code: 'SELF_COUNTERSIGN_FORBIDDEN',
-          message: 'Incoming Shift Counter-Signer Must Be A Different Supervisor Than The Outgoing Filer',
-        },
-      });
-    }
-
     // SH-P0-4: a duplicate Acknowledge is a 409 Conflict, checked after the PIN/Passkey
     // so the one who signed can be told so.
     if (target.status !== 'pending') {
       return await answerSignedHandoff(res, supabase, target.venue_id, handoff_id, verifiedIncomingId);
+    }
+
+    // Two-Person Separation-of-Duties Guard (#16 + prelaunchLaneA):
+    // Outgoing filer cannot counter-sign their own handoff when the room has another active supervisor.
+    const hasDistinctSessionSupervisor = Boolean(
+      (hasPin || hasWebAuthn)
+      && hasRole(staff, SUPERVISOR_ROLES)
+      && sessionStaffId
+      && verifiedIncomingId
+      && String(sessionStaffId) !== String(verifiedIncomingId)
+    );
+
+    if (
+      !hasDistinctSessionSupervisor
+      && target.outgoing_staff_id
+      && verifiedIncomingId
+      && String(verifiedIncomingId) === String(target.outgoing_staff_id)
+    ) {
+      const { data: activeSupervisors, error: supRosterErr } = await supabase
+        .from('commander_staff')
+        .select('id')
+        .eq('venue_id', target.venue_id)
+        .eq('is_active', true)
+        .in('role', SUPERVISOR_ROLES)
+        .limit(10);
+      if (supRosterErr) {
+        console.error('[shift-handoff] supervisor roster check error:', supRosterErr.message || supRosterErr);
+        return res.status(503).json({
+          success: false,
+          error: { code: 'STAFF_CHECK_UNAVAILABLE', message: 'Could Not Verify Room Supervisor Roster' },
+        });
+      }
+      const hasDistinctSupervisor = (activeSupervisors || []).some(
+        (row) => row?.id && String(row.id) !== String(target.outgoing_staff_id)
+      );
+      if (hasDistinctSupervisor) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'SELF_HANDOFF_FORBIDDEN',
+            message: 'Incoming Counter-Signing Supervisor Must Be Distinct From The Outgoing Supervisor',
+          },
+        });
+      }
     }
 
     const promoEscrowBalanceCents = await snapshotVenuePromoEscrowBalanceCents(supabase, target.venue_id);

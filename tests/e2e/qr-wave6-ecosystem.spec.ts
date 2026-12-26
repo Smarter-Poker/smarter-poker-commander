@@ -374,7 +374,8 @@ test('5. /commander/displays/cashier-customer renders 15s Paperless Digital Rece
 
   await expect(page.getByTestId('cashier-customer-qr-panel')).toBeVisible({ timeout: 10000 });
   await expect(page.getByTestId('cashier-customer-receipt-qr')).toBeVisible();
-  await expect(page.getByTestId('cashier-customer-pass-qr')).toBeVisible();
+  // C-07: Cloneable member digitalPassUrl QRs are intentionally withheld from the public cage monitor.
+  await expect(page.getByTestId('cashier-customer-pass-qr')).toHaveCount(0);
 });
 
 test('6. /commander/player/4?seat=6 locks seat 6 plaque concierge', async ({ page, context, baseURL }) => {

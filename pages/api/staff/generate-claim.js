@@ -72,6 +72,13 @@ export default async function handler(req, res) {
           error: authResult.error.message,
         });
       }
+      if (authResult.staff?.override === true) {
+        return res.status(403).json({
+          success: false,
+          code: 'OVERRIDE_NOT_PERMITTED',
+          error: 'Temporary Override Sessions Cannot Issue Staff Claim Codes',
+        });
+      }
 
       const { data: staff, error: staffErr } = await getSupabase()
         .from('commander_staff')

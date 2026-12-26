@@ -29,7 +29,7 @@ import {
   evaluateTournamentPayoutCompliance,
 } from '../../../../src/lib/commander/complianceGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 import {
   reconcileSplitTenderSettlement,
@@ -641,6 +641,17 @@ export function buildPayoutTable(tournament, pool, fieldSize) {
 async function handleGetPayouts(req, res, tournamentId, staff) {
   try {
     const { mode } = req.query;
+    const requestedView = String(req.query?.view || mode || '').trim().toLowerCase();
+    const wantsSensitiveTaxOrStaking =
+      ['tax', 'w2g', 'staking', 'action_swaps', 'swaps'].includes(requestedView)
+      || req.query?.include_tax === '1'
+      || req.query?.include_tax === 'true'
+      || req.query?.include_staking === '1'
+      || req.query?.include_staking === 'true';
+    if (wantsSensitiveTaxOrStaking && denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Viewing Tournament Tax And Staking Data')) {
+      return;
+    }
+    const canSeeTaxAndStaking = hasRole(staff, CASHIER_VIEW_ROLES);
     // Get tournament details
     const { data: tournament, error: tErr } = await getSupabase()
       .from('commander_tournaments')
@@ -780,7 +791,9 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
       calculated.forEach((slot) => {
         const matchedEntry = slot.entry_id ? entryById.get(String(slot.entry_id)) : null;
         const totalBuyin = matchedEntry ? entryBuyinCost(tournament, matchedEntry) : defaultBuyinCost;
-        slot.w2g_required = isReportable('tournament_win', Number(slot.amount || 0) - totalBuyin);
+        if (canSeeTaxAndStaking) {
+          slot.w2g_required = isReportable('tournament_win', Number(slot.amount || 0) - totalBuyin);
+        }
         // What is recorded for the finisher in this place (a deal share, a
         // hand-entered amount). The screen shows this, not the ladder.
         slot.recorded_amount = matchedEntry && !slot.is_projected && Number(matchedEntry.payout_amount) > 0
@@ -788,7 +801,9 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
           : null;
       });
 
-      const { wave5DealComparison, actionSwaps } = buildWave5GetContext(table.rows);
+      const { wave5DealComparison, actionSwaps } = canSeeTaxAndStaking
+        ? buildWave5GetContext(table.rows)
+        : { wave5DealComparison: null, actionSwaps: [] };
 
       return res.status(200).json({
         success: true,
@@ -797,7 +812,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
           prize_pool: prizePool,
           collected_pool: collectedPool,
           overlay,
-          house_fees: houseFees,
+          ...(canSeeTaxAndStaking ? { house_fees: houseFees } : {}),
           total_entries: totalEntries,
           total_rebuys: totalRebuys,
           total_addons: totalAddons,
@@ -841,6 +856,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
     );
     const payouts = sortRows(rawPayouts, [['finish_position', 'asc']]).map((p) => {
       const totalBuyin = entryBuyinCost(tournament, p);
+      if (!canSeeTaxAndStaking) return { ...p };
       return {
         ...p,
         w2g_required: isReportable('tournament_win', Number(p.payout_amount || 0) - totalBuyin),
@@ -848,7 +864,9 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
     });
 
     const defaultTable = buildPayoutTable(tournament, prizePool, totalEntries);
-    const { wave5DealComparison, actionSwaps } = buildWave5GetContext(defaultTable.rows);
+    const { wave5DealComparison, actionSwaps } = canSeeTaxAndStaking
+      ? buildWave5GetContext(defaultTable.rows)
+      : { wave5DealComparison: null, actionSwaps: [] };
 
     return res.status(200).json({
       success: true,
@@ -857,7 +875,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
         prize_pool: prizePool,
         collected_pool: collectedPool,
         overlay,
-        house_fees: houseFees,
+        ...(canSeeTaxAndStaking ? { house_fees: houseFees } : {}),
         total_entries: totalEntries,
         final_payouts: tournament.final_payouts || null,
         guaranteed: tournament.guaranteed_pool || 0,
@@ -1118,26 +1136,58 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
     }
 
     const settings = tournamentSettings(tournament);
-    const targetEventId = req.body?.target_event_id
-      || settings.target_event_id
+    const milestoneThreshold = Number(
+      settings.milestone_chip_target
+      ?? settings.satellite?.milestone_chips
+      ?? settings.milestone_chips
+      ?? settings.milestone_threshold
+      ?? settings.satellite?.milestone_threshold
+      ?? 0
+    ) || 0;
+    if (!(milestoneThreshold > 0)) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'MILESTONE_NOT_CONFIGURED',
+          message: 'Milestone Chip Threshold Is Not Configured For This Satellite',
+        },
+      });
+    }
+    const entryChips = Math.max(0, Number(entry.current_chips) || 0);
+    if (entryChips < milestoneThreshold) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'MILESTONE_NOT_REACHED',
+          message: `Entry Has ${entryChips.toLocaleString()} Chips (${milestoneThreshold.toLocaleString()} Required To Claim Milestone Seat)`,
+          current_chips: entryChips,
+          milestone_threshold: milestoneThreshold,
+        },
+      });
+    }
+
+    const configuredTargetEventId = settings.target_event_id
       || settings.satellite?.target_event_id
       || null;
+    if (
+      configuredTargetEventId
+      && req.body?.target_event_id
+      && String(req.body.target_event_id).trim() !== String(configuredTargetEventId).trim()
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'TARGET_EVENT_MISMATCH',
+          message: 'Requested Target Event Does Not Match Configured Satellite Target Event',
+        },
+      });
+    }
+    const targetEventId = configuredTargetEventId || req.body?.target_event_id || null;
     let targetEventName = String(
-      req.body?.target_event_name
-      || settings.target_event_name
+      settings.target_event_name
       || settings.satellite?.target_event_name
       || 'Target Event'
     ).trim();
-    const seatValue = Math.max(
-      0,
-      Number(
-        req.body?.seat_value
-        ?? req.body?.target_seat_cost
-        ?? settings.satellite?.seat_value
-        ?? settings.target_seat_cost
-        ?? 0
-      ) || 0
-    );
 
     let targetTournament = null;
     if (targetEventId && String(targetEventId) !== String(tournamentId)) {
@@ -1148,13 +1198,35 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
         .maybeSingle();
       if (targetLookupErr) {
         console.warn('[payout] target event lookup warning:', targetLookupErr.message || targetLookupErr);
-      } else if (targetRow && String(targetRow.venue_id) === String(tournament.venue_id)) {
+      } else if (targetRow) {
+        if (String(targetRow.venue_id) !== String(tournament.venue_id)) {
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'CROSS_VENUE_TARGET_FORBIDDEN',
+              message: 'Milestone Target Event Must Belong To The Same Venue',
+            },
+          });
+        }
         targetTournament = targetRow;
-        if (!req.body?.target_event_name && targetRow.name) {
+        if (targetRow.name) {
           targetEventName = targetRow.name;
         }
       }
     }
+
+    const authoritativeSeatValue = Math.max(
+      0,
+      Number(
+        settings.satellite?.seat_value
+        ?? settings.target_seat_cost
+        ?? settings.seat_value
+        ?? (targetTournament
+          ? (Number(targetTournament.buyin_amount) || 0) + (Number(targetTournament.buyin_fee) || 0)
+          : 0)
+      ) || 0
+    );
+    const seatValue = authoritativeSeatValue;
 
     const claimedAt = new Date().toISOString();
     const ticketId = crypto.randomUUID();
@@ -1190,6 +1262,7 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
       })
       .eq('id', entry.id)
       .eq('tournament_id', tournamentId)
+      .gte('current_chips', milestoneThreshold)
       // Two taps (or two tablets) both pass the check above. Only the one that
       // still finds the player in the event awards a seat and a voucher.
       .not('status', 'in', '(eliminated,cancelled)')

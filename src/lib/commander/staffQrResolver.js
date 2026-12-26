@@ -356,6 +356,7 @@ export async function resolveStaffByQrScan(
     rawInput,
     select = DEFAULT_STAFF_SELECT,
     allowLegacyEmployeeMember = false,
+    allowMemberNumber = false,
     notStaffError = 'This Card Belongs To A Player, Not An Employee. Only Employees Can Scan In As Dealer.',
   } = {}
 ) {
@@ -424,10 +425,11 @@ export async function resolveStaffByQrScan(
     }
   }
 
-  // 2. Fallback: authoritative member QR / CMDV2 / member_number lookup
+  // 2. Fallback: authoritative member QR / CMDV2 lookup (member_number disabled by default for staff auth)
   const memberLookup = await lookupVenueMemberByScan(supabase, {
     venueId,
     rawInput,
+    allowMemberNumber: Boolean(allowMemberNumber),
     detectOtherClubQr: true,
   });
 

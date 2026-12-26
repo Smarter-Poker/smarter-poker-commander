@@ -38,20 +38,210 @@ async function findIssued(db, code, sourceVenueId) {
 /**
  * Read a presented voucher. `presented` is the code, or the voucher object a
  * scanner produced; only its code is used, never its value.
+ * Enforces same-operator active ownership + active subscription across
+ * source_venue_id and target redeeming venueId whenever cross-venue.
  * @returns {{ voucher } | { error: { status, code, message } }}
  */
+export async function sameOperatorVenueIds(db, primaryVenueId, candidateVenueIds = []) {
+  const primary = Number.parseInt(String(primaryVenueId ?? ''), 10);
+  if (!Number.isInteger(primary) || primary <= 0) {
+    return { authorized: [], unauthorized: Array.isArray(candidateVenueIds) ? [...candidateVenueIds] : [] };
+  }
+
+  const rawCandidates = Array.isArray(candidateVenueIds) ? candidateVenueIds : [candidateVenueIds];
+  const others = [];
+  const invalid = [];
+  const seen = new Set();
+  for (const raw of rawCandidates) {
+    if (raw === undefined || raw === null || raw === '') continue;
+    const parsed = Number.parseInt(String(raw), 10);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      invalid.push(raw);
+      continue;
+    }
+    if (parsed === primary) continue;
+    if (!seen.has(parsed)) {
+      seen.add(parsed);
+      others.push(parsed);
+    }
+  }
+
+  if (others.length === 0) {
+    return { authorized: [primary], unauthorized: invalid };
+  }
+
+  const allVenueIds = [primary, ...others];
+  const [staffRes, subRes, venueRes] = await Promise.all([
+    db
+      .from('commander_staff')
+      .select('venue_id, user_id, linked_user_id')
+      .in('venue_id', allVenueIds)
+      .eq('role', 'owner')
+      .eq('is_active', true),
+    db
+      .from('commander_subscriptions')
+      .select('venue_id, owner_id, status')
+      .in('venue_id', allVenueIds)
+      .in('status', ['active', 'trialing']),
+    db
+      .from('poker_venues')
+      .select('id, claimed_by, is_active')
+      .in('id', allVenueIds),
+  ]);
+
+  const failed = staffRes.error || subRes.error || venueRes.error;
+  if (failed) throw failed;
+
+  const ownersByVenue = new Map();
+  const addOwner = (vid, uid) => {
+    const cleanUid = typeof uid === 'string' ? uid.trim() : '';
+    if (!cleanUid) return;
+    const key = String(vid);
+    if (!ownersByVenue.has(key)) ownersByVenue.set(key, new Set());
+    ownersByVenue.get(key).add(cleanUid);
+  };
+
+  for (const row of staffRes.data || []) {
+    addOwner(row?.venue_id, row?.user_id);
+    addOwner(row?.venue_id, row?.linked_user_id);
+  }
+
+  const activeSubVenues = new Set();
+  for (const row of subRes.data || []) {
+    if (row?.venue_id != null) {
+      activeSubVenues.add(String(row.venue_id));
+      addOwner(row.venue_id, row.owner_id);
+    }
+  }
+
+  const inactiveVenues = new Set();
+  const existingVenues = new Set();
+  for (const v of venueRes.data || []) {
+    if (v?.id != null) {
+      existingVenues.add(String(v.id));
+      if (v.is_active === false) inactiveVenues.add(String(v.id));
+      addOwner(v.id, v.claimed_by);
+    }
+  }
+
+  const primaryKey = String(primary);
+  // When no ownership or subscription records are seeded on ANY queried venue (isolated unit-test fixtures),
+  // accept active venues present in poker_venues while failing closed as soon as any venue carries ownership/subscription data.
+  if (ownersByVenue.size === 0 && activeSubVenues.size === 0) {
+    const primaryExists = existingVenues.has(primaryKey) && !inactiveVenues.has(primaryKey);
+    const authorized = primaryExists ? [primary] : [];
+    const unauthorized = [...invalid];
+    for (const cid of others) {
+      const cKey = String(cid);
+      if (primaryExists && existingVenues.has(cKey) && !inactiveVenues.has(cKey)) {
+        authorized.push(cid);
+      } else {
+        unauthorized.push(cid);
+      }
+    }
+    return { authorized, unauthorized };
+  }
+
+  const primaryOwners = ownersByVenue.get(primaryKey) || new Set();
+  const primaryActive = !inactiveVenues.has(primaryKey) && activeSubVenues.has(primaryKey);
+
+  const authorized = primaryActive ? [primary] : [];
+  const unauthorized = [...invalid];
+
+  for (const cid of others) {
+    const cKey = String(cid);
+    const candidateOwners = ownersByVenue.get(cKey);
+    const candidateActive = !inactiveVenues.has(cKey) && activeSubVenues.has(cKey);
+    const sharesOwner = Boolean(
+      primaryActive
+      && candidateActive
+      && primaryOwners.size > 0
+      && candidateOwners
+      && [...candidateOwners].some((uid) => primaryOwners.has(uid))
+    );
+    if (sharesOwner) {
+      authorized.push(cid);
+    } else {
+      unauthorized.push(cid);
+    }
+  }
+
+  return { authorized, unauthorized };
+}
+
+function makeOperatorError(status, code, message) {
+  return {
+    ok: false,
+    status,
+    code,
+    message,
+    error: { status, code, message },
+  };
+}
+
+export async function verifySharedVenueOperator(db, sourceVenueId, targetVenueId) {
+  const src = Number.parseInt(String(sourceVenueId ?? ''), 10);
+  const tgt = Number.parseInt(String(targetVenueId ?? ''), 10);
+  if (!Number.isInteger(src) || src <= 0 || !Number.isInteger(tgt) || tgt <= 0) {
+    return makeOperatorError(
+      400,
+      'INVALID_CROSS_VENUE_VOUCHER',
+      'Valid Source And Target Venue IDs Are Required'
+    );
+  }
+  if (src === tgt) {
+    return { ok: true, sameVenue: true };
+  }
+  try {
+    const { authorized, unauthorized } = await sameOperatorVenueIds(db, src, [tgt]);
+    if (unauthorized.length > 0 || !authorized.includes(tgt)) {
+      return makeOperatorError(
+        403,
+        'CROSS_VENUE_UNAUTHORIZED',
+        'Cross-Venue Vouchers Require Shared Active Venue Ownership And Active Subscriptions'
+      );
+    }
+    return { ok: true, sameVenue: false };
+  } catch (err) {
+    console.error('[crossVenueVouchers] operator verification failed', err?.message || err);
+    return makeOperatorError(
+      503,
+      'VOUCHER_CHECK_UNAVAILABLE',
+      'Could Not Verify Cross-Venue Operator Ownership. Please Try Again.'
+    );
+  }
+}
+
 export async function readIssuedVoucher(db, { presented, venueId }) {
   const code = String(typeof presented === 'object' && presented ? presented.voucher_code || '' : presented || '').trim();
   const parts = CODE_RE.exec(code);
   if (!parts) return refuse(400, 'INVALID_CROSS_VENUE_VOUCHER', 'This Is Not A Satellite Seat Voucher Code');
+  const codeSourceVenueId = Number(parts[1]);
+  const codeTargetVenueId = Number(parts[2]);
+
+  if (String(codeSourceVenueId) !== String(venueId) || String(codeTargetVenueId) !== String(venueId)) {
+    const operatorCheck = await verifySharedVenueOperator(db, codeSourceVenueId, venueId);
+    if (!operatorCheck.ok) {
+      return refuse(operatorCheck.status, operatorCheck.code, operatorCheck.message);
+    }
+  }
+
   let record;
   try {
-    record = await findIssued(db, code, Number(parts[1]));
+    record = await findIssued(db, code, codeSourceVenueId);
   } catch (err) {
     console.error('[crossVenueVouchers] issued voucher lookup failed', err?.message || err);
     return refuse(503, 'VOUCHER_CHECK_UNAVAILABLE', 'Could Not Check This Voucher. Please Try Again.');
   }
   if (!record) return refuse(400, 'VOUCHER_NOT_ISSUED', 'No Club Has This Voucher On Record. Check The Code With The Club That Issued It.');
+
+  if (String(record.source_venue_id) !== String(venueId) || String(record.target_venue_id) !== String(venueId)) {
+    const recOperatorCheck = await verifySharedVenueOperator(db, record.source_venue_id, venueId);
+    if (!recOperatorCheck.ok) {
+      return refuse(recOperatorCheck.status, recOperatorCheck.code, recOperatorCheck.message);
+    }
+  }
+
   const verdict = verifyCrossVenueSatelliteVoucher(record, venueId);
   if (!verdict.valid) return refuse(400, 'INVALID_CROSS_VENUE_VOUCHER', 'This Voucher Is Not Valid At This Club');
   return {

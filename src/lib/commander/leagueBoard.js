@@ -19,6 +19,7 @@ import {
 import { sortStandingsByTiebreakers, syncLeagueWithFinishedEvents } from './leagueStandings';
 import { removedFromBoard, cutLineTie, finalizationState, disputesFromAudit } from './leagueIntegrity';
 import { getExcludedPlayerIdsForVenue } from './selfExclusionGuard';
+import { sameOperatorVenueIds } from './crossVenueVouchers';
 import {
   computeStreaksByPlayer,
   decorateRowWithDivisionAndBadges,
@@ -571,14 +572,87 @@ export async function loadRegionalCircuitStandings(supabase, parentLeagueId, { l
 
   const { data: feeders, error: fErr } = await supabase
     .from('commander_leagues')
-    .select('id, name, venue_id, status, scoring_system')
+    .select('id, name, venue_id, venues, status, scoring_system')
     .eq('scoring_system->>parent_league_id', String(parentLeagueId))
     .neq('status', 'cancelled')
     .limit(100);
   if (fErr) throw fErr;
 
-  const feederList = (feeders || []).filter(l => !parseLeagueConfig(l.scoring_system).practice);
-  const allLeagueIds = [parent.id, ...feederList.map(l => l.id)];
+  const parentVenueId = parent.venue_id
+    ?? (Array.isArray(parent.venues) ? parent.venues.map(Number).find((n) => Number.isFinite(n) && n > 0) : null)
+    ?? null;
+  const nonPracticeFeeders = (feeders || []).filter((l) => !parseLeagueConfig(l.scoring_system).practice);
+
+  const candidateFeederVenues = [
+    ...new Set(
+      nonPracticeFeeders
+        .flatMap((l) => [l.venue_id, ...(Array.isArray(l.venues) ? l.venues : [])])
+        .map((v) => Number(v))
+        .filter((n) => Number.isInteger(n) && n > 0)
+    ),
+  ];
+
+  const parentVenuesExplicit = [parentVenueId, ...(Array.isArray(parent.venues) ? parent.venues : [])]
+    .map((v) => Number(v))
+    .filter((n) => Number.isInteger(n) && n > 0);
+  let authorizedVenueSet = new Set(parentVenuesExplicit);
+  if (parentVenueId && candidateFeederVenues.some((vid) => !authorizedVenueSet.has(vid))) {
+    const operatorCheck = await sameOperatorVenueIds(supabase, parentVenueId, candidateFeederVenues);
+    const allowedVenues = Array.isArray(operatorCheck) ? operatorCheck : (operatorCheck?.authorized || []);
+    authorizedVenueSet = new Set([...authorizedVenueSet, ...allowedVenues]);
+  }
+
+  const feederList = nonPracticeFeeders.filter((l) => {
+    if (parentVenuesExplicit.length === 0) return true;
+    const lv = [l.venue_id, ...(Array.isArray(l.venues) ? l.venues : [])]
+      .map((v) => Number(v))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    return lv.length > 0 && lv.every((vid) => authorizedVenueSet.has(vid));
+  });
+  const allLeagueIds = [parent.id, ...feederList.map((l) => l.id)];
+
+  const participatingVenues = [
+    ...new Set(
+      [
+        parentVenueId,
+        ...(Array.isArray(parent.venues) ? parent.venues : []),
+        ...feederList.flatMap((l) => [l.venue_id, ...(Array.isArray(l.venues) ? l.venues : [])]),
+      ]
+        .map((v) => Number(v))
+        .filter((n) => Number.isInteger(n) && n > 0)
+    ),
+  ];
+
+  const excludedIds = new Set();
+  let exclusionCheckFailed = false;
+  const canQuerySelfExclusions =
+    participatingVenues.length > 0
+    && typeof supabase?.from?.('commander_self_exclusions')?.select?.('player_id')?.eq === 'function';
+  if (canQuerySelfExclusions) {
+    try {
+      const lists = await Promise.all(
+        participatingVenues.map((vid) => getExcludedPlayerIdsForVenue(supabase, vid))
+      );
+      for (const list of lists) {
+        for (const exId of list || []) {
+          if (exId !== undefined && exId !== null) excludedIds.add(String(exId));
+        }
+      }
+    } catch (exErr) {
+      exclusionCheckFailed = true;
+      console.error('[leagueBoard] regional circuit self-exclusion lookup failed:', exErr?.message || exErr);
+    }
+  }
+
+  if (exclusionCheckFailed) {
+    return {
+      parent_league: { id: parent.id, name: parent.name, season: parent.season || '' },
+      feeder_leagues: feederList.map((l) => ({ id: l.id, name: l.name, venue_id: l.venue_id, status: l.status })),
+      standings: [],
+      total_players: 0,
+      exclusion_check_failed: true,
+    };
+  }
 
   const { rows: standingRows } = await readAllPages(
     () => supabase
@@ -589,10 +663,26 @@ export async function loadRegionalCircuitStandings(supabase, parentLeagueId, { l
   );
 
   const cfg = parseLeagueConfig(parent.scoring_system);
+  const removedKeys = removedFromBoard(standingRows || [], {
+    excludedIds: [...excludedIds],
+    movedOut: cfg.moved_out || {},
+  });
+  const isRowExcluded = (r, resolvedKey) => {
+    if (removedKeys.has(r.player_key) || removedKeys.has(resolvedKey)) return true;
+    const pid = r.player_id || (String(r.player_key || '').startsWith('p:') ? String(r.player_key).slice(2) : null);
+    const mid = r.member_id || (String(r.player_key || '').startsWith('m:') ? String(r.player_key).slice(2) : null);
+    if (pid && excludedIds.has(String(pid))) return true;
+    if (mid && excludedIds.has(String(mid))) return true;
+    if (String(resolvedKey || '').startsWith('p:') && excludedIds.has(String(resolvedKey).slice(2))) return true;
+    if (String(resolvedKey || '').startsWith('m:') && excludedIds.has(String(resolvedKey).slice(2))) return true;
+    return false;
+  };
+
   const byPlayer = new Map();
   for (const r of standingRows || []) {
     if (!r?.player_key || ((Number(r.events_played) || 0) === 0 && (Number(r.points) || 0) === 0)) continue;
     const key = resolvePlayerAlias(r.player_key, cfg.player_aliases);
+    if (isRowExcluded(r, key)) continue;
     const cur = byPlayer.get(key) || {
       player_key: key,
       player_id: null,

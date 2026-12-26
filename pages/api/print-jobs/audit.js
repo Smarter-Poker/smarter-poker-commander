@@ -16,6 +16,9 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
+import { CASHIER_ROLES, CASHIER_VIEW_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+
+const PRINT_AUDIT_DESK_ROLES = Object.freeze([...CASHIER_VIEW_ROLES, 'brush']);
 
 let _supabase = null;
 function getSupabase() {
@@ -62,6 +65,7 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (denyUnlessRole(res, staff, PRINT_AUDIT_DESK_ROLES, 'Print Audit Trail')) return;
 
     const venueId = Number(staff.venue_id);
     if (!venueId) {
@@ -139,6 +143,9 @@ export default async function handler(req, res) {
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Invalid Print Audit Action Type' },
       });
+    }
+    if (actionType === 'drawer_kick' || actionType === 'z_tape') {
+      if (denyUnlessRole(res, staff, CASHIER_ROLES, 'Cage Drawer Kick Or Z-Tape Print Audit')) return;
     }
 
     const receiptKey = sanitizeShort(body.receipt_key || body.dedupe_key || '', 120)

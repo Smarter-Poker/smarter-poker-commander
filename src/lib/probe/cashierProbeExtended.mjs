@@ -83,7 +83,7 @@ export function isProbePlayerBox(box) {
   return String(box.box_number || '').trim().toUpperCase() === PROBE_BOX_NUMBER;
 }
 
-export function extendedChecks({ db, invoke, staff, config, step, amount }) {
+export function extendedChecks({ db, invoke, staff, coSignSession = null, config, step, amount }) {
   const readDesk = async () =>
     await single(
       db.from('commander_venue_settings').select(DESK_VERSION_COLUMNS).eq('venue_id', config.venueId).maybeSingle(),
@@ -122,7 +122,10 @@ export function extendedChecks({ db, invoke, staff, config, step, amount }) {
           url: '/api/commander/cashier/player-boxes',
           body,
           session: staff,
-          headers: body?.idempotency_key ? { 'x-idempotency-key': body.idempotency_key } : {},
+          headers: {
+            ...(body?.idempotency_key ? { 'x-idempotency-key': body.idempotency_key } : {}),
+            ...(coSignSession ? { 'x-second-staff-session': JSON.stringify(coSignSession) } : {}),
+          },
         });
 
   const callListPlayerBoxes = (query) =>

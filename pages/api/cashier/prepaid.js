@@ -1,7 +1,8 @@
 // Separate routing prevents an older cashier deployment from treating this
 // request as an ordinary cash receipt during a rolling client deployment.
 import { handlePost, handlePatch } from '../cashier';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveApprovingStaff } from '../../../src/lib/commander/dualCustody';
+import { guardStaff, guardCageSecondFactor } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -15,6 +16,12 @@ export default async function prepaid(req, res) {
     if (!applyRateLimit(req, res, LIMITS.write)) return;
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    const resolved = await resolveApprovingStaff(req, staff);
+    if (resolved.error) {
+      return res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
+    }
+    if (!(await guardCageSecondFactor(req, res, resolved.staff))) return;
+    req._cage2faChecked = true;
     const body = req.body || {};
     if (req.method === 'POST' && body.type === 'time_purchase' && body.prepaid_card) {
       return await handlePost(req, res, staff);

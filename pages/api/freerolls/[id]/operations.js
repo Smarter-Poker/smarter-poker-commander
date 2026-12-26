@@ -17,7 +17,7 @@
 import { buildRolloverRows } from '../../../../src/lib/commander/freerollSyncEngine';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
-import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, hasRole, SUPERVISOR_ROLES, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { OWNER_MANAGER_ADMIN } from '../../../../src/lib/commander/promotionRoles';
 import { isReservedJackpotPoolKey } from '../../../../src/lib/commander/freerollSecurity';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -59,8 +59,9 @@ import { buildWinnerSpotlightRecap } from '../../../../src/lib/commander/freerol
 import { isMissingTableError } from '../../../../src/lib/commander/dedicatedLedgerAdapter';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const W2G_WRITE_ROLES = ['owner', 'manager', 'admin', 'gm'];
+const W2G_WRITE_ROLES = ['owner', 'manager', 'admin', 'gm', 'cashier'];
 const FINAL_TABLE_CHOP_ROLES = ['owner', 'manager', 'admin', 'gm'];
+const FREEROLL_FINANCE_VIEW_ROLES = ['owner', 'manager', 'admin', 'gm', 'dualrate', 'cashier'];
 
 const REDEEM_ERRORS = {
   not_found: [404, 'NOT_FOUND', 'Qualification Not Found'],
@@ -219,7 +220,15 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, guard, freeroll, 'Freeroll')) return;
 
     if (req.method === 'GET') {
-      return handleGetOperations(res, supabase, freeroll);
+      if (denyUnlessRole(res, guard, CASHIER_VIEW_ROLES, 'Viewing Freeroll Operations')) return;
+      const requestedView = String(req.query?.view || '').trim().toLowerCase();
+      if (
+        ['roi', 'finance', 'tax', 'w2g', 'integrity'].includes(requestedView)
+        && denyUnlessRole(res, guard, FREEROLL_FINANCE_VIEW_ROLES, 'Viewing Freeroll Financial ROI And Tax Data')
+      ) {
+        return;
+      }
+      return handleGetOperations(res, supabase, freeroll, guard);
     }
 
     if (req.method !== 'POST') {
@@ -429,7 +438,7 @@ async function loadSeriesTrend(supabase, freeroll, currentQualifications) {
   return computeSeriesTrendMetrics(enriched);
 }
 
-async function handleGetOperations(res, supabase, freeroll) {
+async function handleGetOperations(res, supabase, freeroll, guard) {
   const [snapRes, flightsRes, qualifications, sisterVenuesOptions] = await Promise.all([
     supabase
       .from('commander_freeroll_snapshots')
@@ -450,9 +459,10 @@ async function handleGetOperations(res, supabase, freeroll) {
   if (snapRes.error) throw snapRes.error;
   if (flightsRes.error) throw flightsRes.error;
 
+  const canSeeFinance = hasRole(guard, FREEROLL_FINANCE_VIEW_ROLES);
   const readiness = computePreFlightReadiness(freeroll, qualifications);
-  const roi = computeFreerollRoi(freeroll, qualifications);
-  const seriesTrend = await loadSeriesTrend(supabase, freeroll, qualifications);
+  const roi = canSeeFinance ? computeFreerollRoi(freeroll, qualifications) : null;
+  const seriesTrend = canSeeFinance ? await loadSeriesTrend(supabase, freeroll, qualifications) : null;
 
   return res.status(200).json({
     success: true,
