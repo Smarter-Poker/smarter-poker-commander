@@ -135,20 +135,24 @@ export async function checkSoloOwnerException(supabase, venueId, actorStaff) {
 
   // In real poker rooms, ONLY an `owner` qualifies for the Solo-Owner Exception.
   // The sole non-owner exception is the isolated synthetic `cashier_sandbox_probe`
-  // venue (`is_sandbox = true AND source = 'cashier_sandbox_probe'`), which holds
-  // zero real money/patrons and runs with a single PIN-less synthetic `manager` row.
+  // venue (`source = 'cashier_sandbox_probe'`, `is_suppressed = true`, `is_active = false`),
+  // which holds zero real money/patrons and runs with a single PIN-less synthetic `manager` row.
   let isSandboxProbeVenue = false;
   if (role !== 'owner') {
     const { data: venueRow, error: venueErr } = await supabase
       .from('poker_venues')
-      .select('id, is_sandbox, source')
+      .select('id, is_active, is_suppressed, source')
       .eq('id', venueId)
       .maybeSingle();
     if (venueErr) {
       console.error('[dualCustody] sandbox venue check error:', venueErr.message || venueErr);
       return { error: true };
     }
-    if (venueRow?.is_sandbox !== true || venueRow?.source !== 'cashier_sandbox_probe') {
+    if (
+      venueRow?.source !== 'cashier_sandbox_probe'
+      || venueRow?.is_suppressed !== true
+      || venueRow?.is_active !== false
+    ) {
       return { allowed: false };
     }
     isSandboxProbeVenue = true;

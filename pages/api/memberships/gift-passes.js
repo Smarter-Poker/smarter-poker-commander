@@ -245,7 +245,7 @@ export default async function handler(req, res) {
 
       const { data: planRow, error: planErr } = await db
         .from('commander_membership_plans')
-        .select('id, venue_id, name, tier, price, price_daily, price_weekly, price_monthly, price_yearly, is_active')
+        .select('id, venue_id, name, tier, price_daily, price_weekly, price_monthly, price_yearly, is_active')
         .eq('id', planId)
         .eq('venue_id', venueId)
         .maybeSingle();
