@@ -10,6 +10,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { logAudit } from '../../../src/lib/commander/audit';
 
 const LIMIT_RELAXATION_COOLING_HOURS = 24;
 const LIMIT_FIELDS = [
@@ -574,6 +575,17 @@ async function handleUpdate(req, res) {
       targetPlayerId,
       targetMemberId
     );
+
+    await logAudit({
+      venue_id: caller.mode === 'staff' ? caller.staff?.venue_id || null : null,
+      staff_id: caller.mode === 'staff' ? caller.staff?.id || null : null,
+      user_id: caller.mode === 'player' ? caller.user?.id : caller.staff?.user_id || null,
+      action: 'responsible_gaming_limits_updated',
+      category: 'compliance',
+      target_type: 'spending_limits',
+      target_id: targetPlayerId,
+      details: { enabled, has_daily: Boolean(parsed.daily_limit), has_time: Boolean(parsed.time_limit_hours) },
+    }).catch(() => {});
 
     return res.status(200).json({
       success: true,

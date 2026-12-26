@@ -1033,8 +1033,10 @@ test('Phase 7 POS v2.0: selectable 3 templates + venue cloud save, paper-roll ga
   await page.getByTestId('generate-cloudprnt-url-btn').click();
   await expect(page.getByText(/cloudprnt\?venue_id=990001/i)).toBeVisible();
 
-  // 4. System Info mounts Workstation Thermal Print Fleet card
-  await page.evaluate(() => sessionStorage.setItem('pin_unlock_/commander/system-info', 'true'));
+  // 4. System Info mounts Workstation Thermal Print Fleet card (owner PIN unlocked for SENSITIVE_ROUTES gate)
+  await page.evaluate(() => {
+    sessionStorage.setItem('pin_unlock_/commander/system-info', 'true');
+  });
   await page.goto('/commander/system-info');
   await expect(page.getByTestId('system-print-fleet-card')).toBeVisible();
   await expect(page.getByTestId('system-print-fleet-card')).toContainText('v1.1.8');

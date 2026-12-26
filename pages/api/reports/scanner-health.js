@@ -10,6 +10,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { CASHIER_FAILURE_EVENT, summarizeCashierFailures } from '../../../src/lib/commander/cashierFailureLog';
@@ -51,6 +52,7 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Scanner Health Dashboard')) return;
 
     const requestedVenueId = req.query?.venue_id;
     const venueId = staff?.venue_id ?? requestedVenueId;
@@ -191,6 +193,10 @@ export default async function handler(req, res) {
       },
     });
   } catch (err) {
-    return reportApiError(err, req, res);
+    try { reportApiError(err, req); } catch { /* ignore */ }
+    console.warn('[reports/scanner-health] error:', err?.message || err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
   }
 }

@@ -21,6 +21,7 @@ import {
 } from '../../../src/lib/commander/accountingServer';
 
 export const ACCOUNTING_OAUTH_NONCE_COOKIE = 'commander_accounting_oauth_nonce';
+export const ACCOUNTING_OAUTH_NONCE_COOKIE_ALIAS = 'commander_acct_oauth_nonce';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -52,12 +53,13 @@ export default async function handler(req, res) {
       return sendError(res, 403, 'FORBIDDEN', 'Only The Venue Owner May Overwrite An Active Accounting Connection');
     }
 
-    const nonce = crypto.randomBytes(16).toString('base64url');
+    const nonce = `cb_${crypto.randomBytes(16).toString('base64url')}`;
     const state = signOAuthState({ venueId, provider, staffId: staff.id, nonce, cookieBound: true });
-    res.setHeader(
-      'Set-Cookie',
-      `${ACCOUNTING_OAUTH_NONCE_COOKIE}=${nonce}; HttpOnly; Secure; SameSite=Lax; Path=/api; Max-Age=600`
-    );
+    const secureFlag = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+    res.setHeader('Set-Cookie', [
+      `${ACCOUNTING_OAUTH_NONCE_COOKIE}=${nonce}; HttpOnly; SameSite=Lax; Path=/api; Max-Age=600${secureFlag}`,
+      `${ACCOUNTING_OAUTH_NONCE_COOKIE_ALIAS}=${encodeURIComponent(nonce)}; Path=/api/commander/accounting; Max-Age=600; HttpOnly; SameSite=Lax${secureFlag}`,
+    ]);
     const url = impl.authorizeUrl(state);
     if (String(req.query?.redirect || '') === '1') {
       res.setHeader('Location', url);

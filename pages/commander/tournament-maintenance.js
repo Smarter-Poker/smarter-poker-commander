@@ -331,7 +331,7 @@ export default function TournamentMaintenance() {
         try {
             const res = await commanderFetch('/api/commander/tournaments/' + t.id, {
                 method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ broadcast_to_smarter: !t.broadcast_to_smarter })
+                body: JSON.stringify({ venue_id: venueId, broadcast_to_smarter: !t.broadcast_to_smarter })
             });
             const json = await readJson(res);
             if (apiFailed(res, json) || apiData(json).tournament?.broadcast_to_smarter !== !t.broadcast_to_smarter) {
@@ -368,7 +368,7 @@ export default function TournamentMaintenance() {
             const res = await commanderFetch(`/api/commander/tournaments/${rescheduleTarget.id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ scheduled_start: dt.toISOString() })
+                body: JSON.stringify({ venue_id: venueId, scheduled_start: dt.toISOString() })
             });
             const json = await readJson(res);
             if (apiFailed(res, json)) {
@@ -412,7 +412,7 @@ export default function TournamentMaintenance() {
             const res = await commanderFetch(`/api/commander/tournaments/${cloneTarget.id}/clone`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ scheduled_start: dt.toISOString(), count: cloneCount, interval_days: 7 })
+                body: JSON.stringify({ venue_id: venueId, scheduled_start: dt.toISOString(), count: cloneCount, interval_days: 7 })
             });
             const json = await readJson(res);
             if (apiFailed(res, json)) {
@@ -440,9 +440,10 @@ export default function TournamentMaintenance() {
                 if (cancellingRef.current) return;
                 cancellingRef.current = true;
                 try {
-                    const res = await commanderFetch(`/api/commander/tournaments/${t.id}`, {
-                        method: 'DELETE'
-                    });
+                    const res = await commanderFetch(
+                        `/api/commander/tournaments/${t.id}${venueId ? `?venue_id=${encodeURIComponent(venueId)}` : ''}`,
+                        { method: 'DELETE' }
+                    );
                     const json = await readJson(res);
                     if (apiFailed(res, json)) {
                         setToast({ type: 'error', text: extractError(json, 'Failed To Cancel Event.') });
@@ -662,7 +663,7 @@ export default function TournamentMaintenance() {
                           </div>
                         </div>
                         <div className={styles.bottom}>
-                          <SatinButton variant="ghost" onClick={() => router.push('/commander/td/' + selected.id)}><Play />TD Controls</SatinButton>
+                          <SatinButton variant="ghost" onClick={() => router.push(`/commander/td/${selected.id}`)}><Play />TD Controls</SatinButton>
                           {!['completed','cancelled'].includes(selected.status) && <SatinButton variant="ghost" onClick={() => handleCancelEvent(selected)}><Trash2 />Remove Event</SatinButton>}
                         </div>
                       </aside> : <aside className={styles.detail}><div className={styles.empty}><Users />Select An Event To View Details</div></aside>}
@@ -670,7 +671,7 @@ export default function TournamentMaintenance() {
                   </div>
                 </div>
             </div>
-            {dialog?.kind === 'copy' ? <CopyDayModal today={dialog.day} onClose={() => setDialog(null)} onDone={msg => {setDialog(null);refreshed(msg);}} />
+            {dialog?.kind === 'copy' ? <CopyDayModal venueId={venueId} today={dialog.day} onClose={() => setDialog(null)} onDone={msg => {setDialog(null);refreshed(msg);}} />
             : dialog && <CalendarDialog {...dialog} club={club} venue={staff} zone={venueTz} url={socialEndpoint}
                 close={() => setDialog(null)} done={(msg,created) => {setDialog(null);if(created?.id){ choose(businessDateKey(created.scheduled_start,venueTz));setPicked(created.id); } refreshed(msg);}}
                 agenda={() => {setDialog(null);setViewMode('agenda');}}
@@ -772,11 +773,16 @@ export default function TournamentMaintenance() {
             <CreateTournamentModal
                 isOpen={showCreateModal}
                 onClose={() => setShowCreateModal(false)}
-                onSubmit={() => {
+                onSubmit={(created) => {
+                    broadcastChange('tournaments');
+                    if (created?.id) {
+                        router.push(`/commander/td/${created.id}`);
+                        return;
+                    }
                     fetchTournaments();
                     setToast({ type: 'success', text: 'Tournament Added To Schedule.' });
                 }}
-                venueId={staff?.venue_id}
+                venueId={venueId}
             />
 
             {toast && (

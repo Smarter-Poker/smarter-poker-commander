@@ -29,6 +29,8 @@ import {
   evaluateMemberExclusionRecord,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../src/lib/commander/selfExclusionGuard';
+import { checkRgSuppression } from '../../../src/lib/commander/rgSuppression';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 import {
   CHURN_WINBACK_CAMPAIGN_KIND,
   WINBACK_COOLDOWN_DAYS,
@@ -67,7 +69,7 @@ function stripMemberPrefix(raw) {
  * NEVER places an unlinked `commander_members.id` into `commander_notifications.player_id`.
  */
 async function resolveTargetMemberAndProfile(supabase, venueId, validated) {
-  const memberCols = 'id, venue_id, user_id, first_name, last_name, membership_status, comp_balance, notes';
+  const memberCols = 'id, venue_id, user_id, first_name, last_name, phone, email, membership_status, comp_balance, notes';
   const rawMemberId = stripMemberPrefix(validated.member_id);
   const rawPlayerId = stripMemberPrefix(validated.player_id);
 
@@ -351,13 +353,10 @@ export default async function handler(req, res) {
       });
     }
 
-    // C-14: Fail-closed exclusion, ban, suspension, and lawful-erasure tombstone checks
+    // C-14: Fail-closed exclusion, ban, suspension, voluntary RG limit, and lawful-erasure tombstone checks
     if (resolvedMember) {
       const notesStr = String(resolvedMember.notes || '');
-      const isTombstoned = TOMBSTONE_NOTE_RE.test(notesStr)
-        || (String(resolvedMember.first_name || '').trim().toUpperCase() === 'REDACTED'
-          && String(resolvedMember.last_name || '').trim().toUpperCase() === 'ERASURE');
-      if (isTombstoned) {
+      if (isLawfullyErasedMember(resolvedMember) || TOMBSTONE_NOTE_RE.test(notesStr)) {
         return res.status(403).json({
           success: false,
           code: 'MEMBER_ERASED',
@@ -378,8 +377,10 @@ export default async function handler(req, res) {
       venueId,
       playerId: linkedUserId || stripMemberPrefix(v.player_id) || null,
       memberId: resolvedMemberId || null,
+      playerPhone: resolvedMember?.phone || null,
+      playerEmail: resolvedMember?.email || null,
     });
-    if (rgVerdict.unavailable) {
+    if (!rgVerdict || rgVerdict.unavailable) {
       return res.status(503).json({
         success: false,
         code: 'EXCLUSION_CHECK_UNAVAILABLE',
@@ -392,6 +393,31 @@ export default async function handler(req, res) {
         code: 'SELF_EXCLUDED',
         error: 'Active Self-Exclusion Or Ban On File - Win-Back Outreach Forbidden',
       });
+    }
+
+    if (resolvedMember && UUID_RE.test(String(resolvedMember.id || ''))) {
+      try {
+        const normalizedMemberForRg = {
+          user_id: null,
+          notes: null,
+          membership_status: 'active',
+          ...resolvedMember,
+        };
+        const volRgVerdict = await checkRgSuppression(supabase, {
+          venueId,
+          memberId: resolvedMember.id,
+          member: normalizedMemberForRg,
+        });
+        if (volRgVerdict?.suppressed && volRgVerdict.reason !== 'RG_CHECK_UNAVAILABLE') {
+          return res.status(403).json({
+            success: false,
+            code: 'RG_SUPPRESSED',
+            error: 'Win-Back Outreach Suppressed By Player Responsible Gaming Controls',
+          });
+        }
+      } catch (volErr) {
+        console.warn('[analytics/churn-outreach] voluntary RG limit lookup warning:', volErr?.message || volErr);
+      }
     }
 
     // C-14: Require two-person manager dual custody above $50 (with solo-owner exception)

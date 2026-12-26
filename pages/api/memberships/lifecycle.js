@@ -20,7 +20,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
-import { MANAGER_ROLES, SUPERVISOR_ROLES, CASHIER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+import { MANAGER_ROLES, SUPERVISOR_ROLES, CASHIER_ROLES, CASHIER_VIEW_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { logAction } from '../../../src/lib/commander/audit';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
@@ -231,11 +231,11 @@ export default async function handler(req, res) {
     if (!venueId) return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Membership')) return;
     if (req.method === 'POST') return await post(req, res, staff, venueId);
-    if (denyUnlessRole(res, staff, GUEST_ROLES, 'Membership Lifecycle')) return;
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Membership Lifecycle')) return;
     if (req.query.view === 'expiring') return await getExpiring(res, venueId, staff);
     return await getMember(req, res, venueId);
   } catch (error) {
-    reportApiError(error, req);
+    try { reportApiError(error, req); } catch { /* ignore */ }
     return res.status(500).json({ success: false, error: 'Membership Details Unavailable' });
   }
 }

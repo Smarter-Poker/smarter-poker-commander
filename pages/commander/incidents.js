@@ -555,7 +555,7 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, scannedPlaye
             <span>Flag For Management Follow-Up</span>
           </label>
 
-          {!isEdit && formData.player_id && (
+          {formData.player_id && (
             <label
               data-testid="incident-suspend-card-checkbox"
               style={{
@@ -1147,44 +1147,29 @@ export default function IncidentsPage() {
       const res = await commanderFetch('/api/commander/incidents', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, ...incidentPayload }),
+        body: JSON.stringify({
+          venue_id: venueId,
+          ...incidentPayload,
+          suspend_member_card: Boolean(suspend_member_card),
+        }),
       });
       const result = await readJson(res);
-      if (apiFailed(res, result)) {
+      if (!res.ok || apiFailed(res, result)) {
         setToast({ type: 'error', text: extractErrorMessage(result, `Create Incident Failed (${res.status})`) });
         return;
       }
+      const d = apiData(result);
       let suspendNotice = '';
       if (suspend_member_card && incidentPayload.player_id) {
-        try {
-          await commanderFetch(`/api/commander/members/${encodeURIComponent(incidentPayload.player_id)}/rotate-qr`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ reason: 'Card Revoked On Security Incident Submission' }),
-          });
-          await commanderFetch(`/api/commander/members/${encodeURIComponent(incidentPayload.player_id)}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ membership_status: 'suspended' }),
-          });
+        if (d.card_suspended) {
           broadcastChange('members');
           broadcastChange('floor_calls');
-          if (incidentPayload.table_number && Number(incidentPayload.table_number) > 0) {
-            await commanderFetch('/api/commander/floor-calls', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                venue_id: venueId,
-                table_number: Number(incidentPayload.table_number),
-                reason: 'security',
-                priority: 'urgent',
-                description: `Card Suspended On Incident: ${incidentPayload.players_involved?.[0] || 'Member'}`,
-              }),
-            });
-          }
           suspendNotice = ' - Member Card Suspended & Alert Broadcast';
-        } catch {
-          suspendNotice = ' (Incident Saved; Verify Card Suspension Manually)';
+        } else {
+          setToast({ type: 'error', text: 'Incident Saved, But Member Card Suspension Could Not Be Confirmed.' });
+          fetchIncidents();
+          broadcastChange('incidents');
+          return;
         }
       }
       setShowCreateModal(false);
@@ -1207,13 +1192,30 @@ export default function IncidentsPage() {
         body: JSON.stringify(payload),
       });
       const result = await readJson(res);
-      if (apiFailed(res, result)) {
+      if (!res.ok || apiFailed(res, result)) {
         setToast({ type: 'error', text: extractErrorMessage(result, `Update Incident Failed (${res.status})`) });
         return;
       }
+      const d = apiData(result);
+      if (payload?.suspend_member_card && payload?.player_id) {
+        if (d.card_suspended) {
+          broadcastChange('members');
+          broadcastChange('floor_calls');
+        } else {
+          setToast({ type: 'error', text: 'Incident Updated, But Member Card Suspension Could Not Be Confirmed.' });
+          fetchIncidents();
+          broadcastChange('incidents');
+          return;
+        }
+      }
       setEditingIncident(null);
       setSelectedIncident(null);
-      setToast({ type: 'success', text: 'Incident Updated Successfully' });
+      setToast({
+        type: 'success',
+        text: d.card_suspended
+          ? 'Incident Updated & Member Card Suspended'
+          : 'Incident Updated Successfully',
+      });
       fetchIncidents();
       broadcastChange('incidents');
     } catch (err) {

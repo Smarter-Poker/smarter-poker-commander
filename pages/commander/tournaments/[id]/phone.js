@@ -79,6 +79,8 @@ export default function TournamentClockPhone() {
   const id = typeof router.query.id === 'string' ? router.query.id : '';
   const [view, setView] = useState(null);
   const [confirmedAt, setConfirmedAt] = useState(0);
+  const [endTimestampMs, setEndTimestampMs] = useState(null);
+  const [etaEndTimestampMs, setEtaEndTimestampMs] = useState(null);
   const [state, setState] = useState('loading');
   const [now, setNow] = useState(0);
   const [allPayouts, setAllPayouts] = useState(false);
@@ -131,8 +133,23 @@ export default function TournamentClockPhone() {
       const ids = layoutTileIds(next.layout);
       const firstLayout = tilesRef.current === null;
       tilesRef.current = ids;
+      const confirmedNowMs = Date.now();
+      const baseSec = Number(next?.seconds ?? next?.remainingSeconds ?? next?.timeRemaining);
+      const isTicking = Boolean(next?.running ?? next?.isRunning) && !next?.paused && !next?.isPaused;
       setView(next);
-      setConfirmedAt(Date.now());
+      setConfirmedAt(confirmedNowMs);
+      setNow(confirmedNowMs);
+      setEndTimestampMs(
+        isTicking && Number.isFinite(baseSec) && baseSec >= 0
+          ? confirmedNowMs + Math.round(baseSec * 1000)
+          : null
+      );
+      const baseEtaSec = Number(next?.pauseEtaSeconds ?? next?.estimatedResumeSecondsLeft);
+      setEtaEndTimestampMs(
+        Number.isFinite(baseEtaSec) && baseEtaSec >= 0
+          ? confirmedNowMs + Math.round(baseEtaSec * 1000)
+          : null
+      );
       setState('ready');
       if (firstLayout && publicClockQuery(ids) !== query) load(signal);
     } catch (err) {
@@ -151,12 +168,44 @@ export default function TournamentClockPhone() {
   }, [id, load]);
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
+    const syncWallClock = () => setNow(Date.now());
+    const timer = setInterval(syncWallClock, 1000);
+    const onResume = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        syncWallClock();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onResume);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', syncWallClock);
+      window.addEventListener('pageshow', syncWallClock);
+    }
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onResume);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', syncWallClock);
+        window.removeEventListener('pageshow', syncWallClock);
+      }
+    };
   }, []);
 
-  const remaining = view ? liveRemaining(view, confirmedAt, now) : null;
-  const etaRemaining = view ? livePauseEtaSeconds(view, confirmedAt, now) : null;
+  // L-06: Derive live countdown directly from wall-clock endTimestampMs - Date.now() so backgrounded mobile tabs NEVER drift
+  const wallClockNow = now || Date.now();
+  const remaining = view
+    ? (endTimestampMs !== null
+        ? Math.max(0, Math.floor((endTimestampMs - wallClockNow) / 1000))
+        : liveRemaining(view, confirmedAt, wallClockNow))
+    : null;
+  const etaRemaining = view
+    ? (etaEndTimestampMs !== null
+        ? Math.max(0, Math.floor((etaEndTimestampMs - wallClockNow) / 1000))
+        : livePauseEtaSeconds(view, confirmedAt, wallClockNow))
+    : null;
   const progress = useMemo(() => {
     const minutes = Number(view?.levelMinutes);
     if (!view || !minutes || remaining === null) return null;

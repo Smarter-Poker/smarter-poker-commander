@@ -272,21 +272,45 @@ function buildMultiFlightSeriesGroups(tournaments = []) {
     const flights = Array.from(map.values());
     if (flights.length < 2) continue;
     flights.sort((a, b) => (Date.parse(a.scheduled_start) || 0) - (Date.parse(b.scheduled_start) || 0));
-    const day2 = flights.find((f) =>
-      Number(f.current_day) >= 2
-      || /day\s*2|final\s*day|restart/i.test(`${f.flight_label || ''} ${f.name || ''}`)
-      || (!f.parent_tournament_id && flights.some((c) => String(c.parent_tournament_id) === String(f.id)))
-    ) || flights[flights.length - 1];
-    const combinedEntries = flights.reduce((s, f) => s + (Number(f.current_entries) || 0), 0);
-    const combinedPrizePool = flights.reduce((s, f) => s + (Number(f.prize_pool) || 0), 0);
+    const isDay2Row = (f) => (
+      Number(f?.current_day) >= 2
+      || Boolean(f?.settings?.is_day2_shell)
+      || /day\s*2|final\s*day|restart/i.test(`${f?.flight_label || ''} ${f?.name || ''}`)
+      || (!f?.parent_tournament_id && flights.some((c) => String(c.parent_tournament_id) === String(f?.id)))
+    );
+    const day2 = flights.find(isDay2Row) || null;
+    const day1Flights = day2 ? flights.filter((f) => String(f.id) !== String(day2.id)) : flights;
+    const sourceFlights = day1Flights.length > 0 ? day1Flights : flights;
+
     const seriesGuarantee = Math.max(
-      ...flights.map((f) => Number(f.guaranteed_pool ?? f.guarantee) || 0),
+      ...flights.map((f) => Number(f.guaranteed_pool ?? f.guarantee ?? f.settings?.series_guaranteed_pool) || 0),
       0
     );
-    const baggedSurvivors = flights.reduce((s, f) => {
-      if (f.id === day2?.id && Number(f.current_day) >= 2) return s;
-      return s + (Number(f.bagged_count ?? f.players_remaining) || 0);
+    const day1EntriesSum = sourceFlights.reduce((s, f) => s + (Number(f.current_entries) || 0), 0);
+    const combinedEntries = day1Flights.length > 0
+      ? day1EntriesSum
+      : Math.max(day1EntriesSum, Number(day2?.current_entries) || 0);
+
+    const day1CollectedPool = sourceFlights.reduce((s, f) => {
+      const fActual = Number(f.actual_prizepool) || 0;
+      if (fActual > 0) return s + fActual;
+      const fEntries = Number(f.current_entries) || 0;
+      const fBuyin = Math.max(0, (Number(f.buyin_amount) || 0) - (['bounty', 'pko', 'mystery_bounty'].includes(String(f.tournament_type || '').toLowerCase()) ? (Number(f.bounty_amount) || 0) : 0));
+      const rawPool = Number(f.prize_pool) || 0;
+      const fOwnGtd = Number(f.guaranteed_pool ?? f.guarantee) || 0;
+      // Never sum a flight's inherited series guarantee across 3+ flights (prevents 4x guarantee inflation)
+      if (rawPool > 0 && fOwnGtd > 0 && rawPool === fOwnGtd && fEntries * fBuyin < fOwnGtd) {
+        return s + (fEntries * fBuyin);
+      }
+      return s + (rawPool > 0 ? rawPool : (fEntries * fBuyin));
     }, 0);
+    const day2PinnedPool = Number(day2?.actual_prizepool || day2?.settings?.combined_prizepool) || 0;
+    const combinedPrizePool = Math.max(day1CollectedPool, day2PinnedPool, seriesGuarantee);
+
+    const baggedSurvivors = sourceFlights.reduce(
+      (s, f) => s + (Number(f.bagged_count ?? f.players_remaining) || 0),
+      0
+    );
     const baseTitle = (day2?.name || flights[0]?.name || 'Multi-Flight Series')
       .replace(/\s*[-\u2013\u2014·]\s*(day\s*\d+[a-z]?|flight\s*[a-z0-9]+)$/i, '')
       .trim();

@@ -25,6 +25,7 @@ import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead'
 import { computeTotalPausedMs } from './clock';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
 import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { entryMoneyDue, settlementOfEntry } from '../../../../src/lib/commander/tournamentBuyInSettlement';
 
 const TOURNAMENT_CORRECTION_ACTIONS = ['ticket_correction', 'seat_correction', 'correct_chip_count'];
 
@@ -145,11 +146,42 @@ async function registrationReport(req, res, tournamentId, staff) {
         const buyinFee = tournament?.buyin_fee || 0;
         const rebuyAmount = tournament?.rebuy_amount || 0;
         const addonAmount = tournament?.addon_amount || 0;
-        const totalBuyins = totalEntries * (buyinAmount + buyinFee);
+        let totalBuyins = 0;
+        let houseFees = 0;
+        const paymentBreakdown = {};
+        for (const e of nonCancelled) {
+            const due = entryMoneyDue(e, tournament);
+            const settlement = settlementOfEntry(e, tournament);
+            const entryLegs = Array.isArray(settlement?.legs)
+                ? settlement.legs.filter((leg) => leg && leg.kind === 'entry')
+                : [];
+            totalBuyins = Math.round((totalBuyins + due) * 100) / 100;
+            if (entryLegs.length > 0) {
+                for (const leg of entryLegs) {
+                    const legFee = Number(leg.fee) || 0;
+                    const legAmt = Number(leg.amount) || 0;
+                    const method = leg.payment_method || e.payment_method || 'unrecorded';
+                    houseFees = Math.round((houseFees + legFee) * 100) / 100;
+                    if (!paymentBreakdown[method]) paymentBreakdown[method] = { count: 0, amount: 0 };
+                    paymentBreakdown[method].amount = Math.round((paymentBreakdown[method].amount + legAmt) * 100) / 100;
+                }
+                const primaryMethod = entryLegs[0]?.payment_method || e.payment_method || 'unrecorded';
+                if (!paymentBreakdown[primaryMethod]) paymentBreakdown[primaryMethod] = { count: 0, amount: 0 };
+                paymentBreakdown[primaryMethod].count += 1;
+            } else {
+                const feeEarned = due > 0 ? Math.min(buyinFee, due) : 0;
+                houseFees = Math.round((houseFees + feeEarned) * 100) / 100;
+                const method = due > 0
+                    ? (e.payment_method || 'unrecorded')
+                    : (settlement?.voucher_credit > 0 ? 'voucher' : 'no_cash_due');
+                if (!paymentBreakdown[method]) paymentBreakdown[method] = { count: 0, amount: 0 };
+                paymentBreakdown[method].count += 1;
+                paymentBreakdown[method].amount = Math.round((paymentBreakdown[method].amount + due) * 100) / 100;
+            }
+        }
         const totalRebuyRevenue = totalRebuys * rebuyAmount;
         const totalAddonRevenue = totalAddons * addonAmount;
-        const totalRevenue = totalBuyins + totalRebuyRevenue + totalAddonRevenue;
-        const houseFees = totalEntries * buyinFee;
+        const totalRevenue = Math.round((totalBuyins + totalRebuyRevenue + totalAddonRevenue) * 100) / 100;
         // 2026-08-21 fix: the bounty slice of a bounty/PKO buy-in funds the
         // bounties, not the prize pool. It used to be counted as prize money,
         // so a $50 + $50 bounty event reported twice the prize pool it had.
@@ -182,17 +214,6 @@ async function registrationReport(req, res, tournamentId, staff) {
                 .sort((a, b) => b.bounty_winnings - a.bounty_winnings || b.knockouts - a.knockouts)
             : [];
         const totalBountyWinnings = bountyLeaderboard.reduce((s, r) => s + r.bounty_winnings, 0);
-
-        // Payment-method breakdown of ENTRY buy-ins (recorded per entry at
-        // registration; entries registered before the column was populated
-        // fall under 'unrecorded').
-        const paymentBreakdown = {};
-        for (const e of nonCancelled) {
-            const method = e.payment_method || 'unrecorded';
-            if (!paymentBreakdown[method]) paymentBreakdown[method] = { count: 0, amount: 0 };
-            paymentBreakdown[method].count += 1;
-            paymentBreakdown[method].amount += buyinAmount + buyinFee;
-        }
 
         return res.status(200).json({
             success: true,
@@ -265,7 +286,7 @@ async function cashierReport(req, res, tournamentId, staff) {
                 .from('commander_tournament_entries')
                 .select(`
         id, player_name, registration_method, payment_method, cashier_staff_id, status,
-        rebuy_count, addon_taken, registered_at,
+        rebuy_count, addon_taken, registered_at, metadata,
         profiles (display_name)
       `)
                 .eq('tournament_id', tournamentId),
@@ -275,16 +296,16 @@ async function cashierReport(req, res, tournamentId, staff) {
 
         const buyinAmount = tournament?.buyin_amount || 0;
         const buyinFee = tournament?.buyin_fee || 0;
-        const entryTotal = buyinAmount + buyinFee;
 
         const nonCancelled = (entries || []).filter(e => e.status !== 'cancelled');
         const entryCount = nonCancelled.length;
         const totalRebuys = nonCancelled.reduce((sum, e) => sum + (e.rebuy_count || 0), 0);
         const totalAddons = nonCancelled.filter(e => e.addon_taken).length;
 
-        // Per-cashier split of ENTRY buy-ins (from cashier_staff_id, written by
-        // the verified staff session at registration).
+        // Per-cashier split of authoritative ENTRY buy-ins collected (settlementOfEntry / entryMoneyDue)
         const byCashier = {};
+        let totalCollected = 0;
+        let totalFees = 0;
         for (const e of nonCancelled) {
             const key = e.cashier_staff_id || 'unattributed';
             if (!byCashier[key]) {
@@ -299,13 +320,35 @@ async function cashierReport(req, res, tournamentId, staff) {
                     by_payment_method: {}
                 };
             }
+            const due = entryMoneyDue(e, tournament);
+            const settlement = settlementOfEntry(e, tournament);
+            const entryLegs = Array.isArray(settlement?.legs)
+                ? settlement.legs.filter((leg) => leg && leg.kind === 'entry')
+                : [];
             byCashier[key].entries += 1;
             byCashier[key].rebuys += Number(e.rebuy_count) || 0;
             byCashier[key].addons += e.addon_taken ? 1 : 0;
-            byCashier[key].collected += entryTotal;
-            byCashier[key].fees += buyinFee;
-            const method = e.payment_method || 'unrecorded';
-            byCashier[key].by_payment_method[method] = (byCashier[key].by_payment_method[method] || 0) + entryTotal;
+            byCashier[key].collected = Math.round((byCashier[key].collected + due) * 100) / 100;
+            totalCollected = Math.round((totalCollected + due) * 100) / 100;
+
+            if (entryLegs.length > 0) {
+                for (const leg of entryLegs) {
+                    const legFee = Number(leg.fee) || 0;
+                    const legAmt = Number(leg.amount) || 0;
+                    const method = leg.payment_method || e.payment_method || 'unrecorded';
+                    byCashier[key].fees = Math.round((byCashier[key].fees + legFee) * 100) / 100;
+                    totalFees = Math.round((totalFees + legFee) * 100) / 100;
+                    byCashier[key].by_payment_method[method] = Math.round(((byCashier[key].by_payment_method[method] || 0) + legAmt) * 100) / 100;
+                }
+            } else {
+                const feeEarned = due > 0 ? Math.min(buyinFee, due) : 0;
+                byCashier[key].fees = Math.round((byCashier[key].fees + feeEarned) * 100) / 100;
+                totalFees = Math.round((totalFees + feeEarned) * 100) / 100;
+                if (due > 0) {
+                    const method = e.payment_method || 'unrecorded';
+                    byCashier[key].by_payment_method[method] = Math.round(((byCashier[key].by_payment_method[method] || 0) + due) * 100) / 100;
+                }
+            }
         }
 
         // Resolve cashier display names
@@ -338,8 +381,8 @@ async function cashierReport(req, res, tournamentId, staff) {
                 total_addons: totalAddons,
                 buyin_amount: buyinAmount,
                 buyin_fee: buyinFee,
-                total_collected: entryCount * entryTotal,
-                total_fees: entryCount * buyinFee,
+                total_collected: totalCollected,
+                total_fees: totalFees,
                 // Rebuy and add-on cash is deliberately excluded from
                 // total_collected so the number reconciles against the entry
                 // drawer; the derivable side totals are exposed separately.

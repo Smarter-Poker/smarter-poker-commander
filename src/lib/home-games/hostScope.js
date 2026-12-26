@@ -10,8 +10,11 @@
 // decides it belongs to hosts.
 import { NAV_ROUTE_FEATURES, canAccessRoute, isPersonalHomeHost } from '../commander/tierConfig';
 
+const COMMERCIAL_FLEET_HOST_EXCLUDED_ROUTES = new Set(['/commander/table-tablets']);
+
 export function homeHostCanOpen(href) {
   const base = String(href || '').split(/[?#]/)[0];
+  if (COMMERCIAL_FLEET_HOST_EXCLUDED_ROUTES.has(base)) return false;
   return Object.prototype.hasOwnProperty.call(NAV_ROUTE_FEATURES, base) && canAccessRoute('home_game', base);
 }
 

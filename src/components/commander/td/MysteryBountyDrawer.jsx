@@ -7,6 +7,7 @@ import { Gift, Sparkles, Calculator, Loader2, CheckCircle2, AlertTriangle, Plus,
 import { resilientWrite } from '../../../lib/commander/resilientWrite';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { computeChipCountAudit } from '../../../lib/commander/mysteryBounty';
+import { prizePoolCounts } from '../../../lib/commander/prizePoolCounts';
 import { SatinButton } from '../shared/Satin';
 import { apiData } from '../../../lib/commander/apiShape';
 
@@ -138,17 +139,18 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
     });
   };
 
-  // Compute live chip-count audit from entries
+  // Compute live chip-count audit from prizePoolCounts-filtered entries (excludes cancelled/alternate) + explicit rebuyChips
   const activeEntries = Array.isArray(entries)
     ? entries.filter((e) => ['active', 'playing', 'seated', 'bagged', 'registered'].includes(e?.status))
     : [];
-  const totalRebuys = (Array.isArray(entries) ? entries : []).reduce((s, e) => s + (Number(e?.rebuy_count) || 0), 0);
-  const totalAddons = (Array.isArray(entries) ? entries : []).filter((e) => e?.addon_taken).length;
+  const poolCounts = prizePoolCounts(Array.isArray(entries) ? entries : []);
+  const startingChipsVal = Number(tournament?.starting_chips) || 0;
   const chipAudit = computeChipCountAudit({
-    entryCount: (Array.isArray(entries) ? entries.length : 0) || Number(tournament?.current_entries) || 0,
-    startingChips: Number(tournament?.starting_chips) || 0,
-    rebuyCount: totalRebuys,
-    addonCount: totalAddons,
+    entryCount: poolCounts.entries || (Array.isArray(entries) && entries.length > 0 ? 0 : (Number(tournament?.current_entries) || 0)),
+    startingChips: startingChipsVal,
+    rebuyCount: poolCounts.rebuys,
+    rebuyChips: Number(tournament?.rebuy_chips) || startingChipsVal,
+    addonCount: poolCounts.addons,
     addonChips: Number(tournament?.addon_chips) || 0,
     countedStacks: activeEntries.map((e) => Number(e?.current_chips) || 0).filter((c) => c > 0),
     nextMinChipDenom: nextMinDenom,

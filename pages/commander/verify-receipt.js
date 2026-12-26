@@ -36,6 +36,7 @@ import {
 } from '../../src/lib/commander/hardwareWedge';
 import { formatClientDateTime } from '../../src/hooks/useClientNow';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 const STATION_ART_ROOT = `${ASSET_PREFIX}/images/commander/cashier-station`;
@@ -237,7 +238,7 @@ export default function VerifyReceiptPage() {
     setHonoring(true);
     setHonorMsg('');
     try {
-      const res = await fetch('/api/commander/memberships/loyalty', {
+      const res = await commanderFetch('/api/commander/memberships/loyalty', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-staff-session': getStaffSession() || '' },
         body: JSON.stringify({ action: 'honor_voucher', redemption_id: result.redemption_id, venue_id: supervisorStaff?.venue_id }),

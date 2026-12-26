@@ -59,6 +59,11 @@ import {
   normalizeExcludedIdsSet,
 } from '../../../../src/lib/commander/leaguePhase7';
 import { sendPushNotification } from '../../../../src/lib/commander/pushNotifications';
+import {
+  loadEffectivePlayerNotificationPrefs,
+  isPushNotificationAllowed,
+  isChannelNotificationOptedOut,
+} from '../../../../src/lib/commander/playerNotificationPrefs';
 import { readHallOfFame } from '../../../../src/lib/commander/leagueBoard';
 import {
   applyTournamentToLeagues,
@@ -2828,10 +2833,32 @@ async function actSendSegmentedBroadcast(req, res, league, staff, body) {
     });
   }
 
+  // Re-verify self-exclusion fail-closed and load player push preferences immediately before dispatch
+  let liveExcluded = new Set();
+  try {
+    liveExcluded = normalizeExcludedIdsSet(await getExcludedPlayerIdsForVenue(sb, venueId));
+  } catch {
+    return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', 'Could Not Verify Responsible Gaming Exclusions');
+  }
+  const eligibleIds = selection.eligible.map((r) => r.user_id).filter(Boolean);
+  let prefsMap = new Map();
+  try {
+    prefsMap = await loadEffectivePlayerNotificationPrefs(sb, venueId, eligibleIds);
+  } catch {
+    prefsMap = new Map();
+  }
+
   let sentCount = 0;
   let pushCount = 0;
   const nowIso = new Date().toISOString();
   for (const recipient of selection.eligible) {
+    if (!recipient?.user_id || liveExcluded.has(String(recipient.user_id)) || liveExcluded.has(`p:${recipient.user_id}`)) {
+      continue;
+    }
+    const playerPrefs = prefsMap.get(String(recipient.user_id)) || null;
+    if (playerPrefs && isChannelNotificationOptedOut(playerPrefs, 'in_app', 'custom')) {
+      continue;
+    }
     let delivered = false;
     const { error: notifErr } = await sb.from('commander_notifications').insert({
       venue_id: venueId,
@@ -2854,20 +2881,22 @@ async function actSendSegmentedBroadcast(req, res, league, staff, body) {
     } else {
       console.warn('[leagues/season] segmented broadcast in-app insert warning:', notifErr.message || notifErr);
     }
-    try {
-      const pushRes = await sendPushNotification({
-        externalUserIds: [recipient.user_id],
-        title,
-        message,
-        url: `https://smarter.poker/hub/commander/leagues/${league.id}`,
-        data: { league_id: league.id, segment },
-      });
-      if (pushRes?.success) {
-        delivered = true;
-        pushCount += 1;
+    if (!playerPrefs || isPushNotificationAllowed(playerPrefs)) {
+      try {
+        const pushRes = await sendPushNotification({
+          externalUserIds: [recipient.user_id],
+          title,
+          message,
+          url: `https://smarter.poker/hub/commander/leagues/${league.id}`,
+          data: { league_id: league.id, segment },
+        });
+        if (pushRes?.success) {
+          delivered = true;
+          pushCount += 1;
+        }
+      } catch {
+        // Non-blocking push delivery
       }
-    } catch {
-      // Non-blocking push delivery
     }
     if (delivered) sentCount += 1;
   }

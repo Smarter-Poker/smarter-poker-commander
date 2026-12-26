@@ -100,18 +100,116 @@ export function isPlainSettlement(settlement) {
   return !settlement.discount && !settlement.voucher_credit && !settlement.dealer_bonus && settlement.legs.length <= 1;
 }
 
+function entryMetaOf(entry) {
+  return (entry?.metadata && typeof entry.metadata === 'object' && !Array.isArray(entry.metadata))
+    ? entry.metadata
+    : {};
+}
+
+export function isCarriedDay2FlightBagEntry(entry) {
+  const meta = entryMetaOf(entry);
+  if (meta.flight_bag === true) return true;
+  if (meta.from_flight_id || meta.source_flight_id || meta.combined_into_day2) return true;
+  if (String(entry?.registration_method || '').toLowerCase() === 'transfer') {
+    if (meta.origin === 'bagged' || meta.bagged_at || meta.bagged_chips != null || meta.source === 'flight_bag') {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isUnpaidSelfRegisteredEntry(entry) {
+  const meta = entryMetaOf(entry);
+  if (meta.payment_pending_at_cage === true) return true;
+  if (meta.self_registered_at && !meta.cage_paid_at) return true;
+  return false;
+}
+
+export function isCoveredSatelliteVoucherEntry(entry) {
+  const meta = entryMetaOf(entry);
+  const saved = meta.buyin_settlement;
+  const hasVoucherRef = Boolean(
+    meta.voucher_code
+    || meta.satellite_voucher_code
+    || meta.satellite_ticket_id
+    || meta.satellite_seat_awarded === true
+    || saved?.source === 'satellite_voucher'
+  );
+  if (!hasVoucherRef) return false;
+  if (saved && typeof saved === 'object') {
+    if (Number(saved.cash_collected) > 0) return false;
+    if (Number(saved.due) > 0 && Array.isArray(saved.legs) && saved.legs.length > 0) return false;
+  }
+  return true;
+}
+
 /** How a saved entry was settled. Without a record it was the full price, one method. */
-export function settlementOfEntry(entry, tournament) {
-  const saved = entry?.metadata?.buyin_settlement;
+export function settlementOfEntry(entry, tournament = {}) {
+  const meta = entryMetaOf(entry);
+  const saved = meta.buyin_settlement;
+  const listedPrice = dollars(cents(tournament?.buyin_amount) + cents(tournament?.buyin_fee));
+
   if (saved && Array.isArray(saved.legs)) return saved;
+
+  if (isCarriedDay2FlightBagEntry(entry) || isUnpaidSelfRegisteredEntry(entry)) {
+    return {
+      price: listedPrice,
+      discount: 0,
+      voucher_credit: 0,
+      dealer_bonus: 0,
+      due: 0,
+      legs: [],
+    };
+  }
+
+  if (isCoveredSatelliteVoucherEntry(entry)) {
+    const voucherCovered = saved && Number.isFinite(Number(saved.voucher_covered))
+      ? dollars(cents(saved.voucher_covered))
+      : listedPrice;
+    return {
+      price: listedPrice,
+      discount: 0,
+      voucher_credit: Math.min(listedPrice, voucherCovered || listedPrice),
+      dealer_bonus: 0,
+      due: 0,
+      legs: [],
+    };
+  }
+
+  if (saved && typeof saved === 'object' && (Number.isFinite(Number(saved.due)) || Number.isFinite(Number(saved.cash_collected)))) {
+    const cashDue = Number.isFinite(Number(saved.due))
+      ? dollars(cents(saved.due))
+      : dollars(cents(saved.cash_collected));
+    if (cashDue <= 0) {
+      return {
+        price: listedPrice,
+        discount: dollars(cents(saved.discount)),
+        voucher_credit: dollars(cents(saved.voucher_covered ?? saved.voucher_credit)),
+        dealer_bonus: dollars(cents(saved.dealer_bonus)),
+        due: 0,
+        legs: [],
+      };
+    }
+  }
+
   return settleBuyIn({ tournament, paymentMethod: entry?.payment_method }).settlement;
 }
 
 /** Money expected in the drawer for the entry itself, without the dealer bonus. */
-export function entryMoneyDue(entry, tournament) {
+export function entryMoneyDue(entry, tournament = {}) {
+  if (isCarriedDay2FlightBagEntry(entry)) return 0;
+  if (isCoveredSatelliteVoucherEntry(entry)) return 0;
+  if (isUnpaidSelfRegisteredEntry(entry)) return 0;
   const saved = entry?.metadata?.buyin_settlement;
-  if (saved && Number.isFinite(Number(saved.due))) return dollars(cents(saved.due) - cents(saved.dealer_bonus));
-  return dollars(cents(tournament.buyin_amount) + cents(tournament.buyin_fee));
+  if (saved && typeof saved === 'object') {
+    if (Number.isFinite(Number(saved.due))) {
+      return dollars(Math.max(0, cents(saved.due) - cents(saved.dealer_bonus)));
+    }
+    if (Number.isFinite(Number(saved.cash_collected))) {
+      return dollars(Math.max(0, cents(saved.cash_collected) - cents(saved.dealer_bonus)));
+    }
+  }
+  return dollars(cents(tournament?.buyin_amount) + cents(tournament?.buyin_fee));
 }
 
 /** The dealer bonus money that was filed for an entry. */

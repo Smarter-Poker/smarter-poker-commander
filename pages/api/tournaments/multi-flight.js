@@ -28,6 +28,92 @@ function getSupabase() {
   return _supabase;
 }
 
+/**
+ * Pure multi-flight series aggregator shared by the Tournaments Hub UI and law tests.
+ * Prevents 4x series guarantee multiplication across Day 1 flights + Day 2 shell
+ * and excludes Day 2 survivor rows from double-counting in series entry/pool totals.
+ */
+export function buildMultiFlightSeriesGroups(tournaments = []) {
+  const byId = new Map(tournaments.map((t) => [String(t.id), t]));
+  const buckets = new Map();
+  for (const t of tournaments) {
+    if (!t?.id) continue;
+    const key = t.schedule_group_id
+      ? `grp:${t.schedule_group_id}`
+      : (t.parent_tournament_id ? `parent:${t.parent_tournament_id}` : null);
+    if (!key) continue;
+    if (!buckets.has(key)) buckets.set(key, new Map());
+    buckets.get(key).set(String(t.id), t);
+    if (t.parent_tournament_id && byId.has(String(t.parent_tournament_id))) {
+      buckets.get(key).set(String(t.parent_tournament_id), byId.get(String(t.parent_tournament_id)));
+    }
+  }
+  const series = [];
+  for (const [groupKey, map] of buckets.entries()) {
+    const flights = Array.from(map.values());
+    if (flights.length < 2) continue;
+    flights.sort((a, b) => (Date.parse(a.scheduled_start) || 0) - (Date.parse(b.scheduled_start) || 0));
+    const isDay2Row = (f) => (
+      Number(f?.current_day) >= 2
+      || Boolean(f?.settings?.is_day2_shell)
+      || /day\s*2|final\s*day|restart/i.test(`${f?.flight_label || ''} ${f?.name || ''}`)
+      || (!f?.parent_tournament_id && flights.some((c) => String(c.parent_tournament_id) === String(f?.id)))
+    );
+    const day2 = flights.find(isDay2Row) || null;
+    const day1Flights = day2 ? flights.filter((f) => String(f.id) !== String(day2.id)) : flights;
+    const sourceFlights = day1Flights.length > 0 ? day1Flights : flights;
+
+    const seriesGuarantee = Math.max(
+      ...flights.map((f) => Number(f.guaranteed_pool ?? f.guarantee ?? f.settings?.series_guaranteed_pool) || 0),
+      0
+    );
+    const day1EntriesSum = sourceFlights.reduce((s, f) => s + (Number(f.current_entries) || 0), 0);
+    const combinedEntries = day1Flights.length > 0
+      ? day1EntriesSum
+      : Math.max(day1EntriesSum, Number(day2?.current_entries) || 0);
+
+    const day1CollectedPool = sourceFlights.reduce((s, f) => {
+      const fActual = Number(f.actual_prizepool) || 0;
+      if (fActual > 0) return s + fActual;
+      const fEntries = Number(f.current_entries) || 0;
+      const fBuyin = Math.max(
+        0,
+        (Number(f.buyin_amount) || 0)
+          - (['bounty', 'pko', 'mystery_bounty'].includes(String(f.tournament_type || '').toLowerCase())
+            ? (Number(f.bounty_amount) || 0)
+            : 0)
+      );
+      const rawPool = Number(f.prize_pool) || 0;
+      const fOwnGtd = Number(f.guaranteed_pool ?? f.guarantee) || 0;
+      if (rawPool > 0 && fOwnGtd > 0 && rawPool === fOwnGtd && fEntries * fBuyin < fOwnGtd) {
+        return s + (fEntries * fBuyin);
+      }
+      return s + (rawPool > 0 ? rawPool : (fEntries * fBuyin));
+    }, 0);
+    const day2PinnedPool = Number(day2?.actual_prizepool || day2?.settings?.combined_prizepool) || 0;
+    const combinedPrizePool = Math.max(day1CollectedPool, day2PinnedPool, seriesGuarantee);
+
+    const baggedSurvivors = sourceFlights.reduce(
+      (s, f) => s + (Number(f.bagged_count ?? f.players_remaining) || 0),
+      0
+    );
+    const baseTitle = (day2?.name || flights[0]?.name || 'Multi-Flight Series')
+      .replace(/\s*[-\u2013\u2014·]\s*(day\s*\d+[a-z]?|flight\s*[a-z0-9]+)$/i, '')
+      .trim();
+    series.push({
+      key: groupKey,
+      title: baseTitle || 'Multi-Flight Series',
+      flights,
+      day2Target: day2,
+      combinedEntries,
+      combinedPrizePool,
+      seriesGuarantee,
+      baggedSurvivors,
+    });
+  }
+  return series;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   try {
@@ -200,6 +286,9 @@ export default async function handler(req, res) {
     }
 
     // 2. Create each Day 1 flight linked to Day 2
+    // Store series_guaranteed_pool in settings and set flight.guaranteed_pool = null when a Day 2 shell owns the series guarantee,
+    // so summing commander_tournaments.guaranteed_pool across events NEVER multiplies the series guarantee 4x across flights + Day 2!
+    const seriesGuaranteeValue = guaranteed_pool ? Number(guaranteed_pool) : null;
     const flightRows = cleanFlights.map((label, idx) => {
       const customStart = flight_starts && flight_starts[label];
       const startIso = customStart && Number.isFinite(Date.parse(customStart))
@@ -207,13 +296,19 @@ export default async function handler(req, res) {
         : new Date(baseStartMs + idx * 24 * 60 * 60 * 1000).toISOString();
       return {
         ...commonRow,
+        guaranteed_pool: day2Tournament ? null : (idx === 0 ? seriesGuaranteeValue : null),
         name: `${baseName} - ${label}`,
         scheduled_start: startIso,
         resume_time: day2Tournament?.scheduled_start || resume_time || null,
         current_day: 1,
         flight_label: label,
         parent_tournament_id: day2Tournament?.id || null,
-        settings: { ...mergedSettings, flight_index: idx + 1 },
+        settings: {
+          ...mergedSettings,
+          flight_index: idx + 1,
+          is_multi_flight_day1: true,
+          ...(seriesGuaranteeValue ? { series_guaranteed_pool: seriesGuaranteeValue } : {}),
+        },
       };
     });
 

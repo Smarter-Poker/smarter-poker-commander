@@ -10,6 +10,10 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DEVICE_CREDENTIAL_HEADER, checkDeviceCredential } from '../../../src/lib/commander/deviceCredential';
+import {
+  buildServiceRequestDetailsJson,
+  normalizeServiceRequestRecord,
+} from '@smarter-poker/commander-shared/lib/commander/playerApiContracts';
 
 // 2026-12-10 route audit (CMD-F). A request that said source 'table_tablet'
 // and named a room and a table needed nothing else, so anyone could send
@@ -396,6 +400,26 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: { code: 'INVALID_KEY', message: 'Invalid Request Key' } });
       }
       const rowId = keyedTablet ? tabletRequestId(key, effectiveVenueId, parsedTableNumber, 'tablet-service') : null;
+      const normalizedDetailsPayload = isTablet
+        ? {
+            ...tabletDetails(details),
+            table_id: null,
+            table_number: Number.isInteger(parsedTableNumber) && parsedTableNumber > 0 ? parsedTableNumber : null,
+            seat_number: Number.isInteger(parsedSeatNumber) && parsedSeatNumber > 0 ? parsedSeatNumber : null,
+            source: 'table_tablet',
+          }
+        : {
+            ...buildServiceRequestDetailsJson({
+              details,
+              notes: body.notes,
+              tableNumber: Number.isInteger(parsedTableNumber) && parsedTableNumber > 0 ? parsedTableNumber : null,
+              seatNumber: Number.isInteger(parsedSeatNumber) && parsedSeatNumber > 0 ? parsedSeatNumber : null,
+            }),
+            table_id: cleanTableId,
+            ...(player_name ? { player_name } : {}),
+            ...(source ? { source } : staff ? { source: 'dealer_tablet' } : {}),
+          };
+
       // Create the service request
       let { data: request, error } = await getSupabase()
         .from('commander_service_requests')
@@ -404,14 +428,7 @@ export default async function handler(req, res) {
           player_id: user?.id || null,
           venue_id: effectiveVenueId,
           request_type,
-          details: {
-            ...(isTablet ? tabletDetails(details) : (details && typeof details === 'object' ? details : {})),
-            table_id: isTablet ? null : cleanTableId,
-            table_number: Number.isInteger(parsedTableNumber) && parsedTableNumber > 0 ? parsedTableNumber : null,
-            seat_number: Number.isInteger(parsedSeatNumber) && parsedSeatNumber > 0 ? parsedSeatNumber : null,
-            ...(player_name && !isTablet ? { player_name } : {}),
-            ...(isTablet ? { source: 'table_tablet' } : source ? { source } : staff ? { source: 'dealer_tablet' } : {})
-          },
+          details: normalizedDetailsPayload,
           status: 'pending'
         })
         .select()
@@ -435,11 +452,11 @@ export default async function handler(req, res) {
       return res.status(replay ? 200 : 201).json({
         success: true,
         data: {
-          request: {
+          request: normalizeServiceRequestRecord({
             ...request,
-            table_number,
-            seat_number
-          }
+            table_number: parsedTableNumber ?? table_number ?? null,
+            seat_number: parsedSeatNumber ?? seat_number ?? null,
+          })
         }
       });
     } catch (error) {

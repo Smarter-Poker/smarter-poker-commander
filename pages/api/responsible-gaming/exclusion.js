@@ -16,6 +16,7 @@ import { exclusionAppliesToVenue } from '../../../src/lib/commander/selfExclusio
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../src/lib/commander/dualCustody';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 
 const { guardStaff, guardManager, requireAuth } = commanderAuth;
 
@@ -144,7 +145,7 @@ async function syncLinkedMembersAfterLift(supabase, exclusion) {
   if (directIds.length > 0) {
     let q = supabase
       .from('commander_members')
-      .select('id, user_id, venue_id, membership_status')
+      .select('id, user_id, venue_id, first_name, last_name, membership_status, notes')
       .in('id', directIds)
       .limit(25);
     if (venueId !== null && venueId !== undefined) q = q.eq('venue_id', venueId);
@@ -156,7 +157,7 @@ async function syncLinkedMembersAfterLift(supabase, exclusion) {
   if (exclusion.player_id) {
     let uq = supabase
       .from('commander_members')
-      .select('id, user_id, venue_id, membership_status')
+      .select('id, user_id, venue_id, first_name, last_name, membership_status, notes')
       .eq('user_id', String(exclusion.player_id))
       .limit(25);
     if (venueId !== null && venueId !== undefined) uq = uq.eq('venue_id', venueId);
@@ -167,6 +168,7 @@ async function syncLinkedMembersAfterLift(supabase, exclusion) {
 
   const nowMs = Date.now();
   for (const member of candidateMemberRows) {
+    if (isLawfullyErasedMember(member)) continue;
     const currentStatus = String(member.membership_status || '').toLowerCase();
     // Do not clear a venue ban when lifting a non-ban row, and do not clear self_excluded when lifting a ban if another exclusion exists
     if (currentStatus === 'banned' && exclusion.exclusion_type !== 'venue_ban') continue;
@@ -319,10 +321,13 @@ async function handlePlayerSelfList(req, res, supabase, user) {
       });
     }
 
+    const activeRows = ownExclusions.filter((r) => r.computed_status === 'active');
     return res.status(200).json({
       success: true,
       data: {
         exclusions: ownExclusions,
+        active_exclusion: activeRows[0] || null,
+        is_excluded: activeRows.length > 0,
       },
     });
   } catch (error) {
@@ -345,8 +350,6 @@ async function handleList(req, res) {
     const user = await authenticatePlayerBearer(req, res, supabase);
     if (!user) return;
 
-    // If ?venue_id is requested without ?mine=1, check whether this Bearer JWT belongs to an
-    // active owner/manager of that venue; otherwise return the authenticated player's own exclusions.
     let isVenueManager = false;
     if (req.query?.venue_id && req.query?.mine !== '1' && req.query?.self !== '1') {
       const vid = sanitizeId(req.query.venue_id);
@@ -805,37 +808,40 @@ async function handleCreate(req, res) {
     }
   }
 
-  // Player self-service path (C-12: permanent exclusions accept duration_days: null or omitted)
+  // Player self-service path (C-12: permanent exclusions accept duration_days: null | 'permanent' | 0, permanent: true, or exclusion_type: 'permanent')
   const user = await authenticatePlayerBearer(req, res, supabase);
   if (!user) return;
 
-  const { venue_id, duration_days, reason, exclusion_type: rawPlayerExType } = req.body || {};
+  const body = req.body || {};
+  const { venue_id, duration_days, reason, permanent, exclusion_type: rawPlayerExType } = body;
   const requestedType = VALID_PLAYER_EXCLUSION_TYPES.includes(String(rawPlayerExType || '').toLowerCase())
     ? String(rawPlayerExType).toLowerCase()
     : 'self';
   const explicitPermanent =
-    requestedType === 'permanent'
+    permanent === true
+    || requestedType === 'permanent'
     || duration_days === 'permanent'
-    || (duration_days === null && rawPlayerExType !== undefined);
+    || duration_days === 0
+    || duration_days === '0'
+    || (duration_days === null && (rawPlayerExType !== undefined || Object.prototype.hasOwnProperty.call(body, 'duration_days')));
 
   if (!explicitPermanent && (duration_days === undefined || duration_days === null || duration_days === '')) {
     return res.status(400).json({
       success: false,
-      error: { code: 'MISSING_FIELDS', message: 'Duration Days Required' }
+      error: { code: 'MISSING_FIELDS', message: 'Duration Days Or Permanent Flag Required' }
     });
   }
 
   try {
     const parsedDays = explicitPermanent ? null : parseInt(duration_days, 10);
-    const isPermanent = explicitPermanent || !Number.isFinite(parsedDays) || parsedDays <= 0;
-    const days = isPermanent ? null : parsedDays;
-    if (!isPermanent && days > 36500) {
+    if (!explicitPermanent && (!Number.isFinite(parsedDays) || parsedDays < 1 || parsedDays > 36500)) {
       return res.status(400).json({
         success: false,
         error: { code: 'INVALID_DURATION', message: 'Duration Must Be Between 1 And 36500 Days Or Permanent' }
       });
     }
-
+    const isPermanent = explicitPermanent;
+    const days = isPermanent ? null : parsedDays;
     let expires_at = null;
     if (!isPermanent) {
       const expiry = new Date();
@@ -959,10 +965,9 @@ async function handlePatch(req, res) {
           error: { code: 'INVALID_ACTION', message: 'Venue Member Ban Is Already Permanent' }
         });
       }
-
       const { data: bannedMember, error: bmErr } = await supabase
         .from('commander_members')
-        .select('id, user_id, venue_id, first_name, last_name, membership_status')
+        .select('id, user_id, venue_id, first_name, last_name, membership_status, notes')
         .eq('id', targetMemberId)
         .eq('venue_id', manager.venue_id)
         .maybeSingle();
@@ -971,6 +976,15 @@ async function handlePatch(req, res) {
         return res.status(404).json({
           success: false,
           error: { code: 'NOT_FOUND', message: 'Banned Member Not Found At This Venue' },
+        });
+      }
+      if (isLawfullyErasedMember(bannedMember)) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'MEMBER_ERASED',
+            message: 'Lawfully Erased Privacy Tombstone Cannot Be Re-Activated',
+          },
         });
       }
 
@@ -1188,7 +1202,7 @@ async function handlePatch(req, res) {
       if (liftErr) throw liftErr;
 
       // Sync linked member status ONLY using exclusion.member_id / exclusion.player_id (never req.body.member_id!)
-      // and ONLY when zero other active exclusions remain!
+      // and ONLY when zero other active exclusions remain (skipping lawfully erased tombstones)!
       await syncLinkedMembersAfterLift(supabase, exclusion);
 
       await writeExclusionAuditLog(supabase, {

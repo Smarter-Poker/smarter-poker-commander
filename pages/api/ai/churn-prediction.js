@@ -23,9 +23,10 @@ import {
   getExcludedPlayerIdsForVenue,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../src/lib/commander/selfExclusionGuard';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
+import { isActiveVoluntaryLimit } from '../../../src/lib/commander/rgSuppression';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const TOMBSTONE_NOTE_RE = /\[LAWFUL-ERASURE-TOMBSTONE:/i;
 const CSV_FORMULA_PREFIX_RE = /^\s*[=+\-@\t\r]/;
 
 export function escapeCsvCell(val) {
@@ -40,14 +41,7 @@ export function escapeCsvCell(val) {
 
 function isDisqualifiedMemberRow(member, nowMs) {
   if (!member || typeof member !== 'object') return false;
-  const notes = String(member.notes || '');
-  if (TOMBSTONE_NOTE_RE.test(notes)) return true;
-  if (
-    String(member.first_name || '').trim().toUpperCase() === 'REDACTED'
-    && String(member.last_name || '').trim().toUpperCase() === 'ERASURE'
-  ) {
-    return true;
-  }
+  if (isLawfullyErasedMember(member)) return true;
   const verdict = evaluateMemberExclusionRecord({ member, nowMs });
   return Boolean(verdict.excluded);
 }
@@ -237,6 +231,7 @@ export default async function handler(req, res) {
       const ninetyDaysAgo = new Date(now.getTime() - 90 * 86400000).toISOString();
       const historyStart = new Date(now.getTime() - CHURN_HISTORY_DAYS * 86400000).toISOString();
 
+      // Fail-closed Responsible Gaming self-exclusion & voluntary limit suppression
       let excludedIdSet;
       try {
         const excludedIds = await getExcludedPlayerIdsForVenue(sb, venue_id, now.getTime());
@@ -252,8 +247,8 @@ export default async function handler(req, res) {
         });
       }
 
-      // Fetch BOTH app player sessions AND card-scanned club member table sessions
-      const [playerSessionsRes, tableSessionsRes, membersRes, outreachRes] = await Promise.all([
+      // Fetch BOTH app player sessions AND card-scanned club member table sessions + voluntary RG limits
+      const [playerSessionsRes, tableSessionsRes, membersRes, outreachRes, limitsRes] = await Promise.all([
         readAllRows(() => sb.from('commander_player_sessions')
           .select('player_id, check_in_at, total_time_minutes, total_buyin')
           .eq('venue_id', venue_id)
@@ -275,12 +270,26 @@ export default async function handler(req, res) {
           .gte('created_at', ninetyDaysAgo)
           .order('created_at', { ascending: false })
           .limit(1000),
+        readAllRows(() => sb.from('commander_spending_limits')
+          .select('player_id, member_id, enabled, cooling_off_enabled, daily_limit, weekly_limit, monthly_limit, session_limit, loss_limit, time_limit_hours')
+          .eq('enabled', true)
+          .order('player_id', { ascending: true })),
       ]);
 
       if (playerSessionsRes.error) throw playerSessionsRes.error;
       if (tableSessionsRes.error) throw tableSessionsRes.error;
       if (membersRes.error) throw membersRes.error;
       if (outreachRes.error) throw outreachRes.error;
+
+      const voluntaryLimitIds = new Set();
+      if (!limitsRes.error && Array.isArray(limitsRes.data)) {
+        for (const lr of limitsRes.data) {
+          if (isActiveVoluntaryLimit(lr)) {
+            if (lr.player_id) voluntaryLimitIds.add(String(lr.player_id));
+            if (lr.member_id) voluntaryLimitIds.add(String(lr.member_id));
+          }
+        }
+      }
 
       const playerSessions = Array.isArray(playerSessionsRes.data) ? playerSessionsRes.data : [];
       const tableSessions = Array.isArray(tableSessionsRes?.data) ? tableSessionsRes.data : [];
@@ -396,15 +405,19 @@ export default async function handler(req, res) {
 
       const predictions = [];
       for (const entity of entityMap.values()) {
-        if (entity.player_id && excludedIdSet.has(String(entity.player_id))) continue;
-        if (entity.member_id && excludedIdSet.has(String(entity.member_id))) continue;
+        if (entity.player_id && (excludedIdSet.has(String(entity.player_id)) || voluntaryLimitIds.has(String(entity.player_id)))) {
+          continue;
+        }
+        if (entity.member_id && (excludedIdSet.has(String(entity.member_id)) || voluntaryLimitIds.has(String(entity.member_id)))) {
+          continue;
+        }
         const member = entity.member_id
           ? memberById.get(String(entity.member_id))
           : (entity.player_id ? memberByUserId.get(String(entity.player_id)) : null);
         if (member && (
           isDisqualifiedMemberRow(member, nowMs)
-          || (member.id && excludedIdSet.has(String(member.id)))
-          || (member.user_id && excludedIdSet.has(String(member.user_id)))
+          || (member.id && (excludedIdSet.has(String(member.id)) || voluntaryLimitIds.has(String(member.id))))
+          || (member.user_id && (excludedIdSet.has(String(member.user_id)) || voluntaryLimitIds.has(String(member.user_id))))
         )) {
           continue;
         }

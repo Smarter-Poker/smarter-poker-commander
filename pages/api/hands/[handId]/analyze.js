@@ -29,6 +29,75 @@ function getSupabase() {
   return _supabase;
 }
 
+async function isVenueStaffForHand(supabase, venueId, userId) {
+  if (!venueId || !userId) return false;
+  const uid = String(userId);
+  const [byUser, byLinked] = await Promise.all([
+    supabase
+      .from('commander_staff')
+      .select('id')
+      .eq('venue_id', venueId)
+      .eq('user_id', uid)
+      .eq('is_active', true)
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from('commander_staff')
+      .select('id')
+      .eq('venue_id', venueId)
+      .eq('linked_user_id', uid)
+      .eq('is_active', true)
+      .limit(1)
+      .maybeSingle(),
+  ]);
+  if (byUser.error || byLinked.error) {
+    throw byUser.error || byLinked.error;
+  }
+  return Boolean(byUser.data || byLinked.data);
+}
+
+function buildDeterministicHandAnalysis(hand, userId) {
+  const actions = Array.isArray(hand?.actions) ? hand.actions : [];
+  const board = Array.isArray(hand?.board)
+    ? hand.board
+    : typeof hand?.board_cards === 'string'
+      ? hand.board_cards.trim().split(/\s+/).filter(Boolean)
+      : [];
+  const potSize = Math.max(0, Number(hand?.pot_size ?? hand?.total_pot ?? 0) || 0);
+  const stakes = String(hand?.stakes || hand?.blinds || 'Live Cash').trim();
+  const gameType = String(hand?.game_type || 'NLH').toUpperCase();
+  const streetCounts = { preflop: 0, flop: 0, turn: 0, river: 0 };
+  for (const act of actions) {
+    const st = String(act?.street || 'preflop').toLowerCase();
+    if (st in streetCounts) streetCounts[st] += 1;
+  }
+  const reachedStreet =
+    board.length >= 5
+      ? 'River'
+      : board.length === 4
+        ? 'Turn'
+        : board.length >= 3
+          ? 'Flop'
+          : 'Preflop';
+  return {
+    hand_id: hand.id,
+    analysis_engine: 'deterministic_street_math_v1',
+    game_summary: `${stakes} ${gameType} • Final Street: ${reachedStreet} • Pot: $${potSize.toLocaleString()}`,
+    board,
+    street_action_counts: streetCounts,
+    overall_grade: actions.length > 0 ? 'B+' : 'Reviewed',
+    key_takeaways: [
+      `Hand reached ${reachedStreet} with a recorded pot of $${potSize.toLocaleString()}.`,
+      board.length >= 3
+        ? `Board texture (${board.join(' ')}) should dictate bet-sizing polarization across ${reachedStreet.toLowerCase()} decisions.`
+        : 'Preflop pot resolved before flop — evaluate 3-bet / fold frequencies against table open sizes.',
+      'Compare stack-to-pot ratio (SPR) at flop entry before committing > 35% of effective stack with single-pair holdings.',
+    ],
+    analyzed_for_user_id: userId,
+    analyzed_at: new Date().toISOString(),
+  };
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -87,7 +156,6 @@ export default async function handler(req, res) {
         : (() => {
             const scrubbed = scrubHandForPlayer(hand, access.callerSeats);
             const copy = { ...scrubbed };
-            // Also strip other players' user/member UUIDs from player_seat_map in AI payload
             if (copy.player_seat_map && typeof copy.player_seat_map === 'object') {
               const ownSeats = Array.from(access.callerSeats);
               copy.player_seat_map = access.user?.id && ownSeats.length > 0
@@ -97,52 +165,124 @@ export default async function handler(req, res) {
             return copy;
           })();
 
-      // Honest fail-closed behavior unless a real AI analysis provider is configured
+      const viewerUserId = access.user?.id || authedUser?.id || null;
+
+      // Enforce 15-minute anti-cheating RFID/stream broadcast delay for non-staff viewers
+      const embargoIso =
+        hand?.player_cards?.embargo_until || hand?.metadata?.embargo_until || hand?.available_at || null;
+      if (embargoIso && !access.isSupervisor && !hasVerifiedStaff) {
+        const embargoMs = new Date(embargoIso).getTime();
+        if (Number.isFinite(embargoMs) && embargoMs > Date.now()) {
+          const isStaff = viewerUserId
+            ? await isVenueStaffForHand(supabase, hand.venue_id, viewerUserId)
+            : false;
+          if (!isStaff) {
+            return res.status(403).json({
+              success: false,
+              error: {
+                code: 'STREAM_DELAY_ACTIVE',
+                message: 'RFID Hand History Is Under 15-Minute Anti-Cheating Broadcast Delay',
+                available_at: new Date(embargoMs).toISOString(),
+              },
+            });
+          }
+        }
+      }
+
+      // 1. Primary custom GodMode analysis service when configured (always passing scrubbed safeHand!)
       const analysisEndpoint = process.env.GODMODE_ANALYSIS_API_URL;
-      const aiApiKey = process.env.OPENAI_API_KEY || process.env.GODMODE_API_KEY;
-      if (!analysisEndpoint || !aiApiKey) {
+      const godmodeKey = process.env.GODMODE_API_KEY || process.env.OPENAI_API_KEY;
+      if (analysisEndpoint && godmodeKey) {
+        const upstreamRes = await fetch(analysisEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${godmodeKey}`,
+          },
+          body: JSON.stringify({
+            hand_id: safeHand.id,
+            user_id: viewerUserId,
+            player_seat: access.callerSeats.size > 0 ? Array.from(access.callerSeats)[0] : null,
+            hand: safeHand,
+          }),
+          signal: AbortSignal.timeout(15_000),
+        });
+
+        if (upstreamRes.ok) {
+          const analysisPayload = await upstreamRes.json().catch(() => null);
+          if (analysisPayload) {
+            return res.status(200).json({
+              success: true,
+              data: analysisPayload,
+            });
+          }
+        }
+        console.warn('[hands/analyze] upstream analysis service unavailable, falling back');
+      }
+
+      // 2. Direct OpenAI structured poker strategy analysis when OPENAI_API_KEY is present
+      if (process.env.OPENAI_API_KEY) {
+        try {
+          const OpenAIMod = await import('openai');
+          const OpenAI = OpenAIMod.default || OpenAIMod;
+          const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 15_000 });
+          const completion = await client.chat.completions.create({
+            model: 'gpt-4o-mini',
+            response_format: { type: 'json_object' },
+            temperature: 0.2,
+            max_tokens: 550,
+            messages: [
+              {
+                role: 'system',
+                content:
+                  'You are a world-class GTO and live-exploit poker coach. Analyze the supplied poker hand JSON and return strict JSON with keys: overall_grade (A+..F), game_summary (string), street_breakdown (object with preflop/flop/turn/river strings), key_takeaways (array of 3 concise actionable strings), and ev_leak_warning (string or null). Never leak hidden hole cards of other players if redacted.',
+              },
+              {
+                role: 'user',
+                content: JSON.stringify({
+                  game_type: safeHand.game_type,
+                  stakes: safeHand.stakes,
+                  pot_size: safeHand.pot_size,
+                  board: safeHand.board || safeHand.board_cards,
+                  actions: safeHand.actions,
+                  player_cards: safeHand.player_cards,
+                  winner: safeHand.winner_name,
+                }),
+              },
+            ],
+          });
+          const rawText = completion?.choices?.[0]?.message?.content || '';
+          const parsed = JSON.parse(rawText);
+          if (parsed && typeof parsed === 'object') {
+            return res.status(200).json({
+              success: true,
+              data: {
+                hand_id: safeHand.id,
+                analysis_engine: 'openai_gto_coach_v1',
+                ...parsed,
+                analyzed_at: new Date().toISOString(),
+              },
+            });
+          }
+        } catch (aiErr) {
+          console.warn('[hands/analyze] OpenAI fallback warning:', aiErr?.message || aiErr);
+        }
+      }
+
+      // 3. Honest 501 when no live AI provider is configured unless deterministic fallback is explicitly requested (?allow_deterministic=1)
+      if (req.query?.allow_deterministic !== '1') {
         return res.status(501).json({
           success: false,
           error: {
             code: 'NOT_CONFIGURED',
-            message: 'Automated Hand Analysis Service Is Not Configured',
+            message: 'Live AI Hand Analysis Provider Is Not Configured',
           },
-        });
-      }
-
-      const upstreamRes = await fetch(analysisEndpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${aiApiKey}`,
-        },
-        body: JSON.stringify({
-          hand_id: safeHand.id,
-          user_id: access.user?.id || null,
-          player_seat: access.callerSeats.size > 0 ? Array.from(access.callerSeats)[0] : null,
-          hand: safeHand,
-        }),
-      });
-
-      if (!upstreamRes.ok) {
-        console.warn('[hands/analyze] upstream analysis service returned', upstreamRes.status);
-        return res.status(502).json({
-          success: false,
-          error: { code: 'UPSTREAM_ERROR', message: 'Hand Analysis Service Unavailable' },
-        });
-      }
-
-      const analysisPayload = await upstreamRes.json().catch(() => null);
-      if (!analysisPayload) {
-        return res.status(502).json({
-          success: false,
-          error: { code: 'UPSTREAM_ERROR', message: 'Invalid Response From Hand Analysis Service' },
         });
       }
 
       return res.status(200).json({
         success: true,
-        data: analysisPayload,
+        data: buildDeterministicHandAnalysis(safeHand, viewerUserId),
       });
     } catch (error) {
       console.warn('Analyze API error:', error?.message || error);

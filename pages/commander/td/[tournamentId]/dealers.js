@@ -323,10 +323,12 @@ export default function TDDealers() {
     const staffPoolAmount = Math.round(entriesCount * Math.max(0, buyin - bounty) * (staffPct / 100));
     const dealerBonus = asObject(settings.dealer_bonus);
     const bonusCost = dealerBonus.enabled ? Math.max(0, Number(dealerBonus.cost) || 0) : 0;
-    const recordedBonusCount = Number(data?.dealer_bonus_count ?? t.dealer_bonus_count ?? 0);
-    const dealerBonusAmount = recordedBonusCount > 0
-      ? Math.round(recordedBonusCount * bonusCost)
-      : (bonusCost > 0 ? Math.round(entriesCount * bonusCost) : 0);
+    const serverBonusPoolRaw = data?.dealer_bonus_toke_pool ?? t.dealer_bonus_toke_pool;
+    const hasServerBonusPool = serverBonusPoolRaw !== undefined && serverBonusPoolRaw !== null;
+    const recordedBonusCount = Math.max(0, Number(data?.dealer_bonus_count ?? t.dealer_bonus_count ?? 0) || 0);
+    const dealerBonusAmount = hasServerBonusPool
+      ? Math.max(0, Math.round(Number(serverBonusPoolRaw) || 0))
+      : (recordedBonusCount > 0 ? Math.round(recordedBonusCount * bonusCost) : 0);
     const totalTokePool = staffPoolAmount + dealerBonusAmount;
     return {
       currency,

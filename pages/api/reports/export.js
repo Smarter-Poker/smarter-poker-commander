@@ -149,11 +149,13 @@ export default async function handler(req, res) {
     const uniquePlayers = playerKeys.size;
 
     const totalHours = games.reduce((sum, g) => {
-      if (g.closed_at && g.started_at) {
-        const hours = (new Date(g.closed_at).getTime() - new Date(g.started_at).getTime()) / 3600000;
-        return sum + Math.max(0, hours);
-      }
-      return sum;
+      if (!g.started_at) return sum;
+      const startMs = Math.max(new Date(g.started_at).getTime(), new Date(startOfDay).getTime());
+      const endMs = g.closed_at
+        ? Math.min(new Date(g.closed_at).getTime(), new Date(endOfDay).getTime())
+        : Math.min(Date.now(), new Date(endOfDay).getTime());
+      const hours = (endMs - startMs) / 3600000;
+      return sum + (Number.isFinite(hours) && hours > 0 ? hours : 0);
     }, 0);
 
     const compsIssued = comps
@@ -218,7 +220,7 @@ export default async function handler(req, res) {
         ]);
       });
 
-      const csvContent = csvRows.map((row) => row.map(escapeCsvCell).join(',')).join('\n');
+      const csvContent = `\uFEFF${csvRows.map((row) => row.map(escapeCsvCell).join(',')).join('\n')}`;
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename=report-${date}.csv`);
       return res.status(200).send(csvContent);

@@ -42,11 +42,22 @@ export default async function handler(req, res) {
       if (!userObj) return; 
     }
     const { id } = req.query;
+    const SAFE_EVENT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+    if (!id || typeof id !== 'string' || !SAFE_EVENT_ID_RE.test(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_EVENT_ID', message: 'Valid Home Game Event ID Required' }
+      });
+    }
 
     if (req.method === 'GET') {
       return handleGet(req, res, id);
     } else if (req.method === 'POST') {
       return handleCreate(req, res, id, userObj);
+    } else if (req.method === 'PUT' || req.method === 'PATCH') {
+      return handleUpdate(req, res, id, userObj);
+    } else if (req.method === 'DELETE') {
+      return handleDelete(req, res, id, userObj);
     }
 
     return res.status(405).json({
@@ -337,6 +348,102 @@ async function handleCreate(req, res, eventId, _user) {
     return res.status(500).json({
       success: false,
       error: { code: 'SERVER_ERROR', message: 'Failed To Create Review' }
+    });
+  }
+}
+
+async function handleUpdate(req, res, eventId, _user) {
+  const { rating } = req.body || {};
+  const text = req.body?.review_text ?? req.body?.comment;
+  const updates = { is_edited: true, updated_at: new Date().toISOString() };
+
+  if (rating !== undefined) {
+    if (!Number.isInteger(Number(rating)) || typeof rating === 'boolean' || rating < 1 || rating > 5) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_RATING', message: 'Rating Must Be 1-5' }
+      });
+    }
+    updates.rating = Number(rating);
+  }
+
+  if (text !== undefined) {
+    if (text !== null && (typeof text !== 'string' || text.length > 2000)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_COMMENT', message: 'Review Must Be Text Of At Most 2000 Characters' }
+      });
+    }
+    updates.review_text = (text || '').trim() || null;
+  }
+
+  for (const column of CATEGORY_COLUMNS) {
+    const stars = req.body?.[column];
+    if (stars === undefined) continue;
+    if (stars !== null && !wholeStars(stars)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_RATING', message: 'Category Ratings Must Be 1-5' }
+      });
+    }
+    updates[column] = stars;
+  }
+
+  try {
+    const { data: updated, error } = await getSupabase()
+      .from('commander_home_game_reviews')
+      .update(updates)
+      .eq('game_id', eventId)
+      .eq('reviewer_id', _user.id)
+      .select()
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!updated) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Review Not Found For Your Account' }
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: { review: { ...updated, comment: updated.review_text } }
+    });
+  } catch (error) {
+    if (respondToHomeGamesDbError(res, error)) return;
+    return res.status(500).json({
+      success: false,
+      error: { code: 'SERVER_ERROR', message: 'Failed To Update Review' }
+    });
+  }
+}
+
+async function handleDelete(req, res, eventId, _user) {
+  const reviewId = req.body?.review_id || req.query?.review_id || null;
+  try {
+    let query = getSupabase()
+      .from('commander_home_game_reviews')
+      .delete()
+      .eq('game_id', eventId)
+      .eq('reviewer_id', _user.id);
+    if (reviewId) {
+      query = query.eq('id', reviewId);
+    }
+    const { data: removed, error } = await query.select('id');
+    if (error) throw error;
+    if (!Array.isArray(removed) || removed.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Review Not Found For Your Account' }
+      });
+    }
+    return res.status(200).json({ success: true, data: { deleted_id: removed[0].id } });
+  } catch (error) {
+    if (respondToHomeGamesDbError(res, error)) return;
+    return res.status(500).json({
+      success: false,
+      error: { code: 'SERVER_ERROR', message: 'Failed To Delete Review' }
     });
   }
 }

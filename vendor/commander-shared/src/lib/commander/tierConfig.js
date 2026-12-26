@@ -241,7 +241,7 @@ export const NAV_ROUTE_FEATURES = {
     '/commander/tables': 'tables',
     '/commander/table': 'tables',
     '/commander/table-assignments': 'floor_map',       // charity+
-    '/commander/table-tablets': 'floor_map',           // charity+
+    '/commander/table-tablets': 'tables',              // all plans (up to 5 tables on home_game)
     '/commander/floor': 'floor_map',                   // charity+
     '/commander/open-game': 'open_cash_game',
     '/commander/must-move': 'floor_map',               // charity+

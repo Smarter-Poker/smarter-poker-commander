@@ -11,7 +11,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
-import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -60,20 +60,44 @@ export default async function handler(req, res) {
     if (body.venue_id != null && denyCrossVenue(res, staff, { venue_id: body.venue_id }, 'Venue')) return;
 
     if (action === 'sign') {
+      if (denyUnlessRole(res, staff, CASHIER_ROLES, 'Signing Custody Tickets')) return;
       const ticketId = String(body.ticket_id || body.fill_id || body.seal_id || '').trim();
       const ticketType = String(body.ticket_type || body.type || '').trim().toLowerCase();
-      if (!ticketId) {
+      if (!ticketId || ticketId.length > 120) {
         return res.status(400).json({ success: false, error: 'Ticket ID Is Required' });
       }
       if (!CUSTODY_TICKET_TYPES.includes(ticketType)) {
         return res.status(400).json({ success: false, error: 'Valid Custody Ticket Type Is Required' });
       }
+      const parsedAmount = Number(body.amount || 0);
+      const parsedTable = Number(body.table_number || 0);
+      if (!Number.isFinite(parsedAmount) || parsedAmount < 0 || parsedAmount > 10_000_000) {
+        return res.status(400).json({ success: false, error: 'Valid Custody Amount Required' });
+      }
+      if (!Number.isFinite(parsedTable) || parsedTable < 0 || parsedTable > 9999) {
+        return res.status(400).json({ success: false, error: 'Valid Table Number Required' });
+      }
+      // When ticketId is a UUID for a cash/chip-fill transaction, verify it belongs to this venue
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ticketId)) {
+        const sb = getSupabase();
+        const { data: txRow, error: txErr } = await sb
+          .from('commander_cash_transactions')
+          .select('id, venue_id, amount')
+          .eq('id', ticketId)
+          .maybeSingle();
+        if (txErr) {
+          console.warn('[custody/sign-ticket] cash transaction lookup warning:', txErr.message || txErr);
+        }
+        if (txRow && String(txRow.venue_id) !== String(venueId)) {
+          return res.status(403).json({ success: false, error: 'Custody Ticket Transaction Belongs To Another Venue' });
+        }
+      }
       const token = signCustodyTicketToken({
         id: ticketId,
         type: ticketType,
         venueId,
-        tableNumber: Number(body.table_number || 0),
-        amount: Number(body.amount || 0),
+        tableNumber: parsedTable,
+        amount: parsedAmount,
       });
       const qr_data_url = buildReceiptQrSvgDataUrl(token);
       return res.status(200).json({
@@ -210,6 +234,10 @@ export default async function handler(req, res) {
 
     return res.status(400).json({ success: false, error: 'Unsupported Custody Action' });
   } catch (err) {
-    return reportApiError(err, req, res);
+    try { reportApiError(err, req); } catch { /* ignore */ }
+    console.warn('[custody/sign-ticket] error:', err?.message || err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
   }
 }

@@ -488,7 +488,7 @@ export default function AnalyticsPage() {
         d.peak_hour ?? '',
       ].map(csvCell).join(','));
 
-    const csv = [header.join(','), ...rows].join('\n');
+    const csv = `\uFEFF${[header.map(csvCell).join(','), ...rows].join('\n')}`;
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

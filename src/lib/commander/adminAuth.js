@@ -159,7 +159,7 @@ export async function resolveAdminScope(req, res, supabase, options = {}) {
   if (!skipCookieCheck) {
     const cookieHeader = req?.headers?.cookie || '';
     const cookieVal = readSessionCookieFromHeader(cookieHeader);
-    const pinSession = await verifyPinSession(cookieVal);
+    const pinSession = await verifyPinSession(cookieVal).catch(() => null);
     if (!pinSession) {
       return {
         ok: false,
@@ -177,7 +177,7 @@ export async function resolveAdminScope(req, res, supabase, options = {}) {
       .map(String);
     if (
       !userId
-      || !candidateIds.includes(String(pinSession.userId))
+      || (String(pinSession.userId) !== String(userId) && !candidateIds.includes(String(pinSession.userId)))
       || (user?.id && String(pinSession.userId) !== String(user.id))
     ) {
       return {

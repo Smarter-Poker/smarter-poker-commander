@@ -10,15 +10,15 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { canDo } from '../../../src/lib/commander/promotionRoles';
+import { canDo, denyUnless } from '../../../src/lib/commander/promotionRoles';
 import {
   checkPlayerSelfExclusion,
   evaluateMemberExclusionRecord,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../src/lib/commander/selfExclusionGuard';
 import { refuseCompSelfDealing } from '../../../src/lib/commander/promotionCompliance';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 
-const TOMBSTONE_NOTE_RE = /\[LAWFUL-ERASURE-TOMBSTONE:/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 2026-12-10 (lane CMD-C): the same ceiling CMD-B put on one comp award in
@@ -108,6 +108,7 @@ async function listTransactions(req, res) {
       .range(parsedOffset, parsedOffset + parsedLimit - 1);
 
     if (verifiedStaff) {
+      if (denyUnless(res, verifiedStaff, 'comp.view')) return;
       if (venue_id && String(venue_id) !== String(verifiedStaff.venue_id)) {
         return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
       }
@@ -124,7 +125,7 @@ async function listTransactions(req, res) {
         .maybeSingle();
       if (staffErr) throw staffErr;
 
-      if (staff) {
+      if (staff && canDo(staff, 'comp.view')) {
         query = query.eq('venue_id', venue_id);
         if (player_id) query = query.eq('player_id', player_id);
       } else {
@@ -247,11 +248,7 @@ async function createTransaction(req, res, terminalStaff) {
     }
 
     if (targetMember) {
-      const notesStr = String(targetMember.notes || '');
-      const isTombstoned = TOMBSTONE_NOTE_RE.test(notesStr)
-        || (String(targetMember.first_name || '').trim().toUpperCase() === 'REDACTED'
-          && String(targetMember.last_name || '').trim().toUpperCase() === 'ERASURE');
-      if (isTombstoned) {
+      if (isLawfullyErasedMember(targetMember)) {
         return res.status(403).json({
           success: false,
           code: 'MEMBER_ERASED',
@@ -273,7 +270,7 @@ async function createTransaction(req, res, terminalStaff) {
       playerId: targetMember?.user_id || cleanPlayerId,
       memberId: targetMember?.id || (UUID_RE.test(rawMemberId) ? rawMemberId : null),
     });
-    if (rgVerdict.unavailable) {
+    if (!rgVerdict || rgVerdict.unavailable) {
       return res.status(503).json({
         success: false,
         code: 'EXCLUSION_CHECK_UNAVAILABLE',
@@ -297,7 +294,6 @@ async function createTransaction(req, res, terminalStaff) {
     })) {
       return;
     }
-
     const { data, error } = await getSupabase().rpc('issue_manual_comp', {
       p_venue_id: venue_id,
       p_player_id: player_id,

@@ -18,6 +18,7 @@ import {
   Download,
   Loader2,
   Moon,
+  Printer,
   QrCode,
   Radio,
   RefreshCw,
@@ -87,11 +88,15 @@ export default function TabletKioskEnhancementsModal({
   const [digestSaving, setDigestSaving] = useState(false);
   const [digestReport, setDigestReport] = useState(null);
 
-  // Phase 5: Pair Entire Pit Wizard
+  // Phase 5: Pair Entire Pit Wizard + Signed Pairing Sheet
   const [pitStartTable, setPitStartTable] = useState(1);
   const [pitEndTable, setPitEndTable] = useState(10);
   const [pitIndex, setPitIndex] = useState(0);
   const [pitRotatedQr, setPitRotatedQr] = useState({});
+  const [pitSheetMap, setPitSheetMap] = useState({});
+  const [pitSheetLoading, setPitSheetLoading] = useState(false);
+  const [pitSheetError, setPitSheetError] = useState('');
+  const [pitSheetView, setPitSheetView] = useState(false);
   const [rotatingQrTable, setRotatingQrTable] = useState(null);
 
   // Phase 5: Dealer Down Reconciliation Audit
@@ -208,15 +213,77 @@ export default function TabletKioskEnhancementsModal({
   }, [rollCallRows, pitStartTable, pitEndTable]);
 
   const activePitRow = pitTables[Math.min(pitIndex, Math.max(0, pitTables.length - 1))] || null;
+  const pitTableNumbersKey = useMemo(() => pitTables.map((r) => r.tNum).join(','), [pitTables]);
+
+  const fetchPitPairingSheet = useCallback(async () => {
+    if (!venueId || pitTables.length === 0) return;
+    const realVenueTables = rollCallRows
+      .filter((r) => pitTables.some((p) => p.tNum === r.tNum))
+      .map((r) => r.tNum);
+    const bodyPayload = {
+      action: 'fleet_pairing_sheet',
+      venue_id: venueId,
+      ...(realVenueTables.length > 0 ? { table_numbers: realVenueTables } : {}),
+    };
+    setPitSheetLoading(true);
+    setPitSheetError('');
+    try {
+      const res = await commanderFetch('/api/commander/dealer/device-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyPayload),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        const d = apiData(json);
+        const items = asArray(d.tables || d.items);
+        const nextMap = {};
+        for (const item of items) {
+          const n = Number(item?.table_number);
+          if (Number.isInteger(n) && item?.pairing_code) {
+            nextMap[n] = {
+              pairing_code: item.pairing_code,
+              pairing_url: item.pairing_url || item.qr_url || '',
+              pairing_label: item.pairing_label || '',
+              expires_at: item.expires_at || d.expires_at || '',
+            };
+          }
+        }
+        setPitSheetMap((prev) => ({ ...prev, ...nextMap }));
+      } else {
+        setPitSheetError(json?.error?.message || 'Could Not Mint Signed Pit Pairing Sheet');
+      }
+    } catch {
+      setPitSheetError('Network Error Loading Signed Pit Pairing Sheet');
+    } finally {
+      setPitSheetLoading(false);
+    }
+  }, [venueId, pitTables, rollCallRows]);
+
+  useEffect(() => {
+    if (open && venueId) {
+      fetchPitPairingSheet();
+    }
+  }, [open, venueId, pitTableNumbersKey, fetchPitPairingSheet]);
+
+  const resolveTablePairingToken = useCallback((tNum) => {
+    const rotated = pitRotatedQr[tNum];
+    if (rotated) return rotated;
+    return pitSheetMap[tNum]?.pairing_code || '';
+  }, [pitRotatedQr, pitSheetMap]);
+
+  const resolveTablePairingUrl = useCallback((tNum) => {
+    const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://smarter.poker';
+    const token = resolveTablePairingToken(tNum);
+    if (!token) return '';
+    return `${origin}/commander/tablet/${tNum}?venue=${encodeURIComponent(String(venueId || ''))}&pair=${encodeURIComponent(token)}`;
+  }, [resolveTablePairingToken, venueId]);
+
+  const activePitPairingCode = activePitRow ? resolveTablePairingToken(activePitRow.tNum) : '';
   const activePitQrPayload = useMemo(() => {
     if (!activePitRow) return '';
-    const rotated = pitRotatedQr[activePitRow.tNum];
-    const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://smarter.poker';
-    if (rotated) {
-      return `${origin}/commander/tablet/${activePitRow.tNum}?venue=${encodeURIComponent(String(venueId || ''))}&pair=${encodeURIComponent(rotated)}`;
-    }
-    return `${origin}/commander/table-tablets?claim_table=${activePitRow.tNum}${venueId ? `&venue=${encodeURIComponent(String(venueId))}` : ''}`;
-  }, [activePitRow, pitRotatedQr, venueId]);
+    return resolveTablePairingUrl(activePitRow.tNum);
+  }, [activePitRow, resolveTablePairingUrl]);
   const activePitQrSvg = useMemo(() => {
     if (!activePitQrPayload) return null;
     try {
@@ -344,8 +411,19 @@ export default function TabletKioskEnhancementsModal({
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
         const d = apiData(json);
-        setPitRotatedQr((prev) => ({ ...prev, [tNum]: d.pairing_code || `CMD-TABLE-${tNum}` }));
-        setPowerNotice(`Rotated Pairing QR For Table ${tNum}`);
+        if (d.pairing_code) {
+          setPitRotatedQr((prev) => ({ ...prev, [tNum]: d.pairing_code }));
+          setPitSheetMap((prev) => ({
+            ...prev,
+            [tNum]: {
+              pairing_code: d.pairing_code,
+              pairing_url: d.pairing_url || d.qr_url || '',
+              pairing_label: d.pairing_label || '',
+              expires_at: d.expires_at || '',
+            },
+          }));
+          setPowerNotice(`Rotated Pairing QR For Table ${tNum}`);
+        }
       }
     } finally {
       setRotatingQrTable(null);
@@ -377,6 +455,74 @@ export default function TabletKioskEnhancementsModal({
     const xml = generateSupervisedSingleAppProfile({ venueName, url: `${origin}/commander/table-tablets` });
     triggerXmlDownload(xml, 'club-commander-supervised-mdm.mobileconfig');
     setDownloadedMdmProfile(true);
+  };
+
+  const handlePrintPitPairingSheet = () => {
+    if (typeof window === 'undefined') return;
+    const escapeHtml = (val) => String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+    const cardsHtml = pitTables
+      .map((row) => {
+        const url = resolveTablePairingUrl(row.tNum);
+        const token = resolveTablePairingToken(row.tNum);
+        if (!url || !token) return '';
+        let svgHtml = '';
+        try {
+          const sym = qrSymbol(url);
+          if (sym) {
+            svgHtml = `<svg width="164" height="164" viewBox="-4 -4 ${sym.width} ${sym.width}" shape-rendering="crispEdges"><rect x="-4" y="-4" width="${sym.width}" height="${sym.width}" fill="#FFFFFF"/><path d="${sym.path}" fill="#040D18"/></svg>`;
+          }
+        } catch {
+          svgHtml = '';
+        }
+        const label = pitSheetMap[row.tNum]?.pairing_label || `Table ${row.tNum}`;
+        return `<div class="card">
+          <div class="title">Table ${escapeHtml(row.tNum)}</div>
+          <div class="sub">${escapeHtml(label)}</div>
+          <div class="qr">${svgHtml}</div>
+          <div class="hint">Scan With Unauthenticated iPad Camera</div>
+        </div>`;
+      })
+      .filter(Boolean)
+      .join('');
+    if (!cardsHtml) {
+      setPowerNotice('Wait For Signed Pairing Sheet Tokens Before Printing');
+      return;
+    }
+    const win = window.open('', '_blank', 'noopener,noreferrer,width=960,height=780');
+    if (!win) {
+      setPitSheetView(true);
+      setPowerNotice('Switched To Printable Pit Sheet View (Allow Pop-Ups For Direct Print Window)');
+      return;
+    }
+    win.document.write(`<!doctype html><html><head><meta charset="utf-8"/><title>Pit Pairing Sheet - ${escapeHtml(venueName || 'Club Commander')}</title>
+      <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 20px; color: #0A1829; }
+        h1 { font-size: 20px; margin: 0 0 4px; }
+        p { font-size: 12px; color: #445E77; margin: 0 0 16px; }
+        .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+        .card { border: 1.5px solid #0A1829; border-radius: 12px; padding: 14px; text-align: center; page-break-inside: avoid; }
+        .title { font-size: 18px; font-weight: 900; }
+        .sub { font-size: 11px; font-family: monospace; color: #445E77; margin-bottom: 8px; }
+        .qr { display: flex; justify-content: center; margin: 6px 0; }
+        .hint { font-size: 11px; font-weight: 700; margin-top: 6px; }
+      </style></head><body>
+      <h1>${escapeHtml(venueName || 'Club Commander')} - 1-Click Pit Pairing Sheet</h1>
+      <p>Single-Use Signed Pairing Tokens (15-Minute Expiry). Scan Directly On Unpaired Table iPads.</p>
+      <div class="grid">${cardsHtml}</div>
+      </body></html>`);
+    win.document.close();
+    setTimeout(() => {
+      try {
+        win.focus();
+        win.print();
+      } catch {
+        // Print dialog unavailable
+      }
+    }, 150);
   };
 
   return (
@@ -679,17 +825,17 @@ export default function TabletKioskEnhancementsModal({
         </div>
       )}
 
-      {/* Tab 2: Guided Pair Entire Pit Walk-Around Wizard */}
+      {/* Tab 2: Guided Pair Entire Pit Walk-Around Wizard & Printable Pit Pairing Sheet */}
       {tab === 'pair_pit' && (
         <SatinPanel depth="inset" style={{ padding: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
             <div>
-              <div style={{ fontSize: 14, fontWeight: 800, color: '#F2F7FF' }}>Pair Entire Pit Walk-Around Wizard</div>
+              <div style={{ fontSize: 14, fontWeight: 800, color: '#F2F7FF' }}>Pair Entire Pit Walk-Around &amp; Provisioning Sheet</div>
               <div style={{ fontSize: 12, color: '#BDD0E2' }}>
-                Walk Down Your Pit And Scan Or Rotate Each Table QR In Sequence.
+                Signed Single-Use Pairing Tokens For Unauthenticated Table iPads (15-Minute TTL).
               </div>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <label style={{ fontSize: 12, color: '#BDD0E2' }}>
                 From
                 <input
@@ -712,10 +858,110 @@ export default function TabletKioskEnhancementsModal({
                   style={{ width: 58, marginLeft: 6, padding: '4px 6px', borderRadius: 6, border: '1px solid #2A4560', background: '#061220', color: '#F2F7FF' }}
                 />
               </label>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                disabled={pitSheetLoading}
+                data-testid="refresh-pit-sheet-btn"
+                onClick={fetchPitPairingSheet}
+                style={{ minHeight: 40 }}
+              >
+                <RefreshCw size={13} aria-hidden="true" />
+                {pitSheetLoading ? 'Minting...' : 'Refresh Tokens'}
+              </SatinButton>
+              <SatinButton
+                variant={pitSheetView ? 'primary' : 'secondary'}
+                size="sm"
+                data-testid="toggle-pit-sheet-view-btn"
+                onClick={() => setPitSheetView((v) => !v)}
+                style={{ minHeight: 40 }}
+              >
+                <QrCode size={13} aria-hidden="true" />
+                {pitSheetView ? 'Walk-Around Wizard' : 'Pit Pairing Sheet'}
+              </SatinButton>
+              <SatinButton
+                variant="primary"
+                size="sm"
+                disabled={pitSheetLoading}
+                data-testid="print-pit-pairing-sheet-btn"
+                onClick={handlePrintPitPairingSheet}
+                style={{ minHeight: 40 }}
+              >
+                <Printer size={13} aria-hidden="true" /> Print Pit Sheet
+              </SatinButton>
             </div>
           </div>
 
-          {activePitRow && (
+          {pitSheetError && (
+            <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, background: 'rgba(239, 68, 68, 0.16)', border: '1px solid rgba(239, 68, 68, 0.5)', color: '#FCA5A5', fontSize: 12, fontWeight: 700 }}>
+              {pitSheetError}
+            </div>
+          )}
+
+          {pitSheetView ? (
+            <div
+              data-testid="pit-pairing-sheet-grid"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
+                gap: 12,
+              }}
+            >
+              {pitTables.map((row) => {
+                const url = resolveTablePairingUrl(row.tNum);
+                const code = resolveTablePairingToken(row.tNum);
+                let sym = null;
+                try { sym = url ? qrSymbol(url) : null; } catch { sym = null; }
+                return (
+                  <div
+                    key={row.tNum}
+                    data-testid={`pit-sheet-card-${row.tNum}`}
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      background: '#0A1829',
+                      border: '1px solid #1054AE',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ fontSize: 15, fontWeight: 900, color: '#F2F7FF' }}>Table {row.tNum}</div>
+                    {sym ? (
+                      <svg
+                        aria-label={`Table ${row.tNum} Signed Pairing QR`}
+                        width={136}
+                        height={136}
+                        viewBox={`-4 -4 ${sym.width} ${sym.width}`}
+                        shapeRendering="crispEdges"
+                        style={{ borderRadius: 8, display: 'block' }}
+                      >
+                        <rect x="-4" y="-4" width={sym.width} height={sym.width} fill="#FFFFFF" />
+                        <path d={sym.path} fill="#040D18" />
+                      </svg>
+                    ) : (
+                      <div style={{ height: 136, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, color: '#9FB3C8', textAlign: 'center' }}>
+                        {pitSheetLoading ? 'Minting Signed Token...' : 'Token Pending'}
+                      </div>
+                    )}
+                    <div style={{ fontSize: 11, color: '#BDD0E2', fontFamily: 'monospace' }}>
+                      {pitSheetMap[row.tNum]?.pairing_label || (code ? 'Signed Token Active' : 'Pending')}
+                    </div>
+                    <SatinButton
+                      variant="ghost"
+                      size="sm"
+                      disabled={rotatingQrTable === row.tNum}
+                      onClick={() => handleRotateTableQr(row.tNum)}
+                      style={{ minHeight: 34, fontSize: 11 }}
+                    >
+                      {rotatingQrTable === row.tNum ? 'Rotating...' : 'Rotate QR'}
+                    </SatinButton>
+                  </div>
+                );
+              })}
+            </div>
+          ) : activePitRow && (
             <div
               data-testid="pit-wizard-active-card"
               style={{
@@ -736,7 +982,7 @@ export default function TabletKioskEnhancementsModal({
                   {activePitRow.paired ? (activePitRow.online ? 'Paired & Online' : 'Paired (Offline)') : 'Open For Pairing'}
                 </span>
               </div>
-              {activePitQrSvg && (
+              {activePitQrSvg ? (
                 <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 0' }}>
                   <svg
                     data-testid="pit-wizard-qr-svg"
@@ -751,9 +997,13 @@ export default function TabletKioskEnhancementsModal({
                     <path d={activePitQrSvg.path} fill="#040D18" />
                   </svg>
                 </div>
+              ) : (
+                <div style={{ padding: '28px 12px', textAlign: 'center', fontSize: 12, color: '#BDD0E2' }}>
+                  {pitSheetLoading ? 'Minting Signed Single-Use Pairing QR...' : 'Tap Refresh Tokens Or Rotate Table QR To Mint A Signed Pairing Token.'}
+                </div>
               )}
               <div style={{ fontSize: 12, color: '#BDD0E2', fontFamily: 'monospace', wordBreak: 'break-all' }}>
-                Active Pairing Code: {pitRotatedQr[activePitRow.tNum] || `CMD-TABLE-${activePitRow.tNum}`}
+                Active Signed Pairing Token: {activePitPairingCode || (pitSheetLoading ? 'Minting...' : 'Not Yet Minted')}
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <SatinButton

@@ -22,29 +22,38 @@ import {
 
 const EXPORTS_PATH = '/commander/exports';
 const ACCOUNTING_OAUTH_NONCE_COOKIE = 'commander_accounting_oauth_nonce';
+const ACCOUNTING_OAUTH_NONCE_COOKIE_ALIAS = 'commander_acct_oauth_nonce';
 
 function clearNonceCookie(res) {
-  res.setHeader(
-    'Set-Cookie',
-    `${ACCOUNTING_OAUTH_NONCE_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/api; Max-Age=0`
-  );
+  const secureFlag = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', [
+    `${ACCOUNTING_OAUTH_NONCE_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api; Max-Age=0${secureFlag}`,
+    `${ACCOUNTING_OAUTH_NONCE_COOKIE_ALIAS}=; Path=/api/commander/accounting; Max-Age=0; HttpOnly; SameSite=Lax${secureFlag}`,
+  ]);
+}
+
+function readCookieValue(req, name) {
+  const raw = String(req?.headers?.cookie || '');
+  if (!raw) return '';
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return '';
 }
 
 function readNonceCookie(req) {
-  const raw = req?.headers?.cookie;
-  if (typeof raw !== 'string' || !raw) return null;
-  for (const part of raw.split(';')) {
-    const eq = part.indexOf('=');
-    if (eq <= 0) continue;
-    const key = part.slice(0, eq).trim();
-    if (key !== ACCOUNTING_OAUTH_NONCE_COOKIE) continue;
-    try {
-      return decodeURIComponent(part.slice(eq + 1).trim());
-    } catch {
-      return part.slice(eq + 1).trim();
-    }
-  }
-  return null;
+  const primary = readCookieValue(req, ACCOUNTING_OAUTH_NONCE_COOKIE);
+  if (primary) return primary;
+  const alias = readCookieValue(req, ACCOUNTING_OAUTH_NONCE_COOKIE_ALIAS);
+  return alias || null;
 }
 
 function verifyStateNonceCookie(cookieNonce, stateNonce) {
@@ -111,9 +120,14 @@ export default async function handler(req, res) {
 
   const query = req.query || {};
   const verdict = verifyOAuthState(typeof query.state === 'string' ? query.state : '');
-  if (!verdict.ok || !isProviderId(verdict.provider)) return back(res, 'connect-failed', verdict.code || 'STATE_TAMPERED');
   const cookieNonce = readNonceCookie(req);
-  if (verdict.cookieBound || cookieNonce !== null) {
+  clearNonceCookie(res);
+  if (!verdict.ok || !isProviderId(verdict.provider)) return back(res, 'connect-failed', verdict.code || 'STATE_TAMPERED');
+  const requiresCookieBinding =
+    verdict.cookieBound
+    || String(verdict.nonce || '').startsWith('cb_')
+    || cookieNonce !== null;
+  if (requiresCookieBinding) {
     if (!verifyStateNonceCookie(cookieNonce, verdict.nonce)) {
       return back(res, 'connect-failed', 'STATE_NONCE_MISMATCH');
     }

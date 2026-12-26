@@ -22,6 +22,7 @@ import { createPinSession, buildSessionCookie } from '../../../src/lib/auth/pinS
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey, ServiceRoleKeyMissingError } from '../../../src/lib/commander/serviceRoleKey';
+import { isPlatformSuperAdmin, hasActiveDbPlatformAdminRole } from '../../../src/lib/commander/adminAuth';
 
 export const runtime = 'nodejs';
 
@@ -35,76 +36,50 @@ function getSupabase() {
   return _supabase;
 }
 
-function parseAllowlist(raw) {
-  return new Set(
-    String(raw || '')
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-  );
-}
-
-function isPlatformSuperAdminFromUser(user) {
-  if (!user) return false;
-  const emailAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_EMAILS || process.env.PLATFORM_ADMIN_EMAILS
-  );
-  const idAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_IDS || process.env.PLATFORM_ADMIN_IDS
-  );
-  if (user.email && emailAllowlist.has(user.email.toLowerCase())) return true;
-  if (user.id && idAllowlist.has(String(user.id).toLowerCase())) return true;
-  const appMeta = user.app_metadata || {};
-  return Boolean(
-    appMeta.role === 'super_admin' ||
-    appMeta.is_platform_admin === true ||
-    appMeta.platform_admin === true
-  );
-}
-
 async function resolveAdminEligibility(supabase, user) {
-  if (isPlatformSuperAdminFromUser(user)) {
+  if (!user?.id) return { eligible: false, isPlatformAdmin: false };
+  // Delegates COMMANDER_PLATFORM_ADMIN_EMAILS and platform admin profile role checks to isPlatformSuperAdmin
+  if (isPlatformSuperAdmin(user, null)) {
     return { eligible: true, isPlatformAdmin: true };
   }
 
-  const { data: adminStaff, error: adminStaffErr } = await supabase
-    .from('commander_staff')
-    .select('id, role')
-    .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
-    .eq('role', 'admin')
-    .eq('is_active', true)
-    .limit(1)
-    .maybeSingle();
-
-  if (adminStaffErr) throw adminStaffErr;
-  if (adminStaff) {
+  const uid = String(user.id);
+  if (await hasActiveDbPlatformAdminRole(supabase, uid)) {
     return { eligible: true, isPlatformAdmin: true };
   }
 
-  const { data: ownerStaff, error: ownerStaffErr } = await supabase
-    .from('commander_staff')
-    .select('id, role')
-    .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
-    .eq('role', 'owner')
-    .eq('is_active', true)
-    .limit(1)
-    .maybeSingle();
+  // Zero raw PostgREST `.or()` template interpolation (M-04): use two parameterized queries.
+  const [ownerByUser, ownerByLinked, subRes] = await Promise.all([
+    supabase
+      .from('commander_staff')
+      .select('id, role')
+      .eq('user_id', uid)
+      .eq('role', 'owner')
+      .eq('is_active', true)
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from('commander_staff')
+      .select('id, role')
+      .eq('linked_user_id', uid)
+      .eq('role', 'owner')
+      .eq('is_active', true)
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from('commander_subscriptions')
+      .select('id')
+      .eq('owner_id', uid)
+      .in('status', ['active', 'trialing'])
+      .limit(1)
+      .maybeSingle(),
+  ]);
 
-  if (ownerStaffErr) throw ownerStaffErr;
-  if (ownerStaff) {
-    return { eligible: true, isPlatformAdmin: false };
-  }
+  if (ownerByUser.error) throw ownerByUser.error;
+  if (ownerByLinked.error) throw ownerByLinked.error;
+  if (subRes.error) throw subRes.error;
 
-  const { data: sub, error: subErr } = await supabase
-    .from('commander_subscriptions')
-    .select('id')
-    .eq('owner_id', user.id)
-    .in('status', ['active', 'trialing'])
-    .limit(1)
-    .maybeSingle();
-
-  if (subErr) throw subErr;
-  if (sub) {
+  if (ownerByUser.data || ownerByLinked.data || subRes.data) {
     return { eligible: true, isPlatformAdmin: false };
   }
 

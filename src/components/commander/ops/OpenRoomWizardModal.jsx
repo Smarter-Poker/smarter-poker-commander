@@ -629,16 +629,26 @@ export default function OpenRoomWizardModal({
 
     const assigned = [];
     const failed = [];
+    const tableIdByNumber = new Map(
+      asArray(liveTables)
+        .filter((t) => t?.id && t?.table_number != null)
+        .map((t) => [Number(t.table_number), t.id])
+    );
     for (const pair of assignments) {
       try {
+        const resolvedTableId = pair.table_id || tableIdByNumber.get(Number(pair.table_number)) || null;
         const body = {
+          action: 'assign',
           dealer_id: pair.dealer_id,
           dealer_name: pair.dealer_name,
+          table_id: resolvedTableId,
           table_number: pair.table_number,
-          duration_minutes: 30,
+          request_id: typeof crypto !== 'undefined' && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `open-room-${Date.now()}-${pair.table_number}-${pair.dealer_id}`,
         };
         if (venueId) body.venue_id = venueId;
-        const res = await commanderFetch('/api/commander/dealers/rotation', {
+        const res = await commanderFetch('/api/commander/dealers/rotations', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
@@ -650,7 +660,7 @@ export default function OpenRoomWizardModal({
             reason: apiError(json, 'Failed To Assign Dealer'),
           });
         } else {
-          assigned.push(pair);
+          assigned.push({ ...pair, table_id: resolvedTableId });
         }
       } catch {
         failed.push({

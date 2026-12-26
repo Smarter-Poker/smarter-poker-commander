@@ -1902,7 +1902,7 @@ async function listCloses(req, res, staff) {
       });
 
       const targetRange = businessDayRange(targetDateKey, timeZone, rolloverHour);
-      const [cardTimeAdjustments, freerollReconciliation] = await Promise.all([
+      const [cardTimeAdjustments, freerollReconciliation, ledgerInvRes] = await Promise.all([
         readBusinessDayCardTimeSummary(
           supabase,
           venueId,
@@ -1915,12 +1915,19 @@ async function listCloses(req, res, staff) {
           targetRange?.start,
           targetRange?.end,
         ),
+        typeof supabase.rpc === 'function'
+          ? Promise.resolve(supabase.rpc('commander_verify_venue_ledger_invariants', { p_venue: venueId })).catch(
+              () => ({ data: null, error: null })
+            )
+          : Promise.resolve({ data: null, error: null }),
       ]);
+      const ledgerInvariants = !ledgerInvRes?.error ? ledgerInvRes?.data || null : null;
 
       payload.variance_threshold = serverVarianceThreshold;
       payload.reconciliation_preview = reconciliationPreview;
       payload.card_time_adjustments = cardTimeAdjustments;
       payload.freeroll_reconciliation = freerollReconciliation;
+      if (ledgerInvariants) payload.ledger_invariants = ledgerInvariants;
       payload.summary = {
         room_open: money.room_open,
         cage: money.cage,
@@ -1928,6 +1935,7 @@ async function listCloses(req, res, staff) {
         promotions: money.promotions,
         freeroll_reconciliation: freerollReconciliation,
         card_time_adjustments: cardTimeAdjustments,
+        ...(ledgerInvariants ? { ledger_invariants: ledgerInvariants } : {}),
         ...(money.adjustments_net_delta !== undefined
           ? { adjustments_net_delta: money.adjustments_net_delta, manager_adjustments: money.manager_adjustments }
           : {}),

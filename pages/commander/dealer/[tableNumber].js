@@ -562,6 +562,7 @@ export default function DealerTablet() {
   const [bagProofChips, setBagProofChips] = useState('');
   const [bagProofPhotoRef, setBagProofPhotoRef] = useState('');
   const [bagProofDealerBadge, setBagProofDealerBadge] = useState('');
+  const [bagProofDealerPin, setBagProofDealerPin] = useState('');
   const [bagProofPlayerPin, setBagProofPlayerPin] = useState('');
   const [bagProofSubmitting, setBagProofSubmitting] = useState(false);
 
@@ -1641,16 +1642,30 @@ export default function DealerTablet() {
   );
   useEffect(() => {
     if (!activeTournamentId || !isDealerH4hActive) return;
-    const poll = setInterval(async () => {
+    let cancelled = false;
+    const syncH4h = async () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       try {
-        const res = await createDealerFetch()(`/api/commander/tournaments/${activeTournamentId}/hand-for-hand`);
-        if (!res.ok) return;
+        const res = await createDealerFetch()(`/api/commander/tournaments/${encodeURIComponent(activeTournamentId)}/clock`);
+        if (!res.ok || cancelled) return;
         const json = await readJson(res);
-        if (json?.success) setH4hState(apiData(json));
+        const clockH4h = apiData(json)?.clock?.handForHandState;
+        if (json?.success && clockH4h && typeof clockH4h === 'object') {
+          setH4hState(clockH4h);
+          return;
+        }
+        const fallbackRes = await createDealerFetch()(`/api/commander/tournaments/${encodeURIComponent(activeTournamentId)}/hand-for-hand`);
+        if (!fallbackRes.ok || cancelled) return;
+        const fallbackJson = await readJson(fallbackRes);
+        if (fallbackJson?.success) setH4hState(apiData(fallbackJson));
       } catch { /* non-fatal */ }
-    }, 5000);
-    return () => clearInterval(poll);
+    };
+    syncH4h();
+    const poll = setInterval(syncH4h, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+    };
   }, [activeTournamentId, isDealerH4hActive, createDealerFetch]);
 
   const toggleDealerHandForHand = async () => {
@@ -1659,28 +1674,37 @@ export default function DealerTablet() {
     if (!Number.isInteger(parsedTableNum) || parsedTableNum <= 0) return;
     const completedList = asArray(h4hState?.completed_tables).map((t) => Number(t));
     const isCurrentlyComplete = completedList.includes(parsedTableNum);
-    const nextAction = isCurrentlyComplete ? 'table_in_progress' : 'table_complete';
+    const clockAction = isCurrentlyComplete ? 'hand_for_hand_table_in_progress' : 'hand_for_hand_table_complete';
     setH4hBusy(true);
     try {
-      const res = await createDealerFetch()(`/api/commander/tournaments/${activeTournamentId}/hand-for-hand`, {
+      const res = await createDealerFetch()(`/api/commander/tournaments/${encodeURIComponent(activeTournamentId)}/clock`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: nextAction, table_number: parsedTableNum })
+        body: JSON.stringify({ action: clockAction, table_number: parsedTableNum })
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
         setToast({ type: 'error', text: apiMessage(json, 'Failed To Update Hand-For-Hand Status.') });
         return;
       }
-      const nextData = apiData(json);
-      setH4hState(nextData);
+      const payload = apiData(json);
+      const nextH4h = payload?.hand_for_hand_state || payload;
+      setH4hState(nextH4h);
       broadcastChange('tournaments');
-      setToast({
-        type: 'success',
-        text: nextAction === 'table_complete'
-          ? `Table ${parsedTableNum} Marked Hand Complete`
-          : `Table ${parsedTableNum} Reverted To Hand In Progress`
-      });
+      broadcastChange('tables');
+      if (nextH4h?.auto_unlocked) {
+        setToast({
+          type: 'success',
+          text: `All Tables Complete - Round #${nextH4h.round_number} Unlocked! Deal Next Hand.`,
+        });
+      } else {
+        setToast({
+          type: 'success',
+          text: clockAction === 'hand_for_hand_table_complete'
+            ? `Table ${parsedTableNum} Marked Hand Complete`
+            : `Table ${parsedTableNum} Reverted To Hand In Progress`
+        });
+      }
     } catch (err) {
       console.warn('Dealer H4H toggle failed:', err);
       setToast({ type: 'error', text: 'Failed To Update Hand-For-Hand Status.' });
@@ -5868,15 +5892,23 @@ export default function DealerTablet() {
                   setToast({ type: 'error', text: 'Dealer Badge Or Staff Code Is Required.' });
                   return;
                 }
+                const cleanStaffPin = bagProofDealerPin.trim();
+                if (!/^\d{4,8}$/.test(cleanStaffPin) || cleanStaffPin === '0000') {
+                  setToast({ type: 'error', text: 'Valid Active Venue Dealer Or Staff PIN Is Required.' });
+                  return;
+                }
                 if (!/^\d{4}$/.test(bagProofPlayerPin.trim())) {
                   setToast({ type: 'error', text: 'Player 4-Digit Confirmation PIN Is Required.' });
                   return;
                 }
-                const activeEntryIds = displayPlayers
-                  .filter((pl) => pl && pl.status !== 'eliminated')
-                  .map((pl) => pl.entry_id || pl.id)
-                  .filter((idVal) => typeof idVal === 'string' && idVal.trim().length > 0);
-                const targetIds = bagProofEntryId ? [bagProofEntryId] : activeEntryIds;
+                const activeSeats = displayPlayers
+                  .filter((pl) => pl && pl.status !== 'eliminated' && (pl.entry_id || pl.id));
+                const resolvedEntryId = bagProofEntryId.trim()
+                  || (activeSeats.length === 1 ? String(activeSeats[0].entry_id || activeSeats[0].id) : '');
+                if (!resolvedEntryId) {
+                  setToast({ type: 'error', text: 'Select A Specific Seated Player To Record Bag Photo Proof.' });
+                  return;
+                }
                 const cleanedPhotoRef = bagProofPhotoRef.trim();
                 const isDataUrl = cleanedPhotoRef.startsWith('data:image/');
                 setBagProofSubmitting(true);
@@ -5887,7 +5919,8 @@ export default function DealerTablet() {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({
-                        ...(targetIds.length > 0 ? { entry_ids: targetIds } : {}),
+                        action: 'bag_photo_proof',
+                        entry_id: resolvedEntryId,
                         table_number: Number(tableNumber),
                         bag_seal_number: bagProofSeal.trim() || undefined,
                         verified_chips: bagProofChips ? Number(bagProofChips) : undefined,
@@ -5896,20 +5929,23 @@ export default function DealerTablet() {
                         ...(isDataUrl ? { bag_photo_data_url: cleanedPhotoRef } : {}),
                         dealer_verified_by: bagProofDealerBadge.trim(),
                         dealer_badge: bagProofDealerBadge.trim(),
+                        dealer_pin: cleanStaffPin,
+                        staff_pin: cleanStaffPin,
                         player_confirmed: true,
-                        player_pin_confirm: bagProofPlayerPin.trim(),
-                        dual_pin_verified: true,
+                        player_pin_confirm: true,
                       }),
                     }
                   );
                   const json = await readJson(res);
                   if (res.ok && json?.success !== false) {
                     broadcastChange('tournaments');
+                    broadcastChange('tables');
                     setBagPhotoProofOpen(false);
+                    setBagProofDealerPin('');
                     setBagProofPlayerPin('');
                     setToast({
                       type: 'success',
-                      text: `Bag-And-Tag Photo Proof & Dual-PIN Recorded For Table ${tableNumber}.`,
+                      text: `Bag-And-Tag Photo Proof & Staff PIN Verified For Table ${tableNumber}.`,
                     });
                     fetchTable();
                   } else {
@@ -5955,7 +5991,7 @@ export default function DealerTablet() {
                   }}
                   className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm font-bold text-[#F2F7FF]"
                 >
-                  <option value="">All Active Table Seats</option>
+                  <option value="">Select Seated Player...</option>
                   {displayPlayers
                     .filter((pl) => pl && pl.status !== 'eliminated' && (pl.entry_id || pl.id))
                     .map((pl) => (
@@ -6015,7 +6051,7 @@ export default function DealerTablet() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Dealer Badge / Staff Code</label>
                   <input
@@ -6024,6 +6060,18 @@ export default function DealerTablet() {
                     onChange={(e) => setBagProofDealerBadge(e.target.value)}
                     placeholder="DLR-204"
                     className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-[#F2F7FF]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Dealer / Staff PIN</label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={bagProofDealerPin}
+                    onChange={(e) => setBagProofDealerPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                    placeholder="Staff PIN"
+                    className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm font-mono text-[#F2F7FF]"
                   />
                 </div>
                 <div>

@@ -95,7 +95,7 @@ async function handleGet(req, res, staff, user) {
       query = query.eq('player_id', user.id);
     }
 
-    if (status) {
+    if (status && status !== 'all') {
       query = query.eq('status', status);
     }
 
@@ -142,7 +142,7 @@ export async function enforceVenueAdmissionGates(
     playerPhone,
     playerEmail,
   });
-  if (exclusionCheck.excluded) {
+  if (exclusionCheck && exclusionCheck.excluded) {
     res.status(403).json({
       success: false,
       code: 'SELF_EXCLUDED',
@@ -155,7 +155,7 @@ export async function enforceVenueAdmissionGates(
     });
     return true;
   }
-  if (exclusionCheck.unavailable) {
+  if (!exclusionCheck || exclusionCheck.unavailable) {
     res.status(503).json({
       success: false,
       code: 'EXCLUSION_CHECK_UNAVAILABLE',

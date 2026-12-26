@@ -36,6 +36,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { computeDealerStringRotationAndTokes } from '../../../../src/lib/commander/tournamentAnalytics';
 import { broadcastDealerRotationSync } from '../../../../src/lib/commander/dealerRotationSync';
+import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
 import { pickIncomingDealer } from '../../../../src/lib/commander/dealerString';
 import {
   BREAK_TABLE_BREAK_MINUTES,
@@ -540,11 +541,14 @@ async function pushDealers(req, res, tournament, staff) {
         ...d,
         current_table: plan.stringAssignments[idx]?.assigned_table ?? null,
       }));
-      const { error: uErr } = await supabase
-        .from('commander_tournaments')
-        .update({ settings: { ...latestSettings, dealer_string_roster: syncedRoster } })
-        .eq('id', tournament.id);
-      if (uErr) {
+      const patched = await applyTournamentSettingsPatch(supabase, {
+        tournamentId: tournament.id,
+        venueId: tournament.venue_id,
+        patch: { dealer_string_roster: syncedRoster },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found.' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) {
         return res.status(500).json({
           success: false,
           error: { code: 'DB_ERROR', message: 'Failed To Save Dealer String Rotation.' },
@@ -585,19 +589,19 @@ async function pushDealers(req, res, tournament, staff) {
       total_downs: plan.totalDowns,
       payouts: plan.tokeSettlement,
     };
-    const { error: uErr } = await supabase
-      .from('commander_tournaments')
-      .update({
-        settings: {
-          ...latestSettings,
-          dealer_toke_settlement: settlement,
-          ...(seedRoster.length > 0 && !Array.isArray(latestSettings.dealer_string_roster)
-            ? { dealer_string_roster: seedRoster }
-            : {}),
-        },
-      })
-      .eq('id', tournament.id);
-    if (uErr) {
+    const patched = await applyTournamentSettingsPatch(supabase, {
+      tournamentId: tournament.id,
+      venueId: tournament.venue_id,
+      computePatch: (fresh) => ({
+        dealer_toke_settlement: settlement,
+        ...(seedRoster.length > 0 && !Array.isArray(fresh.dealer_string_roster)
+          ? { dealer_string_roster: seedRoster }
+          : {}),
+      }),
+    });
+    if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found.' } });
+    if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+    if (patched.error) {
       return res.status(500).json({
         success: false,
         error: { code: 'DB_ERROR', message: 'Failed To Save Dealer Toke Settlement.' },
@@ -632,27 +636,14 @@ async function pushDealers(req, res, tournament, staff) {
         error: { code: 'VALIDATION_ERROR', message: 'Push Interval Must Be Between 5 And 120 Minutes.' }
       });
     }
-    // Re-read the latest settings immediately before writing so we preserve
-    // any concurrent clock_state mutation written by commander_clock_write.
-    const { data: freshRow, error: freshErr } = await supabase
-      .from('commander_tournaments')
-      .select('settings')
-      .eq('id', tournament.id)
-      .maybeSingle();
-    if (freshErr) {
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DB_ERROR', message: 'Failed To Read Tournament Settings.' }
-      });
-    }
-    const latestSettings = (freshRow?.settings && typeof freshRow.settings === 'object')
-      ? freshRow.settings
-      : ((tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {});
-    const { error: uErr } = await supabase
-      .from('commander_tournaments')
-      .update({ settings: { ...latestSettings, dealer_push_interval_minutes: minutes } })
-      .eq('id', tournament.id);
-    if (uErr) {
+    const patched = await applyTournamentSettingsPatch(supabase, {
+      tournamentId: tournament.id,
+      venueId: tournament.venue_id,
+      patch: { dealer_push_interval_minutes: minutes },
+    });
+    if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found.' } });
+    if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+    if (patched.error) {
       return res.status(500).json({
         success: false,
         error: { code: 'DB_ERROR', message: 'Failed To Save Push Interval.' }

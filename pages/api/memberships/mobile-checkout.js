@@ -26,10 +26,23 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { getUser } from '../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { parseScanPayload, escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
-import { lookupPublicMemberPass, isLawfullyErasedMember } from '../../../src/lib/commander/publicMemberPassLookup';
-import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
+import { lookupPublicMemberPass } from '../../../src/lib/commander/publicMemberPassLookup';
 import { checkCashierMemberInflowEligibility } from '../../../src/lib/commander/cashier/cashierInflowGuards';
 import { callBilling } from '../../../src/lib/commander/billingRelay';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
+import {
+  checkPlayerSelfExclusion,
+  evaluateMemberExclusionRecord,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
+
+function isPurchasablePaidPlan(plan) {
+  if (!plan || typeof plan !== 'object') return false;
+  const prices = [plan.price_daily, plan.price_weekly, plan.price_monthly, plan.price_yearly].map(
+    (v) => Number(v) || 0
+  );
+  return prices.some((p) => p >= 0.5);
+}
 
 const CARD_QR = /^CMD-(\d{1,10})-([A-Za-z0-9]{6,64})$/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -155,7 +168,10 @@ async function resolveAuthenticatedMember(db, req, body) {
     if (isLawfullyErasedMember(member)) {
       return { error: 'Member Record Is Not Eligible For Online Checkout', code: 'MEMBER_ERASED', status: 403 };
     }
-    if (['banned', 'suspended', 'self_excluded'].includes(String(member.membership_status || '').toLowerCase())) {
+    if (
+      evaluateMemberExclusionRecord({ member }).excluded
+      || ['banned', 'suspended', 'self_excluded'].includes(String(member.membership_status || '').toLowerCase())
+    ) {
       return { error: 'This Member Card Is Restricted', status: 403 };
     }
     return { member, venueId, authKind: 'card_qr' };
@@ -176,7 +192,10 @@ async function resolveAuthenticatedMember(db, req, body) {
   if (isLawfullyErasedMember(member)) {
     return { error: 'Member Record Is Not Eligible For Online Checkout', code: 'MEMBER_ERASED', status: 403 };
   }
-  if (['banned', 'suspended', 'self_excluded'].includes(String(member.membership_status || '').toLowerCase())) {
+  if (
+    evaluateMemberExclusionRecord({ member }).excluded
+    || ['banned', 'suspended', 'self_excluded'].includes(String(member.membership_status || '').toLowerCase())
+  ) {
     return { error: 'This Member Card Is Restricted', status: 403 };
   }
   return { member, venueId, authKind: 'user_session' };
@@ -211,20 +230,28 @@ export default async function handler(req, res) {
     }
     const { member, venueId } = auth;
 
-    // Mandatory fail-closed Responsible Gaming self-exclusion gate across all mobile checkout actions
+    // Mandatory fail-closed Responsible Gaming self-exclusion & privacy tombstone gate across all mobile checkout actions
+    if (isLawfullyErasedMember(member)) {
+      return res.status(403).json({
+        success: false,
+        code: 'MEMBER_ERASED',
+        error: 'Member Record Is Not Eligible For Online Checkout',
+      });
+    }
     const exclusion = await checkPlayerSelfExclusion(db, {
       venueId,
       memberId: member.id,
       playerId: member.user_id || null,
+      playerEmail: member.email || null,
     });
-    if (exclusion?.unavailable) {
+    if (!exclusion || exclusion.unavailable) {
       return res.status(503).json({
         success: false,
         code: 'EXCLUSION_CHECK_UNAVAILABLE',
         error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
       });
     }
-    if (exclusion?.excluded) {
+    if (exclusion.excluded) {
       return res.status(403).json({
         success: false,
         code: 'SELF_EXCLUDED',
@@ -250,11 +277,15 @@ export default async function handler(req, res) {
         .order('sort_order', { ascending: true });
       if (plansErr) throw plansErr;
 
+      const purchasablePlans = (plans || []).filter(isPurchasablePaidPlan);
       let quote = null;
       const planId = typeof body.plan_id === 'string' ? body.plan_id.trim() : '';
       if (planId) {
         if (!UUID_RE.test(planId)) {
           return res.status(400).json({ success: false, error: 'Invalid Plan ID' });
+        }
+        if (!purchasablePlans.some((p) => String(p.id) === planId)) {
+          return res.status(400).json({ success: false, error: 'Selected Plan Is Earned-Only Or Unavailable Online' });
         }
         const { data: qData, error: qErr } = await db.rpc('commander_membership_quote', {
           p_venue: venueId,
@@ -280,7 +311,7 @@ export default async function handler(req, res) {
             membership_status: member.membership_status || null,
             membership_expires: member.membership_expires || null,
           },
-          plans: plans || [],
+          plans: purchasablePlans,
           quote,
         },
       });

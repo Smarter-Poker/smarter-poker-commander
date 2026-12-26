@@ -6,6 +6,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { normalizeServiceRequestRecord } from '@smarter-poker/commander-shared/lib/commander/playerApiContracts';
 
 let _supabase = null;
 function getSupabase() {
@@ -83,7 +84,17 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         data: {
-          requests: safeRequests,
+          requests: safeRequests
+            .map((row) => {
+              const norm = normalizeServiceRequestRecord(row);
+              if (!norm) return null;
+              const { notes: _omitNotes, ...cleanNorm } = norm;
+              return {
+                ...cleanNorm,
+                venue_name: cleanNorm.venue_name || row?.poker_venues?.name || null,
+              };
+            })
+            .filter(Boolean),
           total: count,
           limit,
           offset

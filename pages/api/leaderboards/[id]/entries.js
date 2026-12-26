@@ -22,6 +22,8 @@ import { aggregateHighHands } from '../../../../src/lib/commander/leaderboardHig
 import { readAutoLedger, droppedAutoKeys, removableAutoRows, nextAutoLedger, AUTO_LEDGER_KEY } from '../../../../src/lib/commander/leaderboardAutoEntries';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { canDo, denyUnless } from '../../../../src/lib/commander/promotionRoles';
+import { getExcludedPlayerIdsForVenue } from '../../../../src/lib/commander/selfExclusionGuard';
+import { isLawfullyErasedMember } from '../../../../src/lib/commander/erasedMember';
 
 let _supabase = null;
 function getSupabase() {
@@ -184,33 +186,43 @@ async function listEntries(req, res, leaderboardId, staff) {
     if (error) throw error;
 
     const playerIds = [...new Set((entries || []).flatMap(e => [e.member_id, e.player_id]).filter(Boolean))];
+    const [excludedIds, membersRes] = await Promise.all([
+      getExcludedPlayerIdsForVenue(getSupabase(), board.venue_id),
+      playerIds.length > 0
+        ? getSupabase()
+            .from('commander_members')
+            .select('id, first_name, last_name, photo_url, membership_tier, membership_status, notes')
+            .eq('venue_id', board.venue_id)
+            .in('id', playerIds)
+        : Promise.resolve({ data: [], error: null }),
+    ]);
+    const excludedSet = new Set((excludedIds || []).map(String));
     const memberMap = {};
-    if (playerIds.length > 0) {
-      const { data: members, error: membersErr } = await getSupabase()
-        .from('commander_members')
-        .select('id, first_name, last_name, photo_url, membership_tier')
-        // 2026-12-10 route audit (CMD-I): an entry's id was looked up across
-        // every room's members, so a row could carry another room's member
-        // name, photo and tier. Only this board's room is read.
-        .eq('venue_id', board.venue_id)
-        .in('id', playerIds);
-      if (membersErr) {
-        console.error('[leaderboards/entries] members enrichment error:', membersErr.message || membersErr);
-      }
-      (members || []).forEach(m => { memberMap[m.id] = m; });
+    if (membersRes.error) {
+      console.error('[leaderboards/entries] members enrichment error:', membersRes.error.message || membersRes.error);
     }
+    (membersRes.data || []).forEach(m => { memberMap[m.id] = m; });
 
-    const enriched = (entries || []).map(e => {
-      const member = memberMap[e.member_id] || memberMap[e.player_id];
-      const profileName = e.profiles?.display_name;
-      const memberName = member ? `${member.first_name || ''} ${member.last_name || ''}`.trim() : null;
-      return {
-        ...e,
-        player_name: memberName || profileName || e.player_name || 'Player',
-        photo_url: member?.photo_url || e.profiles?.avatar_url || null,
-        membership_tier: member?.membership_tier || null,
-      };
-    });
+    const enriched = (entries || [])
+      .filter((e) => {
+        if (e.player_id && excludedSet.has(String(e.player_id))) return false;
+        if (e.member_id && excludedSet.has(String(e.member_id))) return false;
+        const member = memberMap[e.member_id] || memberMap[e.player_id];
+        if (member && isLawfullyErasedMember(member)) return false;
+        return true;
+      })
+      .map((e, idx) => {
+        const member = memberMap[e.member_id] || memberMap[e.player_id];
+        const profileName = e.profiles?.display_name;
+        const memberName = member ? `${member.first_name || ''} ${member.last_name || ''}`.trim() : null;
+        return {
+          ...e,
+          rank: e.rank || idx + 1,
+          player_name: memberName || profileName || e.player_name || 'Player',
+          photo_url: member?.photo_url || e.profiles?.avatar_url || null,
+          membership_tier: member?.membership_tier || null,
+        };
+      });
 
     return res.status(200).json({
       success: true,

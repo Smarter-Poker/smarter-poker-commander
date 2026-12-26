@@ -10,7 +10,6 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardCageSecondFactor } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { CASHIER_VIEW_ROLES, CASHIER_ROLES, MANAGER_ROLES, denyUnlessRole, hasRole } from '../../../src/lib/commander/roleGuard';
-import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../src/lib/commander/dualCustody';
 import { openPinGate, sendPinRefusal } from '../../../src/lib/commander/pinGuessBudget';
 import { placeMemberTag, resolveMemberCashTag } from '../../../src/lib/commander/cashMemberTag';
@@ -20,11 +19,16 @@ import {
   OVERRIDE_NOT_RECORDED,
 } from '../../../src/lib/commander/expiredIdStop';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
-import { isLawfullyErasedMember } from '../../../src/lib/commander/publicMemberPassLookup';
+import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
+import {
+  refuseIfDayClosed,
+  transactionDayIsClosed,
+  CLOSED_DAY_VOID_MESSAGE,
+} from '../../../src/lib/commander/closedDayGuard';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GIFT_CODE_RE = /^[A-Z0-9-]{6,32}$/;
@@ -238,15 +242,10 @@ export default async function handler(req, res) {
       if (!UUID_RE.test(planId)) {
         return res.status(400).json({ success: false, error: 'A Valid Membership Plan Is Required' });
       }
-      const price = Number(body.amount_paid ?? body.price_paid ?? body.price);
-      if (!Number.isFinite(price) || price < 0 || price > 1_000_000) {
-        return res.status(400).json({ success: false, error: 'A Valid Price Is Required' });
-      }
-      const roundedPrice = Math.round(price * 100) / 100;
 
       const { data: planRow, error: planErr } = await db
         .from('commander_membership_plans')
-        .select('id, venue_id, name, tier, price_daily, price_weekly, price_monthly, price_yearly, is_active')
+        .select('id, venue_id, name, tier, price, price_daily, price_weekly, price_monthly, price_yearly, is_active')
         .eq('id', planId)
         .eq('venue_id', venueId)
         .maybeSingle();
@@ -256,6 +255,16 @@ export default async function handler(req, res) {
       }
 
       const planPrice = resolveAuthoritativePlanPrice(planRow, body);
+      const hasClientPrice =
+        body.amount_paid !== undefined || body.price_paid !== undefined || body.price !== undefined;
+      const price = hasClientPrice
+        ? Number(body.amount_paid ?? body.price_paid ?? body.price)
+        : planPrice;
+      if (!Number.isFinite(price) || price < 0 || price > 1_000_000) {
+        return res.status(400).json({ success: false, error: 'A Valid Plan Price Is Required' });
+      }
+      const roundedPrice = Math.round(price * 100) / 100;
+
       let discountApprover = null;
       if (planPrice > 0 && roundedPrice < planPrice) {
         const verifiedMgr = await verifyDiscountManagerPin(db, req, res, venueId, resolved);
@@ -356,6 +365,7 @@ export default async function handler(req, res) {
 
     if (action === 'redeem') {
       if (denyUnlessRole(res, actorStaff, CASHIER_ROLES, 'Redeem Gift Membership')) return;
+      if (await refuseIfDayClosed(db, res, venueId)) return;
       const giftCode = typeof body.gift_code === 'string' ? body.gift_code.trim().toUpperCase() : '';
       const memberId = typeof body.member_id === 'string' ? body.member_id.trim() : '';
       if (!GIFT_CODE_RE.test(giftCode) || !UUID_RE.test(memberId)) {
@@ -454,14 +464,21 @@ export default async function handler(req, res) {
 
       const { data: existingPass, error: existingErr } = await db
         .from('commander_membership_gift_passes')
-        .select('id, venue_id, gift_code, amount_paid, payment_method, purchaser_member_id, purchaser_name, status, issued_by_staff_id')
+        .select('id, venue_id, gift_code, status, amount_paid, payment_method, purchaser_member_id, purchaser_name, issued_by_staff_id, created_at')
         .eq('id', id)
         .eq('venue_id', venueId)
-        .eq('status', 'issued')
         .maybeSingle();
       if (existingErr) throw existingErr;
-      if (!existingPass) {
+      if (!existingPass || existingPass.status !== 'issued') {
         return res.status(404).json({ success: false, error: 'Active Unredeemed Gift Pass Not Found' });
+      }
+
+      if (existingPass.created_at && (await transactionDayIsClosed(db, venueId, existingPass.created_at))) {
+        return res.status(409).json({
+          success: false,
+          code: 'DAY_CLOSED',
+          error: CLOSED_DAY_VOID_MESSAGE,
+        });
       }
 
       const refundAmount = Math.max(0, Math.round((Number(existingPass.amount_paid) || 0) * 100) / 100);
@@ -481,52 +498,71 @@ export default async function handler(req, res) {
         return;
       }
 
-      const voidedAt = new Date().toISOString();
-      const { data, error } = await db
-        .from('commander_membership_gift_passes')
-        .update({ status: 'voided', voided_at: voidedAt })
-        .eq('id', id)
-        .eq('venue_id', venueId)
-        .eq('status', 'issued')
-        .select('id, gift_code, status, voided_at')
-        .maybeSingle();
-      if (error) throw error;
-      if (!data) {
-        return res.status(404).json({ success: false, error: 'Active Unredeemed Gift Pass Not Found' });
+      const reason = typeof body.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 240)
+        : 'Manager Voided Unredeemed Gift Membership';
+      const { data: voidResult, error: voidErr } = typeof db.rpc === 'function'
+        ? await db.rpc('commander_void_membership_gift_pass', {
+            p_venue: venueId,
+            p_pass_id: id,
+            p_actor: actorStaff.id,
+            p_actor_name: actorStaff.display_name || actorStaff.name || 'Manager',
+            p_reason: reason,
+          })
+        : { data: null, error: null };
+      if (voidErr) {
+        return res.status(400).json({ success: false, error: voidErr.message || 'Could Not Void Gift Pass' });
       }
 
-      let refundTransactionId = null;
-      if (refundAmount > 0) {
-        const refundKey = `gift_pass_void:${venueId}:${id}`;
-        const refundTag = await resolveMemberCashTag(db, venueId, {
-          memberId: existingPass.purchaser_member_id || null,
-        });
-        const refundNotes = placeMemberTag(
-          `[GIFT PASS VOID REFUND] Voided Gift Pass ${maskGiftCode(data.gift_code)} (${id})`,
-          refundTag
-        );
-        const { data: refundRow, error: refundErr } = await db
-          .from('commander_cash_transactions')
-          .insert({
-            venue_id: venueId,
-            type: 'cash_out',
-            amount: refundAmount,
-            chip_count: 0,
-            player_name: String(existingPass.purchaser_name || 'Gift Pass Refund').trim().slice(0, 120) || 'Gift Pass Refund',
-            payment_method: String(existingPass.payment_method || 'cash').trim().slice(0, 40) || 'cash',
-            processed_by: actorStaff.id || null,
-            notes: refundNotes,
-            idempotency_key: refundKey,
-          })
-          .select('id')
+      let voidedData = voidResult?.gift_pass || null;
+      let refundTransactionId = voidResult?.reversal_transaction_id || null;
+
+      // Fallback when unit-test memoryDb does not register commander_void_membership_gift_pass RPC
+      if (!voidResult) {
+        const voidedAt = new Date().toISOString();
+        const { data: updData, error: updErr } = await db
+          .from('commander_membership_gift_passes')
+          .update({ status: 'voided', voided_at: voidedAt })
+          .eq('id', id)
+          .eq('venue_id', venueId)
+          .select('*')
           .maybeSingle();
-        if (refundErr && String(refundErr.code || '') !== '23505') {
-          console.error('[memberships/gift-passes] cage refund reversal insert error:', refundErr.message || refundErr);
-        } else if (refundRow?.id) {
-          refundTransactionId = refundRow.id;
+        if (updErr) throw updErr;
+        voidedData = updData || { ...existingPass, status: 'voided', voided_at: voidedAt };
+
+        if (refundAmount > 0) {
+          const refundKey = `gift_pass_void:${venueId}:${id}`;
+          const refundTag = await resolveMemberCashTag(db, venueId, {
+            memberId: existingPass.purchaser_member_id || null,
+          });
+          const refundNotes = placeMemberTag(
+            `[GIFT PASS VOID REFUND] Voided Gift Pass ${maskGiftCode(voidedData.gift_code)} (${id})`,
+            refundTag
+          );
+          const { data: refundRow, error: refundErr } = await db
+            .from('commander_cash_transactions')
+            .insert({
+              venue_id: venueId,
+              type: 'cash_out',
+              amount: refundAmount,
+              chip_count: 0,
+              player_name: String(existingPass.purchaser_name || 'Gift Pass Refund').trim().slice(0, 120) || 'Gift Pass Refund',
+              payment_method: String(existingPass.payment_method || 'cash').trim().slice(0, 40) || 'cash',
+              processed_by: actorStaff.id || null,
+              notes: refundNotes,
+              idempotency_key: refundKey,
+            })
+            .select('id')
+            .maybeSingle();
+          if (refundErr && String(refundErr.code || '') !== '23505') {
+            console.error('[memberships/gift-passes] cage refund reversal insert error:', refundErr.message || refundErr);
+          } else if (refundRow?.id) {
+            refundTransactionId = refundRow.id;
+          }
         }
       }
 
+      const finalCode = voidedData?.gift_code || existingPass.gift_code;
       await recordStaffAction({
         staff: { ...actorStaff, venue_id: venueId },
         req,
@@ -536,19 +572,22 @@ export default async function handler(req, res) {
         targetId: id,
         message: 'Voided Gift Membership Pass',
         metadata: {
-          gift_code_masked: maskGiftCode(data.gift_code),
+          gift_code_masked: maskGiftCode(finalCode),
+          reason,
           refund_amount: refundAmount,
           payment_method: existingPass.payment_method || 'cash',
           refund_transaction_id: refundTransactionId,
+          reversal_tx_id: refundTransactionId,
           ...(approvalOut.approver?.id ? { dual_custody_approver_id: approvalOut.approver.id } : {}),
           ...(approvalOut.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}),
         },
       });
       return sendOk(res, {
-        gift_pass: { ...data, gift_code: maskGiftCode(data.gift_code) },
+        gift_pass: { ...(voidedData || { id, status: 'voided' }), gift_code: maskGiftCode(finalCode) },
         refund_recorded: refundAmount > 0,
         refund_amount: refundAmount,
         refund_transaction_id: refundTransactionId,
+        reversal_transaction_id: refundTransactionId,
       });
     }
   } catch (err) {

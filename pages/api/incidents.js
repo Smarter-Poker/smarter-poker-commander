@@ -3,6 +3,7 @@
  * GET  /api/commander/incidents - List incidents (enriched with reported_by_name, resolved_by_name, table_number, witnesses)
  * POST /api/commander/incidents - Create incident (dispute, violation, safety, etc.)
  */
+import crypto from 'node:crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
 import { denyUnlessRole, INCIDENT_ROLES } from '../../src/lib/commander/roleGuard';
@@ -11,6 +12,151 @@ import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+
+const MAX_REVOKED_TAGS = 12;
+
+function appendRevokedQrTag(existingNotes, oldQr) {
+  const base = String(existingNotes || '').trim();
+  const cleanOld = String(oldQr || '').replace(/[\[\]\s\x00-\x1F]+/g, '').trim();
+  if (!cleanOld) return base || null;
+  const tag = `[REVOKED_QR:${cleanOld}]`;
+  if (base.toLowerCase().includes(tag.toLowerCase())) return base;
+  const existingRevoked = base.match(/\[REVOKED_QR:[^\]]+\]/gi) || [];
+  let trimmedBase = base;
+  if (existingRevoked.length >= MAX_REVOKED_TAGS) {
+    const oldest = existingRevoked[0];
+    trimmedBase = trimmedBase.replace(oldest, '').replace(/\s{2,}/g, ' ').trim();
+  }
+  return trimmedBase ? `${trimmedBase} ${tag}` : tag;
+}
+
+function appendPreviousQrCode(existingPrev, oldQr) {
+  const list = Array.isArray(existingPrev)
+    ? existingPrev.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
+    : [];
+  const norm = String(oldQr || '').trim().toUpperCase();
+  if (norm && !list.includes(norm)) list.push(norm);
+  return list.slice(-25);
+}
+
+/**
+ * Atomically suspends a member card, rotates their QR code, appends [REVOKED_QR:...]
+ * so lost/confiscated physical or mobile passes immediately fail closed with 403 CARD_REVOKED,
+ * and emits an urgent security floor call when table_number is known.
+ * Authorized for all INCIDENT_ROLES (including 'security').
+ */
+export async function suspendIncidentMemberCardAtomically(supabase, {
+  venueId,
+  memberOrPlayerId,
+  staff,
+  tableNumber = null,
+  incidentId = null,
+  reason = 'Card Suspended On Security Incident',
+}) {
+  const cleanId = String(memberOrPlayerId || '').trim();
+  if (!cleanId || !venueId) {
+    return { suspended: false, error: 'Member ID Is Required' };
+  }
+
+  let { data: memberRow, error: memErr } = await supabase
+    .from('commander_members')
+    .select('*')
+    .eq('venue_id', venueId)
+    .eq('id', cleanId)
+    .maybeSingle();
+
+  if (!memErr && !memberRow) {
+    const byUser = await supabase
+      .from('commander_members')
+      .select('*')
+      .eq('venue_id', venueId)
+      .eq('user_id', cleanId)
+      .maybeSingle();
+    if (!byUser.error && byUser.data) {
+      memberRow = byUser.data;
+    }
+  }
+
+  if (memErr) {
+    return { suspended: false, error: memErr.message || 'Failed To Look Up Member Record' };
+  }
+  if (!memberRow) {
+    return { suspended: false, error: 'Member Not Found At This Venue' };
+  }
+
+  const oldQr = memberRow.qr_code || '';
+  const newQr = `CMD-${venueId}-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+  const updatedNotes = appendRevokedQrTag(memberRow.notes, oldQr);
+  const nowIso = new Date().toISOString();
+
+  const fullPatch = {
+    membership_status: 'suspended',
+    qr_code: newQr,
+    notes: updatedNotes,
+    updated_at: nowIso,
+    ...(Object.hasOwn(memberRow, 'previous_qr_codes')
+      ? { previous_qr_codes: appendPreviousQrCode(memberRow.previous_qr_codes, oldQr) }
+      : {}),
+    ...(Object.hasOwn(memberRow, 'card_version')
+      ? { card_version: (Number(memberRow.card_version) || 1) + 1 }
+      : {}),
+  };
+
+  let { data: updatedMember, error: updErr } = await supabase
+    .from('commander_members')
+    .update(fullPatch)
+    .eq('id', memberRow.id)
+    .eq('venue_id', venueId)
+    .select('id, membership_status, qr_code')
+    .maybeSingle();
+
+  if (updErr) {
+    const minimal = await supabase
+      .from('commander_members')
+      .update({
+        membership_status: 'suspended',
+        qr_code: newQr,
+        notes: updatedNotes,
+      })
+      .eq('id', memberRow.id)
+      .eq('venue_id', venueId)
+      .select('id, membership_status, qr_code')
+      .maybeSingle();
+    updatedMember = minimal.data;
+    updErr = minimal.error;
+  }
+
+  if (updErr || !updatedMember) {
+    return { suspended: false, error: updErr?.message || 'Failed To Suspend And Rotate Member Card' };
+  }
+
+  const parsedTbl = parseInt(String(tableNumber || ''), 10);
+  if (Number.isInteger(parsedTbl) && parsedTbl > 0) {
+    const fullName = `${memberRow.first_name || ''} ${memberRow.last_name || ''}`.trim() || 'Member';
+    try {
+      const { error: floorCallErr } = await supabase.from('commander_floor_calls').insert({
+        venue_id: venueId,
+        table_number: parsedTbl,
+        reason: 'security',
+        priority: 'urgent',
+        status: 'pending',
+        description: `${reason}: ${fullName}${incidentId ? ` (Incident ${String(incidentId).slice(0, 8)})` : ''}`,
+        called_by: staff?.display_name || staff?.role || 'security',
+      });
+      if (floorCallErr) {
+        console.warn('[incidents] floor alert insert warning:', floorCallErr.message || floorCallErr);
+      }
+    } catch {
+      // Non-fatal floor alert insert
+    }
+  }
+
+  return {
+    suspended: true,
+    member_id: updatedMember.id,
+    rotated_qr: true,
+  };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -226,6 +372,7 @@ export default async function handler(req, res) {
       }
 
       if (req.method === 'POST') {
+        if (denyUnlessRole(res, staff, INCIDENT_ROLES, 'Incident Reports')) return;
         const {
           incident_type,
           severity = 'medium',
@@ -236,6 +383,7 @@ export default async function handler(req, res) {
           action_taken,
           witnesses,
           follow_up_required = false,
+          suspend_member_card = false,
           description,
         } = req.body || {};
 
@@ -341,6 +489,25 @@ export default async function handler(req, res) {
         }
 
         const [enriched] = await enrichIncidents(supabase, staff.venue_id, data ? [data] : []);
+        let cardSuspension = null;
+        if (suspend_member_card === true && player_id) {
+          cardSuspension = await suspendIncidentMemberCardAtomically(supabase, {
+            venueId: staff.venue_id,
+            memberOrPlayerId: player_id,
+            staff,
+            tableNumber: resolvedTableNumber || enriched?.table_number || null,
+            incidentId: data?.id || null,
+            reason: 'Card Suspended On Security Incident Submission',
+          });
+          if (!cardSuspension.suspended) {
+            return res.status(500).json({
+              success: false,
+              error: cardSuspension.error || 'Incident Saved But Member Card Suspension Failed',
+              data: { incident: enriched || data, card_suspended: false },
+            });
+          }
+        }
+
         await recordStaffAction({
           staff,
           req,
@@ -349,12 +516,23 @@ export default async function handler(req, res) {
           targetType: 'commander_incidents',
           targetId: data?.id,
           targetName: `${normalizedType} Incident`,
-          changes: { incident_type: normalizedType, severity: normalizedSeverity },
+          changes: {
+            incident_type: normalizedType,
+            severity: normalizedSeverity,
+            ...(cardSuspension?.suspended ? { card_suspended: true, suspended_member_id: cardSuspension.member_id } : {}),
+          },
           message: `Incident Filed: ${normalizedType.replace(/_/g, ' ')} (${normalizedSeverity})`,
           detail: storedDescription.slice(0, 200),
           tableNumber: resolvedTableNumber,
         });
-        return res.status(201).json({ success: true, data: { incident: enriched || data } });
+        return res.status(201).json({
+          success: true,
+          data: {
+            incident: enriched || data,
+            card_suspended: Boolean(cardSuspension?.suspended),
+            ...(cardSuspension?.member_id ? { suspended_member_id: cardSuspension.member_id } : {}),
+          },
+        });
       }
 
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });

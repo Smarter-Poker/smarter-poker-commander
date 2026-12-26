@@ -258,6 +258,7 @@ export default function TournamentPublic() {
   const [pulseResponses, setPulseResponses] = useState([]);
   const [serverPulseSummary, setServerPulseSummary] = useState(null);
   const [pulseSubmitted, setPulseSubmitted] = useState(false);
+  const [deepLinkVerifyState, setDeepLinkVerifyState] = useState({ status: 'idle', kind: '', code: '' });
 
   useEffect(() => {
     if (router.query?.lang && String(router.query.lang).toLowerCase() === 'es') {
@@ -575,6 +576,56 @@ export default function TournamentPublic() {
     }
   };
 
+  // H-10: Authoritatively verify ?prereg=, ?voucher=, and ?payout_pass= against the server API (never render "Verified" purely from raw unverified query params!)
+  const rawDeepLinkParam = useMemo(() => {
+    const readParam = (v) => (Array.isArray(v) ? String(v[0] || '').trim() : String(v || '').trim());
+    const preregCode = readParam(router.query?.prereg);
+    if (preregCode) return { kind: 'prereg', code: preregCode };
+    const voucherCode = readParam(router.query?.voucher);
+    if (voucherCode) return { kind: 'voucher', code: voucherCode };
+    const payoutPassCode = readParam(router.query?.payout_pass);
+    if (payoutPassCode) return { kind: 'payout_pass', code: payoutPassCode };
+    return null;
+  }, [router.query?.prereg, router.query?.voucher, router.query?.payout_pass]);
+
+  useEffect(() => {
+    if (!id || !rawDeepLinkParam) {
+      setDeepLinkVerifyState({ status: 'idle', kind: '', code: '' });
+      return undefined;
+    }
+    const { kind, code } = rawDeepLinkParam;
+    if (kind === 'prereg' && preRegToken?.token_code && preRegToken.token_code === code) {
+      setDeepLinkVerifyState({ status: 'verified', kind, code });
+      return undefined;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    setDeepLinkVerifyState({ status: 'checking', kind, code });
+    fetch(
+      `/api/commander/tournaments/${encodeURIComponent(String(id))}/satisfaction-pulse?verify_kind=${encodeURIComponent(kind)}&code=${encodeURIComponent(code)}`,
+      { signal: controller.signal, credentials: 'omit', cache: 'no-store' }
+    )
+      .then((r) => r.json().catch(() => null))
+      .then((json) => {
+        if (cancelled) return;
+        const isVerified = Boolean(json?.success && apiData(json)?.verified === true);
+        setDeepLinkVerifyState({
+          status: isVerified ? 'verified' : 'unverified',
+          kind,
+          code,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDeepLinkVerifyState({ status: 'unverified', kind, code });
+        }
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [id, rawDeepLinkParam, preRegToken?.token_code]);
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
@@ -833,14 +884,31 @@ export default function TournamentPublic() {
   // Wave 5: QR Deep-Link query params (?prereg=, ?entry=, ?voucher=, ?payout_pass=)
   const qrDeepLink = (() => {
     const readParam = (v) => (Array.isArray(v) ? String(v[0] || '').trim() : String(v || '').trim());
+    const serverConfirmed = (kind, code) => (
+      deepLinkVerifyState.status === 'verified'
+      && deepLinkVerifyState.kind === kind
+      && deepLinkVerifyState.code === code
+    );
+    const isChecking = (kind, code) => (
+      (deepLinkVerifyState.status === 'checking' || deepLinkVerifyState.status === 'idle')
+      && (!deepLinkVerifyState.code || (deepLinkVerifyState.kind === kind && deepLinkVerifyState.code === code))
+    );
+
     const preregCode = readParam(router.query?.prereg);
     if (preregCode) {
+      const ok = serverConfirmed('prereg', preregCode);
+      const pending = !ok && isChecking('prereg', preregCode);
       return {
         kind: 'prereg',
         code: preregCode,
-        badge: 'Fast-Track Pre-Reg Verified',
+        verified: ok,
+        badge: ok ? 'Fast-Track Pre-Reg Verified' : (pending ? 'Verifying Pre-Reg Pass...' : 'Pre-Reg Pass Unverified'),
         title: 'Pre-Registration Check-In Pass',
-        detail: 'Present This QR Code And Photo ID At The Tournament Cage Express Lane For 5-Second Seat Assignment.',
+        detail: ok
+          ? 'Present This QR Code And Photo ID At The Tournament Cage Express Lane For 5-Second Seat Assignment.'
+          : (pending
+              ? 'Checking This Pre-Registration Token Against Live Tournament Records...'
+              : 'This Pre-Registration Code Could Not Be Confirmed Online. Present Photo ID At The Tournament Cage.'),
       };
     }
     const entryCode = readParam(router.query?.entry);
@@ -854,31 +922,46 @@ export default function TournamentPublic() {
       return {
         kind: 'entry',
         code: entryCode,
-        badge: 'Entry Wristband Verified',
+        verified: Boolean(matched),
+        badge: matched ? 'Entry Wristband Verified' : 'Entry Pass Unverified',
         title: matched ? `${getName(matched)} · Table ${matched.table_number || 'TBD'} Seat ${matched.seat_number || 'TBD'}` : 'Festival Entry Wristband Pass',
         detail: matched
           ? `Active Stack: ${Number(matched.current_chips || 0).toLocaleString()} Chips. Keep Wristband Visible At Your Assigned Seat.`
-          : 'Verified Festival Entry Pass. Check Your Live Table And Seat Assignment Below.',
+          : 'Entry Code Was Not Found In Active Roster. Verify Your Seat Ticket At The Tournament Desk.',
       };
     }
     const voucherCode = readParam(router.query?.voucher);
     if (voucherCode) {
+      const ok = serverConfirmed('voucher', voucherCode);
+      const pending = !ok && isChecking('voucher', voucherCode);
       return {
         kind: 'voucher',
         code: voucherCode,
-        badge: 'Satellite Voucher Verified',
+        verified: ok,
+        badge: ok ? 'Satellite Voucher Verified' : (pending ? 'Verifying Satellite Voucher...' : 'Satellite Voucher Unverified'),
         title: 'Satellite Seat Award Voucher',
-        detail: 'Present This Verified Voucher Code And Photo ID At The Tournament Cage To Claim Your Target Event Seat.',
+        detail: ok
+          ? 'Present This Verified Voucher Code And Photo ID At The Tournament Cage To Claim Your Target Event Seat.'
+          : (pending
+              ? 'Checking Satellite Voucher Signature Against Venue Ledger...'
+              : 'This Voucher Code Could Not Be Confirmed Online. Present Voucher And Photo ID At The Tournament Cage.'),
       };
     }
     const payoutPassCode = readParam(router.query?.payout_pass);
     if (payoutPassCode) {
+      const ok = serverConfirmed('payout_pass', payoutPassCode);
+      const pending = !ok && isChecking('payout_pass', payoutPassCode);
       return {
         kind: 'payout_pass',
         code: payoutPassCode,
-        badge: 'Express Payout Pass Verified',
+        verified: ok,
+        badge: ok ? 'Express Payout Pass Verified' : (pending ? 'Verifying Express Payout Pass...' : 'Payout Pass Unverified'),
         title: 'ITM Express Cage Payout Pass',
-        detail: 'Present This Pass And Photo ID At The Tournament Cage Express Lane For Disbursement.',
+        detail: ok
+          ? 'Present This Pass And Photo ID At The Tournament Cage Express Lane For Disbursement.'
+          : (pending
+              ? 'Verifying Payout Pass Against Authoritative Tournament Payout Records...'
+              : 'This Payout Pass Could Not Be Verified Online. Cage Staff Must Verify Official Tournament Payout Ledger.'),
       };
     }
     return null;
@@ -1049,7 +1132,7 @@ export default function TournamentPublic() {
 
     if (!id) return;
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(id)}/clock`, {
+      const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(id)}/satisfaction-pulse`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

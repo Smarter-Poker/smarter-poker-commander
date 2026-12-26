@@ -55,30 +55,41 @@ export default async function handler(req, res) {
       // Note: no FK constraint exists from group_members→groups, so we use two queries
       const { data: memberships, error } = await getSupabase()
         .from('commander_waitlist_group_members')
-        .select('id, player_id, group_id, joined_at')
+        .select('id, player_id, group_id, is_leader, member_status, joined_at')
         .eq('player_id', user.id)
         .order('joined_at', { ascending: false })
-            .limit(100);
+        .limit(100);
 
       if (error) throw error;
 
       // Fetch group details for each membership
-      // 2026-07-25 audit fix: removed stray .limit(100) chained onto a JS array
-      // (arrays have no .limit - it crashed the endpoint).
       const groupIds = [...new Set((memberships || []).map(m => m.group_id).filter(Boolean))];
 
       let groupsMap = {};
+      const memberCountsByGroup = {};
       if (groupIds.length > 0) {
-        // 2026-07-25 audit fix: real column is group_status (aliased to status);
-        // prefer_same_table/accept_split do not exist on this table.
-        const { data: groups, error: groupsErr } = await getSupabase()
-          .from('commander_waitlist_groups')
-          .select('id, game_type, stakes, status:group_status, created_at, venue_id, leader_id')
-          .in('id', groupIds)
-          .limit(100);
+        const [{ data: groups, error: groupsErr }, { data: allGroupMembers, error: gmErr }] = await Promise.all([
+          getSupabase()
+            .from('commander_waitlist_groups')
+            .select('id, name, game_type, stakes, group_status, status:group_status, invite_code, created_at, venue_id, leader_id')
+            .in('id', groupIds)
+            .limit(100),
+          getSupabase()
+            .from('commander_waitlist_group_members')
+            .select('group_id')
+            .in('group_id', groupIds),
+        ]);
         if (groupsErr) {
           console.error('[squads/my] groups lookup error:', groupsErr.message || groupsErr);
           throw groupsErr;
+        }
+        if (gmErr) {
+          console.warn('[squads/my] group members count warning:', gmErr.message || gmErr);
+        }
+        for (const gm of allGroupMembers || []) {
+          if (gm?.group_id) {
+            memberCountsByGroup[gm.group_id] = (memberCountsByGroup[gm.group_id] || 0) + 1;
+          }
         }
 
         // 2026-07-29 wiring fix: commander_waitlist_groups has no FK to
@@ -116,27 +127,40 @@ export default async function handler(req, res) {
         });
       }
 
-      // Separate active squads and completed ones
+      // Active lifecycle states include 'forming', 'waiting', and 'called'
+      const ACTIVE_SQUAD_STATUSES = new Set(['forming', 'waiting', 'called']);
       const activeSquads = [];
       const completedSquads = [];
 
       memberships?.forEach(m => {
         const g = groupsMap[m.group_id];
         if (!g) return;
+        if (status && String(g.status || '').toLowerCase() !== String(status).toLowerCase()) {
+          return;
+        }
 
+        const isLeader = String(g.leader_id) === String(user.id) || Boolean(m.is_leader);
         const squad = {
           id: g.id,
+          name: g.name || null,
           game_type: g.game_type,
           stakes: g.stakes,
+          status: g.status,
+          group_status: g.group_status || g.status,
           squad_status: g.status,
-          prefer_same_table: g.prefer_same_table,
-          accept_split: g.accept_split,
+          leader_id: g.leader_id,
+          is_leader: isLeader,
+          ...(isLeader && g.invite_code ? { invite_code: g.invite_code } : {}),
+          member_count: memberCountsByGroup[g.id] || 1,
+          venue_id: g.venue_id,
           venue: g.poker_venues,
+          poker_venues: g.poker_venues,
           leader: g.profiles,
-          joined_at: m.joined_at
+          joined_at: m.joined_at,
+          created_at: g.created_at,
         };
 
-        if (g.status === 'waiting') {
+        if (ACTIVE_SQUAD_STATUSES.has(String(g.status || '').toLowerCase())) {
           activeSquads.push(squad);
         } else {
           completedSquads.push(squad);

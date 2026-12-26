@@ -56,7 +56,8 @@ import { formatPhone, titleCase } from '../../src/lib/commander/formatters';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
 import { isWebNfcSupported, startNfcScan, parseCardPayload } from '../../src/lib/commander/nfcReader';
-import { attachWindowHardwareWedge, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import { attachWindowHardwareWedge, classifyHardwareScan, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import { attachHidScannerWedge, flushOfflineHidOutbox } from '../../src/lib/commander/hidScannerWedge';
 import {
   tryReconnectThermalPrinter,
 } from '../../src/lib/commander/escposPrinter';
@@ -1106,18 +1107,49 @@ export default function MembershipKiosk() {
     }
   };
 
-  // Standalone Bluetooth / USB hardware-wedge scanner support on Kiosk (PowerHost is excluded on /commander/kiosk)
+  // Standalone Bluetooth / USB hardware-wedge scanner support + focus-proof <35ms HID burst listener on Kiosk
   const kioskWedgeHandlerRef = useRef(null);
+  const lastHidScanRef = useRef({ code: '', at: 0 });
   useEffect(() => {
     if (!venueId) return undefined;
-    const detach = attachWindowHardwareWedge({
+    const dispatchScan = (rawCode) => {
+      const code = String(rawCode || '').trim();
+      if (!code) return;
+      const now = Date.now();
+      if (lastHidScanRef.current.code === code && now - lastHidScanRef.current.at < 450) return;
+      lastHidScanRef.current = { code, at: now };
+      kioskWedgeHandlerRef.current?.(code);
+    };
+    const detachLegacy = attachWindowHardwareWedge({
       onScan: (parsed) => {
         if (!isMemberCardScan(parsed)) return;
         const code = parsed.code || parsed.raw;
-        if (code) kioskWedgeHandlerRef.current?.(code);
+        if (code) dispatchScan(code);
       },
     });
-    return () => detach();
+    const detachFocusProofHid = attachHidScannerWedge({
+      maxIntervalMs: 35,
+      onScan: (rawBurst) => {
+        const classified = classifyHardwareScan(rawBurst);
+        const code = classified?.code || rawBurst;
+        dispatchScan(code);
+      },
+    });
+    const onOnline = () => {
+      flushOfflineHidOutbox(async (item) => {
+        if (item?.code) dispatchScan(item.code);
+      }).catch(() => {});
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onOnline);
+    }
+    return () => {
+      detachLegacy();
+      detachFocusProofHid();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', onOnline);
+      }
+    };
   }, [venueId]);
 
   // ── SCAN CARD: Check In ──
@@ -1969,7 +2001,7 @@ export default function MembershipKiosk() {
                           variant="secondary"
                           size="sm"
                           onClick={() => {
-                            if (successMeta.rawCode) setCompScannedCode(successMeta.rawCode);
+                            if (successMeta.rawCode) setCompScannedCode({ code: successMeta.rawCode, nonce: Date.now() });
                             setMode('comps');
                           }}
                         >

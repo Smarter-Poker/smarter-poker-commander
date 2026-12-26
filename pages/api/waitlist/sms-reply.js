@@ -497,11 +497,13 @@ export default async function handler(req, res) {
     }
 
     if (parsed.command === 'cancel') {
-      const { error: cancelErr } = await supabase
+      const { data: cancelledRows, error: cancelErr } = await supabase
         .from('commander_waitlist')
         .update({ status: 'removed' })
         .eq('id', entry.id)
-        .eq('venue_id', entry.venue_id);
+        .eq('venue_id', entry.venue_id)
+        .in('status', ['waiting', 'called'])
+        .select('id');
 
       if (cancelErr) {
         console.error('[waitlist/sms-reply] Cancel update error:', cancelErr.message || cancelErr);
@@ -509,6 +511,16 @@ export default async function handler(req, res) {
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Cancel Waitlist Entry' },
         });
+      }
+
+      if (!Array.isArray(cancelledRows) || cancelledRows.length === 0) {
+        return sendReply(
+          res,
+          useTwiml,
+          200,
+          `Your ${gameLabel} Waitlist Entry Is Already Closed Or Seated.`,
+          { command: 'cancel', entry_id: entry.id, already_closed: true }
+        );
       }
 
       return sendReply(

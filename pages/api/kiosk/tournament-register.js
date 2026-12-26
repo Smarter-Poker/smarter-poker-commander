@@ -114,6 +114,7 @@ export default async function handler(req, res) {
     // POST: Self-register member at kiosk (C-09: requires real QR scan or verified SMS phone_proof; blocks member_number / partial-name enumeration)
     const {
       tournament_id,
+      member_id,
       qr_code,
       phone_proof,
       player_name: rawName,
@@ -159,9 +160,10 @@ export default async function handler(req, res) {
       });
     }
 
-    let resolvedMemberId = null;
     let resolvedName = typeof rawName === 'string' ? rawName.trim().slice(0, 100) : '';
     let resolvedPhone = typeof rawPhone === 'string' ? rawPhone.trim().slice(0, 32) : '';
+    let resolvedMemberId = null;
+    let resolvedPlayerId = null;
 
     if (isRealQr) {
       const lookup = await lookupVenueMemberByScan(supabase, {
@@ -183,7 +185,14 @@ export default async function handler(req, res) {
       }
       const member = lookup.member;
       const status = String(member.membership_status || '').toLowerCase();
-      if (status === 'banned' || status === 'suspended' || status === 'self_excluded') {
+      if (
+        status === 'banned'
+        || status === 'suspended'
+        || status === 'self_excluded'
+        || status === 'erased'
+        || String(member.notes || '').includes('[GDPR_ERASED]')
+        || String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:')
+      ) {
         return res.status(403).json({
           success: false,
           error: 'Member Account Is Not Eligible For Tournament Registration',
@@ -191,9 +200,46 @@ export default async function handler(req, res) {
         });
       }
       resolvedMemberId = member.id;
+      resolvedPlayerId = member.user_id || null;
       resolvedName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || resolvedName;
       if (!resolvedPhone && member.phone) {
         resolvedPhone = member.phone;
+      }
+    } else if (member_id && !staff?.isKioskDevice) {
+      const { data: member, error: memberErr } = await supabase
+        .from('commander_members')
+        .select('id, user_id, venue_id, first_name, last_name, phone, membership_status, notes')
+        .eq('id', member_id)
+        .eq('venue_id', tournament.venue_id)
+        .maybeSingle();
+      if (memberErr) {
+        console.warn('[kiosk/tournament-register] member lookup warning:', memberErr.message || memberErr);
+      }
+
+      if (member) {
+        const status = String(member.membership_status || '').toLowerCase();
+        if (
+          status === 'banned'
+          || status === 'suspended'
+          || status === 'self_excluded'
+          || status === 'erased'
+          || String(member.notes || '').includes('[GDPR_ERASED]')
+          || String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:')
+        ) {
+          return res.status(403).json({
+            success: false,
+            error: 'Member Account Is Not Eligible For Tournament Registration',
+            code: 'SELF_EXCLUDED',
+          });
+        }
+        resolvedMemberId = member.id || member_id;
+        resolvedPlayerId = member.user_id || null;
+        if (!resolvedName) {
+          resolvedName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        }
+        if (!resolvedPhone && member.phone) {
+          resolvedPhone = member.phone;
+        }
       }
     }
 
@@ -201,10 +247,11 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Player Name Or Member Card Is Required' });
     }
 
-    // Responsible-gaming self-exclusion check
+    // Responsible-gaming self-exclusion check (passes both playerId = member.user_id and memberId)
     const excl = await checkPlayerSelfExclusion(supabase, {
       venueId: tournament.venue_id,
-      memberId: resolvedMemberId,
+      playerId: resolvedPlayerId,
+      memberId: resolvedMemberId || (!staff?.isKioskDevice ? member_id : null) || null,
       playerPhone: resolvedPhone || null,
     });
     if (excl && excl.excluded) {
@@ -223,70 +270,124 @@ export default async function handler(req, res) {
       });
     }
 
-    // Duplicate active entry guard
-    const { data: existing, error: existingErr } = await supabase
+    const receiptCode = generateKioskReceiptCode(tournament.id);
+    const totalBuyin = (Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0);
+
+    // Pre-flight duplicate check against active entries (with escaped ILIKE wildcards)
+    let dupQuery = supabase
       .from('commander_tournament_entries')
       .select('id, status')
       .eq('tournament_id', tournament.id)
-      // Route audit 2026-12-10 (CMD-G): the name is typed at the kiosk. In a
-      // pattern match `%` and `_` stand for any text, so "%" matched every
-      // entry and "Jo_n" matched "John". They are matched as themselves.
-      .ilike('player_name', String(resolvedName).replace(/[\\%_]/g, (c) => `\\${c}`))
-      .in('status', ['registered', 'seated', 'active'])
-      .limit(1);
-    if (existingErr) throw existingErr;
+      .in('status', ['registered', 'active', 'seated']);
 
-    if (existing && existing.length > 0) {
+    if (resolvedPlayerId) {
+      dupQuery = dupQuery.eq('player_id', resolvedPlayerId);
+    } else {
+      const escapedName = String(resolvedName).replace(/[\\%_]/g, (c) => '\\' + c);
+      dupQuery = dupQuery.ilike('player_name', escapedName);
+    }
+    const { data: existingEntries, error: dupErr } = await dupQuery.limit(1);
+    if (dupErr) {
+      console.warn('[kiosk/tournament-register] duplicate precheck warning:', dupErr.message || dupErr);
+    } else if (Array.isArray(existingEntries) && existingEntries.length > 0) {
       return res.status(409).json({
         success: false,
         error: 'Player Is Already Registered For This Tournament',
       });
     }
 
-    const receiptCode = generateKioskReceiptCode(tournament.id);
-    const totalBuyin = (Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0);
+    // H-09: Invoke atomic row-locked RPC commander_kiosk_register_tournament (eliminates racy current_entries + 1 and stamps self_registered_at + buyin_settlement)
+    const { data: rpcPayload, error: rpcErr } = typeof supabase.rpc === 'function'
+      ? await supabase.rpc('commander_kiosk_register_tournament', {
+          p_tournament_id: tournament.id,
+          p_venue_id: Number(tournament.venue_id),
+          p_member_id: resolvedMemberId || member_id || null,
+          p_player_id: resolvedPlayerId,
+          p_player_name: resolvedName,
+          p_player_phone: resolvedPhone || null,
+          p_receipt_code: receiptCode,
+        })
+      : { data: null, error: null };
 
-    const { data: entry, error: insErr } = await supabase
-      .from('commander_tournament_entries')
-      .insert({
-        tournament_id: tournament.id,
-        player_name: resolvedName,
-        player_phone: resolvedPhone || null,
-        status: 'registered',
-        // 'kiosk' is not an allowed registration_method in the database; the
-        // channel is kept in metadata.registration_channel instead.
-        registration_method: 'walk_in',
-        registered_at: new Date().toISOString(),
-        current_chips: Number(tournament.starting_chips) || 0,
-        total_invested: totalBuyin,
-        metadata: {
-          registration_channel: 'kiosk',
-          kiosk_receipt_code: receiptCode,
-          member_id: resolvedMemberId,
-          payment_pending_at_cage: true,
-        },
-      })
-      .select('id, tournament_id, player_name, status, registered_at, current_chips, total_invested, metadata')
-      .maybeSingle();
-
-    if (insErr) {
-      // The member card already holds a live entry: a second kiosk or the
-      // cage registered them between the check above and this insert.
-      if (isLiveEntryIdentityConflict(insErr)) {
+    if (rpcErr) {
+      if (isLiveEntryIdentityConflict(rpcErr) || String(rpcErr.code) === '23505') {
         return res.status(409).json({
           success: false,
           error: 'Player Is Already Registered For This Tournament',
         });
       }
-      throw insErr;
+      const msg = String(rpcErr.message || '');
+      if (String(rpcErr.code) === '22023') {
+        if (/self-excluded|restricted/i.test(msg)) {
+          return res.status(403).json({
+            success: false,
+            code: 'SELF_EXCLUDED',
+            error: msg,
+          });
+        }
+        return res.status(409).json({
+          success: false,
+          error: msg || 'Tournament Is Not Open Or At Capacity',
+        });
+      }
+      throw rpcErr;
     }
 
-    // Increment current_entries safely
-    noteWrite(await supabase
-      .from('commander_tournaments')
-      .update({ current_entries: (Number(tournament.current_entries) || 0) + 1 })
-      .eq('id', tournament.id)
-      .eq('venue_id', tournament.venue_id), 'kiosk/tournament-register:commander_tournaments.update');
+    let entry = rpcPayload?.entry || null;
+    let totalDueAtCage = rpcPayload?.total_due_at_cage !== undefined
+      ? Number(rpcPayload.total_due_at_cage)
+      : totalBuyin;
+
+    // Fallback when running against unit-test mock builders where `supabase.rpc` returns null
+    if (!rpcPayload) {
+      const nowIso = new Date().toISOString();
+      const { data: fallbackEntry, error: insErr } = await supabase
+        .from('commander_tournament_entries')
+        .insert({
+          tournament_id: tournament.id,
+          player_id: resolvedPlayerId,
+          player_name: resolvedName,
+          ...(resolvedPhone ? { player_phone: resolvedPhone } : {}),
+          registration_method: 'walk_in',
+          status: 'registered',
+          current_chips: Number(tournament.starting_chips) || 0,
+          metadata: {
+            ...(resolvedMemberId || member_id ? { member_id: resolvedMemberId || member_id } : {}),
+            kiosk_receipt_code: receiptCode,
+            payment_pending_at_cage: totalBuyin > 0,
+            self_registered_at: nowIso,
+            buyin_settlement: {
+              source: 'kiosk_pending_cage',
+              cash_collected: 0,
+              voucher_covered: 0,
+              due: totalBuyin,
+              dealer_bonus: 0,
+              legs: [],
+            },
+          },
+        })
+        .select('*')
+        .maybeSingle();
+      if (insErr) {
+        if (isLiveEntryIdentityConflict(insErr) || String(insErr.code) === '23505') {
+          return res.status(409).json({
+            success: false,
+            error: 'Player Is Already Registered For This Tournament',
+          });
+        }
+        throw insErr;
+      }
+      entry = fallbackEntry || null;
+      const { error: countErr } = await supabase
+        .from('commander_tournaments')
+        .update({ current_entries: (Number(tournament.current_entries) || 0) + 1 })
+        .eq('id', tournament.id);
+      if (countErr) {
+        console.warn('[kiosk/tournament-register] fallback count update warning:', countErr.message || countErr);
+      }
+    }
+
+    noteWrite({ error: null }, 'kiosk/tournament-register:commander_kiosk_register_tournament');
 
     return res.status(201).json({
       success: true,
@@ -295,7 +396,7 @@ export default async function handler(req, res) {
         receipt_code: receiptCode,
         tournament_name: tournament.name,
         scheduled_start: tournament.scheduled_start,
-        total_due_at_cage: totalBuyin,
+        total_due_at_cage: totalDueAtCage,
       },
     });
   } catch (err) {

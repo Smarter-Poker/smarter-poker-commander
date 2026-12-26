@@ -19,6 +19,7 @@ import {
 } from '../../../src/lib/commander/freerollTemplates';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { sanitizeSafeLogoUrl } from '../../../src/lib/commander/freerollSecurity';
+import { getExcludedPlayerIdsForVenue } from '../../../src/lib/commander/selfExclusionGuard';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -151,7 +152,7 @@ export default async function handler(req, res) {
 
     if (freerollIds.length > 0) {
       const pageSize = 500;
-      const qualSelect = `${PUBLIC_QUAL_COLUMNS},attendance:commander_freeroll_attendance(checked_in_at)`;
+      const qualSelect = `${PUBLIC_QUAL_COLUMNS},player_id,attendance:commander_freeroll_attendance(checked_in_at)`;
       for (let from = 0; from < 5000; from += pageSize) {
         const { data: page, error: qErr } = await supabase
           .from('commander_freeroll_qualifications')
@@ -171,10 +172,28 @@ export default async function handler(req, res) {
     }
 
     // Off-peak hours are the room's own clock; screens need it to show the badge.
+    // Only query self-exclusions for venues that actually have qualification rows with a non-null player_id.
     const venueIds = [...new Set(list.map((fr) => fr.venue_id))];
-    const timeZoneByVenue = new Map(await Promise.all(
-      venueIds.map(async (id) => [id, await fetchVenueTimeZone(supabase, id)])
-    ));
+    const venuesWithPlayerIds = new Set();
+    for (const fr of list) {
+      const frRows = qualsByFreeroll.get(fr.id) || [];
+      if (frRows.some((r) => Boolean(r?.player_id))) {
+        venuesWithPlayerIds.add(fr.venue_id);
+      }
+    }
+    const [timeZoneEntries, excludedEntries] = await Promise.all([
+      Promise.all(venueIds.map(async (id) => [id, await fetchVenueTimeZone(supabase, id)])),
+      Promise.all(
+        venueIds.map(async (id) => [
+          id,
+          venuesWithPlayerIds.has(id)
+            ? new Set(await getExcludedPlayerIdsForVenue(supabase, id))
+            : new Set(),
+        ])
+      ),
+    ]);
+    const timeZoneByVenue = new Map(timeZoneEntries);
+    const excludedByVenue = new Map(excludedEntries);
 
     const nowMs = Date.now();
     const recentWindowMs = 15 * 60 * 1000;
@@ -213,7 +232,10 @@ export default async function handler(req, res) {
 
     const publicItems = list.map((fr) => {
       const settings = normalizeFreerollSettings(fr.settings);
-      const rows = qualsByFreeroll.get(fr.id) || [];
+      const excludedIds = excludedByVenue.get(fr.venue_id) || new Set();
+      const rows = (qualsByFreeroll.get(fr.id) || []).filter(
+        (r) => !(r?.player_id && excludedIds.has(String(r.player_id)))
+      );
       const qType = fr.qualification_type || 'cash_hours';
 
       const qualifiers = [];

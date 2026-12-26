@@ -13,7 +13,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { CASHIER_VIEW_ROLES, denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
+import { CASHIER_VIEW_ROLES, MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { logAction } from '../../../src/lib/commander/audit';
 import { normalizePromoCode } from '../../../src/lib/commander/membershipLifecycle';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';

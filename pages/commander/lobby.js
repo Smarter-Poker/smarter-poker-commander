@@ -32,6 +32,7 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
+import { displayPlayerName } from '../../src/lib/commander/displayPrivacy';
 import { useTvScreen } from '../../src/lib/commander/tvScreen';
 import { requestElementFullscreen } from '../../src/lib/commander/tvViewportFit';
 import { SatinButton, SatinBadge } from '../../src/components/commander/shared/Satin';
@@ -137,10 +138,15 @@ export default function LobbyDisplay() {
   const [origin, setOrigin] = useState('');
   const [lang, setLang] = useState('en');
   const [now, setNow] = useClientNow();
-  const [venueId] = useState(() => getVenueId());
+  const [venueId, setVenueId] = useState(() => getVenueId());
   useWakeLock();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'lobby', disabled: isPreview });
-  const { staleLabel } = useTvScreen();
+  const { staleLabel, markGood } = useTvScreen();
+
+  useEffect(() => {
+    const vid = router.query.venue_id || router.query.venue || deviceConfig?.venue_id || getVenueId();
+    if (vid && String(vid) !== String(venueId || '')) setVenueId(vid);
+  }, [router.query.venue_id, router.query.venue, deviceConfig?.venue_id, venueId]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
@@ -182,6 +188,7 @@ export default function LobbyDisplay() {
       ]);
 
       setFetchError(null);
+      markGood();
 
       // Tables
       const tablesPayload = apiData(tablesJson);
@@ -228,7 +235,7 @@ export default function LobbyDisplay() {
       setLoading(false);
       setNow(new Date());
     }
-  }, [venueId, setNow]);
+  }, [venueId, setNow, markGood]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -294,7 +301,8 @@ export default function LobbyDisplay() {
     const items = [];
     if (highHand) {
       const prize = highHand.prize_amount ? ` - $${Number(highHand.prize_amount).toLocaleString()}` : '';
-      items.push(`Current High Hand: ${highHand.notes || highHand.cards || 'Active'}${highHand.player_name ? ` (${highHand.player_name})` : ''}${prize}`);
+      const maskedWinner = highHand.player_name ? displayPlayerName(highHand.player_name, false) : '';
+      items.push(`Current High Hand: ${highHand.notes || highHand.cards || 'Active'}${maskedWinner ? ` (${maskedWinner})` : ''}${prize}`);
     }
     promotions.forEach(p => {
       const title = p.title || p.name || 'Room Promotion';

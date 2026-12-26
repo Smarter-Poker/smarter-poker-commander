@@ -31,7 +31,8 @@ export default async function handler(req, res) {
     const rateKind = ['POST','PUT','PATCH','DELETE'].includes(req.method) ? LIMITS.write : LIMITS.read;
     if (!applyRateLimit(req, res, rateKind)) return;
 
-    if (req.method !== 'GET') { const _u = await guardUser(req, res); if (!_u) return; }
+    const user = await guardUser(req, res);
+    if (!user) return;
 
     try {
       const { id } = req.query;
@@ -46,23 +47,12 @@ export default async function handler(req, res) {
         });
       }
 
-      const authHeader = req.headers.authorization;
-
-      if (!authHeader) {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+      if (!token) {
         return res.status(401).json({
           success: false,
           error: { code: 'AUTH_REQUIRED', message: 'Authorization Required' }
-        });
-      }
-
-      const token = authHeader.replace('Bearer ', '');
-      const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-      const user = authData?.user;
-
-      if (authError || !user) {
-        return res.status(401).json({
-          success: false,
-          error: { code: 'INVALID_TOKEN', message: 'Invalid Token' }
         });
       }
 
@@ -94,9 +84,9 @@ export default async function handler(req, res) {
         const limit = Math.max(1, Math.min(parseInt(safeP(req.query.limit)) || 20, 100));
         const offset = Math.min(Math.max(parseInt(safeP(req.query.offset)) || 0, 0), 10000);
 
-        // The native member feed must retain caller RLS; a service-role
-        // select would expose moderated posts through this direct origin.
-        const { data, error, count } = await getUserScopedClient(token)
+        // The native member feed retains caller RLS through the user-scoped client.
+        const readerClient = getUserScopedClient(token);
+        const { data, error, count } = await readerClient
           .from('commander_home_posts')
           .select(`
             *,
@@ -126,14 +116,15 @@ export default async function handler(req, res) {
       if (req.method === 'POST') {
         const { content, post_type = 'announcement', image_urls, video_url, is_pinned = false, visible_to = 'members' } = req.body || {};
 
-        if (!content || typeof content !== 'string') {
+        if (!content || typeof content !== 'string' || !content.trim()) {
           return res.status(400).json({
             success: false,
             error: { code: 'MISSING_CONTENT', message: 'Post Content Required' }
           });
         }
+        const trimmedContent = content.trim();
         // Mirror DB CHECK: chk_home_posts_content_length (max 10000)
-        if (content.length > 10000) {
+        if (trimmedContent.length > 10000) {
           return res.status(400).json({
             success: false,
             error: { code: 'CONTENT_TOO_LONG', message: 'content too long (max 10000 chars)' }
@@ -205,7 +196,7 @@ export default async function handler(req, res) {
           .insert({
             group_id: id,
             author_id: user.id,
-            content,
+            content: trimmedContent,
             post_type,
             image_urls: safeImageUrls,
             video_url: safeVideoUrl,
