@@ -175,7 +175,7 @@ function speakText(text, options = {}) {
         title: cleanText || 'Floor Announcement',
         delayMs: effectiveDelayMs,
         priority,
-        onError: cleanText ? () => speakWithSynthesis(cleanText, { ...options, priority, volume: safeVolume, delayMs: 0 }) : undefined,
+        onError: cleanText && !options.recordedOnly ? () => speakWithSynthesis(cleanText, { ...options, priority, volume: safeVolume, delayMs: 0 }) : undefined,
       });
       if (playedCustom) return true;
     }
@@ -196,7 +196,7 @@ function speakText(text, options = {}) {
         bilingualEs: options?.bilingualEs === true,
         captionText: options?.captionText,
         priority,
-        onError: cleanText ? () => speakWithSynthesis(cleanText, { ...options, priority, volume: safeVolume, delayMs: 0 }) : undefined,
+        onError: cleanText && !options.recordedOnly ? () => speakWithSynthesis(cleanText, { ...options, priority, volume: safeVolume, delayMs: 0 }) : undefined,
       });
       if (result.suppressed) return false;
       if (result.played) return true;
@@ -204,7 +204,7 @@ function speakText(text, options = {}) {
       stopAnnouncementClip();
     }
 
-    if (!cleanText) return false;
+    if (!cleanText || options.recordedOnly) return false;
     const ttsDelayMs = Number.isFinite(Number(options?.delayMs)) && Number(options.delayMs) > 0
       ? Math.round(Number(options.delayMs))
       : 0;

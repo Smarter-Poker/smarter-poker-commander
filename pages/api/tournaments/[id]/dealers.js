@@ -24,6 +24,7 @@
  *
  * Auth: STAFF at the tournament's venue.
  */
+import { dealerStrings } from '../../../../src/lib/commander/dealerStrings';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -140,20 +141,24 @@ function resolveDealerStringRoster(tournament, rotations = []) {
 }
 
 /** The tournament's tables, in push order (ascending table number). */
-async function fetchTournamentTables(supabase, tournamentId) {
+async function fetchTournamentTables(supabase, tournament) {
   const { data, error } = await supabase
     .from('commander_tables')
     .select('id, table_number, table_name, status, mode, features')
-    .eq('tournament_id', tournamentId)
+    .eq('tournament_id', tournament.id)
     .order('table_number', { ascending: true });
 
   if (error) {
     console.error('[tournaments/dealers] table read failed', {
-      tournamentId, code: error.code, message: error.message, details: error.details,
+      tournamentId: tournament.id, code: error.code, message: error.message, details: error.details,
     });
     return [];
   }
-  return data || [];
+  const ends = tournament.settings?.dealer_string_ends;
+  if (!Array.isArray(ends) || !ends.length) return data || [];
+  const marks = new Set(dealerStrings(data, ends).map(group => group.at(-1)));
+  return (data || []).map(t => marks.has(t.table_number)
+    ? { ...t, features: { ...t.features, dealer_break_table: true } } : t);
 }
 
 /**
@@ -320,7 +325,7 @@ export default async function handler(req, res) {
 
 async function getDealers(req, res, tournament) {
   const supabase = getSupabase();
-  const tables = await fetchTournamentTables(supabase, tournament.id);
+  const tables = await fetchTournamentTables(supabase, tournament);
   const rotations = await fetchActiveRotations(supabase, tournament.venue_id, tables);
   // Dealers whose break-table break is over come back before the roster is read.
   const timedBreaks = await settleBreakTableBreaks(supabase, tournament.venue_id);
@@ -351,7 +356,8 @@ async function getDealers(req, res, tournament) {
   const n = tables.length;
   const shaped = tables.map((t, i) => {
     const current = byTable.get(t.id) || null;
-    const prev = n > 0 ? byTable.get(tables[(i - 1 + n) % n].id) : null;
+    const behind = tables[(i - 1 + n) % n];
+    const prev = isBreakTable(behind) ? null : byTable.get(behind.id);
     const down = current ? minutesSince(current.started_at) : null;
 
     return {
@@ -360,6 +366,7 @@ async function getDealers(req, res, tournament) {
       table_name: t.table_name || `Table ${t.table_number}`,
       status: t.status || null,
       is_break_table: isBreakTable(t),
+      from_relief: isBreakTable(behind),
       current_dealer: current
         ? {
           rotation_id: current.id,
@@ -469,7 +476,7 @@ async function pushDealers(req, res, tournament, staff) {
     const latestSettings = (freshRow?.settings && typeof freshRow.settings === 'object' && !Array.isArray(freshRow.settings))
       ? freshRow.settings
       : ((tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings)) ? tournament.settings : {});
-    const tables = await fetchTournamentTables(supabase, tournament.id);
+    const tables = await fetchTournamentTables(supabase, tournament);
     const rotations = await fetchActiveRotations(supabase, tournament.venue_id, tables);
     const activeStringTables = tables.filter((t) => t && t.status !== 'maintenance');
     const brokenStringTables = tables.filter((t) => t && t.status === 'maintenance').map((t) => t.table_number);
@@ -668,7 +675,7 @@ async function pushDealers(req, res, tournament, staff) {
         error: { code: 'VALIDATION_ERROR', message: 'Choose The Table Whose Dealer Goes On Break.' }
       });
     }
-    const tables = await fetchTournamentTables(supabase, tournament.id);
+    const tables = await fetchTournamentTables(supabase, tournament);
     const table = tables.find(t => t.table_number === tableNumber);
     if (!table) {
       return res.status(404).json({
@@ -731,7 +738,7 @@ async function pushDealers(req, res, tournament, staff) {
     });
   }
 
-  const tables = await fetchTournamentTables(supabase, tournament.id);
+  const tables = await fetchTournamentTables(supabase, tournament);
   if (tables.length === 0) {
     return res.status(400).json({
       success: false,
@@ -777,7 +784,8 @@ async function pushDealers(req, res, tournament, staff) {
 
     if (!dealerId) {
       const i = tables.findIndex(t => t.id === table.id);
-      const prev = byTable.get(tables[(i - 1 + tables.length) % tables.length].id);
+      const behind = tables[(i - 1 + tables.length) % tables.length];
+      const prev = isBreakTable(behind) ? null : byTable.get(behind.id);
       if (!prev || prev.table_id === table.id) {
         return res.status(400).json({
           success: false,

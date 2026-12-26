@@ -21,6 +21,13 @@ export default function ClockMomentsFields({ displayOptions, onChange, onPlay })
           onClick={() => onChange(setClockMoments(displayOptions, { intensity: item.id }))}>{item.label}</SatinChip>
       ))}
     </div>
+    <div className={ui.tileRow}>
+      <span className={ui.tileName}>Eliminated Player Name In Chip Leaders</span>
+      <SatinChip selected={settings.eliminationTicker} aria-label="Eliminated Player Name In Chip Leaders"
+        onClick={() => onChange(setClockMoments(displayOptions, { eliminationTicker: !settings.eliminationTicker }))}>
+        {settings.eliminationTicker ? 'On' : 'Off'}
+      </SatinChip>
+    </div>
     <ul aria-label="Moment Animations" className={ui.tileList}>
       {CLOCK_MOMENT_KINDS.map(kind => {
         const on = settings.on.has(kind.id);

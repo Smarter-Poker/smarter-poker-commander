@@ -16,6 +16,7 @@ import { feederBoards } from './feederDisplay';
 
 const DESK_DISPLAY_KEYS = ['headerColor', 'accentColor', 'bgColor', 'cardBgColor', 'textColor', 'borderColor', 'logoUrl', 'tickerMessage', 'gameTypes', 'playerFontSize', 'waitlistTheme'];
 const TV_WAITLIST_SETTINGS_SELECT = [
+  'club_logo_url',
   'show_player_names_on_display',
   'auto_refresh_interval',
   ...DESK_DISPLAY_KEYS.map((key) => `desk_${key}:desk_customization->${key}`),
@@ -63,7 +64,7 @@ export async function readTvWaitlistSettings(db, venueId) {
     settings: {
       venue_profile: {
         id: venue.data.id,
-        ...venueDisplayBrand(venue.data, venueId),
+        ...venueDisplayBrand({ ...venue.data, club_logo_url: row.club_logo_url }, venueId),
         timezone: timeZone,
         public_waitlist_available: hasPublicWaitlist(venue.data),
       },

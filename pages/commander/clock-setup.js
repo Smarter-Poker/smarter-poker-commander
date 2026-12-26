@@ -74,7 +74,7 @@ const DEFAULT_DISPLAY_OPTIONS = {
     sound_level_change: true,
     sound_break: true,
     sound_final_table: true,
-    voice_announcements: false,
+    voice_announcements: true,
     announcer_voice: DEFAULT_ANNOUNCER_VOICE,
     burn_in_prevention: false,
     logo_url: '',

@@ -620,7 +620,8 @@ test('reference clock shows the approved sample with large payouts', async ({pag
       return {height:box.height,size:parseFloat(getComputedStyle(row).fontSize),wide:row.scrollWidth-row.clientWidth,shown:box.top>=view.top-1&&box.bottom<=view.bottom+1};
     });
   });
-  expect(rows).toHaveLength(10);
+  expect(rows).toHaveLength(20); // one full duplicate for seamless travel
+  await expect(payouts.locator('[aria-hidden="true"] [class*="payoutRow"]')).toHaveCount(10);
   expect(rows.filter(row=>row.shown).length).toBeGreaterThanOrEqual(6);
   for(const row of rows){ expect(row.size).toBeGreaterThanOrEqual(1920*.025); expect(row.wide).toBeLessThanOrEqual(0); }
   await page.keyboard.press('Enter');

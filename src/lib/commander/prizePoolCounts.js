@@ -28,3 +28,8 @@ export function prizePoolCounts(entries) {
     addons: live.filter((e) => e.addon_taken).length,
   };
 }
+
+// Rebuys add entries to the field without another seat or another original buy-in fee.
+export function tournamentEntryTotal(counts) {
+  return (Number(counts.entries) || 0) + (Number(counts.rebuys) || 0);
+}

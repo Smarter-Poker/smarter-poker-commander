@@ -105,7 +105,7 @@ function EventDetails({ t, start, date, venueTz, finishBadge, canDirect, onOpen,
   const format = t.tournament_type === 'pko' ? 'PKO' : t.tournament_type?.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
   const facts = [
     ['Buy-In + Fee', formatBuyinSummary(t) || 'Unavailable'],
-    ['Entries', String(t.current_entries ?? 0) + (t.max_entries > 0 ? ' / ' + t.max_entries : '')],
+    ['Entries', String(t.total_entries ?? t.current_entries ?? 0) + (t.max_entries > 0 ? ' / ' + t.max_entries : '')],
     ['Prize Pool', poolText(t)],
     ['Starting Stack', stackText(t.starting_chips)],
   ];
@@ -225,7 +225,7 @@ function projectedFinishLabel(t, nowMs, timeZone) {
   if (!t || !ACTIVE_STATUSES.includes(t.status)) return '';
   const bs = parseBlindStructure(t.blind_structure);
   if (!bs.length) return '';
-  const entries = Number(t.current_entries) || Number(t.players_remaining) || 0;
+  const entries = Number(t.total_entries ?? t.current_entries) || Number(t.players_remaining) || 0;
   const startChips = Number(t.starting_chips) || 0;
   const totalChipsInPlay = Number(t.total_chips_in_play) || (entries * startChips);
   if (totalChipsInPlay <= 0) return '';
@@ -286,10 +286,10 @@ function buildMultiFlightSeriesGroups(tournaments = []) {
       ...flights.map((f) => Number(f.guaranteed_pool ?? f.guarantee ?? f.settings?.series_guaranteed_pool) || 0),
       0
     );
-    const day1EntriesSum = sourceFlights.reduce((s, f) => s + (Number(f.current_entries) || 0), 0);
+    const day1EntriesSum = sourceFlights.reduce((s, f) => s + (Number(f.total_entries ?? f.current_entries) || 0), 0);
     const combinedEntries = day1Flights.length > 0
       ? day1EntriesSum
-      : Math.max(day1EntriesSum, Number(day2?.current_entries) || 0);
+      : Math.max(day1EntriesSum, Number(day2?.total_entries ?? day2?.current_entries) || 0);
 
     const day1CollectedPool = sourceFlights.reduce((s, f) => {
       const fActual = Number(f.actual_prizepool) || 0;
@@ -792,7 +792,7 @@ export default function CommanderTournamentsPage() {
                               size="sm"
                               onClick={() => router.push(`/commander/td/${fl.id}`)}
                             >
-                              {flight(fl) || fl.name} ({fl.current_entries ?? 0})
+                              {flight(fl) || fl.name} ({fl.total_entries ?? fl.current_entries ?? 0})
                             </SatinButton>
                           ))}
                         </div>

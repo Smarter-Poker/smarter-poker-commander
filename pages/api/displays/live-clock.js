@@ -150,7 +150,7 @@ export default async function handler(req, res) {
           .select('id, name, logo_url, is_active, is_suppressed, canonical_venue_id')
           .eq('id', venueId)
           .maybeSingle(),
-        getSupabase().from('commander_venue_settings').select('desk_logo_url:desk_customization->>logoUrl').eq('venue_id', venueId).maybeSingle(),
+        getSupabase().from('commander_venue_settings').select('club_logo_url, desk_logo_url:desk_customization->>logoUrl').eq('venue_id', venueId).maybeSingle(),
       ]);
 
       if (tErr) throw tErr;
@@ -180,7 +180,7 @@ export default async function handler(req, res) {
           data: {
             venue_id: venueId,
             venue_name: venueDisplayBrand(venue, venueId).name,
-            venue_logo_url: venueDisplayBrand(venue, venueId).logo_url,
+            venue_logo_url: venueDisplayBrand({ ...venue, club_logo_url: roomSettings?.club_logo_url }, venueId).logo_url,
             venue_custom_logo_url: venueLogoUrl(
               roomSettings?.desk_logo_url ?? roomSettings?.desk_customization?.logoUrl
             ),

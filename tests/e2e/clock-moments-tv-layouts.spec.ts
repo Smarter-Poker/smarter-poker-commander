@@ -68,10 +68,10 @@ async function room(context: BrowserContext, baseURL: string | undefined, displa
         ...(wantsPreset ? { preset: tv === railPresetId ? rail : main, preset_rule: { source: tv === railPresetId ? 'tv' : 'tournament' } } : {}),
         clock: { current_level: state.level, current_blinds: structure[state.level], next_blinds: structure[state.level + 1] || null,
           clock_state: { status: 'running', remaining_seconds: 754, levelStartedAt: 'level-' + state.level } },
-        stats: { total_entries: 64, players_remaining: state.players, total_chips: 1280000, prize_pool: 48000, players_eliminated: state.eliminated,
+        stats: { total_entries: 64, players_remaining: state.players, total_chips: 1280000, prize_pool: 48000, players_eliminated: state.eliminated, last_eliminated: 'Pat Q.',
           player_stacks: [{ name: 'Alex R.', chips: 160000 }] },
         alerts: { on_break: onBreak, final_table: false, hand_for_hand: false },
-        tables: [],
+        tables: [], dealer_strings: [[5,6,7,9,10,11],[12,13,14,15,16,17]],
       };
     }
     return route.fulfill({ headers, json: { success: true, data } });
@@ -95,6 +95,7 @@ test('each moment plays once on a running clock, from real clock facts, and neve
   await page.goto(clockUrl());
   await expect(page.getByRole('timer', { name: 'Tournament Countdown' })).toBeVisible();
   await page.clock.runFor(4000);
+  await expect(page.locator('[data-dealer-strings] b')).toHaveText(['B', 'B']);
   // The first reading never plays anything.
   await expect(moment(page)).toHaveCount(0);
 
@@ -102,6 +103,16 @@ test('each moment plays once on a running clock, from real clock facts, and neve
     Object.assign(state, change);
     await refresh(page);
     await expectMoment(page, kind, text);
+    if (kind === 'knockout') {
+      await expect(moment(page).locator('[data-clock-moment-hero]')).toHaveCount(0);
+      await expect(page.getByLabel('Chip Leader List')).toContainText('Pat Q. Was Just Eliminated');
+      const bounds = await moment(page).evaluate(el => {
+        const header = el.parentElement!.querySelector('header')!.getBoundingClientRect();
+        const badge = el.getBoundingClientRect();
+        return badge.top >= header.top - 1 && badge.bottom <= header.bottom + 1;
+      });
+      expect(bounds).toBe(true);
+    }
     await page.clock.runFor(3800);
     await expect(moment(page)).toHaveCount(0);
   };
@@ -369,6 +380,10 @@ test('the editor switches moments, picks Subtle, plays one over the preview and 
   await editor.getByRole('button', { name: 'Moments', exact: true }).click();
   const panel = editor.getByRole('region', { name: 'Moments' });
   await expect(panel).toContainText('7 Of 7 On');
+  const ticker = panel.getByRole('button', { name: 'Eliminated Player Name In Chip Leaders' });
+  await expect(ticker).toHaveText('On');
+  await ticker.click();
+  await expect(ticker).toHaveText('Off');
   await panel.getByRole('button', { name: 'Player Knocked Out Animation' }).click();
   await panel.getByRole('group', { name: 'Moment Intensity' }).getByRole('button', { name: 'Subtle' }).click();
   await expect(panel).toContainText('6 Of 7 On');
@@ -385,7 +400,7 @@ test('the editor switches moments, picks Subtle, plays one over the preview and 
   await expect(editor.locator('[data-clock-board]')).toHaveAttribute('data-clock-layout', 'grid');
   await editor.getByRole('button', { name: 'Save Preset' }).click();
   await expect.poll(() => state.saved.length).toBe(1);
-  expect(state.saved[0].display_options.moments).toEqual({ intensity: 'subtle', off: ['knockout'] });
+  expect(state.saved[0].display_options.moments).toEqual({ intensity: 'subtle', eliminationTicker: false, off: ['knockout'] });
   // Opening the portrait version alone stores nothing: it stays generated until the room edits it.
   expect(state.saved[0].display_options.portraits).toBeUndefined();
 });

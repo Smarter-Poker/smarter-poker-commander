@@ -1061,7 +1061,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       >
         <header className={styles.header}>
           <div className={styles.identity}>
-            <VenueBrandMark logo={publicProfile?.logo_url || publicBrand.logo_url} fallbackLogo={c.logoUrl}
+            <VenueBrandMark logo={publicBrand.logo_url || publicProfile?.logo_url} fallbackLogo={c.logoUrl}
               name={publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'} className={styles.logo} />
             <span>{publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'}</span>
           </div>

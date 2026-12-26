@@ -43,6 +43,9 @@ T=22222222-0000-4000-8000-000000000001
 e() { printf '33333333-0000-4000-8000-%012d' "$1"; }
 bust() { q "select finish_position from public.commander_claim_finish_position('$1','$T')"; }
 rebuy() { q "select (r->>'replayed')||' '||(r->'entry'->>'status')||' '||coalesce(r->'entry'->>'table_number','-')||' '||(r->'entry'->>'current_chips') from public.commander_txn_tournament_rebuy('$1','$T',8000,${4:-5},1,1,50,'P',NULL,'$2','${3:-chips}',true) r"; }
+chair=supabase/migrations/20261226210325_commander_rebuy_previous_chair_last.sql
+"${psql[@]}" -f "$chair"
+is "select $(sed -n '1s/^-- @live-proof: //p' "$chair")" t 'chair proof'
 at() { q "select status||' '||coalesce(table_number,0)||'/'||coalesce(seat_number,0) from commander_tournament_entries where id='$1'"; }
 
 # Two tables of three: Ann, Bob on 1; Cy, Walk Up on 2.
@@ -65,6 +68,13 @@ is "select rebuy_count from commander_tournament_entries where id='$(e 1)'" 2 'a
 q "update commander_tournament_entries set rebuy_count=1, table_number=2, seat_number=3 where id='$(e 1)'"
 # Table 2 is full. Bob rebuys before his bust was recorded: same table is the only one open, and he still gets a chair.
 [[ "$(rebuy "$(e 2)" k2 cash)" = 'false seated 1 8000' ]]
+is "select seat_number from commander_tournament_entries where id='$(e 2)'" 1 'another chair on same table'
+q "update commander_tables set max_seats=1 where table_number=1"
+q "update commander_tournament_entries set metadata=jsonb_set(metadata,'{rebuy_from,seat}','1'),seat_number=null where id='$(e 2)'"
+is "select seat_number from public.commander_claim_open_seat('$(e 2)','$T',null,1)" 1 'last available chair'
+q "update commander_tables set max_seats=2 where table_number=1"
+is "select seat_number from public.commander_claim_open_seat('$(e 2)','$T',null,1)" 2 'avoid previous lowest chair'
+q "update commander_tables set max_seats=3 where table_number=1; update commander_tournament_entries set seat_number=1 where id='$(e 2)'"
 # Refusals charge nothing: the cap, a paid prize, a card.
 refused "select public.commander_txn_tournament_rebuy('$(e 1)','$T',8000,1,1,1,50,'P',NULL,'k3','cash',true)" 'maximum of 1 rebuys'
 q "update commander_tournament_entries set payout_amount=10 where id='$(e 4)'"
@@ -105,3 +115,17 @@ for f in "commander_claim_open_seat(uuid,uuid,text,integer)" "commander_claim_fi
   is "select has_function_privilege('service_role','public.$f','EXECUTE')::text||has_function_privilege('anon','public.$f','EXECUTE')||has_function_privilege('authenticated','public.$f','EXECUTE')" 'truefalsefalse' "grants on $f"
 done
 echo 'Passed rebuys: another table first, one chair, replay, refusals, alternates, dealer check cleared, finishing places and grants.'
+
+# The released tournament table leaves its dealer string in the same transaction.
+"${psql[@]}" <<'SQL'
+ALTER TABLE commander_tables ADD id uuid DEFAULT gen_random_uuid(), ADD mode text DEFAULT 'tournament', ADD current_game_id uuid;
+CREATE TABLE commander_dealer_rotations (venue_id integer, table_id uuid, started_at timestamptz DEFAULT now() - interval '5 min', ended_at timestamptz, duration_minutes integer, game_id uuid);
+INSERT INTO commander_dealer_rotations(venue_id,table_id) SELECT venue_id,id FROM commander_tables;
+INSERT INTO commander_dealer_rotations(venue_id,table_id,game_id) SELECT venue_id,id,gen_random_uuid() FROM commander_tables WHERE table_number=1;
+SQL
+release=supabase/migrations/20261226214422_commander_release_tournament_down.sql
+"${psql[@]}" -f "$release"
+is "select $(sed -n '1s/^-- @live-proof: //p' "$release")" t 'release trigger enabled'
+q "update commander_tables set tournament_id=null,mode='inactive' where table_number=1"
+is "select count(*) from commander_dealer_rotations where ended_at is not null and duration_minutes=5 and game_id is null" 1 'released table leaves the rotation'
+is "select count(*) from commander_dealer_rotations where ended_at is null" 2 'cash and other table untouched'

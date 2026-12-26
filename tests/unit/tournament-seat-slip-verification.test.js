@@ -96,16 +96,16 @@ describe('Tournament seat slip verification', () => {
     expect((await post()).status).toHaveBeenCalledWith(503);
   });
 
-  it('prints the same verification reference on both table-break copies and single-move slips', () => {
+  it('prints the same verification reference on the dealer table-break copy and single-move slips', () => {
     const receipt = { player_name: 'Test Player', from_table: 7, from_seat: 4, to_table: 12, to_seat: 3, seat_slip_reference: reference };
     const html = buildSeatChangeCardsHtml([receipt]);
-    expect(html.match(/Staff: Scan To Check Current Seat/g)).toHaveLength(2);
-    expect(html.match(/<svg/g)).toHaveLength(2);
+    expect(html.match(/Staff: Scan To Check Current Seat/g)).toHaveLength(1);
+    expect(html.match(/<svg/g)).toHaveLength(1);
     const copies = buildThermalReceiptsForJob({ job_type: 'table_break', payload: { receipts: [receipt] } });
-    expect(copies).toHaveLength(2);
-    expect(copies.map(({ qrCode }) => qrCode)).toEqual(Array(2).fill(
+    expect(copies).toHaveLength(1);
+    expect(copies.map(({ qrCode }) => qrCode)).toEqual([
       `https://commander.smarter.poker/commander/verify-receipt#seat-slip=${reference}`,
-    ));
+    ]);
     expect(formatTableMoveSlip(receipt).thermal.qrCode).toBe(copies[0].qrCode);
     expect(formatTableMoveSlip({ ...receipt, seat_slip_reference: 'invalid' }).thermal.qrCode).toBeUndefined();
   });

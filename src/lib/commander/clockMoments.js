@@ -59,6 +59,7 @@ export function cleanClockMoments(raw) {
   if (!plain(raw)) return null;
   const clean = {};
   if (raw.intensity === 'subtle') clean.intensity = 'subtle';
+  if (raw.eliminationTicker === false) clean.eliminationTicker = false;
   const off = Array.isArray(raw.off) ? KIND_IDS.filter(id => raw.off.includes(id)) : [];
   if (off.length) clean.off = off;
   return Object.keys(clean).length ? clean : null;
@@ -68,7 +69,7 @@ export function cleanClockMoments(raw) {
 export function clockMomentSettings(displayOptions) {
   const clean = cleanClockMoments(displayOptions?.moments) || {};
   const off = new Set(clean.off || []);
-  return { intensity: clean.intensity || 'full', on: new Set(KIND_IDS.filter(id => !off.has(id))) };
+  return { eliminationTicker: clean.eliminationTicker !== false, intensity: clean.intensity || 'full', on: new Set(KIND_IDS.filter(id => !off.has(id))) };
 }
 
 /** Write one change back into display options (switch a kind, or pick the intensity). */
@@ -78,7 +79,7 @@ export function setClockMoments(displayOptions, patch = {}) {
   if (patch.kind && typeof patch.on === 'boolean') {
     if (patch.on) off.delete(patch.kind); else off.add(patch.kind);
   }
-  const next = cleanClockMoments({ intensity: patch.intensity || current.intensity, off: [...off] });
+  const next = cleanClockMoments({ eliminationTicker: patch.eliminationTicker ?? current.eliminationTicker, intensity: patch.intensity || current.intensity, off: [...off] });
   const { moments: _old, ...rest } = displayOptions || {};
   return next ? { ...rest, moments: next } : rest;
 }

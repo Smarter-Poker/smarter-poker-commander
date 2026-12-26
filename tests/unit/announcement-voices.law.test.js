@@ -1,3 +1,4 @@
+import { playDynamicBlindAnnouncement } from '../../src/lib/commander/blindSpeechStitcher.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { existsSync, statSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -161,6 +162,20 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser, Mateo)', 
       const played = playAnnouncementClip('break_started');
       expect(played).toBe(true);
       expect(playedUrls).toEqual([`/audio/announcements/helena/break_started.mp3?v=${ANNOUNCER_AUDIO_VERSION}`]);
+    });
+
+    it('plays only the selected studio voice at level and break transitions', async () => {
+      vi.useFakeTimers();
+      try {
+        const level = playDynamicBlindAnnouncement({ level: 7, smallBlind: 600, bigBlind: 1200, voiceId: 'gideon', delayMs: 450 });
+        expect(level.plan.spokenText).toContain('1,200');
+        expect(playedUrls).toEqual([]);
+        await vi.advanceTimersByTimeAsync(7000);
+        announceCustom('Break Time.', { force: true, recordedOnly: true, playChime: false, clipKey: 'break_started', voiceId: 'gideon' });
+        await vi.advanceTimersByTimeAsync(7000);
+        expect(playedUrls).toEqual(['level_up', 'break_started'].map(key => `/audio/announcements/gideon/${key}.mp3?v=${ANNOUNCER_AUDIO_VERSION}`));
+        expect(spokenTexts).toEqual([]);
+      } finally { vi.useRealTimers(); }
     });
 
     it('plays pre-recorded human voice in announceCustom for standard announcements and keeps TTS for personalized calls', () => {
@@ -374,7 +389,8 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser, Mateo)', 
     expect(clockDisplay).toContain('AUDIO_LOCK_EVENT');
     expect(clockDisplay).toContain('Tap To Arm Speakers');
     expect(clockDisplay).toContain("clipKey: 'level_up'");
-    expect(clockDisplay).toContain("clipKey: 'break_started'");
+    expect(clockDisplay).toContain("clipKey: currentRowObj?.is_day_break ? 'bag_and_tag' : currentRowObj?.is_dinner_break ? 'dinner_break' : 'break_started'");
+    expect(clockDisplay).toContain('if (!cue?.spokenText || rowNow?.is_break) return;');
 
     const audioEditor = readFileSync(join(ROOT, 'src/components/commander/displays/TvAudioProfileEditor.jsx'), 'utf8');
     expect(audioEditor).toContain('Voice PA Volume');

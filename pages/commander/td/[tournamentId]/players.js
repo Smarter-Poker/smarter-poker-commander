@@ -385,7 +385,7 @@ export default function TDPlayers() {
   }
 
   const liveSeatedCount = allPlayers.filter(p => isLiveSeatedStatus(p.status)).length;
-  const pendingVerifyCount = allPlayers.filter(p => p.pending_verification).length;
+  const pendingVerifyCount = allPlayers.filter(p => isLiveSeatedStatus(p.status) && p.pending_verification).length;
   const alternates = allPlayers.filter(p => p.status === 'alternate').map(p => ({ ...p, waiting_since: p.registered_at }));
   const alternateCount = alternates.length;
   const baggedCount = allPlayers.filter(p => p.status === 'bagged').length;
@@ -1293,7 +1293,7 @@ export default function TDPlayers() {
         <PageBar
           title="Players"
           summary="Everyone Entered In This Tournament With Their Table, Seat, Chips And Status. Search By Name Or Filter By Status, Then Tap A Player To Move Them, Assign A Seat, Update Chips, Rebuy, Add On, Eliminate Or Re-Enter."
-          status={`${floor?.tournament?.name || 'Tournament'} · ${liveSeatedCount} Active${pendingVerifyCount > 0 ? `, ${pendingVerifyCount} Pending Verify` : ''}${baggedCount > 0 ? `, ${baggedCount} Bagged` : ''}, ${allPlayers.length} Total`}
+          status={`${floor?.tournament?.name || 'Tournament'} · ${liveSeatedCount} Active${pendingVerifyCount > 0 ? `, ${pendingVerifyCount} Pending Verify` : ''}${baggedCount > 0 ? `, ${baggedCount} Bagged` : ''}, ${floor?.stats?.total_entries ?? allPlayers.length} Entries`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         />
 

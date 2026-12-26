@@ -11,7 +11,7 @@ import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
 // (28 px text at 1920x1080, see .cmd-tv-floor-strip). size="compact" keeps the
 // staff size. The Waiting List places the inline strip next to its ticker.
 // Tournament Clocks use the strip's own bottom bar with product attribution.
-export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = null, showPoweredBy = false, inline = false }) {
+export default function FloorStatusStrip({ venueId, strings, size = 'tv', deviceConfig = null, showPoweredBy = false, inline = false }) {
   const [status, setStatus] = useState(null);
   const refresh = useRef(null);
   const seenBreaksRef = useRef(null);
@@ -64,7 +64,10 @@ export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = 
   const hasStatusForVenue = Boolean(venueId && status?.venueId === venueId);
   const rotations = hasStatusForVenue ? asArray(status.data?.dealer_rotation_tables) : [];
   const breaks = hasStatusForVenue ? asArray(status.data?.table_breaks) : [];
-  const hasFloorContent = hasStatusForVenue && (!status.data || rotations.length > 0 || breaks.length > 0);
+  const grouped = Array.isArray(strings);
+  const groups = asArray(strings).filter(group => Array.isArray(group) && group.length);
+  const hasRotation = grouped ? groups.length > 0 : rotations.length > 0;
+  const hasFloorContent = hasRotation || (hasStatusForVenue && (!status.data || breaks.length > 0));
 
   if (!hasFloorContent && !showPoweredBy) return null;
 
@@ -82,8 +85,17 @@ export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = 
           ? 'cmd-tv-floor-strip shrink-0 border-t border-[#445E77] bg-[#0A1829] flex flex-wrap items-center font-semibold text-[#F2F7FF]'
           : 'shrink-0 border-t border-[#445E77] bg-[#0A1829] px-4 py-2 flex flex-wrap items-center gap-x-6 gap-y-1 text-sm font-semibold text-[#F2F7FF]')}
     >
-      {!status.data && <span className="text-[#BDD0E2] truncate">Floor Status Unavailable</span>}
-      {rotations.length > 0 && <span className="inline-flex items-center gap-2 min-w-0 truncate"><Repeat2 size={iconSize} className="shrink-0 text-[#F2F7FF]" aria-hidden="true" /><span className="truncate">Dealer Rotation · {rotations.map(n => `T${n}`).join(', ')}</span></span>}
+      {!grouped && !status.data && <span className="text-[#BDD0E2] truncate">Floor Status Unavailable</span>}
+      {grouped && hasRotation && (
+        <span className="inline-flex items-center gap-3 min-w-0 whitespace-nowrap" data-dealer-strings="">
+          Dealer Rotation ·
+          {groups.map(group => <span key={group[0]} className="inline-flex items-center gap-2 mr-4">
+            {group.map(n => `T${n}`).join(' ')}
+            <b className="px-1 border border-[#BDD0E2] rounded" title="Break">B</b>
+          </span>)}
+        </span>
+      )}
+      {!grouped && rotations.length > 0 && <span className="inline-flex items-center gap-2 min-w-0 truncate"><Repeat2 size={iconSize} className="shrink-0 text-[#F2F7FF]" aria-hidden="true" /><span className="truncate">Dealer Rotation · {rotations.map(n => `T${n}`).join(', ')}</span></span>}
       {breaks.length > 0 && <span className="inline-flex items-center gap-2 shrink-0"><Coffee size={iconSize} className="shrink-0 text-[#F2F7FF]" aria-hidden="true" /> Table Break · {breaks.map(n => `T${n}`).join(', ')}</span>}
     </aside>
   ) : null;

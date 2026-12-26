@@ -17,6 +17,6 @@ export function venueLogoUrl(value) {
 /** Identity is always scoped to this room, including during asynchronous switches. */
 export function venueDisplayBrand(venue, venueId) {
   if (!venueId || venue?.id == null || String(venue.id) !== String(venueId)) return { name:'', logo_url:'', custom_logo_url:'' };
-  return { name:typeof venue.name === 'string' ? venue.name.trim() : '', logo_url:venueLogoUrl(venue.logo_url),
+  return { name:typeof venue.name === 'string' ? venue.name.trim() : '', logo_url:venueLogoUrl(venue.club_logo_url) || venueLogoUrl(venue.logo_url),
     custom_logo_url:venueLogoUrl(venue.custom_logo_url) };
 }

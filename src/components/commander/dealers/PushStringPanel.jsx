@@ -550,6 +550,7 @@ export default function PushStringPanel({
                   className="min-h-[44px] min-w-[52px] justify-center text-sm font-bold"
                 >
                   T{slot.table_number}
+                  {slot.is_break_table && <b aria-label="Break" className="ml-2 mr-4">B</b>}
                 </SatinChip>
               ))}
             </div>

@@ -98,6 +98,7 @@ const pageImports = {
     '../../../src/hooks/useAppHeaderOffset': await import('../../src/hooks/useAppHeaderOffset'),
     '../../../src/hooks/useEscapeToClose': await import('../../src/hooks/useEscapeToClose'),
     '../../../src/lib/commander/tabletCredentialClient': await import('../../src/lib/commander/tabletCredentialClient'),
+    '../../../src/components/commander/dealers/DealerStrings': await import('../../src/components/commander/dealers/DealerStrings'),
     '../../../src/components/commander/shared/Satin': await import('../../src/components/commander/shared/Satin'),
     '../../../src/lib/commander/staffPinRules': await import('../../src/lib/commander/staffPinRules'),
     '../../../src/lib/commander/seatAwayTimer': await import('../../src/lib/commander/seatAwayTimer'),

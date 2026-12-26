@@ -23,7 +23,7 @@ import { isUniqueViolation, isStaleWrite, conflictError, conflictMessage } from 
 // winner's payout here always matches position 1 there).
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
 import { releaseEventTables } from '../../../../src/lib/commander/releaseEventTables';
-import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { prizePoolCounts, tournamentEntryTotal } from '../../../../src/lib/commander/prizePoolCounts';
 import { recordedDealRow, dealSavedForFirst } from '../../../../src/lib/commander/recordedDeal';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { enqueueRecordedBustPayout } from '../../../../src/lib/commander/tournamentPayoutReceipt.server';
@@ -424,7 +424,7 @@ export default async function handler(req, res) {
       // collected = entries*buyin + rebuys*rebuy_amount + addons*addon_amount;
       // pool = actual_prizepool when set, else max(collected, guaranteed_pool).
       const poolCounts = await readPrizePoolCounts(tournamentId);
-      const totalEntries = poolCounts.entries;
+      const totalEntries = tournamentEntryTotal(poolCounts);
       // The bounty slice of each buy-in is NOT prize money (house rule:
       // charge = buyin + fee, prize = buyin - bounty), so collectedPrizePool
       // takes it out for bounty and PKO events.

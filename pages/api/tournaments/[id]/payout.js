@@ -40,7 +40,7 @@ import {
 } from '../../../../src/lib/commander/tournamentOperationsWave5';
 import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
-import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { prizePoolCounts, tournamentEntryTotal } from '../../../../src/lib/commander/prizePoolCounts';
 import { dealSavedForFirst } from '../../../../src/lib/commander/recordedDeal';
 import { isReportable } from '../../../../src/lib/commander/w2gRules';
 import { registrationRefusal } from '../../../../src/lib/commander/registrationWindow';
@@ -680,7 +680,8 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
     );
 
     const poolCounts = prizePoolCounts(entries);
-    const { entries: totalEntries, rebuys: totalRebuys, addons: totalAddons } = poolCounts;
+    const { entries: initialEntries, rebuys: totalRebuys, addons: totalAddons } = poolCounts;
+    const totalEntries = tournamentEntryTotal(poolCounts);
     const buyinFee = tournament.buyin_fee || 0;
     // Collected pool uses the REAL per-item amounts (a null rebuy/addon price
     // collects nothing; it must not silently default to the buy-in), and takes
@@ -691,7 +692,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
     // Effective pool: actual_prizepool wins; otherwise max(collected, guaranteed).
     const prizePool = effectivePrizePool(tournament, collectedPool);
     const overlay = Math.max(0, (Number(tournament.guaranteed_pool) || 0) - collectedPool);
-    const houseFees = totalEntries * buyinFee;
+    const houseFees = initialEntries * buyinFee;
 
     const buildWave5GetContext = (payoutRows) => {
       const tSettings = (tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {};
@@ -951,7 +952,7 @@ export function payoutCeilingFor(tournament, entries) {
   const counts = prizePoolCounts(entries);
   const collected = collectedPrizePool(tournament, counts);
   const pool = effectivePrizePool(tournament, collected);
-  const table = buildPayoutTable(tournament, pool, counts.entries);
+  const table = buildPayoutTable(tournament, pool, tournamentEntryTotal(counts));
   const scheduled = (table.rows || []).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
   const ceiling = Math.max(
     Number(pool) || 0,

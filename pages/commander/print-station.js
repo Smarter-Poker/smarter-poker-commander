@@ -1250,7 +1250,8 @@ export default function PrintStation() {
   }, []);
 
   const withReceipts = useCallback(async (job) => {
-    if (Array.isArray(job?.payload?.receipts) && job.payload.receipts.length > 0) return job;
+    const needsTickets = job?.source === 'auto_break' && job.job_type === 'table_break';
+    if (!needsTickets && Array.isArray(job?.payload?.receipts) && job.payload.receipts.length > 0) return job;
     try {
       const res = await commanderFetch(`/api/commander/print-jobs/${job.id}`, {});
       const json = await res.json().catch(() => null);

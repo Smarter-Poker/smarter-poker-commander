@@ -185,7 +185,7 @@ describe('Star TSP100III WebUSB recognition & Star Graphic Mode encoder', () => 
     else globalThis.document = origDocument;
   });
 
-  it('keeps club branding and the destination on both table-break copies', () => {
+  it('keeps club branding and the destination on the dealer-only table-break card', () => {
     const receipt = {
       venue_name: 'Example Cardroom',
       venue_logo_url: 'https://example.com/logo.png',
@@ -199,9 +199,9 @@ describe('Star TSP100III WebUSB recognition & Star Graphic Mode encoder', () => 
     };
     const html = buildSeatChangeCardsHtml([receipt]);
     const cards = buildThermalReceiptsForJob({ job_type: 'table_break', payload: { receipts: [receipt] } });
-    expect(html.match(/src="https:\/\/example.com\/logo.png"/g)).toHaveLength(2);
+    expect(html.match(/src="https:\/\/example.com\/logo.png"/g)).toHaveLength(1);
     expect(html.indexOf(receipt.venue_logo_url)).toBeLessThan(html.indexOf(receipt.venue_name));
-    expect(cards.map((card) => card.footer[0])).toEqual(["Dealer's Copy", "Player's Copy"]);
+    expect(cards.map((card) => card.footer[0])).toEqual(["Dealer's Copy"]);
     for (const card of cards) {
       expect(card.venueLogoUrl).toBe(receipt.venue_logo_url);
       expect(card.highlightBoxes).toEqual([{ label: 'Table', value: 12 }, { label: 'Seat', value: 3 }]);
@@ -899,7 +899,7 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
 
     const proHtml = buildBuyinReceiptHtml(
       { ...potawatomi, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
-      'PLAYER COPY',
+      'DEALER COPY',
       { templateId: 'modern-high-contrast', isReprint: true }
     );
     expect(proHtml).toContain('data-receipt-template="modern-high-contrast"');
@@ -1134,11 +1134,11 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     });
     const payloadEn = buildBuyinThermalPayload(
       { ...sample, seat_ticket: '', verification_url: '/commander/verify-receipt?t=v1.abc.def' },
-      'PLAYER COPY',
+      'DEALER COPY',
       { templateId: 'championship-mspt', lang: 'en', isReprint: true }
     );
     expect(payloadEn.total).toBe('$ 1,110.00');
-    expect(payloadEn.copyLabel).toBe('PLAYER COPY');
+    expect(payloadEn.copyLabel).toBe('DEALER COPY');
     expect(payloadEn.footer).toEqual([]);
     expect(payloadEn.reprintBanner).toBe('*** REPRINT ***');
     expect(payloadEn.signatureCaption).toBe('Floor / Player Initials');
@@ -1146,10 +1146,10 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
 
     const payloadEs = buildBuyinThermalPayload(
       { ...sample, seat_ticket: '', verification_url: '/commander/verify-receipt?t=v1.abc.def' },
-      'PLAYER COPY',
+      'DEALER COPY',
       { templateId: 'championship-mspt', lang: 'es', isReprint: true }
     );
-    expect(payloadEs.copyLabel).toBe('COPIA DEL JUGADOR');
+    expect(payloadEs.copyLabel).toBe('COPIA DEL CRUPIER');
     expect(payloadEs.footer).toEqual([]);
     expect(payloadEs.reprintBanner).toBe('*** REIMPRESIÓN ***');
     expect(payloadEs.signatureCaption).toBe('Iniciales / Firma De Piso');
@@ -1158,7 +1158,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     // Thermal paper has room for one QR: the seat ticket takes it when present.
     const seatEs = buildBuyinThermalPayload(
       { ...sample, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
-      'PLAYER COPY',
+      'DEALER COPY',
       { lang: 'es' }
     );
     expect(seatEs.qrCaption).toBe('Escanea En Tu Mesa Para Sentarte');

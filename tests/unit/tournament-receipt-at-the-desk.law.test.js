@@ -15,6 +15,7 @@ vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMIT
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 vi.mock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => null), AuditActions: {} }));
 
+const { attachAutoBreakTickets } = await import('../../src/lib/commander/autoBreakTickets.server');
 const { signTournamentTicket } = await import('../../src/lib/commander/tournamentTicketToken');
 const { buildSeatChangeCardsHtml, buildThermalReceiptsForJob, formatTableMoveSlip } = await import('../../src/lib/commander/receiptTemplates');
 const { ticketSummary, ticketRefusal } = await import('../../src/lib/commander/ticketScan');
@@ -110,10 +111,21 @@ describe('cards printed for a move', () => {
     }
   });
 
-  it('puts it on the player copy of a table-break card and on the move slip', () => {
+  it('signs only the actual live move on a shared automatic break job', async () => {
+    const slip = { from_table: 10, from_seat: 2, to_table: 16, to_seat: 8, timestamp: '2026-12-26T22:30:01Z' };
+    const job = { job_type: 'table_break', source: 'auto_break', venue_id: A, tournament_id: EVENT,
+      payload: { receipts: [slip, { ...slip, from_seat: 3 }, { ...slip, timestamp: '2026-12-25T10:00:00Z' }] } };
+    const db = { from() { return this; }, select() { return this; }, eq() { return this; }, in() { return this; },
+      data: [{ id: E(1), table_number: 16, seat_number: 8, metadata: { move_reason: 'auto_table_break',
+        last_moved_from: { table: 10, seat: 2 }, last_moved_at: '2026-12-26T22:30:00Z' } }] };
+    await attachAutoBreakTickets(db, job);
+    expect(job.payload.receipts.map(r => r.seat_ticket)).toEqual([ticketFor(1), undefined, undefined]);
+  });
+
+  it('puts it on the sole dealer copy of a table-break card and on the move slip', () => {
     const move = { player_name: 'Pat', from_table: 7, from_seat: 4, to_table: 5, to_seat: 1, seat_ticket: ticketFor(1) };
     expect(buildSeatChangeCardsHtml([move]).match(/data-seat-ticket-qr/g)).toHaveLength(1);
-    expect(buildThermalReceiptsForJob({ job_type: 'table_break', payload: { receipts: [move] } }).map((c) => c.qrCode)).toEqual([undefined, ticketFor(1)]);
+    expect(buildThermalReceiptsForJob({ job_type: 'table_break', payload: { receipts: [move] } }).map((c) => c.qrCode)).toEqual([ticketFor(1)]);
     const slip = formatTableMoveSlip(move);
     expect(slip.thermal.qrCode).toBe(ticketFor(1));
     expect(slip.html).toContain('data-seat-ticket-qr');

@@ -13,6 +13,7 @@
  * 
  * Designed for tablet mounted at dealer position
  */
+import DealerStrings from '../../../src/components/commander/dealers/DealerStrings';
 import { addonReceiptNotice } from '../../../src/lib/commander/roomPrinter';
 import { isToolOn } from '../../../src/lib/commander/tournamentToolSwitches';
 import { tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
@@ -777,6 +778,7 @@ export default function DealerTablet() {
             setLoadError(null);
             setTournamentMode({
               tournament_id: tbl.tournament_id,
+              dealer_strings: tData.dealer_strings,
               name: tData?.tournament?.name || tbl.tournament?.name || 'Tournament',
               status: tData?.tournament?.status || tbl.tournament?.status || null,
               tournament_type: tData?.tournament?.tournament_type || tbl.tournament?.tournament_type || null,
@@ -4512,6 +4514,7 @@ export default function DealerTablet() {
               <div className="flex items-center gap-2 mb-2 flex-wrap">
                 <Trophy className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                 <p className="text-sm font-bold text-[#F2F7FF] truncate flex-1">{tournamentMode.name}</p>
+                <DealerStrings groups={tournamentMode.dealer_strings} current={tableNumber} />
                 {unverifiedCount > 0 && (
                   <span
                     data-testid="dealer-awaiting-verification-badge"
