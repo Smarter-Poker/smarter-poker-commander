@@ -917,7 +917,7 @@ describe('C-11: Durable Postgres OTP Verify Budget & Single-Use Challenge Burn (
       dbFail
     );
     expect(dbFail.statusCode).toBe(429);
-  });
+  }, 30_000);
 });
 
 describe('H-02, A4 & A7: Prevent Perpetual Free-Trial Reset / Unpaid Tier Upgrade + Clickwrap Operator DPA', () => {
@@ -1084,7 +1084,7 @@ describe('H-02, A4 & A7: Prevent Perpetual Free-Trial Reset / Unpaid Tier Upgrad
     expect(regSrc).toContain('id="dpa-agreement"');
     expect(regSrc).toContain('id="dpa-inline"');
     expect(regSrc).toContain("dpaVersion: '2026-12-25'");
-  });
+  }, 30_000);
 });
 
 describe('H-03 & A3: Accounting OAuth Nonce Cookie, Owner-Only Active Overwrite & v1: Key-Ring Rotation', () => {

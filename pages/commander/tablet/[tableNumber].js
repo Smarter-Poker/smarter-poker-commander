@@ -1996,7 +1996,12 @@ export default function TabletDisplay() {
 
     const table = data?.table;
     const toolScope = JSON.stringify([venueId, tableNumber, tournamentId, data?.access, preview]);
-    const canUseDealerTools = !preview && (data?.access === 'device' || data?.access === 'staff');
+    const hasLocalStaffOrDevice =
+        typeof window !== 'undefined' &&
+        !isRevokedRef.current &&
+        Boolean(getStaffSession() || getDeviceCredential(venueId || venue || fallbackVenueId || '', tableNumber));
+    const hasStaffOrDeviceAccess = data?.access === 'device' || data?.access === 'staff' || hasLocalStaffOrDevice;
+    const canUseDealerTools = !preview && hasStaffOrDeviceAccess;
     const players = asArray(data?.players);
     const seatTimers = timersForSeated(storedSeatTimers, players);
     const dealer = data?.dealer;
@@ -2200,7 +2205,7 @@ export default function TabletDisplay() {
                 >
                 {/* Left: Compact Table House Rules Toggle Chips (paired/staff mode only) */}
                 <div className="cmd-tablet-rule-tools" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    {canUseDealerTools && TABLE_HOUSE_RULE_CHIPS.map((rule) => {
+                    {hasStaffOrDeviceAccess && TABLE_HOUSE_RULE_CHIPS.map((rule) => {
                         const active = Boolean(houseRules[rule.key]);
                         return (
                             <SatinButton variant={active ? 'primary' : 'secondary'}
@@ -2220,7 +2225,7 @@ export default function TabletDisplay() {
                 {/* Right: Unified Sit Player + QR Table Concierge + Print Seat Slip + Service + Audit + PIN Dealer Switch */}
                 <div className="cmd-tablet-action-tools" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <TabletFeedbackControls />
-                    {canUseDealerTools && (
+                    {hasStaffOrDeviceAccess && (
                         <>
                             <SatinButton variant="primary"
                                 type="button"
@@ -2241,11 +2246,13 @@ export default function TabletDisplay() {
                             >
                                 <QrCode size={14} color="#1054AE" /> Dealer Scan-In
                             </SatinButton>
-                            <TabletDealerActions key={toolScope} players={players} tableNumber={tableNumber}
-                                tournamentId={isTournamentTable ? tournamentId : null}
-                                clock={clockData?.clock} levelRemaining={levelRemaining}
-                                fetchFn={buildGuardedFetch()} stats={clockData?.stats}
-                                onSaved={() => { broadcastChange('tournaments'); broadcastChange('tables'); fetchData(); }} />
+                            {canUseDealerTools && (
+                                <TabletDealerActions key={toolScope} players={players} tableNumber={tableNumber}
+                                    tournamentId={isTournamentTable ? tournamentId : null}
+                                    clock={clockData?.clock} levelRemaining={levelRemaining}
+                                    fetchFn={buildGuardedFetch()} stats={clockData?.stats}
+                                    onSaved={() => { broadcastChange('tournaments'); broadcastChange('tables'); fetchData(); }} />
+                            )}
                             <SatinButton variant="secondary"
                                 type="button"
                                 disabled={preview}
@@ -2266,7 +2273,7 @@ export default function TabletDisplay() {
                             </SatinButton>
                             <SatinButton variant="secondary"
                                 type="button"
-                                disabled={printingSlip}
+                                disabled={preview || printingSlip}
                                 onClick={() => handlePrintSeatSlip(null)}
                                 aria-label="Print Seat Slip"
                                 style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, opacity: printingSlip ? 0.6 : 1 }}

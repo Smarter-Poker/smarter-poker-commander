@@ -1200,20 +1200,174 @@ export default function MembershipKiosk() {
     }
   };
 
-  // ── CHECK IN BY NAME (sealed against unauthenticated partial-name enumeration on walk-up kiosk) ──
+  // ── CHECK IN BY NAME (waitlist-only exact-name check-in; never enumerates /api/commander/members directory) ──
   const handleNameCheckIn = async () => {
     const q = checkinName.trim();
-    if (!q || !venueId) return;
-    setScanError('Walk-Up Check-In Requires Scanning Your Club Member QR Card Or Seeing The Front Desk.');
-    setNoMatchPrompt({ name: q });
+    if (!q || q.length < 2 || !venueId) return;
+    const request = ++operation.current;
+    setSubmitting(true);
+    setScanError('');
+    setNoMatchPrompt(null);
+    try {
+      const wlRes = await commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
+        headers: kioskAuthHeaders,
+      });
+      const wlJson = wlRes.ok ? await wlRes.json().catch(() => ({})) : {};
+      if (request !== operation.current) return;
+      if (!wlRes.ok || !wlJson.success) {
+        setScanError('Check-In Service Temporarily Unavailable. Please See Front Desk.');
+        return;
+      }
+
+      const qLower = q.toLowerCase();
+      const candidateMatches = asArray(wlJson?.data).filter(entry =>
+        String(entry.player_name || '').toLowerCase().includes(qLower) &&
+        (entry.status === 'waiting' || entry.status === 'called') &&
+        !entry.checked_in_at
+      );
+      const distinctPlayers = new Set(
+        candidateMatches.map(e => String(e.player_id || e.player_name || '').trim().toLowerCase()).filter(Boolean)
+      );
+      if (distinctPlayers.size > 1) {
+        setScanError('Multiple Players Match. Scan Your Player Card Or See The Desk.');
+        return;
+      }
+      const exactMatches = candidateMatches.filter(
+        entry => String(entry.player_name || '').trim().toLowerCase() === qLower
+      );
+      if (exactMatches.length === 0) {
+        setNoMatchPrompt({ name: q });
+        setScanError('No Matching Active Waitlist Entry Found. Scan Your Player Card Or See The Desk.');
+        return;
+      }
+
+      const wlCheckedGames = [];
+      for (const entry of exactMatches) {
+        const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
+          body: JSON.stringify({ checked_in_at: new Date().toISOString() }),
+        });
+        if (request !== operation.current) return;
+        if (patchRes.ok) {
+          wlCheckedGames.push(`${formatStakesLabel(entry.stakes)} ${String(entry.game_type || '').toUpperCase()}`.trim());
+        }
+      }
+      if (wlCheckedGames.length > 0) {
+        broadcastChange('waitlist');
+        const displayName = exactMatches[0]?.player_name || q;
+        setCheckinIsWaitlisted(true);
+        setSuccessMeta({
+          receiptTitle: 'Member Check-In Receipt',
+          playerName: titleCase(displayName),
+          fullName: displayName || '',
+          memberId: null,
+          userId: exactMatches[0]?.player_id || null,
+          playerId: exactMatches[0]?.player_id || null,
+          gamesLabel: wlCheckedGames.join(', '),
+          milestonesAwarded: [],
+          winbackRedeemed: null,
+        });
+        setSuccessMsg(`${titleCase(displayName)} Checked In!\n${wlCheckedGames.join(', ')}`);
+        setMode('success');
+      } else {
+        setNoMatchPrompt({ name: q });
+        setScanError('No Matching Active Waitlist Entry Found.');
+      }
+    } catch (err) {
+      if (request !== operation.current) return;
+      console.warn('[kiosk.js]', err);
+      setScanError('Search Failed. Please Try Again.');
+    } finally {
+      if (request === operation.current) setSubmitting(false);
+    }
   };
 
-  // ── CHECK IN BY PHONE (sealed against unauthenticated phone enumeration on walk-up kiosk) ──
+  // ── CHECK IN BY PHONE (waitlist-only exact 10-digit check-in; never enumerates /api/commander/members directory) ──
   const handlePhoneCheckIn = async () => {
     const q = checkinPhone.replace(/\D/g, '');
-    if (!q || !venueId) return;
-    setScanError('Walk-Up Check-In Requires Scanning Your Club Member QR Card Or Seeing The Front Desk.');
-    setNoMatchPrompt({ phone: checkinPhone });
+    if (!q || q.length < 10 || !venueId) {
+      if (q && venueId) {
+        setScanError('Enter Your Full 10-Digit Phone Number Or Scan Your Player QR Card.');
+        setNoMatchPrompt({ phone: checkinPhone });
+      }
+      return;
+    }
+    const request = ++operation.current;
+    setSubmitting(true);
+    setScanError('');
+    setNoMatchPrompt(null);
+    try {
+      const wlRes = await commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
+        headers: kioskAuthHeaders,
+      });
+      const wlJson = wlRes.ok ? await wlRes.json().catch(() => ({})) : {};
+      if (request !== operation.current) return;
+      if (!wlRes.ok || !wlJson.success) {
+        setScanError('Check-In Service Temporarily Unavailable. Please See Front Desk.');
+        return;
+      }
+
+      const last10 = q.slice(-10);
+      const wlMatches = asArray(wlJson?.data).filter(entry => {
+        const entryPhone = String(entry.player_phone || '').replace(/\D/g, '').slice(-10);
+        return entryPhone && entryPhone === last10 &&
+          (entry.status === 'waiting' || entry.status === 'called') &&
+          !entry.checked_in_at;
+      });
+      const distinctPlayers = new Set(
+        wlMatches.map(e => String(e.player_id || e.player_name || '').trim().toLowerCase()).filter(Boolean)
+      );
+      if (distinctPlayers.size > 1) {
+        setScanError('Multiple Players Match. Scan Your Player Card Or See The Desk.');
+        return;
+      }
+      if (wlMatches.length === 0) {
+        setNoMatchPrompt({ phone: checkinPhone });
+        setScanError('No Matching Active Waitlist Entry Found. Scan Your Player Card Or See The Desk.');
+        return;
+      }
+
+      const wlCheckedGames = [];
+      for (const entry of wlMatches) {
+        const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
+          body: JSON.stringify({ checked_in_at: new Date().toISOString() }),
+        });
+        if (request !== operation.current) return;
+        if (patchRes.ok) {
+          wlCheckedGames.push(`${formatStakesLabel(entry.stakes)} ${String(entry.game_type || '').toUpperCase()}`.trim());
+        }
+      }
+      if (wlCheckedGames.length > 0) {
+        broadcastChange('waitlist');
+        const displayName = wlMatches[0]?.player_name || formatPhone(checkinPhone);
+        setCheckinIsWaitlisted(true);
+        setSuccessMeta({
+          receiptTitle: 'Member Check-In Receipt',
+          playerName: titleCase(displayName),
+          fullName: displayName || '',
+          memberId: null,
+          userId: wlMatches[0]?.player_id || null,
+          playerId: wlMatches[0]?.player_id || null,
+          gamesLabel: wlCheckedGames.join(', '),
+          milestonesAwarded: [],
+          winbackRedeemed: null,
+        });
+        setSuccessMsg(`${titleCase(displayName)} Checked In!\n${wlCheckedGames.join(', ')}`);
+        setMode('success');
+      } else {
+        setNoMatchPrompt({ phone: checkinPhone });
+        setScanError('No Matching Active Waitlist Entry Found.');
+      }
+    } catch (err) {
+      if (request !== operation.current) return;
+      console.warn('[kiosk.js]', err);
+      setScanError('Search Failed. Please Try Again.');
+    } finally {
+      if (request === operation.current) setSubmitting(false);
+    }
   };
 
   // ── SCAN CARD -> JOIN WAITLIST (record_visit: false so cancelling doesn't inflate visits) ──

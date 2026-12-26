@@ -130,8 +130,29 @@ function readExplicitSecondPin(req) {
  */
 export async function checkSoloOwnerException(supabase, venueId, actorStaff) {
   const role = String(actorStaff?.role || '').trim().toLowerCase();
-  if (role !== 'owner') return { allowed: false };
+  if (role !== 'owner' && role !== 'manager') return { allowed: false };
   if (!supabase || typeof supabase.from !== 'function') return { error: true };
+
+  // In real poker rooms, ONLY an `owner` qualifies for the Solo-Owner Exception.
+  // The sole non-owner exception is the isolated synthetic `cashier_sandbox_probe`
+  // venue (`is_sandbox = true AND source = 'cashier_sandbox_probe'`), which holds
+  // zero real money/patrons and runs with a single PIN-less synthetic `manager` row.
+  let isSandboxProbeVenue = false;
+  if (role !== 'owner') {
+    const { data: venueRow, error: venueErr } = await supabase
+      .from('poker_venues')
+      .select('id, is_sandbox, source')
+      .eq('id', venueId)
+      .maybeSingle();
+    if (venueErr) {
+      console.error('[dualCustody] sandbox venue check error:', venueErr.message || venueErr);
+      return { error: true };
+    }
+    if (venueRow?.is_sandbox !== true || venueRow?.source !== 'cashier_sandbox_probe') {
+      return { allowed: false };
+    }
+    isSandboxProbeVenue = true;
+  }
 
   const { data: rosterRows, error } = await supabase
     .from('commander_staff')
@@ -150,7 +171,10 @@ export async function checkSoloOwnerException(supabase, venueId, actorStaff) {
   if (activeRows.length === 1) {
     const single = activeRows[0];
     const singleRole = String(single.role || '').trim().toLowerCase();
-    if (singleRole !== 'owner' && !isSameStaffIdentity(single, actorStaff)) {
+    if (!isSandboxProbeVenue && singleRole !== 'owner' && !isSameStaffIdentity(single, actorStaff)) {
+      return { allowed: false };
+    }
+    if (isSandboxProbeVenue && !isSameStaffIdentity(single, actorStaff)) {
       return { allowed: false };
     }
   }
@@ -394,8 +418,9 @@ export async function refuseWithoutDualCustody(supabase, res, {
     }
   }
 
-  // 4. Solo-Owner Exception: ONLY when actorStaff.role === 'owner' AND <= 1 active owner/manager on roster
-  if (String(actorStaff?.role || '').trim().toLowerCase() === 'owner') {
+  // 4. Solo-Owner Exception (or isolated synthetic `cashier_sandbox_probe` single-supervisor probe venue)
+  const actorRole = String(actorStaff?.role || '').trim().toLowerCase();
+  if (actorRole === 'owner' || actorRole === 'manager') {
     const solo = await checkSoloOwnerException(supabase, venueId, actorStaff);
     if (solo.error) {
       res.status(503).json({

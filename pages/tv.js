@@ -73,6 +73,21 @@ function readOrCreatePendingCode(forceFresh = false) {
   return fresh;
 }
 
+function generatePollSecret() {
+  const bytes = new Uint8Array(32);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 32; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return out;
+}
+
 function readStoredPollSecret(code) {
   if (typeof window === 'undefined' || !code) return '';
   try {
@@ -91,6 +106,14 @@ function storePollSecret(code, secret) {
   try {
     sessionStorage.setItem(PENDING_SECRET_KEY, JSON.stringify({ code, secret }));
   } catch { /* ignore */ }
+}
+
+function ensurePollSecret(code) {
+  const existing = readStoredPollSecret(code);
+  if (existing) return existing;
+  const fresh = generatePollSecret();
+  storePollSecret(code, fresh);
+  return fresh;
 }
 
 export default function TvPairingPage() {
@@ -270,55 +293,9 @@ export default function TvPairingPage() {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       inFlight = true;
       try {
-        let activeSecret = pollSecretRef.current || readStoredPollSecret(pairCode);
+        let activeSecret = pollSecretRef.current || ensurePollSecret(pairCode);
         if (activeSecret && !pollSecretRef.current) {
           pollSecretRef.current = activeSecret;
-        }
-
-        // H-35: Always announce first to obtain our cryptographic poll_secret
-        // (and HttpOnly cookie) before staff claims the 6-char code.
-        if (announcedCodeRef.current !== pairCode || !activeSecret) {
-          const w = Math.round(window.innerWidth || window.screen?.width || 0);
-          const h = Math.round(window.innerHeight || window.screen?.height || 0);
-          const announced = await fetch('/api/commander/displays/pair', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(activeSecret ? { 'x-tv-poll-secret': activeSecret } : {}),
-            },
-            body: JSON.stringify({
-              action: 'announce',
-              source: 'tv_short',
-              preferred_code: pairCode,
-              preferred_device_id: deviceId,
-              ...(activeSecret ? { poll_secret: activeSecret } : {}),
-              ...(requestedVenueId ? { venue_id: requestedVenueId } : {}),
-              screen_resolution: w > 0 && h > 0 ? `${w}x${h}` : '',
-              orientation: h > w ? 'portrait' : 'landscape',
-              tv_label: detectTvBrandFromUA(typeof navigator !== 'undefined' ? navigator.userAgent : ''),
-            }),
-          }).catch(() => null);
-          if (cancelled) return;
-          if (announced?.status === 409) {
-            announcedCodeRef.current = '';
-            pollSecretRef.current = '';
-            setPairCode(readOrCreatePendingCode(true));
-            return;
-          }
-          if (!announced?.ok) {
-            setStatus('unavailable');
-            return;
-          }
-          const annJson = await announced.json().catch(() => null);
-          const annData = apiData(annJson);
-          if (typeof annData?.poll_secret === 'string' && annData.poll_secret.length >= 16) {
-            activeSecret = annData.poll_secret;
-            pollSecretRef.current = activeSecret;
-            storePollSecret(pairCode, activeSecret);
-          }
-          announcedCodeRef.current = pairCode;
-          autoRetriesRef.current = 0;
         }
 
         const res = await fetch(
@@ -364,6 +341,51 @@ export default function TvPairingPage() {
             target_url: data.target_url || `/commander/displays/waitlist?device_id=${encodeURIComponent(data.device_id)}&venue_id=${encodeURIComponent(data.venue_id)}`,
           });
           setStatus('paired');
+        } else if (!cancelled && announcedCodeRef.current !== pairCode) {
+          // H-35: Announce this waiting /tv screen once with our cryptographic
+          // poll_secret so staff "Search For TVs" discovers Fire TV Sticks and
+          // subsequent claim polls stay bound to this TV browser session.
+          announcedCodeRef.current = pairCode;
+          const w = Math.round(window.innerWidth || window.screen?.width || 0);
+          const h = Math.round(window.innerHeight || window.screen?.height || 0);
+          const announced = await fetch('/api/commander/displays/pair', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(activeSecret ? { 'x-tv-poll-secret': activeSecret } : {}),
+            },
+            body: JSON.stringify({
+              action: 'announce',
+              source: 'tv_short',
+              preferred_code: pairCode,
+              preferred_device_id: deviceId,
+              ...(activeSecret ? { poll_secret: activeSecret } : {}),
+              ...(requestedVenueId ? { venue_id: requestedVenueId } : {}),
+              screen_resolution: w > 0 && h > 0 ? `${w}x${h}` : '',
+              orientation: h > w ? 'portrait' : 'landscape',
+              tv_label: detectTvBrandFromUA(typeof navigator !== 'undefined' ? navigator.userAgent : ''),
+            }),
+          }).catch(() => null);
+          if (cancelled) return;
+          if (announced?.status === 409) {
+            announcedCodeRef.current = '';
+            pollSecretRef.current = '';
+            setPairCode(readOrCreatePendingCode(true));
+            return;
+          }
+          if (!announced?.ok) {
+            setStatus('unavailable');
+            return;
+          }
+          const annJson = await announced.json().catch(() => null);
+          const annData = apiData(annJson);
+          if (typeof annData?.poll_secret === 'string' && annData.poll_secret.length >= 16) {
+            activeSecret = annData.poll_secret;
+            pollSecretRef.current = activeSecret;
+            storePollSecret(pairCode, activeSecret);
+          }
+          autoRetriesRef.current = 0;
         }
       } catch { /* retry next tick */ } finally {
         inFlight = false;

@@ -630,7 +630,10 @@ async function handleAnnounce(req, res, body) {
   const orientation = sanitizePairOrientation(body.orientation);
   const networkHash = computeNetworkHash(req);
 
-  const pollSecret = crypto.randomBytes(32).toString('base64url');
+  const clientPollSecret = typeof body.poll_secret === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(body.poll_secret.trim())
+    ? body.poll_secret.trim()
+    : '';
+  const pollSecret = clientPollSecret || crypto.randomBytes(32).toString('base64url');
   const secretHash = sha256Hex(pollSecret);
   const beaconSource = body.source === 'tv_short' ? 'tv_short' : 'pair_screen';
   const preferredCode = body.preferred_code !== undefined && body.preferred_code !== null && body.preferred_code !== ''
