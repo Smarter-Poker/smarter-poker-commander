@@ -18,6 +18,11 @@
  * filing alerts (src/lib/commander/ctrTracking.js, 2026-12-24); a venue whose
  * cash could not be read for that fails the run too.
  *
+ * It also stores each venue's finished business days in
+ * commander_analytics_daily (src/lib/commander/dailyAnalyticsRollup.js,
+ * 2026-12-25), the table the Daily, venue and league reports and the exports
+ * read. A venue whose day could not be stored fails the run.
+ *
  * Runbook: docs/runbooks/cashier.md
  */
 import crypto from 'crypto';
@@ -27,6 +32,8 @@ import { runCageReconciliation, RUNBOOK_PATH } from '../../../src/lib/commander/
 import { drawerRecordFindings } from '../../../src/lib/commander/cashierDrawersRead';
 import { runNightlyCtrTracking } from '../../../src/lib/commander/ctrTracking';
 import { cageExceptionFlagsForLog } from '../../../src/lib/commander/cageExceptionWatchRead';
+import { runNightlyAnalyticsRollup } from '../../../src/lib/commander/dailyAnalyticsRollup';
+import { rollUpVenueDay } from '../analytics/daily';
 import { classifyCashTxType, summarizeCashierDay } from '../cashier';
 import {
   TITLE31_ROW_COLUMNS, MEMBER_HISTORY_LIMIT, aggregateAsOnePlayer, resolveLinkedMembers, title31OwnerOf,
@@ -68,6 +75,7 @@ export default async function handler(req, res) {
 
   // First, so that a reconciliation that cannot run never costs a CTR its record.
   const ctr = await runNightlyCtrTracking(db, { now: new Date(startedAt) });
+  const analytics = await runNightlyAnalyticsRollup(db, { now: new Date(startedAt), rollUpDay: rollUpVenueDay });
 
   let report;
   try {
@@ -77,11 +85,11 @@ export default async function handler(req, res) {
   } catch (err) {
     const error = `Reconciliation Could Not Run: ${String(err?.message || err).slice(0, 200)} (runbook ${RUNBOOK_PATH})`;
     console.error('[cage-reconciliation] could not run', requestId, err?.message || err);
-    await recordCronRun(db, { jobName: CRON_JOB_NAME, startedAt, ok: false, result: { request_id: requestId, ctr_tracking: ctr }, error, tag: '[cage-reconciliation]' });
+    await recordCronRun(db, { jobName: CRON_JOB_NAME, startedAt, ok: false, result: { request_id: requestId, ctr_tracking: ctr, analytics_rollup: analytics }, error, tag: '[cage-reconciliation]' });
     return res.status(500).json({ ok: false, failure_code: 'RECONCILIATION_UNAVAILABLE', error, request_id: requestId, runbook: RUNBOOK_PATH });
   }
 
-  report = { ...report, ok: report.ok && ctr.ok, errors: [...(report.errors || []), ...ctr.errors] };
+  report = { ...report, ok: report.ok && ctr.ok && analytics.ok, errors: [...(report.errors || []), ...ctr.errors, ...analytics.errors] };
 
   // Yesterday's void, refund and quick-void flags per venue, kept on the run
   // record so the morning reader sees them with the reconciliation. They are
@@ -89,7 +97,7 @@ export default async function handler(req, res) {
   // to its own time budget (LOG_BUDGET_MS) inside this route's 60 s.
   const cageExceptions = await cageExceptionFlagsForLog(db, { now: Date.now() });
   const summary = {
-    ...report, cage_exceptions: cageExceptions, ctr_tracking: ctr,
+    ...report, cage_exceptions: cageExceptions, ctr_tracking: ctr, analytics_rollup: analytics,
     elapsed_ms: Date.now() - startedAt, at: new Date().toISOString(), request_id: requestId, auth: auth.via,
   };
   if (!report.ok) {
@@ -108,7 +116,7 @@ export default async function handler(req, res) {
       ...summary,
     });
   }
-  console.log(`[cage-reconciliation] ok checked=${report.checked} cage_exception_flags=${cageExceptions.flags.length} ctrs=${ctr.ctrs_recorded} ctr_alerts=${ctr.alerts_logged} req=${requestId}`);
+  console.log(`[cage-reconciliation] ok checked=${report.checked} cage_exception_flags=${cageExceptions.flags.length} ctrs=${ctr.ctrs_recorded} ctr_alerts=${ctr.alerts_logged} analytics_days=${analytics.days_stored} req=${requestId}`);
   await recordCronRun(db, { jobName: CRON_JOB_NAME, startedAt, ok: true, result: summary, tag: '[cage-reconciliation]' });
   return res.status(200).json(summary);
 }
