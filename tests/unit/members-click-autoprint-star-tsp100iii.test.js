@@ -185,7 +185,7 @@ describe('Star TSP100III WebUSB recognition & Star Graphic Mode encoder', () => 
     else globalThis.document = origDocument;
   });
 
-  it('keeps club branding and the destination on both table-break copies', () => {
+  it('keeps club branding and the destination on the dealer-only table-break card', () => {
     const receipt = {
       venue_name: 'Example Cardroom',
       venue_logo_url: 'https://example.com/logo.png',
@@ -199,9 +199,9 @@ describe('Star TSP100III WebUSB recognition & Star Graphic Mode encoder', () => 
     };
     const html = buildSeatChangeCardsHtml([receipt]);
     const cards = buildThermalReceiptsForJob({ job_type: 'table_break', payload: { receipts: [receipt] } });
-    expect(html.match(/src="https:\/\/example.com\/logo.png"/g)).toHaveLength(2);
+    expect(html.match(/src="https:\/\/example.com\/logo.png"/g)).toHaveLength(1);
     expect(html.indexOf(receipt.venue_logo_url)).toBeLessThan(html.indexOf(receipt.venue_name));
-    expect(cards.map((card) => card.footer[0])).toEqual(["Dealer's Copy", "Player's Copy"]);
+    expect(cards.map((card) => card.footer[0])).toEqual(["Dealer's Copy"]);
     for (const card of cards) {
       expect(card.venueLogoUrl).toBe(receipt.venue_logo_url);
       expect(card.highlightBoxes).toEqual([{ label: 'Table', value: 12 }, { label: 'Seat', value: 3 }]);

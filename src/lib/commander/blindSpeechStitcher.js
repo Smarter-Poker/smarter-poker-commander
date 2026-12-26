@@ -3,7 +3,7 @@
  *
  * Formats exact tournament blind levels and big blind antes for natural
  * English and Spanish spoken callouts, then pairs the studio `level_up`
- * announcement clip with an optional live numeric readout.
+ * announcement clip with an exact numeric caption.
  */
 import { playAnnouncementClipDetailed } from './announcementVoices.js';
 import { playPreAnnouncementChime, normalizePaChimePreset } from './paAudioEnhancer.js';
@@ -76,8 +76,7 @@ export function buildBlindLevelSpeechPlan({
 
 /**
  * Play a dynamic blind level announcement: optional pre-chime, studio
- * `level_up` clip, and live numeric blind readout via SpeechSynthesis when
- * available in the browser.
+ * `level_up` clip, and live numeric caption. Never overlap the clip with browser speech.
  */
 export function playDynamicBlindAnnouncement({
   level,
@@ -89,6 +88,7 @@ export function playDynamicBlindAnnouncement({
   locale = 'en',
   bilingual = false,
   chimePreset = 'none',
+  delayMs = 0,
   eqPreset = 'standard',
   volume = 1,
 } = {}) {
@@ -122,7 +122,7 @@ export function playDynamicBlindAnnouncement({
       eqPreset,
       chimePreset: 'none',
       volume: safeVol,
-      delayMs: chimed ? 350 : 0,
+      delayMs: Math.max(delayMs, chimed ? 350 : 0),
       bilingualEs: Boolean(bilingual && !isEs),
       captionText: primaryText,
     });
@@ -130,48 +130,10 @@ export function playDynamicBlindAnnouncement({
     clipResult = { played: false, suppressed: false, reason: 'exception' };
   }
 
-  let ttsSpoken = false;
-  try {
-    const synth = window.speechSynthesis;
-    const UtteranceCtor = window.SpeechSynthesisUtterance;
-    if (synth && typeof synth.speak === 'function' && typeof UtteranceCtor === 'function') {
-      const speakReadout = () => {
-        try {
-          if (typeof synth.cancel === 'function') synth.cancel();
-          const primaryUtterance = new UtteranceCtor(primaryText);
-          primaryUtterance.lang = isEs ? 'es-MX' : 'en-US';
-          primaryUtterance.rate = 0.98;
-          primaryUtterance.volume = safeVol;
-          synth.speak(primaryUtterance);
-
-          if (bilingual && !isEs) {
-            const esUtterance = new UtteranceCtor(plan.spanishText);
-            esUtterance.lang = 'es-MX';
-            esUtterance.rate = 0.98;
-            esUtterance.volume = safeVol;
-            synth.speak(esUtterance);
-          }
-        } catch {
-          // ignore speech synthesis runtime errors
-        }
-      };
-
-      const ttsDelayMs = clipResult?.played ? (chimed ? 2600 : 2250) : (chimed ? 350 : 0);
-      if (ttsDelayMs > 0) {
-        setTimeout(speakReadout, ttsDelayMs);
-      } else {
-        speakReadout();
-      }
-      ttsSpoken = true;
-    }
-  } catch {
-    ttsSpoken = false;
-  }
-
   return {
-    played: Boolean(clipResult?.played || ttsSpoken || chimed),
+    played: Boolean(clipResult?.played || clipResult?.suppressed),
     chimed,
-    ttsSpoken,
+    ttsSpoken: false,
     clipResult,
     plan,
   };

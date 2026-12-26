@@ -26,6 +26,20 @@ describe('continuous clock conveyor', () => {
     expect(animations[1].currentTime).toBe(12500);
   });
 
+  it('retimes a resized payout list on the original animation without a jump', () => {
+    const { motion, animations } = fixture('y');
+    motion.update(240, true);
+    const animation = animations[0];
+    animation.effect = { setKeyframes: vi.fn(), updateTiming: vi.fn() };
+    animation.currentTime = 12345;
+    motion.update(288, true);
+    expect(animation.effect.updateTiming).toHaveBeenCalledWith({ duration: 12000 });
+    expect(animation.effect.setKeyframes.mock.calls[0][0][1].transform).toBe('translate3d(0,-288px,0)');
+    expect(animation.currentTime).toBe(2345);
+    expect(animation.cancel).not.toHaveBeenCalled();
+    expect(animations).toHaveLength(1);
+  });
+
   it('keeps the same linear compositor animation across identical live polls', () => {
     const { motion, animations, track } = fixture();
     motion.update(960, true);

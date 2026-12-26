@@ -342,7 +342,7 @@ describe('every tournament receipt carries the ticket', () => {
     const change = { player_name: 'Pat', to_table: 3, to_seat: 2, seat_ticket: ticketFor(1) };
     expect(buildSeatChangeCardsHtml([change]).match(/data-seat-ticket-qr/g)).toHaveLength(1);
     const cards = buildThermalReceiptsForJob({ job_type: 'seat_change', payload: { receipts: [change] } });
-    expect(cards.map((c) => c.qrCode)).toEqual([ticketFor(1), undefined]);
+    expect(cards.map((c) => c.qrCode)).toEqual([ticketFor(1)]);
   });
 
   it('source law: each screen that prints one passes the server code on, and none signs its own', () => {

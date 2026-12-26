@@ -12,6 +12,7 @@
  */
 import { createHash } from 'node:crypto';
 import { canPrintRecordedBustPayout } from '../../../src/lib/commander/tournamentPayoutReceipt.server';
+import { attachAutoBreakTickets } from '../../../src/lib/commander/autoBreakTickets.server';
 import { buildThermalReceiptsForJob } from '../../../src/lib/commander/receiptTemplates';
 import { getPrintJobRole, getRecoverablePrintCopy, isExpiredPrintClaim, makePrintDeliveryReview } from '../../../src/lib/commander/printDeliveryReview';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
@@ -84,6 +85,7 @@ export default async function handler(req, res) {
           error: { code: 'WRONG_VENUE', message: 'Print Job Belongs To A Different Venue' }
         });
       }
+      await attachAutoBreakTickets(getSupabase(), one);
       if (one.payload?.print_delivery_review) {
         const { rows: children } = await readAllPages(() => getSupabase().from('commander_print_jobs')
           .select('id,status,error,payload').eq('reprint_of', one.id).eq('venue_id', one.venue_id)

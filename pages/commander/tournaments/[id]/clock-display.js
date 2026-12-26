@@ -1181,7 +1181,8 @@ export default function ClockDisplay() {
               voiceId: announcerVoiceRef.current,
               locale: isSpanishLocale ? 'es' : 'en',
               bilingual: bilingualEsRef.current,
-              chimePreset: paChimePresetRef.current,
+              chimePreset: playedChime ? 'none' : paChimePresetRef.current,
+              delayMs: playedChime ? 450 : 0,
               eqPreset: paEqPresetRef.current,
               volume: effectivePaVolume,
             });
@@ -1199,6 +1200,7 @@ export default function ClockDisplay() {
                 voiceId: announcerVoiceRef.current,
                 volume: effectivePaVolume,
                 bilingualEs: bilingualEsRef.current,
+                recordedOnly: true,
                 dedupeKey: `clock:${id}:level:${currentLevel}`,
               });
               if (annRes && typeof annRes.catch === 'function') {
@@ -1226,10 +1228,11 @@ export default function ClockDisplay() {
               force: true,
               playChime: false,
               delayMs: playedBreakChime ? 450 : 0,
-              clipKey: 'break_started',
+              clipKey: currentRowObj?.is_day_break ? 'bag_and_tag' : currentRowObj?.is_dinner_break ? 'dinner_break' : 'break_started',
               voiceId: announcerVoiceRef.current,
               volume: voicePolicy.volume,
               bilingualEs: bilingualEsRef.current,
+              recordedOnly: true,
               dedupeKey: `clock:${id}:break:${breakKey}`,
             });
           }
@@ -1253,6 +1256,7 @@ export default function ClockDisplay() {
             voiceId: announcerVoiceRef.current,
             volume: voicePolicy.volume,
             bilingualEs: bilingualEsRef.current,
+            recordedOnly: true,
             dedupeKey: `clock:${id}:hand_for_hand`,
           });
         }
@@ -1283,6 +1287,7 @@ export default function ClockDisplay() {
             voiceId: announcerVoiceRef.current,
             volume: voicePolicy.volume,
             bilingualEs: bilingualEsRef.current,
+            recordedOnly: true,
             dedupeKey: `clock:${id}:final_table`,
           });
         }
@@ -1333,6 +1338,7 @@ export default function ClockDisplay() {
               voiceId: announcerVoiceRef.current,
               volume: voicePolicy.volume,
               bilingualEs: bilingualEsRef.current,
+              recordedOnly: true,
               dedupeKey: `clock:${id}:in_the_money`,
             });
           }
@@ -1348,6 +1354,7 @@ export default function ClockDisplay() {
           voiceId: announcerVoiceRef.current,
           volume: voicePolicy.volume,
           bilingualEs: bilingualEsRef.current,
+          recordedOnly: true,
           dedupeKey: `clock:${id}:final_hands:${finalHandsNow.total}`,
         });
       }
@@ -1364,6 +1371,7 @@ export default function ClockDisplay() {
               clipKey: 'tournament_starting',
               voiceId: announcerVoiceRef.current,
               volume: voicePolicy.volume,
+              recordedOnly: true,
               dedupeKey: `clock:${id}:started`,
             });
           } else if (nextClockStatus === 'paused' && !onBreakNow) {
@@ -1373,6 +1381,7 @@ export default function ClockDisplay() {
               clipKey: 'clock_paused',
               voiceId: announcerVoiceRef.current,
               volume: voicePolicy.volume,
+              recordedOnly: true,
               dedupeKey: `clock:${id}:paused:${cs.pausedAt || currentLevel}`,
             });
           } else if (prevClockStatusRef.current === 'paused' && nextClockStatus === 'running') {
@@ -1382,6 +1391,7 @@ export default function ClockDisplay() {
               clipKey: 'clock_resumed',
               voiceId: announcerVoiceRef.current,
               volume: voicePolicy.volume,
+              recordedOnly: true,
               dedupeKey: `clock:${id}:resumed:${currentLevel}`,
             });
           }
@@ -1558,6 +1568,7 @@ export default function ClockDisplay() {
                     voiceId: announcerVoiceRef.current,
                     volume: vPolicy.volume,
                     bilingualEs: onBrk ? bilingualEsRef.current : false,
+                    recordedOnly: true,
                     dedupeKey: `clock:${id}:1min:${lvlKey}`,
                   }
                 );
@@ -1579,6 +1590,7 @@ export default function ClockDisplay() {
                   clipKey: 'ten_seconds_warning',
                   voiceId: announcerVoiceRef.current,
                   volume: vPolicy10.volume,
+                  recordedOnly: true,
                   dedupeKey: `clock:${id}:10sec:${lvlKey}`,
                 });
               }
@@ -1752,7 +1764,9 @@ export default function ClockDisplay() {
       lateRegLevels: Number(tObj.late_registration_levels) || 0,
       flightLabel: tObj.flight_label || tObj.settings?.flight_label || '',
     });
-    if (!cue?.spokenText) return;
+    // The transition handler owns break audio. A second milestone call
+    // here used to interrupt the recorded announcement with browser speech.
+    if (!cue?.spokenText || rowNow?.is_break) return;
     const cueKey = `${lvlIdx}:${cue.type}`;
     if (lastSpokenCueRef.current === cueKey) return;
     lastSpokenCueRef.current = cueKey;
@@ -1771,6 +1785,7 @@ export default function ClockDisplay() {
     });
     const isRegClosingCue = /registration|late\s+reg/i.test(String(cue.type || cue.spokenText || ''));
     announceCustom(cue.spokenText, {
+      recordedOnly: true,
       voiceEnabled: true,
       muted: mutedNow,
       voiceId: voiceIdNow,
@@ -2620,6 +2635,7 @@ export default function ClockDisplay() {
                       muted: effectiveMuted,
                       voiceId: effectiveAnnouncerVoice,
                       volume: currentVoicePolicy.volume,
+                      recordedOnly: true,
                       dedupeKey: `clock:${id}:toggle-voice:${currentLevelIdx}`,
                     });
                   }

@@ -266,24 +266,16 @@ function seatChangeCardFragment(r, copyLabel) {
 
 /**
  * Build the full print document for a set of seat-change receipts.
- * TWO cards per move: one for the dealer at the destination table and one the
- * player carries with them. Pass { copies: ["Dealer's Copy"] } to print one.
+ * One destination dealer card per move, independent of registration copies.
  *
  * @param {Array} receipts
  * @param {object} [options]
- * @param {string[]} [options.copies]
  * @param {string} [options.title]
  * @returns {string} HTML document
  */
 export function buildSeatChangeCardsHtml(receipts, options = {}) {
   const list = Array.isArray(receipts) ? receipts : [];
-  const copies = Array.isArray(options.copies) && options.copies.length > 0
-    ? options.copies
-    : ["Dealer's Copy", "Player's Copy"];
-
-  const body = list
-    .map(r => copies.map(label => seatChangeCardFragment(r, label)).join('\n'))
-    .join('\n');
+  const body = list.map(r => seatChangeCardFragment(r, "Dealer's Copy")).join('\n');
 
   const paperWidth = options.paperWidth || readStoredPosSettings().paperWidth;
   const css = paperWidth === '58mm' ? `${SEAT_CHANGE_CSS}\n${NARROW_SEAT_CHANGE_CSS}` : SEAT_CHANGE_CSS;
@@ -2322,16 +2314,7 @@ export function buildThermalReceiptsForJob(job, options = {}) {
   switch (job?.job_type) {
     case 'seat_change':
     case 'table_break': {
-      const copies = Array.isArray(options.copies) && options.copies.length > 0
-        ? options.copies
-        : ["Dealer's Copy", "Player's Copy"];
-      const out = [];
-      for (const r of receipts) {
-        for (const label of copies) {
-          out.push(buildSeatChangeThermalPayload({ venue_name: fallbackVenue, ...r }, label));
-        }
-      }
-      return out;
+      return receipts.map(r => buildSeatChangeThermalPayload({ venue_name: fallbackVenue, ...r }, "Dealer's Copy"));
     }
     case 'buyin':
     case 'rebuy':

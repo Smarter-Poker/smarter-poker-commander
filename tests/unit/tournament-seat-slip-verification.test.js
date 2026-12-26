@@ -102,10 +102,9 @@ describe('Tournament seat slip verification', () => {
     expect(html.match(/Staff: Scan To Check Current Seat/g)).toHaveLength(1);
     expect(html.match(/<svg/g)).toHaveLength(1);
     const copies = buildThermalReceiptsForJob({ job_type: 'table_break', payload: { receipts: [receipt] } });
-    expect(copies).toHaveLength(2);
+    expect(copies).toHaveLength(1);
     expect(copies.map(({ qrCode }) => qrCode)).toEqual([
       `https://commander.smarter.poker/commander/verify-receipt#seat-slip=${reference}`,
-      undefined,
     ]);
     expect(formatTableMoveSlip(receipt).thermal.qrCode).toBe(copies[0].qrCode);
     expect(formatTableMoveSlip({ ...receipt, seat_slip_reference: 'invalid' }).thermal.qrCode).toBeUndefined();

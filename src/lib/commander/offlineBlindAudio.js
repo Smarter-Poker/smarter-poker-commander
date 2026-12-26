@@ -85,7 +85,7 @@ export function speakOfflineAnnouncement(text, { rate = 0.96, pitch = 1.0, lang 
   }
 }
 
-export function announceBlindLevelChange(level, { packId = 'classic_bell', voiceEnabled = true, muted = false, voiceId, volume = 1.0, dedupeKey } = {}) {
+export function announceBlindLevelChange(level, { packId = 'classic_bell', voiceEnabled = true, muted = false, voiceId, volume = 1.0, dedupeKey, recordedOnly = false } = {}) {
   if (muted) return { playedChime: false, spokeText: '' };
   const safeVol = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 1.0;
   if (safeVol <= 0) return { playedChime: false, spokeText: '' };
@@ -101,9 +101,9 @@ export function announceBlindLevelChange(level, { packId = 'classic_bell', voice
       volume: safeVol,
       delayMs: playedChime ? 450 : 0,
       dedupeKey,
-      onError: () => speakOfflineAnnouncement(text, { volume: safeVol }),
+      onError: recordedOnly ? undefined : () => speakOfflineAnnouncement(text, { volume: safeVol }),
     });
-    if (!result.played && !result.suppressed) {
+    if (!recordedOnly && !result.played && !result.suppressed) {
       setTimeout(() => speakOfflineAnnouncement(text, { volume: safeVol }), playedChime ? 450 : 0);
     }
   }

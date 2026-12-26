@@ -666,17 +666,19 @@ test('clock conveyors retain motion across polls and fill short leader lists by 
     };
     return {
       copies: track.children.length, viewportTop: viewport.top, viewportBottom: viewport.bottom,
-      start: positionAt(1000), middle: positionAt(duration / 2), end: positionAt(duration - 1500),
-      held: positionAt(duration - 500), restart: positionAt(duration + 1000),
+      start: positionAt(0), middle: positionAt(duration / 2), end: positionAt(duration - 1500),
+      later: positionAt(duration - 500), restart: positionAt(duration),
+      secondTop: track.children[1].getBoundingClientRect().top,
+      sameRows: track.children[0].textContent === track.children[1].textContent,
     };
   });
-  expect(loop.copies).toBe(1);
+  expect(loop.copies).toBe(2);
+  expect(loop.sameRows).toBe(true);
   expect(Math.abs(loop.start.first - loop.viewportTop)).toBeLessThan(1);
   expect(loop.middle.first).toBeLessThan(loop.start.first);
   expect(loop.end.first).toBeLessThan(loop.middle.first);
-  expect(loop.end.lastTop).toBeGreaterThanOrEqual(loop.viewportTop);
-  expect(Math.abs(loop.end.lastBottom - loop.viewportBottom)).toBeLessThan(1);
-  expect(loop.held).toEqual(loop.end);
+  expect(loop.later.first).toBeLessThan(loop.end.first);
+  expect(Math.abs(loop.middle.first - (loop.start.first - (loop.secondTop - loop.viewportTop) / 2))).toBeLessThan(1);
   expect(loop.restart).toEqual(loop.start);
   const geometry = await payouts.evaluate(el => ({ client:el.clientWidth, scroll:el.scrollWidth, hidden:getComputedStyle(el).overflow }));
   expect(geometry.hidden).toBe('hidden');
@@ -732,6 +734,10 @@ test('clock always places the official venue logo before its name and uses only 
   expect(await image.evaluate(el=>el.nextElementSibling?.textContent)).toBe('Charity Room');
   Object.assign(payload.tournament,{venue_logo_url:`${origin}/missing-logo.svg`});
   await page.waitForResponse(response=>response.url().includes(`/tournaments/${TOURNAMENT_ID}/floor-view`));
+  // A stale tournament image must not displace the room feed. If the
+  // authoritative asset fails, only the room's own fallback is valid.
+  await expect(image).toHaveAttribute('src',official);
+  await image.dispatchEvent('error');
   await expect(image).toHaveAttribute('src',roomLogo);
   await expect(image).not.toHaveAttribute('src',eventArt);
 });

@@ -38,7 +38,7 @@ describe('durable print delivery review', () => {
     expect(html).not.toContain('CASINO COPY');
   });
 
-  it('keeps both destination boxes and copy labels on 58 mm table-break paper', () => {
+  it('keeps both destination boxes on the single dealer copy on 58 mm table-break paper', () => {
     const html = buildSeatChangeCardsHtml([{
       venue_name: 'A Long Club Name For Narrow Paper',
       player_name: 'Sample Player',
@@ -46,11 +46,16 @@ describe('durable print delivery review', () => {
     }], { paperWidth: '58mm' });
     expect(html).toContain('size: 58mm auto');
     expect(html).toContain('width: 52mm');
-    expect(html.match(/class="box-num">12</g)).toHaveLength(2);
-    expect(html.match(/class="box-num">3</g)).toHaveLength(2);
+    expect(html.match(/class="box-num">12</g)).toHaveLength(1);
+    expect(html.match(/class="box-num">3</g)).toHaveLength(1);
     expect(html).toContain('Moved From Table 4');
     expect(html).toContain('Dealer&#39;s Copy');
-    expect(html).toContain('Player&#39;s Copy');
+    expect(html).not.toContain('Player&#39;s Copy');
+    for (const job_type of ['table_break', 'seat_change']) {
+      const receipts = [3, 4].map(to_seat => ({ to_table: 12, to_seat }));
+      const slips = buildThermalReceiptsForJob({ job_type, payload: { receipts } }, { copies: ["Player's Copy", "Dealer's Copy"] });
+      expect(slips.map(s => s.footer[0])).toEqual(["Dealer's Copy", "Dealer's Copy"]);
+    }
   });
 
   it('rejects out-of-range, successful or incomplete review submissions', () => {

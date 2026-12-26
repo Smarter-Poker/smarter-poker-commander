@@ -9,6 +9,16 @@ export function createClockTickerMotion(track, axis, speed) {
       const next = enabled && nextDistance > 0 ? nextDistance : 0;
       if (next === distance) return;
       const elapsed = distance && animation ? (Number(animation.currentTime) || 0) % cycleMs(distance) : 0;
+      // Keep the compositor timeline through font loading, row changes and
+      // resizes. Replacing it puts even an unchanged ticker back into pending.
+      if (next && animation?.effect?.setKeyframes && animation.effect.updateTiming) {
+        const transform = axis === 'x' ? `translate3d(-${next}px,0,0)` : `translate3d(0,-${next}px,0)`;
+        animation.effect.setKeyframes([{ transform: 'translate3d(0,0,0)' }, { transform }]);
+        animation.effect.updateTiming({ duration: cycleMs(next) });
+        if (Number(animation.currentTime) >= cycleMs(distance)) animation.currentTime = elapsed % cycleMs(next);
+        distance = next;
+        return;
+      }
       animation?.cancel();
       animation = null;
       distance = next;
