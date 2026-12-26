@@ -162,3 +162,15 @@ test('SQL law gate requires a dropped function to have no caller left (2026-12-2
   assert.equal(rules('DROP FUNCTION public.a_one(uuid, text), b_two(integer);').length, 2);
   assert.deepEqual(rules(`DROP FUNCTION public.f_x(integer);\nCREATE FUNCTION public.f_x(p bigint) RETURNS bigint LANGUAGE sql SET search_path = public AS $$ SELECT p $$;`), []);
 });
+
+test('SQL law gate requires a policy that calls our function to prove its roles may run it (2026-12-26, signed-out freerolls)', () => {
+  const rules = (body) => checkMigrationLaws(`BEGIN;\nSET LOCAL lock_timeout = '3s';\nSET LOCAL statement_timeout = '8s';\n${body}\nCOMMIT;`).map((f) => f.rule);
+  // The policy as it was installed: every signed-out read of the table was refused.
+  const policy = 'CREATE POLICY commander_freerolls_read ON public.commander_freerolls FOR SELECT TO anon, authenticated USING (is_public = true OR public.fn_user_is_active_staff_at_venue(venue_id));';
+  const ask = "DO $$ BEGIN IF EXISTS (SELECT 1 FROM public.fn_policy_function_grant_gaps() g WHERE g.table_name = 'commander_freerolls') THEN RAISE EXCEPTION 'gap'; END IF; END $$;";
+  assert.deepEqual(rules(policy), ['policy-function-grant-unchecked']);
+  assert.deepEqual(rules(`${policy}\nDO $$ BEGIN PERFORM public.fn_policy_function_grant_gaps(); END $$;`), ['policy-function-grant-unchecked'], 'reading without refusing proves nothing');
+  assert.deepEqual(rules(`${policy}\n${ask}`), []);
+  assert.deepEqual(rules('CREATE POLICY p ON public.commander_freerolls FOR SELECT TO anon USING (is_public = true);'), []);
+  assert.deepEqual(rules('CREATE POLICY p ON public.t FOR SELECT TO authenticated USING (user_id = (SELECT auth.uid()) AND id IN (SELECT t_id FROM public.u));'), []);
+});
