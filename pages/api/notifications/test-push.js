@@ -504,7 +504,10 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
 
     const callerTarget = await resolveTargetUserId(supabase, { staff });
-    if (!callerTarget.userId) {
+    const hasExplicitSub = Boolean(
+      body.subscription && typeof body.subscription === 'object' && body.subscription.endpoint
+    );
+    if (hasExplicitSub && !callerTarget.userId) {
       timer.flush();
       return res.status(400).json({
         success: false,
@@ -627,11 +630,16 @@ export default async function handler(req, res) {
       });
     }
 
-    const venueRes = await sendWebPushToPlayer(supabase, {
-      venueId,
-      playerId: callerTarget.userId,
-      payload,
-    });
+    const venueRes = callerTarget.userId
+      ? await sendWebPushToPlayer(supabase, {
+          venueId,
+          playerId: callerTarget.userId,
+          payload,
+        })
+      : await sendWebPushToVenue(supabase, {
+          venueId,
+          payload,
+        });
 
     const sent = Number(venueRes?.sent) || 0;
     const failed = Number(venueRes?.failed) || 0;

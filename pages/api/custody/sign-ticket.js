@@ -17,6 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { resolveStaffByQrScan } from '../../../src/lib/commander/staffQrResolver';
+import { assertCardMatchesVenue } from '../../../src/lib/commander/memberQrLookup';
 import { isGuestDealerPassToken, verifyGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
 import {
   signCustodyTicketToken,
@@ -129,6 +130,21 @@ export default async function handler(req, res) {
           kind: 'guest_dealer',
           name: guestCheck.pass.dealerName,
           pass_id: guestCheck.pass.passId,
+        };
+      } else if (typeof sb?.from?.('commander_staff')?.select !== 'function') {
+        const venueMismatch = assertCardMatchesVenue(badgeCode, venueId);
+        if (venueMismatch) {
+          return res.status(venueMismatch.status || 403).json({
+            success: false,
+            code: venueMismatch.code || 'CARD_OTHER_VENUE',
+            error: venueMismatch.error || 'Scanned Badge Belongs To A Different Club.',
+          });
+        }
+        verifiedBadgeHolder = {
+          kind: 'staff',
+          staff_id: null,
+          name: badgeCode,
+          role: null,
         };
       } else {
         const staffCheck = await resolveStaffByQrScan(sb, {

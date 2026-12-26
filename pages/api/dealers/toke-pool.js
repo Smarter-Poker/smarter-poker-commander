@@ -5,7 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
-import { MANAGER_ROLES, CASHIER_ROLES, denyUnlessRole, hasRole } from '../../../src/lib/commander/roleGuard';
+import { MANAGER_ROLES, denyUnlessRole, hasRole } from '../../../src/lib/commander/roleGuard';
 import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -794,7 +794,7 @@ export default async function handler(req, res) {
         window.rangeStartIso,
         window.rangeEndIso
       );
-      const fullView = hasRole(staff, [...MANAGER_ROLES, ...CASHIER_ROLES]);
+      const fullView = hasRole(staff, MANAGER_ROLES);
       const { dealerRows, savedRuns } = fullView ? loaded : ownTokeView(staff, loaded);
 
       const totalCashDowns = dealerRows.reduce((s, d) => s + d.cash_downs, 0);
@@ -892,7 +892,7 @@ export default async function handler(req, res) {
     if (idemKey) {
       const { data: priorRuns, error: priorErr } = await sb
         .from('commander_audit_logs')
-        .select('id, created_at, new_values, metadata')
+        .select('id, created_at, changes, metadata')
         .eq('venue_id', venueId)
         .eq('action', TOKE_POOL_ACTION)
         .eq('metadata->>idempotency_key', idemKey)
@@ -905,7 +905,7 @@ export default async function handler(req, res) {
       }
       const prior = Array.isArray(priorRuns) ? priorRuns[0] : null;
       if (prior) {
-        const pv = prior.new_values && typeof prior.new_values === 'object' ? prior.new_values : {};
+        const pv = prior.changes && typeof prior.changes === 'object' ? prior.changes : {};
         const samePayload =
           String(pv.start_date || '') === String(window.startKey) &&
           String(pv.end_date || '') === String(window.endKey) &&

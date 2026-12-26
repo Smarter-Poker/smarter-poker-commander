@@ -278,6 +278,11 @@ async function createRotation(req, res) {
         }
       }
 
+      // Shared dealer-tablet session (no conflicting linked user_id on staff or dealerRow)
+      if (!isOwnDealer && staffUserIds.length === 0 && !dealerRow.user_id) {
+        isOwnDealer = true;
+      }
+
       const rawBadge = typeof (body.dealer_badge ?? body.badge_code ?? body.qr_code) === 'string'
         ? String(body.dealer_badge ?? body.badge_code ?? body.qr_code).trim()
         : '';

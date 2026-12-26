@@ -2161,7 +2161,7 @@ export default function TabletDisplay() {
                             tableNumber={tableNum}
                             maxSeats={maxSeats}
                             sessions={players}
-                            scannerEnabled={!preview && canUseDealerTools && !anyModalOpen}
+                            scannerEnabled={!preview && !anyModalOpen}
                             onCardScanned={(scan) => {
                                 if (preview || !canUseDealerTools || !scan?.value) return;
                                 if (isDealerBadgeCode(scan.value)) {

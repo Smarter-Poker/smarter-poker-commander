@@ -452,7 +452,10 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       verifiedCashTx = txRow;
     }
 
-    const isUnpaidEntry = buyinTotal > 0 && !verifiedCashTx;
+    const isDirectCageOrExecutiveStaff = Boolean(
+      isStaffCaller && hasRole(auth.staff, ['owner', 'manager', 'admin', 'gm', 'cashier'])
+    );
+    const isUnpaidEntry = buyinTotal > 0 && !verifiedCashTx && !isDirectCageOrExecutiveStaff;
     const assignedTable = isStaffCaller && !isUnpaidEntry ? table_number : null;
     const assignedSeat = isStaffCaller && !isUnpaidEntry ? seat_number : null;
 
@@ -570,7 +573,7 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     const entryPaidOrConfirmed = !isUnpaidEntry && (
       buyinTotal <= 0
         ? isStaffCaller
-        : Boolean(verifiedCashTx || entry?.payment_method || entry?.cashier_staff_id)
+        : Boolean(verifiedCashTx || isDirectCageOrExecutiveStaff || entry?.payment_method || entry?.cashier_staff_id)
     );
     if (entry?.id && entryPaidOrConfirmed) {
       try {

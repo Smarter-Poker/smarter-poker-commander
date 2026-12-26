@@ -158,6 +158,7 @@ async function scanDealerIn(req, res, scan) {
                   venueId: resolvedVenueId,
                   rawInput: qr_code,
                   allowLegacyEmployeeMember: true,
+                  allowMemberNumber: true,
               });
               if (!resolved.ok) {
                   scan.member = resolved.member || null;

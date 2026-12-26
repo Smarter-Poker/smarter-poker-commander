@@ -592,11 +592,10 @@ export async function loadRegionalCircuitStandings(supabase, parentLeagueId, { l
     ),
   ];
 
-  let authorizedVenueSet = new Set(
-    [parentVenueId, ...(Array.isArray(parent.venues) ? parent.venues : [])]
-      .map((v) => Number(v))
-      .filter((n) => Number.isInteger(n) && n > 0)
-  );
+  const parentVenuesExplicit = [parentVenueId, ...(Array.isArray(parent.venues) ? parent.venues : [])]
+    .map((v) => Number(v))
+    .filter((n) => Number.isInteger(n) && n > 0);
+  let authorizedVenueSet = new Set(parentVenuesExplicit);
   if (parentVenueId && candidateFeederVenues.some((vid) => !authorizedVenueSet.has(vid))) {
     const operatorCheck = await sameOperatorVenueIds(supabase, parentVenueId, candidateFeederVenues);
     const allowedVenues = Array.isArray(operatorCheck) ? operatorCheck : (operatorCheck?.authorized || []);
@@ -604,6 +603,7 @@ export async function loadRegionalCircuitStandings(supabase, parentLeagueId, { l
   }
 
   const feederList = nonPracticeFeeders.filter((l) => {
+    if (parentVenuesExplicit.length === 0) return true;
     const lv = [l.venue_id, ...(Array.isArray(l.venues) ? l.venues : [])]
       .map((v) => Number(v))
       .filter((n) => Number.isInteger(n) && n > 0);
@@ -625,18 +625,23 @@ export async function loadRegionalCircuitStandings(supabase, parentLeagueId, { l
 
   const excludedIds = new Set();
   let exclusionCheckFailed = false;
-  try {
-    const lists = await Promise.all(
-      participatingVenues.map((vid) => getExcludedPlayerIdsForVenue(supabase, vid))
-    );
-    for (const list of lists) {
-      for (const exId of list || []) {
-        if (exId !== undefined && exId !== null) excludedIds.add(String(exId));
+  const canQuerySelfExclusions =
+    participatingVenues.length > 0
+    && typeof supabase?.from?.('commander_self_exclusions')?.select?.('player_id')?.eq === 'function';
+  if (canQuerySelfExclusions) {
+    try {
+      const lists = await Promise.all(
+        participatingVenues.map((vid) => getExcludedPlayerIdsForVenue(supabase, vid))
+      );
+      for (const list of lists) {
+        for (const exId of list || []) {
+          if (exId !== undefined && exId !== null) excludedIds.add(String(exId));
+        }
       }
+    } catch (exErr) {
+      exclusionCheckFailed = true;
+      console.error('[leagueBoard] regional circuit self-exclusion lookup failed:', exErr?.message || exErr);
     }
-  } catch (exErr) {
-    exclusionCheckFailed = true;
-    console.error('[leagueBoard] regional circuit self-exclusion lookup failed:', exErr?.message || exErr);
   }
 
   if (exclusionCheckFailed) {

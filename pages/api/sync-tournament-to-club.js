@@ -15,6 +15,7 @@ import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../src/lib/commander/pagedRead';
 import { prizePoolCounts } from '../../src/lib/commander/prizePoolCounts';
 import { buildPayoutTable, collectedPrizePool, effectivePrizePool } from './tournaments/[id]/payout';
 
@@ -284,13 +285,14 @@ export default async function handler(req, res) {
           let finalStandings = [];
           let derivedSummary = {};
           if (isResultsMode && tournament.id) {
-              const { data: allEntryRows, error: entryErr } = await getSupabase()
-                  .from('commander_tournament_entries')
-                  .select('id, player_id, player_name, status, finish_position, payout_amount, rebuy_count, addon_taken, metadata, profiles(display_name)')
-                  .eq('tournament_id', tournament.id)
-                  .neq('status', 'cancelled')
-                  .limit(5000);
-              if (entryErr) throw entryErr;
+              const { rows: allEntryRows } = await readAllPages(
+                  () => getSupabase()
+                      .from('commander_tournament_entries')
+                      .select('id, player_id, player_name, status, finish_position, payout_amount, rebuy_count, addon_taken, metadata, profiles(display_name)')
+                      .eq('tournament_id', tournament.id)
+                      .neq('status', 'cancelled'),
+                  { maxRows: 5000 }
+              );
               const entries = Array.isArray(allEntryRows) ? allEntryRows : [];
               const counts = prizePoolCounts(entries);
               const collected = collectedPrizePool(tournament, counts);
