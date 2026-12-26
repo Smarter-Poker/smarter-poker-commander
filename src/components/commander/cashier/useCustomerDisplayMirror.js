@@ -85,7 +85,7 @@ export function readOrCreateCashierPairingCode(venueId) {
 
 async function hmacSha256Hex(secret, message) {
   const subtle = globalThis.crypto?.subtle;
-  if (!subtle) throw new Error('Web Crypto subtle unavailable');
+  if (!subtle) throw new Error('Web Crypto Subtle Unavailable');
   const enc = new TextEncoder();
   const cryptoKey = await subtle.importKey(
     'raw',
