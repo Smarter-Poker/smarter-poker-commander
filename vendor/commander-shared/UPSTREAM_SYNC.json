@@ -3,9 +3,9 @@
   "repository": "Smarter-Poker/commander-shared",
   "base": "6c8e98c1b4bd8de9b632b0ab21cad1f00bd2ab68",
   "files": {
-    "components/club-buttons/club-buttons.css": "3ad3138f33d45dc879bb02aead7c3ff85b54347e",
-    "components/club-buttons/ClubButtons.jsx": "3ad3138f33d45dc879bb02aead7c3ff85b54347e",
-    "components/club-buttons/index.js": "3ad3138f33d45dc879bb02aead7c3ff85b54347e",
+    "components/club-buttons/club-buttons.css": "705c113900176b5bb7c8458437b30f8b4fccbdc1",
+    "components/club-buttons/ClubButtons.jsx": "705c113900176b5bb7c8458437b30f8b4fccbdc1",
+    "components/club-buttons/index.js": "705c113900176b5bb7c8458437b30f8b4fccbdc1",
     "components/commander/admin/ArenaLedger.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/admin/AuditLogViewer.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/admin/ExportManager.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
@@ -45,7 +45,7 @@
     "components/commander/shared/AccountSwitcher.jsx": "e84aaff5cf64cafc3b77d26598c45f34b5a85bd2",
     "components/commander/shared/CommanderEffectsProvider.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/shared/CommanderErrorBoundary.jsx": "72f89ea06f5782c6105ca9a9f26e7ba16d24bec3",
-    "components/commander/shared/CommanderLayout.jsx": "3ad3138f33d45dc879bb02aead7c3ff85b54347e",
+    "components/commander/shared/CommanderLayout.jsx": "705c113900176b5bb7c8458437b30f8b4fccbdc1",
     "components/commander/shared/ConfirmModal.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/shared/ConnectionPill.jsx": "72f89ea06f5782c6105ca9a9f26e7ba16d24bec3",
     "components/commander/shared/DealerTicker.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
@@ -84,7 +84,7 @@
     "lib/commander/kioskI18n.js": "ebc31c6b3ff8f433c915bf63c336b1119fbb3a4a",
     "lib/commander/logRedaction.js": "ebc31c6b3ff8f433c915bf63c336b1119fbb3a4a",
     "lib/commander/memberCardQrPayload.js": "0264f5b05617587e4a6e2e398726f64355988a0c",
-    "lib/commander/physicalPresenceCrypto.js": "3ad3138f33d45dc879bb02aead7c3ff85b54347e",
+    "lib/commander/physicalPresenceCrypto.js": "705c113900176b5bb7c8458437b30f8b4fccbdc1",
     "lib/commander/pinBurst.js": "a7b9a4781cd56391ad34af36ee5face9f6c0f505",
     "lib/commander/pinGateResponse.js": "ec370dc750a8a76106f80d818487fb890eb6c4b2",
     "lib/commander/playerApiContracts.js": "e68251e75eb0b30b713b5f3d46f1108b858cc37b",
@@ -128,6 +128,6 @@
     "lib/idscan/serialScanner.mjs": "73760a12d40d215b329d5561759beae833edfa19",
     "lib/parseBlindStructure.js": "ebc31c6b3ff8f433c915bf63c336b1119fbb3a4a",
     "lib/supabaseKeys.js": "ebc31c6b3ff8f433c915bf63c336b1119fbb3a4a",
-    "lib/supabaseServerClient.js": "3ad3138f33d45dc879bb02aead7c3ff85b54347e"
+    "lib/supabaseServerClient.js": "705c113900176b5bb7c8458437b30f8b4fccbdc1"
   }
 }

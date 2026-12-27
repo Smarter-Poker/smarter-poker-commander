@@ -217,14 +217,14 @@ export function createClient(url, key, options) {
 
     return {
       data: { user: null },
-      error: { message: 'Token verification failed (both GoTrue and local decode)' },
+      error: { message: 'Token Verification Failed (Both GoTrue And Local Decode)' },
     };
   };
 
   return client;
 }
 
-export { decodeSupabaseJWT };
+export { decodeSupabaseJWT, withPgrstRetry };
 
 // CommonJS-compatibility wrapper - some legacy callers use require()
 // pattern via Next.js bundler (635 files import this module). All of

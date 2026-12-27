@@ -23,8 +23,7 @@ import { X, Users, Clock, Layout, Map, Bell, Trophy,
 , Printer } from 'lucide-react';
 import CommanderErrorBoundary from './CommanderErrorBoundary';
 import PageHeaderSlot from './PageHeaderSlot';
-import FloorCallAlert from './FloorCallAlert';
-import ThemeModeToggle from './ThemeModeToggle';
+const ThemeModeToggleLazy = lazy(() => import('./ThemeModeToggle'));
 import { isPersonalHomeHost, homeHostMenuItem, canAccessRoute, getTierConfig, getMinimumTier, hasFeature, NAV_ROUTE_FEATURES, evaluateSubscriptionLiveShiftAccess } from '../../../lib/commander/tierConfig';
 import { saveStaffOverride, readStaffOverride, clearStaffOverride } from '../../../lib/commander/staffOverride';
 import { canRoleAccessRoute, sensitiveRootFor } from '../../../lib/commander/roleAccess';
@@ -42,10 +41,14 @@ import useBusBridge from '../../../lib/commander/useBusBridge';
 import dynamic from 'next/dynamic';
 import { refreshStaffSession, isStaffSessionHealthy, readAccessToken } from '../../../lib/commander/staffSession';
 import { broadcastAuthSyncEvent, subscribeAuthSyncEvents } from '../../../lib/commander/crossTabAuthSync';
-import { ClubButtonsSurface, ClubButton, ClubIconButton, ClubNavItem } from '../../club-buttons/ClubButtons';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
+// Commander-only WebP header artwork must resolve to commander.smarter.poker
+// in production even when this page is proxied through smarter.poker/commander/*.
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+
+const FloorCallAlert = dynamic(() => import('./FloorCallAlert'));
 const AccountSwitcher = dynamic(() => import('./AccountSwitcher'));
 
 // Create the lazy type per opening so the existing error boundary's Retry
@@ -124,6 +127,7 @@ export default function CommanderLayout({
   headerExtra,
   headerStatusSlot,
   onChangeOwnPin,
+  PinLockoutHeaderPill,
 }) {
   // ── Cross-tab EventBus bridge ──
   useBusBridge();
@@ -894,6 +898,10 @@ export default function CommanderLayout({
   const headerExtraContent = typeof resolvedHeaderExtra === 'function'
     ? resolvedHeaderExtra({ staff, override, gateStatus, pathname: router.pathname })
     : resolvedHeaderExtra;
+  const canSeeLockoutPill = gateStatus === 'allowed'
+    && /^(owner|manager|admin)$/i.test(override?.session?.role || staff?.role || '')
+    && Boolean(staff?.venue_id)
+    && router.pathname !== '/commander/staff';
 
   return (
     <>
@@ -1303,52 +1311,6 @@ export default function CommanderLayout({
           height: 24px;
         }
 
-        /* #ClubButtons Commander mode: denser hardware, same shared material DNA. */
-        .cmd-clubbuttons .cmd-global-header {
-          background: linear-gradient(180deg, #171b20 0%, #080a0d 68%, #030405 100%);
-          border-bottom: 1px solid #777e85;
-          box-shadow: inset 0 -3px 0 #050607, 0 8px 20px rgba(0,0,0,.42);
-        }
-        .cmd-clubbuttons .cmd-hamburger,
-        .cmd-clubbuttons .cmd-hub-btn,
-        .cmd-clubbuttons .cmd-back-img-btn,
-        .cmd-clubbuttons .cmd-menu-close {
-          width: 48px;
-          min-width: 48px;
-          height: 48px;
-          padding: 12px;
-        }
-        .cmd-clubbuttons .cmd-menu-panel {
-          width: min(320px, 88vw);
-          padding: 12px 8px;
-          background: linear-gradient(145deg, #22282e 0, #080a0d 7%, #030405 92%, #171b20 100%);
-          border-right: 1px solid #a9afb5;
-          box-shadow: 16px 0 38px rgba(0,0,0,.66), inset -4px 0 0 #11151a;
-        }
-        .cmd-clubbuttons .cmd-menu-item.cb-nav-item {
-          background: var(--club-shell-nav) center / 100% 100% no-repeat;
-          border: 0;
-          min-height: 48px;
-          margin: 2px 0;
-          padding: 10px 18px;
-          color: #d7dbdf;
-        }
-        .cmd-clubbuttons .cmd-menu-item.cb-nav-item:hover,
-        .cmd-clubbuttons .cmd-menu-item.cb-nav-item.active {
-          background: var(--club-shell-nav) center / 100% 100% no-repeat;
-          color: #fff;
-        }
-        .cmd-clubbuttons .cmd-menu-item.cb-nav-item.active {
-          filter: brightness(1.12) drop-shadow(0 0 7px rgba(0,168,255,.24));
-        }
-        .cmd-clubbuttons .cmd-pin-gate-modal {
-          border-radius: 0;
-          border: 1px solid rgba(215,219,223,.58);
-          background: linear-gradient(145deg, #22282e, #050607 12% 88%, #171b20);
-          box-shadow: inset 0 0 0 4px #050607, inset 0 0 0 5px rgba(215,219,223,.28), 0 18px 56px rgba(0,0,0,.72);
-          clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 12px) 100%, 12px 100%, 0 calc(100% - 12px), 0 12px);
-        }
-
         /* The approved desktop artwork is the single header at every width.
            Portrait and landscape mobile only scale this complete one-row image. */
         .cmd-approved-header {
@@ -1363,11 +1325,17 @@ export default function CommanderLayout({
           line-height: 0;
           isolation: isolate;
         }
-        .cmd-approved-header__art {
+        .cmd-approved-header__picture {
           display: block;
           width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
-          height: auto;
           margin-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+          aspect-ratio: 1648 / 168;
+          overflow: hidden;
+        }
+        .cmd-approved-header__art {
+          display: block;
+          width: 100%;
+          height: 100%;
           aspect-ratio: 1648 / 168;
           object-fit: contain;
           object-position: center;
@@ -1429,7 +1397,7 @@ export default function CommanderLayout({
           background: #000;
         }
         .cmd-approved-header__profile:focus-visible {
-          background: radial-gradient(closest-side, rgba(54, 186, 255, 0.32), rgba(54, 186, 255, 0) 78%), #000;
+          background: radial-gradient(closest-side, rgba(16, 84, 174, 0.32), rgba(16, 84, 174, 0) 78%), #000;
         }
         .cmd-approved-header__wallet { left: 73.2%; width: 7.1%; }
         .cmd-approved-header__vip { left: 79.9%; width: 6.5%; }
@@ -1477,23 +1445,18 @@ export default function CommanderLayout({
         }
       ` }} />
 
-      <ClubButtonsSurface mode="commander" className="cmd-clubbuttons">
       <CommanderErrorBoundary>
         {typeof renderGlobalHeader === 'function' ? renderGlobalHeader({
           profileAvatar,
           onOpenMenu: () => setMenuOpen(true),
         }) : (
         <header className="cmd-approved-header" data-artwork="approved-global-header">
-          <img
-            src="/images/global-header/global-header-desktop.png"
-            alt=""
-            width="1648"
-            height="168"
-            className="cmd-approved-header__art"
-            aria-hidden="true"
-            fetchpriority="high"
-            decoding="sync"
-          />
+        {/* 2026-11-28: the same approved artwork as WebP (41 KB at 1648w, 16 KB at 824w,
+            against 302 KB of PNG); the PNG stays as the fallback source. */}
+        <picture className="cmd-approved-header__picture">
+          <source type="image/webp" srcSet={`${ASSET_PREFIX}/images/global-header/global-header-824.webp 824w, ${ASSET_PREFIX}/images/global-header/global-header-desktop.webp 1648w`} sizes="100vw" />
+          <img src={`${ASSET_PREFIX}/images/global-header/global-header-desktop.png`} alt="" width="1648" height="168" className="cmd-approved-header__art" aria-hidden="true" fetchpriority="high" decoding="sync" />
+        </picture>
           <div className="cmd-approved-header__controls">
             <button type="button" className="cmd-approved-header__button cmd-approved-header__menu" onClick={() => setMenuOpen(true)} aria-label="Open Menu" />
             <button type="button" className="cmd-approved-header__button cmd-approved-header__back" onClick={() => router.back()} aria-label="Go Back" />
@@ -1547,12 +1510,17 @@ export default function CommanderLayout({
                 </span>
               </div>
               {canManageBilling && (
-                <ClubButton
-                  compact
+                <button
+                  type="button"
                   onClick={() => router.push('/commander/settings?tab=subscription')}
+                  style={{
+                    background: 'var(--sd-navy-hi, #18324f)', color: 'var(--sd-text, #F2F7FF)',
+                    border: '1px solid var(--sd-line, #445e77)', borderRadius: 6,
+                    padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                  }}
                 >
                   Update Billing
-                </ClubButton>
+                </button>
               )}
             </div>
           );
@@ -1587,13 +1555,16 @@ export default function CommanderLayout({
                 Your Session Is Not Valid For This Data. Some Panels May Be Empty.
               </span>
             </div>
-            <ClubButton
-              variant="danger"
-              compact
+            <button
+              type="button"
               onClick={() => { window.location.href = '/commander/login?expired=1'; }}
+              style={{
+                background: '#DC2626', color: '#fff', border: 'none', borderRadius: 6,
+                padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+              }}
             >
               Sign In Again
-            </ClubButton>
+            </button>
           </div>
         )}
 
@@ -1635,9 +1606,9 @@ export default function CommanderLayout({
                   ) : null}
                   <span className="cmd-menu-header-text">{venueName}</span>
                 </div>
-                <ClubIconButton label="Close Menu" className="cmd-menu-close" onClick={() => setMenuOpen(false)}>
+                <button type="button" aria-label="Close Menu" className="cmd-menu-close" onClick={() => setMenuOpen(false)}>
                   <X size={18} />
-                </ClubIconButton>
+                </button>
               </div>
               {/* Tier badge */}
               {tierKnown && (
@@ -1645,22 +1616,22 @@ export default function CommanderLayout({
                   {currentTierLabel} Plan
                 </div>
               )}
-              <ThemeModeToggle />
+              <Suspense fallback={null}><ThemeModeToggleLazy /></Suspense>
               <AccountSwitcher />
-              <ClubNavItem
+              <button
+                type="button"
                 className="cmd-menu-item"
                 style={{ color: 'var(--sd-text, #F2F7FF)', fontWeight: 600 }}
                 onClick={() => { setMenuOpen(false); router.push('/hub'); }}
-                icon={<Globe size={18} />}
               >
-                Back To Hub
-              </ClubNavItem>
+                <Globe size={18} /> Back To Hub
+              </button>
               <div className="cmd-menu-divider" />
               {NAV_ITEMS.map((item, idx) => {
                 if (homeHost && !homeHostMenuItem(item.href)) return null;
                 if (item.divider) return essentialsOnly ? null : <div key={`d-${idx}`} className="cmd-menu-divider" />;
                 const Icon = item.icon;
-                const isActive = router.asPath === item.href;
+                const isActive = router.asPath.split(/[?#]/)[0] === item.href;
                 const isLocked = tierKnown && !canAccessRoute(currentTier, item.href);
                 // Role-based filtering: hide items the current role can't access
                 const staffRole = staff?.role || 'dealer';
@@ -1668,20 +1639,19 @@ export default function CommanderLayout({
                 if (isRoleBlocked) return null; // Don't show in menu at all
                 if (!homeHost) if (essentialsOnly && !item.essential && !isActive) return null;
                 return (
-                  <ClubNavItem
+                  <button
+                    type="button"
                     key={item.href}
                     className={`cmd-menu-item ${isActive ? 'active' : ''} ${isLocked ? 'locked' : ''}`}
                     onClick={() => handleNavClick(item)}
-                    active={isActive}
-                    icon={<Icon size={18} />}
                   >
-                    {item.label}
+                    <Icon size={18} /> {item.label}
                     {isLocked && (
                       <span className="cmd-menu-lock-badge">
                         <Lock size={12} /> Upgrade
                       </span>
                     )}
-                  </ClubNavItem>
+                  </button>
                 );
               })}
               {staff?.role && typeof renderAccountMenu === 'function' && renderAccountMenu({
@@ -1689,21 +1659,17 @@ export default function CommanderLayout({
                 closeMenu: () => setMenuOpen(false),
               })}
               <div className="cmd-menu-divider" />
-              {!homeHost && <ClubNavItem
-                className="cmd-menu-item"
-                onClick={toggleEssentialsOnly}
-                icon={<Layout size={18} />}
-              >
+              {!homeHost && <button type="button" className="cmd-menu-item" onClick={toggleEssentialsOnly}>
+                <Layout size={18} />
                 {essentialsOnly ? 'Show All Screens' : 'Show Essentials Only'}
-              </ClubNavItem>}
-              <ClubNavItem
-                onClick={toggleStaffLang}
-                icon={<Globe size={18} />}
-              >
+              </button>}
+              <button type="button" className="cmd-menu-item" onClick={toggleStaffLang}>
+                <Globe size={18} />
                 <span data-no-translate="true">{staffLang === 'es' ? 'English' : 'Español'}</span>
-              </ClubNavItem>
+              </button>
               {/* Dynamic Club Page Link */}
-              {homeHost ? <a className="cmd-menu-item" href="https://smarter.poker/hub/commander/home-games"><Globe size={18} /> My Home Games</a> : <ClubNavItem
+              {homeHost ? <a className="cmd-menu-item" href="https://smarter.poker/hub/commander/home-games"><Globe size={18} /> My Home Games</a> : <button
+                type="button"
                 className="cmd-menu-item"
                 style={{ color: 'var(--sd-text, #F2F7FF)', fontWeight: 600 }}
                 onClick={() => {
@@ -1714,12 +1680,13 @@ export default function CommanderLayout({
                     window.location.href = '/hub/social-media?createPage=true';
                   }
                 }}
-                icon={clubPageId ? <Globe size={18} /> : <FileText size={18} />}
               >
+                {clubPageId ? <Globe size={18} /> : <FileText size={18} />}
                 {clubPageId ? 'My Club Page' : 'Create Club Page'}
-              </ClubNavItem>}
+              </button>}
               {typeof onChangeOwnPin === 'function' && staff && (
-                <ClubNavItem
+                <button
+                  type="button"
                   className={override ? 'cmd-menu-item locked' : 'cmd-menu-item'}
                   data-testid="cmd-change-own-pin-btn"
                   disabled={Boolean(override)}
@@ -1730,14 +1697,14 @@ export default function CommanderLayout({
                     setMenuOpen(false);
                     onChangeOwnPin(staff);
                   }}
-                  icon={<Lock size={18} />}
                 >
+                  <Lock size={18} />
                   {override ? 'Change My PIN (End Override First)' : 'Change My PIN'}
-                </ClubNavItem>
+                </button>
               )}
-              <ClubNavItem className="cmd-menu-item danger" onClick={handleLogout} icon={<LogOut size={18} />}>
-                Sign Out
-              </ClubNavItem>
+              <button type="button" className="cmd-menu-item danger" onClick={handleLogout}>
+                <LogOut size={18} /> Sign Out
+              </button>
             </div>
           </>
         )}
@@ -1755,40 +1722,25 @@ export default function CommanderLayout({
           />
         )}
 
-        {/* ── CLUB PAGE CREATION POPUP ── */}
+        {/* ── CLUB PAGE CREATION POPUP (#SMARTERDESIGN, 2026-11-27) ── */}
         {showClubPagePopup && !homeHost && (
-          <div style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <div onClick={dismissClubPagePopup} style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.7)' }} />
-            <div className="cmd-club-page-modal" style={{
-              position: 'relative', background: 'var(--sd-surface, linear-gradient(135deg, #0f0f0f 0%, #1a1a2e 100%))',
-              borderRadius: 16, width: '90%', maxWidth: 440, padding: 28,
-              boxShadow: '0 12px 48px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.1)',
-              border: '2px solid var(--sd-border, rgba(255,255,255,0.12))'
-            }}>
-              {/* Header icon */}
-              <div style={{ width: 56, height: 56, borderRadius: 14, background: 'linear-gradient(135deg, #1054AE, #1054AE)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
+          <div className="cmd-clubpage" role="presentation">
+            <div className="cmd-clubpage__scrim" onClick={dismissClubPagePopup} />
+            <div className="sd-panel cmd-clubpage__card" role="dialog" aria-modal="true" aria-labelledby="cmd-clubpage-title">
+              <div className="cmd-clubpage__icon" aria-hidden="true">
                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2">
                   <rect x="2" y="3" width="20" height="18" rx="2" />
                   <path d="M8 21V3" />
                   <path d="M16 3v18" />
                 </svg>
               </div>
-              <h2 style={{ margin: '0 0 6px', fontSize: 20, fontWeight: 800, color: 'var(--sd-text, #fff)', textAlign: 'center', fontFamily: 'Inter, sans-serif' }}>Create Your Club Page</h2>
-              <p style={{ margin: '0 0 20px', fontSize: 14, color: 'var(--sd-silver, #999)', textAlign: 'center', lineHeight: 1.5, fontFamily: 'Inter, sans-serif' }}>
-                Set up a public page for <strong style={{ color: 'var(--sd-text, #ddd)' }}>{venueName}</strong> on Smarter.Poker Social. Attract new players and keep your regulars updated.
+              <h2 id="cmd-clubpage-title" className="cmd-clubpage__title">Create Your Club Page</h2>
+              <p className="cmd-clubpage__body">
+                Set Up A Public Page For <strong>{venueName}</strong> On Smarter.Poker Social. Attract New Players And Keep Your Regulars Updated.
               </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <button onClick={() => { dismissClubPagePopup(); window.location.href = '/hub/social-media?createPage=true'; }} style={{
-                  padding: '12px 24px', borderRadius: 10, border: 'none',
-                  background: 'linear-gradient(135deg, #1054AE, #1054AE)', color: '#fff',
-                  fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'Inter, sans-serif',
-                  boxShadow: '0 4px 16px rgba(16, 84, 174,0.4)'
-                }}>Create Club Page</button>
-                <button onClick={dismissClubPagePopup} style={{
-                  padding: '10px 20px', borderRadius: 10, border: '2px solid var(--sd-border, rgba(255,255,255,0.15))',
-                  background: 'transparent', color: 'var(--sd-silver, #888)',
-                  fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'Inter, sans-serif'
-                }}>Remind Me Later</button>
+              <div className="cmd-clubpage__actions">
+                <button type="button" className="sd-button sd-primary" onClick={() => { dismissClubPagePopup(); window.location.href = '/hub/social-media?createPage=true'; }}>Create Club Page</button>
+                <button type="button" className="sd-button" onClick={dismissClubPagePopup}>Remind Me Later</button>
               </div>
             </div>
           </div>
@@ -1823,21 +1775,21 @@ export default function CommanderLayout({
                 autoFocus
               />
               {pinError && <div className="cmd-pin-gate-error">{pinError}</div>}
-              <ClubButton
+              <button
+                type="button"
                 className="cmd-pin-gate-btn"
                 onClick={handlePinSubmit}
                 disabled={pinLoading || pinInput.length !== 4}
-                loading={pinLoading}
               >
-                Unlock
-              </ClubButton>
-              <ClubButton
+                {pinLoading ? 'Verifying...' : 'Unlock'}
+              </button>
+              <button
+                type="button"
                 className="cmd-pin-gate-back"
-                variant="secondary"
                 onClick={returnFromGate}
               >
                 ← Back
-              </ClubButton>
+              </button>
             </div>
           </div>
         )}
@@ -1849,6 +1801,7 @@ export default function CommanderLayout({
         {gateStatus !== 'allowed' ? null : (
           <PushNotificationProvider>
             <CommanderEffectsProvider>
+              {canSeeLockoutPill && PinLockoutHeaderPill ? <PinLockoutHeaderPill venueId={staff.venue_id} /> : null}
               {headerExtraContent}
               {/* #SMARTERDESIGN page image header (2026-11-27), filled by the app. */}
               <PageHeaderSlot title={title} />
@@ -1883,7 +1836,6 @@ export default function CommanderLayout({
           </PushNotificationProvider>
         )}
       </CommanderErrorBoundary>
-      </ClubButtonsSurface>
     </>
   );
 }

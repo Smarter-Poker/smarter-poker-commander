@@ -11,7 +11,7 @@
   --club-blue-core: #168fff;
   --club-blue-bright: #42b9ff;
   --club-red-core: #d62b26;
-  --club-green-core: #29a64a;
+  --club-green-core: #1054AE;
   --club-gold-core: #d2a53c;
   --club-text-primary: #f4f5f6;
   --club-text-secondary: #aeb5bd;
@@ -154,7 +154,7 @@
 
 .cb-status { display: inline-flex; align-items: center; min-height: 28px; padding: .25rem .7rem; border: 1px solid currentColor; clip-path: polygon(7px 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 7px 100%, 0 50%); background: #080a0d; font-size: .68rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
 .cb-status-info { color: var(--club-blue-bright); }
-.cb-status-success { color: #60d77b; }
+.cb-status-success { color: #1054AE; }
 .cb-status-danger { color: #ff6963; }
 .cb-status-warning { color: #efc55c; }
 
