@@ -46,7 +46,7 @@ const CashChipCountEditor = dynamic(() => import('../../../src/components/comman
 const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { Plus, Users, AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Wifi, WifiOff, MessageSquare, Delete, Printer } from 'lucide-react';
+import { Plus, Users, AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare, Delete, Printer } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { startNfcScan, isWebNfcSupported } from '../../../src/lib/commander/nfcReader';
 import {
