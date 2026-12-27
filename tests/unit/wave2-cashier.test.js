@@ -385,12 +385,12 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
     expect(resPatch.body?.error?.code).toBe('WRONG_VENUE');
   });
 
-  it('records chip_fill and table_credit, with graceful CHECK-constraint fallback', async () => {
+  it('records chip_fill and table_credit as the database stores them, in one write', async () => {
     const { default: handler } = await import('../../pages/api/cashier.js');
     mockSimulateCheckConstraint = true;
     // 2026-12-10: a chip fill above the room's dual custody threshold (500
     // when unset) needs a manager or owner, as the cashier screen always
-    // asked. This case is about the CHECK-constraint fallback, so a manager
+    // asked. This case is about how the row is stored, so a manager
     // records the 2,500 fill.
     mockStaff = { id: 'staff-1', venue_id: 101, role: 'owner', display_name: 'Alice' };
 
@@ -405,8 +405,9 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
     expect(resFill.body?.success).toBe(true);
     expect(resFill.body?.data?.type).toBe('chip_fill');
     expect(resFill.body?.data?.notes).toContain('[CHIP FILL] Table #5');
-    expect(mockInsertCalls).toHaveLength(2);
-    expect(mockInsertCalls[1].payment_method).toBe('chips');
+    // 2026-12-27: it was sent as chip_fill, refused by the database, and sent again.
+    expect(mockInsertCalls).toHaveLength(1);
+    expect(mockInsertCalls[0]).toMatchObject({ type: 'cash_out', payment_method: 'chips' });
 
     // Rejects chip_fill without table number
     const resMissingTable = makeRes();

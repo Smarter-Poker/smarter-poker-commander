@@ -19,6 +19,8 @@ import {
   isOneSignalConfigured,
 } from './pushNotifications';
 import { denyCrossVenue } from './venueScope';
+import { denyTournamentMediaWrite } from './tournamentRoles';
+import { redactMediaPiiText } from './tournamentMediaFeed';
 import { publishTournamentCoverage } from './tournamentCoverage';
 import { noteWrite } from './writeGuard';
 import { LIVE_ENTRY_STATUSES } from './tournamentEntryStatus';
@@ -861,10 +863,11 @@ export function broadcastWave6FloorEvent(rawOpts) {
   }
 }
 
-/** Sub-handler for Wave 4 `tag_feature_moment` (staff + paired table tablets). */
-export async function executeTagFeatureMoment({ sb, req, res, tournamentId, caller }) {
+/** Sub-handler for Wave 4 `tag_feature_moment` (restricted to authorized tournament media/director staff per #919). */
+export async function executeTagFeatureMoment({ sb, req, res, tournamentId, staff, caller }) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
+    const effectiveStaff = staff || caller?.staff || null;
     const body = req.body || {};
     const { data: tournament, error: fetchError } = await sb
       .from('commander_tournaments')
@@ -879,23 +882,11 @@ export async function executeTagFeatureMoment({ sb, req, res, tournamentId, call
       });
     }
 
-    if (caller.access === 'staff') {
-      if (denyCrossVenue(res, caller.staff, tournament)) return;
-    } else if (String(caller.venueId ?? '') !== String(tournament.venue_id ?? '')) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'VENUE_MISMATCH', message: 'Device Credential Is Locked To Another Venue' },
-      });
-    }
+    if (denyCrossVenue(res, effectiveStaff, tournament)) return;
 
     const rawTableNum = body.table_number;
     const hasExplicitTable = rawTableNum !== undefined && rawTableNum !== null && rawTableNum !== '';
-    if (caller.access === 'device' && hasExplicitTable && denyWrongDeviceTable(res, caller, rawTableNum)) {
-      return;
-    }
-    const tableNumber = hasExplicitTable
-      ? Number(rawTableNum)
-      : (caller.tableNumber != null ? Number(caller.tableNumber) : null);
+    const tableNumber = hasExplicitTable ? Number(rawTableNum) : null;
     if (hasExplicitTable && (!Number.isInteger(tableNumber) || tableNumber <= 0)) {
       return res.status(400).json({
         success: false,
@@ -906,7 +897,7 @@ export async function executeTagFeatureMoment({ sb, req, res, tournamentId, call
     const momentType = typeof body.moment_type === 'string' && body.moment_type.trim()
       ? body.moment_type.trim().slice(0, 64)
       : 'notable_pot';
-    const summary = typeof body.summary === 'string' ? body.summary.trim().slice(0, 500) : '';
+    const summary = typeof body.summary === 'string' ? redactMediaPiiText(body.summary).slice(0, 500) : '';
     if (!summary && !body.moment_type) {
       return res.status(400).json({
         success: false,
@@ -2489,6 +2480,7 @@ export async function executeWave5To8DirectorSubAction({
   }
 
   if (action === 'publish_media_update') {
+    if (denyTournamentMediaWrite(req, res, staff)) return;
     const nowIso = new Date().toISOString();
     const mediaEntry = buildLiveMediaUpdateEntry(body.update || body || {}, {
       reporter_name: body.reporter_name || staff?.display_name || staff?.name || 'Media Desk',

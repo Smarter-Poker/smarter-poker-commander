@@ -26,9 +26,9 @@ export function coveragePost(t, entries, media, key) {
   if (Array.isArray(desk)) for (const m of desk) {
     if (m?.public_visible === true) notes.push({ at: m.created_at, text: redactMediaPiiText([m.headline, m.body].filter(Boolean).join(' ')) });
   }
-  const lines = [redactMediaPiiText(t.name) + (done ? ' | Official Results' : ' | Tournament Updates')];
+  const lines = [redactMediaPiiText(t.name) + (done ? (r.champion ? ' | Official Results' : ' | Results Pending') : ' | Tournament Updates')];
   const latest = notes.filter(n => n.text).sort((a,b) => Date.parse(b.at) - Date.parse(a.at))[0];
-  if (latest) lines.push(latest.text.slice(0, 1200));
+  if (!done && latest) lines.push(latest.text.slice(0, 1200));
   lines.push(money(r.buyin) + ' buy-in • ' + r.players + ' players • ' + r.entries + ' entries',
     money(r.pool) + ' prize pool' + (done ? ' • ' + r.places + ' places paid' : ''));
   if (done) {
@@ -45,6 +45,7 @@ export function coveragePost(t, entries, media, key) {
     if (leaders.length) lines.push('Top Stacks', ...leaders.map(e =>
       (isEntryPrivacyOptOut(e) ? 'Anonymous Player' : recapName(e)) + ' • ' + Number(e.current_chips).toLocaleString('en-US')));
   }
+  if (done && latest) lines.push('From The Coverage Desk',latest.text.slice(0,1200));
   const publicUrl = 'https://commander.smarter.poker/commander/tournaments/' + t.id + '/public';
   lines.push(publicUrl);
   return {

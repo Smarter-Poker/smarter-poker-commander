@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { toFloorCageRadarEntries, isEntryPayoutPaid } from '../../src/lib/commander/floorCageRadarEntries';
+import { directorOperations } from '../../src/lib/commander/directorOperations';
 import { evaluateFloorCageExceptions } from '../../src/lib/commander/tournamentOperationsWave3';
 
 describe('Floor-vs-Cage radar reads the real payout columns', () => {
@@ -19,5 +20,35 @@ describe('Floor-vs-Cage radar reads the real payout columns', () => {
     ];
     const radar = evaluateFloorCageExceptions({ entries: toFloorCageRadarEntries(entries) });
     expect(radar.unpaidItm.map((x) => x.entry_id)).toEqual(['b']);
+  });
+});
+
+describe('Director operations', () => {
+  const live = {
+    tournament: { id: 'event', status: 'break' },
+    entries: [{ status: 'active', table_number: 2, seat_number: 1 }, { status: 'bagged' }],
+    stats: { issued_chips: 10000, total_chips: 9400, players_remaining: 2 },
+  };
+  it('separates counted stacks from chips issued and rejects stale and incomplete readings', () => {
+    const state = directorOperations(live, {
+      devices: { tournament_id: 'other', assigned: [2], online_tablets: [2] },
+      dealers: { tournament: { id: 'event' }, tables: [{ table_number: 2, current_dealer: { over_limit: true } }] },
+    });
+    expect(state).toMatchObject({ delta: -600, occupied: [2], overdue: [2], missingSeats: 0, missingTablets: null, assigned: null, payments: null });
+    expect(directorOperations({ ...live, stats: { ...live.stats, issued_chips: null } }).delta).toBeNull();
+    expect(directorOperations({ ...live, entries_page: { has_more: true } }).delta).toBeNull();
+  });
+  it('separates voids and seats from awards, tracks winners, and never asks to repay', () => {
+    const entries = [
+      { entry_id: 'one', status: 'winner', payout_amount: 2790, payout_paid: false },
+      { entry_id: 'two', status: 'eliminated', payout_amount: 1830, payout_paid: true },
+      { entry_id: 'three', status: 'eliminated', payout_amount: 100, payout_voided: true, payout_paid: false },
+      { entry_id: 'four', status: 'eliminated', payout_amount: 350, seat_award: true },
+    ];
+    expect(evaluateFloorCageExceptions({ entries: toFloorCageRadarEntries(entries) }).unpaidItm.map(e => e.entry_id)).toEqual(['one']);
+    const state = directorOperations({ tournament: { id: 'event', status: 'completed' }, entries, stats: { payment_status_visible: true } });
+    expect(state.payments).toEqual({ count: 3, awarded: 4720, paid: 1, pending: 1, pendingAmount: 2790, voided: 1 });
+    expect(state.drawer).toBeNull();
+    expect(state.delta).toBeNull();
   });
 });

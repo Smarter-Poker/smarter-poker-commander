@@ -259,6 +259,8 @@ export default function TournamentPublic() {
   // Wave 6: Live Seat-Availability Meter & 1-Tap Player Satisfaction Pulse
   const [wave6Telemetry, setWave6Telemetry] = useState(null);
   const [wave8Telemetry, setWave8Telemetry] = useState(null);
+  const [gallery, setGallery] = useState(false);
+  const [storyLimit, setStoryLimit] = useState(20);
   const [liveMediaCoverage, setLiveMediaCoverage] = useState(null);
   const [finisherCopied, setFinisherCopied] = useState(false);
   const [pulseStructure, setPulseStructure] = useState(5);
@@ -684,7 +686,8 @@ export default function TournamentPublic() {
   const finalStandings = entries
     .filter(e => countsTowardPrizePool(e) && Number(e.finish_position) > 0)
     .sort((a, b) => a.finish_position - b.finish_position);
-  const champion = finalStandings.find(e => Number(e.finish_position) === 1);
+  const firstPlace = finalStandings.filter(e => Number(e.finish_position) === 1);
+  const champion = firstPlace.length === 1 ? firstPlace[0] : null;
   const awards = finalStandings.filter(e => Number(e.payout_amount) > 0);
   // A recorded deal or denomination rounding can differ from a projected ladder.
   const officialPlaces = isCompleted && awards.length && !publicPayouts?.is_satellite
@@ -1214,7 +1217,15 @@ export default function TournamentPublic() {
       .map((item) => ({ ...buildLiveMediaUpdateEntry(item), created_at: item?.created_at }))
       .filter((item) => item.public_visible !== false),
   ].sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0));
-  const brandedWinnerShareCard = !isCompleted ? null : coverage?.winner_share_card
+  const photos = wave8MediaUpdates.filter(item=>item.photoUrl);
+  const articles = gallery && photos.length ? photos : wave8MediaUpdates;
+  const recorded = livePlayersSorted.map(e=>Number(e.current_chips));
+  const completeCounts = recorded.length > 0 && recorded.length === remainingCount &&
+    recorded.every(n=>Number.isSafeInteger(n) && n>0) &&
+    recorded.reduce((sum,n)=>sum+n,0) === Number(t.total_chips_in_play);
+  const mid = Math.floor(recorded.length/2);
+  const median = completeCounts ? (recorded[mid]+recorded[recorded.length-1-mid])/2 : null;
+  const brandedWinnerShareCard = !isCompleted || firstPlace.length > 1 ? null : coverage?.winner_share_card
     || (champion
       ? buildTournamentWinnerShareCard({
           tournament: t,
@@ -1528,18 +1539,37 @@ export default function TournamentPublic() {
                 </span>
               </div>
             </div>
+            {photos.length > 0 && (
+              <SatinButton variant="secondary" type="button" className="mt-3 rounded-lg px-3 py-2 text-sm font-semibold text-white"
+                aria-pressed={gallery} onClick={()=>{setGallery(!gallery);setStoryLimit(20);}}>
+                {gallery ? (publicLang==='es'?'Todas Las Crónicas':'All Stories') :
+                  (publicLang==='es'?'Galería De Fotos':'Photo Gallery')+' ('+photos.length+')'}
+              </SatinButton>
+            )}
+            {recap?.champion && (
+              <section className="mt-4 rounded-lg bg-[#132A42] p-4 text-white">
+                <p className="text-xs uppercase tracking-wider text-[#BDD0E2]">{publicLang==='es'?'Resumen Automático':'Automatic Recap'}</p>
+                <h3 className="text-xl font-bold mt-2">{recap.champion} {publicLang==='es'?'gana':'wins'} {t.name}</h3>
+                <p className="mt-2">{publicLang==='es'?'Entradas':'Entries'} {recap.entries} · {publicLang==='es'?'Premios':'Prize Pool'} {formatTournamentCurrency(recap.pool,publicCurrency)}
+                  {recap.isSeat ? (publicLang==='es'?' · Asiento':' · Seat') : recap.amount>0 ? ' · '+(publicLang==='es'?'Primer Premio':'First Prize')+' '+formatTournamentCurrency(recap.amount,publicCurrency) : ''}
+                </p>
+              </section>
+            )}
             {wave8MediaUpdates.length === 0 ? (
               <p className="text-xs text-[#9FB3C8]">
                 Live Reporter Chip Counts, Notable Hands &amp; Bustouts Appear Here Automatically.
               </p>
             ) : (
               <div className="divide-y divide-[#445E77]">
-                {wave8MediaUpdates.map((item) => (
+                {articles.slice(0,storyLimit).map((item) => (
                   <TournamentStory key={item.id} lang={publicLang} headline={item.headline}
                     body={item.body} reporter={item.reporter_name} published={item.created_at}
                     category={item.category} photo={item.photoUrl} isBreak={item.is_break}
                     level={item.level} sb={item.sb} bb={item.bb} ante={item.ante} />
                 ))}
+                {articles.length > storyLimit && <SatinButton variant="secondary" type="button" className="w-full py-3 text-white" onClick={()=>setStoryLimit(n=>n+20)}>
+                  {publicLang==='es'?'Ver Anteriores':'Show Earlier Updates'}
+                </SatinButton>}
               </div>
             )}
           </div>
@@ -1559,6 +1589,9 @@ export default function TournamentPublic() {
                 </span>
               </div>
               <div className="divide-y divide-[#2A4560]">
+                {completeCounts && <p className="px-4 py-3 text-sm text-[#BDD0E2]">
+                  {publicLang==='es'?'Mediana':'Median Stack'} {median.toLocaleString()} · {publicLang==='es'?'Promedio':'Average Stack'} {avgStack.toLocaleString()}
+                </p>}
                 {topTenStacks.map((e, idx) => {
                   const chips = Number(e.current_chips) || 0;
                   const stackBB = currentBigBlind > 0 && chips > 0 ? Math.round(chips / currentBigBlind) : null;
@@ -1587,7 +1620,7 @@ export default function TournamentPublic() {
                       </div>
                       <div className="text-right flex-shrink-0">
                         <p className="text-sm font-bold text-[#F2F7FF] tabular-nums">
-                          {chips.toLocaleString()}
+                          {chips.toLocaleString()}{completeCounts && <span className="text-xs text-[#BDD0E2]"> · {(100*chips/totalChipsInPlayPublic).toFixed(1)}%</span>}
                         </p>
                         {stackBB != null && (
                           <p className="text-xs font-semibold text-[#F2F7FF] tabular-nums">
@@ -2161,7 +2194,7 @@ export default function TournamentPublic() {
               </div>
               {featureMoments.length === 0 ? (
                 <p className="text-xs text-[#9FB3C8]">
-                  Live Feature-Table Moments (All-In, Double-Up, Knockout, Mystery Pull) Appear Here Automatically As Dealers Tag Action.
+                  Live Feature-Table Moments (All-In, Double-Up, Knockout, Mystery Pull) Appear Here When Tournament Staff Publish Them.
                 </p>
               ) : (
                 <div className="space-y-1.5 max-h-56 overflow-y-auto">
@@ -2858,7 +2891,7 @@ export default function TournamentPublic() {
                           {chips > 0 && (
                             <div className="text-right flex-shrink-0 tabular-nums">
                               <span className="block text-sm font-bold text-[#F2F7FF]">
-                                {chips.toLocaleString()}
+                                {chips.toLocaleString()}{completeCounts && <span className="text-xs text-[#BDD0E2]"> · {(100*chips/totalChipsInPlayPublic).toFixed(1)}%</span>}
                               </span>
                               <span className="block text-[11px] font-semibold text-[#A9BDD1]">
                                 {bbVal != null ? `${bbVal} BB` : ''}{bbVal != null && pctAvg != null ? ' · ' : ''}{pctAvg != null ? `${pctAvg}% Avg` : ''}

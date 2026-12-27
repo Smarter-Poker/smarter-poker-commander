@@ -30,6 +30,7 @@ import { useBusinessDate } from '../../../src/hooks/useVenueTimeZone';
 import dynamic from 'next/dynamic';
 import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles';
 import { nextVenueLocalStart, parseVenueLocalStart, tournamentStartLabel } from '../../../src/lib/commander/tournamentSchedule';
+const PracticeField = dynamic(() => import('../../../src/components/commander/tournaments/PracticeField'), { ssr:false });
 const TournamentReadiness = dynamic(() => import('../../../src/components/commander/tournaments/TournamentReadiness'), { ssr: false });
 const TournamentScheduleDialog = dynamic(() => import('../../../src/components/commander/tournaments/TournamentScheduleDialog'), { ssr: false });
 
@@ -386,6 +387,7 @@ export default function CommanderTournamentsPage() {
   const readinessEvent = tournaments.find(event => event.id === readinessId);
   const [editSchedule, setEditSchedule] = useState(null);
   const [cloneModal, setCloneModal] = useState(null);
+  const [practice, setPractice] = useState(false);
   const [copyDayOpen, setCopyDayOpen] = useState(false);
   const [cloneStart, setCloneStart] = useState('');
   const [cloneName, setCloneName] = useState('');
@@ -669,6 +671,7 @@ export default function CommanderTournamentsPage() {
             <RefreshCw size={17} style={{ animation: refreshing ? 'spin 1s linear infinite' : 'none' }} /> Refresh
           </SatinButton>
           <SatinButton onClick={() => router.push('/commander/tournament-settings')}><LayoutGrid size={17} /> From Template</SatinButton>
+          {isTournamentDirector(staff) && <SatinButton aria-pressed={practice} onClick={() => setPractice(v=>!v)}>Tournament Simulation</SatinButton>}
           <SatinButton onClick={() => setCopyDayOpen(true)}><Copy size={16} /> Copy A Day</SatinButton>
           <SatinButton onClick={() => setPotsModalOpen(true)} data-testid="open-pots-last-call-btn"><Trophy size={16} /> POTS &amp; Last Call</SatinButton>
           <SatinButton onClick={() => setSeriesToolsOpen(true)} data-testid="open-wave6-series-tools-btn"><Calendar size={16} /> Calendar &amp; Embed</SatinButton>
@@ -680,6 +683,7 @@ export default function CommanderTournamentsPage() {
           </SatinButton>
         </div>
 
+        {practice && isTournamentDirector(staff) && <PracticeField />}
         {loadError && <LoadError message={loadError} onRetry={() => fetchTournaments(true)} />}
         {!loadError && <UnfinishedEventsBanner tournaments={tournaments} nowMs={now} onOpen={id => router.push('/commander/td/' + id)} />}
         {!loadError && (

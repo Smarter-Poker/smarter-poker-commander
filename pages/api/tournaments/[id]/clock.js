@@ -14,7 +14,7 @@ import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBra
 import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
-import { denyNonDirector, isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { denyNonDirector, denyTournamentMediaWrite, isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { releaseEventTables } from '../../../../src/lib/commander/releaseEventTables';
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
 import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
@@ -371,13 +371,11 @@ export default async function handler(req, res) {
 
     if (req.method === 'POST') {
       const body = req.body || {};
+      // A hand report belongs to the media desk, never to a table device.
       if (body.action === 'tag_feature_moment') {
-        const caller = await resolveTableTabletCaller(req, res, getSupabase(), {
-          allowDevice: true,
-          guardStaffImpl: guardWriteStaff,
-        });
-        if (!caller.ok) return;
-        return executeTagFeatureMoment({ sb: getSupabase(), req, res, tournamentId, caller });
+        const staff = await guardWriteStaff(req, res);
+        if (!staff || denyTournamentMediaWrite(req, res, staff)) return;
+        return executeTagFeatureMoment({ sb: getSupabase(), req, res, tournamentId, staff });
       }
 
       const isTabletTdaPenaltyServe = body.action === 'record_tda_penalty'
@@ -1369,6 +1367,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
       });
     }
 
+    // Snapshot previous state before mutating so 30s Undo and Clock Audit Log capture exact pre-change state.
     const preActionNowMs = Date.now();
     const preActionStructure = parseBlindStructure(tournament.blind_structure);
     const preActionLevel = Number(tournament.current_level || 0);

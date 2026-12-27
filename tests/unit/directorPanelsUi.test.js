@@ -8,6 +8,8 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const session = vi.hoisted(() => ({ role: 'manager' }));
+vi.mock('../../src/lib/commander/clientAuth', () => ({ getStaffData: () => session }));
 const net = vi.hoisted(() => ({ calls: [], answer: null }));
 vi.mock('../../src/lib/commander/commanderFetch', () => ({
   commanderFetch: async (url, options = {}) => {
@@ -52,6 +54,7 @@ const posts = () => net.calls.filter((c) => c.method !== 'GET');
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  session.role = 'manager';
   net.calls = [];
   net.answer = () => null;
   toasts = [];
@@ -85,6 +88,20 @@ const READINESS = {
 const clockPanel = (Panel, extra = {}) => React.createElement(Panel, { mode: 'clock', tournamentId: 't1', tournament: { name: 'Main' }, floor: FLOOR, isOnline: true, onToast, onRefresh: () => {}, ...extra });
 
 describe('Wave 8 clock suite', () => {
+  it('reserves hand reporting and feature moments for the director desk', async () => {
+    session.role = 'dealer';
+    await render(clockPanel(Wave8));
+    await press('Open Wave 8');
+    expect(document.querySelector('[data-testid="wave8-media-console"]')).toBeNull();
+    session.role = 'floor';
+    await render(clockPanel(Wave8));
+    await type('Media Category', 'double_up');
+    await type('Media Update Headline', 'Table 5');
+    await type('Media Update Body', 'Two pair');
+    await press('Publish Live Media Update');
+    expect(posts()).toMatchObject([{ body: { action: 'tag_feature_moment', moment_type: 'double_up', summary: 'Table 5 · Two pair' } }]);
+  });
+
   it('1. redraws through seat-draw, only after the director confirms', async () => {
     net.answer = () => ({ json: { success: true, data: { message: 'Full Redraw Complete.', assignments: [{ entry_id: 'e1', player_name: 'Cy', table_number: 7, seat_number: 9 }] } } });
     await render(clockPanel(Wave8));

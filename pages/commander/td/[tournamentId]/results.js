@@ -26,6 +26,7 @@ import {
     FileJson, FileSpreadsheet, Scale, X, Share2, ExternalLink, ClipboardCheck
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
+import { canPublishTournamentMedia } from '../../../../src/lib/commander/tournamentRoles';
 import { getStaffData, getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { readPayoutCode } from '../../../../src/lib/commander/payoutScan';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
@@ -162,6 +163,7 @@ export default function TDResults() {
     // gets a pay-only view: the per-place Pay / Void controls and the exports,
     // without Finalize, Publish or the Tournament Director navigation (other
     // TD screens stay closed to the cashier role).
+    const mayReport = canPublishTournamentMedia(getStaffData());
     const [isCashier, setIsCashier] = useState(false);
     useEffect(() => {
         try { setIsCashier((getStaffData() || {}).role === 'cashier'); } catch (e) { setIsCashier(false); }
@@ -560,7 +562,7 @@ export default function TDResults() {
     };
 
     const publishToClubPage = async (update) => {
-        if (!tournament?.id || tournament.id !== tournamentId || publishing) return false;
+        if (!mayReport || !tournament?.id || tournament.id !== tournamentId || publishing) return false;
         setPublishing(true);
         try {
             const enabling = tournament.broadcast_to_smarter === false;
@@ -1055,7 +1057,7 @@ export default function TDResults() {
 
                 <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
 
-                    {!isCashier && tournament?.id === tournamentId && tournament?.id && tournament.status !== 'cancelled' &&
+                    {mayReport && tournament?.id === tournamentId && tournament?.id && tournament.status !== 'cancelled' &&
                         tournament.settings?.test_batch == null && !tournament.settings?.is_test_data && (
                             <CoverageEditor key={tournament.id} tournament={tournament} busy={publishing} publish={publishToClubPage} />
                         )}
@@ -1156,7 +1158,7 @@ export default function TDResults() {
                         >
                             <Share2 className="w-4 h-4 text-[#F2F7FF]" /> Branded Winner Social Card
                         </SatinButton>
-                        {!isCashier && isCompleted && tournament?.broadcast_to_smarter !== false && <SatinButton variant="primary"
+                        {mayReport && isCompleted && tournament?.broadcast_to_smarter !== false && <SatinButton variant="primary"
                             onClick={() => publishToClubPage()}
                             disabled={publishing || !tournament}
                             className="col-span-2 min-h-[44px] px-4 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#0C55C0]/30 disabled:opacity-50"

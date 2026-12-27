@@ -883,9 +883,6 @@ export function FullscreenTableChrome({
     };
   }, []);
 
-  const [momentStripOpen, setMomentStripOpen] = useState(false);
-  const [momentSeatNum, setMomentSeatNum] = useState('');
-  const [momentBusyKey, setMomentBusyKey] = useState('');
   const [bagProofOpen, setBagProofOpen] = useState(false);
 
   // Wave 5/6 Floor Tools drawer state (collapsed by default, lazy-loaded via next/dynamic)
@@ -1095,47 +1092,6 @@ export function FullscreenTableChrome({
     }
   }, [fullscreenTable?.tournament_id, fullscreenTableNum, breakReadyBusy, breakReady, haptic, commanderFetchFn, parseApiResponse, broadcastChange, setToast]);
 
-  const handleTagFullscreenFeatureMoment = useCallback(async (momentType, label) => {
-    const tid = fullscreenTable?.tournament_id;
-    const tNum = Number(fullscreenTableNum);
-    if (!tid || !Number.isInteger(tNum) || tNum <= 0 || momentBusyKey) return;
-    haptic?.();
-    const matchedSeat = momentSeatNum
-      ? fullscreenSeats.find((p) => String(p?.seat_number) === String(momentSeatNum))
-      : null;
-    setMomentBusyKey(momentType);
-    try {
-      const fetchFn = commanderFetchFn || commanderFetch;
-      const r = await fetchFn(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'tag_feature_moment',
-          moment_type: momentType,
-          label,
-          summary: `${label} At Table ${tNum}${matchedSeat?.player_name ? ` (${matchedSeat.player_name})` : ''}`,
-          table_number: tNum,
-          seat_number: matchedSeat?.seat_number ?? (momentSeatNum ? Number(momentSeatNum) : null),
-          player_name: matchedSeat?.player_name || null,
-        }),
-      });
-      const j = parseApiResponse ? await parseApiResponse(r) : await r.json().catch(() => null);
-      if (r.ok && j?.success !== false) {
-        broadcastChange?.('tournaments');
-        setToast?.({
-          type: 'success',
-          text: `Tagged ${label} On Table ${tNum}${matchedSeat?.player_name ? ` (${matchedSeat.player_name})` : ''}`,
-        });
-      } else {
-        setToast?.({ type: 'error', text: apiError(j, 'Could Not Tag Feature Moment') });
-      }
-    } catch {
-      setToast?.({ type: 'error', text: 'Network Error Tagging Feature Moment' });
-    } finally {
-      setMomentBusyKey('');
-    }
-  }, [fullscreenTable?.tournament_id, fullscreenTableNum, momentBusyKey, momentSeatNum, fullscreenSeats, haptic, commanderFetchFn, parseApiResponse, broadcastChange, setToast]);
-
   if (!fullscreenTable) return null;
 
   const n = fullscreenTable.table_number || fullscreenTable.number;
@@ -1247,10 +1203,6 @@ export function FullscreenTableChrome({
             </SatinButton>
           )}
           {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && <>
-            <SatinButton variant={momentStripOpen ? 'primary' : 'secondary'} size="md" pressed={momentStripOpen}
-              data-testid="fullscreen-tag-moment-toggle" onClick={() => { haptic(); setTournamentToolsOpen(false); setMomentStripOpen(v => !v); }}>
-              <Radio size={18} aria-hidden="true" /> Tag Moment
-            </SatinButton>
             <SatinButton variant="secondary" size="md" data-testid="fullscreen-bag-photo-btn" onClick={() => {
               haptic();
               setTournamentToolsOpen(false);
@@ -1750,69 +1702,6 @@ export function FullscreenTableChrome({
               <Printer size={14} aria-hidden="true" /> Print Move Slip
             </SatinButton>
           )}
-        </div>
-      )}
-
-      {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && momentStripOpen && (
-        <div
-          data-testid="fullscreen-feature-moment-strip"
-          style={{
-            position: 'absolute', bottom: isBreakOrPaused ? 132 : 72, left: '50%', transform: 'translateX(-50%)', zIndex: 74,
-            display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center',
-            padding: '8px 12px', borderRadius: 12,
-            background: '#0D192E', border: '1.5px solid #1054AE',
-            boxShadow: '0 6px 24px rgba(0,0,0,0.55)',
-          }}
-        >
-          <span style={{ fontSize: 11, fontWeight: 800, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Feature Moment
-          </span>
-          <select
-            aria-label="Feature Moment Seat"
-            value={momentSeatNum}
-            onChange={(e) => setMomentSeatNum(e.target.value)}
-            style={{
-              minHeight: 38, padding: '4px 8px', borderRadius: 8,
-              border: '1px solid #445E77', background: '#0A1829', color: '#F2F7FF', fontSize: 12, fontWeight: 700,
-            }}
-          >
-            <option value="">Table {n}</option>
-            {fullscreenSeats
-              .filter((s) => s && Number(s.seat_number) > 0)
-              .map((s) => (
-                <option key={s.seat_number} value={String(s.seat_number)}>
-                  S{s.seat_number} · {s.player_name || `Seat ${s.seat_number}`}
-                </option>
-              ))}
-          </select>
-          {[
-            { key: 'all_in', label: 'All-In' },
-            { key: 'double_up', label: 'Double-Up' },
-            { key: 'knockout', label: 'Knockout' },
-            { key: 'mystery_pull', label: 'Mystery Pull' },
-          ].map((m) => (
-            <SatinButton
-              key={m.key}
-              variant="primary"
-              size="sm"
-              disabled={Boolean(momentBusyKey)}
-              data-testid={`fullscreen-moment-${m.key}`}
-              onClick={() => handleTagFullscreenFeatureMoment(m.key, m.label)}
-              className="min-h-[44px] sm:min-h-[38px]"
-              style={{ padding: '4px 12px', fontSize: 12, fontWeight: 800 }}
-            >
-              {momentBusyKey === m.key ? 'Tagging...' : m.label}
-            </SatinButton>
-          ))}
-          <SatinButton
-            variant="ghost"
-            size="sm"
-            onClick={() => setMomentStripOpen(false)}
-            className="min-h-[44px] sm:min-h-[38px]"
-            style={{ padding: '4px 8px' }}
-          >
-            <X size={14} aria-hidden="true" />
-          </SatinButton>
         </div>
       )}
 

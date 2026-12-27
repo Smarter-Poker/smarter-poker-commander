@@ -155,7 +155,10 @@ async function fetchTournamentTables(supabase, tournament) {
     return [];
   }
   const ends = tournament.settings?.dealer_string_ends;
-  if (!Array.isArray(ends) || !ends.length) return data || [];
+  // Keep an explicitly marked short circular rotation intact. Longer
+  // unconfigured runs need the same break boundaries as the displays.
+  if (!ends?.length && (data || []).length < 6 && data?.some(isBreakTable)) return data;
+  if ((data || []).length < 2 && !ends?.length) return data || [];
   const marks = new Set(dealerStrings(data, ends).map(group => group.at(-1)));
   return (data || []).map(t => marks.has(t.table_number)
     ? { ...t, features: { ...t.features, dealer_break_table: true } } : t);
