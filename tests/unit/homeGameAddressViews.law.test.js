@@ -129,7 +129,7 @@ describe('every home game location sent is recorded', () => {
   // Removing any one record from a real route must turn the law red.
   it.each([
     ['pages/api/home-games/events/index.js', 2], ['pages/api/home-games/events/[id].js', 4],
-    ['pages/api/home-games/approve-rsvp.js', 1], ['pages/api/home-games/rsvps/[id].js', 2],
+    ['pages/api/home-games/approve-rsvp.js', 1], ['pages/api/home-games/rsvps/[id].js', 1],
   ])('%s: each of its %i records is needed', (file, count) => {
     const source = readFileSync(join(ROOT, file), 'utf8');
     const parts = source.split('await noteHomeGameAddressViews(');

@@ -66,10 +66,10 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); errorLog.mockRestore(); });
 
 describe('GET events/[id]', () => {
-  it('a confirmed guest who is sent the address is recorded once', async () => {
+  it('a confirmed guest gets no address and no view record', async () => {
     const res = await detail('guest');
-    expect(res.body.event.address).toBe(ADDRESS);
-    expect(views()).toEqual([view('guest', 'event')]);
+    expect(res.body.event.address).toBeNull();
+    expect(views()).toEqual([]);
   });
   it('a member the address is hidden from is not recorded', async () => {
     const res = await detail('pending');
@@ -80,11 +80,11 @@ describe('GET events/[id]', () => {
     await detail('host');
     expect(views()).toEqual([view('host', 'event')]);
   });
-  it('an admin who is sent only the gate notes has been sent a location detail', async () => {
+  it('a non-host admin gets no gate notes on the reader route', async () => {
     const res = await detail('admin');
     expect(res.body.event.address).toBeNull();
-    expect(res.body.event.location_notes).toBe(GATE);
-    expect(views()).toEqual([view('admin', 'event')]);
+    expect(res.body.event.location_notes).toBeNull();
+    expect(views()).toEqual([]);
   });
   it('a refused reader and one with no session are not recorded', async () => {
     expect((await detail('outsider')).statusCode).toBe(403);
@@ -98,7 +98,7 @@ describe('events list and host writes', () => {
     harness.db.tables.commander_home_games.push(game(OPEN_GAME, 'all'));
     const res = await list('pending');
     expect(res.body.events).toHaveLength(2);
-    expect(views()).toEqual([view('pending', 'event', OPEN_GAME)]);
+    expect(views()).toEqual([]);
   });
   it.each([
     ['start', { action: 'start' }], ['complete', { action: 'complete' }], ['edit', { title: 'New Title' }],
@@ -120,10 +120,10 @@ describe('events list and host writes', () => {
 
 describe('approve-rsvp', () => {
   const decide = (action) => call(approveRsvp, { method: 'POST', headers: as('admin'), body: { rsvp_id: R(2), action } });
-  it('records the manager who is answered with the address, never the guest', async () => {
+  it('approval carries no guest address', async () => {
     const res = await decide('approve');
-    expect(res.body.data.guest_game_view.address).toBe(ADDRESS);
-    expect(views()).toEqual([view('admin', 'route')]);
+    expect(res.body.data.guest_game_view.address).toBeNull();
+    expect(views()).toEqual([]);
   });
   it('a decline carries no address and records nobody', async () => {
     const res = await decide('decline');
@@ -133,16 +133,17 @@ describe('approve-rsvp', () => {
 });
 
 describe('rsvps/[id]', () => {
-  it('a confirmed guest reading their RSVP is recorded, an unconfirmed one is not', async () => {
-    expect((await rsvp('guest', 1)).body.data.event.address).toBe(ADDRESS);
+  it('neither confirmed nor unconfirmed guests receive the address', async () => {
+    expect((await rsvp('guest', 1)).body.data.event.address).toBeNull();
     expect((await rsvp('pending', 2)).body.data.event.address).toBeNull();
-    expect(views()).toEqual([view('guest', 'route')]);
+    expect(views()).toEqual([]);
   });
   const approve = () => rsvp('host', 2, { method: 'PATCH', body: { action: 'approve' } });
-  it('the approval message carries the address to the guest, who is recorded', async () => {
+  it('approval asks for direct contact and never sends the address', async () => {
     expect((await approve()).body.data.state_changed).toBe(true);
-    expect(harness.db.tables.social_messages[0].content).toContain(ADDRESS);
-    expect(views()).toEqual([view('pending', 'route')]);
+    expect(harness.db.tables.social_messages[0].content).not.toContain(ADDRESS);
+    expect(harness.db.tables.social_messages[0].content).toContain('contact me directly');
+    expect(views()).toEqual([]);
   });
   it('a message that was not delivered, or has no address in it, records nobody', async () => {
     harness.db.failTables.social_messages = true;
@@ -153,7 +154,7 @@ describe('rsvps/[id]', () => {
     Object.assign(harness.db.tables.commander_home_rsvps[1], { is_confirmed: false });
     harness.db.tables.commander_home_games[0].address = null;
     await approve();
-    expect(harness.db.tables.social_messages[0].content).toContain('closer to game day');
+    expect(harness.db.tables.social_messages[0].content).toContain('contact me directly');
     expect(views()).toEqual([]);
   });
 });
@@ -164,7 +165,7 @@ describe('a record that fails', () => {
     throws: () => { throw new Error('fetch failed'); },
   };
   it.each(Object.keys(failures))('leaves every response unchanged when the RPC %s, and is logged without the address', async (kind) => {
-    const run = async () => [await detail('guest'), await list('guest'), await rsvp('guest', 1)].map((r) => [r.statusCode, r.body]);
+    const run = async () => [await detail('host'), await list('host'), await rsvp('host', 1)].map((r) => [r.statusCode, r.body]);
     const healthy = await run();
     harness.db.rpcHandlers.hg_note_address_view = failures[kind];
     errorLog.mockClear();
