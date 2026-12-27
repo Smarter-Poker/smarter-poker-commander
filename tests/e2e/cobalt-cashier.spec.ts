@@ -51,7 +51,7 @@ async function cashierRoom(context: BrowserContext, baseURL: string | undefined,
     if (path === '/tournaments/live-today') return { tournaments: [] };
     if (path === `/tournaments/${TOURNAMENT_ID}`) return { tournament };
     if (path === `/tournaments/${TOURNAMENT_ID}/entries`) return { entries: [{
-      id: 'cashier-fixture-entry', member_id: MEMBER_ID, player_name: 'Alex Rivera', status: 'eliminated', payout_amount: 400, finish_position: 1,
+      id: 'b0000000-0000-4000-8000-000000000002', member_id: MEMBER_ID, player_name: 'Alex Rivera', status: 'eliminated', payout_amount: 400, finish_position: 1,
     }] };
     return undefined;
   });
@@ -620,3 +620,41 @@ for (const width of [1280, 390]) {
     expect(await page.evaluate(() => localStorage.getItem('commander_room_receipt_copies'))).toBe('3');
   });
 }
+
+test('a payout receipt scanned at the cage opens one current record without paying', async ({ page, context, baseURL }) => {
+  await cashierRoom(context, baseURL, { type: 'club' });
+  const writes: string[] = [];
+  let spent = false;
+  await page.route('**/entries/*/pay', async route => {
+    if (route.request().postDataJSON()?.action === 'ticket_status') {
+      return route.fulfill({ json: { success: true, data: { spent } } });
+    }
+    writes.push(route.request().postDataJSON()?.action);
+    return route.fulfill({ status: 409, json: { success: false, error: { code: 'ALREADY_PAID' } } });
+  });
+  await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  await unlockIfGated(page);
+  await expect(page.locator('[data-cashier-action]')).toHaveCount(7);
+  await page.keyboard.type('CAGE1-A0000000-0000-4000-8000-000000000001-B0000000-0000-4000-8000-000000000002');
+  await page.keyboard.press('Enter');
+  const sheet = page.getByRole('dialog', { name: 'Alex Rivera', exact: true });
+  await expect(sheet.getByRole('button', { name: /Confirm Pay/ })).toBeVisible();
+  await expect(page.getByText('Scanned Payout', { exact: true })).toBeVisible();
+  expect(writes).toEqual([]);
+  await sheet.getByRole('button', { name: /Confirm Pay/ }).click();
+  await expect(sheet.getByRole('alert')).toHaveText('This Ticket Was Already Cashed Out');
+  await expect(sheet.getByRole('button', { name: /Pay|Void/ })).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  spent = true;
+  // A second visit must consult the ledger even after the first sheet is gone.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await settle(page);
+  await unlockIfGated(page);
+  await expect(page.locator('[data-cashier-action]')).toHaveCount(7);
+  await page.keyboard.type('CAGE1-A0000000-0000-4000-8000-000000000001-B0000000-0000-4000-8000-000000000002');
+  await expect(sheet.getByRole('alert')).toHaveText('This Ticket Was Already Cashed Out');
+  await expect(page.getByRole('button', { name: /Confirm Pay|Pay All Remaining|Re-Pay|Void Payment/ })).toHaveCount(0);
+  expect(writes).toEqual(['ticket_pay']);
+});

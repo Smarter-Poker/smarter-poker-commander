@@ -10,7 +10,8 @@
  *         method, optional note, Confirm Pay.
  *   PAID  what was paid and when, plus Void Payment behind a confirm.
  *
- * A 409 ALREADY_PAID from the server is surfaced in place with a Re-Pay button
+ * Ticket scans never expose correction controls. In manual mode only,
+ * a 409 ALREADY_PAID from the server is surfaced in place with a Re-Pay button
  * rather than as a dead-end error: the operator is standing at the window with
  * a player in front of them and needs a way forward.
  *
@@ -28,6 +29,7 @@ import {
   voidTournamentEntryPayment,
   payoutMoney
 } from '../../../lib/commander/payoutPayments';
+import { apiData } from '../../../lib/commander/apiShape';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getVenueId } from '../../../lib/commander/clientAuth';
 import {
@@ -59,7 +61,7 @@ function formatWhen(ts) {
  * @param {Function} props.onDone     called after a successful pay or void
  * @param {Function} props.setToast   optional, for the parent's toast strip
  */
-export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, setToast }) {
+export default function PayoutPaySheet({ tournamentId, ticket = false, row, onClose, onDone, setToast }) {
   const titleId = useId();
   const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   const owed = payoutMoney(row?.amount);
@@ -88,6 +90,22 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
     setManagerPin('');
   }, [row?.entry_id, row?.amount]);
 
+  const [ticketState, setTicketState] = useState('checking');
+  useEffect(() => {
+    if (!ticket || !row?.entry_id) return;
+    let active = true;
+    commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${row.entry_id}/pay`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'ticket_status' }),
+    }).then(async res => {
+      const json = await res.json();
+      const { spent } = apiData(json);
+      if (!res.ok || !json?.success || typeof spent !== 'boolean') throw new Error();
+      if (active) setTicketState(spent ? 'spent' : 'open');
+    }).catch(() => { if (active) setTicketState('failed'); });
+    return () => { active = false; };
+  }, [ticket, row?.entry_id, tournamentId]);
+
   if (!row) return null;
 
   const entered = payoutMoney(amount);
@@ -96,6 +114,7 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
 
   const printPaidReceipt = async (payment, { reprint = false, receiptNote } = {}) => {
     const payoutReceipt = buildTournamentPaidReceipt({
+      tournamentId, entryId: row.entry_id,
       venueName: receiptClubName, venueLogoUrl: receiptClubLogo, payment,
       fallbackTournamentName: row.tournament_name, fallbackPlayerName: row.player_name,
       fallbackPosition: row.position, reprint, receiptNote,
@@ -133,6 +152,7 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
   };
 
   const runPay = async (force, overrideSession) => {
+    if (ticket && (force || isPaid || ticketState !== 'open')) return;
     setBusy(true);
     setError(null);
     const result = await payTournamentEntry({
@@ -141,11 +161,16 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
       amount: entered,
       paymentMethod: method,
       notes: note.trim() || undefined,
+      ticket,
       force,
       overrideSession
     });
     setBusy(false);
 
+    if (ticket && (result.code === 'ALREADY_PAID' || result.data?.replayed)) {
+      setTicketState('spent');
+      return;
+    }
     if (result.ok) {
       if (!result.data?.replayed) {
         printPaidReceipt(result.data || {}, {
@@ -298,7 +323,12 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
         </div>
 
         <div className="px-5 py-4 space-y-4">
-          {isPaid ? (
+          {ticket && (isPaid || ticketState !== 'open') ? (
+            <div role="alert" className="rounded-xl border border-[#445E77] bg-[#132A42] p-4 text-lg font-bold text-white">
+              {isPaid || ticketState === 'spent' ? 'This Ticket Was Already Cashed Out'
+                : ticketState === 'failed' ? 'Could Not Verify Ticket. Do Not Pay.' : 'Checking Payout Ticket'}
+            </div>
+          ) : isPaid ? (
             <>
               <div className="rounded-xl border border-[#1054AE]/30 bg-[#0C55C0]/10 px-4 py-3 space-y-2">
                 <p className="text-sm font-semibold text-[#F2F7FF]">Already Paid</p>

@@ -1,4 +1,8 @@
 {
+  "Invalid Payout Code": "Código De Pago No Válido",
+  "No Recorded Payout Matches This Receipt": "Ningún Pago Registrado Coincide Con Este Recibo",
+  "Scanned Payout": "Pago Escaneado",
+  "Close The Open Transaction Before Scanning A Payout": "Cierre La Transacción Abierta Antes De Escanear Un Pago",
   "Before Fee ($": "Antes de la comisión ($",
   "A Print Job": "Un Trabajo De Impresión",
   "Ahead In Line": "Antes En La Fila",
@@ -1098,6 +1102,9 @@
   "Already Have A Club Commander Account": "Ya Tienes Una Cuenta De Club Commander",
   "Already In This Squad": "Ya Está En Este Grupo",
   "Already On The First Level": "Ya Estás En El Primer Nivel",
+  "This Ticket Was Already Cashed Out": "Este boleto ya se cobró",
+  "Could Not Verify Ticket. Do Not Pay": "No se pudo verificar el boleto. No pague",
+  "Checking Payout Ticket": "Verificando boleto de pago",
   "Already Paid": "Ya Pagado",
   "Already Registered": "Ya Registrado",
   "Already Reviewed This Game": "Ya Reseñaste Este Juego",
