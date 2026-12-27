@@ -279,7 +279,7 @@ export default async function handler(req, res) {
     const [settingsRes, displaysRes, pushTableRes] = await Promise.all([
       sb
         .from('commander_venue_settings')
-        .select('venue_id, room_open, desk_customization, updated_at')
+        .select('venue_id, room_open, desk_customization, lan_print_bridge_secret_hash, updated_at')
         .eq('venue_id', venueId)
         .maybeSingle(),
       sb
@@ -355,6 +355,15 @@ export default async function handler(req, res) {
       tablets,
     });
 
+    const savedVlanPrinters = settingsRow?.desk_customization?.pos_print_settings?.savedVlanPrinters;
+    const lanPrintBridge = {
+      pairing_configured: Boolean(settingsRow?.lan_print_bridge_secret_hash),
+      daemon_url: 'http://127.0.0.1:18100',
+      download_path: '/downloads/commander-lan-print-bridge.mjs',
+      saved_lan_printers_count: Array.isArray(savedVlanPrinters) ? savedVlanPrinters.length : 0,
+      burn_in_checklist_path: 'docs/runbooks/first-room-device-checklist.md',
+    };
+
     const payload = {
       ok: true,
       checked_at: new Date(now).toISOString(),
@@ -365,6 +374,7 @@ export default async function handler(req, res) {
       staff_has_push: staffHasPush,
       caller_has_push: callerHasPush,
       staff_push_count: staffPushCount,
+      lan_print_bridge: lanPrintBridge,
       tablets,
       overall,
     };

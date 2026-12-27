@@ -1,12 +1,11 @@
 /**
- * Parse blind_structure from Supabase REST response.
+ * Parse blind_structure and payout_structure from Supabase REST response.
  *
- * Supabase returns JSONB columns as JSON *strings* (not parsed arrays) via
- * the REST / PostgREST API. This utility normalises the value so that every
- * consumer can safely iterate over an array of blind-level objects.
+ * Supabase returns JSONB columns as JSON strings or parsed arrays depending on
+ * transport. Also computes playing-level numbers skipping interleaved breaks.
  */
 
-function parseBlindStructure(raw) {
+export function parseBlindStructure(raw) {
   if (Array.isArray(raw) && raw.length > 0) return raw;
 
   if (typeof raw === 'string' && raw.length > 0) {
@@ -21,7 +20,7 @@ function parseBlindStructure(raw) {
   return [];
 }
 
-function parsePayoutStructure(raw) {
+export function parsePayoutStructure(raw) {
   if (Array.isArray(raw) && raw.length > 0) return raw;
 
   if (typeof raw === 'string' && raw.length > 0) {
@@ -36,5 +35,32 @@ function parsePayoutStructure(raw) {
   return [];
 }
 
-export { parseBlindStructure, parsePayoutStructure };
-export default { parseBlindStructure, parsePayoutStructure };
+// Registration counts playing levels and skips interleaved breaks.
+export function displayPlayLevelNumber(blindStructure, currentLevelIdx) {
+  const rows = parseBlindStructure(blindStructure);
+  const idx = Number(currentLevelIdx) || 0;
+  if (rows.length === 0) return idx + 1;
+  let playLevel = 0;
+  for (let i = 0; i <= idx && i < rows.length; i++) {
+    if (!rows[i]?.is_break) playLevel += 1;
+  }
+  return playLevel;
+}
+
+// Automatic seating and table consolidation share the configured registration
+// cutoff. A missing cutoff has no automatic promotion window.
+export function isWithinConfiguredRegistrationWindow(tournament) {
+  return Boolean(
+    tournament &&
+      tournament.late_registration_levels != null &&
+      displayPlayLevelNumber(tournament.blind_structure, tournament.current_level) <=
+        Number(tournament.late_registration_levels),
+  );
+}
+
+export default {
+  parseBlindStructure,
+  parsePayoutStructure,
+  displayPlayLevelNumber,
+  isWithinConfiguredRegistrationWindow,
+};

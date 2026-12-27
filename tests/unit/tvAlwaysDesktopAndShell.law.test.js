@@ -217,7 +217,10 @@ describe('TvDisplayShell Parity, Zero Direct-TV Chrome & Runtime Guards', () => 
     const gh = read('src/components/commander/shared/GlobalHeader.jsx');
     expect(gh).toMatch(/export default dynamic\(/);
 
-    const skew = read('src/lib/commander/versionSkew.js');
+    const skewRaw = read('src/lib/commander/versionSkew.js');
+    const skew = skewRaw.includes('@smarter-poker/commander-shared/lib/commander/versionSkew')
+      ? `${skewRaw}\n${read('vendor/commander-shared/src/lib/commander/versionSkew.js')}`
+      : skewRaw;
     expect(skew).toContain('disablePolling = false');
     expect(skew).toContain('if (!disablePolling)');
   });

@@ -15,7 +15,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
-const MIN_STREAM_DELAY_MINUTES = 5;
+const MIN_STREAM_DELAY_MINUTES = 15;
 const DEFAULT_STREAM_DELAY_MINUTES = 15;
 const MAX_STREAM_DELAY_MINUTES = 120;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -239,6 +239,32 @@ export default async function handler(req, res) {
       .maybeSingle();
 
     if (insertErr) throw insertErr;
+
+    // P2-11: Server-enforced 15-minute RFID broadcast time-lock buffer
+    if (tableId) {
+      const bufferHandNumber = handNumber !== null ? handNumber : Date.now();
+      const safeDelayMinutes = Math.max(MIN_STREAM_DELAY_MINUTES, delayMinutes);
+      const { error: bufferErr } = await supabase
+        .from('commander_stream_hand_buffer')
+        .upsert(
+          {
+            venue_id: venueId,
+            table_id: tableId,
+            hand_number: bufferHandNumber,
+            hole_cards: Array.isArray(rawSeats) ? rawSeats : [rawSeats],
+            board_cards: board,
+            pot_amount: potSize,
+            action_summary: actions,
+            delay_minutes: safeDelayMinutes,
+            hand_completed_at: nowIso,
+            release_not_before: embargoUntil,
+          },
+          { onConflict: 'venue_id,table_id,hand_number' },
+        );
+      if (bufferErr && String(bufferErr.code || '') !== '42P01') {
+        console.warn('[public/rfid-hand-ingest] stream hand buffer warning:', bufferErr.message || bufferErr);
+      }
+    }
 
     // Record live RFID table heartbeat timestamp on commander_venue_settings
     try {

@@ -29,6 +29,11 @@ function getSupabase() {
 const VALID_PRIORITIES = ['urgent', 'high', 'normal', 'low'];
 const DUPLICATE_WINDOW_MS = 30 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FLOOR_QUICK_ACTION_MAP = Object.freeze({
+  claim_call: { status: 'acknowledged', defaultResolution: null, label: 'Claimed Ruling' },
+  dispatch_runner: { status: 'en_route', defaultResolution: 'Runner Dispatched', label: 'Dispatched Runner' },
+  approve_move: { status: 'resolved', defaultResolution: 'Move Approved By Floor', label: 'Approved Table Move' },
+});
 
 // Auth: STAFF - requires valid staff session
 export const MAX_CALLED_BY = 80;
@@ -58,8 +63,8 @@ export default async function handler(req, res) {
       return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
     }
 
-    if (!['GET', 'POST', 'PUT'].includes(req.method)) {
-      res.setHeader('Allow', 'GET, POST, PUT');
+    if (!['GET', 'POST', 'PUT', 'PATCH'].includes(req.method)) {
+      res.setHeader('Allow', 'GET, POST, PUT, PATCH');
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
@@ -325,27 +330,106 @@ export default async function handler(req, res) {
         return res.status(201).json({ success: true, data });
       }
 
-      // PUT - Acknowledge, en_route, resolve, release (pending), or cancel
-      if (req.method === 'PUT') {
+      // PUT / PATCH - Acknowledge, en_route, resolve, release (pending), cancel, or wearable quick_action
+      if (req.method === 'PUT' || req.method === 'PATCH') {
         const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const quickActionKey = body.quick_action ? String(body.quick_action).trim().toLowerCase() : '';
+        let targetStatus = body.status;
+        let targetResolution = body.resolution;
+
+        if (req.method === 'PATCH' || quickActionKey) {
+          const mapped = FLOOR_QUICK_ACTION_MAP[quickActionKey];
+          if (!mapped) {
+            return res.status(400).json({
+              success: false,
+              error: 'Valid Quick Action (claim_call, dispatch_runner, Or approve_move) Is Required',
+            });
+          }
+          targetStatus = mapped.status;
+          if (!targetResolution && mapped.defaultResolution) {
+            targetResolution = mapped.defaultResolution;
+          }
+        }
+
         const moved = await transitionFloorCall(getSupabase(), {
-          staff: staffResult, id: body.id, status: body.status, resolution: body.resolution, undoToken: body.undo_token,
+          staff: staffResult,
+          id: body.id || body.call_id,
+          status: targetStatus,
+          resolution: targetResolution,
+          undoToken: body.undo_token,
         });
         if (moved.foreign) return denyCrossVenue(res, staffResult, moved.foreign, 'Floor Call');
         if (moved.refusal) return res.status(moved.refusal.status).json({ success: false, error: moved.refusal.message });
         const data = moved.call;
         const actorId = staffResult.id || staffResult.user_id || staffResult.linked_user_id || null;
+        const actorDisplayName = staffResult.display_name || staffResult.name || staffResult.role || 'Floor Staff';
+
+        if (quickActionKey && FLOOR_QUICK_ACTION_MAP[quickActionKey]) {
+          const actionMeta = FLOOR_QUICK_ACTION_MAP[quickActionKey];
+          try {
+            const { error: auditErr } = await getSupabase()
+              .from('commander_audit_logs')
+              .insert({
+                venue_id: scopedVenueId,
+                staff_id: UUID_RE.test(String(staffResult.id || '')) ? staffResult.id : null,
+                user_id: UUID_RE.test(String(staffResult.user_id || '')) ? staffResult.user_id : null,
+                actor_type: 'staff',
+                actor_name: actorDisplayName,
+                action: `floor_call_${quickActionKey}`,
+                action_category: 'table',
+                target_type: 'commander_floor_calls',
+                target_id: String(data.id),
+                target_name: data.table_number ? `Table ${data.table_number}` : 'Floor Call',
+                status: 'success',
+                metadata: {
+                  quick_action: quickActionKey,
+                  transitioned_to: targetStatus,
+                  table_number: data.table_number ?? null,
+                  resolution: data.resolution || null,
+                },
+              });
+            if (auditErr) {
+              console.warn('Floor call quick_action audit warning (non-critical):', auditErr.message || auditErr);
+            }
+          } catch (auditErr) {
+            console.warn('Floor call quick_action audit warning (non-critical):', auditErr?.message || auditErr);
+          }
+
+          try {
+            const { error: actErr } = await getSupabase()
+              .from('commander_activity_log')
+              .insert({
+                venue_id: scopedVenueId,
+                event_type: 'floor_call',
+                actor_id: UUID_RE.test(String(actorId || '')) ? String(actorId) : null,
+                actor_name: actorDisplayName,
+                table_number: data.table_number ?? null,
+                message: `${actionMeta.label} At Table ${data.table_number ?? '?'} By ${actorDisplayName}`,
+                detail: targetResolution || '',
+              });
+            if (actErr) {
+              console.warn('Floor call quick_action activity warning (non-critical):', actErr.message || actErr);
+            }
+          } catch (actErr) {
+            console.warn('Floor call quick_action activity warning (non-critical):', actErr?.message || actErr);
+          }
+        }
 
         const responderName = data.responded_by
           ? (actorId && String(data.responded_by) === String(actorId)
-            ? (staffResult.display_name || staffResult.name || staffResult.role || 'Floor Staff')
+            ? actorDisplayName
             : (UUID_RE.test(String(data.responded_by)) ? 'Floor Staff' : String(data.responded_by)))
           : null;
 
         return res.status(200).json({
           success: true,
+          ...(quickActionKey ? { quick_action: quickActionKey } : {}),
           ...(moved.undoToken ? { undo_token: moved.undoToken } : {}),
-          data: { ...data, responded_by_name: responderName },
+          data: {
+            ...data,
+            ...(quickActionKey ? { quick_action: quickActionKey } : {}),
+            responded_by_name: responderName,
+          },
         });
       }
     } catch (err) {

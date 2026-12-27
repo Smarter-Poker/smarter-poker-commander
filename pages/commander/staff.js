@@ -68,6 +68,10 @@ const StaffPasskeyManagerPanel = dynamic(
   () => import('../../src/components/commander/security/StaffPasskeyManagerPanel'),
   { ssr: false },
 );
+const StaffFlightSimulatorPanel = dynamic(
+  () => import('../../src/components/commander/staff/StaffFlightSimulatorPanel'),
+  { ssr: false },
+);
 
 const ID_TYPES = [
   { value: 'drivers_license', label: "Driver's License" },
@@ -685,6 +689,20 @@ export default function CommanderStaffPage() {
             />
           )}
 
+          {venueId && (
+            <StaffFlightSimulatorPanel
+              venueId={venueId}
+              currentStaff={currentStaff}
+              staffList={staffList}
+              canManageStaff={canManageStaff}
+              onStaffUpdated={() => {
+                fetchStaff();
+                broadcastChange('staff');
+              }}
+              onNotify={setToast}
+            />
+          )}
+
           {/* Visible Error Banner */}
           {error && (
             <div
@@ -809,6 +827,16 @@ export default function CommanderStaffPage() {
                               {isInactive && (
                                 <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#EF4444]/15 text-[#FCA5A5] border border-[#EF4444]/40">
                                   Inactive
+                                </span>
+                              )}
+                              {!isInactive && staff.training_only === true && (
+                                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#EF4444]/15 text-[#FCA5A5] border border-[#EF4444]/40">
+                                  Training-Only Lock
+                                </span>
+                              )}
+                              {!isInactive && !staff.training_only && staff.training_certified_at && (
+                                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#1054AE]/20 text-[#F2F7FF] border border-[#1054AE]/40">
+                                  Flight-Sim Certified
                                 </span>
                               )}
                             </div>
