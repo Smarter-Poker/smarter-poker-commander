@@ -319,6 +319,12 @@ async function hasVerifiedIdAndTinOnFile(supabase, {
   if (body.title31_verified === true) {
     return true;
   }
+  if (
+    body.ofac_cleared_by_manager === true
+    && String(body.ofac_clearance_reason || '').trim().length >= 8
+  ) {
+    return true;
+  }
 
   const cleanMemberId = normalizeMemberId(
     typeof memberId === 'string' ? memberId : (memberId == null ? '' : String(memberId)),

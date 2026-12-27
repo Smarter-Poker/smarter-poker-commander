@@ -188,7 +188,7 @@ export default function HandForHandBarrierCard({
               variant={thisTableDone ? 'secondary' : 'primary'}
               disabled={Boolean(busyAction) || thisTableDone}
               onClick={() => sendAction('table_hand_complete', tableNumber)}
-              style={{ minHeight: 40, padding: '0 12px', fontSize: 12, fontWeight: 700, gap: 6 }}
+              style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700, gap: 6 }}
             >
               <CheckCircle2 size={14} />
               {thisTableDone
@@ -203,7 +203,7 @@ export default function HandForHandBarrierCard({
               variant={state.hand_for_hand_active ? 'danger' : 'primary'}
               disabled={loading || Boolean(busyAction)}
               onClick={() => sendAction(state.hand_for_hand_active ? 'deactivate' : 'activate')}
-              style={{ minHeight: 40, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
+              style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
             >
               {state.hand_for_hand_active ? 'Deactivate Barrier' : 'Activate Hand-For-Hand'}
             </SatinButton>
@@ -213,7 +213,7 @@ export default function HandForHandBarrierCard({
             type="button"
             onClick={() => loadState(null)}
             aria-label="Refresh Hand-For-Hand Barrier"
-            style={{ minHeight: 40, width: 40, padding: 0 }}
+            style={{ minHeight: 44, minWidth: 44, padding: '0 12px' }}
           >
             <RefreshCw size={14} />
           </SatinButton>
@@ -231,25 +231,21 @@ export default function HandForHandBarrierCard({
           {state.active_tables.map((tNum) => {
             const done = state.completed_tables.map(Number).includes(Number(tNum));
             return (
-              <button
+              <SatinButton
                 key={tNum}
                 type="button"
+                variant={done ? 'primary' : 'secondary'}
                 disabled={!canManageDirector || done || Boolean(busyAction)}
                 onClick={() => canManageDirector && !done && sendAction('table_hand_complete', tNum)}
                 style={{
-                  height: 32,
-                  padding: '0 10px',
-                  borderRadius: 8,
-                  background: done ? 'rgba(16, 84, 174, 0.25)' : '#040D18',
-                  border: `1px solid ${done ? '#1054AE' : '#EF4444'}`,
-                  color: '#F2F7FF',
+                  minHeight: 44,
+                  padding: '0 12px',
                   fontSize: 11,
                   fontWeight: 800,
-                  cursor: canManageDirector && !done ? 'pointer' : 'default',
                 }}
               >
                 Table {tNum}: {done ? 'Hold Deal' : 'In Hand'}
-              </button>
+              </SatinButton>
             );
           })}
         </div>

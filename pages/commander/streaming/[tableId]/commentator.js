@@ -173,7 +173,7 @@ export default function DelayLockedCommentatorBooth() {
             <SatinButton
               type="button"
               onClick={() => loadBoothFeed(null)}
-              style={{ minHeight: 40, padding: '0 12px', fontSize: 12, fontWeight: 700, gap: 6 }}
+              style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700, gap: 6 }}
             >
               <RefreshCw size={14} /> Refresh Buffer
             </SatinButton>
@@ -236,24 +236,20 @@ export default function DelayLockedCommentatorBooth() {
                   {releasedHands.map((h) => {
                     const isSel = Number(activeHand?.hand_number) === Number(h.hand_number);
                     return (
-                      <button
+                      <SatinButton
                         key={h.hand_number}
                         type="button"
+                        variant={isSel ? 'primary' : 'secondary'}
                         onClick={() => setSelectedHandNumber(h.hand_number)}
                         style={{
-                          height: 34,
+                          minHeight: 44,
                           padding: '0 12px',
-                          borderRadius: 8,
-                          background: isSel ? '#1054AE' : '#132A42',
-                          border: `1px solid ${isSel ? '#F2F7FF' : '#445E77'}`,
-                          color: '#FFFFFF',
                           fontSize: 12,
                           fontWeight: 800,
-                          cursor: 'pointer',
                         }}
                       >
                         Hand #{h.hand_number}
-                      </button>
+                      </SatinButton>
                     );
                   })}
                 </div>

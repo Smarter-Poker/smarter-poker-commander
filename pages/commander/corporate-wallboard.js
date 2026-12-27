@@ -169,12 +169,12 @@ export default function CorporateCommandWallboardPage() {
           description="Multi-Property Corporate Command Wallboard."
           noindex={true}
         />
-        <main className="min-h-screen bg-[#0B1120] text-[#F2F7FF] font-sans">
+        <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
           <PageBar
             title="Corporate Command Wallboard"
             summary="Live Multi-Property Tables, Seated Occupancy, Waitlist Queue, 24-Hour Drop Velocity, Cage Variance, Duress & Structuring Alerts, And Cross-Venue Self-Exclusion Hits."
             status={`${asNumber(totals.property_count, properties.length)} Authorized Properties`}
-            className="bg-[#111827] border-b border-[#1E293B] px-4 py-2"
+            className="bg-[#0A1829] border-b border-[#445E77] px-4 py-2"
           >
             <div className="flex flex-wrap items-center gap-2 ml-auto">
               <SatinButton
@@ -195,7 +195,7 @@ export default function CorporateCommandWallboardPage() {
 
           <div className="max-w-7xl mx-auto px-4 py-5 space-y-5">
             {loading ? (
-              <SatinPanel depth="raised" className="py-16 flex items-center justify-center gap-2 bg-[#111827] border border-[#1E293B]">
+              <SatinPanel depth="raised" className="py-16 flex items-center justify-center gap-2 bg-[#0A1829] border border-[#445E77]">
                 <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
                 <span className="text-sm text-[#BDD0E2]">Loading Multi-Property Telemetry...</span>
               </SatinPanel>
@@ -259,7 +259,7 @@ export default function CorporateCommandWallboardPage() {
                   />
                 </section>
 
-                <div className="rounded-2xl bg-[#111827] border border-[#1E293B] p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="rounded-2xl bg-[#0A1829] border border-[#445E77] p-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-base font-bold text-[#F2F7FF]">Property Comparison Matrix</h2>
                     <p className="text-xs text-[#BDD0E2]">
@@ -293,20 +293,20 @@ export default function CorporateCommandWallboardPage() {
                 </div>
 
                 {filteredProperties.length === 0 ? (
-                  <div className="rounded-2xl bg-[#111827] border border-[#1E293B] p-10 text-center space-y-2">
+                  <div className="rounded-2xl bg-[#0A1829] border border-[#445E77] p-10 text-center space-y-2">
                     <Building2 className="w-10 h-10 text-[#BDD0E2] mx-auto" />
                     <p className="text-sm font-semibold text-[#F2F7FF]">No Matching Properties</p>
                     <p className="text-xs text-[#BDD0E2]">Select Another Filter View Above.</p>
                   </div>
                 ) : (
-                  <div className="rounded-2xl bg-[#111827] border border-[#1E293B] overflow-hidden">
+                  <div className="rounded-2xl bg-[#0A1829] border border-[#445E77] overflow-hidden">
                     <div className="overflow-x-auto">
                       <table
                         className="w-full text-left border-collapse"
                         data-testid="corporate-wallboard-comparison-table"
                       >
                         <thead>
-                          <tr className="bg-[#0B1120] border-b border-[#1E293B] text-xs font-semibold text-[#BDD0E2]">
+                          <tr className="bg-[#040D18] border-b border-[#445E77] text-xs font-semibold text-[#BDD0E2]">
                             <th className="py-3 px-4">Property</th>
                             <th className="py-3 px-3 text-right">Active Tables</th>
                             <th className="py-3 px-3 text-right">Seated Players</th>
@@ -318,7 +318,7 @@ export default function CorporateCommandWallboardPage() {
                             <th className="py-3 px-4 text-right">Exclusion Hits</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#1E293B] text-sm">
+                        <tbody className="divide-y divide-[#445E77] text-sm">
                           {filteredProperties.map((prop) => {
                             const hasVariance = asNumber(prop.cage_variance_alerts, 0) > 0;
                             const hasDuress = asNumber(prop.duress_and_structuring_alerts, 0) > 0;
@@ -328,7 +328,7 @@ export default function CorporateCommandWallboardPage() {
                               <tr
                                 key={prop.venue_id}
                                 data-testid={`wallboard-property-row-${prop.venue_id}`}
-                                className="hover:bg-[#1E293B]/40 transition-colors"
+                                className="hover:bg-[#0F2236] transition-colors"
                               >
                                 <td className="py-3.5 px-4">
                                   <div className="font-bold text-[#F2F7FF]">{prop.venue_name}</div>
@@ -391,7 +391,7 @@ export default function CorporateCommandWallboardPage() {
 
 function WallboardKpiCard({ label, value, sub, icon: Icon, alert = false }) {
   return (
-    <div className="rounded-2xl bg-[#111827] border border-[#1E293B] p-3.5 space-y-1 shadow-[0_8px_20px_rgba(0,0,0,0.45)]">
+    <div className="rounded-2xl bg-[#0A1829] border border-[#445E77] p-3.5 space-y-1 shadow-[0_8px_20px_rgba(0,0,0,0.45)]">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-[#BDD0E2]">{label}</span>
         <Icon className={`w-4 h-4 ${alert ? 'text-[#EF4444]' : 'text-[#0C55C0]'}`} />

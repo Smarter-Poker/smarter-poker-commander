@@ -272,13 +272,16 @@ async function fetchActiveTables(supabase, tournamentId, venueId = null) {
   )].sort((a, b) => a - b);
 
   if (activeTables.length === 0 && venueId != null) {
-    const { data: assigned } = await supabase
+    const { data: assigned, error: assignedErr } = await supabase
       .from('commander_tables')
       .select('table_number')
       .eq('venue_id', venueId)
       .eq('tournament_id', tournamentId)
       .eq('status', 'in_use')
       .limit(200);
+    if (assignedErr) {
+      console.warn('[tournaments/hand-for-hand] assigned tables lookup warning:', assignedErr.message || assignedErr);
+    }
     if (Array.isArray(assigned) && assigned.length > 0) {
       activeTables = [...new Set(
         assigned.map((t) => Number(t.table_number)).filter((n) => Number.isInteger(n) && n > 0)

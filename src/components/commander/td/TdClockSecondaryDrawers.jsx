@@ -49,7 +49,7 @@ export default function TdClockSecondaryDrawers({
               type="button"
               onClick={() => setTdaDrawerOpen(false)}
               aria-label="Close TDA Drawer"
-              className="p-1.5 rounded-lg text-[#A9BDD1]"
+              className="min-h-[44px] min-w-[44px] p-1.5 rounded-lg text-[#A9BDD1]"
             >
               <X className="w-4 h-4" />
             </SatinButton>
@@ -84,7 +84,7 @@ export default function TdClockSecondaryDrawers({
                 variant="secondary"
                 type="button"
                 onClick={() => addSeatPenalty('1-Orbit', 15 * 60)}
-                className="py-1.5 px-2 rounded-lg text-xs font-bold text-[#F2F7FF]"
+                className="min-h-[44px] py-1.5 px-2 rounded-lg text-xs font-bold text-[#F2F7FF]"
               >
                 1-Orbit
               </SatinButton>
@@ -92,7 +92,7 @@ export default function TdClockSecondaryDrawers({
                 variant="secondary"
                 type="button"
                 onClick={() => addSeatPenalty('10-Min', 10 * 60)}
-                className="py-1.5 px-2 rounded-lg text-xs font-bold text-[#F2F7FF]"
+                className="min-h-[44px] py-1.5 px-2 rounded-lg text-xs font-bold text-[#F2F7FF]"
               >
                 10-Min
               </SatinButton>
@@ -100,7 +100,7 @@ export default function TdClockSecondaryDrawers({
                 variant="danger"
                 type="button"
                 onClick={() => addSeatPenalty('20-Min', 20 * 60)}
-                className="py-1.5 px-2 rounded-lg text-xs font-bold text-white"
+                className="min-h-[44px] py-1.5 px-2 rounded-lg text-xs font-bold text-white"
               >
                 20-Min
               </SatinButton>
@@ -126,7 +126,7 @@ export default function TdClockSecondaryDrawers({
                             variant="secondary"
                             type="button"
                             onClick={() => togglePenaltyPause(p.id)}
-                            className="px-2 py-1 rounded text-[11px] font-semibold text-[#F2F7FF]"
+                            className="min-h-[44px] px-2 py-1 rounded text-[11px] font-semibold text-[#F2F7FF]"
                           >
                             {p.pausedRemainingSec != null ? 'Resume' : 'Pause'}
                           </SatinButton>
@@ -136,7 +136,7 @@ export default function TdClockSecondaryDrawers({
                           type="button"
                           onClick={() => removeSeatPenalty(p.id)}
                           aria-label="Remove Penalty Timer"
-                          className="px-2 py-1 rounded text-[11px] font-semibold text-[#9FB3C8]"
+                          className="min-h-[44px] px-2 py-1 rounded text-[11px] font-semibold text-[#9FB3C8]"
                         >
                           Clear
                         </SatinButton>
@@ -190,7 +190,7 @@ export default function TdClockSecondaryDrawers({
                   variant={shotClockPreset === sec ? 'primary' : 'secondary'}
                   key={sec}
                   onClick={() => { setShotClockPreset(sec); setShotClockRemaining(sec); setShotClockRunning(false); }}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold ${shotClockPreset === sec ? 'text-white' : 'text-[#9FB3C8]'}`}
+                  className={`min-h-[44px] px-2.5 py-1 rounded-lg text-xs font-bold ${shotClockPreset === sec ? 'text-white' : 'text-[#9FB3C8]'}`}
                 >
                   {sec}s
                 </SatinButton>

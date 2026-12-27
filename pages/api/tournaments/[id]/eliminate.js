@@ -695,11 +695,14 @@ export default async function handler(req, res) {
                 .eq('id', entry_id)
                 .eq('tournament_id', tournamentId);
               if (bustedZeroErr) {
-                await getSupabase()
+                const { error: bustedMetaFallbackErr } = await getSupabase()
                   .from('commander_tournament_entries')
                   .update({ metadata: claimedBustedMeta })
                   .eq('id', entry_id)
                   .eq('tournament_id', tournamentId);
+                if (bustedMetaFallbackErr) {
+                  console.warn('[eliminate.js] pko busted metadata fallback warning:', bustedMetaFallbackErr.message || bustedMetaFallbackErr);
+                }
               }
 
               bountiesCollected = 1;

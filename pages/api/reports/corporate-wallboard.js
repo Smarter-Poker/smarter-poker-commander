@@ -26,6 +26,7 @@ import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { evaluateTitle31DailyCash } from '../../../src/lib/commander/complianceGuard';
 import { evaluateMemberExclusionRecord } from '../../../src/lib/commander/selfExclusionGuard';
 
@@ -168,11 +169,12 @@ export default async function handler(req, res) {
     const now = new Date();
     const nowMs = now.getTime();
     const since24hIso = new Date(nowMs - 24 * 3600 * 1000).toISOString();
-    const since7dDateKey = new Date(nowMs - 7 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+    const since7dDateKey = businessDateKey(new Date(nowMs - 7 * 24 * 3600 * 1000));
 
     const [
       venuesRes,
       tablesRes,
+      tableSeatsRes,
       sessionsRes,
       waitlistRes,
       cash24hRes,
@@ -188,8 +190,14 @@ export default async function handler(req, res) {
         .limit(MAX_CORPORATE_PROPERTIES),
       sb
         .from('commander_tables')
-        .select('id, venue_id, status, occupied_seats, player_count, max_seats, mode')
+        .select('id, venue_id, status, max_seats, mode')
         .in('venue_id', targetVenueIds)
+        .limit(1000),
+      sb
+        .from('commander_table_seats')
+        .select('id, venue_id, status')
+        .in('venue_id', targetVenueIds)
+        .eq('status', 'occupied')
         .limit(1000),
       sb
         .from('commander_table_sessions')
@@ -255,6 +263,7 @@ export default async function handler(req, res) {
     };
 
     const tablesByVenue = groupByVenue(tablesRes?.data);
+    const tableSeatsByVenue = groupByVenue(tableSeatsRes?.data);
     const sessionsByVenue = groupByVenue(sessionsRes?.data);
     const waitlistByVenue = groupByVenue(waitlistRes?.data);
     const cashByVenue = groupByVenue(cash24hRes?.data);
@@ -269,10 +278,7 @@ export default async function handler(req, res) {
       const meta = venueMetaById.get(vid) || {};
       const vTables = tablesByVenue.get(vid) || [];
       const activeTableRows = vTables.filter((t) => String(t?.status || '').toLowerCase() === 'in_use');
-      const tableOccupiedSeats = activeTableRows.reduce(
-        (s, t) => s + Math.max(0, Number(t?.occupied_seats ?? t?.player_count) || 0),
-        0,
-      );
+      const tableOccupiedSeats = (tableSeatsByVenue.get(vid) || []).length;
       const activeSessionsCount = (sessionsByVenue.get(vid) || []).length;
       const seatedPlayers = Math.max(activeSessionsCount, tableOccupiedSeats);
       const waitingListCount = (waitlistByVenue.get(vid) || []).length;

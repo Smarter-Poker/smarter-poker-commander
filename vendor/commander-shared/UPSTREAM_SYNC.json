@@ -3,7 +3,7 @@
   "repository": "Smarter-Poker/commander-shared",
   "base": "6c8e98c1b4bd8de9b632b0ab21cad1f00bd2ab68",
   "files": {
-    "components/club-buttons/club-buttons.css": "705c113900176b5bb7c8458437b30f8b4fccbdc1",
+    "components/club-buttons/club-buttons.css": "42c871eac687ed02012cb4850e464d515ad81103",
     "components/club-buttons/ClubButtons.jsx": "705c113900176b5bb7c8458437b30f8b4fccbdc1",
     "components/club-buttons/index.js": "705c113900176b5bb7c8458437b30f8b4fccbdc1",
     "components/commander/admin/ArenaLedger.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
@@ -45,7 +45,7 @@
     "components/commander/shared/AccountSwitcher.jsx": "e84aaff5cf64cafc3b77d26598c45f34b5a85bd2",
     "components/commander/shared/CommanderEffectsProvider.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/shared/CommanderErrorBoundary.jsx": "72f89ea06f5782c6105ca9a9f26e7ba16d24bec3",
-    "components/commander/shared/CommanderLayout.jsx": "705c113900176b5bb7c8458437b30f8b4fccbdc1",
+    "components/commander/shared/CommanderLayout.jsx": "42c871eac687ed02012cb4850e464d515ad81103",
     "components/commander/shared/ConfirmModal.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/shared/ConnectionPill.jsx": "72f89ea06f5782c6105ca9a9f26e7ba16d24bec3",
     "components/commander/shared/DealerTicker.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",

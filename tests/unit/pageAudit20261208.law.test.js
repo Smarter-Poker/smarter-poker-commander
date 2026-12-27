@@ -61,7 +61,7 @@ describe('screens show the real room name', () => {
   });
 
   it('useClubBranding no longer reads fields that never exist', () => {
-    const src = read('src/lib/commander/useClubBranding.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    const src = read('vendor/commander-shared/src/lib/commander/useClubBranding.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     expect(src).not.toMatch(/staff\.venue_name/);
     expect(src).not.toMatch(/json\.data\.venue_name/);
     expect(src).toMatch(/club_name:/);

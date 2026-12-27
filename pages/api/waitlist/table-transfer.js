@@ -268,12 +268,15 @@ export default async function handler(req, res) {
       const userIdStr = String(caller.user.id);
       let memberIdSet = new Set();
       try {
-        const { data: memberRows } = await supabase
+        const { data: memberRows, error: memberRowsErr } = await supabase
           .from('commander_members')
           .select('id')
           .eq('venue_id', venueId)
           .eq('user_id', userIdStr)
           .limit(5);
+        if (memberRowsErr) {
+          console.warn('[waitlist/table-transfer] player member lookup warning:', memberRowsErr.message || memberRowsErr);
+        }
         for (const m of Array.isArray(memberRows) ? memberRows : []) {
           if (m?.id) memberIdSet.add(String(m.id));
         }
@@ -382,12 +385,15 @@ export default async function handler(req, res) {
       resolvedPlayerId = safeUuidOrNull(caller.user.id);
 
       try {
-        const { data: memberRow } = await supabase
+        const { data: memberRow, error: memberRowErr } = await supabase
           .from('commander_members')
           .select('id, first_name, last_name')
           .eq('venue_id', venueId)
           .eq('user_id', String(caller.user.id))
           .maybeSingle();
+        if (memberRowErr) {
+          console.warn('[waitlist/table-transfer] member profile lookup warning:', memberRowErr.message || memberRowErr);
+        }
         if (memberRow) {
           resolvedMemberId = safeUuidOrNull(memberRow.id) || resolvedMemberId;
           const fullName = `${memberRow.first_name || ''} ${memberRow.last_name || ''}`.trim();

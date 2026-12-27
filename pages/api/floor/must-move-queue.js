@@ -20,6 +20,10 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { emitServerVenuePulse } from '../../../src/lib/commander/venueRealtimePulse';
+import {
+  releaseGameSeatForTableSeat,
+  occupyGameSeatForTableSeat,
+} from '../../../src/lib/commander/tableSeatMirror';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -405,11 +409,14 @@ export default async function handler(req, res) {
 
       if (!Number.isInteger(mainTableNumber) || mainTableNumber <= 0) {
         const tableIdsToLookup = [targetEntry.main_table_id, targetEntry.feeder_table_id].filter(Boolean);
-        const { data: tableRows } = await supabase
+        const { data: tableRows, error: tableRowsErr } = await supabase
           .from('commander_tables')
           .select('id, table_number')
           .eq('venue_id', venueId)
           .in('id', tableIdsToLookup);
+        if (tableRowsErr) {
+          console.warn('[floor/must-move-queue] table number lookup warning:', tableRowsErr.message || tableRowsErr);
+        }
 
         for (const t of Array.isArray(tableRows) ? tableRows : []) {
           if (String(t.id) === String(targetEntry.main_table_id)) {
@@ -427,7 +434,8 @@ export default async function handler(req, res) {
         Number.isInteger(Number(targetEntry.feeder_seat_number)) &&
         Number(targetEntry.feeder_seat_number) > 0
       ) {
-        await supabase
+        const feederSeatNum = Number(targetEntry.feeder_seat_number);
+        const { error: clearFeederErr } = await supabase
           .from('commander_table_seats')
           .update({
             status: 'empty',
@@ -436,7 +444,21 @@ export default async function handler(req, res) {
           })
           .eq('venue_id', venueId)
           .eq('table_number', feederTableNumber)
-          .eq('seat_number', Number(targetEntry.feeder_seat_number));
+          .eq('seat_number', feederSeatNum);
+        if (clearFeederErr) {
+          console.warn('[floor/must-move-queue] clear feeder seat warning:', clearFeederErr.message || clearFeederErr);
+        }
+        try {
+          await releaseGameSeatForTableSeat(supabase, {
+            venueId,
+            tableNumber: feederTableNumber,
+            seatNumber: feederSeatNum,
+            memberId: targetEntry.member_id || null,
+            moving: true,
+          });
+        } catch (mirrorReleaseErr) {
+          console.warn('[floor/must-move-queue] mirror release warning:', mirrorReleaseErr?.message || mirrorReleaseErr);
+        }
       }
 
       if (Number.isInteger(mainTableNumber) && mainTableNumber > 0) {
@@ -456,6 +478,20 @@ export default async function handler(req, res) {
           .maybeSingle();
         if (!seatErr) {
           seatedRecord = upsertedSeat || seatPayload;
+          try {
+            await occupyGameSeatForTableSeat(supabase, {
+              venueId,
+              tableNumber: mainTableNumber,
+              seatNumber: targetSeatNumber,
+              player: {
+                player_id: targetEntry.player_id || null,
+                player_name: targetEntry.player_name,
+              },
+              seatedAt: nowIso,
+            });
+          } catch (mirrorOccupyErr) {
+            console.warn('[floor/must-move-queue] mirror occupy warning:', mirrorOccupyErr?.message || mirrorOccupyErr);
+          }
         }
       }
     }

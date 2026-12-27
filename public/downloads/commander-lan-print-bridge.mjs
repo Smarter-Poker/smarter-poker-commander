@@ -271,6 +271,7 @@ export function generateServiceManifest({
     'After=network.target',
     '',
     '[Service]',
+    'SyslogIdentifier=commander-print-bridge',
     `Environment=COMMANDER_BRIDGE_HOST=${BRIDGE_HOST}`,
     `Environment=COMMANDER_BRIDGE_PORT=${safePort}`,
     `ExecStart="${nodePath}" "${scriptPath}"`,

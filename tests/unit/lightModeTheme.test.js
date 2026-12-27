@@ -264,7 +264,7 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     expect(bridge).toContain("routeKind === 'public'");
     expect(bridge).not.toContain("routeKind === 'kiosk'");
 
-    const branding = read('src/lib/commander/useClubBranding.js');
+    const branding = read('vendor/commander-shared/src/lib/commander/useClubBranding.js');
     expect(branding).toContain('writeCachedVenueTheme');
 
     const settingsPage = read('pages/commander/settings.js');
@@ -341,7 +341,7 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     expect(bridge).toContain('__SP_THEME_DIAGNOSTICS__');
     expect(bridge).toContain('my_theme_preference');
 
-    const branding = read('src/lib/commander/useClubBranding.js');
+    const branding = read('vendor/commander-shared/src/lib/commander/useClubBranding.js');
     expect(branding).toContain("new BroadcastChannel('commander-sync')");
 
     const dispConfigApi = read('pages/api/displays/[deviceId]/config.js');

@@ -424,9 +424,10 @@ export default function TabletDisplay() {
     const [error, setError] = useState(null);
     const [loadError, setLoadError] = useState(null);
     const [now, setNow] = useClientNow({ asNumber: true });
-    const [lastInteractionMs, setLastInteractionMs] = useState(() => Date.now());
+    const [lastInteractionMs, setLastInteractionMs] = useState(0);
     useEffect(() => {
         if (typeof window === 'undefined') return undefined;
+        setLastInteractionMs(Date.now());
         const markInteraction = () => setLastInteractionMs(Date.now());
         window.addEventListener('pointerdown', markInteraction, { capture: true, passive: true });
         window.addEventListener('touchstart', markInteraction, { capture: true, passive: true });
@@ -441,7 +442,7 @@ export default function TabletDisplay() {
         seatedCount: asArray(data?.players).length,
         tableStatus: data?.table?.status || '',
         lastInteractionMs,
-        nowMs: now || Date.now(),
+        nowMs: now || 0,
     });
     const lastFetchAt = useRef(0);
     const dataSequence = useRef(0);

@@ -3049,6 +3049,7 @@ export default function TDClock() {
                 shotClockFleetEnabled={toolSwitches.isOn('shot_clock_fleet')}
                 actionLoading={actionLoading}
                 clockAction={clockAction}
+                fleetShotClockActivateAction="fleet_shot_clock_activate"
               />
             )}
 

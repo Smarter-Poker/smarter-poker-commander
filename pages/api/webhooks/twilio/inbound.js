@@ -535,9 +535,12 @@ export default async function handler(req, res) {
     const completeAndSendTwiml = async (message) => {
       if (messageSid && typeof supabase?.rpc === 'function') {
         try {
-          await supabase.rpc('commander_complete_webhook_event', {
+          const { error: completeErr } = await supabase.rpc('commander_complete_webhook_event', {
             p_event_key: `twilio_inbound:${messageSid}`,
           });
+          if (completeErr) {
+            console.warn('[webhooks/twilio/inbound] complete claim warning:', completeErr.message || completeErr);
+          }
         } catch {
           // Best-effort completion marker; lease record already prevents duplicate claim
         }

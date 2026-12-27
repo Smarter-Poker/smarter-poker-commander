@@ -260,7 +260,7 @@ export default function MustMoveChainPanel({
             type="button"
             variant="primary"
             onClick={() => setShowAddForm((prev) => !prev)}
-            style={{ minHeight: 38, padding: '0 12px', fontSize: 12, fontWeight: 700, gap: 5 }}
+            style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700, gap: 5 }}
           >
             <Plus size={14} /> Add To Chain
           </SatinButton>
@@ -268,7 +268,7 @@ export default function MustMoveChainPanel({
             type="button"
             onClick={() => loadQueue(null)}
             aria-label="Refresh Must-Move Chain"
-            style={{ minHeight: 38, padding: '0 10px', fontSize: 12 }}
+            style={{ minHeight: 44, padding: '0 12px', fontSize: 12 }}
           >
             <RefreshCw size={14} />
           </SatinButton>
@@ -277,7 +277,7 @@ export default function MustMoveChainPanel({
               type="button"
               onClick={onClose}
               aria-label="Close Must-Move Chain"
-              style={{ minHeight: 38, width: 38, padding: 0 }}
+              style={{ minHeight: 44, minWidth: 44, padding: '0 12px' }}
             >
               <X size={15} />
             </SatinButton>
@@ -381,7 +381,7 @@ export default function MustMoveChainPanel({
             type="submit"
             variant="primary"
             disabled={busyId === 'enqueue'}
-            style={{ minHeight: 40, fontSize: 12, fontWeight: 700 }}
+            style={{ minHeight: 44, fontSize: 12, fontWeight: 700 }}
           >
             {busyId === 'enqueue' ? 'Saving...' : 'Enqueue Player'}
           </SatinButton>
@@ -482,7 +482,7 @@ export default function MustMoveChainPanel({
                             type="button"
                             disabled={Boolean(busyId)}
                             onClick={() => handleAction(entry, 'call_next')}
-                            style={{ minHeight: 36, padding: '0 10px', fontSize: 11, fontWeight: 700, gap: 4 }}
+                            style={{ minHeight: 44, padding: '0 10px', fontSize: 11, fontWeight: 700, gap: 4 }}
                           >
                             <Bell size={12} /> Call Next
                           </SatinButton>
@@ -492,7 +492,7 @@ export default function MustMoveChainPanel({
                           variant="primary"
                           disabled={Boolean(busyId)}
                           onClick={() => handleAction(entry, 'complete_move')}
-                          style={{ minHeight: 36, padding: '0 10px', fontSize: 11, fontWeight: 700, gap: 4 }}
+                          style={{ minHeight: 44, padding: '0 10px', fontSize: 11, fontWeight: 700, gap: 4 }}
                         >
                           <Check size={12} /> Complete Move
                         </SatinButton>
@@ -502,7 +502,7 @@ export default function MustMoveChainPanel({
                       type="button"
                       disabled={Boolean(busyId)}
                       onClick={() => handleAction(entry, 'exempt')}
-                      style={{ minHeight: 36, padding: '0 10px', fontSize: 11, fontWeight: 700, gap: 4 }}
+                      style={{ minHeight: 44, padding: '0 10px', fontSize: 11, fontWeight: 700, gap: 4 }}
                     >
                       <ShieldCheck size={12} /> Exempt
                     </SatinButton>
@@ -511,7 +511,7 @@ export default function MustMoveChainPanel({
                       variant="danger"
                       disabled={Boolean(busyId)}
                       onClick={() => handleAction(entry, 'cancel')}
-                      style={{ minHeight: 36, padding: '0 10px', fontSize: 11, fontWeight: 700 }}
+                      style={{ minHeight: 44, padding: '0 10px', fontSize: 11, fontWeight: 700 }}
                     >
                       Cancel
                     </SatinButton>

@@ -26,6 +26,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { verifyProbeTicket } from '../../../src/lib/probe/ticket';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { computeWaitlistEta } from '../../../src/lib/commander/waitlistEtaEngine';
 import { evaluateJurisdictionGameCompliance } from '../../../src/lib/commander/jurisdictionCompliance';
 import { tournamentMoney } from '../../../src/lib/commander/tournamentMoney';
@@ -482,6 +483,8 @@ export default async function handler(req, res) {
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
       });
     }
+
+    if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     const auth = verifyCanaryAuth(req);
     if (!auth.ok) {
