@@ -1775,6 +1775,7 @@ export function Wave5ReportsOwnerPnlPanel({
  * 5. WAVE 5 RESULTS MEDIA EXPORT PANEL (pages/commander/td/[tournamentId]/results.js)
  * ═══════════════════════════════════════════════════════════════════════════ */
 export function Wave5ResultsMediaExportPanel({
+  payoutData,
   tournamentId,
   tournament = {},
   entries = [],
@@ -1799,15 +1800,17 @@ export function Wave5ResultsMediaExportPanel({
   }, [tournament?.actual_start, tournament?.scheduled_start, tournament?.completed_at, tournament?.ended_at, tournament?.blind_structure]);
 
   const mediaPack = useMemo(
-    () => buildWinnerPressAndSocialPack({
+    () => tournament?.status === 'completed' &&
+      asArray(entries).some(entry => Number(entry.finish_position) === 1) &&
+      buildWinnerPressAndSocialPack({
       tournamentName: tournament?.name || 'Tournament',
       venueName,
-      totalEntries: Number(tournament?.total_entries) || asArray(entries).length,
-      prizePool: Number(tournament?.prize_pool) || 0,
+      totalEntries: Number(payoutData?.total_entries ?? tournament?.total_entries ?? tournament?.current_entries) || asArray(entries).length,
+      prizePool: Number(payoutData?.prize_pool ?? tournament?.actual_prizepool ?? tournament?.prize_pool) || 0,
       durationMinutes: computedDurationMinutes,
       payouts: asArray(entries),
     }),
-    [tournament, venueName, entries, computedDurationMinutes]
+    [tournament, venueName, entries, computedDurationMinutes, payoutData]
   );
 
   const safeId = String(tournamentId || 'event').replace(/[^a-zA-Z0-9_-]/g, '');
@@ -1853,13 +1856,13 @@ export function Wave5ResultsMediaExportPanel({
           <SatinButton className="text-xs" size="sm" variant="secondary" onClick={handleDownloadGpiJson}>
             <Download className="w-3.5 h-3.5" /> GPI JSON
           </SatinButton>
-          <SatinButton className="text-xs" size="sm" variant="secondary" onClick={handleDownloadMediaPack}>
+          <SatinButton className="text-xs" size="sm" variant="secondary" disabled={!mediaPack} onClick={handleDownloadMediaPack}>
             <Share2 className="w-3.5 h-3.5" /> Media Pack JSON
           </SatinButton>
         </div>
       </div>
 
-      <div className="p-3 rounded-lg bg-[#0A1829] border border-[#1E3A5F] space-y-2">
+      {mediaPack && <div className="p-3 rounded-lg bg-[#0A1829] border border-[#1E3A5F] space-y-2">
         <p className="text-xs font-bold text-[#F2F7FF]">{mediaPack.headline}</p>
         <p className="text-xs text-[#A9BDD1]">{mediaPack.press_release_text}</p>
         <div className="flex items-center gap-2 flex-wrap pt-1">
@@ -1870,7 +1873,7 @@ export function Wave5ResultsMediaExportPanel({
             <Copy className="w-3.5 h-3.5" /> Copy Social Caption
           </SatinButton>
         </div>
-      </div>
+      </div>}
     </section>
   );
 }

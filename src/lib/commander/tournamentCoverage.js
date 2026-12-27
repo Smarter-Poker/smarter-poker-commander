@@ -19,7 +19,9 @@ export function coveragePost(t, entries, media, key) {
     embargoMinutes: Math.max(15, Number(t.settings?.stream_delay_minutes) || 0),
   });
   const photos = updates.map(m => publicTournamentPhotoUrl(m.share_card_meta?.photo_url, t)).filter(Boolean);
-  const notes = updates.map(m => ({ at: m.created_at, text: m.body_markdown || m.headline }));
+  const notes = updates.map(m => ({ at: m.created_at, text: ['Tournament Update', 'Tournament Photo'].includes(m.headline)
+    ? m.body_markdown || m.headline
+    : [m.headline, m.body_markdown].filter(Boolean).join('\n') }));
   const desk = t.settings?.wave8_state?.media_updates;
   if (Array.isArray(desk)) for (const m of desk) {
     if (m?.public_visible === true) notes.push({ at: m.created_at, text: redactMediaPiiText([m.headline, m.body].filter(Boolean).join(' ')) });
@@ -43,8 +45,13 @@ export function coveragePost(t, entries, media, key) {
     if (leaders.length) lines.push('Top Stacks', ...leaders.map(e =>
       (isEntryPrivacyOptOut(e) ? 'Anonymous Player' : recapName(e)) + ' • ' + Number(e.current_chips).toLocaleString('en-US')));
   }
-  lines.push('https://commander.smarter.poker/commander/tournaments/' + t.id + '/public');
+  const publicUrl = 'https://commander.smarter.poker/commander/tournaments/' + t.id + '/public';
+  lines.push(publicUrl);
   return {
+    link_preview: {
+      url: 'https://smarter.poker/commander/tournaments/' + t.id + '/public', title: 'Read Full Tournament Coverage', siteName: 'Club Commander',
+      description: redactMediaPiiText(t.name) + (done ? ' | Stories, Photos And Final Standings' : ' | Live Updates, Photos And Chip Counts'),
+    },
     content: lines.join('\n'), media_urls: [...new Set(photos)].slice(0, 20),
     metadata: { tournament_id: t.id, publication_key: key, post_kind: 'results', status: t.status,
       auto_synced: true, actual_prizepool: r.pool, total_entries: r.entries, players: r.players,
