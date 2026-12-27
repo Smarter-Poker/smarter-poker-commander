@@ -2430,32 +2430,18 @@ export default function MembersPage() {
                                 </div>
                               </div>
                             </div>
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <SatinButton
-                                variant="secondary"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setWalletPrefsMember(m);
-                                }}
-                                className="min-h-[44px] px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
-                                aria-label={`Wallet Pass And Seat Preferences For ${memberName}`}
-                              >
-                                Wallet Pass &amp; Seat Prefs
-                              </SatinButton>
-                              <SatinButton
-                                variant="secondary"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openMemberProfile(m, e);
-                                }}
-                                className="gap-1 px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
-                                aria-label={`Full Profile For ${memberName}`}
-                              >
-                                Full Profile <ChevronDown className="w-3.5 h-3.5 -rotate-90" />
-                              </SatinButton>
-                            </div>
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openMemberProfile(m, e);
+                              }}
+                              className="gap-1 px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
+                              aria-label={`Full Profile For ${memberName}`}
+                            >
+                              Full Profile <ChevronDown className="w-3.5 h-3.5 -rotate-90" />
+                            </SatinButton>
                           </div>
 
                           <div className="cmd-member-balances">
@@ -2475,6 +2461,21 @@ export default function MembersPage() {
                                 <DollarSign className="w-3 h-3" aria-hidden="true" />{Number(compBal).toFixed(2)}
                               </div>
                             </div>
+                          </div>
+
+                          <div className="mt-2 flex justify-end">
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setWalletPrefsMember(m);
+                              }}
+                              className="min-h-[44px] px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
+                              aria-label={`Wallet Pass And Seat Preferences For ${memberName}`}
+                            >
+                              Wallet Pass &amp; Seat Prefs
+                            </SatinButton>
                           </div>
                         </div>
                       );
