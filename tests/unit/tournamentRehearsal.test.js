@@ -51,7 +51,10 @@ afterAll(() => { console.log(`\n[tournament-rehearsal] single-day event\n${log.s
 function seedSingleDay() {
   const db = resetWithExtras({
     commander_staff: [MANAGER],
-    poker_venues: [{ id: VENUE, timezone: 'America/Chicago' }],
+    poker_venues: [{ id: VENUE, timezone: 'America/Chicago', social_hub_page_id: 'practice' }],
+    social_pages: [{ id:'practice', owner_id:'club', linked_venue_id:String(VENUE), is_public:true }],
+    social_page_posts: [],
+    commander_tournament_media_updates: [],
     commander_venue_settings: [{ venue_id: VENUE, room_open: true, desk_customization: {} }],
     commander_tables: [1, 2].map((n) => ({ id: `rt-${n}`, venue_id: VENUE, table_number: n, max_seats: 9, status: 'available', mode: 'cash' })),
     commander_tournaments: [{
@@ -123,6 +126,10 @@ describe('tournament rehearsal: a paid one-day event plays to a winner with ever
       expect(event.current_level).toBe(1);
     });
 
+    const posts = db.tables.social_page_posts;
+    expect(posts).toHaveLength(1);
+    const originalPost = posts[0].id;
+    expect(originalPost).toBeTruthy();
     await log.step('Late-register a tenth player', async () => {
       await send(register, { query: q, body: { player_name: 'Rehearsal Late Player', payment_method: 'cash' } });
       expect(entries()).toHaveLength(10);
@@ -168,6 +175,12 @@ describe('tournament rehearsal: a paid one-day event plays to a winner with ever
       const places = entries().map((e) => e.finish_position).filter((p) => p != null).sort((a, b) => a - b);
       expect(places).toEqual(Array.from({ length: 10 }, (_, i) => i + 1));
       expect(event.status).toBe('completed');
+      expect(posts).toHaveLength(1);
+      expect(posts[0]).toMatchObject({ id: originalPost, metadata: {
+        status:'completed', players:10, total_entries:11, places_paid:3,
+        first_prize:expectedPool * 0.5, actual_prizepool:expectedPool,
+      } });
+      expect(posts[0].content).toContain('Official Results');
     });
 
     await log.step('Payouts: busting into the money recorded 50 / 30 / 20 of the pool, nothing more', async () => {

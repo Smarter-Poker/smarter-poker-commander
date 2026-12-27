@@ -23,6 +23,24 @@ export function denyNonDirector(res, staff) {
   return true;
 }
 
+// Publication is a named staff duty. Neither a paired device nor the synthetic
+// manager role on tournament integration keys represents a human reporter.
+// The club's TD staff run the media desk. Never infer this from tablet access
+// or broad permission overrides (even "all" on a dealer record).
+export function canPublishTournamentMedia(staff) {
+  return isTournamentDirector(staff) && !staff.is_api_key;
+}
+
+export function denyTournamentMediaWrite(req, res, staff) {
+  const paired = Object.keys(req?.headers || {}).some(key => key.toLowerCase() === 'x-device-credential');
+  if (!paired && canPublishTournamentMedia(staff)) return false;
+  res.status(403).json({
+    success: false,
+    error: { code: 'FORBIDDEN', message: 'Tournament Media Requires Director Access' },
+  });
+  return true;
+}
+
 // The dealer and floor tablets share move and chip-count handlers with Director.
 export function denyTableStaff(res, staff) {
   if (staff?.role && canRoleAccessRoute(staff.role, '/commander/table-tablets')) return false;

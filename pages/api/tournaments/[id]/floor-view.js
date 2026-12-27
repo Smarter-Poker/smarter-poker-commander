@@ -1,6 +1,8 @@
 import { rebuyPrice } from '../../../../src/lib/commander/rebuyPrice';
 import { buyBackWindows } from '../../../../src/lib/commander/liveTournaments';
 import { dealerStrings } from '../../../../src/lib/commander/dealerStrings';
+import { CASHIER_VIEW_ROLES, hasRole } from '../../../../src/lib/commander/roleGuard';
+import { isEntryPayoutPaid } from '../../../../src/lib/commander/floorCageRadarEntries';
 import { withChipsIssued } from '../../../../src/lib/commander/chipsIssued';
 import { lateRegistrationIsOpen } from '../../../../src/lib/commander/registrationWindow';
 import { clockMysteryInventory } from '../../../../src/lib/commander/clockMysteryInventory';
@@ -722,6 +724,7 @@ export default async function handler(req, res) {
       const alternatePositions = new Map(alternateQueue.map((e, i) => [e.id, i + 1]));
 
       // Full entries list for the Players tab, ALL statuses (staff only).
+      const canReadPayments = !isDeviceCaller && hasRole(caller.staff, CASHIER_VIEW_ROLES);
       const buildEntryRows = (rows) => rows.map(e => {
         const ver = extractEntryVerificationFields(e);
         const wave4 = extractWave4SeatFlags(e);
@@ -747,6 +750,12 @@ export default async function handler(req, res) {
             finish_position: e.finish_position,
             eliminated_at: e.eliminated_at,
             payout_amount: e.payout_amount,
+            // Never expose employee IDs or a payment timestamp on the floor.
+            ...(canReadPayments ? {
+              payout_paid: isEntryPayoutPaid(e),
+              payout_voided: e.payout_status === 'voided',
+              seat_award: Boolean(e.metadata?.won_seat || e.metadata?.satellite_seat_awarded),
+            } : {}),
             registered_at: e.registered_at || e.created_at,
             queue_position: alternatePositions.get(e.id),
             ...(e.status === 'alternate' ? { seat_paid: isTableSeatPaid(e, tournament) } : {}),
@@ -920,6 +929,12 @@ export default async function handler(req, res) {
             bounty_per_entry: bountyPerEntry,
             total_chips: totalChips,
             total_chips_in_play: chipsInPlay,
+            // withChipsIssued returns the original stored row when the independent
+            // issue history is unavailable. Its fallback is not a reconciliation.
+            ...(!isDeviceCaller ? {
+              issued_chips: tournament !== storedTournament ? chipsInPlay : null,
+              payment_status_visible: canReadPayments,
+            } : {}),
             average_stack: avgStack,
             tables_active: tableNumbers.length,
             late_reg_open: lateRegOpen,

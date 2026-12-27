@@ -188,7 +188,10 @@ describe('Wave 4 End-to-End Source Wiring Verification', () => {
     expect(readSrc('pages/commander/td/[tournamentId]/results.js')).toContain('Wave4TdOperationsPanels');
     expect(readSrc('pages/commander/td/[tournamentId]/register.js')).toContain('evaluateFreerollQualification');
     expect(readSrc('pages/commander/td/[tournamentId]/chips.js')).toContain('bag_photo_proof');
-    expect(readSrc('src/components/commander/tablets/TabletFleetPanels.jsx')).toContain('tag_feature_moment');
+    for (const page of ['src/components/commander/tablets/TabletFleetPanels.jsx','pages/commander/dealer/[tableNumber].js']) {
+      expect(readSrc(page)).not.toMatch(/tag_feature_moment|publish_media_update|Tag Moment|media-feed|sync-tournament-to-club/);
+    }
+    expect(readSrc('src/components/commander/td/Wave8TdOperationsPanels.jsx')).toContain('publish_media_update');
     expect(readSrc('pages/commander/dealer/[tableNumber].js')).toContain('dealer-bag-photo-proof');
     expect(readSrc('pages/commander/displays/stream-overlay.js')).toContain('mystery-vault');
     expect(readSrc('src/components/commander/streaming/TournamentOverlayFeedPanel.jsx')).toContain('obs-widget-row-');

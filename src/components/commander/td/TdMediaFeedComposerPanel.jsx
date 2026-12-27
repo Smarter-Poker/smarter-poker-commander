@@ -22,6 +22,8 @@ import {
   Clock,
 } from 'lucide-react';
 import { SatinPanel, SatinButton, SatinChip, SatinBadge } from '../shared/Satin';
+import { canPublishTournamentMedia } from '../../../lib/commander/tournamentRoles';
+import { getStaffData } from '../../../lib/commander/clientAuth';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
 import {
@@ -41,7 +43,11 @@ const UPDATE_TYPE_LABELS = Object.freeze({
   rfid_feature_hand: 'RFID Feature Hand',
 });
 
-export default function TdMediaFeedComposerPanel({
+export default function TdMediaFeedComposerPanel(props) {
+  return canPublishTournamentMedia(getStaffData()) ? <MediaComposer {...props} /> : null;
+}
+
+function MediaComposer({
   tournamentId,
   tournament = null,
   venueName = '',

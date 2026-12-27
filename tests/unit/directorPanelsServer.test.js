@@ -19,6 +19,7 @@ const clock = await load('../../pages/api/tournaments/[id]/clock');
 const seatDraw = await load('../../pages/api/tournaments/[id]/seat-draw');
 const mysteryBounty = await load('../../pages/api/tournaments/[id]/mystery-bounty');
 const reconciliation = await load('../../pages/api/tournaments/[id]/reconciliation');
+const floorView = await load('../../pages/api/tournaments/[id]/floor-view');
 const readiness = await load('../../pages/api/tournaments/[id]/readiness');
 const payout = await load('../../pages/api/tournaments/[id]/payout');
 const pauseAll = await load('../../pages/api/tournaments/pause-all');
@@ -348,5 +349,46 @@ describe('12. action swaps belong to the chosen player', () => {
     const res = await post(payout, { action: 'action_swaps', entry_id: 'e2', player_name: 'Wrong', swaps, total_payout_dollars: 1000 });
     expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
     expect(row().settings.wave5_action_swaps).toEqual([expect.objectContaining({ entry_id: 'e2', player_id: 'p2', player_name: 'Bea' })]);
+  });
+});
+
+describe('Director operations snapshots', () => {
+  it('counts only event tablets with a fresh heartbeat and stations accepting the right job', async () => {
+    const current = new Date(NOON).toISOString();
+    await seed({
+      commander_tables: [1, 2, 3].map(n => ({ id: 't' + n, venue_id: 7, tournament_id: T, table_number: n })),
+      commander_table_displays: [1, 2, 3, 4].map(n => ({
+        venue_id: 7, device_id: 'room-table-' + n, device_type: 'tablet', is_online: true,
+        last_heartbeat: n === 2 ? STAMP : current, reported_tournament_id: n === 3 ? 'other' : null,
+      })),
+      commander_print_stations: [
+        { venue_id: 7, last_seen_at: current, auto_print: true, job_types: ['table_break'] },
+        { venue_id: 7, last_seen_at: STAMP, auto_print: true, job_types: [] },
+        { venue_id: 7, last_seen_at: current, auto_print: false, job_types: [] },
+        { venue_id: 8, last_seen_at: current, auto_print: true, job_types: [] },
+      ],
+      commander_print_jobs: [{ id: 'x', venue_id: 7, tournament_id: T, status: 'queued' }],
+    });
+    const res = await call(readiness, { query: { id: T, operations: '1' }, headers });
+    expect(res.body.data.operations).toMatchObject({
+      assigned: [1,2,3], online_tablets: [1], payout_printer: false, floor_printer: true,
+    });
+  });
+
+  it('carries a real collection flag, never payment timestamps or hidden cage data', async () => {
+    const dealer = staffRow('dealer-1', 7, 'dealer');
+    await seed({ commander_staff: [MANAGER, dealer], tournament: { status: 'completed' }, entries: [
+      entry('champ', { status: 'winner', payout_amount: 300, finish_position: 1 }),
+      entry('two', { status: 'eliminated', payout_amount: 100, finish_position: 2, paid_at: STAMP, payout_status: 'paid' }),
+    ] });
+    const query = { id: T, include: 'stats,entries' };
+    const report = await call(floorView, { query, headers });
+    expect(report.statusCode).toBe(200);
+    expect(report.body.data.entries.find(e => e.entry_id === 'two')).toMatchObject({ payout_paid: true });
+    expect(report.body.data.entries.find(e => e.entry_id === 'champ')).toMatchObject({ payout_paid: false });
+    expect(report.body.data.entries[0]).not.toHaveProperty('paid_at');
+    const limited = await call(floorView, { query, headers: await staffHeader(dealer) });
+    expect(limited.body.data.stats.payment_status_visible).toBe(false);
+    expect(limited.body.data.entries[0]).not.toHaveProperty('payout_paid');
   });
 });
