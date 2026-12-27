@@ -382,10 +382,11 @@ export default function TvTakeoverOverlay({
   }, [takeover?.id, takeover?.expires_at]);
 
   const hasActiveTakeover = Boolean(takeover && remainingMs > 0);
-  const isEmergency = Boolean(
+  const isTakeoverEmergency = Boolean(hasActiveTakeover && isEmergencyTakeover(takeover));
+  const hasAnyEmergency = Boolean(
     emergencyActiveProp
     || (emergencyFromStore && emergencyFromStore.id)
-    || (hasActiveTakeover && isEmergencyTakeover(takeover)),
+    || isTakeoverEmergency,
   );
   const activeCorporateBanner = corporateSponsorBannerProp || fetchedSponsorBanner || null;
   const verifiedSponsorLogo = activeCorporateBanner?.sponsor_logo_url
@@ -394,7 +395,7 @@ export default function TvTakeoverOverlay({
   const safeSponsorLogoUrl = verifiedSponsorLogo.ok ? verifiedSponsorLogo.url : null;
   const showCorporateRibbon = Boolean(
     activeCorporateBanner
-    && !isEmergency
+    && !hasAnyEmergency
     && (
       activeCorporateBanner.sponsor_name
       || activeCorporateBanner.organization_name
@@ -406,11 +407,11 @@ export default function TvTakeoverOverlay({
   if (!hasActiveTakeover && !paCaption && !audioBlocked && !showCorporateRibbon) return null;
 
   const theme = hasActiveTakeover
-    ? (isEmergency ? KIND_THEMES.emergency : (KIND_THEMES[takeover.kind] || KIND_THEMES.announcement))
+    ? (isTakeoverEmergency ? KIND_THEMES.emergency : (KIND_THEMES[takeover.kind] || KIND_THEMES.announcement))
     : KIND_THEMES.announcement;
   const Icon = theme.Icon;
   const badgeLabel = hasActiveTakeover
-    ? (isEmergency
+    ? (isTakeoverEmergency
       ? (EMERGENCY_CATEGORY_LABELS[String(takeover.category || 'general').toLowerCase()] || theme.label)
       : theme.label)
     : theme.label;
@@ -436,15 +437,15 @@ export default function TvTakeoverOverlay({
         <div
           role="alert"
           aria-live="assertive"
-          data-tv-emergency={isEmergency ? 'true' : undefined}
+          data-tv-emergency={isTakeoverEmergency ? 'true' : undefined}
           onClick={(e) => e.stopPropagation()}
-          style={isEmergency ? { zIndex: TV_TAKEOVER_EMERGENCY_Z_INDEX } : undefined}
-          className={`fixed inset-0 ${isEmergency ? 'z-[110] bg-[#040D18]' : 'z-[90] bg-[#040D18]/95 backdrop-blur-md'} flex items-center justify-center p-6 sm:p-10 font-sans select-none`}
+          style={isTakeoverEmergency ? { zIndex: TV_TAKEOVER_EMERGENCY_Z_INDEX } : undefined}
+          className={`fixed inset-0 ${isTakeoverEmergency ? 'z-[110] bg-[#040D18]' : 'z-[90] bg-[#040D18]/95 backdrop-blur-md'} flex items-center justify-center p-6 sm:p-10 font-sans select-none`}
         >
           <div
-            className={`tv-takeover-card relative w-full max-w-5xl rounded-3xl ${isEmergency ? 'bg-[#2A0A0A]' : 'bg-[#0A1829]'} overflow-hidden text-center`}
+            className={`tv-takeover-card relative w-full max-w-5xl rounded-3xl ${isTakeoverEmergency ? 'bg-[#2A0A0A]' : 'bg-[#0A1829]'} overflow-hidden text-center`}
             style={{
-              border: `${isEmergency ? 4 : 3}px solid ${theme.border}`,
+              border: `${isTakeoverEmergency ? 4 : 3}px solid ${theme.border}`,
               boxShadow: theme.glow,
             }}
           >
