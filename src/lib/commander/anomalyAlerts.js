@@ -1482,3 +1482,225 @@ export function formatMissedHeartbeatAttentionRows(alerts = []) {
       };
     });
 }
+
+
+export const SUBTHRESHOLD_VOID_MIN_USD = 1000;
+export const SUBTHRESHOLD_VOID_MAX_USD = 2999.99;
+export const SUBTHRESHOLD_VOID_WINDOW_HOURS = 4;
+export const SUBTHRESHOLD_VOID_MIN_COUNT = 2;
+
+function localHourInZone(dateInput, timeZone = 'America/Chicago') {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput || Date.now());
+  if (Number.isNaN(d.getTime())) return 12;
+  try {
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      hour12: false,
+      timeZone: timeZone || 'America/Chicago',
+    });
+    const h = parseInt(fmt.format(d), 10);
+    return Number.isFinite(h) ? (h === 24 ? 0 : h) : d.getUTCHours();
+  } catch {
+    return d.getUTCHours();
+  }
+}
+
+/**
+ * Pure evaluator for repeated sub-threshold voids by the same staff member in 4h.
+ */
+export function evaluateSubThresholdVoidCluster(
+  recentVoids = [],
+  {
+    staffId,
+    currentAmount,
+    currentTxId = null,
+    nowMs = Date.now(),
+  } = {},
+) {
+  const amt = Number(currentAmount);
+  if (!Number.isFinite(amt) || amt < SUBTHRESHOLD_VOID_MIN_USD || amt > SUBTHRESHOLD_VOID_MAX_USD) {
+    return { triggered: false, count: 0, totalAmountUsd: 0 };
+  }
+  const cutoffMs = nowMs - SUBTHRESHOLD_VOID_WINDOW_HOURS * 3_600_000;
+  const matching = [];
+  const seenIds = new Set();
+
+  for (const row of Array.isArray(recentVoids) ? recentVoids : []) {
+    if (!row) continue;
+    const rowAmt = Number(row.amount);
+    if (!Number.isFinite(rowAmt) || rowAmt < SUBTHRESHOLD_VOID_MIN_USD || rowAmt > SUBTHRESHOLD_VOID_MAX_USD) {
+      continue;
+    }
+    if (staffId && row.processed_by && String(row.processed_by) !== String(staffId)) {
+      continue;
+    }
+    const stamp = Date.parse(String(row.voided_at || row.created_at || ''));
+    if (Number.isFinite(stamp) && stamp < cutoffMs) continue;
+    if (row.id) seenIds.add(String(row.id));
+    matching.push(rowAmt);
+  }
+
+  if (!currentTxId || !seenIds.has(String(currentTxId))) {
+    matching.push(amt);
+  }
+
+  const totalAmountUsd = Math.round(matching.reduce((s, v) => s + v, 0) * 100) / 100;
+  return {
+    triggered: matching.length >= SUBTHRESHOLD_VOID_MIN_COUNT,
+    count: matching.length,
+    totalAmountUsd,
+  };
+}
+
+/**
+ * Pure evaluator for off-hours comp or card-time edits.
+ */
+export function detectOffHoursEditAnomaly({
+  occurredAt = new Date(),
+  timeZone = 'America/Chicago',
+  roomOpen = null,
+  deadHoursStart = 3,
+  deadHoursEnd = 8,
+} = {}) {
+  const hour = localHourInZone(occurredAt, timeZone);
+  const inDeadWindow = hour >= deadHoursStart && hour < deadHoursEnd;
+  if (roomOpen === false) {
+    return {
+      triggered: true,
+      localHour: hour,
+      reason: 'Edit Executed While Poker Room Is Marked Closed',
+    };
+  }
+  if (inDeadWindow && roomOpen !== true) {
+    return {
+      triggered: true,
+      localHour: hour,
+      reason: `Edit Executed During Overnight Closed Window (${String(hour).padStart(2, '0')}:00 Local Time)`,
+    };
+  }
+  return { triggered: false, localHour: hour, reason: null };
+}
+
+/**
+ * Inspect a cashier void or off-hours comp action and insert an owner fraud alert
+ * into `commander_notifications` when triggered. Never throws.
+ */
+export async function checkAndRecordCashierFraudAlerts(supabase, {
+  venueId,
+  actorStaff,
+  actionKind, // 'void' | 'comp_edit' | 'time_edit'
+  amount = 0,
+  transactionId = null,
+  timeZone = 'America/Chicago',
+  roomOpen = null,
+  nowMs = Date.now(),
+} = {}) {
+  try {
+    if (!supabase || typeof supabase.from !== 'function' || !venueId) {
+      return { alerted: false };
+    }
+    const numericVenueId = Number(venueId);
+    const safeVenueId = Number.isInteger(numericVenueId) && numericVenueId > 0 ? numericVenueId : venueId;
+    const staffId = actorStaff?.id || null;
+    const staffName = actorStaff?.display_name || actorStaff?.name || 'Staff Member';
+
+    if (actionKind === 'void') {
+      const amt = Number(amount);
+      if (!Number.isFinite(amt) || amt < SUBTHRESHOLD_VOID_MIN_USD || amt > SUBTHRESHOLD_VOID_MAX_USD) {
+        return { alerted: false };
+      }
+
+      const sinceIso = new Date(nowMs - SUBTHRESHOLD_VOID_WINDOW_HOURS * 3_600_000).toISOString();
+      let q = supabase
+        .from('commander_cash_transactions')
+        .select('id, amount, processed_by, voided_at, created_at')
+        .eq('venue_id', safeVenueId)
+        .gte('voided_at', sinceIso)
+        .gte('amount', SUBTHRESHOLD_VOID_MIN_USD)
+        .lt('amount', 3000);
+      if (staffId && typeof q?.eq === 'function') q = q.eq('processed_by', staffId);
+      if (typeof q?.limit === 'function') q = q.limit(25);
+      const recentRes = await q;
+      const rows = !recentRes?.error && Array.isArray(recentRes?.data) ? recentRes.data : [];
+
+      const verdict = evaluateSubThresholdVoidCluster(rows, {
+        staffId,
+        currentAmount: amt,
+        currentTxId: transactionId,
+        nowMs,
+      });
+
+      if (!verdict.triggered) return { alerted: false };
+
+      const { error: voidAlertErr } = await supabase.from('commander_notifications').insert({
+        venue_id: safeVenueId,
+        channel: 'in_app',
+        notification_type: 'custom',
+        title: 'Owner Structuring Alert: Repeated Sub-Threshold Voids',
+        message: `${staffName} Processed ${verdict.count} Voids Between $1,000 And $2,999 In 4 Hours (Total $${verdict.totalAmountUsd.toFixed(2)}).`,
+        status: 'pending',
+        metadata: {
+          alert_kind: 'owner_structuring_void_alert',
+          restricted_to_roles: ['owner', 'manager'],
+          severity: 'high',
+          alert_code: 'SUBTHRESHOLD_VOID_STRUCTURING',
+          staff_id: staffId,
+          staff_name: staffName,
+          void_count_4h: verdict.count,
+          total_void_amount_usd: verdict.totalAmountUsd,
+          latest_transaction_id: transactionId,
+        },
+      });
+      if (voidAlertErr) return { alerted: false };
+
+      return { alerted: true, code: 'SUBTHRESHOLD_VOID_STRUCTURING', verdict };
+    }
+
+    if (actionKind === 'comp_edit' || actionKind === 'time_edit') {
+      let resolvedRoomOpen = roomOpen;
+      if (resolvedRoomOpen === null || resolvedRoomOpen === undefined) {
+        const setRes = await supabase
+          .from('commander_venue_settings')
+          .select('room_open')
+          .eq('venue_id', safeVenueId)
+          .maybeSingle();
+        if (!setRes?.error && setRes?.data && typeof setRes.data.room_open === 'boolean') {
+          resolvedRoomOpen = setRes.data.room_open;
+        }
+      }
+      const offHours = detectOffHoursEditAnomaly({
+        occurredAt: new Date(nowMs),
+        timeZone,
+        roomOpen: resolvedRoomOpen,
+      });
+      if (!offHours.triggered) return { alerted: false };
+
+      const { error: offAlertErr } = await supabase.from('commander_notifications').insert({
+        venue_id: safeVenueId,
+        channel: 'in_app',
+        notification_type: 'custom',
+        title: 'Owner Fraud Watch: Off-Hours Balance Edit',
+        message: `${staffName} Executed ${actionKind === 'comp_edit' ? 'Comp Adjustment' : 'Card-Time Edit'} (${amount}) While Room Closed / Off-Hours.`,
+        status: 'pending',
+        metadata: {
+          alert_kind: 'owner_off_hours_edit_alert',
+          restricted_to_roles: ['owner', 'manager'],
+          severity: 'high',
+          alert_code: 'OFF_HOURS_BALANCE_EDIT',
+          staff_id: staffId,
+          staff_name: staffName,
+          edit_kind: actionKind,
+          amount,
+          reason: offHours.reason,
+        },
+      });
+      if (offAlertErr) return { alerted: false };
+
+      return { alerted: true, code: 'OFF_HOURS_BALANCE_EDIT', verdict: offHours };
+    }
+
+    return { alerted: false };
+  } catch {
+    return { alerted: false };
+  }
+}

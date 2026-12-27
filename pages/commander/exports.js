@@ -22,6 +22,10 @@ const AccountingConnections = dynamic(
   () => import('../../src/components/commander/exports/AccountingConnections'),
   { ssr: false }
 );
+const DealerPayrollExportCard = dynamic(
+  () => import('../../src/components/commander/exports/DealerPayrollExportCard'),
+  { ssr: false }
+);
 import {
   canRoleExportType,
   exportStageForProgress,
@@ -1087,6 +1091,7 @@ export default function ExportsHub() {
               </div>
               <h3 className={styles.fieldLabel}>Post Straight To Your Books</h3>
               <AccountingConnections venueId={venueId} onMessage={setMessage} />
+              <DealerPayrollExportCard venueId={venueId} businessToday={businessToday} onMessage={setMessage} />
             </section>
 
             {/* 4. Hendon Mob (newest first, search across all) */}

@@ -17,10 +17,15 @@ import { isDealerEligibleRole } from '../../../src/lib/commander/staffQrResolver
 import { escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
+import { isEnterableStaffPin, validateNewStaffPin, STAFF_PIN_SET_MESSAGE } from '../../../src/lib/commander/staffPinRules';
 import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
+import {
+  hashDuressPin,
+  verifyDuressPinHash,
+  validateDistinctDuressPin,
+} from '../../../src/lib/commander/duressPin';
 
 let _supabase = null;
 function getSupabase() {
@@ -37,11 +42,10 @@ const VALID_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'cashier', 'brush'
 export function redactAuditUpdates(updates) {
   if (!updates || typeof updates !== 'object') return {};
   const out = { ...updates };
-  if (Object.prototype.hasOwnProperty.call(out, 'pin_code')) {
-    out.pin_code = '[REDACTED]';
-  }
-  if (Object.prototype.hasOwnProperty.call(out, 'pin_hash')) {
-    out.pin_hash = '[REDACTED]';
+  for (const secretKey of ['pin_code', 'pin_hash', 'duress_pin', 'duress_pin_hash']) {
+    if (Object.prototype.hasOwnProperty.call(out, secretKey)) {
+      out[secretKey] = '[REDACTED]';
+    }
   }
   return out;
 }
@@ -59,12 +63,13 @@ function isCallerOwnStaffRow(row, callerStaff) {
 
 function sanitizeStaffRow(row, hadPin = false, { includeQr = false } = {}) {
   if (!row || typeof row !== 'object') return row;
-  const { pin_code, pin_hash, qr_code, ...rest } = row;
+  const { pin_code, pin_hash, duress_pin_hash, qr_code, ...rest } = row;
   return {
     ...rest,
     ...(includeQr && qr_code ? { qr_code } : {}),
     has_qr: Boolean(qr_code),
     has_pin: Boolean(pin_hash || pin_code || hadPin),
+    has_duress_pin: Boolean(duress_pin_hash),
   };
 }
 
@@ -126,7 +131,7 @@ async function handlePatch(req, res, id) {
 
     const { data: target, error: fetchError } = await getSupabase()
       .from('commander_staff')
-      .select('id, venue_id, role, permissions, is_active, user_id, linked_user_id, display_name, qr_code, member_id')
+      .select('id, venue_id, role, permissions, is_active, user_id, linked_user_id, display_name, qr_code, member_id, pin_code, duress_pin_hash, hourly_rate_cents, dual_rate_floor_cents, training_only, training_certified_at')
       .eq('id', id)
       .maybeSingle();
 
@@ -162,6 +167,11 @@ async function handlePatch(req, res, id) {
       id_state,
       id_expiry,
       date_of_birth,
+      duress_pin,
+      clear_duress_pin,
+      hourly_rate_cents,
+      dual_rate_floor_cents,
+      training_only,
     } = body;
 
     // Dedicated Manager Action: Rotate Staff Badge QR (revokes old physical badge immediately)
@@ -370,9 +380,91 @@ async function handlePatch(req, res, id) {
           error: { code: 'DUPLICATE_PIN', message: 'This PIN Is Already In Use By Another Employee At This Venue' }
         });
       }
+      if (
+        target.duress_pin_hash
+        && clear_duress_pin !== true
+        && duress_pin === undefined
+        && verifyDuressPinHash(cleanPin, target.duress_pin_hash)
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'DURESS_EQUALS_PRIMARY_PIN', message: 'Primary PIN Cannot Be Identical To The Staff Duress PIN' }
+        });
+      }
       updates.pin_code = cleanPin;
       updates.pin_updated_at = new Date().toISOString();
       updatingPin = true;
+    }
+
+    // P2-08: Set or clear Silent Duress / Panic PIN (scrypt$v1 hashed, never returned in API responses)
+    if (clear_duress_pin === true || duress_pin === null || (typeof duress_pin === 'string' && duress_pin.trim() === '')) {
+      if (clear_duress_pin === true || duress_pin === null) {
+        updates.duress_pin_hash = null;
+      }
+    } else if (duress_pin !== undefined) {
+      const cleanDuressPin = String(duress_pin).trim();
+      if (!isEnterableStaffPin(cleanDuressPin)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: STAFF_PIN_SET_MESSAGE },
+        });
+      }
+      const distinctCheck = await validateDistinctDuressPin({
+        supabase: getSupabase(),
+        venueId: target.venue_id,
+        staffId: id,
+        duressPin: cleanDuressPin,
+        primaryPinCode: updates.pin_code || target.pin_code || null,
+      });
+      if (!distinctCheck.ok) {
+        return res.status(distinctCheck.status || 400).json({
+          success: false,
+          error: { code: distinctCheck.code, message: distinctCheck.message },
+        });
+      }
+      updates.duress_pin_hash = hashDuressPin(cleanDuressPin);
+    }
+
+    // P2-24 & P2-19: Payroll hourly / dual-rate floor rates & training_only flag
+    if (hourly_rate_cents !== undefined) {
+      if (hourly_rate_cents === null || hourly_rate_cents === '') {
+        updates.hourly_rate_cents = null;
+      } else {
+        const parsedRate = Math.trunc(Number(hourly_rate_cents));
+        if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 100_000) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Hourly Rate Must Be Between 0 And 100000 Cents' },
+          });
+        }
+        updates.hourly_rate_cents = parsedRate;
+      }
+    }
+    if (dual_rate_floor_cents !== undefined) {
+      if (dual_rate_floor_cents === null || dual_rate_floor_cents === '') {
+        updates.dual_rate_floor_cents = null;
+      } else {
+        const parsedFloorRate = Math.trunc(Number(dual_rate_floor_cents));
+        if (!Number.isFinite(parsedFloorRate) || parsedFloorRate < 0 || parsedFloorRate > 100_000) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Dual-Rate Floor Rate Must Be Between 0 And 100000 Cents' },
+          });
+        }
+        updates.dual_rate_floor_cents = parsedFloorRate;
+      }
+    }
+    if (training_only !== undefined) {
+      if (typeof training_only !== 'boolean') {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Training Only Must Be True Or False' },
+        });
+      }
+      updates.training_only = training_only;
+      if (training_only === false && target.training_only === true && !target.training_certified_at) {
+        updates.training_certified_at = new Date().toISOString();
+      }
     }
 
     if (is_active !== undefined) updates.is_active = is_active;

@@ -7,7 +7,16 @@
  * IRS W-2G: Required for poker tournament winnings > $5,000 (net of buy-in) and reportable jackpots.
  * Backup Federal Withholding: 24% when winner does not furnish a TIN.
  */
+import crypto from 'node:crypto';
 import { getTournamentInvestment } from '../../../src/lib/commander/tournamentInvestment.server';
+import {
+  TinCryptoError,
+  encryptTinV1,
+  computeTinHmacSha256,
+  extractTinLast4,
+  sanitizeTaxEventRecord,
+} from '../../../src/lib/commander/tinCrypto';
+import { verifyDualCustody } from '../../../src/lib/commander/dualCustody';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -167,10 +176,11 @@ async function listTaxEvents(req, res, staff) {
     const yearRead = readAllPages(() => getSupabase()
       .from('commander_tax_events')
       .select(`
-        id, venue_id, player_id, event_type, event_date,
+        id, venue_id, player_id, member_id, event_type, event_date,
         gross_amount, buy_in, net_amount,
         withholding_required, withholding_amount, withholding_rate,
-        tin_status, tin_status_at,
+        tin_status, tin_status_at, tin_last4,
+        signature_sha256, signed_at, dual_custody_staff_id,
         w2g_generated, w2g_document_url,
         player_acknowledged, acknowledged_at,
         notes, created_at
@@ -223,7 +233,8 @@ async function listTaxEvents(req, res, staff) {
       });
     }
 
-    const enriched = yearEvents.map((e) => {
+    const enriched = yearEvents.map((rawEvt) => {
+      const e = sanitizeTaxEventRecord(rawEvt);
       const receipt = parseW2gDeliveryReceipt(e);
       return {
         ...e,
@@ -394,6 +405,7 @@ async function createManualTaxEvent(req, res, staff) {
   const {
     venue_id,
     player_id,
+    member_id,
     player_name,
     event_type = 'high_hand',
     event_date,
@@ -401,6 +413,12 @@ async function createManualTaxEvent(req, res, staff) {
     buy_in = 0,
     withholding_required = false,
     tin_status,
+    tin,
+    raw_tin,
+    signature_data,
+    signature_svg,
+    signature_sha256: explicitSigSha,
+    dual_custody_staff_id: rawDualStaffId,
     notes = '',
   } = req.body || {};
 
@@ -425,14 +443,73 @@ async function createManualTaxEvent(req, res, staff) {
     ? String(event_date)
     : businessDateKey(new Date(), timeZone, rolloverHour);
   const net = roundMoney(Math.max(0, gross - wager));
-  // 2026-12-11: the recorded TIN answer decides backup withholding. A request
-  // without one keeps the old manual switch, so older screens still work.
-  const tinStatus = tin_status === undefined ? null : normalizeTinStatus(tin_status);
-  if (tin_status !== undefined && tin_status !== null && !tinStatus) {
+  let encryptedTinFields = {};
+  const suppliedTin = tin ?? raw_tin ?? null;
+  if (suppliedTin !== null && suppliedTin !== undefined && String(suppliedTin).trim() !== '') {
+    try {
+      encryptedTinFields = {
+        tin_last4: extractTinLast4(suppliedTin),
+        tin_hmac_sha256: computeTinHmacSha256(suppliedTin, { venueId: resolvedVenueId }),
+        tin_ciphertext_v1: encryptTinV1(suppliedTin, { venueId: resolvedVenueId }),
+      };
+    } catch (tinErr) {
+      if (tinErr instanceof TinCryptoError) {
+        const status = tinErr.code === 'TIN_KEY_MISSING' ? 503 : 422;
+        return res.status(status).json({
+          success: false,
+          code: tinErr.code,
+          error: { code: tinErr.code, message: tinErr.message },
+        });
+      }
+      throw tinErr;
+    }
+  }
+
+  const effectiveTinStatus = encryptedTinFields.tin_ciphertext_v1
+    ? 'on_file'
+    : (tin_status === undefined ? null : normalizeTinStatus(tin_status));
+  if (!encryptedTinFields.tin_ciphertext_v1 && tin_status !== undefined && tin_status !== null && !effectiveTinStatus) {
     return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Taxpayer ID Status Must Be On File Or Refused' } });
   }
-  const withhold = tinStatus ? backupWithholdingRequired(tinStatus) : Boolean(withholding_required);
+  const withhold = effectiveTinStatus ? backupWithholdingRequired(effectiveTinStatus) : Boolean(withholding_required);
   const withholdAmt = withhold ? backupWithholdingAmount(safeType, gross, net) : 0;
+
+  let resolvedSigSha = null;
+  let resolvedSignedAt = null;
+  const rawSigPayload = signature_svg || signature_data || null;
+  if (rawSigPayload && typeof rawSigPayload === 'string' && rawSigPayload.trim()) {
+    resolvedSigSha = crypto.createHash('sha256').update(rawSigPayload.trim(), 'utf8').digest('hex');
+    resolvedSignedAt = new Date().toISOString();
+  } else if (typeof explicitSigSha === 'string' && /^[0-9a-f]{64}$/i.test(explicitSigSha.trim())) {
+    resolvedSigSha = explicitSigSha.trim().toLowerCase();
+    resolvedSignedAt = new Date().toISOString();
+  }
+
+  let verifiedDualStaffId = null;
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (req.body?.dual_custody_pin || req.body?.second_manager_pin || req.headers?.['x-approver-pin']) {
+    const dualCheck = await verifyDualCustody(getSupabase(), {
+      venueId: resolvedVenueId,
+      actorStaff: staff,
+      terminalStaff: staff,
+      req,
+      forceDualCustody: true,
+      what: 'W-2G TIN Verification',
+    });
+    if (!dualCheck.verified) {
+      return res.status(dualCheck.status || 403).json(dualCheck.body || {
+        success: false,
+        error: { code: 'DUAL_CUSTODY_REQUIRED', message: 'Valid Second Supervisor PIN Required' },
+      });
+    }
+    if (dualCheck.approval?.approver_id && uuidRe.test(String(dualCheck.approval.approver_id))) {
+      verifiedDualStaffId = String(dualCheck.approval.approver_id);
+    }
+  } else if (rawDualStaffId && uuidRe.test(String(rawDualStaffId).trim())) {
+    verifiedDualStaffId = String(rawDualStaffId).trim();
+  }
+
+  const safeMemberId = member_id && uuidRe.test(String(member_id).trim()) ? String(member_id).trim() : null;
 
   const trimmedNotes = stripW2gInternalTags(notes);
   const taggedNotes = !player_id && safePlayerName
@@ -445,6 +522,7 @@ async function createManualTaxEvent(req, res, staff) {
       .insert({
         venue_id: resolvedVenueId,
         player_id: player_id || null,
+        ...(safeMemberId ? { member_id: safeMemberId } : {}),
         event_type: safeType,
         event_date: safeDate,
         gross_amount: gross,
@@ -453,9 +531,12 @@ async function createManualTaxEvent(req, res, staff) {
         withholding_required: withhold,
         withholding_rate: withhold ? FEDERAL_WITHHOLDING_RATE : null,
         withholding_amount: withhold ? withholdAmt : 0,
-        tin_status: tinStatus,
-        tin_status_at: tinStatus ? new Date().toISOString() : null,
-        tin_status_by: tinStatus ? (staff.id || null) : null,
+        tin_status: effectiveTinStatus,
+        tin_status_at: effectiveTinStatus ? new Date().toISOString() : null,
+        tin_status_by: effectiveTinStatus ? (staff.id || null) : null,
+        ...encryptedTinFields,
+        ...(resolvedSigSha ? { signature_sha256: resolvedSigSha, signed_at: resolvedSignedAt } : {}),
+        ...(verifiedDualStaffId ? { dual_custody_staff_id: verifiedDualStaffId } : {}),
         w2g_generated: false,
         notes: taggedNotes,
       })
@@ -468,7 +549,7 @@ async function createManualTaxEvent(req, res, staff) {
       success: true,
       data: {
         event: {
-          ...created,
+          ...sanitizeTaxEventRecord(created),
           player_name: safePlayerName || 'Unknown Player',
         },
         message: 'Taxable Event Recorded',
@@ -663,7 +744,7 @@ async function generateW2G(req, res, staff, { reprint = false } = {}) {
       success: true,
       data: {
         w2g: w2gData,
-        tax_event: updated,
+        tax_event: sanitizeTaxEventRecord(updated),
         message: `W-2G Generated For ${playerName}. Reportable Net $${netWinnings.toFixed(2)} (Proceeds $${grossAmount.toFixed(2)} Less Wager $${buyIn.toFixed(2)}), $${withholdingAmount.toFixed(2)} Withheld.`,
       },
     });
@@ -772,7 +853,7 @@ async function recordW2gDelivery(req, res, staff) {
       success: true,
       data: {
         event: {
-          ...(updated || existing),
+          ...sanitizeTaxEventRecord(updated || existing),
           delivery_method: receipt.delivery_method,
           delivered_by: receipt.delivered_by,
           delivered_by_name: receipt.delivered_by_name,
@@ -790,7 +871,21 @@ async function recordW2gDelivery(req, res, staff) {
 }
 
 async function updateTaxEvent(req, res, staff) {
-  const { tax_event_id, notes, player_acknowledged, delivery_method, withholding_required, tin_status } = req.body || {};
+  const {
+    tax_event_id,
+    notes,
+    player_acknowledged,
+    delivery_method,
+    withholding_required,
+    tin_status,
+    tin,
+    raw_tin,
+    signature_data,
+    signature_svg,
+    signature_sha256: explicitSigSha,
+    member_id,
+    dual_custody_staff_id: rawDualStaffId,
+  } = req.body || {};
 
   if (!tax_event_id) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Tax Event ID Is Required' } });
@@ -823,6 +918,72 @@ async function updateTaxEvent(req, res, staff) {
     if (denyCrossVenue(res, staff, existing, 'Tax Event')) return;
 
     const updates = {};
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (member_id !== undefined) {
+      updates.member_id = member_id && uuidRe.test(String(member_id).trim()) ? String(member_id).trim() : null;
+    }
+
+    const suppliedTin = tin ?? raw_tin ?? null;
+    if (suppliedTin !== null && suppliedTin !== undefined && String(suppliedTin).trim() !== '') {
+      if (existing.w2g_generated) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'W2G_ALREADY_GENERATED', message: 'The W-2G Was Already Generated. Record A Correction Instead.' },
+        });
+      }
+      try {
+        updates.tin_last4 = extractTinLast4(suppliedTin);
+        updates.tin_hmac_sha256 = computeTinHmacSha256(suppliedTin, { venueId: existing.venue_id });
+        updates.tin_ciphertext_v1 = encryptTinV1(suppliedTin, { venueId: existing.venue_id });
+        updates.tin_status = 'on_file';
+        updates.tin_status_at = new Date().toISOString();
+        updates.tin_status_by = staff.id || null;
+        updates.withholding_required = false;
+        updates.withholding_rate = null;
+        updates.withholding_amount = 0;
+      } catch (tinErr) {
+        if (tinErr instanceof TinCryptoError) {
+          const status = tinErr.code === 'TIN_KEY_MISSING' ? 503 : 422;
+          return res.status(status).json({
+            success: false,
+            code: tinErr.code,
+            error: { code: tinErr.code, message: tinErr.message },
+          });
+        }
+        throw tinErr;
+      }
+    }
+
+    const rawSigPayload = signature_svg || signature_data || null;
+    if (rawSigPayload && typeof rawSigPayload === 'string' && rawSigPayload.trim()) {
+      updates.signature_sha256 = crypto.createHash('sha256').update(rawSigPayload.trim(), 'utf8').digest('hex');
+      updates.signed_at = new Date().toISOString();
+    } else if (typeof explicitSigSha === 'string' && /^[0-9a-f]{64}$/i.test(explicitSigSha.trim())) {
+      updates.signature_sha256 = explicitSigSha.trim().toLowerCase();
+      updates.signed_at = new Date().toISOString();
+    }
+
+    if (req.body?.dual_custody_pin || req.body?.second_manager_pin || req.headers?.['x-approver-pin']) {
+      const dualCheck = await verifyDualCustody(getSupabase(), {
+        venueId: existing.venue_id,
+        actorStaff: staff,
+        terminalStaff: staff,
+        req,
+        forceDualCustody: true,
+        what: 'W-2G TIN Verification',
+      });
+      if (!dualCheck.verified) {
+        return res.status(dualCheck.status || 403).json(dualCheck.body || {
+          success: false,
+          error: { code: 'DUAL_CUSTODY_REQUIRED', message: 'Valid Second Supervisor PIN Required' },
+        });
+      }
+      if (dualCheck.approval?.approver_id && uuidRe.test(String(dualCheck.approval.approver_id))) {
+        updates.dual_custody_staff_id = String(dualCheck.approval.approver_id);
+      }
+    } else if (rawDualStaffId && uuidRe.test(String(rawDualStaffId).trim())) {
+      updates.dual_custody_staff_id = String(rawDualStaffId).trim();
+    }
     if (notes !== undefined) {
       // Preserve BOTH [Player: ...] and [W2G-DELIVERY: ...] tags so editing compliance
       // notes never clobbers player identity or delivery receipt metadata.
@@ -869,7 +1030,7 @@ async function updateTaxEvent(req, res, staff) {
         updates.notes = stripW2gDeliveryTags(baseNotes) || null;
       }
     }
-    if (tin_status !== undefined) {
+    if (tin_status !== undefined && !updates.tin_ciphertext_v1) {
       const nextStatus = tin_status === null ? null : normalizeTinStatus(tin_status);
       if (tin_status !== null && !nextStatus) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Taxpayer ID Status Must Be On File Or Refused' } });
@@ -944,7 +1105,7 @@ async function updateTaxEvent(req, res, staff) {
       success: true,
       data: {
         event: {
-          ...(event || {}),
+          ...sanitizeTaxEventRecord(event || {}),
           delivery_method: receipt.delivery_method,
           delivered_by: receipt.delivered_by,
           delivered_by_name: receipt.delivered_by_name,
