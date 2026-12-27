@@ -26,7 +26,7 @@ const FIRE_TV_SILK_UA =
   'Mozilla/5.0 (Linux; Android 9; AFTMM) AppleWebKit/537.36 (KHTML, like Gecko) Silk/120.1.0 like Chrome/120.0.0.0 Safari/537.36';
 const TOURNAMENT_ID = 'tourn-firetv-1';
 const qrWasm = resolve(__dirname, '../../node_modules/zxing-wasm/dist/reader/zxing_reader.wasm');
-prepareZXingModule({ overrides: { locateFile: () => qrWasm, wasmBinary: readFileSync(qrWasm) } });
+prepareZXingModule({ overrides: { locateFile: () => qrWasm, wasmBinary: Uint8Array.from(readFileSync(qrWasm)).buffer as ArrayBuffer } });
 
 test.use({ serviceWorkers: 'block', video: 'off' });
 test.describe.configure({ timeout: 120_000 });

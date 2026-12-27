@@ -11,7 +11,7 @@
  *  - Full #SMARTERDESIGN dark card UI, noindex SEOHead, touch-friendly keypad,
  *    show/hide PIN toggle, and lockout remaining-minutes messaging.
  */
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { returnToPreviousPage } from '../../../src/lib/commander/returnToPreviousPage';
 import { extractSafeRedirectParam } from '../../../src/lib/commander/safeRedirectPath';
 import { useRouter } from 'next/router';
@@ -21,7 +21,11 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { supabase } from '../../../src/lib/supabase';
 import { extractErrorMessage } from '../../../src/lib/commander/apiShape';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
-import { submitOnPadEnter } from '../../../src/lib/commander/usePinPadKeys';
+function submitOnPadEnter(e: KeyboardEvent<HTMLElement>) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  e.currentTarget.closest('form')?.requestSubmit();
+}
 
 const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back'];
 

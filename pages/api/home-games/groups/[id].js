@@ -205,7 +205,7 @@ async function getGroup(req, res, id) {
       if (!staffGroup) {
         return res.status(404).json({ success: false, error: 'Group Not Found' });
       }
-      responseGroup = toStaffGroup(staffGroup);
+      responseGroup = toStaffGroup(staffGroup, userId);
     }
 
     const { data: gameRows, error: gamesError } = await getSupabase()
@@ -368,7 +368,7 @@ async function updateGroup(req, res, id) {
 
     return res.status(200).json({
       success: true,
-      group: toStaffGroup(updated),
+      group: toStaffGroup(updated, user.id),
       ...(socialPageSynced !== null ? { social_page_synced: socialPageSynced } : {}),
     });
   } catch (error) {

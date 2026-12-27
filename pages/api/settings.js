@@ -5,6 +5,7 @@
  * POST /api/commander/settings - Execute manager actions (e.g. action: 'test_sms')
  */
 import { tabletBackground } from '../../src/lib/commander/tabletBackground';
+import { validateVenueSettingsForJurisdiction } from '@smarter-poker/commander-shared/lib/commander/jurisdictionRules';
 import { isTabletTheme, tabletTheme } from '../../src/lib/commander/tabletTheme';
 import crypto from 'node:crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
@@ -157,9 +158,15 @@ const ALLOWED_FIELDS = [
   'twilio_phone_number',
   'required_waiver_version',
   'club_bylaws_text',
+  'jurisdiction_preset',
+  'texas_compliance_mode',
+  'charity_max_buyin',
+  'rathole_hours',
   'rathole_lock_minutes',
   'third_man_walking_meal_minutes',
   'third_man_walking_limit_minutes',
+  'audit_anchor_email',
+  'nvr_camera_map',
 ];
 
 const NUMERIC_BOUNDS = {
@@ -1638,6 +1645,27 @@ export default async function handler(req, res) {
           .maybeSingle();
         if (existingErr) {
           return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
+        }
+
+        if (
+          updates.jurisdiction_preset !== undefined
+          || updates.texas_compliance_mode !== undefined
+          || updates.charity_max_buyin !== undefined
+          || updates.default_rake_percent !== undefined
+          || updates.rake_percent !== undefined
+          || updates.default_rake_cap !== undefined
+          || updates.rake_cap !== undefined
+        ) {
+          const jurisdictionCheck = validateVenueSettingsForJurisdiction(updates, existingRow || {});
+          if (!jurisdictionCheck.valid) {
+            return res.status(422).json({
+              success: false,
+              code: 'JURISDICTION_RULE_VIOLATION',
+              error: jurisdictionCheck.violations[0],
+              violations: jurisdictionCheck.violations,
+              preset: jurisdictionCheck.preset,
+            });
+          }
         }
 
         if (expectedGames !== undefined && stableJson(expectedGames) !== stableJson(existingRow?.desk_customization?.gameTypes || [])) {

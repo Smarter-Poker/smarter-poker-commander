@@ -644,6 +644,7 @@ describe('commander_staff verification coalescing & bounded short-TTL cache', ()
       'pages/api/staff/[id].js',
       'pages/api/staff/change-pin.js',
       'pages/api/staff/index.js',
+      'pages/api/staff/training-certification.js',
     ]);
 
     // Subscription status mutators (affecting Path 2 owner subscription fallback)

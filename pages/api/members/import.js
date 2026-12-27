@@ -30,6 +30,7 @@ import { safeClientErrorMessage } from '../../../src/lib/commander/safeApiError'
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { logAudit } from '../../../src/lib/commander/audit';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
+import { parseSwitcherMigrationInput } from '../../../src/lib/commander/migrationParsers';
 
 let _supabase = null;
 function getSupabase() {
@@ -178,7 +179,10 @@ export default async function handler(req, res) {
 
     const {
       venue_id: bodyVenueId,
-      rows,
+      rows: incomingRows,
+      raw_content: rawContent = null,
+      file_name: fileName = '',
+      source_format: explicitFormat = null,
       on_duplicate = 'skip',
       dry_run = false,
       row_offset = 0,
@@ -201,8 +205,47 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     }
 
+    let migrationReport = null;
+    if (typeof rawContent === 'string' && rawContent.trim()) {
+      migrationReport = parseSwitcherMigrationInput(rawContent, {
+        fileName,
+        explicitFormat,
+      });
+      if (migrationReport.sourceFormat === 'tournament_director_tdt') {
+        return res.status(200).json({
+          success: true,
+          data: {
+            dry_run: true,
+            source_format: migrationReport.sourceFormat,
+            source_label: migrationReport.sourceLabel,
+            tournament_name: migrationReport.tournamentName,
+            starting_chips: migrationReport.startingChips,
+            blind_structure: migrationReport.blindStructure,
+            reconciliation: {
+              totalRows: migrationReport.totalRows,
+              validMembers: 0,
+              duplicatePhones: 0,
+              totalCompBalanceDollars: 0,
+              parsedBlindLevels: migrationReport.parsedBlindLevels,
+            },
+          },
+        });
+      }
+    }
+
+    const rows = Array.isArray(incomingRows) && incomingRows.length > 0
+      ? incomingRows
+      : (migrationReport ? migrationReport.normalizedRows : null);
+
     if (!Array.isArray(rows) || rows.length === 0) {
       return res.status(400).json({ success: false, error: 'At Least One Member Row Is Required' });
+    }
+
+    if (!migrationReport) {
+      migrationReport = parseSwitcherMigrationInput(rows, {
+        fileName,
+        explicitFormat,
+      });
     }
 
     if (rows.length > MAX_BATCH_SIZE) {
@@ -564,6 +607,15 @@ export default async function handler(req, res) {
         success: true,
         data: {
           dry_run: true,
+          source_format: migrationReport.sourceFormat,
+          source_label: migrationReport.sourceLabel,
+          reconciliation: {
+            totalRows: migrationReport.totalRows,
+            validMembers: migrationReport.validMembers,
+            duplicatePhones: migrationReport.duplicatePhones,
+            totalCompBalanceDollars: migrationReport.totalCompBalanceDollars,
+            parsedBlindLevels: migrationReport.parsedBlindLevels,
+          },
           would_import: toInsert.length,
           would_update: toUpdate.length,
           would_skip: skipped,

@@ -32,6 +32,9 @@ const MERGE_EXEMPT_TABLES = new Set([
   'commander_counterfeit_alerts',
   'commander_rathole_locks',
   'commander_table_absent_timers',
+  'commander_dinner_preorders',
+  'commander_financial_holds',
+  'commander_tax_events',
 ]);
 
 // Non-PII operational, financial, or statutory compliance tables intentionally
@@ -65,6 +68,8 @@ const ERASURE_EXEMPT_NON_PII_TABLES = new Set([
   'commander_table_seats',
   'commander_table_sessions',
   'commander_time_purchases',
+  'commander_financial_holds',
+  'commander_tax_events',
 ]);
 
 describe('Member-linked table completeness law (merge & lawful erasure)', () => {

@@ -20,6 +20,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
+import { checkActiveFinancialHold, enforceFinancialHoldGate } from '../../../src/lib/commander/financialHolds';
 import { verifyWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -346,6 +347,18 @@ export default async function handler(req, res, { writeLimitApplied = false } = 
         success: false,
         error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
       });
+    }
+
+    // P2-10: Cashier Financial Hold Gate (fails open ONLY for anonymous walk-ins with neither member_id nor player_id)
+    const holdCheck = await checkActiveFinancialHold(supabase, {
+      venueId,
+      memberId: body.member_id || null,
+      playerId: entry.player_id || null,
+    });
+    if (holdCheck.blocked) {
+      timer.flush();
+      enforceFinancialHoldGate(res, holdCheck);
+      return;
     }
 
     // Load historical reliability records for this player (non-blocking if absent)

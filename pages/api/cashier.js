@@ -67,6 +67,8 @@ import {
   storedCashierIdempotencyKey,
   summarizeCashierDay,
 } from '../../src/lib/commander/cashier/cashierComplianceAndRatholeGates';
+import { enforceCashierPreWriteGuards, recordCashierPostWriteSideEffects } from '../../src/lib/commander/ratholeGuard';
+import { checkAndRecordCashierFraudAlerts } from '../../src/lib/commander/anomalyAlerts';
 
 export {
   classifyCashTxType,
@@ -208,6 +210,7 @@ async function handleGet(req, res, staff) {
         if (splitRes.error) throw splitRes.error;
         row = splitRes.data;
       }
+
       return res.status(200).json({ success: true, data: { recorded: Boolean(row), transaction: row || null } });
     }
 
@@ -307,6 +310,7 @@ async function handleGet(req, res, staff) {
         ...memberRows.map((row) => ({ ...normalizeRow(row), matched_by: 'member' })),
         ...nameRows.map((row) => ({ ...normalizeRow(row), matched_by: 'name' })),
       ].sort(newestFirst).slice(0, limit);
+
       return res.status(200).json({
         success: true,
         data: merged,
@@ -581,14 +585,7 @@ export async function handlePost(req, res, staff, operation) {
       else if (!notes.startsWith(prefix)) notes = `${prefix} Table #${parsedTableNumber} - ${notes}`;
     }
 
-    // 2026-12-17: the member the cashier selected is recorded on the row as
-    // the ledger's existing [MEMBER:<id>] note tag (the tag membership and
-    // prepaid sales already write and member merge already rewrites), so the
-    // row is this member's by id and not by a shared name. Membership and
-    // prepaid sales bind the member inside their own settlement functions.
-    // 2026-12-18: the tag is decided by the database's one rule
-    // (commander_member_cash_tag via cashMemberTag.js) and placed by the one
-    // helper, like every other cage writer.
+    // Member identity tag ([MEMBER:<id>]) resolved via commander_member_cash_tag.
     let linkedMemberId = null;
     const memberLinkOffered = suppliedMemberId !== undefined && suppliedMemberId !== null && suppliedMemberId !== '';
     if (memberLinkOffered && !membershipSale && !req.body?.prepaid_card && !isTableChipOp) {
@@ -741,6 +738,13 @@ export async function handlePost(req, res, staff, operation) {
       return { total_bought: ins, total_cashed: outs, net: roundMoney(outs - ins) };
     };
 
+    if (await enforceCashierPreWriteGuards(getSupabase(), req, res, {
+      venueId: venue_id, type, amount: baseRow.amount, memberId: linkedMemberId,
+      playerId: req.body?.user_id || req.body?.player_id || null,
+      tableNumber: baseRow.table_number, sessionId: boundSessionId,
+      actorStaff, terminalStaff: staff, approvalOut: postApprovalMeta,
+    })) return;
+
     if (req.body?.split_tender !== undefined && req.body?.split_tender !== null) {
       return await handleSplitTenderPost(getSupabase(), req, res, {
         rawSplitTender: req.body.split_tender,
@@ -859,6 +863,12 @@ export async function handlePost(req, res, staff, operation) {
     }
 
     const saved = normalizeRow(insertResult.data);
+    await recordCashierPostWriteSideEffects(getSupabase(), req, {
+      venueId: venue_id, type: saved.type, amount: baseRow.amount, memberId: linkedMemberId,
+      playerId: req.body?.user_id || req.body?.player_id || null,
+      tableNumber: baseRow.table_number, sessionId: boundSessionId,
+      actorStaff, dualCustodyApproverId: postApprovalMeta.approver_id || null,
+    });
 
     await recordCashierDepartureRathole(getSupabase(), {
       type, cageDown, parsedAmount, venueId: venue_id, linkedMemberId,
@@ -943,20 +953,7 @@ async function replayIdempotentCashierWrite(res, {
   });
 }
 
-// PATCH - Mark transaction as voided (atomic conditional update prevents double-void)
-/**
- * 2026-12-10 route audit: dual custody was a rule of the cashier screen only.
- * The screen asks for a manager or owner PIN before a void, a chip fill or a
- * table credit above the room's Dual Custody Threshold (Settings; 500 when
- * unset), but this route never looked, so a cage session could send the same
- * request directly for any amount. The route now applies the room's own rule
- * to the person who approved (the PIN override when there is one).
- *
- * Returns true when it has answered (refused); false to carry on.
- */
-// The rule itself moved to src/lib/commander/dualCustody.js (lane CMD-C) so the
-// tournament routes apply the same one. This wrapper keeps the call sites here
-// unchanged.
+// Dual-custody delegation wrapper (src/lib/commander/dualCustody.js).
 export { DEFAULT_DUAL_CUSTODY_THRESHOLD };
 function refuseWithoutDualCustody(res, args) {
   return sharedRefuseWithoutDualCustody(getSupabase(), res, args);
@@ -1239,6 +1236,10 @@ export async function handlePatch(req, res, staff, operation) {
         ...(voidApprovalMeta.approver_id ? { dual_custody_approver_id: voidApprovalMeta.approver_id } : {}),
       },
       req,
+    });
+
+    await checkAndRecordCashierFraudAlerts(getSupabase(), {
+      venueId: existing.venue_id, actorStaff, actionKind: 'void', amount: existing.amount, transactionId: transaction_id,
     });
 
     return res.status(200).json({

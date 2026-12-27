@@ -383,7 +383,7 @@ export default function TvTakeoverOverlay({
 
   const hasActiveTakeover = Boolean(takeover && remainingMs > 0);
   const isTakeoverEmergency = Boolean(hasActiveTakeover && isEmergencyTakeover(takeover));
-  const hasAnyEmergency = Boolean(
+  const isEmergency = Boolean(
     emergencyActiveProp
     || (emergencyFromStore && emergencyFromStore.id)
     || isTakeoverEmergency,
@@ -395,7 +395,7 @@ export default function TvTakeoverOverlay({
   const safeSponsorLogoUrl = verifiedSponsorLogo.ok ? verifiedSponsorLogo.url : null;
   const showCorporateRibbon = Boolean(
     activeCorporateBanner
-    && !hasAnyEmergency
+    && !isEmergency
     && (
       activeCorporateBanner.sponsor_name
       || activeCorporateBanner.organization_name

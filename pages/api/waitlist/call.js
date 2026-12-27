@@ -20,6 +20,19 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { signSeatReadyPassToken, resolveReceiptPublicOrigin } from '../../../src/lib/commander/receiptVerification';
+import { formatLocalizedSeatCallSms, normalizeKioskLocale } from '@smarter-poker/commander-shared/lib/commander/kioskI18n';
+
+const NON_ENGLISH_SEAT_CALL_LOCALES = new Set(['es', 'zh', 'vi', 'pt']);
+
+function resolveWaitlistEntryLocale(entry) {
+  if (!entry || typeof entry !== 'object') return 'en';
+  const direct = entry.preferred_locale || entry.locale || entry.metadata?.preferred_locale || entry.metadata?.locale || '';
+  if (direct) return normalizeKioskLocale(direct);
+  const notes = String(entry.notes || '');
+  const tagMatch = notes.match(/(?:\blocale|\blang)\s*[:=]\s*(en|es|zh|vi|pt)\b/i);
+  if (tagMatch) return normalizeKioskLocale(tagMatch[1]);
+  return 'en';
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -171,6 +184,18 @@ export default async function handler(req, res) {
       } catch { /* non-fatal when signing secret unset in unit mocks */ }
 
       const smsPassSuffix = seatReadyPass?.url ? ` Express Pass: ${seatReadyPass.url}` : '';
+      const resolvedLocale = resolveWaitlistEntryLocale(entry);
+      const smsMessage = NON_ENGLISH_SEAT_CALL_LOCALES.has(resolvedLocale)
+        ? `${formatLocalizedSeatCallSms({
+            locale: resolvedLocale,
+            playerName: entry.player_name || 'Player',
+            venueName,
+            gameType: entry.game_type || gameLabel,
+            stakes: entry.stakes || '',
+            tableNumber: table_number || null,
+            holdMinutes: timeoutMinutes,
+          })}${smsPassSuffix}`
+        : `${plan.smsBody} (${gameLabel}${tableInfo})${smsPassSuffix}`;
       const statusRelativeUrl = seatReadyPass?.url
         ? `/commander/waitlist/status/${entry.id}?k=${encodeURIComponent(selfToken)}&seat_ready=${encodeURIComponent(seatReadyPass.token)}`
         : `/commander/waitlist/status/${entry.id}?k=${encodeURIComponent(selfToken)}`;
@@ -184,7 +209,7 @@ export default async function handler(req, res) {
         timeoutMinutes,
         isRecall,
         statusUrl: statusRelativeUrl,
-        smsMessage: `${plan.smsBody} (${gameLabel}${tableInfo})${smsPassSuffix}`,
+        smsMessage,
         smsEnabled: plan.sendSms && autoText,
         pushEnabled: Boolean(plan.sendPush),
         forceSms: force_sms === true,

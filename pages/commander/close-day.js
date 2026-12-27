@@ -75,6 +75,7 @@ const CloseDayStep3BlindCount = dynamic(() => import('../../src/components/comma
 const CloseDayHistoryModal = dynamic(() => import('../../src/components/commander/close-day/CloseDayHistoryModal'), { ssr: false });
 const CloseDayLockAndAdjustments = dynamic(() => import('../../src/components/commander/close-day/CloseDayHistoryModal').then((m) => m.CloseDayLockAndAdjustments), { ssr: false });
 const CloseDayExecutiveAndAccountingPanel = dynamic(() => import('../../src/components/commander/close-day/CloseDayExecutiveAndAccountingPanel'), { ssr: false });
+const CloseDayAuditAnchorAndChipCard = dynamic(() => import('../../src/components/commander/close-day/CloseDayAuditAnchorAndChipCard'), { ssr: false });
 
 export default function CloseDay() {
   const [now] = useClientNow();
@@ -148,6 +149,7 @@ export default function CloseDay() {
   const [todayKey, setTodayKey] = useState('');
   const [closeHistory, setCloseHistory] = useState([]);
   const [lastClose, setLastClose] = useState(null);
+  const [auditChainAnchor, setAuditChainAnchor] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
   const [showPreCloseRadar, setShowPreCloseRadar] = useState(false);
   const [showVaultMarkersDrawer, setShowVaultMarkersDrawer] = useState(false);
@@ -248,6 +250,7 @@ export default function CloseDay() {
       setCloseHistory(closes);
       setLastClose(closes[0] || null);
       if (closePayload.today_key) setTodayKey(String(closePayload.today_key));
+      if (closePayload.audit_chain_anchor) setAuditChainAnchor(closePayload.audit_chain_anchor);
       if (closes.length > 0) setAdjCloseDate((prev) => prev || closes[0].close_date || '');
 
       const liveSummary = asObject(closePayload.summary);
@@ -485,7 +488,8 @@ export default function CloseDay() {
     setVerifying(true); setPinError(''); setCloseRefusal(''); clearLost();
     const attempts = attemptsRef.current;
     let sentKey = null;
-    const closed = ({ close: filedClose, room_open: stillOpen }) => {
+    const closed = ({ close: filedClose, room_open: stillOpen, audit_chain_anchor: filedAnchor }) => {
+      if (filedAnchor) setAuditChainAnchor(filedAnchor);
       const close = asObject(filedClose);
       if (stillOpen) {
         // That close was filed, and an owner has reopened the room since.
@@ -804,6 +808,7 @@ export default function CloseDay() {
 
           {!loadError && cardTimeAdjustments && <CloseDayCardTimeCard cardTimeAdjustments={cardTimeAdjustments} />}
           {!loadError && venueId && <CloseDayExecutiveAndAccountingPanel ctx={{ ...stepCtx, staff }} />}
+          {!loadError && venueId && <CloseDayAuditAnchorAndChipCard venueId={venueId} auditChainAnchor={auditChainAnchor} />}
 
           <CloseDayHistoryModal ctx={stepCtx} />
           {venueId && <CloseDayTokePoolCard venueId={venueId} />}

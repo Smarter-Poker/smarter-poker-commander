@@ -30,6 +30,16 @@ const STATUS_PRIORITY = {
   scheduled: 4,
 };
 
+function hasAuthenticatedCallerHeaders(req) {
+  const h = req?.headers || {};
+  return Boolean(
+    h['x-staff-session']
+    || h['x-device-credential']
+    || h.authorization
+    || h.Authorization
+  );
+}
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -105,6 +115,7 @@ export default async function handler(req, res) {
       });
     }
     if (!applyRateLimit(req, res, LIMITS.read)) return;
+    res.setHeader('X-RateLimit-Policy', `${LIMITS.read.max};w=${Math.round((LIMITS.read.windowMs || 60000) / 1000)}`);
 
     const rawQueryVenue = req.query.venue_id || req.query.venue || '';
     const hasExplicitQueryVenue = Boolean(String(rawQueryVenue || '').trim());
@@ -196,9 +207,9 @@ export default async function handler(req, res) {
       return res.status(outcome.status).json(outcome.payload);
     }
 
-    // Only cache publicly when the response is 200 OK AND venue_id came strictly
-    // from the URL query parameter (never from x-staff-session / x-device-credential).
-    if (hasExplicitQueryVenue) {
+    // Only cache publicly when the response is 200 OK, venue_id came strictly
+    // from the URL query parameter, AND no authenticated staff/device headers are present.
+    if (hasExplicitQueryVenue && !hasAuthenticatedCallerHeaders(req)) {
       res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=10');
     } else {
       res.setHeader('Cache-Control', 'private, no-store');

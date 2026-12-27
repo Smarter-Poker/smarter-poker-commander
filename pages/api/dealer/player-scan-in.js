@@ -60,6 +60,8 @@ import {
   enforceReentryRatholeLock,
   extractRequestedBuyinCents,
 } from '../../../src/lib/commander/ratholeSessionBridge';
+import { denyIfTrainingOnlyStaff, loadAndDenyIfTrainingOnly } from '../../../src/lib/commander/trainingCertificationGate';
+import { computeShorthandedRates, extractVenueShorthandedConfig } from '../../../src/lib/commander/shorthandedRules';
 
 let _supabase = null;
 function getSupabase() {
@@ -633,6 +635,8 @@ export default async function handler(req, res) {
     });
     if (!caller.ok) return;
     if (caller.access === 'staff' && denyTableStaff(res, caller.staff)) return;
+    if (caller.access === 'staff' && denyIfTrainingOnlyStaff(res, caller.staff, 'Player Scan-In')) return;
+    if (caller.access === 'staff' && await loadAndDenyIfTrainingOnly(supabase, res, caller.staff, 'Player Scan-In')) return;
     void hasDeviceCredHeader;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -858,7 +862,7 @@ export default async function handler(req, res) {
         return;
       }
       const policy = isTournamentTableRow(tableRow) ? null : await loadTableVenuePolicy(supabase, resolvedVenueId, {
-        settingsColumns: 'venue_type, time_billing_rate, desk_customization',
+        settingsColumns: 'venue_type, time_billing_rate, auto_comp_rate, shorthanded_max_seats, shorthanded_rate_discount_pct, shorthanded_comp_multiplier, desk_customization',
       });
 
       // ── 1b. Fail-closed compliance gate (UNCONDITIONAL on ALL venue types & table modes) ──
@@ -1243,6 +1247,32 @@ export default async function handler(req, res) {
             reason: 'cash_player_moved_out',
           });
         }
+        const moveShorthandedCfg = extractVenueShorthandedConfig(settings);
+        const moveBaseTimeRate = Number(settings?.time_billing_rate) || 0;
+        const moveShorthanded = computeShorthandedRates({
+          occupiedSeats: occupiedSeats.size + 1,
+          shorthandedMaxSeats: moveShorthandedCfg.shorthandedMaxSeats,
+          rateDiscountPct: moveShorthandedCfg.enabled ? moveShorthandedCfg.rateDiscountPct : 0,
+          compMultiplier: moveShorthandedCfg.enabled ? moveShorthandedCfg.compMultiplier : 1,
+          baseTimeRate: moveBaseTimeRate,
+          baseCompRate: Number(settings?.auto_comp_rate) || 0,
+        });
+        if (moveShorthandedCfg.enabled && moveBaseTimeRate > 0 && !moveShorthanded.isShorthanded) {
+          try {
+            const { error: revertMoveErr } = await supabase
+              .from('commander_table_sessions')
+              .update({ rate_per_hour: moveBaseTimeRate, applied_seat_discount_pct: 0 })
+              .eq('venue_id', resolvedVenueId)
+              .eq('table_number', tableNum)
+              .in('status', ['active', 'paused', 'meal_break'])
+              .gt('applied_seat_discount_pct', 0);
+            if (revertMoveErr) {
+              console.warn('[dealer/player-scan-in] short-handed move revert warning:', revertMoveErr.message || revertMoveErr);
+            }
+          } catch {
+            // Non-fatal
+          }
+        }
         broadcastTableSync({
           venueId: resolvedVenueId,
           tableNumber: tableNum,
@@ -1265,6 +1295,7 @@ export default async function handler(req, res) {
             time_minutes: movedSession.time_allocated_minutes || 0,
             venue_type: venueType,
             has_time_clock: isTimeBilled,
+            shorthanded: moveShorthanded,
             ...membership,
             membership_tier: member.membership_tier || null,
             photo_url: member.photo_url || null,
@@ -1297,22 +1328,42 @@ export default async function handler(req, res) {
         timeToAllocate = claimedMinutes;
       }
 
+      const shorthandedCfg = extractVenueShorthandedConfig(settings);
+      const baseTimeRate = Number(settings?.time_billing_rate) || 0;
+      const postScanOccupiedCount = occupiedSeats.size + 1;
+      const shorthanded = computeShorthandedRates({
+        occupiedSeats: postScanOccupiedCount,
+        shorthandedMaxSeats: shorthandedCfg.shorthandedMaxSeats,
+        rateDiscountPct: shorthandedCfg.enabled ? shorthandedCfg.rateDiscountPct : 0,
+        compMultiplier: shorthandedCfg.enabled ? shorthandedCfg.compMultiplier : 1,
+        baseTimeRate,
+        baseCompRate: Number(settings?.auto_comp_rate) || 0,
+      });
+
       const nowIso = new Date().toISOString();
+      const sessionInsertPayload = {
+        venue_id: resolvedVenueId,
+        member_id: member.id,
+        player_name: playerName,
+        table_number: tableNum,
+        seat_number: seatNum,
+        time_allocated_minutes: timeToAllocate,
+        time_added_minutes: 0,
+        membership_tier: member.membership_tier || 'standard',
+        member_number: member.member_number,
+        status: 'active',
+        started_at: nowIso,
+        ...(shorthandedCfg.enabled && baseTimeRate > 0
+          ? {
+              rate_per_hour: shorthanded.effectiveTimeRate,
+              applied_seat_discount_pct: shorthanded.discountPctApplied,
+            }
+          : {}),
+      };
+
       const { data: session, error: sessionError } = await supabase
         .from('commander_table_sessions')
-        .insert({
-          venue_id: resolvedVenueId,
-          member_id: member.id,
-          player_name: playerName,
-          table_number: tableNum,
-          seat_number: seatNum,
-          time_allocated_minutes: timeToAllocate,
-          time_added_minutes: 0,
-          membership_tier: member.membership_tier || 'standard',
-          member_number: member.member_number,
-          status: 'active',
-          started_at: nowIso,
-        })
+        .insert(sessionInsertPayload)
         .select()
         .maybeSingle();
 
@@ -1418,6 +1469,28 @@ export default async function handler(req, res) {
         console.warn('Check-in log failed (non-fatal):', e.message);
       }
 
+      // When seat (shorthanded_max_seats + 1) scans in, automatically revert short-handed
+      // table sessions back to the venue's standard full-ring hourly rate.
+      if (shorthandedCfg.enabled && baseTimeRate > 0 && !shorthanded.isShorthanded) {
+        try {
+          const { error: revertErr } = await supabase
+            .from('commander_table_sessions')
+            .update({
+              rate_per_hour: baseTimeRate,
+              applied_seat_discount_pct: 0,
+            })
+            .eq('venue_id', resolvedVenueId)
+            .eq('table_number', tableNum)
+            .in('status', ['active', 'paused', 'meal_break'])
+            .gt('applied_seat_discount_pct', 0);
+          if (revertErr) {
+            console.warn('[dealer/player-scan-in] short-handed rate revert warning:', revertErr.message || revertErr);
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
+
       broadcastTableSync({
         venueId: resolvedVenueId,
         tableNumber: tableNum,
@@ -1438,6 +1511,7 @@ export default async function handler(req, res) {
           waitlist_cleared: waitlistCleared,
           venue_type: venueType,
           has_time_clock: isTimeBilled,
+          shorthanded,
           ...membership,
           membership_tier: member.membership_tier || 'standard',
           photo_url: member.photo_url || null,

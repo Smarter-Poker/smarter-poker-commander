@@ -43,6 +43,10 @@ const W2gFilingQueuePanel = dynamic(
   () => import('../../../src/components/commander/promotions/W2gFilingQueuePanel'),
   { ssr: false }
 );
+const PaperlessW2gFirePanel = dynamic(
+  () => import('../../../src/components/commander/tax/PaperlessW2gFirePanel'),
+  { ssr: false }
+);
 
 const EVENT_TYPE_OPTIONS = [
   { value: 'tournament_win', label: 'Tournament Win' },
@@ -1364,6 +1368,17 @@ export default function TaxCompliance() {
               </SatinButton>
             </div>
           </div>
+
+          <PaperlessW2gFirePanel
+            venueId={staff?.venue_id}
+            year={year || currentYear}
+            events={events}
+            payerName={payerName}
+            payerEin={payerEin}
+            payerAddress={payerAddress}
+            onRefresh={() => fetchEvents()}
+            onToast={setToast}
+          />
 
           {/* 1-Click Regulatory Audit Pack Export Bar (Tamper-Evident SHA-256 Chain) */}
           <div className="bg-[#0A1829] border border-[#1054AE]/50 rounded-xl p-4 space-y-3">

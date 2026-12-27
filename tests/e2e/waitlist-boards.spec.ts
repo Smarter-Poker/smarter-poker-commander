@@ -7,7 +7,7 @@ test.use({ serviceWorkers: 'block', video: 'off' });
 test.describe.configure({ retries: 0 });
 
 const wasm = resolve(__dirname, '../../node_modules/zxing-wasm/dist/reader/zxing_reader.wasm');
-prepareZXingModule({ overrides: { locateFile: () => wasm, wasmBinary: readFileSync(wasm) } });
+prepareZXingModule({ overrides: { locateFile: () => wasm, wasmBinary: Uint8Array.from(readFileSync(wasm)).buffer as ArrayBuffer } });
 
 const venueId = 990001;
 const games = ['NLH 1/2', 'NLH 2/5', 'NLH 5/10', 'PLO 1/2', 'PLO 2/5', 'MIXED 5/10'];

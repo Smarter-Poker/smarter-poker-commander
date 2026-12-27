@@ -263,7 +263,11 @@ for (const width of [390, 1440]) {
     await expect(metric.locator('svg')).toHaveCount(0);
     const actionBar = page.locator('[data-page-bar]').filter({ has: page.getByRole('button', { name: 'Refresh Tournaments' }) });
     const dimensions = await actionBar.locator('button').evaluateAll(buttons =>
-      buttons.slice(0, 4).map(button => [button.offsetWidth, button.offsetHeight]));
+      buttons.slice(0, 4).map(button => (
+        button instanceof HTMLElement
+          ? [button.offsetWidth, button.offsetHeight]
+          : [Math.round(button.getBoundingClientRect().width), Math.round(button.getBoundingClientRect().height)]
+      )));
     expect(dimensions).toHaveLength(4);
     for (const pair of dimensions) expect(pair).toEqual(dimensions[0]);
     await expect(metric).not.toHaveCSS('box-shadow', 'none');

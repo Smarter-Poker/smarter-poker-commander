@@ -50,6 +50,11 @@ import {
 } from '../../../src/lib/commander/pinGuessBudget';
 import { isEnterableStaffPin, STAFF_PIN_SET_MESSAGE } from '../../../src/lib/commander/staffPinRules';
 import { sendVenuePush } from '../../../src/lib/commander/venuePush';
+import {
+  findStaffByDuressPin,
+  verifyDuressPinHash,
+  dispatchSilentDuressAlert,
+} from '../../../src/lib/commander/duressPin';
 
 let _supabase = null;
 function getSupabase() {
@@ -408,13 +413,14 @@ export default async function handler(req, res) {
 
       let staff = null;
       let dbError = null;
+      let duressTriggered = false;
 
       if (hasBadgeQr) {
         const cleanBadge = parseScanPayload(qr_code);
         if (!cleanBadge || cleanBadge.length > 128 || assertCardMatchesVenue(cleanBadge, venue_id)) {
           return res.status(200).json(INVALID_ANSWER);
         }
-        const badgeSelect = 'id, venue_id, role, is_active, display_name, permissions, member_id, user_id, linked_user_id, profiles ( id, display_name, avatar_url )';
+        const badgeSelect = 'id, venue_id, role, is_active, display_name, permissions, duress_pin_hash, member_id, user_id, linked_user_id, profiles ( id, display_name, avatar_url )';
         const badgePattern = escapeIlikeExact(cleanBadge);
         const { data: badgeStaff, error: badgeErr } = await getSupabase()
           .from('commander_staff')
@@ -480,8 +486,16 @@ export default async function handler(req, res) {
             if (pinVerifyErr) {
               dbError = pinVerifyErr;
             } else if (!verifiedStaffId || String(verifiedStaffId) !== String(staff.id)) {
-              staff = null;
+              if (staff.duress_pin_hash && verifyDuressPinHash(cleanPin, staff.duress_pin_hash)) {
+                duressTriggered = true;
+              } else {
+                staff = null;
+              }
             }
+          }
+          if (staff && Object.prototype.hasOwnProperty.call(staff, 'duress_pin_hash')) {
+            const { duress_pin_hash: _dropDuress, ...cleanBadgeStaff } = staff;
+            staff = cleanBadgeStaff;
           }
         }
       } else {
@@ -498,12 +512,29 @@ export default async function handler(req, res) {
         if (!rpcError && staffId) {
           const { data: staffRow, error: rowError } = await getSupabase()
             .from('commander_staff')
-            .select('id, venue_id, role, is_active, display_name, permissions, profiles ( id, display_name, avatar_url )')
+            .select('id, venue_id, role, is_active, display_name, permissions, duress_pin_hash, profiles ( id, display_name, avatar_url )')
             .eq('id', staffId)
             .eq('is_active', true)
             .maybeSingle();
-          staff = staffRow || null;
+          if (staffRow) {
+            const { duress_pin_hash: _dropPrimaryDuress, ...cleanPrimaryStaff } = staffRow;
+            staff = cleanPrimaryStaff;
+          } else {
+            staff = null;
+          }
           dbError = rowError || null;
+        }
+
+        // P2-08: Silent Duress / Panic PIN check when primary PIN did not match
+        if (!dbError && !staff && cleanPin) {
+          const duressLookup = await findStaffByDuressPin(getSupabase(), {
+            venueId: String(venue_id),
+            candidatePin: cleanPin,
+          });
+          if (duressLookup.staff) {
+            staff = duressLookup.staff;
+            duressTriggered = true;
+          }
         }
       }
 
@@ -607,6 +638,27 @@ export default async function handler(req, res) {
       const securityGateEnabled = !settingsRes?.error && typeof settingsRes?.data?.security_gate_enabled === 'boolean'
         ? settingsRes.data.security_gate_enabled
         : undefined;
+
+      if (duressTriggered) {
+        let nvrCameraMap = null;
+        try {
+          const { data: nvrRow, error: nvrErr } = await getSupabase()
+            .from('commander_venue_settings')
+            .select('nvr_camera_map')
+            .eq('venue_id', staff.venue_id)
+            .maybeSingle();
+          if (!nvrErr && nvrRow?.nvr_camera_map) nvrCameraMap = nvrRow.nvr_camera_map;
+        } catch { /* best-effort NVR map lookup */ }
+        await dispatchSilentDuressAlert({
+          supabase: getSupabase(),
+          venueId: staff.venue_id,
+          staff,
+          surface: body.surface || (isOverride ? 'override_prompt' : 'cashier'),
+          stationId: body.station_id || null,
+          ipAddress: trustedClientAddress(req),
+          nvrCameraMap,
+        });
+      }
 
       // Audit log
       await logAction(AuditActions.AUTH_PIN_VERIFY, {

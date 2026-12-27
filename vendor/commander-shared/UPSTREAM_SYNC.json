@@ -66,6 +66,7 @@
     "lib/broadcastSync.js": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "lib/commander/audit.js": "ebc31c6b3ff8f433c915bf63c336b1119fbb3a4a",
     "lib/commander/auth.js": "ec370dc750a8a76106f80d818487fb890eb6c4b2",
+    "lib/commander/bragCardContract.js": "54844235c450097db0423bb39f74d51125bd7282",
     "lib/commander/brandingCacheKey.js": "792b54e3b50ebe3c5c4db398ed3028b561059289",
     "lib/commander/businessDate.js": "5fb70d29bc66275bbe82da23efecd163b6e74ba9",
     "lib/commander/colorUtils.js": "a687e33caaa884c9501a1f006729a7d6a74c0886",

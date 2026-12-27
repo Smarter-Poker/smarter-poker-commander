@@ -273,8 +273,11 @@ describe('2. Fire TV Fullscreen Lock Protection & Zero Side-Clipping Geometry', 
     const tvScreen = read('src/lib/commander/tvScreen.js');
     expect(tvScreen).toContain('shouldDeferBrowserFullscreenReload(document, window)');
 
-    const versionSkew = read('src/lib/commander/versionSkew.js');
-    expect(versionSkew).toContain('shouldDeferBrowserFullscreenReload(document, window)');
+    const versionSkewRaw = read('src/lib/commander/versionSkew.js');
+    const versionSkew = versionSkewRaw.includes('@smarter-poker/commander-shared/lib/commander/versionSkew')
+      ? `${versionSkewRaw}\n${read('vendor/commander-shared/src/lib/commander/versionSkew.js')}`
+      : versionSkewRaw;
+    expect(versionSkew).toMatch(/should(?:DeferBrowserFullscreenReload|PreserveTvDocument)\(document,\s*window\)/);
     expect(versionSkew).not.toMatch(/from\s+['"][^'"]*tvViewportFit/);
 
     const ctrl = read('src/components/commander/displays/TvViewportFitController.jsx');

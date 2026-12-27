@@ -251,7 +251,7 @@ async function createGroup(req, res) {
       if (respondToTrustDbError(res, error)) return;
       throw error;
     }
-    const responseGroup = toStaffGroup(group);
+    const responseGroup = toStaffGroup(group, user.id);
 
     // Fetch the social_pages row the autocreate trigger just created.
     // Relationship is reverse - social_pages.linked_entity_type='home_group'

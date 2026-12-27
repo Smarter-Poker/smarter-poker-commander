@@ -53,11 +53,9 @@ const nextConfig = {
   output: 'standalone',
 
   // ─── Build Safety ─────────────────────────────────────────────────────────────────
-  // Ignore TS errors at build time — prevents failed/retried builds from
-  // burning extra Build CPU Minutes when stale type errors are present.
-  // Mirrors World Hub behaviour.
+  // Zero-error TypeScript build gate enforced at build time (P2-05).
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
 
   // Cookie domain — shared with World Hub for cross-subdomain auth.
