@@ -10,7 +10,8 @@
  *         method, optional note, Confirm Pay.
  *   PAID  what was paid and when, plus Void Payment behind a confirm.
  *
- * A 409 ALREADY_PAID from the server is surfaced in place with a Re-Pay button
+ * Ticket scans never expose correction controls. In manual mode only,
+ * a 409 ALREADY_PAID from the server is surfaced in place with a Re-Pay button
  * rather than as a dead-end error: the operator is standing at the window with
  * a player in front of them and needs a way forward.
  *
@@ -28,6 +29,7 @@ import {
   voidTournamentEntryPayment,
   payoutMoney
 } from '../../../lib/commander/payoutPayments';
+import { apiData } from '../../../lib/commander/apiShape';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getVenueId } from '../../../lib/commander/clientAuth';
 import {
@@ -97,8 +99,9 @@ export default function PayoutPaySheet({ tournamentId, ticket = false, row, onCl
       body: JSON.stringify({ action: 'ticket_status' }),
     }).then(async res => {
       const json = await res.json();
-      if (!res.ok || !json?.success || typeof json.data?.spent !== 'boolean') throw new Error();
-      if (active) setTicketState(json.data.spent ? 'spent' : 'open');
+      const { spent } = apiData(json);
+      if (!res.ok || !json?.success || typeof spent !== 'boolean') throw new Error();
+      if (active) setTicketState(spent ? 'spent' : 'open');
     }).catch(() => { if (active) setTicketState('failed'); });
     return () => { active = false; };
   }, [ticket, row?.entry_id, tournamentId]);
@@ -321,7 +324,7 @@ export default function PayoutPaySheet({ tournamentId, ticket = false, row, onCl
 
         <div className="px-5 py-4 space-y-4">
           {ticket && (isPaid || ticketState !== 'open') ? (
-            <div role="alert" className="rounded-xl border border-[#78BAFF] bg-[#132A42] p-4 text-lg font-bold text-white">
+            <div role="alert" className="rounded-xl border border-[#445E77] bg-[#132A42] p-4 text-lg font-bold text-white">
               {isPaid || ticketState === 'spent' ? 'This Ticket Was Already Cashed Out'
                 : ticketState === 'failed' ? 'Could Not Verify Ticket. Do Not Pay.' : 'Checking Payout Ticket'}
             </div>
