@@ -4,7 +4,7 @@
  * Enforces:
  *  - One-handed 56px+ minimum thumb-zone target height for primary dealer controls
  *  - 320ms per-action touch-debounce guard blocking wet-felt palm brushes and accidental double-taps
- *  - Overhead LED glare-proof #SMARTERDESIGN high-contrast tokens (#000000 / #FFFFFF / #1054AE / #F59E0B)
+ *  - Overhead LED glare-proof #SMARTERDESIGN high-contrast tokens (#000000 / #FFFFFF / #1054AE / #F2F7FF)
  */
 
 export const DEALER_THUMB_TARGET_MIN_PX = 56;
@@ -72,7 +72,7 @@ export function getSpotlightContrastVars(enabled) {
     '--dealer-spotlight-surface': '#000000',
     '--dealer-spotlight-fg': '#FFFFFF',
     '--dealer-spotlight-accent': '#1054AE',
-    '--dealer-spotlight-focus': '#F59E0B',
+    '--dealer-spotlight-focus': '#FFFFFF',
     '--dealer-spotlight-border': '#F2F7FF',
     backgroundColor: '#000000',
     color: '#FFFFFF',
