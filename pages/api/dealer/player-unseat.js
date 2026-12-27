@@ -30,6 +30,8 @@ import {
   isTournamentTableRow,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { denyIfTrainingOnlyStaff, loadAndDenyIfTrainingOnly } from '../../../src/lib/commander/trainingCertificationGate';
+import { computeShorthandedRates, extractVenueShorthandedConfig } from '../../../src/lib/commander/shorthandedRules';
 
 const SYNTHETIC_SEAT_ID_RE = /^seat-(\d+)-(\d+)$/i;
 const SYNTHETIC_TOURNAMENT_ID_RE = /^tournament-/i;
@@ -64,6 +66,8 @@ export default async function handler(req, res) {
       // Auth: STAFF - requires valid signed staff session (financial/destructive).
       const caller = await resolveTableTabletCaller(req, res, getSupabase(), { allowDevice: false });
       if (!caller.ok) return;
+      if (caller.access === 'staff' && denyIfTrainingOnlyStaff(res, caller.staff, 'Player Unseat')) return;
+      if (caller.access === 'staff' && await loadAndDenyIfTrainingOnly(getSupabase(), res, caller.staff, 'Player Unseat')) return;
 
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const { session_id, venue_id } = body;
@@ -270,53 +274,114 @@ export default async function handler(req, res) {
               tableMode: isTournamentSession ? 'tournament' : tableModeVerified ? 'cash' : 'unverified',
           });
 
-          // Auto-comp: award hourly comps based on play duration (cash games ONLY - NEVER tournaments)
+          // Auto-comp & short-handed transition: award hourly comps based on play duration (cash games ONLY - NEVER tournaments)
           let compEarned = 0;
           let sessionCompEarned = 0;
-          if (cashSessionEligible && session.member_id && session.venue_id && elapsedMinutes > 0) {
+          let remainingShorthanded = null;
+          if (cashSessionEligible && session.venue_id) {
               try {
-                  const { data: venueSettings, error: venueSettingsErr } = await getSupabase()
-                      .from('commander_venue_settings')
-                      .select('auto_comp_rate')
-                      .eq('venue_id', session.venue_id)
-                      .maybeSingle();
+                  const [{ data: venueSettings, error: venueSettingsErr }, { data: remainingSessions, error: remErr }] = await Promise.all([
+                      getSupabase()
+                          .from('commander_venue_settings')
+                          .select('auto_comp_rate, time_billing_rate, shorthanded_max_seats, shorthanded_rate_discount_pct, shorthanded_comp_multiplier')
+                          .eq('venue_id', session.venue_id)
+                          .maybeSingle(),
+                      session.table_number != null
+                          ? getSupabase()
+                              .from('commander_table_sessions')
+                              .select('id, seat_number, applied_seat_discount_pct')
+                              .eq('venue_id', session.venue_id)
+                              .eq('table_number', session.table_number)
+                              .in('status', ['active', 'paused', 'meal_break'])
+                          : Promise.resolve({ data: [], error: null }),
+                  ]);
                   if (venueSettingsErr) console.error('[dealer/player-unseat] venue settings lookup failed:', venueSettingsErr.message || venueSettingsErr);
+                  if (remErr) console.warn('[dealer/player-unseat] remaining sessions lookup warning:', remErr.message || remErr);
 
-                  const rate = parseFloat(venueSettings?.auto_comp_rate || 0);
-                  const endedSessionForComps = { ...session, ended_at: nowIso };
-                  const rateComps = await seatRateComps(getSupabase(), endedSessionForComps, elapsedMinutes);
-                  if (rateComps.error) console.error('[dealer/player-unseat] comp rates lookup failed:', rateComps.error.message || rateComps.error);
-                  const seatAward = chooseSeatAward(rateComps, rate, elapsedMinutes);
-                  const hourlyRate = seatAward.hourlyRate;
-                  if (!rateComps.error && rateComps.session) {
-                      sessionCompEarned = await awardSessionRateComp(getSupabase(), endedSessionForComps, rateComps.session);
+                  const shCfg = extractVenueShorthandedConfig(venueSettings);
+                  const remainingCount = Array.isArray(remainingSessions)
+                      ? remainingSessions.filter((r) => r && r.id !== session.id).length
+                      : 0;
+                  const baseTimeRate = Number(venueSettings?.time_billing_rate) || 0;
+                  const baseAutoCompRate = parseFloat(venueSettings?.auto_comp_rate || 0);
+
+                  const departingShorthanded = computeShorthandedRates({
+                      occupiedSeats: remainingCount + 1,
+                      shorthandedMaxSeats: shCfg.shorthandedMaxSeats,
+                      rateDiscountPct: shCfg.enabled ? shCfg.rateDiscountPct : 0,
+                      compMultiplier: shCfg.enabled ? shCfg.compMultiplier : 1,
+                      baseTimeRate,
+                      baseCompRate: baseAutoCompRate,
+                  });
+
+                  remainingShorthanded = computeShorthandedRates({
+                      occupiedSeats: remainingCount,
+                      shorthandedMaxSeats: shCfg.shorthandedMaxSeats,
+                      rateDiscountPct: shCfg.enabled ? shCfg.rateDiscountPct : 0,
+                      compMultiplier: shCfg.enabled ? shCfg.compMultiplier : 1,
+                      baseTimeRate,
+                      baseCompRate: baseAutoCompRate,
+                  });
+
+                  // If dropping below/into shorthanded_max_seats, apply short-handed rate discount to remaining active players
+                  if (shCfg.enabled && baseTimeRate > 0 && remainingShorthanded.isShorthanded && session.table_number != null) {
+                      const { error: shUpdateErr } = await getSupabase()
+                          .from('commander_table_sessions')
+                          .update({
+                              rate_per_hour: remainingShorthanded.effectiveTimeRate,
+                              applied_seat_discount_pct: remainingShorthanded.discountPctApplied,
+                          })
+                          .eq('venue_id', session.venue_id)
+                          .eq('table_number', session.table_number)
+                          .in('status', ['active', 'paused', 'meal_break']);
+                      if (shUpdateErr) {
+                          console.warn('[dealer/player-unseat] short-handed activation warning:', shUpdateErr.message || shUpdateErr);
+                      }
                   }
-                  if (seatAward.amount > 0) {
-                      const alreadyAwardedLegacy = await hasLegacySessionAutoComp(getSupabase(), session);
-                      if (!alreadyAwardedLegacy) {
-                          compEarned = seatAward.amount;
-                          if (compEarned > 0) {
-                              const { data: compResult, error: compRpcErr } = await getSupabase()
-                                  .rpc('commander_txn_award_comp', {
-                                      p_member_id: session.member_id,
-                                      p_venue_id: session.venue_id,
-                                      p_log_amount: compEarned,
-                                      p_comp_delta: compEarned,
-                                      p_time_delta: 0,
-                                      p_earned_delta: compEarned,
-                                      p_redeemed_delta: 0,
-                                      p_type: 'auto_hourly',
-                                      p_reason: hourlyRate ? hourlyRate.reason : `Auto comp: ${elapsedMinutes} min play`,
-                                      p_comp_category: 'auto_hourly',
-                                      ...(hourlyRate ? { p_notes: `rate:${hourlyRate.rate.id}` } : {}),
-                                      p_idempotency_key: `auto-comp:${session.id}`
-                                  });
 
-                              if (compRpcErr) {
-                                  console.warn('Auto-comp award failed (non-fatal):', compRpcErr.message || compRpcErr);
-                                  compEarned = 0;
-                              } else if (compResult?.replayed === true) {
-                                  compEarned = 0;
+                  if (session.member_id && elapsedMinutes > 0) {
+                      const effectiveRate = shCfg.enabled ? departingShorthanded.effectiveCompRate : baseAutoCompRate;
+                      const endedSessionForComps = { ...session, ended_at: nowIso };
+                      const rateComps = await seatRateComps(getSupabase(), endedSessionForComps, elapsedMinutes);
+                      if (rateComps.error) console.error('[dealer/player-unseat] comp rates lookup failed:', rateComps.error.message || rateComps.error);
+                      if (shCfg.enabled && departingShorthanded.isShorthanded && rateComps?.hourly?.amount > 0) {
+                          rateComps.hourly = {
+                              ...rateComps.hourly,
+                              amount: Math.round(rateComps.hourly.amount * departingShorthanded.compMultiplierApplied * 100) / 100,
+                          };
+                      }
+                      const seatAward = chooseSeatAward(rateComps, effectiveRate, elapsedMinutes);
+                      const hourlyRate = seatAward.hourlyRate;
+                      if (!rateComps.error && rateComps.session) {
+                          sessionCompEarned = await awardSessionRateComp(getSupabase(), endedSessionForComps, rateComps.session);
+                      }
+                      if (seatAward.amount > 0) {
+                          const alreadyAwardedLegacy = await hasLegacySessionAutoComp(getSupabase(), session);
+                          if (!alreadyAwardedLegacy) {
+                              compEarned = seatAward.amount;
+                              if (compEarned > 0) {
+                                  const { data: compResult, error: compRpcErr } = await getSupabase()
+                                      .rpc('commander_txn_award_comp', {
+                                          p_member_id: session.member_id,
+                                          p_venue_id: session.venue_id,
+                                          p_log_amount: compEarned,
+                                          p_comp_delta: compEarned,
+                                          p_time_delta: 0,
+                                          p_earned_delta: compEarned,
+                                          p_redeemed_delta: 0,
+                                          p_type: 'auto_hourly',
+                                          p_reason: hourlyRate ? hourlyRate.reason : `Auto comp: ${elapsedMinutes} min play`,
+                                          p_comp_category: 'auto_hourly',
+                                          ...(hourlyRate ? { p_notes: `rate:${hourlyRate.rate.id}` } : {}),
+                                          p_idempotency_key: `auto-comp:${session.id}`
+                                      });
+
+                                  if (compRpcErr) {
+                                      console.warn('Auto-comp award failed (non-fatal):', compRpcErr.message || compRpcErr);
+                                      compEarned = 0;
+                                  } else if (compResult?.replayed === true) {
+                                      compEarned = 0;
+                                  }
                               }
                           }
                       }
@@ -363,7 +428,8 @@ export default async function handler(req, res) {
                   elapsed_minutes: elapsedMinutes,
                   unused_minutes_returned: unusedMinutesReturned,
                   comp_earned: compEarned,
-                  session_comp_earned: sessionCompEarned
+                  session_comp_earned: sessionCompEarned,
+                  ...(remainingShorthanded ? { shorthanded: remainingShorthanded } : {}),
               }
           });
       } catch (err) {

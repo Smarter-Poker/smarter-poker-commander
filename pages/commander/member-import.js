@@ -31,6 +31,10 @@ import {
   applyVendorPresetMapping,
   detectVendorPreset,
 } from '../../src/lib/commander/sandboxMode';
+import {
+  parseSwitcherMigrationInput,
+  detectMigrationSource,
+} from '../../src/lib/commander/migrationParsers';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const VENDOR_PRESET_LIST = Object.values(MIGRATION_VENDOR_PRESETS);
@@ -161,6 +165,9 @@ export default function MemberImport() {
   const [dragging, setDragging] = useState(false);
   const [fileName, setFileName] = useState('');
   const [fileError, setFileError] = useState('');
+  const [switcherSummary, setSwitcherSummary] = useState(null);
+  const [tdtPreview, setTdtPreview] = useState(null);
+  const [tdtCopied, setTdtCopied] = useState(false);
 
   // Dry-run preview state
   const [dryRunLoading, setDryRunLoading] = useState(false);
@@ -192,18 +199,44 @@ export default function MemberImport() {
   const processFile = (file) => {
     if (!file) return;
     setFileError('');
+    setTdtPreview(null);
+    setTdtCopied(false);
+    setSwitcherSummary(null);
     setFileName(file.name);
     const reader = new FileReader();
     reader.onload = (evt) => {
       const text = evt.target?.result;
+      const detectedSource = detectMigrationSource(text, file.name);
+      if (detectedSource === 'tournament_director_tdt') {
+        const tdtReport = parseSwitcherMigrationInput(text, { fileName: file.name });
+        if (!tdtReport.blindStructure?.length) {
+          setFileError('No Blind Structure Levels Found In Tournament Director (.tdt) File');
+          return;
+        }
+        setTdtPreview(tdtReport);
+        return;
+      }
+
       const data = parseCSV(text);
       if (!data.headers.length || !data.rows.length) {
         setFileError('CSV File Must Contain A Header Row And At Least One Member Row');
         return;
       }
+      const autoReport = parseSwitcherMigrationInput(text, { fileName: file.name });
+      setSwitcherSummary(autoReport);
       setCsvData(data);
       // A PokerAtlas, Bravo or TableCaptain export picks its own preset on upload.
-      const detected = vendorPreset === 'generic_csv' ? detectVendorPreset(data.headers) : null;
+      const mappedPresetFromSource =
+        detectedSource === 'bravo_csv'
+          ? 'bravo_poker'
+          : detectedSource === 'pokeratlas_csv'
+            ? 'poker_atlas'
+            : detectedSource === 'tablecaptain_csv'
+              ? 'table_captain'
+              : null;
+      const detected = vendorPreset === 'generic_csv'
+        ? (mappedPresetFromSource || detectVendorPreset(data.headers))
+        : null;
       const presetId = detected || vendorPreset;
       if (detected) setVendorPreset(detected);
       const presetMap = applyVendorPresetMapping(data.headers, presetId);
@@ -621,11 +654,80 @@ export default function MemberImport() {
                     <input
                       ref={fileRef}
                       type="file"
-                      accept=".csv,.txt,text/csv"
+                      accept=".csv,.txt,.tdt,text/csv,application/xml,text/xml"
                       className="hidden"
                       onChange={handleFileInput}
                     />
                   </div>
+
+                  {tdtPreview && (
+                    <div
+                      data-testid="tdt-structure-import-preview"
+                      className="bg-[#0A1829] border border-[#1054AE] rounded-xl p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                            Auto-Detected Tournament Director (.tdt) Structure
+                          </p>
+                          <h3 className="text-base font-bold text-white mt-0.5">
+                            {tdtPreview.tournamentName}
+                          </h3>
+                        </div>
+                        <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#1054AE]/25 border border-[#1054AE]/50 text-[#F2F7FF]">
+                          {tdtPreview.parsedBlindLevels} Blind Levels
+                          {tdtPreview.startingChips ? ` · ${tdtPreview.startingChips.toLocaleString()} Chips` : ''}
+                        </span>
+                      </div>
+                      <div className="max-h-44 overflow-y-auto border border-[#445E77] rounded-lg">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-[#132A42] text-[#F2F7FF]">
+                            <tr>
+                              <th className="p-2">Level</th>
+                              <th className="p-2">Blinds</th>
+                              <th className="p-2">Ante</th>
+                              <th className="p-2">Duration</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {tdtPreview.blindStructure.slice(0, 20).map((lvl, idx) => (
+                              <tr key={idx} className="border-t border-[#2A4560]">
+                                <td className="p-2 font-semibold">{lvl.is_break ? (lvl.break_label || 'Break') : `Level ${lvl.level}`}</td>
+                                <td className="p-2">{lvl.is_break ? '--' : `${lvl.small_blind}/${lvl.big_blind}`}</td>
+                                <td className="p-2">{lvl.is_break ? '--' : (lvl.ante || 0)}</td>
+                                <td className="p-2">{lvl.duration_minutes}m</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <SatinButton
+                          variant="primary"
+                          size="sm"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(JSON.stringify(tdtPreview.blindStructure, null, 2));
+                              setTdtCopied(true);
+                            } catch {
+                              setTdtCopied(false);
+                            }
+                          }}
+                          className="px-3 py-2 text-xs font-bold"
+                        >
+                          {tdtCopied ? 'Copied Blind Structure JSON' : 'Copy Commander Blind Structure JSON'}
+                        </SatinButton>
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => router.push('/commander/tournaments')}
+                          className="px-3 py-2 text-xs font-semibold"
+                        >
+                          Open Tournament Templates
+                        </SatinButton>
+                      </div>
+                    </div>
+                  )}
 
                   {fileError && (
                     <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-3 flex items-center gap-2" role="alert">
@@ -787,6 +889,40 @@ export default function MemberImport() {
                       </SatinButton>
                     </div>
                   </div>
+
+                  {switcherSummary && (
+                    <div
+                      data-testid="switcher-reconciliation-banner"
+                      className="bg-[#0A1829] border border-[#1054AE]/50 rounded-xl p-3.5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
+                          Auto-Detected: {switcherSummary.sourceLabel}
+                        </span>
+                        <span className="text-xs text-[#BDD0E2]">
+                          Dry-Run Reconciliation
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+                        <div className="bg-[#132A42] rounded-lg p-2">
+                          <div className="text-[#9FB3C8]">Total Rows</div>
+                          <div className="font-bold text-[#F2F7FF]">{switcherSummary.totalRows}</div>
+                        </div>
+                        <div className="bg-[#132A42] rounded-lg p-2">
+                          <div className="text-[#9FB3C8]">Valid Members</div>
+                          <div className="font-bold text-[#F2F7FF]">{switcherSummary.validMembers}</div>
+                        </div>
+                        <div className="bg-[#132A42] rounded-lg p-2">
+                          <div className="text-[#9FB3C8]">Duplicate Phones</div>
+                          <div className="font-bold text-[#F2F7FF]">{switcherSummary.duplicatePhones}</div>
+                        </div>
+                        <div className="bg-[#132A42] rounded-lg p-2">
+                          <div className="text-[#9FB3C8]">Opening Comps</div>
+                          <div className="font-bold text-[#F2F7FF]">${switcherSummary.totalCompBalanceDollars.toFixed(2)}</div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Pre-import Dry-Run Summary */}
                   {dryRunLoading ? (

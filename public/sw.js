@@ -295,6 +295,13 @@ self.addEventListener('fetch', (event) => {
 });
 
 const DEFAULT_PUSH_ICON = '/images/commander/icons/mg-floor-map.png';
+const FLOOR_CALL_URGENCY_VIBRATE = [200, 100, 200, 100, 400];
+const FLOOR_CALL_QUICK_ACTIONS = [
+  { action: 'claim_call', title: 'Claim Ruling' },
+  { action: 'dispatch_runner', title: 'Dispatch Runner' },
+  { action: 'approve_move', title: 'Approve Move' },
+];
+const FLOOR_CALL_ACTION_IDS = new Set(['claim_call', 'dispatch_runner', 'approve_move']);
 
 self.addEventListener('push', (event) => {
   let payload = {};
@@ -311,10 +318,24 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const nestedData = payload.data && typeof payload.data === 'object' ? payload.data : {};
+  const floorCallId =
+    payload.floor_call_id
+    || nestedData.floor_call_id
+    || (payload.type === 'floor_call' ? payload.call_id || payload.id : null)
+    || (nestedData.type === 'floor_call' ? nestedData.call_id || nestedData.id : null)
+    || null;
+  const isFloorCall =
+    payload.type === 'floor_call'
+    || nestedData.type === 'floor_call'
+    || Boolean(floorCallId);
+
   const title =
     typeof payload.title === 'string' && payload.title.trim()
       ? payload.title.trim()
-      : 'Club Commander Alert';
+      : isFloorCall
+        ? 'Floor Call Alert'
+        : 'Club Commander Alert';
   const body =
     typeof payload.body === 'string' && payload.body.trim()
       ? payload.body.trim()
@@ -332,23 +353,39 @@ self.addEventListener('push', (event) => {
   const tag =
     typeof payload.tag === 'string' && payload.tag.trim()
       ? payload.tag.trim()
-      : 'commander-alert';
+      : isFloorCall && floorCallId
+        ? `floor-call-${floorCallId}`
+        : 'commander-alert';
   const targetUrl =
-    payload.data && typeof payload.data.url === 'string' && payload.data.url.trim()
-      ? payload.data.url.trim()
+    typeof nestedData.url === 'string' && nestedData.url.trim()
+      ? nestedData.url.trim()
       : typeof payload.url === 'string' && payload.url.trim()
         ? payload.url.trim()
-        : '/commander';
+        : isFloorCall
+          ? '/commander/floor-calls'
+          : '/commander';
 
   const options = {
     body,
     icon,
     badge,
     tag,
-    renotify: Boolean(payload.renotify),
-    requireInteraction: Boolean(payload.requireInteraction),
+    renotify: isFloorCall ? true : Boolean(payload.renotify),
+    requireInteraction: isFloorCall ? true : Boolean(payload.requireInteraction),
+    ...(isFloorCall
+      ? {
+          actions: Array.isArray(payload.actions) && payload.actions.length > 0
+            ? payload.actions
+            : FLOOR_CALL_QUICK_ACTIONS,
+          vibrate: Array.isArray(payload.vibrate) && payload.vibrate.length > 0
+            ? payload.vibrate
+            : FLOOR_CALL_URGENCY_VIBRATE,
+        }
+      : {}),
     data: {
-      ...(payload.data && typeof payload.data === 'object' ? payload.data : {}),
+      ...nestedData,
+      ...(isFloorCall ? { type: 'floor_call' } : {}),
+      ...(floorCallId ? { floor_call_id: String(floorCallId) } : {}),
       url: targetUrl,
     },
   };
@@ -359,13 +396,21 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
+  const notifData = (event.notification && event.notification.data) || {};
+  const clickedAction = typeof event.action === 'string' ? event.action.trim() : '';
+  const isFloorQuickAction = FLOOR_CALL_ACTION_IDS.has(clickedAction);
+  const floorCallId = notifData.floor_call_id || notifData.call_id || notifData.id || '';
+
+  const defaultActionUrl =
+    isFloorQuickAction && floorCallId
+      ? `/commander/floor-calls?call_id=${encodeURIComponent(String(floorCallId))}&quick_action=${encodeURIComponent(clickedAction)}`
+      : null;
+
   const rawUrl =
-    event.notification &&
-    event.notification.data &&
-    typeof event.notification.data.url === 'string' &&
-    event.notification.data.url.trim()
-      ? event.notification.data.url.trim()
-      : '/commander';
+    defaultActionUrl
+    || (typeof notifData.url === 'string' && notifData.url.trim()
+      ? notifData.url.trim()
+      : '/commander');
 
   let resolvedUrl;
   try {
@@ -384,27 +429,56 @@ self.addEventListener('notificationclick', (event) => {
     resolvedUrl = new URL('/commander', self.location.origin).href;
   }
 
+  const dispatchQuickAction =
+    isFloorQuickAction && floorCallId
+      ? fetch('/api/commander/floor-calls', {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: String(floorCallId),
+            quick_action: clickedAction,
+          }),
+        }).catch(() => null)
+      : Promise.resolve(null);
+
   event.waitUntil(
-    self.clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then((windowClients) => {
+    Promise.all([
+      dispatchQuickAction,
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }),
+    ]).then(([, windowClients]) => {
+      if (isFloorQuickAction && floorCallId) {
         for (const client of windowClients) {
-          if (client.url === resolvedUrl && 'focus' in client) {
-            return client.focus();
-          }
-        }
-        for (const client of windowClients) {
-          if (client.url && client.url.startsWith(self.location.origin) && 'focus' in client) {
-            if ('navigate' in client && typeof client.navigate === 'function') {
-              return client.navigate(resolvedUrl).then((navigated) => (navigated ? navigated.focus() : client.focus()));
+          if (client.url && client.url.startsWith(self.location.origin) && typeof client.postMessage === 'function') {
+            try {
+              client.postMessage({
+                type: 'COMMANDER_FLOOR_CALL_QUICK_ACTION',
+                callId: String(floorCallId),
+                quickAction: clickedAction,
+              });
+            } catch {
+              /* ignore */
             }
-            return client.focus();
           }
         }
-        if (self.clients.openWindow) {
-          return self.clients.openWindow(resolvedUrl);
+      }
+      for (const client of windowClients) {
+        if (client.url === resolvedUrl && 'focus' in client) {
+          return client.focus();
         }
-        return undefined;
-      })
+      }
+      for (const client of windowClients) {
+        if (client.url && client.url.startsWith(self.location.origin) && 'focus' in client) {
+          if ('navigate' in client && typeof client.navigate === 'function') {
+            return client.navigate(resolvedUrl).then((navigated) => (navigated ? navigated.focus() : client.focus()));
+          }
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(resolvedUrl);
+      }
+      return undefined;
+    })
   );
 });

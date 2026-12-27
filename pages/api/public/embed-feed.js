@@ -80,6 +80,16 @@ function safeNullableNumber(val) {
   return Number.isFinite(n) ? n : null;
 }
 
+function hasAuthenticatedCallerHeaders(req) {
+  const h = req?.headers || {};
+  return Boolean(
+    h['x-staff-session']
+    || h['x-device-credential']
+    || h.authorization
+    || h.Authorization
+  );
+}
+
 const PUBLIC_HOUSE_RULE_LABELS = {
   // The dealer and table tablet chips (QA wave 2, 2026-12-07: every chip
   // tap answered 400 because these keys were not accepted).
@@ -447,12 +457,13 @@ async function coalesceEmbedFeedBatch(cacheKey, loader) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'private, no-store');
   try {
     // Every embed and desk display of a card room reads this feed from one
     // address (src/lib/requestPace/publicRoomBudget.mjs).
     const counted = countedCaller(req, { limit: EMBED_FEED_LIMIT, roomLimit: EMBED_FEED_ROOM_LIMIT }, provenCallerKey(req));
     if (!applyRateLimit(counted.request, res, counted.limit)) return;
+    res.setHeader('X-RateLimit-Policy', `${counted.limit.max};w=${Math.round((counted.limit.windowMs || 60000) / 1000)}`);
 
     if (req.method !== 'GET') {
       res.setHeader('Allow', ['GET']);
@@ -680,8 +691,10 @@ export default async function handler(req, res) {
       return;
     }
 
-    if (coalesced.publicCache) {
+    if (coalesced.publicCache && !hasAuthenticatedCallerHeaders(req)) {
       res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+    } else {
+      res.setHeader('Cache-Control', 'private, no-store');
     }
     return res.status(coalesced.status).json(coalesced.payload);
   } catch (err) {
