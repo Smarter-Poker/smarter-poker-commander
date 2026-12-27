@@ -3,8 +3,8 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-27",
-  "tableCount": 183,
-  "rpcCount": 164,
+  "tableCount": 186,
+  "rpcCount": 168,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -3556,6 +3556,47 @@
       "purpose": "string",
       "staff_id": "string | null",
       "venue_id": "number"
+    },
+    "commander_dinner_preorders": {
+      "amount_cents": "number",
+      "created_at": "string",
+      "id": "string",
+      "items": "Json",
+      "member_id": "string | null",
+      "notes": "string | null",
+      "payment_method": "string",
+      "pickup_wave": "number",
+      "player_id": "string | null",
+      "player_name": "string | null",
+      "seat_number": "number | null",
+      "status": "string",
+      "table_number": "number | null",
+      "tournament_id": "string",
+      "updated_at": "string",
+      "venue_id": "number"
+    },
+    "commander_staff_training_drills": {
+      "completed_at": "string",
+      "details": "Json",
+      "id": "string",
+      "passed": "boolean",
+      "role": "string",
+      "scenario_code": "string",
+      "score": "number",
+      "staff_id": "string",
+      "venue_id": "number"
+    },
+    "commander_venue_snapshots": {
+      "created_at": "string",
+      "created_by_staff_id": "string | null",
+      "id": "string",
+      "label": "string",
+      "payload_sha256": "string",
+      "restored_at": "string | null",
+      "restored_by_staff_id": "string | null",
+      "row_counts": "Json",
+      "snapshot_payload": "Json",
+      "venue_id": "number"
     }
   },
   "rpcs": {
@@ -5058,6 +5099,31 @@
         "p_processed_by",
         "p_request_id",
         "p_use_comps",
+        "p_venue_id"
+      ]
+    },
+    "commander_analytics_venue_rollup": {
+      "params": [
+        "p_days",
+        "p_venue_id"
+      ]
+    },
+    "commander_estimate_wait_time_hazard": {
+      "params": [
+        "p_game_type",
+        "p_stakes",
+        "p_venue_id"
+      ]
+    },
+    "commander_prune_ephemeral_telemetry": {
+      "params": [
+        "p_audit_hot_days",
+        "p_heartbeat_days",
+        "p_print_job_days"
+      ]
+    },
+    "commander_verify_room_integrity": {
+      "params": [
         "p_venue_id"
       ]
     }
