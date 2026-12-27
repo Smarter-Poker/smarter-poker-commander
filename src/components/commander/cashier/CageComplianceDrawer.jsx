@@ -9,7 +9,7 @@
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
-import { ShieldAlert, Calculator, Vault, Package, X, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { ShieldAlert, Calculator, Vault, Package, Lock, X, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts } from '../../../lib/commander/moneyAttempt';
@@ -32,6 +32,7 @@ import dlg from './CashierDialogs.module.css';
 const AbandonedChipBagsPanel = dynamic(() => import('./AbandonedChipBagsPanel'), { ssr: false });
 const PhysicalSafeLockersPanel = dynamic(() => import('./PhysicalSafeLockersPanel'), { ssr: false });
 const CounterfeitSerialRadarBanner = dynamic(() => import('./CounterfeitSerialRadarBanner'), { ssr: false });
+const FinancialHoldsConsolePanel = dynamic(() => import('./FinancialHoldsConsolePanel'), { ssr: false });
 
 // Outside the component: closing the drawer after a lost answer keeps the key.
 const boxAttempts = createMoneyAttempts(() => `box_${generateCashierUuid()}`);
@@ -650,7 +651,7 @@ export default function CageComplianceDrawer({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="px-4 py-2.5 bg-[#0A1829] border-b border-[#2A4560] grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="px-4 py-2.5 bg-[#0A1829] border-b border-[#2A4560] grid grid-cols-2 sm:grid-cols-5 gap-2">
           {[
             {
               id: 'title31',
@@ -671,6 +672,12 @@ export default function CageComplianceDrawer({
               Icon: Vault,
               badge: activeBoxes.length,
               badgeTone: 'bg-[#1054AE] text-white',
+            },
+            {
+              id: 'holds',
+              label: 'Financial Holds',
+              Icon: Lock,
+              badge: 0,
             },
             {
               id: 'custody',
@@ -769,6 +776,11 @@ export default function CageComplianceDrawer({
               displayedBoxes={displayedBoxes}
             />
 
+          )}
+
+          {/* === TAB 3B: CASHIER FINANCIAL HOLDS CONSOLE === */}
+          {activeTab === 'holds' && venueId && (
+            <FinancialHoldsConsolePanel venueId={venueId} selectedPlayer={selectedPlayer} />
           )}
 
           {/* === TAB 4: SEAL BAGS, SAFE LOCKERS & COUNTERFEIT QUICK-REPORT === */}

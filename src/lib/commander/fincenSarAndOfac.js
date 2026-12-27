@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Confidential FinCEN SAR (Form 111) 30-Day Case Vault ("No-Tipping-Off" Strict Isolation)
  * & OFAC SDN High-Payout Screening Engine (Phase 3 - Item #23)
@@ -10,6 +11,89 @@
  *    days after initial detection of facts constituting a basis for filing.
  *  - OFAC High-Payout Screening: Payouts >= $10,000 (1,000,000 cents) run deterministic
  *    token-sort + phonetic Soundex + normalized Levenshtein similarity screening.
+ */
+
+/**
+ * @typedef {object} OfacSanctionsEntry
+ * @property {string} [sdn_id]
+ * @property {string} [id]
+ * @property {string} [full_name]
+ * @property {string} [name]
+ * @property {string | null} [dob]
+ * @property {string} [program]
+ */
+
+/**
+ * @typedef {object} OfacMatchedEntry
+ * @property {string} [sdn_id]
+ * @property {string} [full_name]
+ * @property {string | null} [dob]
+ * @property {string} [program]
+ * @property {string} [reason]
+ */
+
+/**
+ * @typedef {object} OfacScreeningResult
+ * @property {boolean} clear
+ * @property {boolean} blocked
+ * @property {boolean} requires_compliance_review
+ * @property {boolean} threshold_triggered
+ * @property {number} amount_cents
+ * @property {number} score
+ * @property {OfacMatchedEntry | null} matched_entry
+ */
+
+/**
+ * @typedef {object} SarDeadlineOptions
+ * @property {Date | string | number} [now]
+ * @property {string} [status]
+ */
+
+/**
+ * @typedef {object} SarFilingDeadline
+ * @property {string} detected_at
+ * @property {string} filing_due_at
+ * @property {number} days_remaining
+ * @property {boolean} due_soon
+ * @property {boolean} overdue
+ * @property {'resolved' | 'overdue' | 'due_soon' | 'on_track'} urgency
+ */
+
+/**
+ * @typedef {object} OfacScreenPayeeInput
+ * @property {string | null} [fullName]
+ * @property {string | null} [dateOfBirth]
+ * @property {number} [amountCents]
+ * @property {ReadonlyArray<string | OfacSanctionsEntry> | null} [customWatchlist]
+ */
+
+/**
+ * @typedef {object} RealtimeOfacGateInput
+ * @property {number | string | null} [venueId]
+ * @property {string | null} [fullName]
+ * @property {string | null} [dateOfBirth]
+ * @property {number | string} [amountDollars]
+ * @property {string | null} [memberId]
+ * @property {string | null} [playerId]
+ * @property {Record<string, any> | null} [actorStaff]
+ * @property {Record<string, any> | null} [reqBody]
+ * @property {string} [sourceContext]
+ */
+
+/**
+ * @typedef {{
+ *   allowed: true,
+ *   cleared_by_manager?: boolean,
+ *   clearance_reason?: string,
+ *   status?: number,
+ *   body?: { success: false, code: string, error: string },
+ *   screening: OfacScreeningResult | null,
+ * } | {
+ *   allowed: false,
+ *   status: number,
+ *   body: { success: false, code: string, error: string },
+ *   screening: OfacScreeningResult,
+ * }} RealtimeOfacGateResult
  */
 
 export const SAR_AUTHORIZED_ROLES = Object.freeze(['owner', 'manager', 'admin']);
@@ -55,6 +139,9 @@ export const BASELINE_OFAC_SANCTIONS_LIST = Object.freeze([
 /**
  * Strict 31 U.S.C. 5318(g)(2) role check.
  * Returns `false` for `cashier`, `floor`, `dualrate`, `brush`, `dealer`, `security`, or missing/inactive staff.
+ *
+ * @param {Record<string, any> | null | undefined} staff
+ * @returns {boolean}
  */
 export function isSarAuthorizedStaff(staff) {
   if (!staff || typeof staff !== 'object') return false;
@@ -66,6 +153,10 @@ export function isSarAuthorizedStaff(staff) {
 /**
  * Compute exact +30 calendar-day FinCEN SAR filing deadline (`31 CFR 1021.320`)
  * and urgency indicators (`due_soon` <= 5d, `overdue` < 0).
+ *
+ * @param {string | number | Date | null | undefined} detectedAtIso
+ * @param {SarDeadlineOptions} [options]
+ * @returns {SarFilingDeadline}
  */
 export function computeSarFilingDeadline(detectedAtIso, { now = new Date(), status = 'investigating' } = {}) {
   const detected = detectedAtIso ? new Date(detectedAtIso) : new Date();
@@ -99,6 +190,10 @@ export function computeSarFilingDeadline(detectedAtIso, { now = new Date(), stat
   };
 }
 
+/**
+ * @param {string | null | undefined} name
+ * @returns {string[]}
+ */
 function normalizeNameTokens(name) {
   const cleaned = String(name || '')
     .normalize('NFKD')
@@ -110,16 +205,24 @@ function normalizeNameTokens(name) {
   return cleaned.split(/\s+/).filter(Boolean);
 }
 
+/**
+ * @param {string | null | undefined} name
+ * @returns {string}
+ */
 function tokenSortedName(name) {
   return [...normalizeNameTokens(name)].sort().join(' ');
 }
 
 /**
  * American Soundex phonetic code for a single token.
+ *
+ * @param {string | null | undefined} word
+ * @returns {string}
  */
 export function soundexToken(word) {
   const clean = String(word || '').toUpperCase().replace(/[^A-Z]/g, '');
   if (!clean) return '';
+  /** @type {Record<string, string>} */
   const map = {
     B: '1', F: '1', P: '1', V: '1',
     C: '2', G: '2', J: '2', K: '2', Q: '2', S: '2', X: '2', Z: '2',
@@ -142,6 +245,11 @@ export function soundexToken(word) {
   return out.padEnd(4, '0');
 }
 
+/**
+ * @param {string | null | undefined} a
+ * @param {string | null | undefined} b
+ * @returns {number}
+ */
 export function levenshteinDistance(a, b) {
   const s = String(a || '');
   const t = String(b || '');
@@ -168,6 +276,11 @@ export function levenshteinDistance(a, b) {
   return prev[t.length];
 }
 
+/**
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
 function normalizedSimilarity(a, b) {
   if (!a || !b) return 0;
   const maxLen = Math.max(a.length, b.length);
@@ -178,6 +291,9 @@ function normalizedSimilarity(a, b) {
 /**
  * Screen a high-payout recipient (`>= $10,000` / `1,000,000` cents) against the
  * OFAC SDN Watchlist using token-sort Levenshtein similarity + Soundex phonetic boost + DOB corroboration.
+ *
+ * @param {OfacScreenPayeeInput} [options]
+ * @returns {OfacScreeningResult}
  */
 export function screenPayeeAgainstOfacWatchlist({
   fullName,
@@ -223,6 +339,7 @@ export function screenPayeeAgainstOfacWatchlist({
   const queryDob = dateOfBirth ? String(dateOfBirth).trim().slice(0, 10) : '';
 
   let bestScore = 0;
+  /** @type {OfacMatchedEntry | null} */
   let bestEntry = null;
 
   for (const rawEntry of watchlist) {
@@ -307,6 +424,10 @@ const OFAC_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  *    (`activity_category: 'identity_fraud'`) when a high-similarity OFAC match is detected
  *    without an authorized manager clearance (`ofac_cleared_by_manager === true` +
  *    manager role + `ofac_clearance_reason` >= 8 chars).
+ *
+ * @param {any} supabase
+ * @param {RealtimeOfacGateInput} [options]
+ * @returns {Promise<RealtimeOfacGateResult>}
  */
 export async function enforceRealtimeOfacPayoutGate(
   supabase,
@@ -406,7 +527,8 @@ export async function enforceRealtimeOfacPayoutGate(
         }
       }
     } catch (err) {
-      console.warn('[ofac-gate] confidential SAR auto-stage exception:', err?.message || err);
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn('[ofac-gate] confidential SAR auto-stage exception:', msg);
     }
   }
 

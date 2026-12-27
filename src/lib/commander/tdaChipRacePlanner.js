@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * TDA Rule 55 Automated Color-Up / Chip-Race Planner & Vault Swap Worksheet
  * Phase 3 Wave 2 - Item #13
@@ -18,16 +19,99 @@
  */
 import crypto from 'node:crypto';
 
+/**
+ * @typedef {object} ChipRaceSeatInput
+ * @property {number | string} [seat_number]
+ * @property {string | null} [entry_id]
+ * @property {string | null} [player_name]
+ * @property {number | string} [retiring_chips]
+ * @property {number | string} [non_retiring_value]
+ * @property {string[]} [drawn_cards]
+ */
+
+/**
+ * @typedef {object} ChipRaceSeatPlan
+ * @property {number} seat_number
+ * @property {string | null} entry_id
+ * @property {string} player_name
+ * @property {number} retiring_chips
+ * @property {number} retiring_value
+ * @property {number} non_retiring_value
+ * @property {number} whole_replacement_chips
+ * @property {number} whole_replacement_value
+ * @property {number} odd_retiring_chips
+ * @property {number} odd_retiring_value
+ * @property {number} race_cards_dealt
+ * @property {string[]} race_cards
+ * @property {string | null} highest_card
+ * @property {number} highest_card_score
+ * @property {number} odd_chip_won
+ * @property {number} elimination_protected_chip
+ * @property {number} total_replacement_chips
+ * @property {number} value_after_color_up
+ */
+
+/**
+ * @typedef {object} TableChipRaceOptions
+ * @property {number | string} [tableNumber]
+ * @property {ReadonlyArray<ChipRaceSeatInput>} [seats]
+ * @property {number | string} [retiringDenom]
+ * @property {number | string} [replacementDenom]
+ * @property {string} [seedSecret]
+ * @property {string} [roundKey]
+ */
+
+/**
+ * @typedef {object} TableChipRacePlan
+ * @property {number} table_number
+ * @property {number} retiring_denom
+ * @property {number} replacement_denom
+ * @property {number} retiring_chips_collected
+ * @property {number} retiring_value_collected
+ * @property {number} whole_replacement_chips
+ * @property {number} odd_retiring_chips
+ * @property {number} odd_retiring_value
+ * @property {number} race_chips_awarded
+ * @property {number} elimination_protection_chips
+ * @property {number} vault_replacement_chips_needed
+ * @property {number} replacement_value_issued
+ * @property {number} rounding_adjustment_value
+ * @property {boolean} exact_pool_conserved
+ * @property {boolean} accounting_identity_valid
+ * @property {ChipRaceSeatPlan[]} seats
+ */
+
+/**
+ * @typedef {object} TournamentColorUpTableInput
+ * @property {number | string} [table_number]
+ * @property {ReadonlyArray<ChipRaceSeatInput>} [seats]
+ */
+
+/**
+ * @typedef {object} TournamentColorUpOptions
+ * @property {ReadonlyArray<TournamentColorUpTableInput>} [tables]
+ * @property {number | string} [retiringDenom]
+ * @property {number | string} [replacementDenom]
+ * @property {string} [seedSecret]
+ * @property {string} [roundKey]
+ */
+
 const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', 'T', 'J', 'Q', 'K', 'A'];
 const SUITS = ['c', 'd', 'h', 's']; // Bridge order: clubs < diamonds < hearts < spades
 
+/** @type {Readonly<Record<string, number>>} */
 const RANK_SCORE = Object.freeze({
   '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8,
   '9': 9, '10': 10, T: 10, J: 11, Q: 12, K: 13, A: 14,
 });
 
+/** @type {Readonly<Record<string, number>>} */
 const SUIT_SCORE = Object.freeze({ c: 1, d: 2, h: 3, s: 4 });
 
+/**
+ * @param {string | null | undefined} card
+ * @returns {number}
+ */
 export function scoreRaceCard(card) {
   const raw = String(card || '').trim();
   const m = /^(10|[2-9TJQKA])([cdhs])$/i.exec(raw);
@@ -37,7 +121,13 @@ export function scoreRaceCard(card) {
   return r * 10 + s;
 }
 
+/**
+ * @param {string} seedSecret
+ * @param {string} tableKey
+ * @returns {string[]}
+ */
 function buildDeterministicDeck(seedSecret, tableKey) {
+  /** @type {string[]} */
   const deck = [];
   for (const r of RANKS) {
     for (const s of SUITS) {
@@ -60,6 +150,9 @@ function buildDeterministicDeck(seedSecret, tableKey) {
 
 /**
  * Plan a TDA Rule 55 color-up for a single table.
+ *
+ * @param {TableChipRaceOptions} [options]
+ * @returns {TableChipRacePlan}
  */
 export function planTableChipRace({
   tableNumber = 1,
@@ -106,6 +199,7 @@ export function planTableChipRace({
     totalOddRetiringChips += oddRetiringChips;
 
     // Deal 1 card per odd retiring chip (clockwise starting from Seat 1 per TDA Rule 55)
+    /** @type {string[]} */
     let raceCards = [];
     if (Array.isArray(seat.drawn_cards) && seat.drawn_cards.length > 0) {
       raceCards = seat.drawn_cards.slice(0, oddRetiringChips);
@@ -118,6 +212,7 @@ export function planTableChipRace({
       }
     }
 
+    /** @type {string | null} */
     let highestCard = null;
     let highestCardScore = 0;
     for (const card of raceCards) {
@@ -205,6 +300,8 @@ export function planTableChipRace({
 
 /**
  * Plan a tournament-wide TDA Rule 55 color-up & vault swap worksheet across all active tables.
+ *
+ * @param {TournamentColorUpOptions} [options]
  */
 export function planTournamentColorUpWorksheet({
   tables = [],
