@@ -11,6 +11,7 @@ import {
   PUBLIC_GROUP_SELECT,
   toMemberDto,
   toPublicGroup,
+  toStaffGroup,
 } from '../../src/lib/home-games/publicGroupBoundary';
 import {
   mapMembershipRpcError,
@@ -33,6 +34,19 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const read = (path) => readFileSync(join(ROOT, path), 'utf8');
 
 describe('Commander Home Games public boundary', () => {
+  it('reserves raw group coordinates for the owner and drops incomplete points for staff', () => {
+    const group = { owner_id: 'host', city: 'Oak Lawn', zip_code: '60453', latitude: '41.7112', longitude: -87.7498 };
+    expect(toStaffGroup(group, 'host')).toMatchObject(group);
+    for (const viewer of ['admin', null]) {
+      expect(toStaffGroup(group, viewer)).toMatchObject({
+        city: 'Oak Lawn', zip_code: null, latitude: 41.71, longitude: -87.75,
+      });
+      for (const latitude of [null, '', ' ', 91, NaN, true]) {
+        expect(toStaffGroup({ ...group, latitude }, viewer)).toMatchObject({ latitude: null, longitude: null });
+      }
+    }
+  });
+
   it('emits only the explicit public DTO', () => {
     const dto = toPublicGroup({
       id: 'group-1',
@@ -176,7 +190,8 @@ describe('Commander Home Games public boundary', () => {
 
     const source = read('pages/api/home-games/groups/[id].js');
     expect(source).toContain('normalizeGroupUpdates(req.body)');
-    expect(source).toContain('toStaffGroup(updated)');
+    expect(source).toContain('toStaffGroup(updated, user.id)');
+    expect(source).toContain('toStaffGroup(staffGroup, userId)');
   });
 
   it('keeps both public group handlers off star projections', () => {

@@ -42,6 +42,7 @@ const STRUCTURED_SCAN_KINDS = new Set([
   'custody_ticket',
   'seat_ready_pass',
   'receipt_verify',
+  'payout_lookup',
   'satellite_voucher',
   'bounty_envelope',
   'world_hub_profile',
@@ -468,7 +469,7 @@ export function normalizeHardwareToken(raw) {
   let value = String(raw || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/g, '').trim();
   if (!value) return '';
   // Strip stray leading '?' or ']' prefix some scanners inject before structured tokens
-  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|TKT-V1\.|SAT1\.|BOUNTY1\.|CUST1\.|SEATREADY1\.|GUEST-DEALER\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|HUB-USER-|SAT-|BOUNTY-|BAG-|FILL-|CRED-|DROP-|SEAT-|v1\.))/i, '');
+  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CAGE1-|CMDV2\.|TKT-V1\.|SAT1\.|BOUNTY1\.|CUST1\.|SEATREADY1\.|GUEST-DEALER\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|HUB-USER-|SAT-|BOUNTY-|BAG-|FILL-|CRED-|DROP-|SEAT-|v1\.))/i, '');
   if (strippedNoise !== value) {
     value = strippedNoise.replace(/[?~]+$/, '').trim();
   }
@@ -523,6 +524,8 @@ export function classifyHardwareScan(raw) {
   if (!value || value.length < DEFAULT_MIN_SCAN_LENGTH) {
     return { kind: 'unknown', raw: value, lookupQuery: '' };
   }
+
+  if (/^CAGE1-/i.test(value)) return { kind: 'payout_lookup', raw: value, code: value, lookupQuery: '' };
 
   // AAMVA PDF417 Driver's License header or field markers (ANSI / AAMVA / DCS + DAC)
   if (

@@ -13,6 +13,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { respondToHomeGamesDbError } from '../../../src/lib/home-games/homeGamesDbError';
+import { generalHomeGameArea } from '../../../src/lib/commander/homeGameLocation';
 import { noteHomeGameAddressViews } from '../../../src/lib/commander/homeGameAddressViews';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -34,6 +35,7 @@ function getSupabase() {
 export function applyHomeGameAddressShield(game, rsvp, { isHost = false } = {}) {
   if (!game || typeof game !== 'object') return null;
   const addressUnlocked = Boolean(isHost);
+  const area = generalHomeGameArea(game.approximate_lat, game.approximate_lng);
 
   return {
     id: game.id,
@@ -41,8 +43,8 @@ export function applyHomeGameAddressShield(game, rsvp, { isHost = false } = {}) 
     scheduled_date: game.scheduled_date || null,
     start_time: game.start_time || null,
     neighborhood: game.neighborhood || null,
-    approximate_lat: game.approximate_lat ?? null,
-    approximate_lng: game.approximate_lng ?? null,
+    approximate_lat: addressUnlocked ? (game.approximate_lat ?? null) : area.lat,
+    approximate_lng: addressUnlocked ? (game.approximate_lng ?? null) : area.lng,
     address_unlocked: addressUnlocked,
     address: addressUnlocked ? (game.address || null) : null,
     location_notes: addressUnlocked ? (game.location_notes || null) : null,
@@ -243,11 +245,8 @@ export default async function handler(req, res) {
       });
     }
 
-    // Return the guest-scoped shielded view of the game so callers immediately see
-    // whether exact address + gate notes are now unlocked for this guest
+    // A seat approval never shares private host details with the guest or manager.
     const guestGameView = applyHomeGameAddressShield(game, updatedRsvp, { isHost: false });
-    // This answer goes to the manager, so the manager is who has now seen the
-    // address. The guest is recorded when a route or message sends it to them.
     await noteHomeGameAddressViews(supabase, { viewerId: user.id, games: guestGameView, source: 'route' });
     // The database is the last word on capacity (another approval can land
     // between the count above and this write): report what it kept.

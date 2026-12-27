@@ -213,22 +213,28 @@ export default async function handler(req, res) {
     }
 
     const action = String(req.body?.action || 'pay').toLowerCase();
-    const loaded = await loadContext(tournamentId, entryId, staff, action);
+    const ticket = action === 'ticket_pay';
+    const loaded = await loadContext(tournamentId, entryId, staff, ticket ? 'pay' : action);
     if (loaded.error) {
       return res.status(loaded.status).json({ success: false, error: loaded.error });
     }
 
+    if (action === 'ticket_status') {
+      const { rows, error } = await loadPayRows(loaded.tournament.id, loaded.entry.id);
+      if (error) return res.status(503).json({ success: false, error: { code: 'LEDGER_UNAVAILABLE' } });
+      return res.status(200).json({ success: true, data: { spent: ticketSpent(loaded.entry, rows) } });
+    }
     if (action === 'receipt') return readPaidReceipt(res, loaded);
     if (action === 'void') {
       return voidPayment(req, res, loaded, staff);
     }
-    if (action !== 'pay') {
+    if (!ticket && action !== 'pay') {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: "action Must Be 'pay', 'void', Or 'receipt'" }
       });
     }
-    return payEntry(req, res, loaded, staff);
+    return payEntry(req, res, loaded, staff, ticket);
 
   } catch (err) {
     try { reportApiError(err, req); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
@@ -430,7 +436,19 @@ async function readPaidReceipt(res, { tournament, entry }) {
 // PAY
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function payEntry(req, res, { tournament, entry }, staff) {
+// All copies identify the same original prize. A manager's later reversal
+// can reopen the manual correction flow but never revives paper at the cage.
+function ticketSpent(entry, rows) {
+  return Boolean(rows?.length || entry.paid_at || entry.metadata?.payout_voided_at ||
+    ['paid', 'voided'].includes(String(entry.payout_status || '').toLowerCase()));
+}
+
+function refuseSpentTicket(res) {
+  return res.status(409).json({ success: false,
+    error: { code: 'ALREADY_PAID', message: 'This Ticket Was Already Cashed Out' } });
+}
+
+async function payEntry(req, res, { tournament, entry }, staff, ticket) {
   const owed = money(entry.payout_amount);
 
   // A payout that was never recorded is not a payout. The TD records the money
@@ -491,7 +509,7 @@ async function payEntry(req, res, { tournament, entry }, staff) {
   }
 
   const staffNote = typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 300) : '';
-  const force = req.body?.force === true;
+  const force = !ticket && req.body?.force === true;
 
   const { rows, error: rowsErr } = await loadPayRows(tournament.id, entry.id);
   if (rowsErr) {
@@ -503,6 +521,8 @@ async function payEntry(req, res, { tournament, entry }, staff) {
 
   const existing = liveRow(rows);
   const flaggedPaid = String(entry.payout_status || '').toLowerCase() === PAYOUT_STATUS_PAID || !!entry.paid_at;
+
+  if (ticket && ticketSpent(entry, rows)) return refuseSpentTicket(res);
 
   // Resolved BEFORE any write (the void of a prior row included), so a failed
   // member read leaves the ledger exactly as it was and the retry is clean.
@@ -632,6 +652,8 @@ async function payEntry(req, res, { tournament, entry }, staff) {
     // WINNER's row and success, because the money moved exactly once, which is
     // the whole point of the key.
     if (isUniqueViolation(insertErr)) {
+      // Never acknowledge another cashier's winning insert as permission to hand out cash.
+      if (ticket) return refuseSpentTicket(res);
       const { data: winner, error: winnerErr } = await getSupabase()
         .from('commander_cash_transactions')
         .select('id, amount, payment_method, created_at')

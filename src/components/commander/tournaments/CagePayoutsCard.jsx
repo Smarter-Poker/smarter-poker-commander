@@ -67,7 +67,7 @@ function formatWhen(ts) {
  * @param {Function} props.setToast   parent toast strip
  * @param {string} [props.title]      defaults to "Cage Payouts"
  */
-export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToast, title = 'Cage Payouts', focusedEntryTrigger = null }) {
+export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToast, title = 'Cage Payouts', focusedEntryTrigger = null, onTicketClose = null }) {
   const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   const [paySheetRow, setPaySheetRow] = useState(null);
   const [confirmPayAll, setConfirmPayAll] = useState(false);
@@ -86,7 +86,7 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
     if (!focusedEntryTrigger?.id || focusedEntryTrigger.nonce === lastHandledNonceRef.current) return;
     lastHandledNonceRef.current = focusedEntryTrigger.nonce;
     const matched = owedRows.find((r) => String(r.entry_id) === String(focusedEntryTrigger.id) && !r.projected);
-    if (matched) setPaySheetRow(matched);
+    if (matched) setPaySheetRow(focusedEntryTrigger.ticket ? { ...matched, ticketNonce: focusedEntryTrigger.nonce } : matched);
   }, [focusedEntryTrigger, owedRows]);
   const summary = useMemo(() => summarisePayouts(owedRows), [owedRows]);
   const remaining = useMemo(() => owedRows.filter(isPayable), [owedRows]);
@@ -117,6 +117,7 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
 
       if (paid.length > 0) {
         const receipts = paid.map((payment) => buildTournamentPaidReceipt({
+          tournamentId,
           venueName: receiptClubName,
           venueLogoUrl: receiptClubLogo,
           payment,
@@ -152,6 +153,7 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
 
   return (
     <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
+      {!onTicketClose && <>
       <div className="px-4 py-2 border-b border-[#445E77] flex items-center justify-between">
         <div className="flex items-center gap-2">
           <DollarSign className="w-4 h-4 text-[#F2F7FF]" />
@@ -269,12 +271,15 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
         </div>
       )}
 
+      </>}
       {paySheetRow && (
         <PayoutPaySheet
+          key={paySheetRow.ticketNonce || 'manual'}
+          ticket={!!paySheetRow.ticketNonce}
           tournamentId={tournamentId}
           row={paySheetRow}
           setToast={setToast}
-          onClose={() => setPaySheetRow(null)}
+          onClose={onTicketClose || (() => setPaySheetRow(null))}
           onDone={async () => { if (onRefresh) await onRefresh(); }}
         />
       )}

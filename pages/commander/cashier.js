@@ -19,6 +19,7 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Loader2 } from 'lucide-react';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
+import { readPayoutCode } from '../../src/lib/commander/payoutScan';
 import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedgeState';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -49,7 +50,6 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import useCashierIdExpiredStop from '../../src/components/commander/cashier/useCashierIdExpiredStop';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
-import { looksLikeTicket, ticketSummary } from '../../src/lib/commander/ticketScan';
 import { dismissCashierMessage, normalizeScanMode, pushCashierMessage, unpromptedScanFlow } from '../../src/lib/commander/cashierFlow';
 import { expectedDrawerCashFromSummary } from '../../src/lib/commander/expectedDrawerCash';
 import { pairedStationName } from '../../src/lib/commander/cashier/stationName';
@@ -161,6 +161,9 @@ export default function Cashier() {
   const [scanOpenedDialog, setScanOpenedDialog] = useState(false);
   useEffect(() => { if (!seatOrTournMode) setScanOpenedDialog(false); }, [seatOrTournMode]);
   const [showTournamentCashOut, setShowTournamentCashOut] = useState(false);
+  const [payoutScan, setPayoutScan] = useState(null);
+  const busyAtScan = useRef(false);
+  useEffect(() => { if (!showTournamentCashOut) setPayoutScan(null); }, [showTournamentCashOut]);
   const [showCancelRegistration, setShowCancelRegistration] = useState(false);
   const [showDrawers, setShowDrawers] = useState(false);
   const [cancelTarget, setCancelTarget] = useState(null);
@@ -289,18 +292,33 @@ export default function Cashier() {
   const closePlayerSearchRef = useRef(null);
   closePlayerSearchRef.current = closePlayerSearch;
 
+  const openPayoutScan = useCallback((code) => {
+    const ref = readPayoutCode(code);
+    if (!ref || busyAtScan.current) {
+      announceScanFeedback('error', ref ? 'Close The Open Transaction Before Scanning A Payout' : 'Invalid Payout Code');
+      return;
+    }
+    busyAtScan.current = true;
+    setShowPlayerSearch(false);
+    setPayoutScan({ ...ref, nonce: Date.now() });
+    setShowTournamentCashOut(true);
+    announceScanFeedback(null, '');
+  }, [announceScanFeedback, setShowPlayerSearch]);
+
   const handleScanResult = async (qrData) => {
     announceScanFeedback('scanning', 'Reading Card...');
     let devices = null;
     const signal = (outcome) => { try { devices?.signalCashierScan?.(outcome); } catch { /* feedback only */ } };
     try {
       devices = await loadCashierDeviceActions();
+      const { looksLikeTicket, ticketSummary } = devices;
       const code = devices.extractQrCodeValue(qrData);
       if (!code) {
         announceScanFeedback(null, '');
         resumePendingFlow();
         return;
       }
+      if (/^CAGE1-/i.test(code)) { openPayoutScan(code); return; }
       if (/^SAT1\./i.test(code) || /^SAT-[A-Z0-9-]{4,}$/i.test(code)) {
         signal('success');
         announceScanFeedback('success', 'Voucher Verified');
@@ -373,6 +391,11 @@ export default function Cashier() {
       if (seatOrTournModeRef.current) return;
       const parsed = event?.detail;
       if (!parsed) return;
+      if (parsed.kind === 'payout_lookup') {
+        event.preventDefault();
+        openPayoutScan(parsed.raw || parsed.code);
+        return;
+      }
       const rawVoucher = String(parsed.token || parsed.code || parsed.raw || '').trim();
       if (parsed.kind === 'satellite_voucher' || /^SAT1\./i.test(rawVoucher) || /^SAT-[A-Z0-9-]{4,}$/i.test(rawVoucher)) {
         event.preventDefault();
@@ -389,10 +412,11 @@ export default function Cashier() {
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [venueId, announceScanFeedback]);
+  }, [venueId, announceScanFeedback, openPayoutScan]);
 
   // Select a member from search results or scan
   const anyFlowOpen = Boolean(showBuyIn || showAddTime || showMembership || cageOpMode || seatOrTournMode || showTournamentCashOut || showCancelRegistration || showDrawers);
+  busyAtScan.current = anyFlowOpen || Boolean(voidDraft);
   const selectMember = (member, { fromQrScan = false } = {}) => {
     if (!member) {
       setSelectedPlayer(null);
@@ -1073,7 +1097,7 @@ export default function Cashier() {
         {idStop.dialog}
 
         {showTournamentCashOut && (
-          <CashierTournamentCashOutModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer} initialEventId={tournamentWindows.cashOutEventId}
+          <CashierTournamentCashOutModal key={venueId} venueId={venueId} selectedPlayer={payoutScan ? null : selectedPlayer} initialEventId={payoutScan?.tournamentId || tournamentWindows.cashOutEventId} payoutScan={payoutScan}
             onClose={() => setShowTournamentCashOut(false)} onNotify={setMessage} onPaid={fetchData}
             onMirrorDisplay={emitCustomerDisplay} onOpenTaxConsole={() => { if (!window.__cashierPractice?.outside()) router.push('/commander/reports/tax-compliance'); }} />
         )}
