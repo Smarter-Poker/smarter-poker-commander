@@ -111,10 +111,15 @@ export default async function handler(req, res) {
       }
     }
 
+    const pushReason = typeof body.reason === 'string' && body.reason.trim()
+      ? body.reason.trim().slice(0, 80)
+      : 'manual_staff_push';
+
     const dispatchSummary = await dispatchWalletPassLiveNotifications({
       registrations: regRows,
       member,
       venueId,
+      reason: pushReason,
     });
 
     return res.status(200).json({

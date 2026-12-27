@@ -11,14 +11,13 @@
 import { addonReceiptNotice } from '../../src/lib/commander/roomPrinter';
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import tableHeading from '../../src/components/commander/tables/TableSessionHeading.module.css';
-import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 const MysteryChestOverlay = dynamic(() => import('../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Loader2, Battery, BatteryCharging, BatteryLow, Wifi, WifiOff, Camera, CameraOff, Printer, Tablet, ScanLine } from 'lucide-react';
+import { Loader2, Printer } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 const LoadError = dynamic(() => import('../../src/components/commander/shared/LoadError'), { ssr: false });
 import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
@@ -52,7 +51,6 @@ import {
     FloorWriteRecoveryBanner,
     isNetworkInterruptionError,
 } from '../../src/lib/commander/floorReconnectRecovery';
-import { supabase } from '../../src/lib/supabase';
 import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
 import { cameraFailureText, hardwareSeatScan } from '../../src/lib/commander/seatScanInput';
 import { formatTableMoveSlip, autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
@@ -126,12 +124,8 @@ const FleetPairingQrSheetModal = dynamic(
     () => import('../../src/components/commander/tablets/FleetPairingQrSheetModal'),
     { ssr: false }
 );
-const TabletQuickPairModal = dynamic(
-    () => import('../../src/components/commander/tablets/TabletQuickPairModal'),
-    { ssr: false }
-);
-const TabletKioskEnhancementsModal = dynamic(
-    () => import('../../src/components/commander/tablets/TabletKioskEnhancementsModal'),
+const TableTabletsSecondaryModals = dynamic(
+    () => import('../../src/components/commander/tablets/TableTabletsSecondaryModals'),
     { ssr: false }
 );
 const TabletOfflineQueueDrawer = dynamic(
@@ -1690,56 +1684,65 @@ export default function TableTabletsPage() {
 
     // Cross-device Broadcast sync so cage registrations & seat verifications appear immediately
     useEffect(() => {
-        if (!venueId || !supabase || typeof supabase.channel !== 'function') return undefined;
+        if (!venueId) return undefined;
+        let cancelled = false;
+        let activeClient = null;
         let channel = null;
-        try {
-            channel = supabase
-                .channel(`commander-table-sync-${venueId}`)
-                .on('broadcast', { event: 'table_sync' }, (msg) => {
-                    const payload = msg?.payload || {};
-                    if (payload?.reason === 'fleet_sleep') {
-                        if (tableLock?.table_number) setIdleScreenSaverActive(true);
-                        return;
-                    }
-                    if (payload?.reason === 'fleet_wake') {
-                        setIdleScreenSaverActive(false);
-                        return;
-                    }
-                    if (payload?.reason === 'dim_schedule_updated') {
-                        lastScheduledDimRef.current = null;
-                        fetchDisplayStatus();
-                        return;
-                    }
-                    if (payload?.reason === 'fleet_resync') {
-                        const targetTbl = Number(payload?.table_number || 0);
-                        const myLockedNum = Number(tableLock?.table_number || 0);
-                        if (!targetTbl || !myLockedNum || targetTbl === myLockedNum) {
-                            if (payload?.reload_idle === true && myLockedNum && fullscreenTable) {
-                                const seatsNow = asArray(fullscreenTable.seats).filter((s) => s && (s.player_name || s.member_id || s.player_id)).length;
-                                const gameNow = getTableGame(fullscreenTable);
-                                if (seatsNow === 0 && (!gameNow || gameNow.status === 'closed') && typeof window !== 'undefined') {
-                                    window.location.reload();
-                                    return;
-                                }
-                            }
-                            fetchAll();
-                            fetchDisplayStatus();
-                            fetchDirectives();
+        import('../../src/lib/supabase')
+            .then((mod) => {
+                if (cancelled) return;
+                const sb = mod?.supabase || (mod?.default && typeof mod.default.channel === 'function' ? mod.default : null);
+                if (!sb || typeof sb.channel !== 'function') return;
+                activeClient = sb;
+                channel = sb
+                    .channel(`commander-table-sync-${venueId}`)
+                    .on('broadcast', { event: 'table_sync' }, (msg) => {
+                        const payload = msg?.payload || {};
+                        if (payload?.reason === 'fleet_sleep') {
+                            if (tableLock?.table_number) setIdleScreenSaverActive(true);
+                            return;
                         }
-                        return;
-                    }
-                    fetchAll();
-                })
-                .subscribe();
-        } catch (err) {
-            console.warn('[table-tablets] table_sync broadcast subscription warning:', err?.message || err);
-        }
+                        if (payload?.reason === 'fleet_wake') {
+                            setIdleScreenSaverActive(false);
+                            return;
+                        }
+                        if (payload?.reason === 'dim_schedule_updated') {
+                            lastScheduledDimRef.current = null;
+                            fetchDisplayStatus();
+                            return;
+                        }
+                        if (payload?.reason === 'fleet_resync') {
+                            const targetTbl = Number(payload?.table_number || 0);
+                            const myLockedNum = Number(tableLock?.table_number || 0);
+                            if (!targetTbl || !myLockedNum || targetTbl === myLockedNum) {
+                                if (payload?.reload_idle === true && myLockedNum && fullscreenTable) {
+                                    const seatsNow = asArray(fullscreenTable.seats).filter((s) => s && (s.player_name || s.member_id || s.player_id)).length;
+                                    const gameNow = getTableGame(fullscreenTable);
+                                    if (seatsNow === 0 && (!gameNow || gameNow.status === 'closed') && typeof window !== 'undefined') {
+                                        window.location.reload();
+                                        return;
+                                    }
+                                }
+                                fetchAll();
+                                fetchDisplayStatus();
+                                fetchDirectives();
+                            }
+                            return;
+                        }
+                        fetchAll();
+                    })
+                    .subscribe();
+            })
+            .catch((err) => {
+                console.warn('[table-tablets] table_sync broadcast subscription warning:', err?.message || err);
+            });
         return () => {
-            if (channel && typeof supabase.removeChannel === 'function') {
-                try { supabase.removeChannel(channel); } catch { /* ignore cleanup error */ }
+            cancelled = true;
+            if (channel && activeClient && typeof activeClient.removeChannel === 'function') {
+                try { activeClient.removeChannel(channel); } catch { /* ignore cleanup error */ }
             }
         };
-    }, [venueId, fetchAll, fetchDisplayStatus, fetchDirectives, tableLock]);
+    }, [venueId, fetchAll, fetchDisplayStatus, fetchDirectives, tableLock, fullscreenTable]);
 
     // Duplicate-tab guard + iPadOS Add-To-Home-Screen hint detection + local glare dimmer + orientation guard
     useEffect(() => {
@@ -3904,70 +3907,16 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
         );
     };
 
-    const renderCardTelemetryStrip = (tableNum) => {
-        const tel = summarizeTableTelemetry(displayStatus?.[tableNum]);
-        if (!tel) return null;
-        const camLabel = tel.cameraPermission === 'granted'
-            ? 'Camera Ready'
-            : tel.cameraPermission === 'denied'
-                ? 'Camera Denied'
-                : tel.cameraPermission === 'prompt'
-                    ? 'Camera Prompt'
-                    : tel.cameraPermission === 'unavailable'
-                        ? 'No Camera'
-                        : null;
-        const camDanger = tel.cameraPermission === 'denied';
-        return (
-            <div
-                data-testid={`table-card-telemetry-${tableNum}`}
-                style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    flexWrap: 'wrap',
-                    padding: '6px 12px',
-                    background: '#061321',
-                    borderTop: '1px solid #2A4560',
-                }}
-            >
-                {tel.lowBattery ? (
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 7px', borderRadius: 999, fontSize: 10, fontWeight: 800, background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(248,113,113,0.65)', color: '#FCA5A5' }}>
-                        <BatteryLow size={11} aria-hidden="true" /> {tel.pct !== null ? `${tel.pct}% Low` : 'Low Battery'}
-                    </span>
-                ) : tel.charging === true ? (
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 7px', borderRadius: 999, fontSize: 10, fontWeight: 700, background: 'rgba(16,84,174,0.18)', border: '1px solid rgba(16,84,174,0.5)', color: '#F2F7FF' }}>
-                        <BatteryCharging size={11} aria-hidden="true" /> {tel.pct !== null ? `${tel.pct}% Charging` : 'Charging'}
-                    </span>
-                ) : tel.pct !== null ? (
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 7px', borderRadius: 999, fontSize: 10, fontWeight: 700, background: 'rgba(16,84,174,0.12)', border: '1px solid rgba(16,84,174,0.35)', color: '#BDD0E2' }}>
-                        <Battery size={11} aria-hidden="true" /> {tel.pct}%
-                    </span>
-                ) : null}
-
-                <span style={{
-                    display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 7px', borderRadius: 999, fontSize: 10, fontWeight: 700,
-                    background: tel.syncMode === 'live' ? 'rgba(16,84,174,0.18)' : 'rgba(239,68,68,0.16)',
-                    border: `1px solid ${tel.syncMode === 'live' ? 'rgba(16,84,174,0.5)' : 'rgba(248,113,113,0.55)'}`,
-                    color: tel.syncMode === 'live' ? '#F2F7FF' : '#FCA5A5',
-                }}>
-                    {tel.syncMode === 'offline' ? <WifiOff size={10} aria-hidden="true" /> : <Wifi size={10} aria-hidden="true" />}
-                    {tel.syncMode === 'live' ? 'Live' : tel.syncMode === 'polling' ? 'Polling' : 'Offline'}
-                </span>
-
-                {camLabel && (
-                    <span style={{
-                        display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 7px', borderRadius: 999, fontSize: 10, fontWeight: 700,
-                        background: camDanger ? 'rgba(239,68,68,0.18)' : 'rgba(16,84,174,0.12)',
-                        border: `1px solid ${camDanger ? 'rgba(248,113,113,0.6)' : 'rgba(16,84,174,0.35)'}`,
-                        color: camDanger ? '#FCA5A5' : '#BDD0E2',
-                    }}>
-                        {camDanger || tel.cameraPermission === 'unavailable' ? <CameraOff size={10} aria-hidden="true" /> : <Camera size={10} aria-hidden="true" />}
-                        {camLabel}
-                    </span>
-                )}
-            </div>
-        );
-    };
+    const renderCardTelemetryStrip = (tableNum) => (
+        displayStatus?.[tableNum] ? (
+            <TableTabletsSecondaryModals
+                section="telemetryStrip"
+                tableNum={tableNum}
+                displayStatus={displayStatus}
+                summarizeTableTelemetry={summarizeTableTelemetry}
+            />
+        ) : null
+    );
 
     const sharedOverlays = (
         <>
@@ -4043,9 +3992,9 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
             )}
 
             {quickPairMode !== null && (
-                <TabletQuickPairModal
-                    open={quickPairMode !== null}
-                    initialMode={quickPairMode}
+                <TableTabletsSecondaryModals
+                    section="quickPair"
+                    quickPairMode={quickPairMode}
                     tables={tables}
                     venueId={venueId}
                     venueName={venueName}
@@ -4082,9 +4031,9 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
             )}
 
             {fleetToolsTab !== null && (
-                <TabletKioskEnhancementsModal
-                    open={fleetToolsTab !== null}
-                    initialTab={fleetToolsTab}
+                <TableTabletsSecondaryModals
+                    section="TabletKioskEnhancementsModal"
+                    fleetToolsTab={fleetToolsTab}
                     venueId={venueId}
                     venueName={venueName}
                     tables={tables}
@@ -4804,18 +4753,10 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                             <Loader2 size={32} color="#1054AE" style={{ animation: 'spin 1s linear infinite' }} />
                         </div>
                     ) : tables.length === 0 ? (
-                        <SatinPanel depth="raised" style={{ padding: 40, textAlign: 'center' }}>
-
-                            <p style={{ color: '#9FB3C8', marginBottom: 16 }}>No Tables Configured</p>
-                            <SatinButton
-                                variant="primary"
-                                size="lg"
-                                onClick={() => router.push('/commander/tables')}
-                                style={{ minHeight: 44 }}
-                            >
-                                Go To Tables & Floor
-                            </SatinButton>
-                        </SatinPanel>
+                        <TableTabletsSecondaryModals
+                            section="emptyTables"
+                            onGoToTables={() => router.push('/commander/tables')}
+                        />
                     ) : (
                         <>
                             {/* ACTIVE TOURNAMENT TABLES - amber section */}
@@ -4954,66 +4895,14 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
 
                             {/* IDLE TABLES - compact grid */}
                             {idleTables.length > 0 && (
-                                <>
-                                    <h2 style={{ fontSize: 14, fontWeight: 700, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
-                                        Available Tables ({idleTables.length})
-                                    </h2>
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(215px, 100%), 1fr))', gap: 8 }}>
-                                        {idleTables.map(table => {
-                                            const tNum = table.table_number || table.number;
-                                            const maxSeats = table.max_seats || 9;
-                                            const statusCfg = STATUS_BADGE[table.status] || STATUS_BADGE.available;
-                                            return (
-                                                <SatinButton
-                                                    variant="card"
-                                                    key={table.id || tNum}
-                                                    onClick={() => openTableFullscreen(table)}
-                                                    style={{
-                                                        width: '100%', minHeight: 44, padding: '14px 12px', textAlign: 'left',
-                                                        display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'stretch',
-                                                    }}
-                                                >
-                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                                                        <FloorTableNumber number={tNum} />
-                                                        <span style={{
-                                                            fontSize: 10, fontWeight: 600, padding: '2px 8px', borderRadius: 6,
-                                                            background: `${statusCfg.bg}20`, color: statusCfg.bg }}>
-                                                            {statusCfg.label}
-                                                        </span>
-                                                    </div>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#9FB3C8' }}>
-                                                        {maxSeats} Seats
-                                                        {table.table_name && table.table_name !== `Table ${tNum}` && (
-                                                            <span>- {table.table_name}</span>
-                                                        )}
-                                                    </div>
-                                                    {(() => {
-                                                        const tel = summarizeTableTelemetry(displayStatus?.[tNum]);
-                                                        if (!tel) return null;
-                                                        return (
-                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                                                                {tel.lowBattery ? (
-                                                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '1px 6px', borderRadius: 999, fontSize: 10, fontWeight: 800, background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(248,113,113,0.65)', color: '#FCA5A5' }}>
-                                                                        <BatteryLow size={10} aria-hidden="true" /> {tel.pct !== null ? `${tel.pct}% Low` : 'Low'}
-                                                                    </span>
-                                                                ) : tel.pct !== null ? (
-                                                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '1px 6px', borderRadius: 999, fontSize: 10, fontWeight: 700, background: 'rgba(16,84,174,0.14)', border: '1px solid rgba(16,84,174,0.4)', color: '#BDD0E2' }}>
-                                                                        {tel.charging ? <BatteryCharging size={10} aria-hidden="true" /> : <Battery size={10} aria-hidden="true" />}
-                                                                        {tel.charging ? `${tel.pct}% Charging` : `${tel.pct}%`}
-                                                                    </span>
-                                                                ) : null}
-                                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '1px 6px', borderRadius: 999, fontSize: 10, fontWeight: 700, background: tel.syncMode === 'live' ? 'rgba(16,84,174,0.16)' : 'rgba(239,68,68,0.16)', border: `1px solid ${tel.syncMode === 'live' ? 'rgba(16,84,174,0.45)' : 'rgba(248,113,113,0.55)'}`, color: tel.syncMode === 'live' ? '#F2F7FF' : '#FCA5A5' }}>
-                                                                    {tel.syncMode === 'live' ? 'Live' : tel.syncMode === 'polling' ? 'Polling' : 'Offline'}
-                                                                </span>
-                                                            </div>
-                                                        );
-                                                    })()}
-                                                    <span style={{ color: '#F2F7FF', fontSize: 12, fontWeight: 650 }}>Open Tablet Controls ›</span>
-                                                </SatinButton>
-                                            );
-                                        })}
-                                    </div>
-                                </>
+                                <TableTabletsSecondaryModals
+                                    section="idleGrid"
+                                    idleTables={idleTables}
+                                    statusBadgeMap={STATUS_BADGE}
+                                    displayStatus={displayStatus}
+                                    summarizeTableTelemetry={summarizeTableTelemetry}
+                                    openTableFullscreen={openTableFullscreen}
+                                />
                             )}
                         </>
                     )}

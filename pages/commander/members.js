@@ -42,6 +42,7 @@ const AddMemberModal = dynamic(() => import('../../src/components/commander/memb
 import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
 const MembershipFormButton = dynamic(() => import('../../src/components/commander/members/MembershipFormButton'), { ssr: false });
 const BulkBonusDialog = dynamic(() => import('../../src/components/commander/members/BulkBonusDialog'), { ssr: false });
+const MemberWalletAndSeatPrefsModal = dynamic(() => import('../../src/components/commander/members/MemberWalletAndSeatPrefsModal'), { ssr: false });
 // Register the lazy WASM QR decoder before the Scan button can open its camera.
 import '../../src/lib/commander/registerQrFallback';
 import useDebounce from '../../src/hooks/useDebounce';
@@ -76,7 +77,7 @@ import { collectMemberExport, readMemberPage } from '../../src/lib/commander/mem
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { earnedTierCells, earnedTierFilterOptions, indexMemberTiers } from '../../src/lib/commander/earnedTierTools';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import {
   HARDWARE_SCAN_EVENT,
@@ -250,6 +251,7 @@ export default function MembersPage() {
   const [openAddWithScanner, setOpenAddWithScanner] = useState(false);
   const [showScanModal, setShowScanModal] = useState(false);
   const [selectedMember, setSelectedMember] = useState(null);
+  const [walletPrefsMember, setWalletPrefsMember] = useState(null);
   const [cardPrintPrefs, setCardPrintPrefs] = useState({ format: '80mm', mode: 'auto', theme: 'light' });
   const [exporting, setExporting] = useState(false);
   const [wedgeScanning, setWedgeScanning] = useState(false);
@@ -2321,19 +2323,33 @@ export default function MembersPage() {
                                   </span>
                                 </span>
                               </td>
-                              {/* Full Profile Link */}
+                              {/* Full Profile & Wallet/Seat Prefs Actions */}
                               <td className="px-4 py-3 text-right">
-                                <SatinButton
-                                  variant="secondary"
-                                  size="sm"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openMemberProfile(m, e);
-                                  }}
-                                  className="gap-1 px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
-                                >
-                                  Full Profile <ExternalLink className="w-3 h-3" />
-                                </SatinButton>
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  <SatinButton
+                                    variant="secondary"
+                                    size="sm"
+                                    data-testid={`member-row-wallet-prefs-${m.id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setWalletPrefsMember(m);
+                                    }}
+                                    className="min-h-[44px] px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
+                                  >
+                                    Wallet Pass &amp; Seat Prefs
+                                  </SatinButton>
+                                  <SatinButton
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openMemberProfile(m, e);
+                                    }}
+                                    className="min-h-[44px] gap-1 px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
+                                  >
+                                    Full Profile <ExternalLink className="w-3 h-3" />
+                                  </SatinButton>
+                                </div>
                               </td>
                             </tr>
                           );
@@ -2414,18 +2430,32 @@ export default function MembersPage() {
                                 </div>
                               </div>
                             </div>
-                            <SatinButton
-                              variant="secondary"
-                              size="sm"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openMemberProfile(m, e);
-                              }}
-                              className="gap-1 px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
-                              aria-label={`Full Profile For ${memberName}`}
-                            >
-                              Full Profile <ChevronDown className="w-3.5 h-3.5 -rotate-90" />
-                            </SatinButton>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <SatinButton
+                                variant="secondary"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setWalletPrefsMember(m);
+                                }}
+                                className="min-h-[44px] px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
+                                aria-label={`Wallet Pass And Seat Preferences For ${memberName}`}
+                              >
+                                Wallet Pass &amp; Seat Prefs
+                              </SatinButton>
+                              <SatinButton
+                                variant="secondary"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openMemberProfile(m, e);
+                                }}
+                                className="gap-1 px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
+                                aria-label={`Full Profile For ${memberName}`}
+                              >
+                                Full Profile <ChevronDown className="w-3.5 h-3.5 -rotate-90" />
+                              </SatinButton>
+                            </div>
                           </div>
 
                           <div className="cmd-member-balances">
@@ -2612,7 +2642,23 @@ export default function MembersPage() {
           />
         )}
         {selectedMember && (
-          <MemberDetailPanel
+          <>
+            <SatinPanel
+              depth="raised"
+              data-testid="selected-member-wallet-prefs-bar"
+              className="fixed bottom-4 left-4 z-50 rounded-xl px-3 py-2 flex items-center gap-2 shadow-2xl"
+            >
+              <SatinButton
+                variant="primary"
+                size="sm"
+                data-testid="open-wallet-seat-prefs-btn"
+                onClick={() => setWalletPrefsMember(selectedMember)}
+                className="min-h-[44px] px-3 text-xs font-bold"
+              >
+                Wallet Pass &amp; Seat Prefs
+              </SatinButton>
+            </SatinPanel>
+            <MemberDetailPanel
             onOpenIdScanner={canCreateMember ? handleOpenIdScanner : undefined}
             member={selectedMember}
             venueName={venueName}
@@ -2684,6 +2730,16 @@ export default function MembersPage() {
             }}
             onPrepareIdCapture={handlePrepareIdCapture}
             onReleaseFaceReader={handleReleaseFaceReader}
+          />
+          </>
+        )}
+        {walletPrefsMember && (
+          <MemberWalletAndSeatPrefsModal
+            open={Boolean(walletPrefsMember)}
+            member={walletPrefsMember}
+            venueId={venueId}
+            onClose={() => setWalletPrefsMember(null)}
+            onNotify={(t) => setToast(t)}
           />
         )}
 

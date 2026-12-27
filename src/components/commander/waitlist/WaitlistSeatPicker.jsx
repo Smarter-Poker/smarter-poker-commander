@@ -50,12 +50,24 @@ function computeTableSeatPositions(seatCount) {
 }
 
 export default function WaitlistSeatPicker({
-  entry, clubName, activeTables, tableRoles, otherEntries, removeOtherIds, onKeepChange,
+  entry, seatPreferences, clubName, activeTables, tableRoles, otherEntries, removeOtherIds, onKeepChange,
   errorMessage, blockedSeat, busy, custom: c, onSeat, onClose,
 }) {
   const seatGameType = (entry.game_type || '').toUpperCase();
   const seatStakesRaw = (entry.stakes || '').trim();
   const seatStakesNorm = normalizeWaitStakes(seatStakesRaw);
+  const preferredSeats = Array.isArray(seatPreferences?.preferred_seats)
+    ? seatPreferences.preferred_seats.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 1 && n <= 10)
+    : [];
+  const preferredSeatSet = new Set(preferredSeats);
+  const prefBadges = [];
+  if (preferredSeats.length > 0) prefBadges.push(`Preferred Seats: ${preferredSeats.map((n) => `#${n}`).join(', ')}`);
+  if (seatPreferences?.left_handed) prefBadges.push('Left-Handed');
+  if (seatPreferences?.near_tv) prefBadges.push('Near TV');
+  if (seatPreferences?.away_from_tv) prefBadges.push('Quiet Seat');
+  if (seatPreferences?.table_position === 'end') prefBadges.push('End Seat');
+  else if (seatPreferences?.table_position === 'middle') prefBadges.push('Middle Seat');
+  const prefNotes = typeof seatPreferences?.notes === 'string' ? seatPreferences.notes.trim() : '';
 
   // Only show tables that have an active cash game so seating never triggers 400 NO_MATCHING_GAME
   const playableTables = activeTables.filter(t => {
@@ -99,6 +111,46 @@ export default function WaitlistSeatPicker({
         </div>
         <div style={{ maxHeight: '70vh', overflowY: 'auto' }}>
           {errorMessage && <p role="alert" style={{ margin: '0 0 12px', color: c.textColor }}>{errorMessage}</p>}
+          {(prefBadges.length > 0 || prefNotes) && (
+            <div
+              data-testid="waitlist-seat-pref-badges"
+              style={{
+                margin: '0 0 12px',
+                padding: '10px 12px',
+                borderRadius: 8,
+                background: '#132A42',
+                border: '1px solid #1054AE',
+              }}
+            >
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#9FB3C8', textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 6 }}>
+                Patron Seat Preferences
+              </div>
+              {prefBadges.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {prefBadges.map((label) => (
+                    <span
+                      key={label}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: 999,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        background: '#1054AE',
+                        color: '#FFFFFF',
+                      }}
+                    >
+                      {label}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {prefNotes && (
+                <p style={{ margin: prefBadges.length > 0 ? '6px 0 0' : 0, fontSize: 12, color: '#BDD0E2' }}>
+                  Note: {prefNotes}
+                </p>
+              )}
+            </div>
+          )}
           {otherEntries.length > 0 && (
             <fieldset style={{ margin: '0 0 12px', padding: '8px 12px', border: `1px solid ${c.borderColor}`, borderRadius: 8 }} disabled={busy}>
               <legend>Keep Other Waitlist Spots</legend>
@@ -212,33 +264,35 @@ export default function WaitlistSeatPicker({
                         );
                       }
 
+                      const isPreferredSeat = preferredSeatSet.has(seat.number);
                       return (
                         <button
                           key={seat.number}
                           type="button"
                           className={seatClass(leftPct)}
                           disabled={busy}
+                          data-preferred-seat={isPreferredSeat ? 'true' : undefined}
                           onClick={() => onSeat(table, seat.number)}
                           style={{
                             position: 'absolute', top: pos.top, left: pos.left,
                             transform: badgeTransform, zIndex: 2,
                             display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(6, 2),
-                            background: 'rgba(10,24,41,0.8)', borderRadius: sp(12, 6),
+                            background: isPreferredSeat ? 'rgba(16, 84, 174, 0.92)' : 'rgba(10,24,41,0.8)', borderRadius: sp(12, 6),
                             padding: `${sp(4, 2)} ${sp(10, 4)} ${sp(4, 2)} ${sp(4, 2)}`,
-                            border: '2px solid rgba(16, 84, 174,0.55)',
+                            border: isPreferredSeat ? '2px solid #F2F7FF' : '2px solid rgba(16, 84, 174,0.55)',
                             backdropFilter: 'blur(6px)', minWidth: sp(60, 30),
                             cursor: 'pointer', transition: 'all 0.2s'
                           }}
                         >
                           <div className="ca-seat__avatar" style={{
                             width: sp(44, 20), height: sp(44, 20), borderRadius: '50%', flexShrink: 0,
-                            background: 'rgba(16, 84, 174,0.18)',
-                            border: '2px solid rgba(16, 84, 174,0.5)',
+                            background: isPreferredSeat ? '#1054AE' : 'rgba(16, 84, 174,0.18)',
+                            border: isPreferredSeat ? '2px solid #FFFFFF' : '2px solid rgba(16, 84, 174,0.5)',
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                             fontSize: sp(16, 8), fontWeight: 800, color: '#F2F7FF'
                           }}>{seat.number}</div>
                           <div className="ca-seat__name" style={{ fontSize: sp(10, 8), fontWeight: 700, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                            Open
+                            {isPreferredSeat ? 'Preferred' : 'Open'}
                           </div>
                         </button>
                       );

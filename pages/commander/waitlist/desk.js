@@ -213,6 +213,7 @@ export default function WaitlistDesk() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [seatModal, setSeatModal] = useState(null);
+  const [seatModalPrefs, setSeatModalPrefs] = useState(null);
   const [removeOtherIds, setRemoveOtherIds] = useState([]);
   const [seatIssue, setSeatIssue] = useState(null);
   const [callLoading, setCallLoading] = useState(null);
@@ -620,6 +621,26 @@ export default function WaitlistDesk() {
     const timeout = setTimeout(() => setStale(true), Math.max(0, Date.parse(updatedAt) + 60000 - Date.now()));
     return () => clearTimeout(timeout);
   }, [updatedAt]);
+
+  useEffect(() => {
+    const pid = seatModal?.player_id;
+    if (!pid) {
+      setSeatModalPrefs(null);
+      return undefined;
+    }
+    let active = true;
+    commanderFetch(`/api/commander/seat-preferences?player_id=${encodeURIComponent(pid)}`)
+      .then((res) => (res.ok ? readJson(res) : null))
+      .then((json) => {
+        if (!active) return;
+        const prefs = apiData(json)?.preferences || json?.data?.preferences || null;
+        setSeatModalPrefs(prefs);
+      })
+      .catch(() => {
+        if (active) setSeatModalPrefs(null);
+      });
+    return () => { active = false; };
+  }, [seatModal?.id, seatModal?.player_id]);
 
   useEffect(() => {
     if (!seatModal) return;
@@ -1968,6 +1989,7 @@ export default function WaitlistDesk() {
         {seatModal && (
           <WaitlistSeatPicker
             entry={seatModal}
+            seatPreferences={seatModalPrefs}
             clubName={club.name}
             activeTables={activeTables}
             tableRoles={tableRoles}
