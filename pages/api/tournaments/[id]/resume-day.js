@@ -22,7 +22,9 @@
  * bag-and-tag that closed the previous day RELEASED the tables back to the
  * room, so the floor has to assign them again before the field can sit down.
  */
+import crypto from 'node:crypto';
 import { seatMovePatch } from '../../../../src/lib/commander/seatMovePatch';
+import { verifyDay2BagSealToken } from '../../../../src/lib/commander/physicalPresenceCrypto';
 import { notifySeatTables } from '../../../../src/lib/commander/seatTableSync';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { secureShuffle } from '../../../../src/lib/commander/secureShuffle';
@@ -49,6 +51,52 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function resolveBagSealSecret() {
+  const raw = String(
+    process.env.COMMANDER_PIN_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || ''
+  ).trim();
+  if (!raw) return '';
+  return raw.length >= 16 ? raw : crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
+}
+
+function isMissingBagSealColumnError(err) {
+  if (!err) return false;
+  const text = `${err.code || ''} ${err.message || ''}`;
+  return /42703|PGRST204|column .* does not exist|could not find the .* column|unknown column/i.test(text);
+}
+
+function normalizeBagSealTokensInput(raw) {
+  if (raw === undefined || raw === null) return null;
+  const pairs = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string') {
+        const parts = item.trim().split('.');
+        pairs.push({ entryId: parts[1] || null, token: item.trim() });
+      } else if (item && typeof item === 'object') {
+        const tok = String(item.token || item.bag_seal_qr_token || '').trim();
+        const eId = item.entry_id ? String(item.entry_id).trim() : (tok.split('.')[1] || null);
+        pairs.push({ entryId: eId, token: tok });
+      } else {
+        pairs.push({ entryId: null, token: '' });
+      }
+    }
+    return pairs;
+  }
+  if (typeof raw === 'object') {
+    for (const [entryId, tokenVal] of Object.entries(raw)) {
+      pairs.push({
+        entryId: String(entryId).trim(),
+        token: String(tokenVal ?? '').trim(),
+      });
+    }
+    return pairs;
+  }
+  return [{ entryId: null, token: String(raw) }];
 }
 
 // Seat draws: cryptographic order, not the predictable built-in generator (2026-12-10, security leftovers).
@@ -148,14 +196,26 @@ export default async function handler(req, res) {
     // ── Who is coming back ──
     let baggedEntries;
     try {
-      ({ rows: baggedEntries } = await readAllPages(
-        () => getSupabase()
-          .from('commander_tournament_entries')
-          .select('id, player_id, player_name, status, current_chips, metadata')
-          .eq('tournament_id', tournamentId)
-          .eq('status', 'bagged'),
-        { maxRows: 50000 }
-      ));
+      try {
+        ({ rows: baggedEntries } = await readAllPages(
+          () => getSupabase()
+            .from('commander_tournament_entries')
+            .select('id, player_id, player_name, status, current_chips, bag_serial_number, bag_seal_hmac, metadata')
+            .eq('tournament_id', tournamentId)
+            .eq('status', 'bagged'),
+          { maxRows: 50000 }
+        ));
+      } catch (wideErr) {
+        if (!isMissingBagSealColumnError(wideErr)) throw wideErr;
+        ({ rows: baggedEntries } = await readAllPages(
+          () => getSupabase()
+            .from('commander_tournament_entries')
+            .select('id, player_id, player_name, status, current_chips, metadata')
+            .eq('tournament_id', tournamentId)
+            .eq('status', 'bagged'),
+          { maxRows: 50000 }
+        ));
+      }
     } catch (eErr) {
       console.error('[resume-day] bagged entries read failed', {
         tournamentId, code: eErr.code, message: eErr.message, details: eErr.details
@@ -175,6 +235,85 @@ export default async function handler(req, res) {
           message: 'No Bagged Players To Bring Back. Run End Day, Bag And Tag First.'
         }
       });
+    }
+
+    // ── P3-27: Verify Cryptographic Day-2 BAG1.<hmac> Tamper-Seal Tokens When Supplied ──
+    const suppliedBagSeals = normalizeBagSealTokensInput(req.body?.bag_seal_tokens);
+    const verifiedBagEntryIds = new Set();
+    if (suppliedBagSeals !== null) {
+      if (suppliedBagSeals.length === 0) {
+        return res.status(409).json({
+          success: false,
+          code: 'BAG_SEAL_TAMPER_DETECTED',
+          message: 'Chip Bag Seal Verification Failed',
+          error: {
+            code: 'BAG_SEAL_TAMPER_DETECTED',
+            message: 'Chip Bag Seal Verification Failed',
+          },
+        });
+      }
+      const secret = resolveBagSealSecret();
+      const storedForVerify = chipCountsByEntry(tournament.day_end_chip_counts);
+      const returningById = new Map(returning.map((e) => [String(e.id), e]));
+
+      for (const pair of suppliedBagSeals) {
+        const entryRow = pair.entryId ? returningById.get(String(pair.entryId)) : null;
+        if (!entryRow || !pair.token) {
+          return res.status(409).json({
+            success: false,
+            code: 'BAG_SEAL_TAMPER_DETECTED',
+            message: 'Chip Bag Seal Verification Failed',
+            error: {
+              code: 'BAG_SEAL_TAMPER_DETECTED',
+              message: 'Chip Bag Seal Verification Failed',
+              entry_id: pair.entryId || null,
+            },
+          });
+        }
+
+        const storedEntry = storedForVerify[String(entryRow.id)];
+        const storedChipsNum = Number(storedEntry?.chips ?? storedEntry?.chip_count);
+        const metaChipsNum = Number(entryRow.metadata?.bagged_chips);
+        const liveChipsNum = Number(entryRow.current_chips);
+        const expectedChips = Number.isFinite(storedChipsNum) && storedChipsNum > 0
+          ? storedChipsNum
+          : (Number.isFinite(metaChipsNum) && metaChipsNum > 0
+            ? metaChipsNum
+            : (Number.isFinite(liveChipsNum) && liveChipsNum > 0 ? liveChipsNum : null));
+
+        const expectedBagSerial =
+          storedEntry?.bag_serial_number ||
+          entryRow.bag_serial_number ||
+          entryRow.metadata?.bag_serial_number ||
+          null;
+
+        const verification = verifyDay2BagSealToken(pair.token, {
+          tournamentId,
+          expectedEntryId: String(entryRow.id),
+          expectedChips,
+          ...(expectedBagSerial ? { expectedBagSerial } : {}),
+          secret,
+        });
+
+        const storedHmac = entryRow.bag_seal_hmac || entryRow.metadata?.bag_seal_hmac || null;
+        const hmacMatchesStored = !storedHmac || verification.hmac === storedHmac;
+
+        if (!verification.valid || !hmacMatchesStored) {
+          return res.status(409).json({
+            success: false,
+            code: 'BAG_SEAL_TAMPER_DETECTED',
+            message: 'Chip Bag Seal Verification Failed',
+            error: {
+              code: 'BAG_SEAL_TAMPER_DETECTED',
+              message: 'Chip Bag Seal Verification Failed',
+              reason: !verification.valid ? verification.reason : 'stored_hmac_mismatch',
+              entry_id: String(entryRow.id),
+            },
+          });
+        }
+
+        verifiedBagEntryIds.add(String(entryRow.id));
+      }
     }
 
     // ── Tables ──
@@ -362,24 +501,49 @@ export default async function handler(req, res) {
     const seatedNow = [];
     const errors = [];
 
+    const verifierUuid = UUID_RE.test(String(staff?.id || '')) ? String(staff.id) : null;
+
     await runInBatches(assignments, 10, async (a) => {
-      const { data: saved, error: uErr } = await getSupabase()
-        .from('commander_tournament_entries')
-        .update({
-          // Yesterday's dealer check says nothing about today's chair.
-          ...seatMovePatch({ status: 'bagged', metadata: a.metadata }, { table: a.table_number, seat: a.seat_number }, {
-            at: resumedAt,
-            metadata: { resumed_at: resumedAt, resumed_day: targetDay, resumed_chips: a.chips },
-          }),
-          current_chips: a.chips,
-        })
-        .eq('id', a.entry_id)
-        .eq('tournament_id', tournamentId)
-        // Only a still-bagged entry can be resumed, so a double-tap writes
-        // zero rows instead of re-seating a player who already sat down.
-        .eq('status', 'bagged')
-        .select('id')
-        .maybeSingle();
+      const isSealVerified = verifiedBagEntryIds.has(String(a.entry_id));
+      const writeResumeSeat = (includeSealColumns) =>
+        getSupabase()
+          .from('commander_tournament_entries')
+          .update({
+            // Yesterday's dealer check says nothing about today's chair.
+            ...seatMovePatch({ status: 'bagged', metadata: a.metadata }, { table: a.table_number, seat: a.seat_number }, {
+              at: resumedAt,
+              metadata: {
+                resumed_at: resumedAt,
+                resumed_day: targetDay,
+                resumed_chips: a.chips,
+                ...(isSealVerified
+                  ? {
+                      unbag_verified_at: resumedAt,
+                      unbag_verified_by: staff?.id || null,
+                    }
+                  : {}),
+              },
+            }),
+            current_chips: a.chips,
+            ...(includeSealColumns
+              ? {
+                  unbag_verified_at: resumedAt,
+                  unbag_verified_by: verifierUuid,
+                }
+              : {}),
+          })
+          .eq('id', a.entry_id)
+          .eq('tournament_id', tournamentId)
+          // Only a still-bagged entry can be resumed, so a double-tap writes
+          // zero rows instead of re-seating a player who already sat down.
+          .eq('status', 'bagged')
+          .select('id')
+          .maybeSingle();
+
+      let { data: saved, error: uErr } = await writeResumeSeat(isSealVerified);
+      if (uErr && isSealVerified && isMissingBagSealColumnError(uErr)) {
+        ({ data: saved, error: uErr } = await writeResumeSeat(false));
+      }
 
       if (uErr) {
         // One returning player's collision must not abort the whole resume:

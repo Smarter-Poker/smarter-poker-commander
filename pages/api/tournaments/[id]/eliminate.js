@@ -30,6 +30,12 @@ import { enqueueRecordedBustPayout } from '../../../../src/lib/commander/tournam
 import { publishTournamentCoverage } from '../../../../src/lib/commander/tournamentCoverage';
 import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor, recordPayoutsLocked, awardTournamentPoints } from './payout';
 import { adjustKnockoutCount, applyKnockoutBounty, hasBounties } from '../../../../src/lib/commander/tournamentBounty';
+import {
+  computePkoBountySplit,
+  isPkoTournament,
+  resolvePkoStartingBounty,
+  resolveEntryPkoHeadBounty,
+} from '../../../../src/lib/commander/pkoBountyEngine';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { denyTableStaff } from '../../../../src/lib/commander/tournamentRoles';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
@@ -161,7 +167,7 @@ export default async function handler(req, res) {
         });
       }
 
-      // Get tournament
+      // Get tournament (includes is_pko, pko_starting_bounty when present, with settings.is_pko fallback)
       const { data: tournament, error: tournamentError } = await getSupabase()
         .from('commander_tournaments')
         .select('*')
@@ -602,23 +608,138 @@ export default async function handler(req, res) {
       // money math with the payout screens.
       let bountiesCollected = 0;
       let bountyAward = null;
+      let pkoSplitResponse = null;
+      const isPko = !mystery && isPkoTournament(tournament);
       try {
-        // A mystery knockout earns a pick. The pick alone increments both
-        // bounties_collected and bounty_winnings, including after a reconnect.
-        bountyAward = mystery ? null : await applyKnockoutBounty(getSupabase(), {
-          tournament,
-          tournamentId,
-          bustedEntry: eliminated || entry,
-          eliminatorEntryId: resolvedEliminatorEntryId
-        });
-        if (bountyAward?.awarded) {
-          bountiesCollected = 1;
-        } else if (!mystery && !bountyAward && killerEntry && !hasBounties(tournament)) {
-          // Non-bounty tournament knockout tracking only. Never award
-          // bounty_winnings outside hasBounties(tournament) / applyKnockoutBounty.
-          // restore.js takes this one back with the same function.
-          const counted = await adjustKnockoutCount(getSupabase(), { entryId: killerEntry.id, tournamentId, delta: 1 });
-          if (counted) bountiesCollected = 1;
+        if (isPko && resolvedEliminatorEntryId && killerEntry) {
+          const startingBounty = resolvePkoStartingBounty(tournament);
+          const eliminatedHeadBounty = resolveEntryPkoHeadBounty(entry, startingBounty);
+          const minChipUnit =
+            Number(tournament?.settings?.pko?.min_chip_unit ?? tournament?.settings?.pko_min_chip_unit) || 1;
+          const pkoSplit = computePkoBountySplit({
+            eliminatedHeadBounty,
+            startingBounty,
+            minChipUnit,
+          });
+
+          if (pkoSplit.eliminatedHeadBounty > 0) {
+            const killerMeta =
+              killerEntry.metadata && typeof killerEntry.metadata === 'object' ? killerEntry.metadata : {};
+            const currentKillerHead = resolveEntryPkoHeadBounty(killerEntry, startingBounty);
+            const nextEliminatorHead =
+              Math.round((currentKillerHead + pkoSplit.addedToEliminatorHead) * 100) / 100;
+            const priorInstant = Number(
+              killerEntry.bounty_winnings ?? killerMeta.pko_instant_awarded ?? killerMeta.bounty_winnings ?? 0
+            ) || 0;
+            const nextInstantTotal =
+              Math.round((priorInstant + pkoSplit.instantCashAward) * 100) / 100;
+            const nextBountiesWon =
+              Math.max(0, Number(killerEntry.bounties_collected ?? killerMeta.bounties_won ?? 0) || 0) + 1;
+            const pkoNowIso = new Date().toISOString();
+
+            const nextKillerMeta = {
+              ...killerMeta,
+              pko_head_bounty: nextEliminatorHead,
+              pko_instant_awarded: nextInstantTotal,
+              bounties_won: nextBountiesWon,
+              bounty_value: nextEliminatorHead,
+              bounty_winnings: nextInstantTotal,
+              last_bounty_at: pkoNowIso,
+              last_pko_split: pkoSplit,
+            };
+
+            let { error: killerUpdErr } = await getSupabase()
+              .from('commander_tournament_entries')
+              .update({
+                bounties_collected: nextBountiesWon,
+                bounty_value: nextEliminatorHead,
+                bounty_winnings: nextInstantTotal,
+                metadata: nextKillerMeta,
+              })
+              .eq('id', resolvedEliminatorEntryId)
+              .eq('tournament_id', tournamentId);
+
+            if (
+              killerUpdErr &&
+              /42703|PGRST204|column .* does not exist|could not find the .* column|unknown column/i.test(
+                `${killerUpdErr.code || ''} ${killerUpdErr.message || ''}`
+              )
+            ) {
+              ({ error: killerUpdErr } = await getSupabase()
+                .from('commander_tournament_entries')
+                .update({
+                  bounties_collected: nextBountiesWon,
+                  metadata: nextKillerMeta,
+                })
+                .eq('id', resolvedEliminatorEntryId)
+                .eq('tournament_id', tournamentId));
+            }
+
+            if (!killerUpdErr) {
+              const bustedBaseMeta =
+                (eliminated?.metadata && typeof eliminated.metadata === 'object' ? eliminated.metadata : null)
+                || freshBaseMeta;
+              const claimedBustedMeta = {
+                ...bustedBaseMeta,
+                pko_head_bounty: 0,
+                bounty_claimed_value: pkoSplit.eliminatedHeadBounty,
+                bounty_claimed_by: resolvedEliminatorEntryId,
+                bounty_claimed_at: pkoNowIso,
+              };
+              const { error: bustedZeroErr } = await getSupabase()
+                .from('commander_tournament_entries')
+                .update({
+                  bounty_value: 0,
+                  metadata: claimedBustedMeta,
+                })
+                .eq('id', entry_id)
+                .eq('tournament_id', tournamentId);
+              if (bustedZeroErr) {
+                await getSupabase()
+                  .from('commander_tournament_entries')
+                  .update({ metadata: claimedBustedMeta })
+                  .eq('id', entry_id)
+                  .eq('tournament_id', tournamentId);
+              }
+
+              bountiesCollected = 1;
+              bountyAward = {
+                mode: 'pko',
+                awarded: true,
+                cash: pkoSplit.instantCashAward,
+                to_head: pkoSplit.addedToEliminatorHead,
+                head_claimed: pkoSplit.eliminatedHeadBounty,
+                eliminator_bounty_value: nextEliminatorHead,
+                eliminator_bounty_winnings: nextInstantTotal,
+                bounties_collected: nextBountiesWon,
+              };
+              pkoSplitResponse = {
+                ...pkoSplit,
+                eliminator_entry_id: resolvedEliminatorEntryId,
+                eliminator_new_head_bounty: nextEliminatorHead,
+                eliminator_instant_awarded_total: nextInstantTotal,
+                eliminator_bounties_won: nextBountiesWon,
+              };
+            }
+          }
+        } else {
+          // A mystery knockout earns a pick. The pick alone increments both
+          // bounties_collected and bounty_winnings, including after a reconnect.
+          bountyAward = mystery ? null : await applyKnockoutBounty(getSupabase(), {
+            tournament,
+            tournamentId,
+            bustedEntry: eliminated || entry,
+            eliminatorEntryId: resolvedEliminatorEntryId
+          });
+          if (bountyAward?.awarded) {
+            bountiesCollected = 1;
+          } else if (!mystery && !bountyAward && killerEntry && !hasBounties(tournament)) {
+            // Non-bounty tournament knockout tracking only. Never award
+            // bounty_winnings outside hasBounties(tournament) / applyKnockoutBounty.
+            // restore.js takes this one back with the same function.
+            const counted = await adjustKnockoutCount(getSupabase(), { entryId: killerEntry.id, tournamentId, delta: 1 });
+            if (counted) bountiesCollected = 1;
+          }
         }
       } catch (bountyErr) {
         // The elimination itself already stands. A failed bounty transfer is
@@ -1182,6 +1303,7 @@ export default async function handler(req, res) {
             eliminator_bounty_value: bountyAward.eliminator_bounty_value,
             eliminator_bounty_winnings: bountyAward.eliminator_bounty_winnings
           } : undefined,
+          ...(pkoSplitResponse ? { pko_split: pkoSplitResponse } : {}),
           remainingPlayers: remainingCount - 1,
           auto_paused: autoPaused,
           auto_pause_reason: autoPauseReason,

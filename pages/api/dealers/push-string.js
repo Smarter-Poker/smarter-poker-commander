@@ -27,6 +27,7 @@ import {
 import { BREAK_TABLE_BREAK_MINUTES, isBreakTable, markBreakTableRotation, settleBreakTableBreaks, splitStringAtBreakTables } from '../../../src/lib/commander/dealerBreakTable';
 import { evaluateBombPotOnDealerPush, normalizeBombPotConfig } from '../../../src/lib/commander/bombPotCadence';
 import { clearVenueSettingsCache } from '../../../src/lib/commander/venueSettings';
+import { computeTableActionWeight, buildBalancedPushOrder } from '../../../src/lib/commander/dealerStringEquity';
 
 const DEFAULT_PUSH_INTERVAL_MINUTES = 30;
 const MIN_PUSH_INTERVAL_MINUTES = 10;
@@ -162,7 +163,7 @@ async function loadVenueStringContext(venueId) {
       .order('name', { ascending: true }),
     sb
       .from('commander_dealer_rotations')
-      .select('dealer_id, ended_at')
+      .select('dealer_id, table_id, table_number, started_at, ended_at')
       .eq('venue_id', venueId)
       .not('ended_at', 'is', null)
       .order('ended_at', { ascending: false })
@@ -195,7 +196,7 @@ async function loadVenueStringContext(venueId) {
     }
   }
 
-  return { tables, activeRots, dealers, dealerById, lastEndedByDealer, downMinutes, timedBreaks };
+  return { tables, activeRots, recentRots, dealers, dealerById, lastEndedByDealer, downMinutes, timedBreaks };
 }
 
 export default async function handler(req, res) {
@@ -250,12 +251,22 @@ async function handleGet(req, res, staff) {
   if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Dealer Push String')) return;
 
   try {
-    const { tables, activeRots, dealers, dealerById, lastEndedByDealer, downMinutes, timedBreaks } = await loadVenueStringContext(venueId);
+    const { tables, activeRots, recentRots, dealers, dealerById, lastEndedByDealer, downMinutes, timedBreaks } = await loadVenueStringContext(venueId);
     // The room's saved down length is the answer. A screen can no longer ask
     // for its own (the old push_interval_minutes query value is ignored).
     const pushIntervalMinutes = clampPushInterval(downMinutes);
 
     const dealingIds = new Set(activeRots.map((r) => String(r.dealer_id)));
+    const isTv = staff?.isTvDevice === true;
+
+    const dealersForEquity = isTv
+      ? dealers.map(({ employee_id: _empId, ...safeDealer }) => safeDealer)
+      : dealers;
+    const equityBalance = buildBalancedPushOrder(
+      dealersForEquity,
+      [...activeRots, ...(Array.isArray(recentRots) ? recentRots : [])],
+      tables
+    );
 
     const stringSlots = tables.map((tbl) => {
       const rot = findRotationForTable(activeRots, tbl);
@@ -264,6 +275,7 @@ async function handleGet(req, res, staff) {
         table_id: tbl.id,
         table_number: tbl.table_number,
         game_label: formatGameLabel(tbl),
+        action_weight: computeTableActionWeight(tbl),
         is_break_table: isBreakTable(tbl),
         dealer_id: rot ? rot.dealer_id : null,
         dealer_name: rot ? (matchedDealer?.name || rot.dealer_name || 'Dealer') : null,
@@ -271,8 +283,6 @@ async function handleGet(req, res, staff) {
         rotation_id: rot ? rot.id : null,
       };
     });
-
-    const isTv = staff?.isTvDevice === true;
 
     const onDeck = dealers
       .filter((d) => !dealingIds.has(String(d.id)) && d.current_status !== 'off_duty' && d.current_status !== 'on_break')
@@ -326,6 +336,7 @@ async function handleGet(req, res, staff) {
         server_now: new Date().toISOString(),
         break_table_minutes: BREAK_TABLE_BREAK_MINUTES,
         last_push_at: lastPushAt,
+        equity_balance: equityBalance,
       },
     });
   } catch (err) {
@@ -342,7 +353,12 @@ async function handlePost(req, res, staff) {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const { action, venue_id, push_interval_minutes } = body;
 
-  if (action !== 'advance' && action !== 'set_down_minutes') {
+  if (
+    action !== 'advance' &&
+    action !== 'set_down_minutes' &&
+    action !== 'balance_equity' &&
+    action !== 'apply_balanced_push'
+  ) {
     return res.status(400).json({
       success: false,
       error: { code: 'INVALID_ACTION', message: 'Action Must Be Advance' },
@@ -367,6 +383,31 @@ async function handlePost(req, res, staff) {
     return await saveRoomDownMinutes(res, venueId, staff, body.down_minutes ?? push_interval_minutes);
   }
   if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Advancing The Dealer String')) return;
+
+  if (action === 'balance_equity' || action === 'apply_balanced_push') {
+    const ctx = await loadVenueStringContext(venueId);
+    const equityPlan = buildBalancedPushOrder(
+      ctx.dealers,
+      [...ctx.activeRots, ...(Array.isArray(ctx.recentRots) ? ctx.recentRots : [])],
+      ctx.tables
+    );
+    if (body.dry_run === true || action === 'balance_equity') {
+      return res.status(200).json({
+        success: true,
+        data: {
+          equity_balance: equityPlan,
+          recommended_incoming_dealer: equityPlan.recommendedIncomingDealer,
+          recommended_slots: equityPlan.recommendedSlots,
+        },
+      });
+    }
+    if (!body.incoming_dealer_id && equityPlan.recommendedIncomingDealer?.id) {
+      req.body = {
+        ...body,
+        incoming_dealer_id: equityPlan.recommendedIncomingDealer.id,
+      };
+    }
+  }
 
   return await advanceDealerString(req, res, venueId, staff);
 }

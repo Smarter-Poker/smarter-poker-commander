@@ -207,9 +207,13 @@ export default async function handler(req, res) {
     }
 
     const rawVenueId = Array.isArray(req.query.venue_id) ? req.query.venue_id[0] : (req.query.venue_id ?? req.query.venue);
-    const rawTable = Array.isArray(req.query.table) ? req.query.table[0] : (req.query.table ?? req.query.table_number);
+    const rawTable = Array.isArray(req.query.table)
+      ? req.query.table[0]
+      : (req.query.table ?? req.query.table_number ?? req.query.table_id);
     const venueId = String(rawVenueId ?? '').trim();
-    const tableNum = Number(String(rawTable ?? '').trim());
+    const rawTableStr = String(rawTable ?? '').trim();
+    const isUuidTableId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawTableStr);
+    const tableNum = Number(rawTableStr);
 
     if (!venueId || !/^[0-9a-zA-Z_-]{1,64}$/.test(venueId)) {
       return res.status(400).json({
@@ -218,7 +222,7 @@ export default async function handler(req, res) {
       });
     }
 
-    if (!Number.isInteger(tableNum) || tableNum < 1 || tableNum > 500) {
+    if (!isUuidTableId && (!Number.isInteger(tableNum) || tableNum < 1 || tableNum > 500)) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Required' },
@@ -227,18 +231,21 @@ export default async function handler(req, res) {
 
     const supabase = getSupabase();
 
+    let tableLookupQuery = supabase
+      .from('commander_tables')
+      .select('id, venue_id, table_number, table_name, status, max_seats, game_type, stakes, current_game_id, features')
+      .eq('venue_id', venueId);
+    tableLookupQuery = isUuidTableId
+      ? tableLookupQuery.eq('id', rawTableStr)
+      : tableLookupQuery.eq('table_number', tableNum);
+
     const [venueRes, tableRes] = await Promise.all([
       supabase
         .from('poker_venues')
         .select('id, name, logo_url, is_active, is_suppressed')
         .eq('id', venueId)
         .maybeSingle(),
-      supabase
-        .from('commander_tables')
-        .select('id, venue_id, table_number, table_name, status, max_seats, game_type, stakes, current_game_id, features')
-        .eq('venue_id', venueId)
-        .eq('table_number', tableNum)
-        .maybeSingle(),
+      tableLookupQuery.maybeSingle(),
     ]);
 
     const venueRecord = venueRes.data && venueRes.data.is_active !== false && venueRes.data.is_suppressed !== true
