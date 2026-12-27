@@ -1,3 +1,5 @@
+import { payoutCode } from './payoutScan';
+
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
 function investmentLine(value) {
@@ -10,13 +12,14 @@ function investmentLine(value) {
 }
 
 export function buildTournamentPayoutDueReceipt({
-  venueName, venueLogoUrl, tournamentName, playerName, position, amount, recordedAt, reference, totalInvested,
+  tournamentId, entryId, venueName, venueLogoUrl, tournamentName, playerName, position, amount, recordedAt, reference, totalInvested,
 }) {
   return {
     receipt_kind: 'cashier_receipt',
     venue_name: venueName,
     venue_logo_url: venueLogoUrl,
     title: 'TOURNAMENT PAYOUT DUE',
+    payout_lookup: payoutCode(tournamentId, entryId),
     copyLabel: 'PLAYER COPY',
     lines: [
       { label: 'Tournament', value: tournamentName || 'Tournament' },
@@ -32,7 +35,7 @@ export function buildTournamentPayoutDueReceipt({
 }
 
 export function buildTournamentPaidReceipt({
-  venueName, venueLogoUrl, payment, fallbackTournamentName, fallbackPlayerName,
+  tournamentId, entryId, venueName, venueLogoUrl, payment, fallbackTournamentName, fallbackPlayerName,
   fallbackPosition, reprint, receiptNote,
 }) {
   const staffName = payment.staff_name;
@@ -41,6 +44,7 @@ export function buildTournamentPaidReceipt({
     venue_logo_url: venueLogoUrl,
     tournament_name: payment.tournament_name || fallbackTournamentName || 'Tournament',
     action_type: 'Tournament Payout',
+    payout_lookup: payoutCode(tournamentId, entryId || payment.entry_id),
     player_name: payment.player_name || fallbackPlayerName || 'Player',
     amount: payment.amount,
     timestamp: payment.paid_at,

@@ -21,7 +21,7 @@ function tournamentLabel(tournament) {
   return [tournament.name || 'Tournament', date, status].filter(Boolean).join(' · ');
 }
 
-export default function CashierTournamentCashOutModal({ venueId, selectedPlayer, initialEventId = '', onClose, onNotify, onPaid, onMirrorDisplay = null, onOpenTaxConsole = null }) {
+export default function CashierTournamentCashOutModal({ venueId, selectedPlayer, initialEventId = '', payoutScan = null, onClose, onNotify, onPaid, onMirrorDisplay = null, onOpenTaxConsole = null }) {
   const [events, setEvents] = useState([]);
   const [eventsLoading, setEventsLoading] = useState(true);
   const [eventsError, setEventsError] = useState('');
@@ -121,9 +121,12 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
   useTournamentRealtime(practiceOn() ? null : selectedEventId || null, () => loadPayouts());
 
   const allRows = payouts.venueId === venueId && payouts.eventId === selectedEventId ? payouts.rows : [];
-  const rows = useMemo(() => selectedPlayer && !showAllPlayers
+  const scannedEntry = payoutScan?.tournamentId === selectedEventId ? payoutScan.entryId : null;
+  const rows = useMemo(() => scannedEntry
+    ? allRows.filter(row => String(row.entry_id) === scannedEntry && !row.projected && Number(row.amount) > 0)
+    : selectedPlayer && !showAllPlayers
     ? allRows.filter(row => cashierPayoutBelongsToPlayer(row, selectedPlayer))
-    : allRows, [allRows, selectedPlayer, showAllPlayers]);
+    : allRows, [allRows, selectedPlayer, showAllPlayers, scannedEntry]);
 
   const w2gUnpaidRows = useMemo(() => rows
     .filter((row) => !row.paid && !row.projected && Number(row.amount) > 0)
@@ -206,7 +209,7 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
       {selectedEventId && <>
         <CashierClosingCheck tournamentId={selectedEventId} />
         <div className={styles.sheetTools}>
-          {selectedPlayer ? <div>
+          {scannedEntry ? <p>Scanned Payout</p> : selectedPlayer ? <div>
             <p>{showAllPlayers ? 'Showing All Players' : `Selected Player: ${selectedPlayer.player_name || 'Player'}`}</p>
             <SatinButton className="px-3 py-1.5" size="sm" pressed={showAllPlayers} onClick={() => setShowAllPlayers(value => !value)}>
               {showAllPlayers ? 'Show Selected Player' : 'Show All Players'}
@@ -217,7 +220,7 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
         {error ? <p role="alert" className={styles.sheetError}>{error}</p>
           : loading && !allRows.length ? <div className={styles.sheetStatus} role="status"><Loader2 size={18} className="animate-spin" /> Loading Recorded Payouts...</div>
             : !rows.length ? <SatinPanel depth="inset" className={styles.sheetStatus}>
-              {selectedPlayer && !showAllPlayers
+              {scannedEntry ? 'No Recorded Payout Matches This Receipt.' : selectedPlayer && !showAllPlayers
                 ? 'No Recorded Payout Matches This Player In This Tournament.'
                 : 'No Payouts Have Been Recorded For This Tournament.'}
             </SatinPanel>
@@ -282,6 +285,7 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
                   </SatinPanel>
                 )}
                 <CagePayoutsCard key={`${venueId}:${selectedEventId}:${showAllPlayers ? 'all' : selectedPlayer?.id || 'all'}:${w2gConfirmed ? 'clr' : 'hold'}`}
+                  focusedEntryTrigger={scannedEntry && w2gConfirmed ? { id: scannedEntry, nonce: payoutScan.nonce } : null}
                   tournamentId={selectedEventId} rows={displayRows} onRefresh={refreshAfterPayment} setToast={onNotify} title="Recorded Tournament Payouts" />
               </>}
       </>}

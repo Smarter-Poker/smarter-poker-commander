@@ -32,6 +32,12 @@ import { SEAT_SLIP_HASH_KEY, SEAT_SLIP_REFERENCE_PATTERN } from './seatSlipLink'
 import { qrSymbol } from './qrSymbol';
 import { buildCode128Svg } from './code128Svg';
 import QRCode from 'qrcode';
+import { payoutQr } from './payoutScan';
+
+function payoutQrHtml(receipt) {
+  const { qrCode, qrCaption } = payoutQr(receipt);
+  return qrCode ? '<div style="text-align:center;margin:2mm 0">' + buildQrSvgMarkup(qrCode, 34) + '<div>' + escapeHtml(qrCaption) + '</div></div>' : '';
+}
 
 /* ── Escaping ─────────────────────────────────────────────────── */
 
@@ -1012,7 +1018,7 @@ function actionReceiptFragment(receipt) {
   const feeNum = Number(fee);
   const chipsNum = Number(chips);
   const extraLines = Array.isArray(r.lines) ? r.lines : [];
-  const verificationHtml = receiptVerificationHtmlBlock(r);
+  const verificationHtml = payoutQrHtml(r) || receiptVerificationHtmlBlock(r);
 
   return `<div class="r" data-action-receipt="${escapeHtml(String(r.actionType ?? r.action_type ?? 'receipt').toLowerCase())}">
   ${receiptLogoHtml(r.venueLogoUrl || r.venue_logo_url, r.venueName || r.venue_name)}
@@ -1766,6 +1772,7 @@ function cashierReceiptFragment(receipt) {
   <div class="title">${escapeHtml(title)}</div>
   <div class="d"></div>
   ${lineHtml}
+  ${payoutQrHtml(r)}
   ${total ? `<div class="d"></div><div class="total">${escapeHtml(total)}</div>` : ''}
   <div class="d"></div>
   ${footerHtml}
@@ -1872,6 +1879,7 @@ export function buildJobHtml(job) {
       }
       return buildBuyinReceiptsHtml(receipts, { title, disableDualCopy: true });
     case 'payout':
+      if (receipts.every(isCashierReceipt)) return buildCashierReceiptHtml(receipts, { title });
       // A payout job is one of three things: the end-of-event cash drawer
       // reconciliation sheet, the end-of-event results sheet, or a stack of
       // per-player payout cards. Each shape is identified by its own marker
@@ -2082,6 +2090,7 @@ function buildActionThermalPayload(r, defaultAction = 'Receipt') {
     total: Number.isFinite(costNum) && costNum > 0 ? fmtMoney(costNum) : '',
     ...(meta.sigLabels.length >= 2 ? { dualSignatures: meta.sigLabels } : meta.sigLabels.length === 1 ? { signatureLine: true, signatureCaption: meta.sigLabels[0] } : {}),
     ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Receipt', verification_url: verifyUrl } : {}),
+    ...payoutQr(receipt),
     footer: [
       transactionNumber ? `Transaction #: ${transactionNumber}` : '',
       staffName ? `Employee: ${staffName}` : '',
@@ -2125,6 +2134,7 @@ export function buildThermalReceiptsForJob(job, options = {}) {
         venueLogoUrl: r.venueLogoUrl || r.venue_logo_url,
         ...(r.subtitle ? { subtitle: String(r.subtitle) } : {}),
         title: String(r.title || 'PAYMENT RECEIPT'),
+        ...payoutQr(r),
         lines: Array.isArray(r.lines) ? r.lines : [],
         total: r.total !== null && r.total !== undefined ? String(r.total) : '',
         copyLabel: r.copyLabel || r.copy_label,

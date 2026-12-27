@@ -133,11 +133,17 @@ describe('cards printed for a move', () => {
   });
 
   it('the code printed on the card reads back as the same ticket', async () => {
+    const html = buildSeatChangeCardsHtml([{ player_name: 'Pat', to_table: 5, to_seat: 1, seat_ticket: ticketFor(1) }]);
+    const found = await decodePrintedQr(html);
+    expect(found?.text).toBe(ticketFor(1));
+  });
+});
+
+async function decodePrintedQr(html) {
     const { prepareZXingModule, readBarcodes } = await import('zxing-wasm/reader');
     const wasmBinary = readFileSync(join(process.cwd(), 'node_modules/zxing-wasm/dist/reader/zxing_reader.wasm'));
     prepareZXingModule({ overrides: { wasmBinary: wasmBinary.buffer.slice(wasmBinary.byteOffset, wasmBinary.byteOffset + wasmBinary.byteLength) } });
-    const html = buildSeatChangeCardsHtml([{ player_name: 'Pat', to_table: 5, to_seat: 1, seat_ticket: ticketFor(1) }]);
-    const svg = html.match(/data-seat-ticket-qr[\s\S]*?<svg[^>]*viewBox="-4 -4 (\d+)[\s\S]*?<path d="([^"]+)"/);
+    const svg = html.match(/<svg[^>]*viewBox="-4 -4 (\d+)[\s\S]*?<path d="([^"]+)"/);
     const size = Number(svg[1]);
     const px = 4;
     const width = size * px;
@@ -150,6 +156,28 @@ describe('cards printed for a move', () => {
       }
     }
     const [found] = await readBarcodes({ data, width, height: width, colorSpace: 'srgb' }, { formats: ['QRCode'] });
-    expect(found?.text).toBe(ticketFor(1));
-  });
+    return found;
+}
+
+it('decodes due, paid and reprinted tournament receipts as lookup-only cage scans', async () => {
+  const { buildJobHtml } = await import('../../src/lib/commander/receiptTemplates');
+  const { buildTournamentPayoutDueReceipt, buildTournamentPaidReceipt } = await import('../../src/lib/commander/tournamentPayoutReceipts');
+  const { readPayoutCode } = await import('../../src/lib/commander/payoutScan');
+  const { classifyHardwareScan } = await import('../../src/lib/commander/hardwareWedge');
+  const ref = { tournamentId: 'a0000000-0000-4000-8000-000000000001', entryId: 'b0000000-0000-4000-8000-000000000002' };
+  const payment = { entry_id: ref.entryId, amount: 300, paid_at: new Date().toISOString() };
+  for (const receipt of [
+    buildTournamentPayoutDueReceipt({ ...ref, position: 2, recordedAt: payment.paid_at, amount: 300 }),
+    buildTournamentPaidReceipt({ tournamentId: ref.tournamentId, payment }),
+    buildTournamentPaidReceipt({ ...ref, payment, reprint: true }),
+  ]) {
+    const job = { job_type: 'payout', payload: { receipts: [receipt] } };
+    const found = await decodePrintedQr(buildJobHtml(job));
+    const [paper] = buildThermalReceiptsForJob(job);
+    expect(paper.qrCode).toBe(found.text);
+    expect(classifyHardwareScan(found.text).kind).toBe('payout_lookup');
+    expect(readPayoutCode(found.text.toLowerCase())).toEqual(ref);
+    expect(readPayoutCode(found.text + '0')).toBeNull();
+    expect(readPayoutCode(found.text.slice(0, -1))).toBeNull();
+  }
 });

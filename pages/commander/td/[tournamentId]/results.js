@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData, getVenueId } from '../../../../src/lib/commander/clientAuth';
+import { readPayoutCode } from '../../../../src/lib/commander/payoutScan';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import { formatTournamentCurrency } from '../../../../src/lib/commander/tournamentAnalytics';
@@ -420,6 +421,19 @@ export default function TDResults() {
         const onHardwareScan = async (event) => {
             if (event?.defaultPrevented) return;
             const parsed = event?.detail;
+            if (parsed?.kind === 'payout_lookup') {
+                event.preventDefault();
+                const ref = readPayoutCode(parsed.raw || parsed.code);
+                const match = ref && ref.tournamentId === tournamentId && (cageRows || []).find(row =>
+                    String(row.entry_id) === ref.entryId && !row.projected && Number(row.amount) > 0);
+                if (!match || document.querySelector('[role="dialog"]')) {
+                    playScanTone('alert');
+                    setToast({ type: 'error', text: match ? 'Close The Open Sheet First' : 'No Recorded Payout Matches This Receipt In This Tournament' });
+                    return;
+                }
+                setFocusedEntryTrigger({ id: ref.entryId, nonce: Date.now() });
+                return;
+            }
             if (!isMemberCardScan(parsed)) return;
             const code = parsed.code || parsed.raw;
             const vid = tournament?.venue_id || getVenueId();

@@ -117,6 +117,7 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
 
       if (paid.length > 0) {
         const receipts = paid.map((payment) => buildTournamentPaidReceipt({
+          tournamentId,
           venueName: receiptClubName,
           venueLogoUrl: receiptClubLogo,
           payment,

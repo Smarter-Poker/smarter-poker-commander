@@ -96,6 +96,7 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
 
   const printPaidReceipt = async (payment, { reprint = false, receiptNote } = {}) => {
     const payoutReceipt = buildTournamentPaidReceipt({
+      tournamentId, entryId: row.entry_id,
       venueName: receiptClubName, venueLogoUrl: receiptClubLogo, payment,
       fallbackTournamentName: row.tournament_name, fallbackPlayerName: row.player_name,
       fallbackPosition: row.position, reprint, receiptNote,

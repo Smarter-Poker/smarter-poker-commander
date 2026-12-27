@@ -51,7 +51,7 @@ async function cashierRoom(context: BrowserContext, baseURL: string | undefined,
     if (path === '/tournaments/live-today') return { tournaments: [] };
     if (path === `/tournaments/${TOURNAMENT_ID}`) return { tournament };
     if (path === `/tournaments/${TOURNAMENT_ID}/entries`) return { entries: [{
-      id: 'cashier-fixture-entry', member_id: MEMBER_ID, player_name: 'Alex Rivera', status: 'eliminated', payout_amount: 400, finish_position: 1,
+      id: 'b0000000-0000-4000-8000-000000000002', member_id: MEMBER_ID, player_name: 'Alex Rivera', status: 'eliminated', payout_amount: 400, finish_position: 1,
     }] };
     return undefined;
   });
@@ -620,3 +620,19 @@ for (const width of [1280, 390]) {
     expect(await page.evaluate(() => localStorage.getItem('commander_room_receipt_copies'))).toBe('3');
   });
 }
+
+test('a payout receipt scanned at the cage opens one current record without paying', async ({ page, context, baseURL }) => {
+  await cashierRoom(context, baseURL, { type: 'club' });
+  const writes: string[] = [];
+  page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/pay')) writes.push(r.url()); });
+  await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  await unlockIfGated(page);
+  await expect(page.locator('[data-cashier-action]')).toHaveCount(7);
+  await page.keyboard.type('CAGE1-A0000000-0000-4000-8000-000000000001-B0000000-0000-4000-8000-000000000002');
+  await page.keyboard.press('Enter');
+  const sheet = page.getByRole('dialog', { name: 'Alex Rivera', exact: true });
+  await expect(sheet.getByRole('button', { name: /Confirm Pay/ })).toBeVisible();
+  await expect(page.getByText('Scanned Payout', { exact: true })).toBeVisible();
+  expect(writes).toEqual([]);
+});

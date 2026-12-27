@@ -58,6 +58,7 @@ import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../sr
 import { ordinal } from '../../../../src/lib/commander/ordinal';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../../src/lib/commander/apiShape';
+import { readPayoutCode } from '../../../../src/lib/commander/payoutScan';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
@@ -435,6 +436,19 @@ export default function TDPayouts() {
         const onHardwareScan = async (event) => {
             if (event?.defaultPrevented) return;
             const parsed = event?.detail;
+            if (parsed?.kind === 'payout_lookup') {
+                event.preventDefault();
+                const ref = readPayoutCode(parsed.raw || parsed.code);
+                const match = ref && ref.tournamentId === tournamentId && (cageRowsRef.current || []).find(row =>
+                    String(row.entry_id) === ref.entryId && !row.projected && Number(row.amount) > 0);
+                if (!match || document.querySelector('[role="dialog"]')) {
+                    playScanTone('alert');
+                    setToast({ type: 'error', text: match ? 'Close The Open Sheet First' : 'No Recorded Payout Matches This Receipt In This Tournament' });
+                    return;
+                }
+                setScannedPayoutEntryId({ id: ref.entryId, nonce: Date.now() });
+                return;
+            }
             if (!isMemberCardScan(parsed)) return;
             const code = parsed.code || parsed.raw;
             const vid = getVenueId();
