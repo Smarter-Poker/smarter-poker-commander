@@ -613,12 +613,18 @@ test('clock leader conveyor keeps moving while focused and through live polls', 
 
 test('clock conveyors retain motion across polls and fill short leader lists by default', async ({ page, context, baseURL }) => {
   const payload = await installTournamentClockRoom(context, baseURL, { payouts:12, leaders:1, defaultTheme:true });
+  // Raw percentages put $200 in every slot. The cashier has rounded the ladder.
+  Object.assign(payload.stats, { payouts: Array.from({length:12}, (_, i) => ({
+    position:i + 1, amount:i === 0 ? 255 : 195,
+  })) });
   await page.setViewportSize({ width:960, height:540 });
   await page.goto(`/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`);
   const leaders = page.getByLabel('Chip Leader List', { exact:true });
   const payouts = page.getByLabel('Payout List', { exact:true });
   await expect(leaders).toHaveAttribute('data-scrolling','true');
   await expect(payouts).toHaveAttribute('data-scrolling','true');
+  await expect(payouts).toContainText('$255');
+  await expect(payouts).toContainText('$195');
   // The scrolling attribute precedes compositor activation. Compare established
   // timelines across the poll, rather than a pending animation's null start.
   for (const viewport of [leaders, payouts]) {

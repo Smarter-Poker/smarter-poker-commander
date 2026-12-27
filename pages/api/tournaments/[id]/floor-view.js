@@ -21,7 +21,8 @@ import { parseBlindStructure, displayPlayLevelNumber } from '../../../../src/lib
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 // Shared pool math so the floor console quotes the same prize pool as the
 // payouts screen, the public live page and every bust.
-import { collectedPrizePool, collectedBountyPool, bountyPortionPerEntry } from './payout';
+import { dealPayoutTable, dealSavedForFirst } from '../../../../src/lib/commander/recordedDeal';
+import { buildPayoutTable, collectedPrizePool, collectedBountyPool, bountyPortionPerEntry } from './payout';
 import { entryBountyValue, entryBountyWinnings } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { advanceOverdueLevel, endOverdueBreak, computeTotalPausedMs, getVenueAnnouncerConfig } from './clock';
@@ -64,7 +65,7 @@ const TOURNAMENT_COLUMNS = [
   'id', 'venue_id', 'name', 'status', 'tournament_type', 'buyin_amount', 'buyin_fee',
   'starting_chips', 'total_chips_in_play', 'players_remaining', 'current_entries', 'updated_at', 'allows_rebuys', 'rebuy_amount', 'rebuy_chips', 'rebuy_end_level', 'max_rebuys', 'late_reg_open',
   'allows_addon', 'addon_amount', 'addon_chips', 'late_registration_levels',
-  'guaranteed_pool', 'actual_start', 'scheduled_start', 'payout_structure',
+  'guaranteed_pool', 'actual_start', 'scheduled_start', 'payout_structure', 'final_payouts',
   'bounty_amount', 'actual_prizepool', 'paying_places', 'max_entries',
   'blind_structure', 'settings', 'current_level',
   'is_multi_day', 'total_days', 'current_day', 'flight_label', 'resume_time',
@@ -905,6 +906,11 @@ export default async function handler(req, res) {
             total_rebuys: poolCounts.rebuys,
             total_addons: poolCounts.addons,
             prize_pool: prizePool,
+            // Same ladder as the public clock and bust receipts. Only send prize
+            // rows, never the underlying agreement or player identifiers.
+            payouts: Array.isArray(tournament.final_payouts) && tournament.final_payouts.length
+              ? dealPayoutTable(tournament.final_payouts, entries, dealSavedForFirst(tournament))
+              : buildPayoutTable(tournament, prizePool, tournamentEntryTotal(poolCounts)).rows,
             collected_pool: collectedPool,
             overlay_amount: overlayAmount,
             // Bounty money collected, held OUT of the prize pool. Together the

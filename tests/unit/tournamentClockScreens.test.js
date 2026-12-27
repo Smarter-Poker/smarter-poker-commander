@@ -175,3 +175,15 @@ it('Clock Setup scopes rehearsal URLs to the active room without mutating a live
     expect(opened.at(-1).slice(1)).toEqual(['_blank', 'noopener']);
   }
 });
+
+it('serves the same rounded prizes to staff and paired clocks', async () => {
+  Object.assign(harness.db.tables.commander_tournaments[0], {
+    actual_prizepool: 16000, settings: { payout_denomination: 5 },
+    payout_structure: [{ place: 1, percentage: 96.65 }, { place: 2, percentage: 3.35 }],
+  });
+  const staff = await call(floorView, { headers: await headers(), query: { id: local, include: 'stats,clock' } });
+  const paired = await call(clock, { query: { id: local, include: 'payouts' } });
+  expect(staff.body.data.stats.payouts.map(row => row.amount)).toEqual([15465, 535]);
+  expect(staff.body.data.stats.payouts).toMatchObject([{position:1,amount:15465},{position:2,amount:535}]);
+  expect(paired.body.data.payouts.places.map(row => row.amount)).toEqual([15465, 535]);
+});
