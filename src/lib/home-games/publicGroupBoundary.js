@@ -1,3 +1,5 @@
+import { generalHomeGameArea } from '../commander/homeGameLocation';
+
 const APPROVED_MEMBER_ROLES = new Set(['owner', 'admin']);
 const JOIN_STATUSES = new Set(['approved', 'pending']);
 
@@ -155,16 +157,18 @@ export function toPublicGroup(group, membership = null) {
   };
 }
 
-export function toStaffGroup(group) {
+export function toStaffGroup(group, viewerId) {
   if (!group) return null;
+  const isOwner = Boolean(viewerId && viewerId === group.owner_id);
+  const area = generalHomeGameArea(group.latitude, group.longitude);
 
   return {
     ...toPublicGroup(group),
     invite_code: group.invite_code || null,
     qr_code_url: group.qr_code_url || null,
-    zip_code: group.zip_code || null,
-    latitude: group.latitude ?? null,
-    longitude: group.longitude ?? null,
+    zip_code: isOwner ? (group.zip_code || null) : null,
+    latitude: isOwner ? (group.latitude ?? null) : area.lat,
+    longitude: isOwner ? (group.longitude ?? null) : area.lng,
     tags: Array.isArray(group.tags) ? group.tags : [],
     auto_generate_games: Boolean(group.auto_generate_games),
     auto_generate_weeks_ahead: group.auto_generate_weeks_ahead ?? null,

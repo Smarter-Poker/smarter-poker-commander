@@ -657,14 +657,15 @@ describe('Wave T.5 — Table Balance, Dealer Rotation, W-2G/Title 31, Room Intel
       id: 'hg-1',
       title: 'Friday Night 1/2',
       neighborhood: 'South Congress',
-      approximate_lat: 30.25,
-      approximate_lng: -97.75,
+      approximate_lat: 30.25123,
+      approximate_lng: -97.75123,
       address: '1234 Secret Oak Ln, Austin TX',
       location_notes: 'Gate code #4499',
       notes_for_attendees: 'Park along west curb',
     };
 
     const pendingView = applyHomeGameAddressShield(game, { response: 'yes', is_confirmed: false });
+    expect(pendingView).toMatchObject({ approximate_lat: 30.25, approximate_lng: -97.75 });
     expect(pendingView.address_unlocked).toBe(false);
     expect(pendingView.address).toBeNull();
     expect(pendingView.location_notes).toBeNull();
@@ -676,12 +677,14 @@ describe('Wave T.5 — Table Balance, Dealer Rotation, W-2G/Title 31, Room Intel
     expect(declinedView.address).toBeNull();
 
     const approvedView = applyHomeGameAddressShield(game, { response: 'yes', is_confirmed: true });
+    expect(approvedView).toMatchObject({ approximate_lat: 30.25, approximate_lng: -97.75 });
     expect(approvedView.address_unlocked).toBe(false);
     expect(approvedView.address).toBeNull();
     expect(approvedView.location_notes).toBeNull();
     expect(approvedView.notes_for_attendees).toBeNull();
 
     const hostView = applyHomeGameAddressShield(game, null, { isHost: true });
+    expect(hostView).toMatchObject({ approximate_lat: 30.25123, approximate_lng: -97.75123 });
     expect(hostView.address_unlocked).toBe(true);
     expect(hostView.address).toBe('1234 Secret Oak Ln, Austin TX');
   });
