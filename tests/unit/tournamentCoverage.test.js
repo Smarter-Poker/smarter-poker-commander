@@ -31,13 +31,18 @@ it('updates one post through the whole event including photos, corrections and s
   const photo = (process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co') +
     '/storage/v1/object/public/social-media/tournaments/12/event/' + 'a'.repeat(64) + '.webp';
   tables.commander_tournament_media_updates.push({id:'note',venue_id:12,tournament_id:'event',
-    is_published:true,body_markdown:'Doors open', share_card_meta:{photo_url:photo}});
+    is_published:true,headline:'Opening Hand',body_markdown:'Doors open', share_card_meta:{photo_url:photo}});
   const results = await Promise.all([publish(db),publish(db)]);
   expect(results.every(r => r.synced)).toBe(true);
   const posts = tables.social_page_posts;
   expect(posts).toHaveLength(1);
   expect(posts[0].media_urls).toEqual([photo]);
   expect(posts[0].content).toContain('Doors open');
+  expect(posts[0].content).toContain('Opening Hand\nDoors open');
+  expect(posts[0].link_preview).toMatchObject({
+    url: 'https://smarter.poker/commander/tournaments/event/public',
+    title: 'Read Full Tournament Coverage', siteName: 'Club Commander',
+  });
   const id = posts[0].id;
   tables.commander_tournaments[0].status = 'running';
   tables.commander_tournament_entries[0].current_chips = 7000;
@@ -54,6 +59,7 @@ it('updates one post through the whole event including photos, corrections and s
     expect(posts[0].content).toContain(line);
   }
   expect(posts[0].content).not.toContain('Top Stacks');
+  expect(posts[0].link_preview.description).toContain('Final Standings');
   tables.commander_tournament_entries[0].payout_amount = 275;
   tables.commander_tournament_entries[1].payout_amount = 125;
   expect((await publish(db)).synced).toBe(true);

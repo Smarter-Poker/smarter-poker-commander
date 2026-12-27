@@ -388,11 +388,43 @@ test('director enables public coverage and publishes a labeled photo from Result
   await page.goto(base + '/results');
   await page.getByRole('button',{name:'Enable Public Coverage'}).click();
   const field = page.getByLabel('Share Text Or A Photo On The Public Tournament And Club Pages');
+  await expect(page.getByText('Copy Press Release')).toHaveCount(0);
+  await page.getByLabel('Story Headline (Optional)').fill('Opening Hand');
+  await page.getByLabel('Public Byline (Optional)').fill('Club Staff');
   await field.fill('Test event');
   const photo = await page.getByRole('heading',{name:'Live Tournament Updates'}).screenshot();
   await page.locator('input[type=file][accept*="image/jpeg"]').setInputFiles({name:'photo.png',mimeType:'image/png',buffer:photo});
   await expect(page.getByAltText('Tournament Photo Preview')).toBeVisible();
   await page.getByRole('button',{name:'Publish Update',exact:true}).click();
   await expect(field).toHaveValue('');
-  expect(publication).toMatchObject({mode:'update',venue_id:event.venue_id,tournament:{id:event.id},text:'Test event',upload:expect.stringMatching(/^data:image\/jpeg;base64,/),request_id:expect.any(String)});
+  expect(publication).toMatchObject({mode:'update',venue_id:event.venue_id,tournament:{id:event.id},headline:'Opening Hand',byline:'Club Staff',text:'Test event',upload:expect.stringMatching(/^data:image\/jpeg;base64,/),request_id:expect.any(String)});
+});
+
+test('director press pack waits for a recorded winner and uses rebuy-inclusive totals', async ({ page, context, baseURL }) => {
+  await room(context,baseURL);
+  let complete = false;
+  const api = '**/api/commander/tournaments/' + event.id;
+  await page.route(api, route => route.fulfill({ json: { success:true, data:{ tournament:{
+    ...event, status: complete ? 'completed' : 'running', current_entries: 3,
+  } } } }));
+  await page.route(api + '/entries', route => route.fulfill({ json: { success:true, data:{ entries:
+    ['First Stack','Champion Stack','Last Stack'].map((name, i) => ({
+      player_name: name, id: String(i), status: complete ? 'eliminated' : 'active',
+      current_chips: 15000, finish_position: complete ? [2,1,3][i] : null, payout_amount: complete && i === 1 ? 400 : 0,
+    })),
+  } } }));
+  await page.route(api + '/payout?mode=calculate', route => route.fulfill({ json: {
+    success:true, data:{ total_entries:4, total_rebuys:1, prize_pool:400 },
+  } }));
+  await page.goto(base + '/results');
+  const press = page.getByLabel('Wave 5 Official Results Exporter And Winner Media Pack');
+  await expect(press).toBeVisible();
+  await expect(press).not.toContainText('Wins');
+  await expect(press.getByText('Media Pack JSON')).toBeDisabled();
+  complete = true;
+  await page.reload();
+  await expect(press).toContainText('Champion Stack Wins');
+  await expect(press).toContainText('4 entries');
+  await expect(press).toContainText('$400 prize pool');
+  await expect(press.getByText('Media Pack JSON')).toBeEnabled();
 });

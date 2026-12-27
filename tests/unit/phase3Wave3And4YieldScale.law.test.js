@@ -432,13 +432,16 @@ describe('Item #7 - Live Tournament Media Blog, PII Redaction, 15m RFID Embargo 
     const photos = [url, url.replace('/' + event.id + '/', '/another-event/'), 'https://example.com/tracking.webp'];
     harness.db.tables.commander_tournament_media_updates.push(...photos.map((photo_url, i) => ({
       id: 'photo-' + i, tournament_id: event.id, venue_id: VENUE_A, is_published: true,
-      headline: 'Final table', share_card_meta: { photo_url, private_info: 'not-public' },
+      headline: 'Final table', share_card_meta: { photo_url, private_info: 'not-public',
+        report: { level: 5, sb: 100, bb: 200, ante: 200, secret: 'not-public' } },
     })));
     const response = await call(mediaFeedHandler, { method: 'GET', query: { id: TEST_TOURNEY_ID } });
     expect(response.statusCode).toBe(200);
     const data = response.body.data;
     expect(data.recap).toMatchObject({ buyin: 565, entries: 5, players: 3, places: 3, champion: 'Minh N.', amount: 35000 });
     expect(data.updates.map(update => update.share_card_meta.photo_url).filter(Boolean)).toEqual([url]);
+    expect(data.updates.find(row => row.id === 'photo-0').share_card_meta.report)
+      .toEqual({ level: 5, sb: 100, bb: 200, ante: 200 });
     expect(JSON.stringify(data)).not.toMatch(/not-public|512-555-0199|Minh Nguyen|Erased Patron/);
   });
 
@@ -449,6 +452,12 @@ describe('Item #7 - Live Tournament Media Blog, PII Redaction, 15m RFID Embargo 
     );
 
     const floorHdr = await staffHeader(FLOOR_A);
+
+    const premature = await call(mediaFeedHandler, {
+      method: 'POST', headers: floorHdr, query: { id: TEST_TOURNEY_ID },
+      body: { update_type: 'winner', headline: 'First place' },
+    });
+    expect(premature.statusCode).toBe(409);
 
     // 1. Post an active (<15m old) RFID feature hand + a normal hand update via API
     const rfidPost = await call(mediaFeedHandler, {

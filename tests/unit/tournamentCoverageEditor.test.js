@@ -72,6 +72,24 @@ describe('Director coverage editor', () => {
         expect((await send({ text: 'Changed text' })).statusCode).toBe(409);
     });
 
+    it('saves a full story with a replay-safe level snapshot, skipping breaks', async () => {
+        Object.assign(event(), { status: 'running', current_level: 2,
+            blind_structure: [{}, { is_break: true }, { small_blind: 100, big_blind: 200, ante: 200 }] });
+        const story = { headline: 'First Pot', byline: 'Desk test@example.org',
+            text: 'First paragraph\n\n' + 'a'.repeat(3000), report: { level: 99 } };
+        for (const invalid of [{ headline:'ab' }, { byline: 1 }, { headline:'x'.repeat(181) }, { text:'x'.repeat(4001) }]) {
+            expect((await send({ ...story, ...invalid })).statusCode).toBe(400);
+        }
+        expect((await send(story)).statusCode).toBe(201);
+        event().current_level = 1;
+        expect((await send(story)).statusCode).toBe(201);
+        expect(rows()).toHaveLength(1);
+        expect(rows()[0]).toMatchObject({ headline: story.headline, author_name: 'Desk [REDACTED-EMAIL]',
+            body_markdown: story.text, share_card_meta: { report: { level: 2, sb: 100, bb: 200, ante: 200 } } });
+        expect((await send({ ...story, headline: 'Different' })).statusCode).toBe(409);
+        expect((await send({ ...story, byline: 'Different' })).statusCode).toBe(409);
+    });
+
     it('rejects empty, oversized and disguised images without a public upload', async () => {
         for (const fields of [{}, { text: 'x'.repeat(2001) }, { upload: 'data:image/png;base64,PHN2Zy8+' }]) {
             expect((await send(fields)).statusCode).toBe(400);
