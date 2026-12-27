@@ -60,6 +60,11 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { formatPhone, titleCase } from '../../src/lib/commander/formatters';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
+import {
+  SUPPORTED_KIOSK_LOCALES,
+  getKioskStrings,
+  normalizeKioskLocale,
+} from '@smarter-poker/commander-shared/lib/commander/kioskI18n';
 import { isWebNfcSupported, startNfcScan, parseCardPayload } from '../../src/lib/commander/nfcReader';
 import { attachWindowHardwareWedge, classifyHardwareScan, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
 import { attachHidScannerWedge, flushOfflineHidOutbox } from '../../src/lib/commander/hidScannerWedge';
@@ -447,8 +452,11 @@ export default function MembershipKiosk() {
   const [toast, setToast] = useState(null);
   const autoPrintedMetaRef = useRef(null);
 
-  // Language (EN / ES) state hydrated after mount for SSR safety
+  // Multi-language Kiosk locale (EN / ES / ZH / VI / PT) strictly defaults to 'en'
   const [lang, setLang] = useState('en');
+  const [kioskLocale, setKioskLocale] = useState('en');
+  const kioskStrings = useMemo(() => getKioskStrings(kioskLocale), [kioskLocale]);
+  const isNonEnKiosk = kioskLocale !== 'en';
 
   // Driver's License / ID Quick-Fill (AAMVA PDF417) state
   const [idQuickFillOpen, setIdQuickFillOpen] = useState(false);
@@ -514,7 +522,9 @@ export default function MembershipKiosk() {
 
   useEffect(() => {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
-    setLang(getCommanderLang());
+    // Keep walk-up attract screen strictly defaulted to 'en' on initial mount
+    setLang('en');
+    setKioskLocale('en');
     setNfcSupported(isWebNfcSupported());
     tryReconnectThermalPrinter().catch((err) => console.warn('[kiosk printer]', err?.message));
     return () => {
@@ -772,6 +782,8 @@ export default function MembershipKiosk() {
     setIdRawInput('');
     setIdDob('');
     setWaiverPrompt(null);
+    setKioskLocale('en');
+    setLang(setCommanderLang('en'));
   }, [stopCamera, stopNfc]);
 
   // 60-second inactivity PII auto-reset across ALL non-home screens (+ 12s on success)
@@ -940,7 +952,7 @@ export default function MembershipKiosk() {
         const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
-          body: JSON.stringify({ checked_in_at: new Date().toISOString() })
+          body: JSON.stringify({ checked_in_at: new Date().toISOString(), preferred_locale: kioskLocale })
         });
         if (patchRes.ok) {
           checkedGames.push(`${formatStakesLabel(entry.stakes)} ${String(entry.game_type || '').toUpperCase()}`.trim());
@@ -958,7 +970,7 @@ export default function MembershipKiosk() {
     const res = await commanderFetch('/api/commander/members/checkin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
-      body: JSON.stringify({ member_id: memberId })
+      body: JSON.stringify({ member_id: memberId, preferred_locale: kioskLocale })
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok || !json.success) {
@@ -1331,7 +1343,7 @@ export default function MembershipKiosk() {
         const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
-          body: JSON.stringify({ checked_in_at: new Date().toISOString() }),
+          body: JSON.stringify({ checked_in_at: new Date().toISOString(), preferred_locale: kioskLocale }),
         });
         if (request !== operation.current) return;
         if (patchRes.ok) {
@@ -1418,7 +1430,7 @@ export default function MembershipKiosk() {
         const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
-          body: JSON.stringify({ checked_in_at: new Date().toISOString() }),
+          body: JSON.stringify({ checked_in_at: new Date().toISOString(), preferred_locale: kioskLocale }),
         });
         if (request !== operation.current) return;
         if (patchRes.ok) {
@@ -1526,7 +1538,8 @@ export default function MembershipKiosk() {
             player_name: joinName.trim(),
             player_phone: joinPhone.trim() || null,
             client_entry_id: signupRequests.current.get(intent),
-            signup_method: 'kiosk'
+            signup_method: 'kiosk',
+            preferred_locale: kioskLocale,
           })
         }).catch(() => null);
         const json = await res?.json().catch(() => ({}));
@@ -1634,7 +1647,9 @@ export default function MembershipKiosk() {
 
   const handleLangChange = (nextLang) => {
     haptic();
-    setLang(setCommanderLang(nextLang));
+    const normalized = normalizeKioskLocale(nextLang);
+    setKioskLocale(normalized);
+    setLang(setCommanderLang(normalized === 'es' ? 'es' : 'en'));
   };
 
   const handleApplyAamva = (rawVal, targetField) => {
@@ -1680,9 +1695,9 @@ export default function MembershipKiosk() {
         ) || publicRenewInfo.membership_plans[0] || null
       : null;
     return (
-      <div data-player-kiosk="" data-kiosk-mode="renew_guide" lang={lang}>
+      <div data-player-kiosk="" data-kiosk-mode="renew_guide" lang={kioskLocale}>
         <SEOHead title="Membership Renewal | Club Commander" description="Renew Your Poker Room Membership At The Lobby Kiosk Or Front Desk." noindex={true} />
-        <div className="kiosk-stage">
+        <main className="kiosk-stage">
           <section className="kiosk-flow kiosk-setup">
             <QrCode className="w-10 h-10 text-[#F2F7FF]" aria-hidden="true" />
             <h2 style={{ fontSize: 22, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>
@@ -1701,7 +1716,7 @@ export default function MembershipKiosk() {
                 <SatinButton
                   variant="primary"
                   onClick={() => router.push(`/commander/rewards/${encodeURIComponent(cleanRenewVenue)}`)}
-                  style={{ padding: '10px 22px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}
+                  style={{ minHeight: 48, padding: '10px 22px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}
                 >
                   Check My Rewards &amp; Status
                 </SatinButton>
@@ -1709,25 +1724,25 @@ export default function MembershipKiosk() {
               <SatinButton
                 variant="secondary"
                 onClick={() => router.push('/commander/login')}
-                style={{ padding: '10px 20px', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}
+                style={{ minHeight: 48, padding: '10px 20px', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}
               >
                 Staff Kiosk Sign-In
               </SatinButton>
             </div>
           </section>
-        </div>
+        </main>
       </div>
     );
   }
 
   if (staffMissing) return (
-    <div data-player-kiosk="" data-kiosk-mode="setup" lang={lang}>
+    <div data-player-kiosk="" data-kiosk-mode="setup" lang={kioskLocale}>
       <SEOHead title="Commander - Kiosk" description="Club Commander Poker Room Kiosk." noindex={true} />
-      <div className="kiosk-stage"><section className="kiosk-flow kiosk-setup">
+      <main className="kiosk-stage"><section className="kiosk-flow kiosk-setup">
       <h2 className="reference-title setup-exception">Kiosk Setup</h2>
       <span style={{ fontSize: 20, fontWeight: 700 }}>Staff Sign-In Required</span>
       <span style={{ fontSize: 15, color: '#BDD0E2', maxWidth: 360 }}>This Kiosk Must Be Started From A Signed-In Staff Session Before Players Can Check In.</span>
-      <SatinButton variant="primary" onClick={() => router.push('/commander/login')} style={{ padding: '10px 24px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}>Go To Staff Sign-In</SatinButton></section></div>
+      <SatinButton variant="primary" onClick={() => router.push('/commander/login')} style={{ minHeight: 48, padding: '10px 24px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}>Go To Staff Sign-In</SatinButton></section></main>
     </div>
   );
 
@@ -1743,7 +1758,29 @@ export default function MembershipKiosk() {
 
 
   return (
-    <div data-player-kiosk="" data-kiosk-mode={mode} lang={lang}>
+    <div data-player-kiosk="" data-kiosk-mode={mode} data-kiosk-locale={kioskLocale} lang={kioskLocale}>
+      <style>{`
+        [data-player-kiosk] button:focus-visible,
+        [data-player-kiosk] input:focus-visible,
+        [data-player-kiosk] textarea:focus-visible,
+        [data-player-kiosk] summary:focus-visible {
+          outline: 3px solid #86DAFF !important;
+          outline-offset: 2px !important;
+        }
+        [data-player-kiosk] .kiosk-back,
+        [data-player-kiosk] .kiosk-manual > summary {
+          min-height: 48px;
+        }
+      `}</style>
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="kiosk-live-announcer"
+        className="sr-only"
+      >
+        {scanError || (mode === 'success' ? (isNonEnKiosk ? kioskStrings.checkedInSuccess : successMsg) : `${kioskStrings.resetLanguageLabel}: ${kioskLocale.toUpperCase()}`)}
+      </div>
       {kioskLocked && unlockPrompt && (
         <div role="dialog" aria-modal="true" aria-label="Unlock Kiosk" className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4">
           <form
@@ -1776,30 +1813,46 @@ export default function MembershipKiosk() {
         description="Self-Service Player Check-In, Waiting List, Account Balances And Registration."
         noindex={true}
       />
-      <div className="kiosk-stage">
-        {mode !== 'home' && <header className="kiosk-header"><button type="button" className="cmd-device-key kiosk-back" onClick={goBack}><ArrowLeft aria-hidden="true" /> Back</button><div>{displayVenueName || 'Player Kiosk'}</div></header> }
+      <main className="kiosk-stage">
+        {mode !== 'home' && <header className="kiosk-header"><button type="button" className="cmd-device-key kiosk-back" style={{ minHeight: 48 }} onClick={goBack}><ArrowLeft aria-hidden="true" /> Back</button><div>{displayVenueName || 'Player Kiosk'}</div></header> }
 
         <div className="kiosk-language">
           <div
             role="group"
-            aria-label="Language Selector"
+            aria-label="Kiosk Language"
+            data-testid="kiosk-language-switcher"
             style={{
-              display: 'flex', alignItems: 'center', gap: '4px',
+              display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap',
               background: '#0A1829', border: '1px solid #445E77',
               borderRadius: '12px', padding: '4px'
             }}
           >
-            {['en', 'es'].map(code => (
-              <SatinButton variant={lang === code ? 'primary' : 'secondary'}
-                key={code}
-                type="button"
-                onClick={() => handleLangChange(code)}
-                aria-pressed={lang === code}
-                style={{ padding: '6px 12px', borderRadius: '8px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', border: lang === code ? '1px solid #1054AE' : '1px solid transparent', color: lang === code ? '#F2F7FF' : '#9FB3C8' }}
-              >
-                {code.toUpperCase()}
-              </SatinButton>
-            ))}
+            {SUPPORTED_KIOSK_LOCALES.map((loc) => {
+              const active = kioskLocale === loc.code;
+              return (
+                <SatinButton
+                  variant={active ? 'primary' : 'secondary'}
+                  key={loc.code}
+                  type="button"
+                  data-testid={`kiosk-lang-${loc.code}`}
+                  onClick={() => handleLangChange(loc.code)}
+                  aria-pressed={active}
+                  style={{
+                    minHeight: 48,
+                    minWidth: 48,
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    border: active ? '1px solid #1054AE' : '1px solid transparent',
+                    color: active ? '#FFFFFF' : '#BDD0E2',
+                  }}
+                >
+                  {loc.label}
+                </SatinButton>
+              );
+            })}
           </div>
         </div>
 
@@ -1823,13 +1876,13 @@ export default function MembershipKiosk() {
             {venueId && <RoomAnnouncementBanner venueId={venueId} headers={announcementHeaders} />}
             <section className="kiosk-welcome" aria-labelledby="kiosk-welcome-title">
               {logoUrl && <img src={logoUrl} alt={displayVenueName || 'Club Logo'} className="kiosk-club-logo" />}
-              <h1 id="kiosk-welcome-title">{lang === 'es' ? 'Bienvenido A' : 'Welcome To'} {displayVenueName || 'Your Poker Room'}</h1>
-              <p className="kiosk-tagline">{lang === 'es' ? 'Tu Asiento. Tu Juego. Tu Club.' : 'Your Seat. Your Game. Your Club.'}</p>
+              <h1 id="kiosk-welcome-title">{isNonEnKiosk ? kioskStrings.welcomeTitle : `Welcome To ${displayVenueName || 'Your Poker Room'}`}</h1>
+              <p className="kiosk-tagline">{isNonEnKiosk ? kioskStrings.welcomeSubtitle : 'Your Seat. Your Game. Your Club.'}</p>
               <div className="kiosk-destinations">
-                <KioskAction icon="checkin" title={t(lang, 'checkIn', 'Check In')} detail="Scan Your Card And Get Seated" onClick={() => { haptic(); setScanError(''); setNoMatchPrompt(null); setMode('checkin_pick'); }} />
-                <KioskAction icon="waiting" title={lang === 'es' ? 'Unirse A La Lista' : 'Join Waiting List'} detail="Choose Your Game" onClick={() => { haptic(); fetchGames(); setScanError(''); setMode('join_name'); }} />
+                <KioskAction icon="checkin" title={isNonEnKiosk ? kioskStrings.checkInTab : t(lang, 'checkIn', 'Check In')} detail={isNonEnKiosk ? kioskStrings.scanQrPrompt : 'Scan Your Card And Get Seated'} onClick={() => { haptic(); setScanError(''); setNoMatchPrompt(null); setMode('checkin_pick'); }} />
+                <KioskAction icon="waiting" title={isNonEnKiosk ? kioskStrings.joinWaitlistTab : 'Join Waiting List'} detail={isNonEnKiosk ? kioskStrings.selectGameLabel : 'Choose Your Game'} onClick={() => { haptic(); fetchGames(); setScanError(''); setMode('join_name'); }} />
                 <KioskAction icon="balances" title={lang === 'es' ? 'Consultar Saldos' : 'Check Balances'} detail="Time, Points, Visits And Your Profile" onClick={() => { haptic(); setAccountCard(''); setMode('account_scan'); }} />
-                <KioskAction icon="member" title={t(lang, 'newMember', 'New Member')} detail="Create Your Player Account" onClick={() => { haptic(); setMode('signup'); }} />
+                <KioskAction icon="member" title={isNonEnKiosk ? kioskStrings.newMemberTab : t(lang, 'newMember', 'New Member')} detail="Create Your Player Account" onClick={() => { haptic(); setMode('signup'); }} />
                 <KioskAction icon="points" title={lang === 'es' ? 'Canjear Puntos' : 'Redeem Points'} detail="Explore Your Available Rewards" className="kiosk-rewards" onClick={() => { haptic(); setMode('comps'); }} />
               </div>
               {homeTournaments.length > 0 && (
@@ -1958,8 +2011,8 @@ export default function MembershipKiosk() {
                   <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-4">
                     <KioskIcon name="checkin" className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
-                  <h2 className="reference-title checkin-title text-3xl font-bold text-white mb-2">{t(lang, 'checkIn', 'Check In')}</h2>
-                  <p className="text-[#BDD0E2] text-base">{t(lang, 'chooseCheckIn', 'Choose How You Would Like To Check In')}</p>
+                  <h2 className="reference-title checkin-title text-3xl font-bold text-white mb-2">{isNonEnKiosk ? kioskStrings.checkInTab : t(lang, 'checkIn', 'Check In')}</h2>
+                  <p className="text-[#BDD0E2] text-base">{isNonEnKiosk ? kioskStrings.scanQrPrompt : t(lang, 'chooseCheckIn', 'Choose How You Would Like To Check In')}</p>
                 </div>
 
                 <SatinButton variant="primary"
@@ -2097,8 +2150,8 @@ export default function MembershipKiosk() {
                       />
                     </div>
                   )}
-                  <p role="status">{printingReceipt ? 'Sending Your Receipt To The Printer...' : printStatus}</p>
-                  <SatinButton variant="secondary" onClick={reset}>Done</SatinButton>
+                  <p role="status" aria-live="polite">{printingReceipt ? 'Sending Your Receipt To The Printer...' : printStatus}</p>
+                  <SatinButton variant="secondary" style={{ minHeight: 48 }} onClick={reset}>Done</SatinButton>
                 </div>}
               </div>
             )}
@@ -2175,7 +2228,7 @@ export default function MembershipKiosk() {
                   className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <KioskIcon name="checkin" className="w-6 h-6" />}
-                  Check In
+                  {isNonEnKiosk ? kioskStrings.checkInButton : 'Check In'}
                 </SatinButton></div>
 
                 {scanError && (
@@ -2493,7 +2546,7 @@ export default function MembershipKiosk() {
             {/* ===== JOIN WAITLIST: Enter Name & Phone ===== */}
             {mode === 'join_name' && (
               <div className="w-full max-w-md space-y-4">
-                <h2 className="reference-title waiting-title text-center">{lang === 'es' ? 'Unirse A La Lista' : 'Join Waiting List'}</h2><div className="kiosk-steps" aria-label="Waiting List Progress"><span aria-current="step">1. Identify</span><span>2. Select Game</span></div>
+                <h2 className="reference-title waiting-title text-center">{isNonEnKiosk ? kioskStrings.joinWaitlistTab : 'Join Waiting List'}</h2><div className="kiosk-steps" aria-label="Waiting List Progress"><span aria-current="step">1. Identify</span><span>2. {isNonEnKiosk ? kioskStrings.selectGameLabel : 'Select Game'}</span></div>
 
                 {scanError && (
                   <div
@@ -2583,7 +2636,7 @@ export default function MembershipKiosk() {
                 </div>
 
                 <div>
-                  <label className="text-sm text-[#BDD0E2] mb-1 block">{t(lang, 'yourName', 'Your Name *')}</label>
+                  <label className="text-sm text-[#BDD0E2] mb-1 block">{isNonEnKiosk ? kioskStrings.fullNameLabel : t(lang, 'yourName', 'Your Name *')}</label>
                   <input
                     type="text"
                     value={joinName}
@@ -2599,7 +2652,7 @@ export default function MembershipKiosk() {
                 </div>
 
                 <div>
-                  <label className="text-sm text-[#BDD0E2] mb-1 block">{t(lang, 'mobilePhone', 'Mobile Phone (For SMS Seat Alert)')}</label>
+                  <label className="text-sm text-[#BDD0E2] mb-1 block">{isNonEnKiosk ? kioskStrings.phoneLabel : t(lang, 'mobilePhone', 'Mobile Phone (For SMS Seat Alert)')}</label>
                   <input
                     type="tel"
                     inputMode="numeric"
@@ -2625,7 +2678,7 @@ export default function MembershipKiosk() {
             {/* ===== JOIN WAITLIST: Select Game(s) ===== */}
             {mode === 'join_game' && (
               <div className="w-full max-w-md space-y-4">
-                <h2 className="reference-title waiting-title text-center">{lang === 'es' ? 'Unirse A La Lista' : 'Join Waiting List'}</h2><div className="kiosk-steps" aria-label="Waiting List Progress"><span>1. Identify</span><span aria-current="step">2. Select Game</span></div>
+                <h2 className="reference-title waiting-title text-center">{isNonEnKiosk ? kioskStrings.joinWaitlistTab : 'Join Waiting List'}</h2><div className="kiosk-steps" aria-label="Waiting List Progress"><span>1. Identify</span><span aria-current="step">2. {isNonEnKiosk ? kioskStrings.selectGameLabel : 'Select Game'}</span></div>
                 <p className="kiosk-player-row"><KioskIcon name="member" /> <strong>{titleCase(joinName)}</strong>
                 </p>
 
@@ -2695,7 +2748,7 @@ export default function MembershipKiosk() {
                     className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
                   >
                     {submitting ? <Loader2 className="w-6 h-6 animate-spin" /> : <Plus className="w-6 h-6" />}
-                    Join Waiting List
+                    {isNonEnKiosk ? kioskStrings.joinButton : 'Join Waiting List'}
                   </SatinButton>
                 )}
 
@@ -2724,9 +2777,9 @@ export default function MembershipKiosk() {
                   {successMeta?.unconfirmed?.length > 0 && <small role="alert">Please Check With The Desk. Unconfirmed Games: {successMeta.unconfirmed.join(', ')}</small>}
                   {successMeta?.smsSent && <small>SMS Seat Alerts Enabled</small>}
                   {!checkinIsWaitlisted && <small>Tap New Member On The Home Screen To Register, Or See The Desk.</small>}
-                  <small role="status">{printingReceipt ? 'Sending Your Receipt To The Printer...' : printStatus}</small>
+                  <small role="status" aria-live="polite">{printingReceipt ? 'Sending Your Receipt To The Printer...' : printStatus}</small>
                 </p>
-                <SatinButton variant="primary" type="button" onClick={reset} className="kiosk-outcome-done companion-face face-done">
+                <SatinButton variant="primary" type="button" style={{ minHeight: 48 }} onClick={reset} className="kiosk-outcome-done companion-face face-done">
                   {t(lang, 'done', 'Done')}
                 </SatinButton>
               </section>
@@ -2739,7 +2792,7 @@ export default function MembershipKiosk() {
         <footer className="kiosk-footer">
           <p>Powered By Smarter.Poker</p>
         </footer>
-      </div>
+      </main>
 
       {venueId && <GlobalFloorCallOverlay venueId={venueId} canClear={false} />}
 
