@@ -364,7 +364,7 @@ function ClockBoard({ pulse, countdown, level, status, statusDetail, totalEntrie
       return <section className={styles.payouts + finish} aria-label="Remaining Payouts" key={id} {...frame}
         style={custom ? sized({ flexGrow: at.grow, '--clock-list-rows': at.listRows, '--clock-row-size': rowSize }) : { '--clock-list-rows': PAYOUT_ROWS, '--clock-row-size': rowSize }}>
         {showLabel && <h2 style={headingStyle}>{combined || label}</h2>}
-        <ContinuousClockTicker axis="y" count={payouts.length + (appendMystery ? 1 + mysteryRows.length : 0)} manual={payoutPage} viewportClass={styles.payoutViewport} label="Payout List">
+        <ContinuousClockTicker axis="y" repeatShort count={payouts.length + (appendMystery ? 1 + mysteryRows.length : 0)} manual={payoutPage} viewportClass={styles.payoutViewport} label="Payout List">
           {payouts.length ? payouts.map((p, index) => <div className={styles.payoutRow} key={p.place || index}>
             <span>{ordinal(p.place || index + 1)}</span><strong>{money(p.amount)}</strong>
           </div>) : <p className={styles.pending}>Payouts TBD</p>}
