@@ -39,7 +39,14 @@ function pick(value, allowed, fallback) {
  * danger (garnet), ghost (quiet steel with ice text) or card (a whole
  * selectable navy panel, e.g. a table tile). `pressed` renders a toggle
  * (aria-pressed): keys light cobalt, a card takes a cobalt rim.
+ *
+ * @typedef {import('react').ButtonHTMLAttributes<HTMLButtonElement> & {
+ *   variant?: string,
+ *   size?: string,
+ *   pressed?: boolean,
+ * }} SatinButtonProps
  */
+/** @type {import('react').ForwardRefExoticComponent<SatinButtonProps & import('react').RefAttributes<HTMLButtonElement>>} */
 export const SatinButton = forwardRef(function SatinButton(
   { variant = 'secondary', size = 'md', pressed, type = 'button', className, children, ...rest },
   ref,
@@ -65,7 +72,13 @@ export const SatinButton = forwardRef(function SatinButton(
  * A small rounded satin chip (filters, segmented choices). Its face is
  * shallower than a key, as the Members quick filters were approved.
  * `tone="danger"` lights a selected alert chip garnet instead of cobalt.
+ *
+ * @typedef {import('react').ButtonHTMLAttributes<HTMLButtonElement> & {
+ *   selected?: boolean,
+ *   tone?: string,
+ * }} SatinChipProps
  */
+/** @type {import('react').ForwardRefExoticComponent<SatinChipProps & import('react').RefAttributes<HTMLButtonElement>>} */
 export const SatinChip = forwardRef(function SatinChip(
   { selected = false, tone = 'default', type = 'button', className, children, ...rest },
   ref,
@@ -97,7 +110,13 @@ export function SatinBadge({ tone, className, children }) {
 /**
  * A satin surface. `depth="raised"` is a page panel; `depth="inset"` is a
  * quieter nested panel; `depth="row"` is a list row. `as` picks the element.
+ *
+ * @typedef {import('react').HTMLAttributes<HTMLElement> & {
+ *   as?: import('react').ElementType,
+ *   depth?: string,
+ * }} SatinPanelProps
  */
+/** @type {import('react').ForwardRefExoticComponent<SatinPanelProps & import('react').RefAttributes<HTMLElement>>} */
 export const SatinPanel = forwardRef(function SatinPanel(
   { as: Tag = 'div', depth = 'raised', className, children, ...rest },
   ref,

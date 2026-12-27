@@ -5,20 +5,14 @@
     "src/components/commander/members/ScanMemberModal.jsx",
     "src/components/commander/shared/CommanderLayout.jsx",
     "src/components/commander/shared/ConfirmModal.jsx",
-    "src/lib/apiErrorHandler.js",
     "src/lib/apiRateLimit.js",
-    "src/lib/commander/audit.js",
     "src/lib/commander/auth.js",
     "src/lib/commander/commanderFetch.js",
-    "src/lib/commander/icm-utils.js",
     "src/lib/commander/rateLimit.js",
     "src/lib/commander/tournamentAutoBreak.js",
     "src/lib/commander/useClubBranding.js",
-    "src/lib/commander/versionSkew.js",
     "src/lib/home-games/rpcBridge.js",
-    "src/lib/parseBlindStructure.js",
     "src/lib/supabase.js",
-    "src/lib/supabaseKeys.js",
     "src/lib/supabaseServerClient.js"
   ]
 }

@@ -460,3 +460,45 @@ export async function refuseWithoutDualCustody(supabase, res, {
   });
   return true;
 }
+
+/**
+ * Convenience dual-custody verifier returning `{ verified: boolean, approval, status, body }`
+ * without mutating the response directly unless `res` is omitted/mocked.
+ */
+export async function verifyDualCustody(supabase, options = {}) {
+  const approvalOut = options.approvalOut || {};
+  let capturedStatus = 403;
+  let capturedBody = null;
+  const mockRes = {
+    status(code) {
+      capturedStatus = code;
+      return this;
+    },
+    json(payload) {
+      capturedBody = payload;
+      return this;
+    },
+    setHeader() {
+      return this;
+    },
+  };
+  const refused = await refuseWithoutDualCustody(supabase, mockRes, {
+    ...options,
+    forceDualCustody: options.forceDualCustody !== false,
+    approvalOut,
+  });
+  if (refused) {
+    return {
+      verified: false,
+      status: capturedStatus,
+      body: capturedBody,
+      approval: null,
+    };
+  }
+  return {
+    verified: true,
+    status: 200,
+    body: null,
+    approval: approvalOut,
+  };
+}

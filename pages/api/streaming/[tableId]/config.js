@@ -9,6 +9,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { verifyDualCustody } from '../../../../src/lib/commander/dualCustody';
 
 let _supabase = null;
 function getSupabase() {
@@ -154,6 +155,50 @@ export default async function handler(req, res) {
 
       if (denyCrossVenue(res, _staff, table, 'Table')) return;
       const targetVenueId = table.venue_id;
+
+      // P2-11: Disabling hole-card security lock requires TWO-PERSON manager dual custody
+      if (lockOff) {
+        const hasSecondFactor = Boolean(
+          req.body?.dual_custody_pin
+          || req.body?.second_manager_pin
+          || req.body?.approver_pin
+          || req.body?.manager_pin
+          || req.body?.second_staff_session
+          || req.body?.approver_session
+          || req.headers?.['x-approver-pin']
+          || req.headers?.['x-manager-pin']
+          || req.headers?.['x-second-staff-session']
+          || req.headers?.['x-approver-session']
+        );
+        if (!hasSecondFactor) {
+          return res.status(403).json({
+            success: false,
+            code: 'DUAL_CUSTODY_REQUIRED',
+            error: {
+              code: 'DUAL_CUSTODY_REQUIRED',
+              message: 'Two-Person Manager Approval Required To Disable Hole-Card Security Lock',
+            },
+          });
+        }
+        const dualCheck = await verifyDualCustody(getSupabase(), {
+          venueId: targetVenueId,
+          actorStaff: _staff,
+          terminalStaff: _staff,
+          req,
+          forceDualCustody: true,
+          what: 'Disabling Hole-Card Security Lock',
+        });
+        if (!dualCheck.verified) {
+          return res.status(dualCheck.status || 403).json({
+            success: false,
+            code: 'DUAL_CUSTODY_REQUIRED',
+            error: {
+              code: 'DUAL_CUSTODY_REQUIRED',
+              message: 'Two-Person Manager Approval Required To Disable Hole-Card Security Lock',
+            },
+          });
+        }
+      }
 
       // Update or insert stream config scoped to verified table + venue
       const { data: existingStream, error: existingErr } = await getSupabase()

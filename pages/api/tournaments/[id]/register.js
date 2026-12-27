@@ -31,6 +31,7 @@ import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTi
 import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
 import { dayIsBagged, isInProgress, registrationRefusal } from '../../../../src/lib/commander/registrationWindow';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
+import { checkActiveFinancialHold, FINANCIAL_HOLD_MESSAGE } from '../../../../src/lib/commander/financialHolds';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { isUnpaidSelfRegistration } from '../../../../src/lib/commander/checkinCode';
@@ -1034,6 +1035,35 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         return _result(503, {
           success: false,
           error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
+        });
+      }
+    }
+
+    // P2-10: Delinquent Marker, NSF / Returned-ACH & Chargeback Cage Hold Gate
+    if (venueMemberId || player_id) {
+      const holdCheck = await checkActiveFinancialHold(getSupabase(), {
+        venueId: tournament.venue_id,
+        memberId: venueMemberId || null,
+        playerId: player_id || null,
+      });
+      if (holdCheck.blocked) {
+        if (holdCheck.unavailable) {
+          return _result(503, {
+            success: false,
+            error: {
+              code: 'FINANCIAL_HOLD_CHECK_UNAVAILABLE',
+              message: 'Could Not Verify Cashier Hold Status. Please Try Again.',
+            },
+          });
+        }
+        return _result(403, {
+          success: false,
+          code: 'FINANCIAL_HOLD_ACTIVE',
+          error: {
+            code: 'FINANCIAL_HOLD_ACTIVE',
+            message: FINANCIAL_HOLD_MESSAGE,
+            holds: holdCheck.holds || [],
+          },
         });
       }
     }

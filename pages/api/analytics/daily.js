@@ -95,6 +95,23 @@ function roundMoney(v) {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+async function fetchSinglePassVenueRollup(sb, venueId, pDays) {
+  if (!sb || typeof sb.rpc !== 'function') return null;
+  try {
+    const { data, error } = await sb.rpc('commander_analytics_venue_rollup', {
+      p_venue_id: Number(venueId),
+      p_days: Math.max(1, Math.min(365, Number(pDays) || 30)),
+    });
+    if (error) {
+      console.warn('[analytics/daily] commander_analytics_venue_rollup fallback:', error.message || error);
+      return null;
+    }
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 // Auth: MANAGER (PIN terminal manager, linked manager, or owner session)
 export default async function handler(req, res) {
   try {
@@ -145,6 +162,7 @@ async function getDailyAnalytics(req, res, staff) {
       .eq('venue_id', venue_id)
       .order('date', { ascending: false });
 
+    let rollupWindowDays = Math.min(Math.max(parseInt(days, 10) || 30, 1), 365);
     if (start_date || end_date) {
       if (start_date && !isDateKey(start_date)) {
         return res.status(400).json({ success: false, error: 'Invalid Start Date Format' });
@@ -157,12 +175,22 @@ async function getDailyAnalytics(req, res, staff) {
       }
       if (start_date) query = query.gte('date', start_date);
       if (end_date) query = query.lte('date', end_date);
+      if (start_date && end_date) {
+        const span = Math.round((Date.parse(end_date) - Date.parse(start_date)) / 86_400_000) + 1;
+        if (Number.isFinite(span) && span >= 1) {
+          rollupWindowDays = Math.min(365, span);
+        }
+      }
     } else {
       const parsedDays = Math.min(Math.max(parseInt(days, 10) || 30, 1), 730);
       query = query.gte('date', addDaysToKey(today, -parsedDays));
+      rollupWindowDays = Math.min(365, parsedDays);
     }
 
-    const { data, error } = await query;
+    const [{ data, error }, venueRollup] = await Promise.all([
+      query,
+      fetchSinglePassVenueRollup(getSupabase(), venue_id, rollupWindowDays),
+    ]);
     if (error) throw error;
 
     const rows = Array.isArray(data) ? data : [];
@@ -215,6 +243,7 @@ async function getDailyAnalytics(req, res, staff) {
       period,
       today,
       timezone: timeZone,
+      ...(venueRollup ? { venue_rollup: venueRollup } : {}),
     };
 
     return res.status(200).json({

@@ -15,6 +15,33 @@ import { loadMergedNames, mergedNameResolver } from '../../../../src/lib/command
 const POSITIVE_VENUE_ID_RE = /^[1-9]\d{0,9}$/;
 const WAIT_TIME_HISTORY_LIMIT = 500;
 
+export function shouldRecommendEarlyPage({
+  queueDepth = 0,
+  runningTables = 0,
+  p50Minutes = 15,
+  noShowRate = 0,
+} = {}) {
+  if ((Number(queueDepth) || 0) < 2) return false;
+  if ((Number(runningTables) || 0) >= 1 && (Number(p50Minutes) || 0) <= 25) return true;
+  if ((Number(noShowRate) || 0) >= 0.15) return true;
+  return (Number(runningTables) || 0) >= 2;
+}
+
+async function fetchHazardWaitEstimate(sb, venueId, gameType, stakes) {
+  if (!sb || typeof sb.rpc !== 'function') return null;
+  try {
+    const { data, error } = await sb.rpc('commander_estimate_wait_time_hazard', {
+      p_venue_id: Number(venueId),
+      p_game_type: String(gameType || 'nlhe'),
+      p_stakes: stakes ? String(stakes) : null,
+    });
+    if (error) return null;
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -116,18 +143,32 @@ export default async function handler(req, res) {
         waitlistByGame[key].count++;
       });
 
-      // Calculate historical averages
+      // Calculate historical averages and empirical no-show / abandonment rate
       const historicalAverages = {};
       history.forEach(entry => {
+        const key = registerPair(entry.game_type, entry.stakes);
+        if (!historicalAverages[key]) {
+          historicalAverages[key] = { total: 0, count: 0, abandoned: 0, resolved: 0 };
+        }
+        historicalAverages[key].resolved += 1;
+        if (entry.was_seated === false) {
+          historicalAverages[key].abandoned += 1;
+        }
         if (entry.was_seated && entry.wait_time_minutes) {
-          const key = registerPair(entry.game_type, entry.stakes);
-          if (!historicalAverages[key]) {
-            historicalAverages[key] = { total: 0, count: 0 };
-          }
           historicalAverages[key].total += entry.wait_time_minutes;
           historicalAverages[key].count++;
         }
       });
+
+      const requestedGameType = typeof req.query?.game_type === 'string' && req.query.game_type.trim()
+        ? req.query.game_type.trim()
+        : null;
+      const requestedStakes = typeof req.query?.stakes === 'string' && req.query.stakes.trim()
+        ? req.query.stakes.trim()
+        : null;
+      if (requestedGameType) {
+        registerPair(requestedGameType, requestedStakes || '1/3');
+      }
 
       // Also add common game types for this venue
       const commonGames = [
@@ -137,12 +178,25 @@ export default async function handler(req, res) {
       ];
       commonGames.forEach(g => registerPair(g.game_type, g.stakes));
 
+      // Fetch calibrated hazard-rate P50/P80 estimates via RPC in parallel
+      const pairEntries = Array.from(gameTypePairs.entries());
+      const hazardResults = await Promise.all(
+        pairEntries.map(([, { game_type: gt, stakes: st }]) =>
+          fetchHazardWaitEstimate(getSupabase(), venueId, gt, st)
+        )
+      );
+      const hazardByKey = new Map();
+      pairEntries.forEach(([key], idx) => {
+        if (hazardResults[idx]) hazardByKey.set(key, hazardResults[idx]);
+      });
+
       // Generate predictions for each game type/stakes combination
       const predictions = [];
 
       gameTypePairs.forEach(({ game_type: gameType, stakes }, key) => {
         const waitlistData = waitlistByGame[key] || { count: 0 };
         const histData = historicalAverages[key];
+        const hazardRpc = hazardByKey.get(key) || null;
 
         // Base prediction algorithm
         let baseMinutes = 15; // Default 15 minutes per position
@@ -160,7 +214,7 @@ export default async function handler(req, res) {
 
         // Time-of-day adjustments
         const factors = {
-          historicalAverage: histData ? Math.round(histData.total / histData.count) : 15,
+          historicalAverage: histData && histData.count > 0 ? Math.round(histData.total / histData.count) : 15,
           currentTurnover: 0,
           timeOfDay: 0,
           dayOfWeek: 0,
@@ -184,13 +238,51 @@ export default async function handler(req, res) {
 
         // Calculate turnover from running games
         const runningGames = (games || []).filter(
-          g => g.game_type === gameType && g.stakes === stakes
+          g => String(g.game_type || '').toLowerCase() === String(gameType || '').toLowerCase() && g.stakes === stakes
         );
         if (runningGames.length > 0) {
           factors.currentTurnover = runningGames.length;
           // More tables = faster seating
           estimatedMinutes = Math.round(estimatedMinutes / Math.max(1, runningGames.length * 0.7));
         }
+
+        // Calibrated P50 / P80 hazard-rate bounds (preferring Postgres percentile_cont RPC when present)
+        const fallbackP50 = currentCount === 0
+          ? (runningGames.length > 0 ? 5 : 15)
+          : Math.max(5, Math.min(240, estimatedMinutes || 5));
+        const fallbackP80 = currentCount === 0
+          ? (runningGames.length > 0 ? 12 : 30)
+          : Math.max(fallbackP50 + 5, Math.min(300, Math.round(fallbackP50 * 1.45)));
+
+        const p50Minutes = Number.isFinite(Number(hazardRpc?.p50_minutes))
+          ? Number(hazardRpc.p50_minutes)
+          : fallbackP50;
+        const p80Minutes = Number.isFinite(Number(hazardRpc?.p80_minutes))
+          ? Number(hazardRpc.p80_minutes)
+          : fallbackP80;
+        const rangeLabel = typeof hazardRpc?.range_label === 'string' && hazardRpc.range_label.trim()
+          ? hazardRpc.range_label.trim()
+          : `${p50Minutes}-${p80Minutes} Min`;
+        const confidenceTier = typeof hazardRpc?.confidence === 'string' && hazardRpc.confidence
+          ? hazardRpc.confidence
+          : (histData && histData.count >= 20 ? 'high' : histData && histData.count >= 5 ? 'medium' : 'baseline');
+        if (hazardRpc?.confidence === 'high') confidence = Math.max(confidence, 0.85);
+        else if (hazardRpc?.confidence === 'medium') confidence = Math.max(confidence, 0.68);
+
+        const noShowRate = histData && histData.resolved > 0
+          ? histData.abandoned / histData.resolved
+          : 0;
+        const queueDepth = Number.isFinite(Number(hazardRpc?.queue_depth))
+          ? Number(hazardRpc.queue_depth)
+          : currentCount;
+        const earlyPageRecommended = shouldRecommendEarlyPage({
+          queueDepth,
+          runningTables: Number.isFinite(Number(hazardRpc?.running_tables))
+            ? Number(hazardRpc.running_tables)
+            : runningGames.length,
+          p50Minutes,
+          noShowRate,
+        });
 
         // Generate recommendation if applicable
         let recommendation = null;
@@ -201,11 +293,16 @@ export default async function handler(req, res) {
         predictions.push({
           game_type: gameType,
           stakes: stakes,
-          estimated_minutes: Math.max(0, estimatedMinutes),
+          estimated_minutes: currentCount === 0 ? 0 : p50Minutes,
+          p50_minutes: p50Minutes,
+          p80_minutes: p80Minutes,
+          range_label: rangeLabel,
           confidence: Math.round(confidence * 100) / 100,
+          confidence_label: confidenceTier,
+          early_page_recommended: earlyPageRecommended,
           factors,
           recommendation,
-          current_waitlist: currentCount,
+          current_waitlist: queueDepth,
           tables_running: runningGames.length
         });
       });
@@ -213,11 +310,28 @@ export default async function handler(req, res) {
       // Sort by waitlist size
       predictions.sort((a, b) => b.current_waitlist - a.current_waitlist);
 
+      const primaryMatch = requestedGameType
+        ? predictions.find(
+            (p) =>
+              String(p.game_type || '').toLowerCase() === requestedGameType.toLowerCase()
+              && (!requestedStakes || p.stakes === requestedStakes)
+          ) || predictions[0]
+        : predictions[0] || null;
+
       res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
       return res.status(200).json({
         success: true,
         data: {
           predictions,
+          ...(primaryMatch
+            ? {
+                p50_minutes: primaryMatch.p50_minutes,
+                p80_minutes: primaryMatch.p80_minutes,
+                range_label: primaryMatch.range_label,
+                confidence: primaryMatch.confidence_label,
+                early_page_recommended: primaryMatch.early_page_recommended,
+              }
+            : {}),
           generated_at: new Date().toISOString(),
           venue_id: venueId
         }

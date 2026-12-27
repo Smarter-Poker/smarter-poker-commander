@@ -11,6 +11,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { cashTimeMinutes } from '../../../src/lib/commander/compRules';
 import { savedDeskRedemptionTimeMinutes } from '../../../src/lib/commander/compRedemptionReceipt';
 import { checkCompRedemptionEligibility } from '../../../src/lib/commander/compRedemptionGuard';
+import { checkActiveFinancialHold, enforceFinancialHoldGate } from '../../../src/lib/commander/financialHolds';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 import { canDo, denyUnless } from '../../../src/lib/commander/promotionRoles';
 import { checkDeviceCredential, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
@@ -126,7 +127,7 @@ async function redeemComps(req, res) {
 
       const { data: member, error: memberErr } = await getSupabase()
         .from('commander_members')
-        .select('id, venue_id, user_id, first_name, last_name, comp_balance, time_balance_minutes, membership_status, notes')
+        .select('id, venue_id, user_id, first_name, last_name, comp_balance, time_balance_minutes, membership_status, notes, payment_hold, payment_hold_reason')
         .eq('id', member_id)
         .maybeSingle();
 
@@ -154,6 +155,14 @@ async function redeemComps(req, res) {
           ...(eligibility.expires_at ? { expires_at: eligibility.expires_at } : {}),
         });
       }
+
+      // P2-10: Block comp redemption when member has an active cashier financial hold
+      const memberHoldCheck = await checkActiveFinancialHold(getSupabase(), {
+        venueId: member.venue_id,
+        memberId: member.id,
+        playerId: member.user_id || null,
+      });
+      if (enforceFinancialHoldGate(res, memberHoldCheck)) return;
 
       const idemKey = typeof idempotency_key === 'string' && idempotency_key.trim()
         ? idempotency_key.trim().slice(0, 200)
@@ -431,6 +440,14 @@ async function redeemComps(req, res) {
         ...(playerEligibility.expires_at ? { expires_at: playerEligibility.expires_at } : {}),
       });
     }
+
+    // P2-10: Block player self-service comp redemption when an active cashier financial hold exists
+    const playerHoldCheck = await checkActiveFinancialHold(getSupabase(), {
+      venueId: venue_id,
+      memberId: linkedMember?.id || null,
+      playerId: player_id,
+    });
+    if (enforceFinancialHoldGate(res, playerHoldCheck)) return;
 
     const { data, error } = await getSupabase().rpc('redeem_comps', {
       p_venue_id: venue_id,

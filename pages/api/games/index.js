@@ -16,6 +16,43 @@ import {
   loadVenueJurisdictionSettings,
   evaluateJurisdictionGameCompliance,
 } from '../../../src/lib/commander/jurisdictionCompliance';
+import { validateGameConfigForJurisdiction } from '@smarter-poker/commander-shared/lib/commander/jurisdictionRules';
+
+async function loadVenueJurisdictionWithPreset(supabase, venueId) {
+  const base = await loadVenueJurisdictionSettings(supabase, venueId);
+  let jurisdictionPreset = null;
+  try {
+    const query = supabase
+      .from('commander_venue_settings')
+      .select('jurisdiction_preset, texas_compliance_mode, charity_max_buyin')
+      .eq('venue_id', venueId);
+    const res = typeof query?.maybeSingle === 'function' ? await query.maybeSingle() : await query;
+    if (res?.data?.jurisdiction_preset) {
+      jurisdictionPreset = String(res.data.jurisdiction_preset);
+    }
+  } catch {
+    // Fallback to base jurisdiction settings in isolated mocks
+  }
+  return {
+    ...base,
+    ...(jurisdictionPreset ? { jurisdiction_preset: jurisdictionPreset } : {}),
+  };
+}
+
+function buildEffectiveGameJurisdictionInput(body = {}) {
+  const raw = body && typeof body === 'object' ? body : {};
+  const nested = raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings)
+    ? raw.settings
+    : {};
+  return {
+    ...nested,
+    ...raw,
+    rake_percent: raw.rake_percent ?? nested.rake_percent ?? 0,
+    rake_cap: raw.rake_cap ?? nested.rake_cap ?? 0,
+    collection_per_hand: raw.collection_per_hand ?? nested.collection_per_hand ?? raw.hand_collection ?? nested.hand_collection ?? 0,
+    max_buyin: raw.max_buyin ?? nested.max_buyin ?? 0,
+  };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -58,7 +95,23 @@ export default async function handler(req, res) {
       const bodyVenueId = req.body?.venue_id || (_authResult && typeof _authResult === 'object' ? _authResult.venue_id : null);
       if (bodyVenueId && denyCrossVenue(res, _authResult, { venue_id: bodyVenueId }, 'Game')) return;
       if (bodyVenueId) {
-        const jurisdiction = await loadVenueJurisdictionSettings(getSupabase(), bodyVenueId);
+        const jurisdiction = await loadVenueJurisdictionWithPreset(getSupabase(), bodyVenueId);
+        const presetCheck = validateGameConfigForJurisdiction(
+          buildEffectiveGameJurisdictionInput(req.body),
+          jurisdiction,
+        );
+        if (!presetCheck.valid) {
+          return res.status(422).json({
+            success: false,
+            code: 'JURISDICTION_RULE_VIOLATION',
+            error: {
+              code: 'JURISDICTION_RULE_VIOLATION',
+              message: presetCheck.violations[0],
+              violations: presetCheck.violations,
+              preset: presetCheck.preset,
+            },
+          });
+        }
         const compliance = evaluateJurisdictionGameCompliance(jurisdiction, req.body || {}, { entityType: 'cash_game' });
         if (!compliance.allowed) {
           return res.status(compliance.status).json({
@@ -108,8 +161,24 @@ export default async function handler(req, res) {
       // Fail-closed multi-tenant ownership enforcement
       if (denyCrossVenue(res, _authResult, { venue_id: effectiveVenueId }, 'Game')) return;
 
-      // Statutory Jurisdiction Locks (Texas Ch. 47 Zero-Rake Hard-Lock & Charity Buy-In Cap)
-      const jurisdiction = await loadVenueJurisdictionSettings(getSupabase(), effectiveVenueId);
+      // Statutory Jurisdiction Locks (State Jurisdiction Presets, Texas Ch. 47 Zero-Rake Hard-Lock & Charity Buy-In Cap)
+      const jurisdiction = await loadVenueJurisdictionWithPreset(getSupabase(), effectiveVenueId);
+      const presetCheck = validateGameConfigForJurisdiction(
+        buildEffectiveGameJurisdictionInput(req.body),
+        jurisdiction,
+      );
+      if (!presetCheck.valid) {
+        return res.status(422).json({
+          success: false,
+          code: 'JURISDICTION_RULE_VIOLATION',
+          error: {
+            code: 'JURISDICTION_RULE_VIOLATION',
+            message: presetCheck.violations[0],
+            violations: presetCheck.violations,
+            preset: presetCheck.preset,
+          },
+        });
+      }
       const compliance = evaluateJurisdictionGameCompliance(jurisdiction, req.body || {}, { entityType: 'cash_game' });
       if (!compliance.allowed) {
         return res.status(compliance.status).json({

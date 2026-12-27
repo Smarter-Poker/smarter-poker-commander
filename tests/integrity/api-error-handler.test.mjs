@@ -60,6 +60,6 @@ test('non-error thrown objects are not serialized into logs', async (t) => {
   const circular = { authorization: 'private' }; circular.self = circular;
   assert.doesNotThrow(() => reportApiError(circular, { url: '/api/test?q=private' }, { userId: 'private' }));
   assert.deepEqual(log.mock.calls[0].arguments[1], {
-    route: '/api/test', method: 'unknown', name: 'Error', message: 'Unknown error',
+    route: '/api/test', method: 'unknown', name: 'Error', message: 'Unknown Error',
   });
 });

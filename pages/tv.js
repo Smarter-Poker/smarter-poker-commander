@@ -33,6 +33,8 @@ import { apiData } from '../src/lib/commander/apiShape';
 import useWakeLock from '../src/hooks/useWakeLock';
 import { TV_PAIR_POLL_MS } from '../src/lib/requestPace/publicRoomBudget.mjs';
 
+const loadTvBurnInShield = () => import('../src/lib/commander/tvBurnInShield');
+
 const PAIRED_TV_STORAGE_KEY = 'commander_paired_tv_v1';
 const PENDING_CODE_STORAGE_KEY = 'commander_pending_pair_code_v1';
 const PENDING_TIME_KEY = PENDING_CODE_STORAGE_KEY + '_issued';
@@ -140,6 +142,31 @@ export default function TvPairingPage() {
   const announcedCodeRef = useRef('');
   const pollSecretRef = useRef('');
   const pollClaimRef = useRef(null);
+  const [burnInOrbit, setBurnInOrbit] = useState({
+    dx: -2,
+    dy: -2,
+    transform: 'translate3d(-2px, -2px, 0)',
+  });
+  const [afterHoursDim, setAfterHoursDim] = useState({
+    isAfterHours: false,
+    opacity: 1,
+    brightnessFilter: 'none',
+  });
+  const refreshTvBurnInShield = useCallback((nowMs = Date.now()) => {
+    loadTvBurnInShield()
+      .then((mod) => {
+        if (typeof mod?.computeBurnInPixelOrbit === 'function') {
+          setBurnInOrbit(mod.computeBurnInPixelOrbit(nowMs));
+        }
+        if (typeof mod?.computeAfterHoursDimState === 'function') {
+          setAfterHoursDim(mod.computeAfterHoursDimState({ now: new Date(nowMs) }));
+        }
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    refreshTvBurnInShield(Date.now());
+  }, [refreshTvBurnInShield]);
 
   const rawVenueParam = router.query.v ?? router.query.venue ?? router.query.venue_id;
   const venueParamStr = Array.isArray(rawVenueParam) ? String(rawVenueParam[0] || '').trim() : String(rawVenueParam || '').trim();
@@ -289,6 +316,7 @@ export default function TvPairingPage() {
     }, Math.max(0, (Math.max(issuedAt || 0, renewedAtRef.current) || Date.now()) + TV_PAIR_TTL_MS - Date.now()));
 
     const pollClaim = async () => {
+      refreshTvBurnInShield(Date.now());
       if (cancelled || inFlight || launchedRef.current) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       inFlight = true;
@@ -401,7 +429,7 @@ export default function TvPairingPage() {
       clearInterval(timer);
       clearTimeout(expires);
     };
-  }, [status, pairCode, requestedVenueId]);
+  }, [status, pairCode, requestedVenueId, refreshTvBurnInShield]);
 
   // 2b. Subscribe to Realtime claimed broadcast so /tv wakes up in <1s when staff pairs it.
   useEffect(() => {
@@ -452,13 +480,35 @@ export default function TvPairingPage() {
         description="Connect a poker room wall TV or Fire TV Stick to Club Commander in seconds."
         noindex={true}
       />
+      <style>{`
+        .cmd-pair-board > header,
+        .cmd-pair-board > section,
+        .cmd-pair-board > footer {
+          transform: var(--tv-burnin-orbit, translate3d(0px, 0px, 0));
+          will-change: transform;
+        }
+        @media (orientation: portrait) {
+          .cmd-pair-board {
+            --pair-columns: minmax(0, 1fr);
+          }
+          .cmd-pair-board .cmd-pair-steps img {
+            width: min(52vw, 32vh) !important;
+            height: min(52vw, 32vh) !important;
+          }
+        }
+      `}</style>
       <main
         className="cmd-pair-board h-screen w-screen overflow-hidden flex flex-col justify-between select-none"
         data-tv-pairing-screen="1"
+        data-tv-burnin-orbit={burnInOrbit.transform}
+        data-tv-after-hours-dim={afterHoursDim.isAfterHours ? 'true' : 'false'}
         style={{
           background: '#040D18',
           color: '#F2F7FF',
-          padding: '3vh 3vw',
+          padding: 'calc(3vh + 2px) calc(3vw + 2px)',
+          opacity: afterHoursDim.opacity,
+          filter: afterHoursDim.brightnessFilter,
+          '--tv-burnin-orbit': burnInOrbit.transform,
         }}
       >
         {/* Top Bar */}

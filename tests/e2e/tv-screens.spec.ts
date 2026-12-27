@@ -12,7 +12,7 @@ test.use({ serviceWorkers: 'block', video: 'off', viewport: { width: 1920, heigh
 test.describe.configure({ timeout: 120_000 });
 
 const wasm = resolve(__dirname, '../../node_modules/zxing-wasm/dist/reader/zxing_reader.wasm');
-prepareZXingModule({ overrides: { locateFile: () => wasm, wasmBinary: readFileSync(wasm) } });
+prepareZXingModule({ overrides: { locateFile: () => wasm, wasmBinary: Uint8Array.from(readFileSync(wasm)).buffer as ArrayBuffer } });
 
 test('the waitlist TV shows dealer rotations and table breaks at room size and hides the strip when the floor is clear', async ({ page, context, baseURL }) => {
   const state = await installTvRoom(context, baseURL);
