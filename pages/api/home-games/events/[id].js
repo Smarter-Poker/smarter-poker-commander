@@ -148,13 +148,7 @@ async function getEvent(req, res, id) {
     // Find user's RSVP (after profile normalization)
     const sanitizedMyRsvp = event.commander_home_rsvps?.find(r => r.user_id === user.id) || myRsvp;
 
-    // The exact location (address, location notes, notes for attendees)
-    // follows the host's address rule: see homeGameLocation.js.
-    const isOpenRsvpGame = String(event.address_visible_to || '').trim().toLowerCase() === 'rsvp';
-    const effectiveRsvp = isOpenRsvpGame && sanitizedMyRsvp?.response === 'yes'
-      ? { ...sanitizedMyRsvp, is_confirmed: true }
-      : sanitizedMyRsvp;
-    const viewerEvent = homeGameForViewer(event, user.id, effectiveRsvp, { mayEdit: isAdmin });
+    const viewerEvent = homeGameForViewer(event, user.id);
     await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: viewerEvent, source: 'event' });
 
     return res.status(200).json({
@@ -240,8 +234,9 @@ async function updateEvent(req, res, id) {
       if (error) throw error;
 
       if (!updated) return res.status(409).json({ success: false, error: 'Game Is No Longer Scheduled' });
-      await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: updated, source: 'event' });
-      return res.status(200).json({ event: updated, message: 'Game Started' });
+      const viewerEvent = homeGameForViewer(updated, user.id);
+      await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: viewerEvent, source: 'event' });
+      return res.status(200).json({ event: viewerEvent, message: 'Game Started' });
     }
 
     if (action === 'complete') {
@@ -301,8 +296,9 @@ async function updateEvent(req, res, id) {
         console.warn(`increment_home_game_stats failed for game ${id}:`, e?.message || e);
       }
 
-      await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: updated, source: 'event' });
-      return res.status(200).json({ event: updated, message: 'Game Completed' });
+      const viewerEvent = homeGameForViewer(updated, user.id);
+      await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: viewerEvent, source: 'event' });
+      return res.status(200).json({ event: viewerEvent, message: 'Game Completed' });
     }
 
     // Regular update - explicit ALLOW-LIST, same pattern as groups/[id] F67.
@@ -397,8 +393,9 @@ async function updateEvent(req, res, id) {
 
     if (error) throw error;
 
-    await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: updated, source: 'event' });
-    return res.status(200).json({ event: updated });
+    const viewerEvent = homeGameForViewer(updated, user.id);
+    await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: viewerEvent, source: 'event' });
+    return res.status(200).json({ event: viewerEvent });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.error('[home-games/events/[id]] Update event error:', error);

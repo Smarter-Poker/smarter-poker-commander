@@ -29,7 +29,8 @@ const GATE = 'Gate code 7731';
 
 const game = (id, address_visible_to) => ({
   id, group_id: GROUP, host_id: 'host', title: 'Friday', status: 'scheduled', scheduled_date: '2099-01-10', start_time: '19:00',
-  max_players: 9, address: ADDRESS, location_notes: GATE, notes_for_attendees: null, address_visible_to,
+  max_players: 9, address: ADDRESS, location_notes: GATE, notes_for_attendees: 'Rear gate', address_visible_to,
+  approximate_lat: 41.7112, approximate_lng: -87.7498,
   commander_home_groups: { id: GROUP, name: 'Friday Game', owner_id: 'host', timezone: 'America/Chicago', state: 'IL' },
   profiles: { id: 'host', display_name: 'Host', avatar_url: null },
   commander_home_rsvps: [
@@ -69,6 +70,7 @@ describe('GET events/[id]', () => {
   it('a confirmed guest gets no address and no view record', async () => {
     const res = await detail('guest');
     expect(res.body.event.address).toBeNull();
+    expect(res.body.event).toMatchObject({ approximate_lat: 41.71, approximate_lng: -87.75 });
     expect(views()).toEqual([]);
   });
   it('a member the address is hidden from is not recorded', async () => {
@@ -98,15 +100,30 @@ describe('events list and host writes', () => {
     harness.db.tables.commander_home_games.push(game(OPEN_GAME, 'all'));
     const res = await list('pending');
     expect(res.body.events).toHaveLength(2);
+    for (const event of res.body.events) expect(event).toMatchObject({ approximate_lat: 41.71, approximate_lng: -87.75 });
     expect(views()).toEqual([]);
   });
   it.each([
     ['start', { action: 'start' }], ['complete', { action: 'complete' }], ['edit', { title: 'New Title' }],
-  ])('an admin answered with the whole game after %s is recorded', async (_name, body) => {
-    const res = await detail('admin', { method: 'PUT', body });
+  ])('the host sees their own address after %s and is recorded', async (_name, body) => {
+    const res = await detail('host', { method: 'PUT', body });
     expect(res.statusCode).toBe(200);
     expect(res.body.event.address).toBe(ADDRESS);
-    expect(views()).toEqual([view('admin', 'event')]);
+    expect(views()).toEqual([view('host', 'event')]);
+  });
+  it.each([
+    ['start', { action: 'start' }], ['complete', { action: 'complete' }], ['edit', { title: 'New Title' }],
+  ])('a non-host admin receives only the general area after %s', async (_name, body) => {
+    const res = await detail('admin', { method: 'PUT', body });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.event).toMatchObject({
+      address: null, location_notes: null, notes_for_attendees: null,
+      approximate_lat: 41.71, approximate_lng: -87.75,
+    });
+    expect(views()).toEqual([]);
+    expect((await detail('host')).body.event).toMatchObject({
+      address: ADDRESS, location_notes: GATE, approximate_lat: 41.7112, approximate_lng: -87.7498,
+    });
   });
   it('creating a game records its host only when it has a location', async () => {
     const create = (extra) => call(eventList, { method: 'POST', headers: as('host'), body: { group_id: GROUP, scheduled_date: '2099-02-01', start_time: '19:00', ...extra } });

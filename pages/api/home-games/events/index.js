@@ -168,23 +168,12 @@ async function listEvents(req, res) {
     const requested = Number.parseInt(safeP(req.query.limit), 10);
     if (requested > 0) data = data.slice(0, requested);
 
-    // The exact location of each game follows its host's address rule, as on
-    // the event page (homeGameLocation.js). This list used to send the
-    // address, the location notes and the notes for attendees of every game
-    // to every member of the group. The RSVP list is not sent, only the
-    // caller's own reply.
-    const adminGroupIds = new Set((memberships || [])
-      .filter(m => m.role === 'owner' || m.role === 'admin')
-      .map(m => String(m.group_id)));
+    // Only the host sees private arrival details. Only the caller's own reply is sent.
     const events = data.map(event => {
       const myRsvp = event.commander_home_rsvps?.find(r => r.user_id === user.id);
       const { commander_home_rsvps: _rsvps, ...rest } = event;
-      const isOpenRsvpGame = String(rest.address_visible_to || '').trim().toLowerCase() === 'rsvp';
-      const effectiveRsvp = isOpenRsvpGame && myRsvp?.response === 'yes'
-        ? { ...myRsvp, is_confirmed: true }
-        : myRsvp;
       return {
-        ...homeGameForViewer(rest, user.id, effectiveRsvp, { mayEdit: adminGroupIds.has(String(event.group_id)) }),
+        ...homeGameForViewer(rest, user.id),
         // A group read carries the caller's whole reply, so the page can show
         // and re-send it. The all-groups list keeps the plain answer its
         // reader (the World Hub My Schedule) compares with 'yes'.
