@@ -8,6 +8,7 @@
  * the Tournament Director closes it out, the cage never sells into it. A finished
  * event stays only while a prize is still owed.
  */
+import { rebuyPrice } from './rebuyPrice';
 import { displayPlayLevelNumber, parseBlindStructure } from '../parseBlindStructure';
 import { registrationRefusal } from './registrationWindow';
 import { isEntryPaid } from './payoutPayments';
@@ -100,7 +101,7 @@ export function buyBack(t, entry) {
   const status = String(entry?.status || '').toLowerCase();
   if (!t || !CAN_REBUY.includes(status)) return null;
   const left = t.max_rebuys == null || (Number(entry.rebuy_count) || 0) < Number(t.max_rebuys);
-  if (t.rebuy_open && left) return { kind: 'rebuy', price: Number(t.rebuy_amount) || 0 };
+  if (t.rebuy_open && left) return { kind: 'rebuy', price: rebuyPrice(t) };
   return t.reentry_open && status === 'eliminated' ? { kind: 'reentry', price: totalBuyIn(t) } : null;
 }
 /** The event is selling a way back in, for somebody. */

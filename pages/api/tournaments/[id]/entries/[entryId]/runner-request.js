@@ -7,6 +7,7 @@
  * queue (`commander_service_requests`) without touching cash directly at the table.
  */
 // Auth: STAFF_OR_PAIRED_TABLET
+import { rebuyPrice } from '../../../../../../src/lib/commander/rebuyPrice';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
@@ -114,7 +115,7 @@ export default async function handler(req, res) {
       supabase
         .from('commander_tournaments')
         .select(
-          'id, venue_id, name, status, allows_rebuys, rebuy_amount, rebuy_chips, max_rebuys, rebuy_end_level, current_level, blind_structure, allows_addon, addon_amount, addon_chips, starting_chips'
+          'id, venue_id, name, status, allows_rebuys, buyin_fee, rebuy_amount, rebuy_chips, max_rebuys, rebuy_end_level, current_level, blind_structure, allows_addon, addon_amount, addon_chips, starting_chips'
         )
         .eq('id', tournamentId)
         .maybeSingle(),
@@ -308,7 +309,7 @@ export default async function handler(req, res) {
 
     const amount =
       runnerType === 'rebuy_runner'
-        ? Number(tournament.rebuy_amount || 0)
+        ? rebuyPrice(tournament)
         : Number(tournament.addon_amount || 0);
     const chips =
       runnerType === 'rebuy_runner'

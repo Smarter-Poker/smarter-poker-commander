@@ -73,7 +73,7 @@ describe('the event roster', () => {
   });
   it('sells the rebuy at its price, then a new entry once the rebuys are used', () => {
     const t = { rebuy_open: true, reentry_open: true, rebuy_amount: 40, max_rebuys: 1, buyin_amount: 100, buyin_fee: 20 };
-    expect(buyBack(t, { status: 'eliminated', rebuy_count: 0 })).toEqual({ kind: 'rebuy', price: 40 });
+    expect(buyBack(t, { status: 'eliminated', rebuy_count: 0 })).toEqual({ kind: 'rebuy', price: 60 });
     expect(buyBack(t, { status: 'eliminated', rebuy_count: 1 })).toEqual({ kind: 'reentry', price: 120 });
     expect(buyBack(t, { status: 'seated', rebuy_count: 1 })).toBeNull();
     expect(buyBack(t, { status: 'alternate' })).toBeNull();

@@ -184,6 +184,7 @@ describe('the extended sandbox', () => {
   });
 
   it('runs and undoes all six operations: nothing skipped, the books exactly as before', async () => {
+    const since = await sql('SELECT clock_timestamp()');
     const start = await books();
     const report = await probe();
     expect(report.failures).toEqual([]);
@@ -198,9 +199,9 @@ describe('the extended sandbox', () => {
     ]));
     expect(await books()).toEqual(start);
     // One row per charge however often it was sent, tagged, voided by the probe; the entry carries no adoption key.
-    expect(await json(`SELECT json_agg(json_build_array(amount, notes LIKE '[MEMBER:${ids.member}] Tournament %', void_reason) ORDER BY amount DESC)
-      FROM commander_cash_transactions WHERE idempotency_key LIKE 'cashier-probe:%:rebuy' OR idempotency_key LIKE 'cashier-probe:%:addon'`))
-      .toEqual(expect.arrayContaining([[4, true, PROBE_VOID_REASON], [3, true, PROBE_VOID_REASON]]));
+    expect(await json(`SELECT json_agg(json_build_array(amount, rebuy_fee, notes LIKE '[MEMBER:${ids.member}] Tournament %', void_reason) ORDER BY amount DESC)
+      FROM commander_cash_transactions WHERE created_at >= '${since}' AND idempotency_key ~ '^cashier-probe:[0-9a-f-]{36}:(rebuy|addon)$'`))
+      .toEqual([[11, 1, true, PROBE_VOID_REASON], [5, 0, true, PROBE_VOID_REASON]]);
     expect(await sql(`SELECT count(*) FROM commander_tournament_entries WHERE metadata ?| array['probe_adoption_check','adopted_by_seeding_at','adopted_from_status']`)).toBe('0');
     // The prepaid and membership functions wrote their own void audit rows.
     expect(await json(`SELECT json_agg(kind ORDER BY kind) FROM (SELECT DISTINCT split_part(notes, ' ', 5) kind FROM commander_cash_transactions WHERE type='void') x`)).toEqual(['Membership:', 'Time']);

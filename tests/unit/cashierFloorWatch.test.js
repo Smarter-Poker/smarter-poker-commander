@@ -51,7 +51,7 @@ describe('who just busted', () => {
     const onRebuy = vi.fn();
     const wally = { id: 'e7', player_name: 'Wally', status: 'eliminated', rebuy_count: 0, metadata: {} };
     render(h(LiveTournamentBoard, { venueId: 12, tournaments: [{ ...TURBO, just_busted: [wally] }], failed: false, onRebuy, onRegister: vi.fn(), onCashOut: vi.fn(), onRetry: vi.fn() }));
-    fireEvent.click(screen.getByRole('button', { name: 'Wally · Rebuy $40' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Wally · Rebuy $50' }));
     expect(onRebuy.mock.calls[0]).toEqual([expect.objectContaining({ id: 't2' }), wally]);
   });
 });
@@ -211,9 +211,9 @@ describe('the money check before winners are paid', () => {
 describe('setting an event up', () => {
   const setup = { buyin_amount: 100, buyin_fee: 20, starting_chips: 15000, allows_rebuys: true, rebuy_amount: 80, rebuy_chips: 20000, rebuy_end_level: 6, max_rebuys: 2, late_registration_levels: 8 };
   it('says what a busted player will pay', () => {
-    expect(rebuySetupText(setup)).toBe('Rebuy $80 For 20,000 Chips Through Level 6, 2 Per Player. Once Rebuys Are Used Or Closed, A New Entry Costs $120 Through Level 8.');
+    expect(rebuySetupText(setup)).toBe('Rebuy $100 For 20,000 Chips Through Level 6, 2 Per Player. Once Rebuys Are Used Or Closed, A New Entry Costs $120 Through Level 8.');
     expect(rebuySetupText({ ...setup, allows_rebuys: false })).toBe('Rebuys Are Off. A Busted Player Comes Back As A New $120 Entry Through Level 8.');
-    expect(rebuySetupText({ ...setup, rebuy_end_level: null })).toContain('Rebuy $80');
+    expect(rebuySetupText({ ...setup, rebuy_end_level: null })).toContain('Rebuy $100');
     expect(rebuySetupText({ ...setup, rebuy_end_level: 0 })).toContain('Nobody Can Take One');
   });
 });

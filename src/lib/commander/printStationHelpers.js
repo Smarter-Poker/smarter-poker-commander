@@ -89,7 +89,7 @@ export function buildTestReceiptHtml(options = {}) {
   const rawStamp = options.timestamp ? new Date(options.timestamp) : new Date();
   const stamp = Number.isFinite(rawStamp.getTime()) ? rawStamp : new Date();
   const body = `<div class="slip">
-    ${receiptLogoHtml(options.venueLogoUrl || options.venue_logo_url)}
+    ${receiptLogoHtml(options.venueLogoUrl || options.venue_logo_url, options.venueName || options.venue_name)}
     <div class="venue">${escapeHtml(venueName)}</div>
     <div class="title">80mm Thermal Printer Test Slip</div>
     <div class="row"><span>Station:</span><span class="b">${escapeHtml(stationName)}</span></div>
@@ -119,7 +119,7 @@ export function buildCashSeatReceiptHtml(data = {}) {
   const copies = Array.isArray(data.copies) && data.copies.length > 0 ? data.copies : ["Dealer's Copy", "Player's Copy"];
 
   const body = copies.map((copyLabel) => `<div class="slip">
-    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url, data.venueName || data.venue_name)}
     <div class="venue">${escapeHtml(venueName)}</div>
     <div class="title">Cash Game Seat Receipt</div>
     <div class="c b" style="font-size:16px;margin-bottom:2mm;">${escapeHtml(gameLabel)}</div>
@@ -211,7 +211,7 @@ export function buildW2GReceiptHtml(data = {}) {
   const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
 
   const body = ['CLUB / CASINO COPY', 'PLAYER COPY'].map((copyLabel) => `<div class="slip">
-    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url, data.venueName || data.venue_name)}
     <div class="venue">${escapeHtml(payerName)}</div>
     <div class="title">W-2G Payment Summary${taxYear ? ` (${escapeHtml(taxYear)})` : ''}</div>
     <div class="row"><span>Winner:</span><span class="b">${escapeHtml(winnerName)}</span></div>
@@ -257,7 +257,7 @@ export function buildTournamentSeatAddOnReceiptHtml(data = {}) {
   const copies = Array.isArray(data.copies) && data.copies.length > 0 ? data.copies : ["Player's Copy", "Dealer's Copy"];
 
   const body = copies.map((copyLabel) => `<div class="slip">
-    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url, data.venueName || data.venue_name)}
     <div class="venue">${escapeHtml(venueName)}</div>
     <div class="title">Tournament Seat &amp; Dealer Add-On</div>
     <div class="c b" style="font-size:14px;margin-bottom:1mm;">${escapeHtml(tournamentName)}</div>
@@ -297,7 +297,7 @@ export function buildBagAndTagLabelHtml(data = {}) {
   const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
 
   const body = `<div class="slip">
-    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url, data.venueName || data.venue_name)}
     <div class="venue">${escapeHtml(venueName)}</div>
     <div class="title">Bag &amp; Tag Chip-Bag Label</div>
     <div class="c b" style="font-size:13px;margin-bottom:1mm;">${escapeHtml(tournamentName)}</div>
@@ -338,7 +338,7 @@ export function buildBountyReentryVoucherHtml(data = {}) {
   const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
 
   const body = `<div class="slip">
-    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url, data.venueName || data.venue_name)}
     <div class="venue">${escapeHtml(venueName)}</div>
     <div class="title">${escapeHtml(titleLabel)}</div>
     <div class="c b" style="font-size:13px;margin-bottom:2mm;">${escapeHtml(tournamentName)}</div>
@@ -371,7 +371,7 @@ export function buildPayoutComplianceSlipHtml(data = {}) {
   const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
 
   const body = `<div class="slip">
-    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url, data.venueName || data.venue_name)}
     <div class="venue">${escapeHtml(venueName)}</div>
     <div class="title">Tournament Payout &amp; Tax Slip</div>
     <div class="c b" style="font-size:13px;margin-bottom:1mm;">${escapeHtml(tournamentName)}</div>

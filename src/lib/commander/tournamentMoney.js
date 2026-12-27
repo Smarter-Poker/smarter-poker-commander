@@ -16,9 +16,9 @@
  * actually charged (register.js, the rebuy and add-on RPCs, and the per-event
  * reconciliation in pages/api/tournaments/[id]/reconciliation.js):
  *   - an entry pays the buy-in plus the house fee;
- *   - a rebuy pays the rebuy price only, with no fee;
+ *   - a rebuy pays the rebuy price plus the original house fee;
  *   - an add-on pays the add-on price only.
- * So fees = entries x fee, and the pool = entries x buy-in + rebuys x rebuy
+ * So fees = entries x fee plus recorded rebuy fees, and the pool = entries x buy-in + rebuys x rebuy
  * price + add-ons x add-on price.
  *
  * Until 2026-12-06 three reports charged the fee again on every rebuy, which
@@ -28,7 +28,7 @@
 
 export const TOURNAMENT_MONEY_COLUMNS =
   'id, name, status, buyin_amount, buyin_fee, rebuy_amount, addon_amount, scheduled_start, actual_start';
-export const TOURNAMENT_ENTRY_MONEY_COLUMNS = 'id, tournament_id, status, rebuy_count, addon_taken, player_id, player_name';
+export const TOURNAMENT_ENTRY_MONEY_COLUMNS = 'id, tournament_id, status, rebuy_count, rebuy_fees, addon_taken, player_id, player_name';
 
 const RAN_STATUSES = ['completed', 'running', 'final_table', 'paused'];
 
@@ -55,7 +55,7 @@ export function tournamentMoney(tournaments, entries) {
     row.entries += 1;
     row.rebuys += rebuys;
     row.addons += e.addon_taken ? 1 : 0;
-    row.fees += fee;
+    row.fees += fee + (Number(e.rebuy_fees) || 0);
     row.prize_pool += buyin + rebuys * rebuyPrice + addon;
   }
 
@@ -80,4 +80,10 @@ export function tournamentMoney(tournaments, entries) {
     events_run: events.filter((t) => RAN_STATUSES.includes(t.status)).length,
     perEvent,
   };
+}
+
+/** Sum actual charges so pre-change rebuys remain fee-free even in mixed events. */
+export function recordedRebuyFees(entries) {
+  return money((entries || []).reduce((sum, e) =>
+    e.status === 'cancelled' ? sum : sum + (Number(e.rebuy_fees) || 0), 0));
 }

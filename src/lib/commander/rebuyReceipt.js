@@ -52,8 +52,8 @@ export function rebuyReceiptFields(saved, base, tournament) {
       entryNumber: id,
     } : {
       startingChips: Number(saved?.chips_added) || 0,
-      buyinAmount: Number(saved?.cost) || 0,
-      buyinFee: 0,
+      buyinAmount: Math.round(((Number(saved?.cost) || 0) - (Number(saved?.rebuy_fee) || 0)) * 100) / 100,
+      buyinFee: Number(saved?.rebuy_fee) || 0,
       dealerAddon: 0,
       entryNumber: `${id}-R${Number(saved?.rebuy_number) || 1}`,
     }),

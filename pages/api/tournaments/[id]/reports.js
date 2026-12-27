@@ -1,3 +1,4 @@
+import { recordedRebuyFees } from '../../../../src/lib/commander/tournamentMoney';
 /**
  * Tournament Reports API
  * GET /api/commander/tournaments/[id]/reports?type=registration|cashier|activity
@@ -112,7 +113,7 @@ async function registrationReport(req, res, tournamentId, staff) {
         const BASE_ENTRY_COLUMNS = `
         id, player_id, player_name, status, table_number, seat_number,
         registration_method, payment_method, cashier_staff_id,
-        rebuy_count, addon_taken, payout_amount, payout_status, paid_at, finish_position,
+        rebuy_count, rebuy_fees, addon_taken, payout_amount, payout_status, paid_at, finish_position,
         registered_at, eliminated_at, current_chips,
         bounties_collected, metadata,
         profiles (id, display_name, avatar_url)`;
@@ -147,7 +148,7 @@ async function registrationReport(req, res, tournamentId, staff) {
         const rebuyAmount = tournament?.rebuy_amount || 0;
         const addonAmount = tournament?.addon_amount || 0;
         let totalBuyins = 0;
-        let houseFees = 0;
+        let houseFees = recordedRebuyFees(nonCancelled);
         const paymentBreakdown = {};
         for (const e of nonCancelled) {
             const due = entryMoneyDue(e, tournament);
@@ -179,7 +180,7 @@ async function registrationReport(req, res, tournamentId, staff) {
                 paymentBreakdown[method].amount = Math.round((paymentBreakdown[method].amount + due) * 100) / 100;
             }
         }
-        const totalRebuyRevenue = totalRebuys * rebuyAmount;
+        const totalRebuyRevenue = Math.round((totalRebuys * rebuyAmount + recordedRebuyFees(nonCancelled)) * 100) / 100;
         const totalAddonRevenue = totalAddons * addonAmount;
         const totalRevenue = Math.round((totalBuyins + totalRebuyRevenue + totalAddonRevenue) * 100) / 100;
         // 2026-08-21 fix: the bounty slice of a bounty/PKO buy-in funds the
@@ -286,7 +287,7 @@ async function cashierReport(req, res, tournamentId, staff) {
                 .from('commander_tournament_entries')
                 .select(`
         id, player_name, registration_method, payment_method, cashier_staff_id, status,
-        rebuy_count, addon_taken, registered_at, metadata,
+        rebuy_count, rebuy_fees, addon_taken, registered_at, metadata,
         profiles (display_name)
       `)
                 .eq('tournament_id', tournamentId),
@@ -387,7 +388,8 @@ async function cashierReport(req, res, tournamentId, staff) {
                 // total_collected so the number reconciles against the entry
                 // drawer; the derivable side totals are exposed separately.
                 rebuy_addon_cash_included: false,
-                rebuy_collected: totalRebuys * (tournament?.rebuy_amount || 0),
+                rebuy_fees: recordedRebuyFees(nonCancelled),
+                rebuy_collected: Math.round((totalRebuys * (tournament?.rebuy_amount || 0) + recordedRebuyFees(nonCancelled)) * 100) / 100,
                 addon_collected: totalAddons * (tournament?.addon_amount || 0)
             }
         });
@@ -427,7 +429,7 @@ async function activityReport(req, res, tournamentId, staff) {
                 .from('commander_tournament_entries')
                 .select(`
         id, player_id, player_name, status, table_number, seat_number,
-        rebuy_count, addon_taken, finish_position, payout_amount,
+        rebuy_count, rebuy_fees, addon_taken, finish_position, payout_amount,
         registered_at, eliminated_at, current_chips,
         profiles (display_name, avatar_url)
       `)

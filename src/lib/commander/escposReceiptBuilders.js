@@ -4,6 +4,7 @@
  * helpers extracted from `src/lib/commander/escposPrinter.js` (P2-04).
  */
 import { capitalizeReceiptLine, capitalizeReceiptText } from './receiptText';
+import { receiptArtwork } from './receiptBrand';
 import { encodeCode128B } from './code128Svg';
 import QRCode from 'qrcode';
 
@@ -99,7 +100,7 @@ export function normalizeReceipt(receipt) {
     ? rawFooter.filter((fl) => fl.toLowerCase() !== copyNorm)
     : rawFooter;
   return {
-    venueLogoUrl: String(r.venueLogoUrl ?? r.venue_logo_url ?? '').trim(),
+    venueLogoUrl: String(receiptArtwork(r.venueLogoUrl || r.venue_logo_url, r.venueName || r.venue_name, r.venue_id) || '').trim(),
     venueName: capitalizeReceiptText(r.venueName ?? r.venue_name ?? '').trim(),
     subtitle: capitalizeReceiptText(r.subtitle ?? '').trim(),
     title: capitalizeReceiptText(r.title ?? '').trim(),

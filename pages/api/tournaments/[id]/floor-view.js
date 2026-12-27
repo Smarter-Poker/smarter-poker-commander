@@ -1,3 +1,4 @@
+import { rebuyPrice } from '../../../../src/lib/commander/rebuyPrice';
 import { buyBackWindows } from '../../../../src/lib/commander/liveTournaments';
 import { dealerStrings } from '../../../../src/lib/commander/dealerStrings';
 import { withChipsIssued } from '../../../../src/lib/commander/chipsIssued';
@@ -795,7 +796,7 @@ export default async function handler(req, res) {
             starting_chips: tournament.starting_chips,
             allows_rebuys: tournament.allows_rebuys,
             // 2026-07-25 audit fix: alias keys kept for clients, sourced from real columns
-            rebuy_cost: tournament.rebuy_amount,
+            rebuy_cost: rebuyPrice(tournament),
             rebuy_amount: tournament.rebuy_amount,
             max_rebuys: tournament.max_rebuys ?? null,
             // Which way a busted player can come back right now (liveTournaments.js).

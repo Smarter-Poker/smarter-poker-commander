@@ -343,6 +343,7 @@ describe('7. contract fields are the same word on both sides', () => {
     const read_ = [];
     for (const file of [
       ...CASHIER_WINDOWS.registration,
+      'src/lib/commander/rebuyPrice.js',
       'src/components/commander/cashier/CashierTournamentCashOutModal.jsx',
       ...CASHIER_WINDOWS.page,
     ]) {

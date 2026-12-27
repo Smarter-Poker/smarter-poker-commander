@@ -3,7 +3,7 @@ import { createClockTickerMotion } from '../../../lib/commander/clockTickerMotio
 import { watchTvMotion } from '../../../lib/commander/tvFrameRate';
 import styles from '../../../../styles/TournamentClockBoard.module.css';
 
-export default function ContinuousClockTicker({ axis, count, manual = false, viewportClass, label, notice, children }) {
+export default function ContinuousClockTicker({ axis, count, repeatShort = false, manual = false, viewportClass, label, notice, children }) {
   const viewport = useRef(null), track = useRef(null), unit = useRef(null), measureRef = useRef(null);
   const motionRef = useRef(null);
   const current = useRef({ count, manual });
@@ -20,9 +20,9 @@ export default function ContinuousClockTicker({ axis, count, manual = false, vie
       const size = parseFloat(getComputedStyle(unit.current)[dimension]);
       const visible = parseFloat(getComputedStyle(viewport.current)[dimension]);
       const distance = size;
-      const enabled = Boolean(size && visible && (axis === 'x' || size - visible > .5) && current.current.count
+      const enabled = Boolean(size && visible && (axis === 'x' || (repeatShort && current.current.count > 1) || size - visible > .5) && current.current.count
         && !current.current.manual && !media.matches);
-      const copies = enabled && axis === 'x' ? Math.max(1, Math.ceil(visible / size)) : 1;
+      const copies = enabled ? Math.max(1, Math.ceil(visible / size)) : 1;
       setRepeat(previous => previous === copies ? previous : copies);
       setScrolling(previous => previous === enabled ? previous : enabled);
       motion.update(distance * copies, enabled);
@@ -35,7 +35,7 @@ export default function ContinuousClockTicker({ axis, count, manual = false, vie
     const unwatch = watchTvMotion();
     measure();
     return () => { measureRef.current = null; observer.disconnect(); unwatch(); media.removeEventListener('change', measure); motion.destroy(); };
-  }, [axis]);
+  }, [axis, repeatShort]);
   useLayoutEffect(() => { motionRef.current?.setPaused(Boolean(notice)); }, [axis, notice]);
   // The observers above see every size change. Measuring on each render (the countdown renders every
   // second) forced a full layout of the board twice a second on the TV.

@@ -1374,6 +1374,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       paymentMethod,
       discount: freerollQualification?.discountApplied,
       voucherValue: seatVoucher?.seat_value,
+      reentry: Boolean(priorEntry),
       dealerBonus: dealerBonusCost,
       tenders: Array.isArray(body?.split_tenders) && body.split_tenders.length > 0 ? body.split_tenders : null,
     });

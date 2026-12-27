@@ -102,7 +102,7 @@ export function entryTotalInvested(tournament, entry) {
   const rebuys = Math.max(0, toNumber(entry?.rebuy_count, 0));
   const addons = entry?.addon_taken ? 1 : 0;
 
-  return money(buyin + fee + (rebuys * rebuyAmount) + (addons * addonAmount));
+  return money(buyin + fee + (Number(entry?.rebuy_fees) || 0) + (rebuys * rebuyAmount) + (addons * addonAmount));
 }
 
 /**

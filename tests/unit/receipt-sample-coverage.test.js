@@ -45,3 +45,26 @@ describe('receipt masthead and sample pack', () => {
     expect(all.map(({ subtitle }) => subtitle)).toHaveLength(new Set(all.map(({ subtitle }) => subtitle)).size);
   });
 });
+
+it('puts only the local monochrome imprint first on JAQK paper, including stale jobs', async () => {
+  const { JAQK_INK } = await import('../../src/lib/commander/jaqkReceiptInk');
+  const { receiptArtwork } = await import('../../src/lib/commander/receiptBrand');
+  const png = Buffer.from(JAQK_INK.split(',')[1], 'base64');
+  expect(png[24]).toBe(1);
+  const start = png.indexOf('PLTE');
+  expect(start).toBeGreaterThan(0);
+  expect([...png.subarray(start + 4, start + 10)].sort()).toEqual([0, 0, 0, 255, 255, 255]);
+  expect(receiptArtwork('/other.jpg', 'Club JAQK', 123)).toBe('/other.jpg');
+  for (const sample of buildCompleteReceiptSamples({ venueName: 'Club JAQK', venueLogoUrl: '/stale.jpg' })) {
+    const html = buildThermalPayloadFallbackHtml(sample);
+    expect(html.split('<img src="')[1].split('"')[0]).toBe(JAQK_INK);
+  }
+  for (const job_type of ['payout','buyin','rebuy','addon','table_break','seat_change']) {
+    const copies = buildThermalReceiptsForJob({ job_type, venue_id: 1996, payload: { receipts: [{
+      venue_name: 'Club JAQK', venue_logo_url: '/stale.jpg', player_name: 'Player',
+      ...(job_type === 'payout' ? { receipt_kind: 'cashier_receipt' } : {}),
+    }] } });
+    expect(copies.length).toBeGreaterThan(0);
+    for (const copy of copies) expect(copy.venueLogoUrl).toBe(JAQK_INK);
+  }
+});

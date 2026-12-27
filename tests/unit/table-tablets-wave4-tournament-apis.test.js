@@ -901,7 +901,7 @@ describe('3. POST /api/tournaments/[id]/entries/[entryId]/runner-request', () =>
       entry_id: ENTRY_CAROL,
       table_number: 3,
       seat_number: 7,
-      amount: 100,
+      amount: 130,
       chips: 20000,
     });
     expect(db.tables.commander_service_requests).toHaveLength(1);

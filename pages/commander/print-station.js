@@ -30,6 +30,7 @@ import {
   FileText, CreditCard, Armchair, TestTube2, Usb, Monitor, Wifi
 } from 'lucide-react';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
+import { receiptArtwork } from '../../src/lib/commander/receiptBrand';
 import { readActiveReceiptVenueBrand } from '../../src/lib/commander/receiptVenueBrand';
 import { getPrintJobRole, isManualCashSeatJob, isExpiredPrintClaim, PREPARED_PRINT_COPY } from '../../src/lib/commander/printDeliveryReview';
 import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
@@ -818,8 +819,8 @@ export default function PrintStation() {
         receipts: loadedReceipts.map((receipt) => ({
           ...receipt,
           venue_name: receipt.venue_name || receipt.venueName || stationVenueName,
-          venue_logo_url: receipt.venue_logo_url || receipt.venueLogoUrl || stationLogo,
-          venueLogoUrl: receipt.venueLogoUrl || receipt.venue_logo_url || stationLogo,
+          venue_logo_url: receiptArtwork(stationLogo || receipt.venue_logo_url || receipt.venueLogoUrl, stationVenueName, loaded.venue_id),
+          venueLogoUrl: receiptArtwork(stationLogo || receipt.venueLogoUrl || receipt.venue_logo_url, stationVenueName, loaded.venue_id),
         })),
       },
     } : loaded;
