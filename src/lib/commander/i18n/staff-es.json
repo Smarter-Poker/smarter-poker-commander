@@ -1,4 +1,8 @@
 {
+  "Invalid Payout Code": "Código De Pago No Válido",
+  "No Recorded Payout Matches This Receipt": "Ningún Pago Registrado Coincide Con Este Recibo",
+  "Scanned Payout": "Pago Escaneado",
+  "Close The Open Transaction Before Scanning A Payout": "Cierre La Transacción Abierta Antes De Escanear Un Pago",
   "Before Fee ($": "Antes de la comisión ($",
   "A Print Job": "Un Trabajo De Impresión",
   "Ahead In Line": "Antes En La Fila",

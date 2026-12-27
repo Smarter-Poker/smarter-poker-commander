@@ -441,7 +441,7 @@ export default function TDPayouts() {
                 const ref = readPayoutCode(parsed.raw || parsed.code);
                 const match = ref && ref.tournamentId === tournamentId && (cageRowsRef.current || []).find(row =>
                     String(row.entry_id) === ref.entryId && !row.projected && Number(row.amount) > 0);
-                if (!match || document.querySelector('[role="dialog"]')) {
+                if (!match || document.querySelector('[data-satin-dialog], [aria-modal="true"], dialog[open]')) {
                     playScanTone('alert');
                     setToast({ type: 'error', text: match ? 'Close The Open Sheet First' : 'No Recorded Payout Matches This Receipt In This Tournament' });
                     return;
