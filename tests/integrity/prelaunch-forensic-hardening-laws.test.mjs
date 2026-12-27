@@ -257,7 +257,7 @@ test('LAW-RC08: Responsible Gaming permanent exclusions, 24h unified spending-li
   assert.match(mig, /fn_policy_function_grant_gaps/);
 });
 
-test('LAW-RC09: Repo-wide JSON-LD <script> escape, non-/commander/* CSP headers, offlineQueue secret scrubbing, errorMonitoring redaction, and homeGameLocation confirmed-RSVP shield', () => {
+test('LAW-RC09: Repo-wide JSON-LD <script> escape, non-/commander/* CSP headers, offlineQueue secret scrubbing, errorMonitoring redaction, and homeGameLocation host-only shield', () => {
   // Scan EVERY file in pages/, src/, and vendor/ rendering application/ld+json
   const dirs = [join(ROOT, 'pages'), join(ROOT, 'src'), join(ROOT, 'vendor/commander-shared/src')];
   let checkedJsonLdFiles = 0;
@@ -291,5 +291,6 @@ test('LAW-RC09: Repo-wide JSON-LD <script> escape, non-/commander/* CSP headers,
   assert.match(errorMon, /sanitizeErrorRequestContext/);
 
   const homeLoc = read('src/lib/commander/homeGameLocation.js');
-  assert.match(homeLoc, /is_confirmed/);
+  assert.match(homeLoc, /String\(event\.host_id\) === String\(userId\)/);
+  assert.doesNotMatch(homeLoc, /is_confirmed|address_visible_to/);
 });

@@ -1274,7 +1274,7 @@ describe('M-10..M-16, L-02, L-04, L-05: Floor, Dealers, Tablets & Waitlist Harde
 // ─── GROUP 3: H-34..H-36, M-03, M-24..M-26, A5, B4 ──────────────────────────
 
 describe('H-34 & M-24: Home Games Address Shield, Waitlist Promotion & Private Group Protections', () => {
-  it('defaults address_visible_to to approved and requires response === yes && is_confirmed === true even under rsvp', () => {
+  it('no guest confirmation unlocks the address', () => {
     const baseEvent = {
       id: 'ev-1',
       host_id: USER_1,
@@ -1285,13 +1285,13 @@ describe('H-34 & M-24: Home Games Address Shield, Waitlist Promotion & Private G
 
     // Unset address_visible_to -> defaults to 'approved'
     expect(mayReadHomeGameAddress(baseEvent, USER_2, { response: 'yes', is_confirmed: false })).toBe(false);
-    expect(mayReadHomeGameAddress(baseEvent, USER_2, { response: 'yes', is_confirmed: true })).toBe(true);
+    expect(mayReadHomeGameAddress(baseEvent, USER_2, { response: 'yes', is_confirmed: true })).toBe(false);
 
     // Explicit 'rsvp' STILL requires is_confirmed === true!
     const rsvpEvent = { ...baseEvent, address_visible_to: 'rsvp' };
     expect(mayReadHomeGameAddress(rsvpEvent, USER_2, { response: 'yes', is_confirmed: false })).toBe(false);
     expect(mayReadHomeGameAddress(rsvpEvent, USER_2, { response: 'maybe', is_confirmed: true })).toBe(false);
-    expect(mayReadHomeGameAddress(rsvpEvent, USER_2, { response: 'yes', is_confirmed: true })).toBe(true);
+    expect(mayReadHomeGameAddress(rsvpEvent, USER_2, { response: 'yes', is_confirmed: true })).toBe(false);
 
     const scrubbed = homeGameForViewer(rsvpEvent, USER_2, { response: 'yes', is_confirmed: false });
     expect(scrubbed.address).toBeNull();

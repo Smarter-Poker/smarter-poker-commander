@@ -48,8 +48,11 @@ describe('home-game groups and events', () => {
     expect(route).toMatch(/filter\(u => isHttpUrl\(u\)\)/);
     expect(route).toMatch(/!isHttpUrl\(video_url\)/);
   });
-  it('a self RSVP sees the address only when approved (yes and confirmed)', () => {
-    expect(src('pages/api/home-games/rsvps/[id].js')).toMatch(/isSelf && rsvp\.is_confirmed === true && rsvp\.response === 'yes'/);
+  it('only the event host sees the address on RSVP reads and no approval DM includes it', () => {
+    const route = src('pages/api/home-games/rsvps/[id].js');
+    expect(route).toContain('const viewerEvent = isEventHost ? event : { ...event, address: null');
+    expect(route).not.toContain('${event.address}');
+    expect(route).toContain('contact me directly');
   });
 });
 

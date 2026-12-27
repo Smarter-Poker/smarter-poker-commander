@@ -60,10 +60,10 @@ describe('POST /api/home-games/approve-rsvp honours the seat cap', () => {
     expect(harness.db.tables.commander_home_rsvps[2].response).toBe('waitlist');
     expect(JSON.stringify(res.body)).not.toMatch(/—/);
   });
-  it('allowed: approving into the last seat works and unlocks the address', async () => {
+  it('allowed: approving into the last seat works without unlocking the address', async () => {
     const res = await call(approveRsvp, { method: 'POST', headers: auth('tok-host'), body: { rsvp_id: R(3), action: 'approve' } });
     expect(res.statusCode).toBe(200);
-    expect(res.body.data.address_unlocked_for_guest).toBe(true);
+    expect(res.body.data.address_unlocked_for_guest).toBe(false);
     expect(res.body.message).not.toMatch(/—/);
   });
 });

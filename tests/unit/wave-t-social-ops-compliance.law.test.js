@@ -652,7 +652,7 @@ describe('Wave T.5 — Table Balance, Dealer Rotation, W-2G/Title 31, Room Intel
     expect(intel.velocity.tables_opened_per_day).toBe(0.5);
   });
 
-  it('applyHomeGameAddressShield unlocks exact address & gate notes ONLY for approved RSVPs or host', () => {
+  it('applyHomeGameAddressShield unlocks exact address & gate notes only for the host', () => {
     const game = {
       id: 'hg-1',
       title: 'Friday Night 1/2',
@@ -676,9 +676,10 @@ describe('Wave T.5 — Table Balance, Dealer Rotation, W-2G/Title 31, Room Intel
     expect(declinedView.address).toBeNull();
 
     const approvedView = applyHomeGameAddressShield(game, { response: 'yes', is_confirmed: true });
-    expect(approvedView.address_unlocked).toBe(true);
-    expect(approvedView.address).toBe('1234 Secret Oak Ln, Austin TX');
-    expect(approvedView.location_notes).toBe('Gate code #4499');
+    expect(approvedView.address_unlocked).toBe(false);
+    expect(approvedView.address).toBeNull();
+    expect(approvedView.location_notes).toBeNull();
+    expect(approvedView.notes_for_attendees).toBeNull();
 
     const hostView = applyHomeGameAddressShield(game, null, { isHost: true });
     expect(hostView.address_unlocked).toBe(true);

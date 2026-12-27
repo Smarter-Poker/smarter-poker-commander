@@ -72,20 +72,20 @@ describe('GET /api/home-games/events (list)', () => {
   it('restricted: a yes RSVP the host has not confirmed is not sent the location of an approved-only game', async () => {
     const res = await list('yes');
     hidden(fromList(res, 'ev-approved'));
-    shown(fromList(res, 'ev-rsvp'));
+    hidden(fromList(res, 'ev-rsvp'));
   });
 
   it('restricted: a group admin who is not attending is not sent the address', async () => {
     const res = await list('admin');
     const e = fromList(res, 'ev-rsvp');
     expect(e.address).toBeNull();
-    expect(e.location_notes).toBe(GATE);
+    expect(e.location_notes).toBeNull();
   });
 
-  it('allowed: the host, a confirmed guest and an everyone-in-the-group game still show the location', async () => {
+  it('only the host sees the location, even on legacy all-member games', async () => {
     shown(fromList(await list('host'), 'ev-approved'));
-    shown(fromList(await list('confirmed'), 'ev-approved'));
-    shown(fromList(await list('member'), 'ev-all'));
+    hidden(fromList(await list('confirmed'), 'ev-approved'));
+    hidden(fromList(await list('member'), 'ev-all'));
   });
 
   it('unchanged: the list carries the caller\'s own reply and not the RSVP list', async () => {
@@ -115,9 +115,9 @@ describe('GET /api/home-games/events/[id] (event page)', () => {
     hidden((await detail('yes', 'ev-approved')).body.event);
   });
 
-  it('allowed: a yes RSVP, a confirmed guest and the host still read the location', async () => {
-    shown((await detail('yes', 'ev-rsvp')).body.event);
-    shown((await detail('confirmed', 'ev-approved')).body.event);
+  it('only the host sees the location after confirmation', async () => {
+    hidden((await detail('yes', 'ev-rsvp')).body.event);
+    hidden((await detail('confirmed', 'ev-approved')).body.event);
     shown((await detail('host', 'ev-approved')).body.event);
   });
 

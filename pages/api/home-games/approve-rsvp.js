@@ -4,10 +4,7 @@
  *
  * Host-authenticated handler to approve or decline a player's home-game RSVP
  * (`commander_home_rsvps.is_confirmed` + `response`), enforcing the exact-address
- * privacy shield so exact street address and gate/location notes are ONLY
- * unlocked for approved/confirmed RSVPs (or the host).
- *
- * Auth: USER (`guardUser` + strict host/group-owner/admin authorization check)
+ * privacy shield. Guests contact the host for arrival details.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardUser } from '../../../src/lib/commander/auth';
@@ -32,15 +29,11 @@ function getSupabase() {
 
 /**
  * Pure Home-Game Exact-Address Privacy Shield.
- * Exact `address`, `location_notes`, and `notes_for_attendees` are ONLY returned
- * when `isHost` is true OR the RSVP is explicitly approved (`is_confirmed === true`
- * and `response === 'yes'`). Otherwise they are stripped and only approximate
- * neighborhood / fuzzy coordinates are exposed.
+ * No attendance state grants access to private arrival details.
  */
 export function applyHomeGameAddressShield(game, rsvp, { isHost = false } = {}) {
   if (!game || typeof game !== 'object') return null;
-  const isApprovedRsvp = Boolean(rsvp?.is_confirmed === true && String(rsvp?.response || '').toLowerCase() === 'yes');
-  const addressUnlocked = Boolean(isHost || isApprovedRsvp);
+  const addressUnlocked = Boolean(isHost);
 
   return {
     id: game.id,
@@ -277,7 +270,7 @@ export default async function handler(req, res) {
         address_unlocked_for_guest: guestGameView.address_unlocked,
       },
       message: isApproving
-        ? 'Guest Seat Approved. Exact Address Unlocked For Player'
+        ? 'Guest Seat Approved. Contact The Host For The Address'
         : 'Guest Seat Request Declined. Address Remains Shielded',
     });
   } catch (err) {
