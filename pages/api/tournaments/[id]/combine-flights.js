@@ -16,6 +16,9 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { isLiveEntryIdentityConflict } from '../../../../src/lib/commander/liveEntryIdentity';
+import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
+import { seatMovePatch } from '../../../../src/lib/commander/seatMovePatch';
+import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
 import { collectedPrizePool, bountyPortionPerEntry } from './payout';
 
@@ -449,9 +452,9 @@ export default async function handler(req, res) {
         const { rows: day2LiveRows } = await readAllPages(
           () => sb
             .from('commander_tournament_entries')
-            .select('id, status, table_number, seat_number')
+            .select('id, status, table_number, seat_number, metadata')
             .eq('tournament_id', day2Id)
-            .in('status', ['registered', 'seated', 'active', 'bagged']),
+            .in('status', LIVE_ENTRY_STATUSES),
           { maxRows: 50000 }
         );
         const occupied = new Set(
@@ -478,14 +481,18 @@ export default async function handler(req, res) {
           const chair = openChairs[idx];
           const { error: seatErr } = await sb
             .from('commander_tournament_entries')
-            .update({
-              table_number: chair.table_number,
-              seat_number: chair.seat_number,
-              status: 'seated',
-            })
+            .update(seatMovePatch(row, { table: chair.table_number, seat: chair.seat_number }, { actor: staff.id, newChair: true }))
             .eq('id', row.id)
             .eq('tournament_id', day2Id);
           if (!seatErr) reseededSeats += 1;
+        }
+        if (reseededSeats > 0) {
+          broadcastTableSync({
+            venueId: day2.venue_id,
+            tournamentId: day2Id,
+            tableNumber: null,
+            reason: 'flights_combined_into_day2',
+          });
         }
       }
     }

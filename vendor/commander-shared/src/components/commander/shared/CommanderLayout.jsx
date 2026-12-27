@@ -591,7 +591,7 @@ export default function CommanderLayout({
 
   // Cross-tab logout & override-end synchronization (BroadcastChannel + localStorage fallback).
   useEffect(() => {
-    return subscribeAuthSyncEvents((evt) => {
+    const unsub = subscribeAuthSyncEvents((evt) => {
       if (evt?.type === 'logout') {
         if (signingOutRef.current) return;
         signingOutRef.current = true;
@@ -615,6 +615,7 @@ export default function CommanderLayout({
         window.location.reload();
       }
     });
+    return () => { if (typeof unsub === "function") unsub(); };
   }, []);
 
   // The override ends on time even if nobody touches the screen: drop it,

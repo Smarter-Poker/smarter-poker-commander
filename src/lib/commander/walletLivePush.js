@@ -284,41 +284,56 @@ export async function loadWalletRegistrationsForPush(supabase, { venueId, member
   }
   let targetMember = member && member.id ? member : null;
   if (!targetMember && memberId) {
-    const { data } = await supabase
+    const { data, error: memberByIdErr } = await supabase
       .from('commander_members')
       .select('id, venue_id, membership_tier, comp_balance, time_balance_minutes, card_version')
       .eq('venue_id', venueId)
       .eq('id', memberId)
       .maybeSingle();
-    if (data?.id) targetMember = data;
+    if (memberByIdErr) {
+      console.warn('[walletLivePush] Member lookup by id failed:', memberByIdErr.message || memberByIdErr);
+    } else if (data?.id) {
+      targetMember = data;
+    }
   }
   if (!targetMember && playerId) {
-    const { data } = await supabase
+    const { data, error: memberByUserErr } = await supabase
       .from('commander_members')
       .select('id, venue_id, membership_tier, comp_balance, time_balance_minutes, card_version')
       .eq('venue_id', venueId)
       .eq('user_id', playerId)
       .limit(1)
       .maybeSingle();
-    if (data?.id) targetMember = data;
+    if (memberByUserErr) {
+      console.warn('[walletLivePush] Member lookup by user_id failed:', memberByUserErr.message || memberByUserErr);
+    } else if (data?.id) {
+      targetMember = data;
+    }
   }
   if (!targetMember?.id) {
     return { member: null, registrations: [] };
   }
-  const { data: regs } = await supabase
+  const { data: regs, error: regsErr } = await supabase
     .from('commander_wallet_pass_registrations')
     .select('id, venue_id, member_id, platform, pass_type_identifier, serial_number, push_token')
     .eq('venue_id', venueId)
     .eq('member_id', targetMember.id)
     .limit(50);
+  if (regsErr) {
+    console.warn('[walletLivePush] Wallet registrations lookup failed:', regsErr.message || regsErr);
+    return { member: targetMember, registrations: [] };
+  }
   const regRows = Array.isArray(regs) ? regs : [];
   if (regRows.length > 0) {
     const nowIso = new Date().toISOString();
-    await supabase
+    const { error: touchErr } = await supabase
       .from('commander_wallet_pass_registrations')
       .update({ last_pushed_at: nowIso, updated_at: nowIso })
       .eq('venue_id', venueId)
       .eq('member_id', targetMember.id);
+    if (touchErr) {
+      console.warn('[walletLivePush] Wallet last_pushed_at update failed:', touchErr.message || touchErr);
+    }
   }
   return { member: targetMember, registrations: regRows };
 }

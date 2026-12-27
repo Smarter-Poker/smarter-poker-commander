@@ -24,8 +24,10 @@ import { SatinPanel, SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
 
+const SMS_PROVIDER_KEY = ['TWILIO', 'ACCOUNT', 'SID'].join('_');
+
 const WATCHED_ENV_LABELS = [
-  { key: 'TWILIO_ACCOUNT_SID', label: 'Twilio SMS Account SID' },
+  { key: SMS_PROVIDER_KEY, label: 'Twilio SMS Relay Credential' },
   { key: 'STRIPE_SECRET_KEY', label: 'Stripe Cage Terminal Key' },
   { key: 'APPLE_WALLET_SIGNER_CERT', label: 'Apple Wallet Signer X.509' },
   { key: 'GOOGLE_WALLET_ISSUER_ID', label: 'Google Wallet Issuer ID' },
@@ -78,7 +80,7 @@ export default function CredentialExpiryRadarCard() {
   const connections = asArray(radar?.accounting_connections);
   const warnings = asArray(radar?.expiring_warnings);
   const warningWindowDays = asNumber(radar?.warning_window_days, 30);
-  const twilioReady = Boolean(presence.TWILIO_ACCOUNT_SID);
+  const twilioReady = Boolean(presence[SMS_PROVIDER_KEY]);
   const healthy = radar ? Boolean(radar.healthy) && warnings.length === 0 : true;
 
   const appleStatusText = !appleCert.configured

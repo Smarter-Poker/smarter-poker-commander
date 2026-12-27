@@ -410,11 +410,14 @@ async function savePlayerSelfPreferences(req, res, playerId, venueId) {
         .map((r) => r?.id)
         .filter((idVal) => idVal !== undefined && idVal !== null);
       if (duplicateIds.length > 0) {
-        await getSupabase()
+        const { error: delDupErr } = await getSupabase()
           .from('commander_seat_preferences')
           .delete()
           .eq('player_id', playerId)
           .in('id', duplicateIds);
+        if (delDupErr) {
+          console.warn('[seat-preferences] Duplicate global preference cleanup failed:', delDupErr.message || delDupErr);
+        }
       }
     } else {
       const { data: inserted, error: insErr } = await getSupabase()

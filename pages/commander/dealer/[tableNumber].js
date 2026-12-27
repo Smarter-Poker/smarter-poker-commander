@@ -6328,15 +6328,41 @@ export default function DealerTablet() {
 
         {/* OVERNIGHT DIM / BURN-IN OVERLAY */}
         {!isPreview && kioskDimmed && !revokedState.revoked && (
-          <DealerTabletSecondaryModals
-            section="kiosk_dim"
-            clubName={clubName}
-            tableNumber={tableNumber}
-            timerNowMs={timerNowMs}
-            nextTournament={nextTournament}
-            dimDriftOffset={dimDriftOffset}
-            wakeKioskDim={wakeKioskDim}
-          />
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label="Wake Dimmed Dealer Tablet"
+            data-testid="dealer-kiosk-dim-overlay"
+            data-dark-surface="true"
+            onClick={wakeKioskDim}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') wakeKioskDim(); }}
+            style={{
+              position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 55,
+              background: 'rgba(4,13,24,0.96)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              cursor: 'pointer',
+            }}
+          >
+            <div style={{
+              transform: `translate(${dimDriftOffset.x}px, ${dimDriftOffset.y}px)`,
+              transition: 'transform 1.2s ease-in-out',
+              textAlign: 'center',
+              padding: 24,
+            }}>
+              <p className="text-xs font-bold uppercase tracking-widest text-[#9FB3C8]">
+                {clubName || 'Poker Room'} · Table {tableNumber}
+              </p>
+              <p className="text-5xl font-mono font-black text-[#BDD0E2] mt-2">
+                {timerNowMs ? new Date(timerNowMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '--:--'}
+              </p>
+              {nextTournament && (
+                <p className="text-sm font-bold text-[#BDD0E2] mt-4">
+                  Next Event: {nextTournament.name || 'Tournament'}
+                </p>
+              )}
+              <p className="text-xs text-[#93A9C0] mt-4">Tap Anywhere To Wake Display</p>
+            </div>
+          </div>
         )}
 
         {/* FLASHING PING IDENTIFY MODAL */}

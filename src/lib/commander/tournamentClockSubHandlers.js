@@ -2809,27 +2809,23 @@ export async function pushBlindsToTournamentTables({ sb, tournamentId, blindStru
   const bigBlind = newLevel.big_blind || 0;
   const stakesStr = `${smallBlind}/${bigBlind}` + (newLevel.ante ? ` (${newLevel.ante}a)` : '');
 
-  noteWrite(
-    await sb
-      .from('commander_tables')
-      .update({ stakes: stakesStr })
-      .eq('tournament_id', tournamentId)
-      .or('status.is.null,status.neq.maintenance'),
-    'tournaments/[id]/clock:commander_tables.update'
-  );
+  const tablesWriteRes = await sb
+    .from('commander_tables')
+    .update({ stakes: stakesStr })
+    .eq('tournament_id', tournamentId)
+    .or('status.is.null,status.neq.maintenance');
+  noteWrite(tablesWriteRes, 'tournaments/[id]/clock:commander_tables.update');
 
-  noteWrite(
-    await sb
-      .from('tables')
-      .update({
-        small_blind: smallBlind,
-        big_blind: bigBlind,
-        stakes: stakesStr,
-      })
-      .eq('tournament_id', tournamentId)
-      .neq('status', 'closed'),
-    'tournaments/[id]/clock:tables.update'
-  );
+  const legacyTablesWriteRes = await sb
+    .from('tables')
+    .update({
+      small_blind: smallBlind,
+      big_blind: bigBlind,
+      stakes: stakesStr,
+    })
+    .eq('tournament_id', tournamentId)
+    .neq('status', 'closed');
+  noteWrite(legacyTablesWriteRes, 'tournaments/[id]/clock:tables.update');
 }
 
 /** Persist 30-second Undo snapshot and Clock Audit Log entry on clock mutations and `undo_last`. */
