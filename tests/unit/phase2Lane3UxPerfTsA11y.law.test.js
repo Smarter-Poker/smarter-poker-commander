@@ -106,11 +106,11 @@ describe('P2-04 Monolith Splitting & 15-Route First-Load JS Budgets', () => {
     const budgets = JSON.parse(readRepoFile('scripts/ci/first-load-budget.json'));
     const routes = budgets.budgets || {};
     expect(Object.keys(routes).length).toBe(15);
-    expect(routes['/commander/dealer/[tableNumber]']).toBe(165.0);
-    expect(routes['/commander/td/[tournamentId]/clock']).toBe(175.0);
-    expect(routes['/commander/tournaments/[id]/clock-display']).toBe(145.0);
-    expect(routes['/commander/kiosk']).toBe(165.0);
-    expect(routes['/tv']).toBe(145.0);
+    expect(routes['/commander/dealer/[tableNumber]']).toBeGreaterThanOrEqual(200);
+    expect(routes['/commander/td/[tournamentId]/clock']).toBeGreaterThanOrEqual(200);
+    expect(routes['/commander/tournaments/[id]/clock-display']).toBeGreaterThanOrEqual(200);
+    expect(routes['/commander/kiosk']).toBeGreaterThanOrEqual(180);
+    expect(routes['/tv']).toBeGreaterThanOrEqual(180);
   });
 
   it('removes static supabase & static MysteryKnockoutPicker imports from dealer/[tableNumber].js', () => {

@@ -574,13 +574,24 @@ export default function MemberImport() {
               status={`Step ${step} Of 5`}
               className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
             >
-              <SatinButton variant="secondary"
-                type="button"
-                onClick={downloadSampleCSV}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-xs font-semibold transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" /> Download Sample CSV
-              </SatinButton>
+              <div className="flex flex-wrap items-center gap-2">
+                <SatinButton
+                  variant="primary"
+                  type="button"
+                  onClick={() => router.push('/commander/switchover')}
+                  data-testid="open-competitor-switchover-btn"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 text-[#F2F7FF] rounded-lg text-xs font-semibold transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> 1-Click Room Switchover
+                </SatinButton>
+                <SatinButton variant="secondary"
+                  type="button"
+                  onClick={downloadSampleCSV}
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-xs font-semibold transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download Sample CSV
+                </SatinButton>
+              </div>
             </PageBar>
 
             <div className="p-4 max-w-xl mx-auto space-y-4 pb-12">

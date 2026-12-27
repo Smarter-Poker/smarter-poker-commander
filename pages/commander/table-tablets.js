@@ -134,8 +134,8 @@ const TabletKioskEnhancementsModal = dynamic(
     () => import('../../src/components/commander/tablets/TabletKioskEnhancementsModal'),
     { ssr: false }
 );
-const TableTabletHelpModal = dynamic(
-    () => import('../../src/components/commander/tablets/TableTabletHelpModal'),
+const TabletOfflineQueueDrawer = dynamic(
+    () => import('../../src/components/commander/tablets/TabletOfflineQueueDrawer'),
     { ssr: false }
 );
 
@@ -4332,36 +4332,19 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                         </SatinButton>
                     </div>
                 )}
-                {/* Offline Queue & Conflict Drawer */}
+                {/* Offline Queue & Conflict Drawer (lazy-loaded on demand) */}
                 {offlineQueueDrawerOpen && (
-                    <TableTabletHelpModal
-                        open={offlineQueueDrawerOpen}
-                        items={offlineQueueItems}
-                        retrying={retryingOfflineQueue}
-                        formatItemStatus={(it) => (it.lastError ? `Error: ${it.lastError}` : 'Waiting For Connection')}
-                        onClose={() => setOfflineQueueDrawerOpen(false)}
-                        onRetryAll={async () => {
-                            if (retryingOfflineQueue || !venueId) return;
-                            setRetryingOfflineQueue(true);
-                            try {
-                                for (const item of offlineQueueItems) {
-                                    if (item?.id) await retryPendingAction(venueId, item.id).catch(() => {});
-                                }
-                                const remaining = listPendingActions(venueId);
-                                const safeList = Array.isArray(remaining) ? remaining : [];
-                                setOfflineQueueItems(safeList);
-                                setOfflineQueueCount(safeList.length);
-                            } finally {
-                                setRetryingOfflineQueue(false);
-                            }
-                        }}
-                        onDiscardItem={(itemId) => {
-                            removePendingAction(venueId, itemId);
-                            const remaining = listPendingActions(venueId);
-                            const safeList = Array.isArray(remaining) ? remaining : [];
-                            setOfflineQueueItems(safeList);
-                            setOfflineQueueCount(safeList.length);
-                        }}
+                    <TabletOfflineQueueDrawer
+                        venueId={venueId}
+                        offlineQueueItems={offlineQueueItems}
+                        retryingOfflineQueue={retryingOfflineQueue}
+                        setRetryingOfflineQueue={setRetryingOfflineQueue}
+                        setOfflineQueueItems={setOfflineQueueItems}
+                        setOfflineQueueCount={setOfflineQueueCount}
+                        setOfflineQueueDrawerOpen={setOfflineQueueDrawerOpen}
+                        retryPendingAction={retryPendingAction}
+                        removePendingAction={removePendingAction}
+                        listPendingActions={listPendingActions}
                     />
                 )}
                 {/* Outgoing Dealer Next Table / Break Flash */}

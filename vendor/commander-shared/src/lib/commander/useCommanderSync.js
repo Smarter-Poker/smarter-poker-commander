@@ -57,6 +57,16 @@ function ensureSupabaseClient() {
 import { broadcastSync, listenBroadcast } from '../broadcastSync';
 import useAdaptivePoll from '../../hooks/useAdaptivePoll';
 
+let muxLoader = null;
+function loadMultiplexerFactory() {
+    if (!muxLoader) {
+        muxLoader = import('./realtimeTabMultiplexer')
+            .then((m) => m.createRealtimeTabMultiplexer || null)
+            .catch(() => { muxLoader = null; return null; });
+    }
+    return muxLoader;
+}
+
 // ─── Constants ─────────────────────────────────────────────────
 const CHANNEL_NAME = 'commander-sync';
 const THROTTLE_MS = 500;       // Max 1 refetch per 500ms per hook instance
@@ -139,8 +149,52 @@ const ALL_SUPABASE_TABLES = Object.keys(TABLE_TO_ENTITY || {});
 // instances in the same browser tab. Creates on first subscriber,
 // destroys when last subscriber leaves.
 const channelManager = {
-    // venueId → { channel, subscribers: Set<callback>, tables: Set<string>, reconnects: number }
+    // venueId → { channel, subscribers: Set<callback>, tables: Set<string>, upstreamTables: Set<string>|null, reconnects: number }
     venues: {},
+    _mux: null,
+    _muxLoading: null,
+
+    _ensureMuxAsync() {
+        if (this._mux) return Promise.resolve(this._mux);
+        if (this._muxLoading) return this._muxLoading;
+        this._muxLoading = loadMultiplexerFactory().then((factory) => {
+            this._muxLoading = null;
+            if (!factory) return null;
+            if (this._mux) return this._mux;
+            this._mux = factory({
+                tabId: TAB_ID,
+                onLeaderConnect: (venueKey, unionTables) => {
+                    const entry = this.venues[venueKey];
+                    if (!entry) return;
+                    entry.upstreamTables = new Set(unionTables);
+                    ensureSupabaseClient();
+                    this._connect(venueKey);
+                },
+                onLeaderDisconnect: (venueKey) => {
+                    const entry = this.venues[venueKey];
+                    if (entry) entry.upstreamTables = null;
+                    this._disconnect(venueKey);
+                },
+                onRemoteEntityEvent: (venueKey, entity, _table, lastEventAt) => {
+                    const entry = this.venues[venueKey];
+                    if (!entry) return;
+                    entry.lastEventAt = lastEventAt || Date.now();
+                    entry.subscribers.forEach(cb => {
+                        try { cb(entity); } catch { /* ignore */ }
+                    });
+                },
+                onRemoteStatus: (venueKey, state) => {
+                    const entry = this.venues[venueKey];
+                    if (!entry) return;
+                    entry.status = state?.status || null;
+                    entry.lastEventAt = Number(state?.lastEventAt) || 0;
+                    this._notifyWatchers(venueKey);
+                },
+            });
+            return this._mux;
+        });
+        return this._muxLoading;
+    },
 
     /**
      * Register a subscriber for a venue.
@@ -150,8 +204,6 @@ const channelManager = {
      */
     subscribe(venueId, tables, callback) {
         const key = String(venueId);
-        // Start loading the client now; _connect waits for it.
-        ensureSupabaseClient();
 
         if (!this.venues[key]) {
             // First subscriber for this venue - create the entry
@@ -162,6 +214,7 @@ const channelManager = {
                 // screen can render Live vs Reconnecting without re-fetching.
                 watchers: new Set(),
                 tables: new Set(tables),
+                upstreamTables: null,
                 reconnects: 0,
                 reconnectTimer: null,
                 status: null,
@@ -171,7 +224,12 @@ const channelManager = {
                 lastEventAt: 0,
             };
             this.venues[key].subscribers.add(callback);
-            this._connect(key);
+            this._ensureMuxAsync().then((mux) => {
+                const cur = this.venues[key];
+                if (!cur) return;
+                if (mux) mux.joinVenue(key, Array.from(cur.tables));
+                else { ensureSupabaseClient(); this._connect(key); }
+            });
         } else {
             const entry = this.venues[key];
             entry.subscribers.add(callback);
@@ -180,8 +238,12 @@ const channelManager = {
             const hadAllTables = tables.every(t => entry.tables.has(t));
             if (!hadAllTables) {
                 tables.forEach(t => entry.tables.add(t));
-                // Reconnect with expanded table set
-                this._connect(key);
+                this._ensureMuxAsync().then((mux) => {
+                    const cur = this.venues[key];
+                    if (!cur) return;
+                    if (mux) mux.joinVenue(key, Array.from(cur.tables));
+                    else this._connect(key);
+                });
             }
         }
     },
@@ -204,6 +266,7 @@ const channelManager = {
                 clearTimeout(entry.reconnectTimer);
                 entry.reconnectTimer = null;
             }
+            this._mux?.leaveVenue(key);
             this._disconnect(key);
             delete this.venues[key];
         }
@@ -240,6 +303,7 @@ const channelManager = {
                 clearTimeout(entry.reconnectTimer);
                 entry.reconnectTimer = null;
             }
+            this._mux?.leaveVenue(key);
             this._disconnect(key);
             delete this.venues[key];
         }
@@ -278,6 +342,10 @@ const channelManager = {
         const entry = this.venues[key];
         if (!entry || (entry.subscribers.size === 0 && entry.watchers.size === 0)) return;
         if (entry.status === 'SUBSCRIBED') return;
+        if (this._mux && this._mux.getVenueRole(key) === 'follower') {
+            this._mux.joinVenue(key, Array.from(entry.tables));
+            return;
+        }
         if (entry.reconnectTimer) {
             clearTimeout(entry.reconnectTimer);
             entry.reconnectTimer = null;
@@ -288,6 +356,9 @@ const channelManager = {
 
     /** @private Connect/reconnect the Supabase channel for a venue */
     _connect(venueKey) {
+        if (this._mux && this._mux.getVenueRole(venueKey) === 'follower') {
+            return;
+        }
         const client = supabaseClient;
         if (!client) {
             ensureSupabaseClient().then((c) => {
@@ -306,8 +377,11 @@ const channelManager = {
         }
 
         const channel = client.channel(`commander-sync:${venueKey}:${Date.now()}`);
+        const subscribedTables = entry.upstreamTables && entry.upstreamTables.size > 0
+            ? entry.upstreamTables
+            : entry.tables;
 
-        entry.tables.forEach(table => {
+        subscribedTables.forEach(table => {
             channel.on(
                 'postgres_changes',
                 {
@@ -322,6 +396,7 @@ const channelManager = {
                     entry.lastEventAt = Date.now();
                     // Map Supabase table name to entity name
                     const entity = TABLE_TO_ENTITY[table] || table;
+                    this._mux?.publishLeaderEntityEvent(venueKey, entity, table, entry.lastEventAt);
                     // Notify ALL subscribers (each does its own entity filtering)
                     entry.subscribers.forEach(cb => {
                         try { cb(entity); } catch { /* subscriber error - don't break others */ }
@@ -334,12 +409,14 @@ const channelManager = {
             entry.status = status;
             if (status === 'SUBSCRIBED') {
                 entry.reconnects = 0;
+                this._mux?.publishLeaderStatus(venueKey, status, entry.lastEventAt);
                 this._notifyWatchers(venueKey);
             } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
                 // A dead channel is an unproven channel: drop the trust so any
                 // adaptive poll attached to this venue returns to its fast tier
                 // on the next supervisor tick.
                 entry.lastEventAt = 0;
+                this._mux?.publishLeaderStatus(venueKey, status, 0);
                 this._notifyWatchers(venueKey);
                 // 2026-07-27 audit fix: this previously stopped retrying after 5
                 // attempts (~45s) and never resumed, because `reconnects` only

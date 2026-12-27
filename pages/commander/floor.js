@@ -69,6 +69,10 @@ const RoomIntegritySelfAuditPanel = dynamic(
   () => import('../../src/components/commander/shared/RoomIntegritySelfAuditPanel'),
   { ssr: false }
 );
+const FloorPitIntegrityPanel = dynamic(
+  () => import('../../src/components/commander/floor/FloorPitIntegrityPanel'),
+  { ssr: false }
+);
 
 const STATUS_CONFIG = {
   in_use: { color: '#F2F7FF', glow: '0 0 12px rgba(16, 84, 174,0.45)', label: 'Active' },
@@ -1525,6 +1529,9 @@ export default function FloorMap() {
         {venueId && !editMode && (
           <div style={{ maxWidth: 1200, margin: '8px auto 0', padding: '0 16px', width: '100%' }}>
             <FloorCustodyAndBillCounterPanel venueId={venueId} onNotify={setToast} />
+            <div style={{ marginTop: 8 }}>
+              <FloorPitIntegrityPanel venueId={venueId} onNotify={setToast} />
+            </div>
           </div>
         )}
 

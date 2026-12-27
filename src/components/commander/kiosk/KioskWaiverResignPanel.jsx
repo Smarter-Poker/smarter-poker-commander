@@ -11,6 +11,10 @@ import { FileCheck2, AlertTriangle, Loader2 } from 'lucide-react';
 import { SatinPanel, SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
+import {
+  normalizePlayerLocale,
+  tPlayer,
+} from '@smarter-poker/commander-shared/lib/commander/playerApiContracts';
 
 export default function KioskWaiverResignPanel({
   venueId,
@@ -19,12 +23,14 @@ export default function KioskWaiverResignPanel({
   rawCode = '',
   requiredVersion = 'v1',
   bylawsText = '',
+  preferredLocale = 'en',
   onSigned,
   onCancel,
 }) {
   const [accepted, setAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const normalizedLocale = normalizePlayerLocale(preferredLocale);
 
   const fullName = member?.name || `${member?.first_name || ''} ${member?.last_name || ''}`.trim() || 'Member';
 
@@ -45,6 +51,7 @@ export default function KioskWaiverResignPanel({
           member_id: member?.id || undefined,
           qr_code: rawCode || member?.qr_code || undefined,
           waiver_version: requiredVersion,
+          preferred_locale: normalizedLocale,
           accepted: true,
         }),
       });
@@ -73,7 +80,11 @@ export default function KioskWaiverResignPanel({
       <div className="flex items-start gap-3">
         <FileCheck2 className="w-7 h-7 text-[#0C55C0] shrink-0 mt-0.5" />
         <div>
-          <h2 className="text-xl font-extrabold text-[#F2F7FF]">Updated Club Bylaws &amp; Waiver</h2>
+          <h2 className="text-xl font-extrabold text-[#F2F7FF]">
+            {normalizedLocale === 'en'
+              ? 'Updated Club Bylaws & Waiver'
+              : tPlayer('waiver_title', normalizedLocale)}
+          </h2>
           <p className="text-xs text-[#BDD0E2]">
             Welcome, <strong className="text-[#F2F7FF]">{fullName}</strong>. Please Review And Sign Waiver Version{' '}
             <strong className="text-[#F2F7FF] font-mono">{requiredVersion}</strong> To Continue.
@@ -129,7 +140,9 @@ export default function KioskWaiverResignPanel({
           className="flex-1 min-h-[48px] text-sm font-bold flex items-center justify-center gap-2"
         >
           {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileCheck2 className="w-4 h-4" />}
-          {submitting ? 'Signing...' : 'Accept & Continue'}
+          {submitting
+            ? 'Signing...'
+            : (normalizedLocale === 'en' ? 'Accept & Continue' : tPlayer('waiver_accept', normalizedLocale))}
         </SatinButton>
       </div>
     </SatinPanel>

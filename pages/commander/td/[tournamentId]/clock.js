@@ -79,6 +79,10 @@ const Wave6TdOperationsPanels = dynamic(
   () => import('../../../../src/components/commander/td/Wave6TdOperationsPanels'),
   { ssr: false }
 );
+const TdaColorUpPlannerPanel = dynamic(
+  () => import('../../../../src/components/commander/td/TdaColorUpPlannerPanel'),
+  { ssr: false }
+);
 
 const TdWave2OperationsDrawer = dynamic(
   () => import('../../../../src/components/commander/td/TdWave2OperationsDrawer'),
@@ -2106,6 +2110,8 @@ export default function TDClock() {
               onToast={setToast}
               onRefresh={() => fetchFloor()}
             />
+
+            <TdaColorUpPlannerPanel tournamentId={tournamentId} onNotify={setToast} />
 
             {/* Final Table Blind Rollback / Heads-Up Level Halving 1-Tap Banner */}
             {toolSwitches.isOn('final_table_rollback') && (ftAdjustment.rollbackRecommended || ftAdjustment.headsUpHalvingRecommended) && (

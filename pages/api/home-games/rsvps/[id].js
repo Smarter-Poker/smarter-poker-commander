@@ -245,14 +245,7 @@ export default async function handler(req, res) {
       if (!isSelf && !isGroupStaff && !isEventHost) {
         return res.status(403).json({ success: false, error: 'Not Authorized' });
       }
-      // Include address only if the RSVP belongs to the caller AND is confirmed
-      // (mirrors the address_visible_to='rsvp' contract), or if caller is staff.
-      // 2026-12-10 (security leftovers): a declined or waitlisted RSVP that
-      // still carried is_confirmed (written by an older path) was shown the
-      // address. Approval is response 'yes' AND is_confirmed, as the approve
-      // action writes them.
-      const includeAddress = isGroupStaff || isEventHost || (isSelf && rsvp.is_confirmed === true && rsvp.response === 'yes');
-      const viewerEvent = includeAddress ? event : { ...event, address: null };
+      const viewerEvent = isEventHost ? event : { ...event, address: null, location_notes: null, notes_for_attendees: null };
       await noteHomeGameAddressViews(supabase, { viewerId: caller.id, games: viewerEvent, source: 'route' });
       return res.json({
         success: true,
@@ -566,33 +559,23 @@ async function dispatchRequesterNotification(supabase, ctx) {
   }
 
   // ── 3. Internal messenger DM from host -> requester ──────────────────────
-  // Includes the address if populated - this is the primary channel for
-  // delivering the address to a newly-confirmed guest. The host can keep
-  // chatting with the requester afterward for logistics.
+  // The host can reply personally with arrival instructions.
   const dateStr = event.scheduled_date || '';
   const timeStr = event.start_time ? ` at ${String(event.start_time).slice(0, 5)}` : '';
   const eventLabel = event.title ? `"${event.title}"` : `the game on ${dateStr}${timeStr}`;
-  const addressBlock = event.address
-    ? `\n\nLocation: ${event.address}`
-    : `\n\n(I'll share the address closer to game day.)`;
-
   const dmContent =
     `Hi ${requesterName} - you're in! Just confirmed your seat at ${eventLabel}. ` +
     `See you at the table.` +
-    addressBlock +
+    '\n\nPlease contact me directly for the address.' +
     `\n\nGame page: ${slugUrl}`;
 
   try {
-    const sent = await sendDirectMessageBetweenUsers(supabase, {
+    await sendDirectMessageBetweenUsers(supabase, {
       fromUserId: host_user_id,
       toUserId: requester_user_id,
       content: dmContent,
       messageType: 'text',
     });
-    // The message carries the address to the guest, not to the host who sent it.
-    if (sent?.messageId) {
-      await noteHomeGameAddressViews(supabase, { viewerId: requester_user_id, games: event, source: 'route' });
-    }
   } catch (e) {
       try { reportApiError(e, null); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[rsvps/[id]] DM dispatch threw:', e?.message || e);

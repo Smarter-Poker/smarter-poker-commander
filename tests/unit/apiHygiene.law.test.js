@@ -55,6 +55,8 @@ describe('Commander API hygiene law', () => {
         res.setHeader('Cache-Control', 'private, no-store');
         const staff = await guardStaff(req, res);
         if (!staff) return;
+        if (req.query.ok) return res.status(200).json({ success: true, data: {} });
+        if (req.query.bad) return res.status(400).json({ success: false, error: 'Bad Request' });
         return res.status(500).json({ success: false, error: 'Database Error' });
       }
     `);

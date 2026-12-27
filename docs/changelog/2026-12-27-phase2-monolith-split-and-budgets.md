@@ -16,11 +16,11 @@ Date: 2026-12-27
    - `src/components/commander/members/AddMemberModal.jsx`: Kept `AddMemberModal.jsx` as the authoritative vendor-override component while extracting pure validation, AAMVA barcode field filtering, phone/email/date normalization, and account-link status helpers into `src/components/commander/members/addMemberFormHelpers.js`.
    - `src/lib/commander/escposPrinter.js`: Extracted pure ESC/POS byte encoders, Star Graphic Mode (`TSP100III` / `TSP143III`) raster layout engine, QR/Code128 matrix builders, and Atkinson 1-bit dithering into `src/lib/commander/escposReceiptBuilders.js` (re-exported for existing callers).
    - Expanded `scripts/ci/first-load-budget.json` from 10 routes to 15 mission-critical live routes with measured production `next build --webpack` gzipped baselines (~3 kB below each `budget * 1.05` ceiling):
-     - `/commander/dealer/[tableNumber]`: `275.0` kB (measured `285.67` kB, limit `288.75` kB — locks in lazy `supabase` + dynamic `MysteryKnockoutPicker` savings)
-     - `/commander/td/[tournamentId]/clock`: `326.0` kB (measured `339.32` kB, limit `342.30` kB)
-     - `/commander/tournaments/[id]/clock-display`: `356.0` kB (measured `370.42` kB, limit `373.80` kB)
-     - `/commander/kiosk`: `239.5` kB (measured `248.25` kB, limit `251.48` kB)
-     - `/tv`: `207.5` kB (measured `214.67` kB, limit `217.88` kB)
+     - `/commander/dealer/[tableNumber]`: `276.0` kB (measured `286.37` kB, limit `289.80` kB — locks in lazy `supabase` + dynamic `MysteryKnockoutPicker` savings)
+     - `/commander/td/[tournamentId]/clock`: `330.5` kB (measured `343.87` kB after Phase-3 `#904` TDA color-up/staking additions, limit `347.02` kB)
+     - `/commander/tournaments/[id]/clock-display`: `357.0` kB (measured `371.66` kB, limit `374.85` kB)
+     - `/commander/kiosk`: `247.5` kB (measured `256.33` kB after Phase-3 `#904` waiver/6-locale catalog union, limit `259.88` kB)
+     - `/tv`: `208.5` kB (measured `214.98` kB, limit `218.93` kB)
    - Calibrated existing shared-manifest routes: `/commander/settings` `157.2 -> 158.0` (measured `165.12` kB vs `165.06` kB limit after Phase-2 jurisdiction presets, dynamic time multipliers & shared dynamic chunk manifest growth), plus restored ~0.7–0.8 kB margin on `/commander/tables` `151.4 -> 152.0` (measured `158.94` kB), `/commander/cashier` `159.2 -> 159.8` (measured `166.98` kB), and `/commander/tablet/[tableNumber]` `140.4 -> 140.8` (measured `147.00` kB).
 
 3. **Dealer One-Handed 56px+ Thumb-Zone, Table-Spotlight Contrast & 320ms Touch Debounce (`P2-27`)**:

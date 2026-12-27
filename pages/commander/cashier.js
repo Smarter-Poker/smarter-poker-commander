@@ -81,6 +81,7 @@ const CashierPreorderPickupBanner = dynamic(() => import('../../src/components/c
 const CashierSelectedPlayerCard = dynamic(() => import('../../src/components/commander/cashier/CashierSelectedPlayerCard'), { ssr: false });
 const CashierOperationalAlerts = dynamic(() => import('../../src/components/commander/cashier/CashierOperationalAlerts'), { ssr: false, loading: () => null });
 const CashierTitle31RadarBanner = dynamic(() => import('../../src/components/commander/cashier/CashierTitle31RadarBanner'), { ssr: false, loading: () => null });
+const CounterfeitSerialRadarBanner = dynamic(() => import('../../src/components/commander/cashier/CounterfeitSerialRadarBanner'), { ssr: false, loading: () => null });
 const PrinterHealthBanner = dynamic(() => import('../../src/components/commander/print/PrinterHealthBanner'), { ssr: false });
 
 const QUICK_AMOUNTS = [50, 100, 200, 300, 500, 1000];
@@ -921,6 +922,9 @@ export default function Cashier() {
             <PrinterHealthBanner className="mt-3" />
             {venueId && !practiceMode && (
               <CashierTitle31RadarBanner venueId={venueId} fallbackAlertCount={title31AlertCount} />
+            )}
+            {venueId && !practiceMode && (
+              <CounterfeitSerialRadarBanner venueId={venueId} />
             )}
 
             {!showMoreTools && (preorderCount > 0 || runnerFillCount > 0 || title31AlertCount > 0) && (

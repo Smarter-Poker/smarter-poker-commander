@@ -8,7 +8,16 @@
  */
 
 export const PLAYER_CARD_QR_PREFIX = 'CMDPLR1';
-export const PLAYER_CARD_QR_RE = /^CMDPLR1\.[0-9a-fA-F-]{36}\.\d+\.[0-9a-fA-F]{32,64}$/;
+export {
+  SUPPORTED_PLAYER_LOCALES,
+  PLAYER_LOCALE_OPTIONS,
+  normalizePlayerLocale,
+  tPlayer,
+  formatLocalizedWaitlistSms,
+  getPlayerLocaleCatalog,
+} from './playerLocaleCatalog.js';
+// Shape only. Commander verifies authenticity and expiry. Keep legacy hex compatibility.
+export const PLAYER_CARD_QR_RE = /^CMDPLR1\.[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\.\d+\.(?:[A-Za-z0-9_-]{24}|[0-9a-fA-F]{32,64})$/;
 
 export function isSignedPlayerCardQr(token) {
   return typeof token === 'string' && PLAYER_CARD_QR_RE.test(token.trim());
@@ -165,5 +174,67 @@ export function normalizeSelfExclusionRequest(body = {}) {
     exclusion_type: rawType || 'temporary',
     duration_days: roundedDays,
     expires_at: new Date(Date.now() + roundedDays * 86400000).toISOString(),
+  };
+}
+
+/**
+ * Format an empirical waitlist seat-turnover ETA band (#6) for display on
+ * World Hub, Lobby TVs, and Two-Way SMS without em-dashes (Rule 0).
+ */
+export function formatWaitlistEtaLabel(eta) {
+  if (!eta || typeof eta !== 'object') return null;
+  const low = Number(eta.min_minutes ?? eta.eta_low_minutes);
+  const high = Number(eta.max_minutes ?? eta.eta_high_minutes);
+  if (!Number.isFinite(low) || low < 0) return null;
+  if (low <= 3 && (!Number.isFinite(high) || high <= 5)) {
+    return '~2-5 min';
+  }
+  const safeLow = Math.max(1, Math.round(low));
+  const safeHigh = Number.isFinite(high) && high > safeLow
+    ? Math.round(high)
+    : Math.round(safeLow * 1.35) + 3;
+  return `~${safeLow}-${safeHigh} min`;
+}
+
+/**
+ * Build Live-to-Online Smarter.Poker GTO & Leak-Drill Flywheel payload (#22)
+ * for a completed live cash or tournament session.
+ */
+export function buildPostSessionFlywheelPayload(session = {}) {
+  const sessionId = String(session.session_id || session.id || '').trim();
+  const venueId = session.venue_id ?? null;
+  const venueName = String(session.venue_name || 'Club Commander').trim();
+  const gameType = String(session.game_type || 'NLH').toUpperCase().trim();
+  const stakes = String(session.stakes || '1/3').trim();
+  const durationMinutes = Math.max(0, Math.round(Number(session.duration_minutes || 0)));
+  const clearedHandIds = Array.isArray(session.embargo_cleared_hand_ids)
+    ? session.embargo_cleared_hand_ids.map((h) => String(h || '').trim()).filter(Boolean)
+    : [];
+
+  // Award 15 XP per played hour (minimum 10 XP for any verified session) + 5 XP per logged hand
+  const loyaltyXpEarned = Math.max(
+    durationMinutes > 0 ? 10 : 0,
+    Math.round((durationMinutes / 60) * 15) + clearedHandIds.length * 5
+  );
+
+  const variantParam = gameType.includes('PLO') || gameType.includes('OMAHA') ? 'plo' : 'nlh';
+  const handQuery = clearedHandIds.length > 0
+    ? `&hand_id=${encodeURIComponent(clearedHandIds[0])}`
+    : '';
+  const sessionQuery = sessionId ? `&live_session=${encodeURIComponent(sessionId)}` : '';
+
+  return {
+    session_id: sessionId || null,
+    venue_id: venueId,
+    venue_name: venueName,
+    game_type: gameType,
+    stakes,
+    duration_minutes: durationMinutes,
+    embargo_cleared_hand_count: clearedHandIds.length,
+    embargo_cleared_hand_ids: clearedHandIds,
+    loyalty_xp_earned: loyaltyXpEarned,
+    gto_analyzer_url: `/hub/commander/hand-history?variant=${variantParam}${handQuery}${sessionQuery}`,
+    leak_drill_url: `/hub/training?source=commander_live&variant=${variantParam}&stakes=${encodeURIComponent(stakes)}${sessionQuery}`,
+    club_arena_url: `/hub/club-arena?source=commander_live${venueId != null ? `&venue_id=${encodeURIComponent(String(venueId))}` : ''}`,
   };
 }

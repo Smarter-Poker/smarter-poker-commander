@@ -131,8 +131,11 @@ test('LAW-RC03 (A6 Cross-Tenant Isolation Gate): Cross-venue vouchers, regional 
     'pages/api/public/venue-inquiry.js',
     'pages/api/verify-sms.js',
   ]);
+  const walletLivePush = read('src/lib/commander/walletLivePush.js');
+  assert.match(walletLivePush, /timingSafeEqual/, 'walletLivePush.js verifyApplePassRequestAuth must enforce constant-time timingSafeEqual');
+
   const AUTH_TOKEN_RE =
-    /\b(guardStaff|guardManager|guardWriteStaff|guardOwnerStaff|guardUser|guardKioskOrStaff|guardStaffOrTvRead|resolveTableTabletCaller|resolveFloorCaller|requireAuth|requireStaff|requireManager|requireFloor|verifyStaffSession|verifyManagerSession|resolveAdminScope|verifyPinSession|verifyPin|fn_verify_staff_pin|verifyOAuthState|verifyWaitlistSelfToken|verifyMemberPassToken|lookupPublicMemberPass|verifyReceiptVerificationToken|sso_bridge_tokens|renewOwnerSession|getUser|verifySupabaseJwt|getServerUser|requireServerAuth|CRON_SECRET|INTERNAL_API_KEY|verifyProbeTicket|verifyRelayTicket|verifyInternalJobRequest|constructEvent|validateRequest|verifyTwilioSignature|timingSafeEqual|checkDeviceCredential)\b/;
+    /\b(guardStaff|guardManager|guardWriteStaff|guardOwnerStaff|guardUser|guardKioskOrStaff|guardStaffOrTvRead|resolveTableTabletCaller|resolveFloorCaller|requireAuth|requireStaff|requireManager|requireFloor|verifyStaffSession|verifyManagerSession|resolveAdminScope|verifyPinSession|verifyPin|fn_verify_staff_pin|verifyOAuthState|verifyWaitlistSelfToken|verifyMemberPassToken|lookupPublicMemberPass|verifyReceiptVerificationToken|verifyApplePassRequestAuth|sso_bridge_tokens|renewOwnerSession|getUser|verifySupabaseJwt|getServerUser|requireServerAuth|CRON_SECRET|INTERNAL_API_KEY|verifyProbeTicket|verifyRelayTicket|verifyInternalJobRequest|constructEvent|validateRequest|verifyTwilioSignature|timingSafeEqual|checkDeviceCredential)\b/;
 
   const apiFiles = walkFiles(join(ROOT, 'pages/api'));
   assert.ok(apiFiles.length >= 550, `Expected >= 550 API routes, found ${apiFiles.length}`);
@@ -254,7 +257,7 @@ test('LAW-RC08: Responsible Gaming permanent exclusions, 24h unified spending-li
   assert.match(mig, /fn_policy_function_grant_gaps/);
 });
 
-test('LAW-RC09: Repo-wide JSON-LD <script> escape, non-/commander/* CSP headers, offlineQueue secret scrubbing, errorMonitoring redaction, and homeGameLocation confirmed-RSVP shield', () => {
+test('LAW-RC09: Repo-wide JSON-LD <script> escape, non-/commander/* CSP headers, offlineQueue secret scrubbing, errorMonitoring redaction, and homeGameLocation host-only shield', () => {
   // Scan EVERY file in pages/, src/, and vendor/ rendering application/ld+json
   const dirs = [join(ROOT, 'pages'), join(ROOT, 'src'), join(ROOT, 'vendor/commander-shared/src')];
   let checkedJsonLdFiles = 0;
@@ -288,5 +291,6 @@ test('LAW-RC09: Repo-wide JSON-LD <script> escape, non-/commander/* CSP headers,
   assert.match(errorMon, /sanitizeErrorRequestContext/);
 
   const homeLoc = read('src/lib/commander/homeGameLocation.js');
-  assert.match(homeLoc, /is_confirmed/);
+  assert.match(homeLoc, /String\(event\.host_id\) === String\(userId\)/);
+  assert.doesNotMatch(homeLoc, /is_confirmed|address_visible_to/);
 });
