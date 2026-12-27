@@ -84,7 +84,7 @@
     "lib/commander/kioskI18n.js": "ebc31c6b3ff8f433c915bf63c336b1119fbb3a4a",
     "lib/commander/logRedaction.js": "ebc31c6b3ff8f433c915bf63c336b1119fbb3a4a",
     "lib/commander/memberCardQrPayload.js": "0264f5b05617587e4a6e2e398726f64355988a0c",
-    "lib/commander/physicalPresenceCrypto.js": "705c113900176b5bb7c8458437b30f8b4fccbdc1",
+    "lib/commander/physicalPresenceCrypto.js": "42dbf8cb7346922749ba63fdf458915969a3c70a",
     "lib/commander/pinBurst.js": "a7b9a4781cd56391ad34af36ee5face9f6c0f505",
     "lib/commander/pinGateResponse.js": "ec370dc750a8a76106f80d818487fb890eb6c4b2",
     "lib/commander/playerApiContracts.js": "e68251e75eb0b30b713b5f3d46f1108b858cc37b",
