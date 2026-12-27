@@ -1540,11 +1540,11 @@ export default function TournamentPublic() {
               </div>
             </div>
             {photos.length > 0 && (
-              <button type="button" className="mt-3 rounded-lg bg-[#132A42] px-3 py-2 text-sm font-semibold text-white"
+              <SatinButton variant="secondary" type="button" className="mt-3 rounded-lg px-3 py-2 text-sm font-semibold text-white"
                 aria-pressed={gallery} onClick={()=>{setGallery(!gallery);setStoryLimit(20);}}>
                 {gallery ? (publicLang==='es'?'Todas Las Crónicas':'All Stories') :
                   (publicLang==='es'?'Galería De Fotos':'Photo Gallery')+' ('+photos.length+')'}
-              </button>
+              </SatinButton>
             )}
             {recap?.champion && (
               <section className="mt-4 rounded-lg bg-[#132A42] p-4 text-white">
@@ -1567,9 +1567,9 @@ export default function TournamentPublic() {
                     category={item.category} photo={item.photoUrl} isBreak={item.is_break}
                     level={item.level} sb={item.sb} bb={item.bb} ante={item.ante} />
                 ))}
-                {articles.length > storyLimit && <button type="button" className="w-full py-3 text-white" onClick={()=>setStoryLimit(n=>n+20)}>
+                {articles.length > storyLimit && <SatinButton variant="secondary" type="button" className="w-full py-3 text-white" onClick={()=>setStoryLimit(n=>n+20)}>
                   {publicLang==='es'?'Ver Anteriores':'Show Earlier Updates'}
-                </button>}
+                </SatinButton>}
               </div>
             )}
           </div>
