@@ -90,3 +90,78 @@ Every pre-launch security, financial-integrity, Responsible Gaming, multi-tenant
   - Wave 1 migration `20261226002738` + `#890` `20261226052810` sealed all database/storage grants & policies (verified live `live_proof_passed: true`, `policy_grant_gaps: null`).
   - Upstream `commander-shared#227` (`c84c9204`) + Commander & World Hub PRs sealed `serializeJsonLd`, `/auth/*` & `/tv` CSP headers, World Hub non-identity proxy carve-outs, scannable `commander-cards.js` QR lookup, `sanitizeErrorRequestContext`, `offlineQueue` scrubbing, full Sign Out purge, `homeGameLocation` `is_confirmed === true` shield, and leading-whitespace CSV formula neutralization.
 - **Permanent Hardening Guard**: `tests/integrity/prelaunch-forensic-hardening-laws.test.mjs` (`LAW-RC09`) + World Hub `__tests__/world-hub-commander-companion-seal.law.test.mjs`.
+
+
+---
+
+## 2. Phase-2 Operational Security, Scale, Continuity & Ecosystem Root-Cause Ledger (`P2-01`–`P2-32`, 2026-12-27)
+
+### RC-10: `typescript.ignoreBuildErrors: true` Masking Real Broken Imports & Unsynced `vendor-local-overrides.json` Drift (`P2-05`)
+- **Why & How It Broke**:
+  1. `next.config.js` carried `typescript: { ignoreBuildErrors: true }` to avoid failed Vercel build minutes, turning TypeScript into a non-blocking check (`CLAUDE.md` Law 3.1 violation: "An advisory check is not a check"). That directly hid a real broken import in `pages/commander/admin/pin-entry.tsx` (`submitOnPadEnter` did not exist in `src/lib/commander/usePinPadKeys.js`) plus 8 drifted Playwright `.spec.ts` type contracts.
+  2. 19 files in `src/` had diverged as full local copies in `scripts/ci/vendor-local-overrides.json` instead of landing upstream in `Smarter-Poker/commander-shared` and re-exporting via 1-line shims.
+- **Authoritative Source Fix**:
+  - Fixed `pages/commander/admin/pin-entry.tsx` and all 8 `.spec.ts` files, flipped `typescript: { ignoreBuildErrors: false }` in `next.config.js`, and added `"typecheck": "tsc --noEmit"`.
+  - Upstreamed shared implementations and Title Case alignment in `Smarter-Poker/commander-shared#232` (`1b887d25`) and `#234` (`54844235`), synced `vendor/commander-shared`, converted `icm-utils.js`, `apiErrorHandler.js`, `logRedaction.js`, `parseBlindStructure.js`, `versionSkew.js`, `supabaseKeys.js`, and `audit.js` into pure 1-line re-export shims, shrank `vendor-local-overrides.json` (`19 -> 13`), and shrank `vendor-upstream-divergence.json` (`6 -> 5`).
+- **Permanent Hardening Guard**: `tests/integrity/phase2-operational-hardening-laws.test.mjs` (`LAW-RC10`).
+
+### RC-11: `service_role`-Only RPC Omission From PostgREST Type Dumps, Unpruned Telemetry Tables & JS-Loop Rollups (`P2-06`, `P2-07`, `P2-31`)
+- **Why & How It Broke**:
+  1. `supabase gen types typescript` introspects via PostgREST's public role, omitting `SECURITY DEFINER` RPCs where `EXECUTE` is revoked from `PUBLIC, anon, authenticated` and granted solely to `service_role` — causing `commander-schema-manifest.json` regeneration to miss `service_role`-only RPCs.
+  2. High-frequency operational tables (`commander_system_health`, completed `commander_print_jobs`, expired `commander_rate_limits`, and >90-day `commander_audit_logs`) lacked automated hot-to-cold archival/pruning, while analytics and wait-time estimators scanned raw rows in JS memory and public feeds lacked edge `s-maxage` caching.
+- **Authoritative Source Fix**:
+  - Upgraded `scripts/generate-commander-schema-manifest.mjs` (`parseServiceRoleMigrationRpcs`) to auto-discover `service_role`-granted SQL RPCs directly from `supabase/migrations/*.sql`.
+  - Installed migrations `20261227021657_commander_phase2_schema_and_tables.sql` and `20261227021824_commander_phase2_operational_and_rollup_rpcs.sql` (`commander_audit_logs_archive`, `commander_prune_ephemeral_telemetry`, `commander_analytics_venue_rollup`, `commander_estimate_wait_time_hazard`), wired `/api/internal/telemetry-retention`, `/api/analytics/{daily,room-intelligence}`, `/api/ai/wait-time/[venueId]`, and applied `Cache-Control: public, s-maxage=15, stale-while-revalidate=30` strictly on unauthenticated public `GET` feeds.
+- **Permanent Hardening Guard**: `tests/integrity/phase2-operational-hardening-laws.test.mjs` (`LAW-RC11`).
+
+### RC-12: 5-Minute RFID Broadcast Delay Floor & Single-Manager `holeCardSecurityLock` Override (`P2-11`)
+- **Why & How It Broke**:
+  1. `pages/api/public/rfid-hand-ingest.js` commented a 15-minute broadcast embargo but hardcoded `const MIN_STREAM_DELAY_MINUTES = 5;`.
+  2. `pages/api/streaming/[tableId]/config.js` allowed a single manager session (`hasRole(_staff, MANAGER_ROLES)`) to disable `holeCardSecurityLock` without two-person `verifyDualCustody`, and live RFID hole cards lacked a PostgreSQL-enforced time-lock release buffer.
+- **Authoritative Source Fix**:
+  - Raised `MIN_STREAM_DELAY_MINUTES = 15` in `rfid-hand-ingest.js`, created `commander_stream_hand_buffer` with PostgreSQL `CHECK (release_not_before >= hand_completed_at + interval '15 minutes')` and `CHECK (delay_minutes >= 15 AND delay_minutes <= 120)`, restricted `pages/api/public/stream-table.js` to read released hands strictly via `commander_read_released_stream_hands`, and required two-person `verifyDualCustody` in `streaming/[tableId]/config.js` whenever `holeCardSecurityLock` is set to `false`.
+- **Permanent Hardening Guard**: `tests/integrity/phase2-operational-hardening-laws.test.mjs` (`LAW-RC12`).
+
+### RC-13: Single-PIN Coercion Risk, Unchecked High-Denom Street Float, Unenforced Financial Holds & Rathole Evasion (`P2-08`, `P2-09`, `P2-10`, `P2-12`)
+- **Why & How It Broke**:
+  1. Staff terminals had only one PIN per employee — refusing a PIN under armed duress endangered staff, while entering the primary PIN gave zero silent alarm to owners or surveillance.
+  2. Cashier transactions tracked aggregate USD totals without denomination-level `street_float` tracking, leaving cages blind when presented `$500`/`$1,000` chips exceeded active chips issued to the floor.
+  3. `commander_members.payment_hold` was informational and did not gate waitlist check-in, tournament registration, or comp redemption; cash-out transactions wrote no timed `min_return_buyin` rathole lock.
+- **Authoritative Source Fix**:
+  - `duressPin.js` + `verify-pin.js` (`scrypt$v1$` `duress_pin_hash`, zero-tell identical HTTP 200 session payload + silent `commander_duress_alerts` + `T - 30s` NVR bookmark + owner notification); `commander_chip_inventory_ledger` + `commander_check_chip_float_redemption` (`409 CHIP_FLOAT_ANOMALY` without dual-custody override); `commander_financial_holds` + `financialHolds.js` enforced across `waitlist/checkin.js`, `tournaments/[id]/register.js`, and `comps/redeem.js`; and `commander_rathole_locks` + `ratholeGuard.js` enforced on `cashier.js`.
+- **Permanent Hardening Guard**: `tests/integrity/phase2-operational-hardening-laws.test.mjs` (`LAW-RC13`).
+
+### RC-14: Plaintext Tax ID Exposure Risk, Advisory Jurisdiction Toggles, Cross-Alias Ban Evasion & Unlinked Surveillance (`P2-13`, `P2-14`, `P2-15`, `P2-20`, `P2-24`, `P2-25`, `P2-30`)
+- **Why & How It Broke**:
+  1. Paper W-9/W-2G workflows lacked venue-bound HKDF+AES-256-GCM `v1:` TIN encryption (`commander_tax_events` has zero plaintext TIN column by design) and dual-custody IRS Pub 1220 750-byte FIRE batch export.
+  2. State regulatory models (`texas_social_club`, `california_cardroom`, `charity_poker`, `title31_casino`) were advisory UI flags rather than server-enforced `422` game/settings validators; Close-Day lacked a deterministic SHA-256 `commander_audit_chain_anchors` root hash receipt.
+  3. Self-excluded patrons changing phone/email bypassed exact contact checks without `DOB + Normalized Name` cross-alias matching and AAMVA barcode checksum/expiry/age-gate validation; voids and co-seating anomalies lacked `T - 30s` NVR deep-links and sub-threshold structuring cluster detection.
+- **Authoritative Source Fix**:
+  - `tinCrypto.js` (`v1:` ciphertext + `tin_last4` + response stripping) + `irsFireGenerator.js` + dual-custody `tax/fire-export.js`; `jurisdictionRules.js` enforced on `settings.js`, `games/index.js`, and `cashier.js` + Close-Day SHA-256 root hash anchor; `idCompliance.mjs` enforced on `kiosk/member-signup.js` and `members/index.js`; `nvrDeepLink.js`, `reports/collusion-graph.js`, `exports/payroll.js`, `cashier/terminal-intent.js` (fail-closed `503`), and `anomalyAlerts.js`.
+- **Permanent Hardening Guard**: `tests/integrity/phase2-operational-hardening-laws.test.mjs` (`LAW-RC14`).
+
+### RC-15: Browser Raw-Socket `:9100` Isolation, Split Offline Queues, Unverified Post-Outage Room State & Uncertified New-Hire PINs (`P2-02`, `P2-03`, `P2-16`, `P2-17`, `P2-18`, `P2-19`, `P2-29`)
+- **Why & How It Broke**:
+  1. Browsers cannot open raw TCP `:9100` sockets to Ethernet thermal printers or RJ11 kick drawers, while unauthenticated localhost print bridges invite cross-origin LAN SSRF.
+  2. Desk, dealer tablet, and TD offline queues used separate storage schemas without unified `409` conflict capture or a rolling 60-second printable emergency paper floor packet.
+  3. Supervisors lacked a single atomic RPC cross-checking occupied seats vs. open time-billing sessions, live MTT active chips vs. issued supply, and open cashier drawers vs. ledger transactions; new staff PINs could execute live mutations before passing role drills.
+- **Authoritative Source Fix**:
+  - `public/downloads/commander-lan-print-bridge.mjs` (`127.0.0.1:18100` only, strict CORS Origin allowlist, timing-safe `X-Bridge-Token`, RFC1918 `:9100` IPv4 guard, RJ11 `ESC p` kick) + `lanPrintClient.js`; `unifiedOfflineOutbox.js` + `EmergencyFloorPacketModal.jsx`; `commander_verify_room_integrity` + `floor/integrity-audit.js`; `admin/venue-snapshots.js` (SHA-256 + dual-custody restore), `internal/credential-expiry-watch.js` (X.509 `validTo` <= 30d check, boolean-only secret diagnostics), and `scripts/load/peak-friday-write-cert.mjs`; `trainingCertificationGate.js` + `staff/training-certification.js` (5 role drills required to clear `training_only`); and `migrationParsers.js` (Bravo/PokerAtlas/`.tdt` dry-run reconciliation).
+- **Permanent Hardening Guard**: `tests/integrity/phase2-operational-hardening-laws.test.mjs` (`LAW-RC15`).
+
+### RC-16: Monolith First-Load Weight, Unbudgeted Live Routes, Harsh-Lighting Tablet/TV Ergonomics & English-Only Kiosk (`P2-04`, `P2-21`, `P2-22`, `P2-23`, `P2-26`, `P2-27`, `P2-28`)
+- **Why & How It Broke**:
+  1. `pages/commander/dealer/[tableNumber].js` statically imported `src/lib/supabase` (~58 kB gzip) and `MysteryKnockoutPicker` at top level, 6 monoliths exceeded 4,400–7,200 lines, and 5 mission-critical live screens (`/commander/dealer/[tableNumber]`, `/commander/td/[tournamentId]/clock`, `/commander/tournaments/[id]/clock-display`, `/commander/kiosk`, `/tv`) were omitted from `scripts/ci/first-load-budget.json`.
+  2. Dealer tablets lacked 56px+ one-handed thumb targets, glare-proof spotlight contrast, and 320ms palm/felt touch debounce; 24/7 wall TVs needed continuous pixel-orbit/after-hours dim & 1080p/4K/Portrait Playwright layout gates; `/commander/kiosk` and `waitlist/call.js` lacked `EN/ES/ZH/VI/PT` localization; and short-handed auto-discounts, smartwatch push actions, and dinner-break wave pre-orders were unwired.
+- **Authoritative Source Fix**:
+  - Split all 6 monoliths (lazy `import('../../../src/lib/supabase')` + `next/dynamic` on `dealer/[tableNumber].js`) and expanded `scripts/ci/first-load-budget.json` to 15 routes; added `dealerErgonomics.js`, `tvBurnInShield.js` + `tv-phase2-burnin-4k-portrait.spec.ts`, `kioskI18n.js` (`EN/ES/ZH/VI/PT`) + WCAG Title III checks, `shorthandedRules.js`, wearable `public/sw.js` floor-call actions, and `tournaments/[id]/dinner-preorders.js`.
+- **Permanent Hardening Guard**: `tests/integrity/phase2-operational-hardening-laws.test.mjs` (`LAW-RC16`).
+
+### RC-17: Disconnected World Hub Notification Silo, Rewrite-Shadowed Companion Routes & Unverified Social Shares (`P2-32`)
+- **Why & How It Broke**:
+  1. `/hub/commander/notifications` queried only `/api/commander/notifications/my`, leaving players in an isolated notification silo disconnected from `/api/notifications/feed`.
+  2. Any World Hub local endpoint placed under `pages/api/commander/*` is shadowed in production by `vercel.json`'s `/api/commander/:path* -> https://commander.smarter.poker/api/:path*` proxy rule unless explicitly carved out or placed at `/api/commander-*`.
+  3. Completed Commander sessions lacked 1-tap idempotent import into World Hub Bankroll Tracker and tamper-proof HMAC-SHA256 social Brag Cards.
+- **Authoritative Source Fix**:
+  - Unified `/hub/commander/notifications` across `/api/commander/notifications/my` and `/api/notifications/feed`; built unshadowed `pages/api/commander-brag-card.js` + `BragCardModal.jsx` verifying Supabase `player_id === user.id` before minting `v1.` HMAC-SHA256 tokens via `bragCardContract.js`; wired 1-tap `/api/bankroll/import-commander-session` (`category: 'poker_cash'`) sync, masked `tin_last4` W-2G Tax Center badges, calibrated P50-P80 wait-time ranges, and tournament dinner pre-orders.
+- **Permanent Hardening Guard**: World Hub `__tests__/world-hub-commander-phase2-ecosystem.law.test.mjs` (`LAW-RC17`).
