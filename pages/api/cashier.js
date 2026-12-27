@@ -57,6 +57,8 @@ import { openCageDownRow } from '../../src/lib/commander/cashier/cageDownGuards.
 import { readTableCash } from '../../src/lib/commander/cashierFloor';
 import { broadcastTableSync } from '../../src/lib/commander/tableTabletAuth';
 import { gateCashierRowOnExpiredId } from '../../src/lib/commander/expiredIdStop';
+import { enforceCashierPreWriteGuards, recordCashierPostWriteSideEffects } from '../../src/lib/commander/ratholeGuard';
+import { checkAndRecordCashierFraudAlerts } from '../../src/lib/commander/anomalyAlerts';
 
 const { guardStaff } = commanderAuth;
 
@@ -101,14 +103,7 @@ function getSupabase() {
   return _supabase;
 }
 
-// Idempotency (2026-12-09). Every cashier write carries a client key
-// (X-Idempotency-Key header, or idempotency_key in the body). The key is
-// stored room-scoped in commander_cash_transactions.idempotency_key, which has
-// a partial unique index (20260728180053_commander_money_idempotency_keys), so
-// the database itself refuses a second row for the same key: a double tap, a
-// network retry or an offline-queue replay records one transaction. A repeat
-// with the same key returns the original row; a key reused for a different
-// transaction is refused.
+// Idempotency: stored room-scoped in commander_cash_transactions.idempotency_key (unique index).
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_.:-]{8,200}$/;
 
 export function readCashierIdempotencyKey(req) {
@@ -250,7 +245,11 @@ async function handleGet(req, res, staff) {
         if (splitRes.error) throw splitRes.error;
         row = splitRes.data;
       }
-      return res.status(200).json({ success: true, data: { recorded: Boolean(row), transaction: row || null } });
+      await checkAndRecordCashierFraudAlerts(getSupabase(), {
+      venueId: existing.venue_id, actorStaff, actionKind: 'void', amount: existing.amount, transactionId: transaction_id,
+    });
+
+    return res.status(200).json({ success: true, data: { recorded: Boolean(row), transaction: row || null } });
     }
 
     const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 100, 1), 500);
@@ -318,7 +317,11 @@ async function handleGet(req, res, staff) {
         || String(a.id).localeCompare(String(b.id));
       const memberRows = [...byId.values()].sort(newestFirst);
       if (!includeNameMatches) {
-        return res.status(200).json({ success: true, data: memberRows.slice(0, limit).map(normalizeRow) });
+        await checkAndRecordCashierFraudAlerts(getSupabase(), {
+      venueId: existing.venue_id, actorStaff, actionKind: 'void', amount: existing.amount, transactionId: transaction_id,
+    });
+
+    return res.status(200).json({ success: true, data: memberRows.slice(0, limit).map(normalizeRow) });
       }
 
       // One read per name (the record's own, plus an older client's if it
@@ -349,7 +352,11 @@ async function handleGet(req, res, staff) {
         ...memberRows.map((row) => ({ ...normalizeRow(row), matched_by: 'member' })),
         ...nameRows.map((row) => ({ ...normalizeRow(row), matched_by: 'name' })),
       ].sort(newestFirst).slice(0, limit);
-      return res.status(200).json({
+      await checkAndRecordCashierFraudAlerts(getSupabase(), {
+      venueId: existing.venue_id, actorStaff, actionKind: 'void', amount: existing.amount, transactionId: transaction_id,
+    });
+
+    return res.status(200).json({
         success: true,
         data: merged,
         member_matched_count: merged.filter((row) => row.matched_by === 'member').length,
@@ -445,6 +452,10 @@ async function handleGet(req, res, staff) {
     if (dayKey && dayKey === todayKey) {
       try { summary.cash_at_tables = (await readTableCash(getSupabase(), venue_id)).total; } catch (err) { console.error('[cashier] table cash not read:', err?.message || err); }
     }
+
+    await checkAndRecordCashierFraudAlerts(getSupabase(), {
+      venueId: existing.venue_id, actorStaff, actionKind: 'void', amount: existing.amount, transactionId: transaction_id,
+    });
 
     return res.status(200).json({
       success: true,
@@ -618,14 +629,7 @@ export async function handlePost(req, res, staff, operation) {
       else if (!notes.startsWith(prefix)) notes = `${prefix} Table #${parsedTableNumber} - ${notes}`;
     }
 
-    // 2026-12-17: the member the cashier selected is recorded on the row as
-    // the ledger's existing [MEMBER:<id>] note tag (the tag membership and
-    // prepaid sales already write and member merge already rewrites), so the
-    // row is this member's by id and not by a shared name. Membership and
-    // prepaid sales bind the member inside their own settlement functions.
-    // 2026-12-18: the tag is decided by the database's one rule
-    // (commander_member_cash_tag via cashMemberTag.js) and placed by the one
-    // helper, like every other cage writer.
+    // Member identity tag ([MEMBER:<id>]) resolved via commander_member_cash_tag.
     let linkedMemberId = null;
     const memberLinkOffered = suppliedMemberId !== undefined && suppliedMemberId !== null && suppliedMemberId !== '';
     if (memberLinkOffered && !membershipSale && !req.body?.prepaid_card && !isTableChipOp) {
@@ -774,6 +778,13 @@ export async function handlePost(req, res, staff, operation) {
       return { total_bought: ins, total_cashed: outs, net: roundMoney(outs - ins) };
     };
 
+    if (await enforceCashierPreWriteGuards(getSupabase(), req, res, {
+      venueId: venue_id, type, amount: baseRow.amount, memberId: linkedMemberId,
+      playerId: req.body?.user_id || req.body?.player_id || null,
+      tableNumber: baseRow.table_number, sessionId: boundSessionId,
+      actorStaff, terminalStaff: staff, approvalOut: postApprovalMeta,
+    })) return;
+
     if (req.body?.split_tender !== undefined && req.body?.split_tender !== null) {
       return await handleSplitTenderPost(getSupabase(), req, res, {
         rawSplitTender: req.body.split_tender,
@@ -892,6 +903,12 @@ export async function handlePost(req, res, staff, operation) {
     }
 
     const saved = normalizeRow(insertResult.data);
+    await recordCashierPostWriteSideEffects(getSupabase(), req, {
+      venueId: venue_id, type: saved.type, amount: baseRow.amount, memberId: linkedMemberId,
+      playerId: req.body?.user_id || req.body?.player_id || null,
+      tableNumber: baseRow.table_number, sessionId: boundSessionId,
+      actorStaff, dualCustodyApproverId: postApprovalMeta.approver_id || null,
+    });
 
     // Audit log
     await logAction({ action: `cashier_${type}`, category: 'cashier' }, {
@@ -971,20 +988,7 @@ async function replayIdempotentCashierWrite(res, {
   });
 }
 
-// PATCH - Mark transaction as voided (atomic conditional update prevents double-void)
-/**
- * 2026-12-10 route audit: dual custody was a rule of the cashier screen only.
- * The screen asks for a manager or owner PIN before a void, a chip fill or a
- * table credit above the room's Dual Custody Threshold (Settings; 500 when
- * unset), but this route never looked, so a cage session could send the same
- * request directly for any amount. The route now applies the room's own rule
- * to the person who approved (the PIN override when there is one).
- *
- * Returns true when it has answered (refused); false to carry on.
- */
-// The rule itself moved to src/lib/commander/dualCustody.js (lane CMD-C) so the
-// tournament routes apply the same one. This wrapper keeps the call sites here
-// unchanged.
+// Dual-custody delegation wrapper (src/lib/commander/dualCustody.js).
 export { DEFAULT_DUAL_CUSTODY_THRESHOLD };
 function refuseWithoutDualCustody(res, args) {
   return sharedRefuseWithoutDualCustody(getSupabase(), res, args);
@@ -1151,7 +1155,11 @@ export async function handlePatch(req, res, staff, operation) {
         req,
       });
 
-      return res.status(200).json({
+      await checkAndRecordCashierFraudAlerts(getSupabase(), {
+      venueId: existing.venue_id, actorStaff, actionKind: 'void', amount: existing.amount, transactionId: transaction_id,
+    });
+
+    return res.status(200).json({
         success: true,
         data: { business_date: todayKey, opening_bank: nextBank },
       });
@@ -1267,6 +1275,10 @@ export async function handlePatch(req, res, staff, operation) {
         ...(voidApprovalMeta.approver_id ? { dual_custody_approver_id: voidApprovalMeta.approver_id } : {}),
       },
       req,
+    });
+
+    await checkAndRecordCashierFraudAlerts(getSupabase(), {
+      venueId: existing.venue_id, actorStaff, actionKind: 'void', amount: existing.amount, transactionId: transaction_id,
     });
 
     return res.status(200).json({
