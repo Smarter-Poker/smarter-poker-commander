@@ -223,7 +223,11 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         data: {
-          matches,
+          // An event id cannot open a group route. The database relation
+          // supplies the destination for model and fallback suggestions.
+          matches: matches.map(match => match.type === 'game'
+            ? { ...match, group_id: gameContext.find(game => game.id === match.id)?.group_id }
+            : match),
           player_summary: playerContext.summary,
           groups_considered: newGroups.length,
           games_considered: upcomingGames.length
