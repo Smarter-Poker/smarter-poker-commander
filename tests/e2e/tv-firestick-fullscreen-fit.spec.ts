@@ -894,7 +894,7 @@ for (const dpr of [1, 2]) {
   });
 }
 
-test('final table keeps short payouts and leader tracks moving across a countdown rollover', async ({ page, context, baseURL }) => {
+test('final table keeps short payouts and leader tracks moving across a countdown rollover', async ({ page, context, baseURL }, info) => {
   const payload = await installTournamentClockRoom(context, baseURL, { payouts: 3, leaders: 3, remainingSeconds: 61, defaultTheme: true });
   payload.stats.players_remaining = 3;
   await page.goto(`/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`);
@@ -918,4 +918,16 @@ test('final table keeps short payouts and leader tracks moving across a countdow
   });
   expect(sample.stalled).toBe(false);
   expect(sample.ticks).toBeGreaterThan(1);
+  // Check pixels selected by the two strips against the accessible clock,
+  // away from the instant that the media and JS clocks cross a second.
+  await expect.poll(() => timer.evaluate(el => {
+    const shown = Array.from(el.querySelectorAll('[aria-hidden] > span > span')).map((digit, i) => {
+      const style = getComputedStyle(digit);
+      const offset = Math.round(-new DOMMatrix(style.transform).m42 / parseFloat(style.lineHeight));
+      const count = i ? 10 : 6;
+      return (count - offset) % count;
+    }).join('');
+    return shown.length === 2 && el.textContent!.endsWith(shown);
+  })).toBe(true);
+  await page.screenshot({ path: info.outputPath('final-table-motion.png') });
 });
