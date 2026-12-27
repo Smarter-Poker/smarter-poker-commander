@@ -25,6 +25,10 @@ import { memberTagFor, memberTagOf } from '../../../src/lib/commander/cashMember
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  decodeKeysetCursor,
+  paginateWithKeysetCursor,
+} from '../../../src/lib/commander/keysetCursorPagination';
 
 export const TAX_VERIFY_PREFIX = 'VER-TAX-';
 export const TAX_VERIFY_SUBKEY_LABEL = 'player-tax-statement-v1';
@@ -303,12 +307,45 @@ export default async function handler(req, res) {
       });
     }
 
+    const rawCursor = req.query?.cursor !== undefined ? String(req.query.cursor).trim() : '';
+    const decodedCursor = rawCursor ? decodeKeysetCursor(rawCursor) : null;
+    if (rawCursor && !decodedCursor) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_CURSOR', message: 'Invalid Keyset Pagination Cursor Token' },
+      });
+    }
+    const pageLimit = req.query?.limit !== undefined
+      ? Math.max(1, Math.min(500, Math.trunc(Number(req.query.limit) || 100)))
+      : 100;
+
     const startIso = new Date(Date.UTC(year, 0, 1)).toISOString();
     const endIso = new Date(Date.UTC(year + 1, 0, 1) - 1).toISOString();
     const startDate = `${year}-01-01`;
     const endDate = `${year}-12-31`;
 
     const supabase = getSupabase();
+
+    // 0. Attempt authoritative zero-truncation SQL rollup RPC first (graceful fallback when absent in mocks)
+    let sqlAnnualRollup = null;
+    if (typeof supabase.rpc === 'function') {
+      try {
+        const { data: rpcRollup, error: rpcRollupErr } = await supabase.rpc(
+          'commander_player_annual_tax_rollup',
+          { p_player_id: user.id, p_year: year },
+        );
+        if (
+          !rpcRollupErr
+          && rpcRollup
+          && typeof rpcRollup === 'object'
+          && typeof rpcRollup.combined_net_cents === 'number'
+        ) {
+          sqlAnnualRollup = rpcRollup;
+        }
+      } catch {
+        sqlAnnualRollup = null;
+      }
+    }
 
     // 1. Discover all linked club memberships for this player across all venues
     const { data: memberRows, error: memErr } = await supabase
@@ -683,6 +720,37 @@ export default async function handler(req, res) {
       }
     );
 
+    if (sqlAnnualRollup) {
+      totals.cash_buyin_cents = Number(sqlAnnualRollup.cash_buyin_cents) || 0;
+      totals.cash_out_cents = Number(sqlAnnualRollup.cash_out_cents) || 0;
+      totals.cash_net_cents = Number(sqlAnnualRollup.cash_net_cents) || 0;
+      totals.tournament_buyin_cents = Number(sqlAnnualRollup.tournament_buyin_cents) || 0;
+      totals.tournament_payout_cents = Number(sqlAnnualRollup.tournament_payout_cents) || 0;
+      totals.tournament_net_cents = Number(sqlAnnualRollup.tournament_net_cents) || 0;
+      if (Number(sqlAnnualRollup.tournament_entry_count) > totals.tournament_entries_count) {
+        totals.tournament_entries_count = Number(sqlAnnualRollup.tournament_entry_count);
+      }
+      totals.w2g_count = Math.max(totals.w2g_count, Number(sqlAnnualRollup.w2g_event_count) || 0);
+      totals.w2g_gross_cents = Number(sqlAnnualRollup.w2g_gross_cents) || 0;
+      totals.w2g_withheld_cents = Number(sqlAnnualRollup.w2g_withheld_cents) || 0;
+      totals.total_buyin_cents = totals.cash_buyin_cents + totals.tournament_buyin_cents;
+      totals.total_payout_cents = totals.cash_out_cents + totals.tournament_payout_cents;
+      totals.net_cents = Number(sqlAnnualRollup.combined_net_cents) || (totals.cash_net_cents + totals.tournament_net_cents);
+    }
+
+    const lineItemsPage = paginateWithKeysetCursor(
+      cashTransactions.map((tx) => ({
+        id: String(tx.id),
+        venue_id: Number(tx.venue_id),
+        type: tx.type,
+        amount_cents: Math.max(0, Math.round((Number(tx.amount) || 0) * 100)),
+        payment_method: tx.payment_method || null,
+        created_at: tx.created_at,
+      })),
+      pageLimit,
+      { cursor: decodedCursor },
+    );
+
     const verifyCode = computeTaxStatementVerifyCode({
       playerId: user.id,
       year,
@@ -695,10 +763,14 @@ export default async function handler(req, res) {
       generated_at: new Date().toISOString(),
       verify_code: verifyCode,
       verification_query: `?verify_code=${encodeURIComponent(verifyCode)}&player_id=${encodeURIComponent(user.id)}&year=${year}&net_cents=${totals.net_cents}`,
+      truncated: sqlAnnualRollup ? false : cashTransactions.length >= 1000,
+      rollup_source: sqlAnnualRollup ? 'sql_rpc' : 'js_fallback',
       totals: {
         ...totals,
+        truncated: sqlAnnualRollup ? false : cashTransactions.length >= 1000,
         net_usd: Math.round(totals.net_cents) / 100,
       },
+      line_items_page: lineItemsPage,
       venues,
       w2g_events: w2gEvents,
       active_satellite_vouchers: activeSatelliteVouchers,

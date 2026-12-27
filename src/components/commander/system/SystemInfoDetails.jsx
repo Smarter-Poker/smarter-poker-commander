@@ -69,7 +69,35 @@ export default function SystemInfoDetails({
   const [rehearsalBusy, setRehearsalBusy] = useState(false);
   const [rehearsalResult, setRehearsalResult] = useState(null);
   const [rehearsalError, setRehearsalError] = useState('');
+  const [sloCanaryBusy, setSloCanaryBusy] = useState(false);
+  const [sloCanaryResult, setSloCanaryResult] = useState(null);
+  const [sloCanaryError, setSloCanaryError] = useState('');
   const isOwner = String(staff?.role || '').toLowerCase() === 'owner';
+
+  async function handleRunSloCanary() {
+    if (sloCanaryBusy) return;
+    setSloCanaryBusy(true);
+    setSloCanaryError('');
+    try {
+      const targetVenue = info?.venue?.id || staff?.venue_id || '';
+      const qs = targetVenue ? `?venue_id=${encodeURIComponent(String(targetVenue))}` : '';
+      const res = await commanderFetch(`/api/commander/system/canary-slo${qs}`);
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setSloCanaryError(
+          typeof json?.error === 'string'
+            ? json.error
+            : 'Could Not Execute Read-Only SLO Canary Check.'
+        );
+        return;
+      }
+      setSloCanaryResult(json.data || null);
+    } catch {
+      setSloCanaryError('Network Error Running Read-Only SLO Canary Check.');
+    } finally {
+      setSloCanaryBusy(false);
+    }
+  }
 
   async function handleRunMorningRehearsal() {
     if (rehearsalBusy) return;
@@ -218,6 +246,17 @@ export default function SystemInfoDetails({
             <SatinButton
               variant="secondary"
               size="sm"
+              disabled={sloCanaryBusy}
+              onClick={handleRunSloCanary}
+              data-testid="slo-canary-check-btn"
+              className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+            >
+              {sloCanaryBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Activity className="w-4 h-4" />}
+              {sloCanaryBusy ? 'Checking SLO...' : 'Check Latency SLO Canary'}
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
               disabled={rehearsalBusy}
               onClick={handleRunMorningRehearsal}
               data-testid="morning-rehearsal-btn"
@@ -253,6 +292,37 @@ export default function SystemInfoDetails({
           <p role="alert" className="mt-3 text-xs font-semibold text-[#EF4444]">
             {rehearsalError}
           </p>
+        )}
+        {sloCanaryError && (
+          <p role="alert" className="mt-3 text-xs font-semibold text-[#EF4444]">
+            {sloCanaryError}
+          </p>
+        )}
+        {sloCanaryResult && (
+          <div
+            role="status"
+            data-testid="slo-canary-result"
+            className="mt-3 p-3 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-[#F2F7FF]">
+                Read-Only Canary Latency p95: {sloCanaryResult.slo_budget?.observed_p95_ms ?? 0} / {sloCanaryResult.slo_budget?.target_p95_ms ?? 120}
+              </span>
+              <span className="text-[#BDD0E2]">
+                {sloCanaryResult.verdict === 'pass' ? 'SLO Budget Healthy' : 'SLO Latency Warning'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+              {(Array.isArray(sloCanaryResult.probes) ? sloCanaryResult.probes : []).map((pr) => (
+                <div key={pr.id} className="p-2 rounded-lg bg-[#040D18] border border-[#1E3A5F]">
+                  <div className="font-semibold text-[#F2F7FF]">{pr.label}</div>
+                  <div className={pr.status === 'fail' ? 'text-[#EF4444]' : 'text-[#BDD0E2]'}>
+                    {pr.latency_ms} ms
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         )}
         {rehearsalResult && (
           <div

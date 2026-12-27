@@ -25,6 +25,7 @@ import {
   normalizeDownMinutes,
 } from '../../../src/lib/commander/dealerDownAlerts';
 import { BREAK_TABLE_BREAK_MINUTES, isBreakTable, markBreakTableRotation, settleBreakTableBreaks, splitStringAtBreakTables } from '../../../src/lib/commander/dealerBreakTable';
+import { evaluateBombPotOnDealerPush, normalizeBombPotConfig } from '../../../src/lib/commander/bombPotCadence';
 
 const DEFAULT_PUSH_INTERVAL_MINUTES = 30;
 const MIN_PUSH_INTERVAL_MINUTES = 10;
@@ -65,6 +66,40 @@ export async function loadRoomDownMinutes(sb, venueId) {
   } catch (err) {
     console.warn('[PushString] room down length read failed, using default:', err?.message || err);
     return normalizeDownMinutes(null);
+  }
+}
+
+async function resolveAndAdvanceBombPotTrigger(sb, venueId) {
+  try {
+    const { data, error } = await sb
+      .from('commander_venue_settings')
+      .select('bomb_pot_config')
+      .eq('venue_id', venueId)
+      .maybeSingle();
+    if (error || !data?.bomb_pot_config) return null;
+    const cfg = normalizeBombPotConfig(data.bomb_pot_config);
+    if (!cfg.enabled) return null;
+    const nextCounter = cfg.push_counter + 1;
+    const trigger = evaluateBombPotOnDealerPush({
+      bombPotConfig: cfg,
+      pushIndex: nextCounter,
+      nowMs: Date.now(),
+    });
+    const nextCfg = {
+      ...cfg,
+      push_counter: nextCounter,
+      ...(trigger.triggered && cfg.cadence_mode === 'top_of_hour'
+        ? { last_top_of_hour_key: trigger.hour_bucket_key }
+        : {}),
+    };
+    const { error: updErr } = await sb
+      .from('commander_venue_settings')
+      .update({ bomb_pot_config: nextCfg })
+      .eq('venue_id', venueId);
+    if (updErr) console.warn('[PushString] bomb_pot_config counter update warning:', updErr?.message || updErr);
+    return trigger;
+  } catch {
+    return null;
   }
 }
 
@@ -433,6 +468,10 @@ export async function advanceDealerString(req, res, venueId, staff) {
       },
       successStatus,
       async (data) => {
+        const bombPotTrigger = await resolveAndAdvanceBombPotTrigger(getSupabase(), venueId);
+        if (bombPotTrigger && data && typeof data === 'object') {
+          data.bomb_pot_trigger = bombPotTrigger;
+        }
         // The last table is a break table: the dealer leaving it is on a timed break.
         const last = plan.slots.at(-1);
         const leavingId = data?.moved_to_break?.id;
@@ -511,6 +550,7 @@ export async function advanceDealerString(req, res, venueId, staff) {
     }
     answers.push(answer);
   }
+  const bombPotTrigger = anyCommitted ? await resolveAndAdvanceBombPotTrigger(sb, venueId) : null;
   if (anyCommitted) await announce();
   const toBreak = answers.map((a) => a?.moved_to_break).filter(Boolean);
   const first = answers[0] || {};
@@ -526,6 +566,7 @@ export async function advanceDealerString(req, res, venueId, staff) {
       to_break: toBreak.at(-1) || null,
       to_break_all: toBreak,
       string_parts: parts.length,
+      ...(bombPotTrigger ? { bomb_pot_trigger: bombPotTrigger } : {}),
       message: 'Dealer Push String Advanced',
     },
   });

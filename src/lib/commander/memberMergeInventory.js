@@ -76,6 +76,16 @@ export const MEMBER_REFERENCE_INVENTORY = Object.freeze([
   { table: 'commander_player_stats', column: 'player_id', kind: 'player_id', venue_column: 'venue_id', label: 'Player Stats', on_collision: 'drop_merged', in_merge_function: true },
   { table: 'commander_player_preferences', column: 'player_id', kind: 'player_id', venue_column: 'venue_id', label: 'Player Preferences', on_collision: 'drop_merged', in_merge_function: true },
   { table: 'commander_game_interest_commitments', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Game Interest Commitments', on_collision: 'drop_merged', in_merge_function: false },
+  { table: 'commander_wallet_pass_registrations', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Mobile Wallet Pass Registrations', on_collision: 'drop_merged', in_merge_function: false },
+  { table: 'commander_fincen_sar_cases', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'FinCEN SAR Statutory Records', on_collision: 'move', in_merge_function: false },
+  { table: 'commander_physical_safe_lockers', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Physical Safe-Deposit Lockers', on_collision: 'move', in_merge_function: false },
+  { table: 'commander_safe_locker_access_log', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Safe-Deposit Locker Access Log', on_collision: 'move', in_merge_function: false },
+  { table: 'commander_abandoned_chip_bags', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Abandoned Chip Custody Bags', on_collision: 'move', in_merge_function: false },
+  { table: 'commander_counterfeit_alerts', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Counterfeit Currency Alerts', on_collision: 'move', in_merge_function: false },
+  { table: 'commander_rathole_locks', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Cash Rathole Re-Entry Locks', on_collision: 'drop_merged', in_merge_function: false },
+  { table: 'commander_table_absent_timers', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Table Absent & Third-Man-Walking Timers', on_collision: 'drop_merged', in_merge_function: false },
+  { table: 'commander_tournament_staking_splits', column: 'seller_member_id', kind: 'column', venue_column: 'venue_id', label: 'Tournament Action Sold', on_collision: 'move', in_merge_function: false },
+  { table: 'commander_tournament_staking_splits', column: 'backer_member_id', kind: 'column', venue_column: 'venue_id', label: 'Tournament Action Backed', on_collision: 'move', in_merge_function: false },
 
   // Cage and money
   { table: 'commander_cash_transactions', column: 'notes', kind: 'note_tag', venue_column: 'venue_id', label: 'Cage Transactions', on_collision: 'move', in_merge_function: true },

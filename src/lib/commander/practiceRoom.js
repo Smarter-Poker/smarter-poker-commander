@@ -155,6 +155,11 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
       loss_prevention: { drawer_variance_summary: [] },
       ledger_invariants: { healthy: true },
     }),
+    'GET cashier/counterfeit-alerts': () => ok({ alerts: [], active_count: 0, sister_club_count: 0 }),
+    'GET cashier/safe-lockers': () => ok({ lockers: [], summary: { total: 0, assigned: 0, available: 0, dormant_count: 0 } }),
+    'GET compliance/sar-vault': () => ok({ cases: [], summary: { open_count: 0, due_soon_count: 0, overdue_count: 0, filed_count: 0 } }),
+    'GET dealers/my-portal': () => ok({ shifts: [], downs: [], toke_settlements: [], ytd_4070: { total_cents: 0, settlement_count: 0 }, swap_offers: [] }),
+    'GET venues/corporate-events': () => ok({ corporate_event_mode: { enabled: false } }),
     'GET cashier/receipt': ({ query }) => records.readReceipt(query),
     'POST receipts/sign-cashier': ({ body }) => records.signReceipt(body),
   };

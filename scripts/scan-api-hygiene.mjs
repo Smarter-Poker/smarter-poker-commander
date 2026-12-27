@@ -78,7 +78,7 @@ export function scanApiHygieneFile(src) {
   }
 
   // 3. Soft HTTP 200 failure: res.status(200).json({ success: false ... })
-  const soft200Re = /res\.status\(\s*200\s*\)\.json\(\s*\{[\s\S]{0,160}?success\s*:\s*false\b/g;
+  const soft200Re = /res\.status\(\s*200\s*\)\.json\(\s*\{(?:(?!res\.status)[\s\S]){0,160}?success\s*:\s*false\b/g;
   for (const _m of clean.matchAll(soft200Re)) {
     findings.soft_200_failure += 1;
   }

@@ -56,6 +56,7 @@ import {
   buildShareableFinisherCard,
   buildLiveMediaUpdateEntry,
 } from '../../../../src/lib/commander/tournamentOperationsWave8';
+import { buildTournamentWinnerShareCard } from '../../../../src/lib/commander/tournamentMediaFeed';
 import { qrSymbol } from '../../../../src/lib/commander/qrSymbol';
 
 const parseBlinds = (raw) => {
@@ -256,6 +257,7 @@ export default function TournamentPublic() {
   // Wave 6: Live Seat-Availability Meter & 1-Tap Player Satisfaction Pulse
   const [wave6Telemetry, setWave6Telemetry] = useState(null);
   const [wave8Telemetry, setWave8Telemetry] = useState(null);
+  const [liveMediaCoverage, setLiveMediaCoverage] = useState(null);
   const [finisherCopied, setFinisherCopied] = useState(false);
   const [pulseStructure, setPulseStructure] = useState(5);
   const [pulseDealers, setPulseDealers] = useState(5);
@@ -474,6 +476,27 @@ export default function TournamentPublic() {
       .catch(() => {});
     return () => ctrl.abort();
   }, [tournament?.venue_id]);
+
+  // Phase 3 Item #7: Live Tournament Media Blog, PII-Redacted Chip Leaders & Winner Share Card
+  useEffect(() => {
+    if (!id) {
+      setLiveMediaCoverage(null);
+      return undefined;
+    }
+    const ctrl = new AbortController();
+    fetch(`/api/commander/tournaments/${encodeURIComponent(String(id))}/media-feed`, {
+      signal: ctrl.signal,
+      credentials: 'omit',
+      cache: 'no-store',
+    })
+      .then((r) => (r && r.ok ? r.json().catch(() => null) : null))
+      .then((json) => {
+        if (ctrl.signal.aborted || !json?.success) return;
+        setLiveMediaCoverage(asObject(apiData(json)));
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [id, playbackRefresh]);
 
   // Single-Event Public Player Summary (computed locally without calling staff-only endpoints)
   const loadPlayerCareerStats = useCallback((entry) => {
@@ -1168,9 +1191,32 @@ export default function TournamentPublic() {
 
   // Wave 8: Alternates Queue badge, Live Media Updates Feed, Digital Wallet Pass & Shareable Finisher Card
   const wave8AlternatesWaiting = Math.max(0, Number(wave8Telemetry?.alternates_queue?.waiting_count) || 0);
-  const wave8MediaUpdates = asArray(wave8Telemetry?.media_updates)
-    .map((item) => buildLiveMediaUpdateEntry(item))
-    .filter((item) => item.public_visible !== false);
+  const dbMediaUpdates = asArray(liveMediaCoverage?.updates).map((row) => ({
+    id: row.id || `media_${row.created_at || ''}`,
+    category: row.update_type || 'hand_update',
+    reporter_name: row.author_name || 'Tournament Media',
+    level: 0,
+    headline: row.headline || 'Live Media Update',
+    body: row.body_markdown || '',
+    public_visible: true,
+  }));
+  const wave8MediaUpdates = [
+    ...dbMediaUpdates,
+    ...asArray(wave8Telemetry?.media_updates)
+      .map((item) => buildLiveMediaUpdateEntry(item))
+      .filter((item) => item.public_visible !== false),
+  ];
+  const brandedWinnerShareCard = liveMediaCoverage?.winner_share_card
+    || (finalStandings[0] || topTenStacks[0]
+      ? buildTournamentWinnerShareCard({
+          tournament: t,
+          venue: { name: t.venue_name || 'Club Commander' },
+          entry: finalStandings[0] || topTenStacks[0],
+          finishPosition: Number(finalStandings[0]?.finish_position) || 1,
+          payoutAmount: Number(finalStandings[0]?.payout_amount) || 0,
+          totalEntries: allEntries || 1,
+        })
+      : null);
 
   const walletTargetEntry = (() => {
     const matched = seatCardMatches[0]
@@ -2251,9 +2297,19 @@ export default function TournamentPublic() {
                 <h2 className="text-sm font-extrabold text-[#FFFFFF]">Live Media Updates Feed</h2>
                 <p className="text-xs text-[#9FB3C8]">Official Live Reporter Chip Counts, Notable Hands &amp; Bustouts</p>
               </div>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[11px] font-bold text-[#F2F7FF] tabular-nums">
-                {wave8MediaUpdates.length} {wave8MediaUpdates.length === 1 ? 'Update' : 'Updates'}
-              </span>
+              <div className="flex items-center gap-2">
+                {Number(liveMediaCoverage?.rfid_embargo_minutes) > 0 && (
+                  <span
+                    data-testid="public-rfid-embargo-badge"
+                    className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#1054AE] text-[10px] font-bold text-[#F2F7FF]"
+                  >
+                    RFID {liveMediaCoverage.rfid_embargo_minutes}m Delay Protected
+                  </span>
+                )}
+                <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[11px] font-bold text-[#F2F7FF] tabular-nums">
+                  {wave8MediaUpdates.length} {wave8MediaUpdates.length === 1 ? 'Update' : 'Updates'}
+                </span>
+              </div>
             </div>
             {wave8MediaUpdates.length === 0 ? (
               <p className="text-xs text-[#9FB3C8]">
@@ -2364,6 +2420,18 @@ export default function TournamentPublic() {
                 </div>
               </div>
             </div>
+            {brandedWinnerShareCard?.svg_data_uri && (
+              <div
+                data-testid="public-branded-winner-social-card"
+                className="rounded-xl overflow-hidden border border-[#1E3A5F] bg-[#040D18]"
+              >
+                <img
+                  src={brandedWinnerShareCard.svg_data_uri}
+                  alt={`${brandedWinnerShareCard.badge_title} Social Card For ${brandedWinnerShareCard.player_name}`}
+                  className="w-full h-auto block"
+                />
+              </div>
+            )}
             <SatinButton
               variant="primary"
               size="sm"

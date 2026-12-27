@@ -880,11 +880,12 @@ describe('9. Wave 4 Forensic Hardening (Behavioral Regression Locks)', () => {
     expect(scheduleDetectBlock).not.toContain('clearTimeout(idleSleepTimerRef.current)');
 
     const tableTablets = readRepo('pages/commander/table-tablets.js');
+    const tableTabletsWithDrawer = `${tableTablets}\n${readRepo('src/components/commander/tablets/TabletOfflineQueueDrawer.jsx')}`;
     expect(tableTablets).toContain('isStaffBadgeScan(classifyHardwareScan(trimmedCode))');
     expect(tableTablets).toContain('tableNumberOverride: tableNumber');
     expect(tableTablets).toContain('collectTabletTelemetry(');
-    expect(tableTablets).toContain('it.lastError');
-    expect(tableTablets).not.toContain('it.conflict');
+    expect(tableTabletsWithDrawer).toContain('it.lastError');
+    expect(tableTabletsWithDrawer).not.toContain('it.conflict');
 
     const cashTablet = readRepo('pages/commander/tablet/[tableNumber].js');
     expect(cashTablet).toContain("ep.includes('/tables/dealer-scan')");

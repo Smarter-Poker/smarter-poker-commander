@@ -17,6 +17,10 @@ import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/c
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
 import { buildStatutoryInspectorPacket } from '../../../src/lib/commander/jurisdictionCompliance';
+import {
+  decodeKeysetCursor,
+  paginateWithKeysetCursor,
+} from '../../../src/lib/commander/keysetCursorPagination';
 
 let _supabase = null;
 function getSupabase() {
@@ -106,6 +110,42 @@ export default async function handler(req, res) {
     const startRange = businessDayRange(startKey, timeZone, rolloverHour);
     const endRange = businessDayRange(endKey, timeZone, rolloverHour);
 
+    const rawCursor = req.query?.cursor !== undefined ? String(req.query.cursor).trim() : '';
+    const decodedCursor = rawCursor ? decodeKeysetCursor(rawCursor) : null;
+    if (rawCursor && !decodedCursor) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_CURSOR', message: 'Invalid Keyset Pagination Cursor Token' },
+      });
+    }
+    const pageLimit = req.query?.limit !== undefined
+      ? Math.max(1, Math.min(500, Math.trunc(Number(req.query.limit) || 100)))
+      : 100;
+
+    let sqlFinancialRollup = null;
+    if (typeof sb.rpc === 'function') {
+      try {
+        const { data: rpcData, error: rpcErr } = await sb.rpc(
+          'commander_venue_financial_period_rollup',
+          {
+            p_venue_id: Number(rawVenueId),
+            p_since: startRange.start,
+            p_until: endRange.end,
+          },
+        );
+        if (
+          !rpcErr
+          && rpcData
+          && typeof rpcData === 'object'
+          && typeof rpcData.net_cage_flow_cents === 'number'
+        ) {
+          sqlFinancialRollup = rpcData;
+        }
+      } catch {
+        sqlFinancialRollup = null;
+      }
+    }
+
     const [venueRes, settingsRes, gameTypesRes, activeGamesRes, tournamentsRes, cashTxRes] = await Promise.all([
       sb.from('poker_venues').select('id, name, city, state').eq('id', rawVenueId).maybeSingle(),
       sb.from('commander_venue_settings').select('venue_id, texas_compliance_mode, charity_max_buyin').eq('venue_id', rawVenueId).maybeSingle(),
@@ -133,6 +173,7 @@ export default async function handler(req, res) {
       }
     }
 
+    const rawCashRows = Array.isArray(cashTxRes.data) ? cashTxRes.data : [];
     const packet = buildStatutoryInspectorPacket({
       venue: venueRes.data || { id: rawVenueId, name: 'Club Commander Poker Room', state: 'TX' },
       settings: settingsRes.data || { venue_id: rawVenueId, texas_compliance_mode: false, charity_max_buyin: null },
@@ -140,10 +181,24 @@ export default async function handler(req, res) {
       activeGames: activeGamesRes.data || [],
       tournaments,
       tournamentEntries,
-      cashTransactions: cashTxRes.data || [],
+      cashTransactions: rawCashRows,
       startDate: startKey,
       endDate: endKey,
     });
+
+    const cashTransactionsPage = paginateWithKeysetCursor(rawCashRows, pageLimit, {
+      cursor: decodedCursor,
+    });
+
+    packet.truncated = sqlFinancialRollup ? false : rawCashRows.length >= 1000;
+    packet.rollup_source = sqlFinancialRollup ? 'sql_rpc' : 'js_fallback';
+    packet.sql_financial_rollup = sqlFinancialRollup
+      ? {
+          ...sqlFinancialRollup,
+          truncated: false,
+        }
+      : null;
+    packet.cash_transactions_page = cashTransactionsPage;
 
     const format = String(req.query?.format || 'json').trim().toLowerCase();
     if (format === 'csv') {

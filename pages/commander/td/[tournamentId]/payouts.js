@@ -29,6 +29,10 @@ const Wave5TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
     { ssr: false }
 );
+const TournamentStakingPanel = dynamic(
+    () => import('../../../../src/components/commander/td/TournamentStakingPanel'),
+    { ssr: false }
+);
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
@@ -1033,6 +1037,12 @@ export default function TDPayouts() {
                         remainingPayouts={calcData?.payouts || []}
                         wave5DealData={calcData}
                         onToast={setToast}
+                    />
+
+                    <TournamentStakingPanel
+                        tournamentId={tournamentId}
+                        entries={entries}
+                        onNotify={setToast}
                     />
 
                     {/* Cage window: money actually leaving the drawer */}

@@ -501,6 +501,69 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .eq('member_id', member.id),
       },
+      {
+        code: 'WALLET_REGISTRATION_ERASURE_FAILED',
+        message: 'Could Not Purge Mobile Wallet Pass Push Registrations; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_wallet_pass_registrations')
+          .delete()
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'SAFE_LOCKER_ERASURE_FAILED',
+        message: 'Could Not Redact Physical Safe-Deposit Locker Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_physical_safe_lockers')
+          .update({ member_name: 'REDACTED ERASURE', authorized_deputy_name: null })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'ABANDONED_BAG_ERASURE_FAILED',
+        message: 'Could Not Redact Abandoned Chip Bag Custody Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_abandoned_chip_bags')
+          .update({ patron_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'RATHOLE_LOCK_ERASURE_FAILED',
+        message: 'Could Not Redact Rathole Re-Entry Lock Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_rathole_locks')
+          .update({ player_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'ABSENT_TIMER_ERASURE_FAILED',
+        message: 'Could Not Redact Table Absent Timer Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_table_absent_timers')
+          .update({ player_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'STAKING_SELLER_ERASURE_FAILED',
+        message: 'Could Not Redact Tournament Staking Seller Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_tournament_staking_splits')
+          .update({ seller_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('seller_member_id', member.id),
+      },
+      {
+        code: 'STAKING_BACKER_ERASURE_FAILED',
+        message: 'Could Not Redact Tournament Staking Backer Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_tournament_staking_splits')
+          .update({ backer_name: 'REDACTED ERASURE', backer_tin_last4: null })
+          .eq('venue_id', venueId)
+          .eq('backer_member_id', member.id),
+      },
     ];
     for (const step of secondaryRedactions) {
       const stepRes = await step.run();

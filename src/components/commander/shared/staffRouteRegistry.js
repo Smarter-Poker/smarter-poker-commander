@@ -37,6 +37,10 @@ export const HEADLESS_STAFF_ROUTES = {
   '/commander/cashier/cage-down': 'Enter Cage Down Slips: Manager Entry Of Paper Cage Rows, Opened From Cashier More Tools, Inside CommanderLayout With No Page Image Header (The Header Art Library Has No Free Image)',
   '/commander/enterprise': 'Multi-Club Chain And Enterprise HQ Roll-Up Console Inside CommanderLayout With No Page Image Header',
   '/commander/reports/loss-prevention': 'FinCEN Title 31 CTR Structuring And Cashier Loss-Prevention Radar Inside CommanderLayout With No Page Image Header',
+  '/commander/dealer-portal': 'Mobile Dealer Self-Service Schedule, Downs, Nightly Tokes, IRS Form 4070 YTD & Shift-Swap Portal Inside CommanderLayout With No Page Image Header',
+  '/commander/sar-vault': 'Confidential FinCEN SAR Form 111 30-Day Case Vault & OFAC Screening Console Inside CommanderLayout With No Page Image Header',
+  '/commander/switchover': '1-Click Competitor Full-Room Switchover & Self-Exclusion Migration Wizard Inside CommanderLayout With No Page Image Header',
+  '/commander/corporate-events': 'Turnkey Corporate & 501(c)(3) Charity Event Mode And Sponsor TV Takeover Console Inside CommanderLayout With No Page Image Header',
 };
 
 /** Routes the signed-in staff census deliberately does not visit, with why. */
@@ -79,6 +83,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/displays/promotions': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/service-queue': 'Room Bar, Kitchen And Runner F&B Service Queue KDS Display, Not A Staff Page',
   '/commander/displays/stream-overlay': 'Broadcast Stream Overlay On Chroma',
+  '/commander/displays/stream-overlay/[tableId]': 'Zero-Install 1920x1080 OBS And vMix Transparent RFID Table Broadcast Overlay',
   '/commander/displays/tables': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/waitlist': 'Room TV Wall Display, Not A Staff Page',
   '/commander/tournaments/[id]/clock-display': 'Tournament Clock TV Display',

@@ -56,16 +56,38 @@ import { BILINGUAL_TV_OPTIONS, normalizeBilingualTvMode } from '../../../src/lib
 import { COMMANDER_HEALTH_PATH, extractVerifiedHealthVersion } from '../../../src/lib/commander/versionSkew';
 import { parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
-import WaitlistThemeSwatchPreview from '../../../src/components/commander/displays/WaitlistThemeSwatchPreview';
-import PublicEmbedSnippetCard from '../../../src/components/commander/displays/PublicEmbedSnippetCard';
-import TvWallZonesPanel from '../../../src/components/commander/displays/TvWallZonesPanel';
-import TvSponsorManagerPanel from '../../../src/components/commander/displays/TvSponsorManagerPanel';
-import TvDistanceSimulatorModal from '../../../src/components/commander/displays/TvDistanceSimulatorModal';
-import TvWallTemplatesModal from '../../../src/components/commander/displays/TvWallTemplatesModal';
-import TvCommissioningWizard from '../../../src/components/commander/displays/TvCommissioningWizard';
 import TvWallGridOverview from '../../../src/components/commander/displays/TvWallGridOverview';
 import TvDeviceCard from '../../../src/components/commander/displays/TvDeviceCard';
 import TvReadinessBanner from '../../../src/components/commander/displays/TvReadinessBanner';
+
+const WaitlistThemeSwatchPreview = dynamic(
+  () => import('../../../src/components/commander/displays/WaitlistThemeSwatchPreview'),
+  { ssr: false }
+);
+const PublicEmbedSnippetCard = dynamic(
+  () => import('../../../src/components/commander/displays/PublicEmbedSnippetCard'),
+  { ssr: false }
+);
+const TvWallZonesPanel = dynamic(
+  () => import('../../../src/components/commander/displays/TvWallZonesPanel'),
+  { ssr: false }
+);
+const TvSponsorManagerPanel = dynamic(
+  () => import('../../../src/components/commander/displays/TvSponsorManagerPanel'),
+  { ssr: false }
+);
+const TvDistanceSimulatorModal = dynamic(
+  () => import('../../../src/components/commander/displays/TvDistanceSimulatorModal'),
+  { ssr: false }
+);
+const TvWallTemplatesModal = dynamic(
+  () => import('../../../src/components/commander/displays/TvWallTemplatesModal'),
+  { ssr: false }
+);
+const TvCommissioningWizard = dynamic(
+  () => import('../../../src/components/commander/displays/TvCommissioningWizard'),
+  { ssr: false }
+);
 
 const ClockPresetStudio = dynamic(
   () => import('../clock-setup').then(module => module.ClockPresetStudio),

@@ -42,44 +42,17 @@ import {
 } from '../../src/components/commander/streaming/streamOverlayUtils';
 import { broadcastTvSignal } from '../../src/lib/commander/tvRealtime';
 
-const TournamentOverlayFeedPanel = dynamic(
-  () => import('../../src/components/commander/streaming/TournamentOverlayFeedPanel'),
-  { ssr: false }
-);
-
-const StreamOverlayUrlGenerator = dynamic(
-  () => import('../../src/components/commander/streaming/StreamOverlayUrlGenerator'),
-  { ssr: false }
-);
+const TournamentOverlayFeedPanel = dynamic(() => import('../../src/components/commander/streaming/TournamentOverlayFeedPanel'), { ssr: false });
+const StreamOverlayUrlGenerator = dynamic(() => import('../../src/components/commander/streaming/StreamOverlayUrlGenerator'), { ssr: false });
 const ClockOverlayLinkPanel = dynamic(() => import('../../src/components/commander/streaming/ClockOverlayLinkPanel'), { ssr: false });
-const StreamCard = dynamic(
-  () => import('../../src/components/commander/streaming/StreamCard'),
-  { ssr: false }
-);
-const StreamConfigureModal = dynamic(
-  () => import('../../src/components/commander/streaming/StreamConfigureModal'),
-  { ssr: false }
-);
-const ObsBridgePanel = dynamic(
-  () => import('../../src/components/commander/streaming/ObsBridgePanel'),
-  { ssr: false }
-);
-const StreamHealthPanel = dynamic(
-  () => import('../../src/components/commander/streaming/StreamHealthPanel'),
-  { ssr: false }
-);
-const StreamRosterPreview = dynamic(
-  () => import('../../src/components/commander/streaming/StreamRosterPreview'),
-  { ssr: false }
-);
-const StreamBroadcastHistory = dynamic(
-  () => import('../../src/components/commander/streaming/StreamBroadcastHistory'),
-  { ssr: false }
-);
-const RfidSmartTablePanel = dynamic(
-  () => import('../../src/components/commander/streaming/RfidSmartTablePanel'),
-  { ssr: false }
-);
+const StreamCard = dynamic(() => import('../../src/components/commander/streaming/StreamCard'), { ssr: false });
+const StreamConfigureModal = dynamic(() => import('../../src/components/commander/streaming/StreamConfigureModal'), { ssr: false });
+const ObsBridgePanel = dynamic(() => import('../../src/components/commander/streaming/ObsBridgePanel'), { ssr: false });
+const StreamHealthPanel = dynamic(() => import('../../src/components/commander/streaming/StreamHealthPanel'), { ssr: false });
+const StreamRosterPreview = dynamic(() => import('../../src/components/commander/streaming/StreamRosterPreview'), { ssr: false });
+const StreamBroadcastHistory = dynamic(() => import('../../src/components/commander/streaming/StreamBroadcastHistory'), { ssr: false });
+const RfidSmartTablePanel = dynamic(() => import('../../src/components/commander/streaming/RfidSmartTablePanel'), { ssr: false });
+const FeatureLineupBuilderPanel = dynamic(() => import('../../src/components/commander/streaming/FeatureLineupBuilderPanel'), { ssr: false });
 
 const STREAM_OVERLAY_ROUTE = '/commander/displays/stream-overlay';
 const OVERLAY_BG_OPTIONS = [
@@ -598,6 +571,8 @@ export default function StreamingPage() {
           <StreamHealthPanel venueId={venueId} streamsVersion={healthVersion} />
 
           <RfidSmartTablePanel venueId={venueId} onNotify={setToast} />
+
+          <FeatureLineupBuilderPanel venueId={venueId} onNotify={setToast} />
 
           {initialLoading ? (
             <div className="flex justify-center py-12">

@@ -132,6 +132,8 @@ export const SENSITIVE_ROUTES = [
   '/commander/churn-prediction',   // Business intelligence
   '/commander/arena-ledger',       // Full venue financial ledger and audit CSV export
   '/commander/enterprise',         // Multi-club chain financial and operational rollup
+  '/commander/sar-vault',          // Federal 31 U.S.C. 5318(g)(2) confidential FinCEN SAR vault (owner/manager only)
+  '/commander/switchover',         // Competitor full-room balance & self-exclusion migration wizard
   '/commander/system-info',        // Device revocation and test-batch purge controls
 ];
 
@@ -181,11 +183,11 @@ export const ROLE_ROUTE_ACCESS = {
     '/commander/td', '/commander/table',
     '/commander/tables', '/commander/table-assignments', '/commander/table-vibes', '/commander/floor',
     '/commander/open-game', '/commander/must-move', '/commander/floor-calls',
-    '/commander/dealers', '/commander/dealer-rotation', '/commander/table-tablets', '/commander/print-station',
+    '/commander/dealers', '/commander/dealer-rotation', '/commander/dealer-portal', '/commander/table-tablets', '/commander/print-station',
     '/commander/cashier', '/commander/time-clock', '/commander/time-billing',
     '/commander/shift-handoff', '/commander/poker-room', '/commander/room-presets',
     '/commander/comps', '/commander/notifications', '/commander/announcements', '/commander/promotions',
-    '/commander/high-hands', '/commander/freerolls', '/commander/streaming',
+    '/commander/high-hands', '/commander/freerolls', '/commander/streaming', '/commander/corporate-events',
     '/commander/leaderboard-builder', '/commander/marketplace',
     '/commander/incidents',
   ],
@@ -203,11 +205,11 @@ export const ROLE_ROUTE_ACCESS = {
     '/commander/td', '/commander/table',
     '/commander/tables', '/commander/table-assignments', '/commander/table-vibes', '/commander/floor',
     '/commander/open-game', '/commander/must-move', '/commander/floor-calls',
-    '/commander/dealers', '/commander/dealer-rotation', '/commander/table-tablets', '/commander/print-station',
+    '/commander/dealers', '/commander/dealer-rotation', '/commander/dealer-portal', '/commander/table-tablets', '/commander/print-station',
     '/commander/time-clock', '/commander/shift-handoff', '/commander/incidents',
     '/commander/poker-room', '/commander/room-presets',
     '/commander/notifications', '/commander/announcements', '/commander/promotions',
-    '/commander/high-hands', '/commander/freerolls', '/commander/streaming',
+    '/commander/high-hands', '/commander/freerolls', '/commander/streaming', '/commander/corporate-events',
     '/commander/leaderboard-builder', '/commander/marketplace',
   ],
   brush: [
@@ -227,6 +229,7 @@ export const ROLE_ROUTE_ACCESS = {
   dealer: [
     '/commander/dashboard',
     '/commander/docs',
+    '/commander/dealer-portal',
     '/commander/table-tablets',
     '/commander/time-clock',
   ],

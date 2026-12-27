@@ -219,7 +219,7 @@ export const SAME_IN_SPANISH = new Set([
   'NLH', 'PLO', 'PIN', 'SMS', 'URL', 'ID', 'OK', 'Email', 'Logo', 'Online', 'Total', 'Plan', 'Error',
   'Premium', 'Club', 'Pro', 'Enterprise', 'Starter', 'Venmo', 'Zelle', 'Apple', 'Google',
   'Commander', "No Limit Hold'em", 'Pot Limit Omaha', 'Omaha Hi-Lo', "Limit Hold'em",
-  'Stud', 'Razz', 'Omaha', 'SHA-256',
+  'Stud', 'Razz', 'Omaha', 'SHA-256', 'ms',
   'Color', 'Turbo', 'Texas', 'California', 'Nevada', 'Florida', 'Austin', 'Dallas',
   'Jordan', 'Taylor', 'Morgan', 'Reed', 'Sam P',
 ]);

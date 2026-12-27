@@ -63,6 +63,7 @@ const AUTH_GUARD_PATTERNS = [
   // verifyMemberPassToken first and returns early on any invalid token.
   { name: 'lookupPublicMemberPass', re: /\blookupPublicMemberPass\s*\(/ },
   { name: 'verifyReceiptVerificationToken', re: /\bverifyReceiptVerificationToken\s*\(/ },
+  { name: 'verifyApplePassRequestAuth', re: /\bverifyApplePassRequestAuth\s*\(/ },
   { name: 'ssoBridgeToken', re: /\bsso_bridge_tokens\b/ },
   { name: 'renewOwnerSession', re: /\brenewOwnerSession\s*\(/ },
   { name: 'getUser', re: /\bgetUser\s*\(/ },
