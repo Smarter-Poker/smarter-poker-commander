@@ -147,6 +147,7 @@ const CASES = {
   'event-review-submit': { token: 'tok-player', params: { id: PAST_GAME } },
   'join-by-code': { token: 'tok-new', params: { code: INVITE } },
   'group-post-create': { token: 'tok-player', params: { id: GROUP } },
+  'home-game-matchmaker': { token: 'tok-player' },
 };
 
 /** Read a dotted path; `a[].b` means "b on every element of array a" (at least one element). */

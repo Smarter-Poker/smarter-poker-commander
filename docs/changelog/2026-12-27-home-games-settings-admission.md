@@ -6,3 +6,4 @@
 - A created game returns the actual host reservation result. Host approval and waitlist changes check registration status and reply revisions. Cancellations rely on the database withdrawal trigger for promotion and notification. The API cannot issue another offer after the transaction or expose another player's reply.
 - The group owner can see up to ten recent settings changes. Only known field names, switch states and player limits leave the audit log. The host's free-form game settings stay private.
 - Regression coverage includes settings races, private and archived groups, host defaults, guest capacity, deadlines and closed-game actions. The shared contract covers the existing World Hub Commander settings and host setup paths.
+- The matchmaker now requires an active, explicitly public group and open registration before including an event in suggestions. Its contract covers the World Hub matchmaker and RSVP tools and checks the signed join relay.
