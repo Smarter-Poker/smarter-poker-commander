@@ -16,6 +16,20 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { STATION_CHECK_EVENT, failedSteps, latestByStation, readStationCheck } from '../../../src/lib/commander/stationCheck';
 
 const KEEP_DAYS = 90;
+const LAN_BRIDGE_DEFAULT_URL = 'http://127.0.0.1:18100';
+const LAN_BRIDGE_DOWNLOAD_PATH = '/downloads/commander-lan-print-bridge.mjs';
+
+function sanitizeLanBridgeTelemetry(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  return {
+    available: Boolean(raw.available),
+    paired: Boolean(raw.paired),
+    printer_ip: typeof raw.printer_ip === 'string' ? raw.printer_ip.trim().slice(0, 45) : '',
+    drawer_kick_ok: typeof raw.drawer_kick_ok === 'boolean' ? raw.drawer_kick_ok : null,
+    burn_in_15m_passed: typeof raw.burn_in_15m_passed === 'boolean' ? raw.burn_in_15m_passed : null,
+  };
+}
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -44,21 +58,57 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId).eq('event_type', STATION_CHECK_EVENT).gte('created_at', since)
         .order('created_at', { ascending: false }).limit(200);
       if (error) throw error;
-      return res.status(200).json({ success: true, data: { stations: latestByStation(data) } });
+      let pairingConfigured = false;
+      try {
+        const { data: settingsRow, error: setErr } = await db
+          .from('commander_venue_settings')
+          .select('lan_print_bridge_secret_hash')
+          .eq('venue_id', venueId)
+          .maybeSingle();
+        if (!setErr && settingsRow?.lan_print_bridge_secret_hash) {
+          pairingConfigured = true;
+        }
+      } catch {
+        // Non-fatal fallback for isolated unit mocks
+      }
+      return res.status(200).json({
+        success: true,
+        data: {
+          stations: latestByStation(data),
+          lan_print_bridge: {
+            pairing_configured: pairingConfigured,
+            daemon_url: LAN_BRIDGE_DEFAULT_URL,
+            download_path: LAN_BRIDGE_DOWNLOAD_PATH,
+          },
+          burn_in_protocol: {
+            required_minutes: 15,
+            steps: ['lan_tcp_9100_receipt', 'rj11_cash_drawer_kick', 'member_card_qr_scan', 'fast_pin_entry'],
+          },
+        },
+      });
     }
     if (req.method !== 'POST') return refuse(res, 405, 'METHOD_NOT_ALLOWED', 'Method Not Allowed');
     if (denyUnlessRole(res, staff, CASHIER_ROLES, 'Station Check')) return undefined;
     const { check, error: invalid } = readStationCheck(req.body);
     if (invalid) return refuse(res, 400, 'VALIDATION_ERROR', invalid);
     const failed = failedSteps(check.results);
+    const lanBridgeTelemetry = sanitizeLanBridgeTelemetry(req.body?.lan_bridge);
+    const metadataPayload = lanBridgeTelemetry ? { ...check, lan_bridge: lanBridgeTelemetry } : check;
     const { error } = await db.from('commander_activity_log').insert({
       venue_id: venueId, event_type: STATION_CHECK_EVENT,
       message: `Station Check: ${check.station}, ${failed.length ? `${failed.length} To Fix` : 'Everything Works'}`,
       detail: failed.join('. ') || check.device,
-      actor_id: staff.id || null, actor_name: staff.display_name || 'Staff', metadata: check,
+      actor_id: staff.id || null, actor_name: staff.display_name || 'Staff', metadata: metadataPayload,
     });
     if (error) throw error;
-    return res.status(201).json({ success: true, data: { station: check.station, failed } });
+    return res.status(201).json({
+      success: true,
+      data: {
+        station: check.station,
+        failed,
+        ...(lanBridgeTelemetry ? { lan_bridge: lanBridgeTelemetry } : {}),
+      },
+    });
   } catch (err) {
     try { reportApiError(err, req); } catch { /* the answer below still goes out */ }
     console.error('[cashier/station-check]', err?.message || err);

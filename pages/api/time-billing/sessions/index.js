@@ -23,6 +23,8 @@ import { derivedOperationId, readOperationId } from '../../../../src/lib/command
 import { recordFinancialRollbackFailure } from '../../../../src/lib/commander/rollbackAudit';
 import { fetchOccupiedCashSeats } from '../../dealer/player-scan-in';
 import { isTournamentTableRow, broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
+import { denyIfTrainingOnlyStaff, loadAndDenyIfTrainingOnly } from '../../../../src/lib/commander/trainingCertificationGate';
+import { computeShorthandedRates, extractVenueShorthandedConfig } from '../../../../src/lib/commander/shorthandedRules';
 
 const MAX_ALLOCATED_MINUTES = 100000;
 
@@ -154,6 +156,8 @@ export default async function handler(req, res) {
         // It answered any staff session, so a dealer or brush session could
         // start one, at any rate it named (see below).
         if (denyUnlessRole(res, staff, CASHIER_ROLES, 'Time Billing')) return;
+        if (denyIfTrainingOnlyStaff(res, staff, 'Start Time Billing Session')) return;
+        if (await loadAndDenyIfTrainingOnly(getSupabase(), res, staff, 'Start Time Billing Session')) return;
         // No time billing writes into a business day Close Day has filed (O-6).
         if (await refuseIfDayClosed(getSupabase(), res, staff.venue_id)) return;
         const {
@@ -314,7 +318,7 @@ export default async function handler(req, res) {
         // the table applies, as before.
         const { data: settings, error: settingsErr } = await getSupabase()
           .from('commander_venue_settings')
-          .select('time_billing_rate, desk_customization')
+          .select('time_billing_rate, auto_comp_rate, shorthanded_max_seats, shorthanded_rate_discount_pct, shorthanded_comp_multiplier, desk_customization')
           .eq('venue_id', staff.venue_id)
           .maybeSingle();
         if (settingsErr) {
@@ -366,14 +370,25 @@ export default async function handler(req, res) {
             : r
         );
 
+        const shorthandedCfg = extractVenueShorthandedConfig(settings);
+        const shorthandedPreview = computeShorthandedRates({
+          occupiedSeats: 1,
+          shorthandedMaxSeats: shorthandedCfg.shorthandedMaxSeats,
+          rateDiscountPct: shorthandedCfg.enabled ? shorthandedCfg.rateDiscountPct : 0,
+          compMultiplier: shorthandedCfg.enabled ? shorthandedCfg.compMultiplier : 1,
+          baseTimeRate: savedRate,
+          baseCompRate: Number(settings?.auto_comp_rate) || 0,
+        });
+
         let finalRate = applyDiscount(savedRate);
         const requestedRate = Number(rate_per_hour);
         if (rate_per_hour !== undefined && rate_per_hour !== null && rate_per_hour !== ''
           && Number.isFinite(requestedRate) && requestedRate > 0) {
           const baseAllowed = [baseRate, tableRate].filter((r) => Number.isFinite(r) && r > 0);
-          const discountedAllowed = seatFeeDiscountPct > 0
-            ? baseAllowed.map(applyDiscount).filter((r) => Number.isFinite(r) && r >= 0)
-            : [];
+          const discountedAllowed = [
+            ...(seatFeeDiscountPct > 0 ? baseAllowed.map(applyDiscount) : []),
+            ...(shorthandedCfg.enabled && shorthandedPreview.isShorthanded ? [shorthandedPreview.effectiveTimeRate] : []),
+          ].filter((r) => Number.isFinite(r) && r >= 0);
           const matchesUndiscounted = baseAllowed.some((r) => sameMoney(r, requestedRate));
           const matchesDiscounted = discountedAllowed.some((r) => sameMoney(r, requestedRate));
           if (!matchesUndiscounted && !matchesDiscounted) {
@@ -429,6 +444,7 @@ export default async function handler(req, res) {
             error: `Seat Number Must Be Between 1 And ${maxTableSeats}`,
           });
         }
+        let occupiedSeatCount = 0;
         try {
           const occupiedSeats = await fetchOccupiedCashSeats(getSupabase(), {
             venueId: staff.venue_id,
@@ -442,6 +458,7 @@ export default async function handler(req, res) {
               error: `Table ${parsedTable} Seat ${parsedSeat} Is Already Occupied`,
             });
           }
+          occupiedSeatCount = occupiedSeats.size;
         } catch (occErr) {
           console.error('[time-billing/sessions] seat occupancy verification failed:', occErr?.message || occErr);
           return res.status(503).json({
@@ -449,6 +466,20 @@ export default async function handler(req, res) {
             code: 'OCCUPANCY_CHECK_UNAVAILABLE',
             error: 'Could Not Verify Seat Occupancy - Try Again',
           });
+        }
+
+        const shorthanded = computeShorthandedRates({
+          occupiedSeats: occupiedSeatCount + 1,
+          shorthandedMaxSeats: shorthandedCfg.shorthandedMaxSeats,
+          rateDiscountPct: shorthandedCfg.enabled ? shorthandedCfg.rateDiscountPct : 0,
+          compMultiplier: shorthandedCfg.enabled ? shorthandedCfg.compMultiplier : 1,
+          baseTimeRate: savedRate,
+          baseCompRate: Number(settings?.auto_comp_rate) || 0,
+        });
+        const appliedSeatDiscountPct = Math.max(seatFeeDiscountPct, shorthanded.discountPctApplied);
+        if (shorthandedCfg.enabled && shorthanded.isShorthanded && shorthanded.discountPctApplied > seatFeeDiscountPct) {
+          finalRate = shorthanded.effectiveTimeRate;
+          seatFeeDiscountSource = 'shorthanded';
         }
         const parsedAllocated = time_allocated_minutes !== undefined && time_allocated_minutes !== null && time_allocated_minutes !== ''
           ? parseInt(time_allocated_minutes, 10)
@@ -468,6 +499,7 @@ export default async function handler(req, res) {
           table_number: Number.isFinite(parsedTable) ? parsedTable : null,
           seat_number: Number.isFinite(parsedSeat) ? parsedSeat : null,
           rate_per_hour: finalRate,
+          ...(appliedSeatDiscountPct > 0 ? { applied_seat_discount_pct: appliedSeatDiscountPct } : {}),
           status: 'active',
           started_at: new Date().toISOString(),
           started_by: staff.id,
@@ -603,6 +635,25 @@ export default async function handler(req, res) {
           });
         }
 
+        // When seat (shorthanded_max_seats + 1) starts on a short-handed table, revert
+        // existing short-handed sessions on that table back to the full room rate.
+        if (shorthandedCfg.enabled && savedRate > 0 && !shorthanded.isShorthanded) {
+          try {
+            const { error: revertErr } = await getSupabase()
+              .from('commander_table_sessions')
+              .update({ rate_per_hour: savedRate, applied_seat_discount_pct: 0 })
+              .eq('venue_id', staff.venue_id)
+              .eq('table_number', parsedTable)
+              .in('status', ['active', 'paused', 'meal_break'])
+              .gt('applied_seat_discount_pct', 0);
+            if (revertErr) {
+              console.warn('[time-billing/sessions] short-handed revert warning:', revertErr.message || revertErr);
+            }
+          } catch {
+            // Non-fatal
+          }
+        }
+
         broadcastTableSync({
           venueId: staff.venue_id,
           tableNumber: parsedTable,
@@ -613,8 +664,9 @@ export default async function handler(req, res) {
           success: true,
           data: session,
           deducted_prepaid_minutes: deductedPrepaidMinutes,
-          ...(seatFeeDiscountPct > 0
-            ? { seat_fee_discount_pct: seatFeeDiscountPct, discount_source: seatFeeDiscountSource }
+          shorthanded,
+          ...(appliedSeatDiscountPct > 0
+            ? { seat_fee_discount_pct: appliedSeatDiscountPct, discount_source: seatFeeDiscountSource }
             : {}),
         });
       }

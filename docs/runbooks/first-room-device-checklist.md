@@ -20,12 +20,15 @@ next to any fail.
 - [ ] Repeat on every device that takes money. The window lists each station's
       last check, so a device nobody has checked is the one not listed.
 
-## 2. Printer (3 min)
-- [ ] Print Station: connect the printer (USB or serial), press Test Print.
-- [ ] Add a walk-in at the Waitlist Desk: a ticket prints without a browser
-      print dialog.
-- [ ] If the printer is network-only (Ethernet): expected to FAIL today.
-      Browsers cannot reach it directly; note the model.
+## 2. Printer & LAN Ethernet (:9100) Bridge Preflight (3 min)
+- [ ] Print Station: connect the printer (USB, serial, or LAN Ethernet `:9100`), press Test Print.
+- [ ] If the room uses Ethernet thermal printers (Star TSP143IIILAN, Epson TM-T88VI, Bixolon SRP-350plusIII):
+  - Download `commander-lan-print-bridge.mjs` from **Commander > Downloads** onto the cage PC or dedicated Mac Mini (Node 20+).
+  - Start the loopback daemon: `node commander-lan-print-bridge.mjs` (binds strictly to `127.0.0.1:18100`, never `0.0.0.0`).
+  - Copy the generated `X-Bridge-Token` from `~/.commander-lan-bridge-token` into Print Station / Cashier LAN Bridge settings and verify `http://127.0.0.1:18100/health` reports `paired: true`.
+  - Enter the printer's RFC1918 private LAN IP (`192.168.x.x` / `10.x.x.x` / `172.16-31.x.x` on TCP `:9100`), test direct ESC/POS receipt output, and verify RJ11 cash-drawer kick (`ESC p 0 25 250`) pops the drawer cleanly.
+- [ ] Add a walk-in at the Waitlist Desk: a ticket prints without a browser print dialog.
+- [ ] Complete the 15-minute physical hardware burn-in (10 rapid thermal receipts, 3 RJ11 drawer kicks, 5 member QR scans, and Floor Readiness Check green status) and save the result in **Cashier > Station Check**.
 
 ## 3. Scanner and cards (3 min)
 - [ ] Scan a member card barcode from any screen: the member opens.

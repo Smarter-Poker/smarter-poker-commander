@@ -61,6 +61,14 @@ const ShiftHardwareScanSummaryCard = dynamic(
   () => import('../../src/components/commander/shared/ShiftHardwareScanSummaryCard'),
   { ssr: false }
 );
+const EmergencyFloorPacketModal = dynamic(
+  () => import('../../src/components/commander/shared/EmergencyFloorPacketModal'),
+  { ssr: false }
+);
+const RoomIntegritySelfAuditPanel = dynamic(
+  () => import('../../src/components/commander/shared/RoomIntegritySelfAuditPanel'),
+  { ssr: false }
+);
 
 export default function ShiftHandoff() {
   const [now] = useClientNow({ intervalMs: 30000 });
@@ -478,6 +486,13 @@ export default function ShiftHandoff() {
             className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
           >
             <div className="flex items-center gap-2">
+              {staff?.venue_id && (
+                <EmergencyFloorPacketModal
+                  venueId={staff.venue_id}
+                  venueName={staff.venue_name || 'Poker Room'}
+                  triggerLabel="Emergency Paper Packet"
+                />
+              )}
               {pendingHandoffs.length > 0 && (
                 <div className="bg-[#EF4444] text-white rounded-full px-3 py-0.5 text-xs font-bold">
                   {pendingHandoffs.length} Pending
@@ -543,6 +558,13 @@ export default function ShiftHandoff() {
                 devicePending={devicePending}
                 onOpenCashier={() => router.push('/commander/cashier')}
                 onPrintThermalZTape={handlePrintThermalZTape}
+              />
+            )}
+
+            {mode === 'menu' && staff?.venue_id && !loadError && (
+              <RoomIntegritySelfAuditPanel
+                venueId={staff.venue_id}
+                onNotify={(n) => setToast({ type: n.type || 'success', msg: n.msg || n.text || '' })}
               />
             )}
 
