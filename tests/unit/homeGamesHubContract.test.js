@@ -355,7 +355,10 @@ export function scanHubCalls(source, prefix) {
   while ((m = re.exec(source))) {
     const open = source.indexOf('(', m.index);
     const text = callText(source, open);
-    const path = callPath(text);
+    // The Hub routes invite codes through a signed, rate-limited relay
+    // outside its wide Commander rewrite. Validate the upstream call using
+    // the same mapping as __tests__/home-games-hub-contract.test.mjs.
+    const path = callPath(text).replace(/^\/api\/commander-home-join\//, '/api/commander/home-games/join/');
     if (!path.startsWith(prefix)) continue;
     const method = (/\bmethod\s*:\s*['"`]([A-Z]+)['"`]/.exec(text) || [])[1] || 'GET';
     const stringified = /JSON\.stringify\(\s*\{/.exec(text);
@@ -441,6 +444,18 @@ describe('the contract covers every Commander Home Games route', () => {
     ]);
     expect(classifyCall(calls[1], 'x').kind).toBe('commander');
     expect(classifyCall({ path: '/api/commander/home-games/events/:param', method: 'PATCH' }, 'x').kind).toBe('missing');
+  });
+
+  it('recognizes both join relay callers and still rejects an unsupported method', () => {
+    const calls = scanHubCalls([
+      "fetch('/api/commander-home-join/'+encodeURIComponent(code), {method:'POST'})",
+      "fetch(`/api/commander-home-join/${encodeURIComponent(code)}`, { method: 'POST' })",
+      "fetch('/api/commander-home-join/ABC123', {method:'DELETE'})",
+    ].join('\n'), contract.hub_prefix);
+    expect(calls.map(c => classifyCall(c, 'caller').kind)).toEqual(['commander', 'commander', 'missing']);
+    for (const call of calls.slice(0, 2)) {
+      expect(classifyCall(call, 'caller').routes.map(route => route.id)).toEqual(['join-by-code']);
+    }
   });
 
   const hubDir = [process.env.WORLD_HUB_DIR, join(ROOT, '../smarter-poker-world-hub'), join(ROOT, '../../smarter-poker-world-hub')]
