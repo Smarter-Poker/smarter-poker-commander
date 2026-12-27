@@ -56,6 +56,11 @@ function ensureSupabaseClient() {
 }
 import { broadcastSync, listenBroadcast } from '../broadcastSync';
 import useAdaptivePoll from '../../hooks/useAdaptivePoll';
+import {
+    VENUE_PULSE_EVENT,
+    buildVenuePulseTopic,
+    normalizePulsePayload,
+} from './venueRealtimePulse';
 
 let muxLoader = null;
 function loadMultiplexerFactory() {
@@ -189,6 +194,9 @@ const channelManager = {
                     entry.status = state?.status || null;
                     entry.lastEventAt = Number(state?.lastEventAt) || 0;
                     this._notifyWatchers(venueKey);
+                },
+                onLeaderOutboundPulse: (venueKey, entity, originTabId) => {
+                    this._sendChannelPulse(venueKey, entity, originTabId);
                 },
             });
             return this._mux;
@@ -376,10 +384,29 @@ const channelManager = {
             entry.channel = null;
         }
 
-        const channel = client.channel(`commander-sync:${venueKey}:${Date.now()}`);
+        const channel = client.channel(buildVenuePulseTopic(venueKey), {
+            config: { broadcast: { self: false, ack: false } },
+        });
         const subscribedTables = entry.upstreamTables && entry.upstreamTables.size > 0
             ? entry.upstreamTables
             : entry.tables;
+
+        // Zero-PII Cross-Device Broadcast Pulse listener (~100ms room-wide sync
+        // across Wall TVs, rail tablets, cage iPads, and floor devices without
+        // needing postgres_changes on RLS-locked PII tables).
+        channel.on(
+            'broadcast',
+            { event: VENUE_PULSE_EVENT },
+            (rawMsg) => {
+                const payload = normalizePulsePayload(rawMsg?.payload || rawMsg);
+                if (!payload || payload.originTabId === TAB_ID) return;
+                entry.lastEventAt = Date.now();
+                this._mux?.publishLeaderEntityEvent(venueKey, payload.entity, 'broadcast', entry.lastEventAt);
+                entry.subscribers.forEach(cb => {
+                    try { cb(payload.entity); } catch { /* subscriber error - don't break others */ }
+                });
+            }
+        );
 
         subscribedTables.forEach(table => {
             channel.on(
@@ -446,6 +473,49 @@ const channelManager = {
         entry.channel = channel;
     },
 
+    /** @private Send a zero-PII broadcast pulse on an active leader channel */
+    _sendChannelPulse(venueKey, entity, originTabId = TAB_ID) {
+        const entry = this.venues[String(venueKey)];
+        if (!entry?.channel || entry.status !== 'SUBSCRIBED') return false;
+        const payload = normalizePulsePayload({
+            entity,
+            venueId: venueKey,
+            originTabId,
+            seq: (entry.pulseSeq = (entry.pulseSeq || 0) + 1),
+            ts: Date.now(),
+        });
+        if (!payload || typeof entry.channel.send !== 'function') return false;
+        try {
+            const p = entry.channel.send({
+                type: 'broadcast',
+                event: VENUE_PULSE_EVENT,
+                payload,
+            });
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+            return true;
+        } catch {
+            return false;
+        }
+    },
+
+    /**
+     * Relay a zero-PII invalidation pulse to all other devices subscribed to
+     * `targetVenueId` (or all currently subscribed venues in this tab).
+     */
+    sendCrossDevicePulse(entity, targetVenueId = null) {
+        const keys = targetVenueId != null && String(targetVenueId).trim() !== ''
+            ? [String(targetVenueId).trim()]
+            : Object.keys(this.venues);
+        for (const venueKey of keys) {
+            if (!this.venues[venueKey]) continue;
+            if (this._mux && this._mux.getVenueRole(venueKey) === 'follower') {
+                this._mux.requestLeaderPulse(venueKey, entity, TAB_ID);
+            } else {
+                this._sendChannelPulse(venueKey, entity, TAB_ID);
+            }
+        }
+    },
+
     /** @private Disconnect a venue's channel */
     _disconnect(venueKey) {
         const client = supabaseClient;
@@ -482,13 +552,14 @@ function computeTablesForEntities(entities) {
  *
  * @param {string} entity - What changed: 'tables' | 'games' | 'floor_calls' | 'waitlist' | 'settings' | 'dealers' | 'staff' | 'members' | 'tournaments' | 'incidents'
  */
-export function broadcastChange(entity) {
+export function broadcastChange(entity, venueId = null) {
     broadcastSync(CHANNEL_NAME, {
         type: 'data-changed',
         entity,
         tabId: TAB_ID,
         ts: Date.now(),
     });
+    channelManager.sendCrossDevicePulse(entity, venueId);
 }
 
 // ─── useCommanderSync ──────────────────────────────────────────
