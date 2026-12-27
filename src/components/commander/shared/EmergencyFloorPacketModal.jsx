@@ -361,7 +361,7 @@ export default function EmergencyFloorPacketModal({
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#445E77] pb-3">
               <div>
                 <h2 id="emergency-packet-title" className="text-lg font-bold text-[#F2F7FF]">
-                  Fiber-Cut Emergency Floor Packet — {packet?.venue_name || venueName}
+                  Fiber-Cut Emergency Floor Packet - {packet?.venue_name || venueName}
                 </h2>
                 <p className="text-xs text-[#BDD0E2] flex items-center gap-1.5 mt-0.5">
                   <Clock size={13} aria-hidden="true" />

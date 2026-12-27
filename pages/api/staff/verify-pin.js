@@ -624,7 +624,7 @@ export default async function handler(req, res) {
         // PostgrestFilterBuilder is a PromiseLike (only .then(), never .catch()).
         getSupabase()
           .from('commander_venue_settings')
-          .select('security_gate_enabled, nvr_camera_map')
+          .select('security_gate_enabled')
           .eq('venue_id', staff.venue_id)
           .maybeSingle()
           .then((r) => r, () => ({ data: null, error: null })),
@@ -640,6 +640,15 @@ export default async function handler(req, res) {
         : undefined;
 
       if (duressTriggered) {
+        let nvrCameraMap = null;
+        try {
+          const { data: nvrRow, error: nvrErr } = await getSupabase()
+            .from('commander_venue_settings')
+            .select('nvr_camera_map')
+            .eq('venue_id', staff.venue_id)
+            .maybeSingle();
+          if (!nvrErr && nvrRow?.nvr_camera_map) nvrCameraMap = nvrRow.nvr_camera_map;
+        } catch { /* best-effort NVR map lookup */ }
         await dispatchSilentDuressAlert({
           supabase: getSupabase(),
           venueId: staff.venue_id,
@@ -647,7 +656,7 @@ export default async function handler(req, res) {
           surface: body.surface || (isOverride ? 'override_prompt' : 'cashier'),
           stationId: body.station_id || null,
           ipAddress: trustedClientAddress(req),
-          nvrCameraMap: !settingsRes?.error ? settingsRes?.data?.nvr_camera_map || null : null,
+          nvrCameraMap,
         });
       }
 

@@ -75,7 +75,10 @@ describe('every room TV uses the shared TV behaviour', () => {
     });
   }
   it('the app-wide skew reload stands aside on a TV', () => {
-    const src = readFileSync(join(process.cwd(), 'src/lib/commander/versionSkew.js'), 'utf8');
+    const raw = readFileSync(join(process.cwd(), 'src/lib/commander/versionSkew.js'), 'utf8');
+    const src = raw.includes('@smarter-poker/commander-shared/lib/commander/versionSkew')
+      ? readFileSync(join(process.cwd(), 'vendor/commander-shared/src/lib/commander/versionSkew.js'), 'utf8')
+      : raw;
     expect(src).toMatch(/__commanderTvReloadOwner > 0\) return;/);
   });
 });

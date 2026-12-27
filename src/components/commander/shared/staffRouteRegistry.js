@@ -246,6 +246,8 @@ export const SATIN_DIALOG_IDS = {
   'tv-commissioning-wizard': 'src/components/commander/displays/TvCommissioningWizard.jsx',
   'floor-tv-remote-drawer': 'src/components/commander/floor/FloorTvRemoteDrawer.jsx',
   'print-queue-alert-drawer': 'src/components/commander/shared/PrintQueueAlertDrawer.jsx',
+  'emergency-floor-packet-dialog': 'src/components/commander/shared/EmergencyFloorPacketModal.jsx',
+  'staff-flight-simulator-dialog': 'src/components/commander/staff/StaffFlightSimulatorPanel.jsx',
   'comps-pin-authorize': 'src/components/commander/comps/tabs/CompsModals.jsx',
   'comps-rate-editor': 'src/components/commander/comps/tabs/CompsModals.jsx',
   'high-hands-record-modal': 'src/components/commander/high-hands/HighHandsPayoutModal.jsx',

@@ -678,7 +678,7 @@ export default function MemberImport() {
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <p className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                          <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
                             Auto-Detected Tournament Director (.tdt) Structure
                           </p>
                           <h3 className="text-base font-bold text-white mt-0.5">

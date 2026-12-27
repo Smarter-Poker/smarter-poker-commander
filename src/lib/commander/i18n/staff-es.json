@@ -19599,5 +19599,7 @@
   "Auto-Detected:": "Detectado Automáticamente:",
   "Total Rows": "Filas Totales",
   "Valid Members": "Miembros Válidos",
-  "Duplicate Phones": "Teléfonos Duplicados"
+  "Duplicate Phones": "Teléfonos Duplicados",
+  "And Enter Your Printer Private LAN IP Address On Port": "E Ingrese La Dirección IP Privada LAN De Su Impresora En El Puerto",
+  ") And Enter Your Printer Private LAN IP Address On Port": ") E Ingrese La Dirección IP Privada LAN De Su Impresora En El Puerto"
 }

@@ -1709,7 +1709,7 @@ export async function computeBusinessDayAuditChainAnchor(supabase, {
       if (typeof q?.order === 'function') {
         q = q.order('chain_seq', { ascending: true }).order('created_at', { ascending: true });
       }
-      if (typeof q?.limit === 'function') q = q.limit(5000);
+      if (typeof q?.limit === 'function') q = q.limit(1000);
       const logsRes = await Promise.resolve(q).catch(() => ({ data: [], error: null }));
       const rows = !logsRes?.error && Array.isArray(logsRes?.data) ? logsRes.data : [];
       for (const r of rows) {
@@ -1727,7 +1727,8 @@ export async function computeBusinessDayAuditChainAnchor(supabase, {
 
     if (runNightlyAnchorRpc && typeof supabase.rpc === 'function') {
       try {
-        await Promise.resolve(supabase.rpc('commander_audit_chain_nightly')).catch(() => null);
+        const { error: nightlyErr } = await supabase.rpc('commander_audit_chain_nightly');
+        if (nightlyErr) { /* non-fatal in isolated mocks */ }
       } catch { /* non-fatal in isolated mocks */ }
     }
 

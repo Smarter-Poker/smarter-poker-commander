@@ -3862,8 +3862,8 @@ export default function DealerTablet() {
         .time-warn { animation: pulse-warn 1.5s ease-in-out infinite; }
         @keyframes ping-flash { 0%, 100% { border-color: #1054AE; box-shadow: 0 0 0 0 rgba(16,84,174,0.35); } 50% { border-color: #1054AE; box-shadow: 0 0 42px 8px rgba(16,84,174,0.75); } }
         [data-dealer-spotlight="true"] { background-color: #000000 !important; color: #FFFFFF !important; }
-        [data-dealer-spotlight="true"] [data-page-bar], [data-dealer-spotlight="true"] .cmd-device-band { background-color: #000000 !important; border-color: #86DAFF !important; }
-        [data-dealer-spotlight="true"] button:focus-visible { outline: 3px solid #22D3EE !important; outline-offset: 2px; }
+        [data-dealer-spotlight="true"] [data-page-bar], [data-dealer-spotlight="true"] .cmd-device-band { background-color: #000000 !important; border-color: #F2F7FF !important; }
+        [data-dealer-spotlight="true"] button:focus-visible { outline: 3px solid #F59E0B !important; outline-offset: 2px; }
       `} />
       <div
         className="tt-premium min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col relative"
@@ -5336,7 +5336,7 @@ export default function DealerTablet() {
               onClick={toggleSpotlightContrast}
               className={`px-2 py-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 ${
                 spotlightContrast
-                  ? 'border-[#86DAFF] text-[#FFFFFF]'
+                  ? 'border-[#F2F7FF] text-[#FFFFFF]'
                   : 'border-[#445E77] text-[#F2F7FF]'
               }`}
             >

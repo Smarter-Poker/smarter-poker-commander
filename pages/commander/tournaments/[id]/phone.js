@@ -608,7 +608,7 @@ export default function TournamentClockPhone() {
                   size="sm"
                   data-testid="phone-toggle-dinner-preorder"
                   onClick={() => setDinnerOpen((prev) => !prev)}
-                  className="min-h-[40px]"
+                  className="min-h-[44px]"
                   style={{ padding: '6px 12px', fontSize: 12, fontWeight: 800 }}
                 >
                   {dinnerOpen ? 'Hide Menu' : 'Order Meal'}

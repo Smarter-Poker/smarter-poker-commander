@@ -136,7 +136,7 @@ export default function StaffFlightSimulatorPanel({
       }));
       if (d.passed) {
         const msg = d.newly_certified
-          ? 'All 5 Flight-Simulator Drills Certified — Live Staff PIN Activated'
+          ? 'All 5 Flight-Simulator Drills Certified - Live Staff PIN Activated'
           : `Scenario Certified (${d.passed_count}/${REQUIRED_DRILL_COUNT} Complete)`;
         setDrillFeedback({ passed: true, message: msg });
         const nextUnpassed = (d.scenarios || []).find((s) => !s.passed);
@@ -148,7 +148,7 @@ export default function StaffFlightSimulatorPanel({
       } else {
         setDrillFeedback({
           passed: false,
-          message: 'Incorrect Protocol Choice — Review Room Policy And Retry Scenario',
+          message: 'Incorrect Protocol Choice - Review Room Policy And Retry Scenario',
         });
       }
     } catch {
@@ -273,7 +273,7 @@ export default function StaffFlightSimulatorPanel({
           <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
             <div>
               <h2 id="flight-sim-title" className="text-base font-bold text-white">
-                Flight-Simulator Drills — {activeDrillStaff.display_name || 'Staff'}
+                Flight-Simulator Drills - {activeDrillStaff.display_name || 'Staff'}
               </h2>
               <p className="text-xs text-[#9FB3C8]">
                 Complete {REQUIRED_DRILL_COUNT} Role Scenarios At 85%+ To Activate Live Room PIN

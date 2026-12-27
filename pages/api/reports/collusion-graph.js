@@ -4,7 +4,7 @@
  *
  * Analyzes co-seated table intervals and synchronized departures / table-change
  * requests across `commander_table_sessions`, `commander_player_sessions`,
- * `commander_seats`, and `commander_waitlist` (`signup_method = 'table_change'`)
+ * `commander_seats`, and `commander_waitlist` (`notes` table-change requests)
  * over a configurable 7..90 day window.
  *
  * Flags statistically abnormal pairs:
@@ -284,9 +284,9 @@ export default async function handler(req, res) {
         .limit(1000),
       supabase
         .from('commander_waitlist')
-        .select('id, venue_id, player_id, player_name, signup_method, created_at, seated_at')
+        .select('id, venue_id, player_id, player_name, signup_method, notes, created_at, seated_at')
         .eq('venue_id', venueId)
-        .eq('signup_method', 'table_change')
+        .ilike('notes', '%table%change%')
         .gte('created_at', sinceIso)
         .limit(500),
       supabase

@@ -550,7 +550,7 @@ export default function DownloadsPage() {
               )}
             </div>
             <p className={styles.stationDesc}>
-              Zero-Dependency Node 20+ Companion Daemon (<code className={styles.mono}>127.0.0.1:18100</code>) For Direct Ethernet TCP <code className={styles.mono}>:9100</code> ESC/POS Thermal Printing And RJ11 Cash-Drawer Solenoid Kick Pulses From Chrome, Safari, Or Edge.
+              Zero-Dependency Node 20+ Companion Daemon (<code className={styles.mono}>localhost:18100</code>) For Direct Ethernet TCP <code className={styles.mono}>:9100</code> ESC/POS Thermal Printing And RJ11 Cash-Drawer Solenoid Kick Pulses From Chrome, Safari, Or Edge.
             </p>
             <a
               href="/downloads/commander-lan-print-bridge.mjs"
@@ -580,7 +580,7 @@ export default function DownloadsPage() {
                   </SatinButton>
                 </div>
                 <p className="text-[#BDD0E2] text-xs">
-                  2. Copy The Generated Pairing Token From <code className={styles.mono}>~/.commander-lan-bridge-token</code> Into Print Station (<code className={styles.mono}>X-Bridge-Token</code>) And Enter Your Printer Private LAN IP (<code className={styles.mono}>192.168.1.50</code>).
+                  2. Copy The Generated Pairing Token From <code className={styles.mono}>~/.commander-lan-bridge-token</code> Into Print Station (<code className={styles.mono}>X-Bridge-Token</code>) And Enter Your Printer Private LAN IP Address On Port <code className={styles.mono}>:9100</code>.
                 </p>
               </div>
             </details>

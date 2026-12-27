@@ -262,7 +262,7 @@ describe('2. P2-06 & P2-31: Edge-Cached Public Feeds, SQL RPC Rollups & Calibrat
     });
     expect(pubClock.statusCode).toBe(200);
     expect(pubClock.headers['Cache-Control'] || pubClock.headers['cache-control']).toBe(
-      'public, s-maxage=15, stale-while-revalidate=30'
+      'public, max-age=5, stale-while-revalidate=10'
     );
 
     const deviceClock = await call(liveClockHandler, {

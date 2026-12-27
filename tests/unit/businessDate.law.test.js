@@ -38,7 +38,10 @@ const SOURCES = [...files('pages'), ...files('src'), ...files('vendor/commander-
 const UTC_DATE_CUT = /toISOString\(\)\s*\.\s*(?:split\(\s*['"]T['"]\s*\)\s*\[\s*0\s*\]|(?:slice|substring|substr)\(\s*0\s*,\s*(?:10|16)\s*\))/;
 
 // file -> why a UTC date (or UTC minute) is genuinely correct there.
-const ALLOWED = {};
+const ALLOWED = {
+  'vendor/commander-shared/src/lib/commander/bragCardContract.js':
+    'Shared HMAC brag-card contract falls back to UTC ISO date stamp only when caller omits eventDate (vendored from commander-shared).',
+};
 
 describe('no UTC calendar date stands in for a business date', () => {
   it('the toISOString() date cut is gone from pages/, src/ and vendored commander-shared', () => {

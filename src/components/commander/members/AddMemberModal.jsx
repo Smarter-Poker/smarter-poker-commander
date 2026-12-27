@@ -100,9 +100,7 @@ import { HARDWARE_SCAN_EVENT, isWorldHubProfileScan } from '../../../lib/command
 import {
   EMAIL_RE,
   PIN_ENTRY_RE,
-  AUTHORITATIVE_BARCODE_FIELDS,
   US_STATES,
-  FIELD_DEFAULTS,
   EMPTY_FORM,
   isDuplicateMemberExpiredOrInactive as checkDuplicateMemberExpiredOrInactive,
   sanitizeWarningText,
@@ -118,11 +116,8 @@ import {
   isCompletePhone,
   formatMoney,
   planDurationText,
-  readIdFieldEntries,
-  profileDisplayName,
   profileBirthSubtitle,
   accountLinkSummaryText,
-  accountLinkSmsNote,
 } from './addMemberFormHelpers';
 
 const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
@@ -174,6 +169,26 @@ function generateOperationUuid() {
   });
 }
 
+const AUTHORITATIVE_BARCODE_FIELDS = new Set([
+  'first_name',
+  'last_name',
+  'date_of_birth',
+  'id_type',
+  'id_number',
+  'id_state',
+  'id_expiry',
+  'address_street',
+  'address_city',
+  'address_state',
+  'address_zip',
+]);
+
+function readIdFieldEntries(fields) {
+  return fields && typeof fields === 'object'
+    ? Object.entries(fields).filter(([key, value]) => AUTHORITATIVE_BARCODE_FIELDS.has(key) && typeof value === 'string' && value.trim().length > 0)
+    : [];
+}
+
 const ID_TYPES = [
   { value: 'drivers_license', label: "Driver's License" },
   { value: 'state_id', label: 'State ID' },
@@ -182,6 +197,57 @@ const ID_TYPES = [
   { value: 'military_id', label: 'Military ID' },
   { value: 'tribal_id', label: 'Tribal ID' },
 ];
+
+const FIELD_DEFAULTS = Object.freeze({
+  id_type: 'drivers_license',
+});
+
+function profileDisplayName(profile) {
+  if (!profile) return 'Smarter.Poker Player';
+  return profile.display_full_name || profile.full_name || profile.display_name || profile.username || 'Smarter.Poker Player';
+}
+
+function accountLinkSmsNote(accountLink) {
+  if (!accountLink || accountLink.sms_sent) return null;
+  if (accountLink.sms_suppressed || accountLink.sms_reason === 'sms_suppressed') {
+    return 'SMS Skipped: Carrier Refused This Number';
+  }
+  if (accountLink.sms_opted_out || accountLink.sms_reason === 'sms_opted_out') {
+    return 'SMS Skipped: Number Opted Out';
+  }
+  if (accountLink.sms_reason === 'sms_rate_limited') {
+    return 'SMS Skipped: Rate Limit Reached';
+  }
+  if (accountLink.sms_reason === 'venue_sms_disabled') {
+    return 'SMS Skipped: Club SMS Notifications Disabled';
+  }
+  if (accountLink.sms_reason === 'destination_blocked' || accountLink.sms_reason === 'invalid_phone') {
+    return 'SMS Skipped: Unsupported Phone Number';
+  }
+  if (accountLink.sms_reason === 'missing_phone') {
+    return 'SMS Skipped: No Phone Number On File';
+  }
+  if (accountLink.sms_reason === 'sms_unconfigured') {
+    return 'SMS Unavailable On This Server';
+  }
+  if (accountLink.sms_reason === 'skipped_by_staff') {
+    return 'SMS Invite Disabled By Staff';
+  }
+  if (
+    accountLink.sms_reason === 'suppression_check_failed' ||
+    accountLink.sms_reason === 'preferences_check_failed' ||
+    accountLink.sms_reason === 'rate_limit_unavailable'
+  ) {
+    return 'SMS Skipped: Safety Check Unavailable';
+  }
+  if (accountLink.sms_reason === 'invite_token_error') {
+    return 'SMS Skipped: Invite Token Unavailable';
+  }
+  if (accountLink.sms_reason === 'sms_send_failed' || accountLink.sms_reason === 'sms_network_error') {
+    return 'SMS Delivery Failed';
+  }
+  return null;
+}
 
 export default function AddMemberModal({
   isOpen,

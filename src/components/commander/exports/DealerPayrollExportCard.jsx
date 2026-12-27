@@ -3,6 +3,7 @@ import { Download, Loader2, Users } from 'lucide-react';
 import { SatinPanel, SatinButton, SatinChip } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { readJson, apiError } from '../../../lib/commander/apiShape';
+import { addDaysToKey, businessDateKey } from '../../../lib/commander/businessDate';
 
 const PAYROLL_FORMATS = [
   { key: 'gusto', label: 'Gusto CSV' },
@@ -13,10 +14,7 @@ const PAYROLL_FORMATS = [
 
 function computeDefaultStartDate(endDateKey) {
   if (!endDateKey || !/^\d{4}-\d{2}-\d{2}$/.test(endDateKey)) return '';
-  const dt = new Date(`${endDateKey}T12:00:00Z`);
-  if (Number.isNaN(dt.getTime())) return endDateKey;
-  dt.setUTCDate(dt.getUTCDate() - 13);
-  return dt.toISOString().slice(0, 10);
+  return addDaysToKey(endDateKey, -13) || endDateKey;
 }
 
 export default function DealerPayrollExportCard({ venueId, businessToday, onMessage }) {
@@ -26,7 +24,7 @@ export default function DealerPayrollExportCard({ venueId, businessToday, onMess
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
-    const fallbackToday = businessToday || new Date().toISOString().slice(0, 10);
+    const fallbackToday = businessToday || businessDateKey(new Date());
     setEndDate((prev) => prev || fallbackToday);
     setStartDate((prev) => prev || computeDefaultStartDate(fallbackToday));
   }, [businessToday]);

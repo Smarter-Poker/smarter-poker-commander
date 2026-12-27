@@ -564,6 +564,15 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .eq('backer_member_id', member.id),
       },
+      {
+        code: 'DINNER_PREORDER_ERASURE_FAILED',
+        message: 'Could Not Redact Tournament Dinner Pre-Order Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_dinner_preorders')
+          .update({ player_name: 'REDACTED ERASURE', notes: null })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
     ];
     for (const step of secondaryRedactions) {
       const stepRes = await step.run();

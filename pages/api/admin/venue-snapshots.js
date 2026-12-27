@@ -382,7 +382,16 @@ export default async function handler(req, res) {
     }
 
     // Default POST action: capture logical venue snapshot
-    const label = String(body.label || `Venue Snapshot ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`)
+    const stampLabel = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Chicago',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date()).replace(',', '');
+    const label = String(body.label || `Venue Snapshot ${stampLabel}`)
       .trim()
       .slice(0, 120);
 

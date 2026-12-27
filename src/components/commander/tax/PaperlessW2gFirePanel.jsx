@@ -341,7 +341,7 @@ export default function PaperlessW2gFirePanel({
               variant="ghost"
               size="sm"
               onClick={clearSignaturePad}
-              className="min-h-[36px] px-2.5 text-xs flex items-center gap-1"
+              className="min-h-[44px] px-2.5 text-xs flex items-center gap-1"
             >
               <Eraser className="w-3.5 h-3.5" />
               Clear Signature

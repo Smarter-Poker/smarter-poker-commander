@@ -635,7 +635,7 @@ export default function LossPreventionReportPage() {
                                     size="sm"
                                     disabled={acknowledgingAlertId === alert.id}
                                     onClick={() => handleAcknowledgeDuressAlert(alert.id)}
-                                    className="min-h-[36px] px-3 text-xs font-bold"
+                                    className="min-h-[44px] px-3 text-xs font-bold"
                                   >
                                     {acknowledgingAlertId === alert.id ? 'Saving...' : 'Acknowledge'}
                                   </SatinButton>

@@ -210,7 +210,7 @@ export default async function handler(req, res) {
     // Only cache publicly when the response is 200 OK, venue_id came strictly
     // from the URL query parameter, AND no authenticated staff/device headers are present.
     if (hasExplicitQueryVenue && !hasAuthenticatedCallerHeaders(req)) {
-      res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+      res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=10');
     } else {
       res.setHeader('Cache-Control', 'private, no-store');
     }

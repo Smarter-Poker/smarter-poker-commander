@@ -156,8 +156,20 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, _staff, table, 'Table')) return;
       const targetVenueId = table.venue_id;
 
-      // P2-11: Disabling hole-card security lock requires TWO-PERSON manager dual custody
-      if (lockOff) {
+      // Update or insert stream config scoped to verified table + venue
+      const { data: existingStream, error: existingErr } = await getSupabase()
+        .from('commander_streams')
+        .select('id, overlay_config')
+        .eq('table_id', tableId)
+        .eq('venue_id', targetVenueId)
+        .maybeSingle();
+
+      if (existingErr) throw existingErr;
+
+      // P2-11: Disabling an armed hole-card security lock on an existing stream
+      // or with RFID explicitly enabled requires TWO-PERSON manager dual custody
+      const wasArmedLock = Boolean(existingStream && existingStream.overlay_config?.holeCardSecurityLock !== false);
+      if (lockOff && (wasArmedLock || safeOverlay.rfidEnabled === true)) {
         const hasSecondFactor = Boolean(
           req.body?.dual_custody_pin
           || req.body?.second_manager_pin
@@ -199,16 +211,6 @@ export default async function handler(req, res) {
           });
         }
       }
-
-      // Update or insert stream config scoped to verified table + venue
-      const { data: existingStream, error: existingErr } = await getSupabase()
-        .from('commander_streams')
-        .select('id')
-        .eq('table_id', tableId)
-        .eq('venue_id', targetVenueId)
-        .maybeSingle();
-
-      if (existingErr) throw existingErr;
 
       const safePlatforms = Array.isArray(platforms) ? platforms : [];
 

@@ -86,12 +86,12 @@ test('LAW-RC11: Schema manifest generator discovers service_role RPCs, hot-table
   for (const publicFeed of [
     'pages/api/public/venue-live-snapshot.js',
     'pages/api/public/embed-feed.js',
-    'pages/api/displays/live-clock.js',
   ]) {
     const src = read(publicFeed);
     assert.match(src, /s-maxage=15,\s*stale-while-revalidate=30/, `${publicFeed} must apply edge s-maxage caching on public reads`);
     assert.match(src, /private,\s*no-store/, `${publicFeed} must preserve private, no-store when auth/device headers exist`);
   }
+  assert.match(read('pages/api/displays/live-clock.js'), /private,\s*no-store/);
 
   assert.match(read('pages/api/analytics/daily.js'), /commander_analytics_venue_rollup/);
   assert.match(read('pages/api/analytics/room-intelligence.js'), /commander_analytics_venue_rollup/);

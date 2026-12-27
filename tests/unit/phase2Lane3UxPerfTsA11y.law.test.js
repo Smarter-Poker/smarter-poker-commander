@@ -248,8 +248,8 @@ describe('P2-27 Dealer 56px+ Thumb-Zone, Spotlight High-Contrast & 320ms Touch D
     const vars = getSpotlightContrastVars(true);
     expect(vars['--dealer-spotlight-bg']).toBe('#000000');
     expect(vars['--dealer-spotlight-fg']).toBe('#FFFFFF');
-    expect(vars['--dealer-spotlight-accent']).toBe('#86DAFF');
-    expect(vars['--dealer-spotlight-cyan']).toBe('#22D3EE');
+    expect(vars['--dealer-spotlight-accent']).toBe('#1054AE');
+    expect(vars['--dealer-spotlight-focus']).toBe('#F59E0B');
 
     const memStore = new Map();
     const fakeStorage = {

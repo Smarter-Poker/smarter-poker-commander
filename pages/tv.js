@@ -480,7 +480,7 @@ export default function TvPairingPage() {
         description="Connect a poker room wall TV or Fire TV Stick to Club Commander in seconds."
         noindex={true}
       />
-      <style>{`
+      <style dangerouslySetInnerHTML={{ __html: `
         .cmd-pair-board > header,
         .cmd-pair-board > section,
         .cmd-pair-board > footer {
@@ -496,7 +496,7 @@ export default function TvPairingPage() {
             height: min(52vw, 32vh) !important;
           }
         }
-      `}</style>
+      ` }} />
       <main
         className="cmd-pair-board h-screen w-screen overflow-hidden flex flex-col justify-between select-none"
         data-tv-pairing-screen="1"

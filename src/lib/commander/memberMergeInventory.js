@@ -86,6 +86,9 @@ export const MEMBER_REFERENCE_INVENTORY = Object.freeze([
   { table: 'commander_table_absent_timers', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Table Absent & Third-Man-Walking Timers', on_collision: 'drop_merged', in_merge_function: false },
   { table: 'commander_tournament_staking_splits', column: 'seller_member_id', kind: 'column', venue_column: 'venue_id', label: 'Tournament Action Sold', on_collision: 'move', in_merge_function: false },
   { table: 'commander_tournament_staking_splits', column: 'backer_member_id', kind: 'column', venue_column: 'venue_id', label: 'Tournament Action Backed', on_collision: 'move', in_merge_function: false },
+  { table: 'commander_dinner_preorders', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Tournament Dinner Pre-Orders', on_collision: 'move', in_merge_function: false },
+  { table: 'commander_financial_holds', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Cashier Financial Holds', on_collision: 'move', in_merge_function: false },
+  { table: 'commander_tax_events', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Statutory Tax Events (W-2G)', on_collision: 'move', in_merge_function: false },
 
   // Cage and money
   { table: 'commander_cash_transactions', column: 'notes', kind: 'note_tag', venue_column: 'venue_id', label: 'Cage Transactions', on_collision: 'move', in_merge_function: true },

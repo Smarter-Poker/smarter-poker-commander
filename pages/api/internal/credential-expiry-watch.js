@@ -20,6 +20,7 @@ import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { isTwilioConfigured } from '../../../src/lib/commander/twilio';
 
 export const EXPIRY_WARNING_DAYS = 30;
 const MS_PER_DAY = 86_400_000;
@@ -80,6 +81,8 @@ export function inspectCredentialPresence(env = process.env) {
         (typeof env?.COMMANDER_PIN_SESSION_SECRET === 'string' && env.COMMANDER_PIN_SESSION_SECRET.trim())
         || (typeof env?.COMMANDER_STAFF_SESSION_SECRET === 'string' && env.COMMANDER_STAFF_SESSION_SECRET.trim())
       );
+    } else if (key === 'TWILIO_ACCOUNT_SID') {
+      presence[key] = Boolean((typeof env?.[key] === 'string' && env[key].trim()) || (env === process.env && isTwilioConfigured()));
     } else {
       presence[key] = Boolean(typeof env?.[key] === 'string' && env[key].trim());
     }

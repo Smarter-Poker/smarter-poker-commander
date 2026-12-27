@@ -556,12 +556,12 @@ async function handleCreate(req, res, staff) {
     if (dobResult.value) {
       let venueStateCode = null;
       try {
-        const { data: venueMeta } = await sb
+        const { data: venueMeta, error: venueMetaErr } = await sb
           .from('poker_venues')
           .select('state')
           .eq('id', venue_id)
           .maybeSingle();
-        venueStateCode = venueMeta?.state || null;
+        venueStateCode = !venueMetaErr ? (venueMeta?.state || null) : null;
       } catch {
         // Optional in isolated test harnesses that do not stub poker_venues
       }
@@ -718,11 +718,12 @@ async function handleCreate(req, res, staff) {
     // P2-15: Cross-Alias Self-Exclusion & Statewide/Coalition Ban Matching
     // Blocks banned/excluded patrons by DOB + Normalized Name even when phone/email changed.
     try {
-      const { data: rawExclRows } = await sb
+      const { data: rawExclRows, error: rawExclErr } = await sb
         .from('commander_self_exclusions')
         .select('id, venue_id, scope, member_id, player_id, exclusion_type, exclusion_status, expires_at, lifted_at')
         .is('lifted_at', null);
-      const applicableExcl = (Array.isArray(rawExclRows) ? rawExclRows : []).filter((ex) => {
+      if (rawExclErr) console.warn('[members] self-exclusions lookup warning:', rawExclErr.message);
+      const applicableExcl = (!rawExclErr && Array.isArray(rawExclRows) ? rawExclRows : []).filter((ex) => {
         if (!ex) return false;
         const scope = String(ex.scope || '').trim().toLowerCase();
         return Number(ex.venue_id) === Number(venue_id) || ['network', 'global', 'all', 'statewide', 'coalition'].includes(scope);
@@ -730,19 +731,21 @@ async function handleCreate(req, res, staff) {
       const exclMemberIds = [...new Set(applicableExcl.map((ex) => ex.member_id).filter(Boolean))];
       const exclMemberMap = new Map();
       if (exclMemberIds.length > 0) {
-        const { data: linkedMembers } = await sb
+        const { data: linkedMembers, error: linkedErr } = await sb
           .from('commander_members')
           .select('id, first_name, last_name, date_of_birth, email, phone, id_number')
           .in('id', exclMemberIds);
-        for (const m of linkedMembers || []) {
+        if (linkedErr) console.warn('[members] linked members lookup warning:', linkedErr.message);
+        for (const m of (!linkedErr && linkedMembers) || []) {
           if (m?.id) exclMemberMap.set(String(m.id), m);
         }
       }
-      const { data: venueBannedRows } = await sb
+      const { data: venueBannedRows, error: venueBannedErr } = await sb
         .from('commander_members')
         .select('id, first_name, last_name, date_of_birth, email, phone, id_number, membership_status')
         .eq('venue_id', venue_id)
-        .in('membership_status', ['banned', 'suspended', 'excluded']);
+        .in('membership_status', ['banned', 'suspended', 'self_excluded']);
+      if (venueBannedErr) console.warn('[members] banned members lookup warning:', venueBannedErr.message);
 
       const aliasCandidates = [
         ...applicableExcl.map((ex) => ({

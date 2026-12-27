@@ -11,6 +11,8 @@
  * Protects every CSV cell against spreadsheet formula injection (`=`, `+`, `-`, `@`, tab, CR).
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { businessDateKey, addDaysToKey, zonedTimeToDate } from '../../../src/lib/commander/businessDate';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -395,8 +397,10 @@ export default async function handler(req, res) {
       });
     }
 
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const fourteenAgoStr = new Date(Date.now() - 13 * 86_400_000).toISOString().slice(0, 10);
+    const supabase = getSupabase();
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+    const todayStr = businessDateKey(new Date(), timeZone, rolloverHour) || '2026-12-27';
+    const fourteenAgoStr = addDaysToKey(todayStr, -13) || todayStr;
     const startDate = req.query?.start_date ? String(req.query.start_date).trim() : fourteenAgoStr;
     const endDate = req.query?.end_date ? String(req.query.end_date).trim() : todayStr;
 
@@ -407,10 +411,12 @@ export default async function handler(req, res) {
       });
     }
 
-    const startIso = `${startDate}T00:00:00.000Z`;
-    const endExclusiveIso = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000).toISOString();
+    const startDt = zonedTimeToDate(startDate, timeZone, rolloverHour, 0);
+    const nextDayKey = addDaysToKey(endDate, 1) || endDate;
+    const endExclusiveDt = zonedTimeToDate(nextDayKey, timeZone, rolloverHour, 0);
+    const startIso = startDt ? startDt.toISOString() : new Date(0).toISOString();
+    const endExclusiveIso = endExclusiveDt ? endExclusiveDt.toISOString() : new Date().toISOString();
 
-    const supabase = getSupabase();
     const [staffRes, dealersRes, clockRes, rotRes, tokeRes] = await Promise.all([
       supabase
         .from('commander_staff')
@@ -428,21 +434,21 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .gte('clock_in', startIso)
         .lt('clock_in', endExclusiveIso)
-        .limit(5000),
+        .limit(1000),
       supabase
         .from('commander_dealer_rotations')
         .select('id, venue_id, dealer_id, dealer_name, started_at, ended_at, duration_minutes, hands_dealt, tips_reported')
         .eq('venue_id', venueId)
         .gte('started_at', startIso)
         .lt('started_at', endExclusiveIso)
-        .limit(5000),
+        .limit(1000),
       supabase
         .from('commander_dealer_toke_settlements')
         .select('id, venue_id, business_date, dealer_id, staff_id, dealer_name, downs_dealt, gross_amount_cents, declared_tips_cents, payment_method')
         .eq('venue_id', venueId)
         .gte('business_date', startDate)
         .lte('business_date', endDate)
-        .limit(5000),
+        .limit(1000),
     ]);
 
     if (staffRes.error) throw staffRes.error;

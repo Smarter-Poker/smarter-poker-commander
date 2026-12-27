@@ -1768,19 +1768,19 @@ export default function MembershipKiosk() {
 
   return (
     <div data-player-kiosk="" data-kiosk-mode={mode} data-kiosk-locale={kioskLocale} lang={kioskLocale}>
-      <style>{`
+      <style dangerouslySetInnerHTML={{ __html: `
         [data-player-kiosk] button:focus-visible,
         [data-player-kiosk] input:focus-visible,
         [data-player-kiosk] textarea:focus-visible,
         [data-player-kiosk] summary:focus-visible {
-          outline: 3px solid #86DAFF !important;
+          outline: 3px solid #F2F7FF !important;
           outline-offset: 2px !important;
         }
         [data-player-kiosk] .kiosk-back,
         [data-player-kiosk] .kiosk-manual > summary {
           min-height: 48px;
         }
-      `}</style>
+      ` }} />
       <div
         role="status"
         aria-live="polite"
