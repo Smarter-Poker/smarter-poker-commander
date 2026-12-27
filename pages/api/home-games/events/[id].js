@@ -6,7 +6,7 @@
  * DELETE /api/commander/home-games/events/[id] - Cancel event
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { homeEventInputError } from '../../../../src/lib/commander/homeGameInput';
+import { homeEventInputError, homeScheduleError } from '../../../../src/lib/commander/homeGameInput';
 import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -136,6 +136,10 @@ async function getEvent(req, res, id) {
     const isHost = event.host_id === user.id;
     const isAdmin = membership.role === 'owner' || membership.role === 'admin';
 
+    if (event.status === 'draft' && !isHost && !isAdmin) {
+      return res.status(404).json({ success: false, error: 'Event Not Found' });
+    }
+
     // M-24: Redact private host-only RSVP messages from non-host / non-admin group members
     if (Array.isArray(event.commander_home_rsvps) && !isHost && !isAdmin) {
       event.commander_home_rsvps = event.commander_home_rsvps.map((rsvp) => {
@@ -182,7 +186,11 @@ async function updateEvent(req, res, id) {
     // Get event
     const { data: event, error: eventErr } = await getSupabase()
       .from('commander_home_games')
-      .select('host_id, group_id, status')
+      .select(`
+        host_id, group_id, status, updated_at, scheduled_date, start_time, timezone, rsvp_closes_at,
+        max_players, min_players, buyin_min, buyin_max, allow_guests, guest_limit,
+        commander_home_groups(timezone, state, is_active)
+      `)
       .eq('id', id)
       .maybeSingle();
 
@@ -219,6 +227,9 @@ async function updateEvent(req, res, id) {
       return res.status(403).json({ success: false, error: 'Only The Host Or Admins Can Update This Event' });
     }
 
+    if (event.commander_home_groups?.is_active === false) {
+      return res.status(409).json({ success: false, error: 'This Group Is Inactive' });
+    }
     const { action } = req.body || {};
 
     // Handle special actions
@@ -313,6 +324,9 @@ async function updateEvent(req, res, id) {
     //   • completed_at            - fake completion timestamp
     //   • rsvp_closes_at          - edit without the safety checks the UI
     //                               would normally impose
+    if (event.status === 'completed' || event.status === 'cancelled') {
+      return res.status(409).json({ success: false, code: 'GAME_ALREADY_FINAL', error: 'This Game Has Ended' });
+    }
     // Allow-list covers every field the "edit event" UI actually exposes.
     const EDITABLE = [
       'title',
@@ -344,10 +358,6 @@ async function updateEvent(req, res, id) {
     const eventInputError = homeEventInputError(body);
     if (eventInputError) {
       return res.status(400).json({ success: false, error: eventInputError });
-    }
-    if (body.rsvp_closes_at !== undefined && body.rsvp_closes_at !== null && body.rsvp_closes_at !== ''
-        && (typeof body.rsvp_closes_at !== 'string' || !Number.isFinite(Date.parse(body.rsvp_closes_at)))) {
-      return res.status(400).json({ success: false, error: 'RSVP Close Time Must Be A Date And Time' });
     }
     const updates = { updated_at: new Date().toISOString() };
     for (const key of EDITABLE) {
@@ -384,14 +394,32 @@ async function updateEvent(req, res, id) {
       }
     }
 
-    const { data: updated, error } = await getSupabase()
+    if (Object.keys(updates).length === 1) return res.status(400).json({ success: false, error: 'Choose A Setting To Update' });
+    const conflict = homeScheduleError(updates, event);
+    if (conflict) return res.status(400).json({ success: false, error: conflict, code: 'VALIDATION_ERROR' });
+    if (updates.max_players !== undefined && Number(updates.max_players) < Number(event.max_players)) {
+      const { data: players, error: playersError } = await getSupabase()
+        .from('commander_home_rsvps')
+        .select('bringing_guests, seat_number')
+        .eq('game_id', id)
+        .eq('response', 'yes');
+      if (playersError) throw playersError;
+      const occupied = players.reduce((sum, row) => sum + 1 + Number(row.bringing_guests || 0), 0);
+      if (occupied > updates.max_players || players.some(row => Number(row.seat_number) > Number(updates.max_players)))
+        return res.status(409).json({ success: false, error: 'Release Reserved Seats Before Reducing Capacity' });
+    }
+
+    // The database updates updated_at on every RSVP. A seat reserved after
+    // our count or a concurrent cancellation must invalidate this edit.
+    let write = getSupabase()
       .from('commander_home_games')
       .update(updates)
       .eq('id', id)
-      .select()
-      .maybeSingle();
-
+      .eq('status', event.status);
+    write = event.updated_at == null ? write.is('updated_at', null) : write.eq('updated_at', event.updated_at);
+    const { data: updated, error } = await write.select().maybeSingle();
     if (error) throw error;
+    if (!updated) return res.status(409).json({ success: false, error: 'Game Changed. Reload Before Saving.' });
 
     const viewerEvent = homeGameForViewer(updated, user.id);
     await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: viewerEvent, source: 'event' });

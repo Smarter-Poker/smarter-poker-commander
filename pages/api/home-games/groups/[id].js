@@ -9,6 +9,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { getUser, guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { businessDateKey, venueTimeZone } from '../../../../src/lib/commander/businessDate';
 import { homeGroupUpdateError } from '../../../../src/lib/commander/homeGameInput';
 import {
   determineGroupAccess,
@@ -68,6 +69,8 @@ function getSupabase() {
 }
 
 export default async function handler(req, res) {
+  // One URL can change from public to private or return the owner's settings.
+  res.setHeader('Cache-Control', 'private, no-store');
   try {
     if (req.method === 'GET') {
       if (!applyRateLimit(req, res, LIMITS.read)) return;
@@ -135,6 +138,55 @@ export default async function handler(req, res) {
   }
 }
 
+// Never return the raw audit payload, actor id, or free-form text. This
+// allow-list also applies to older records written before this endpoint.
+const HISTORY_FIELDS = new Set([
+  'is_private', 'requires_approval', 'max_players', 'auto_generate_games',
+  'timezone', 'default_game_type', 'default_stakes', 'typical_buyin_min',
+  'typical_buyin_max', 'name', 'description', 'contact_phone', 'website_url', 'city', 'state',
+  'typical_day', 'typical_time', 'frequency', 'auto_generate_weeks_ahead', 'tagline', 'tags',
+  'settings', 'is_21_plus', 'is_charity', 'smoking_policy', 'charity_beneficiary',
+  'cover_photo_url', 'profile_photo_url',
+]);
+
+function safeHistoryValues(values, fields) {
+  const safe = {};
+  for (const key of fields) {
+    const value = values?.[key];
+    if (key === 'max_players' && Number.isInteger(value) && value >= 2 && value <= 100) safe[key] = value;
+    if (['is_private', 'requires_approval', 'auto_generate_games'].includes(key) && typeof value === 'boolean') safe[key] = value;
+  }
+  return safe;
+}
+
+async function recentSettingsHistory(group) {
+  try {
+    const { data, error } = await getSupabase()
+      .from('commander_home_audit_log')
+      .select('created_at, actor_id, metadata')
+      .eq('group_id', group.id)
+      .eq('target_type', 'group')
+      .eq('target_id', group.id)
+      .eq('action', 'group.settings_changed')
+      .order('created_at', { ascending: false })
+      .limit(10);
+    if (error || !Array.isArray(data)) return null;
+    return data.map(({ created_at, actor_id, metadata }) => {
+      const keys = Array.isArray(metadata?.fields) ? metadata.fields : [];
+      const fields = [...new Set(keys.filter(key => HISTORY_FIELDS.has(key)))];
+      return {
+        created_at,
+        actor: actor_id && actor_id === group.owner_id ? 'Owner' : 'Unknown',
+        fields,
+        before: safeHistoryValues(metadata?.before, fields),
+        after: safeHistoryValues(metadata?.after, fields),
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
 async function getGroup(req, res, id) {
   try {
     const userId = (await getUser(req, res))?.id || null;
@@ -160,7 +212,8 @@ async function getGroup(req, res, id) {
 
     const { data: group, error } = await query.maybeSingle();
 
-    if (error || !group) {
+    if (error) throw error;
+    if (!group || group.is_active !== true) {
       return res.status(404).json({ success: false, error: 'Group Not Found' });
     }
 
@@ -212,14 +265,14 @@ async function getGroup(req, res, id) {
       .from('commander_home_games')
       .select(PUBLIC_GAME_SELECT)
       .eq('group_id', group.id)
+      .in('status', ['scheduled', 'confirmed'])
+      .gte('scheduled_date', businessDateKey(new Date(), venueTimeZone(group)))
       .order('scheduled_date', { ascending: true })
-      .limit(20);
+      .order('start_time', { ascending: true })
+      .limit(5);
     if (gamesError) throw gamesError;
 
-    const upcomingGames = (gameRows || [])
-      .filter(g => g.status !== 'cancelled' && g.status !== 'completed')
-      .sort((a, b) => new Date(a.scheduled_date) - new Date(b.scheduled_date))
-      .slice(0, 5);
+    const upcomingGames = gameRows || [];
 
     let members = [];
     if (access.mayReadMembers) {
@@ -234,16 +287,13 @@ async function getGroup(req, res, id) {
       members = (memberRows || []).map(toMemberDto).filter(Boolean);
     }
 
-    res.setHeader(
-      'Cache-Control',
-      userId ? 'private, no-store' : 'public, s-maxage=30, stale-while-revalidate=120'
-    );
     return res.status(200).json({
       group: {
         ...responseGroup,
         ...(access.mayReadMembers ? { commander_home_members: members } : {}),
         commander_home_games: upcomingGames,
       },
+      ...(access.isOwner ? { settings_history: await recentSettingsHistory(group) } : {}),
       my_membership: userMembership || null,
       is_admin: access.isAdmin,
     });
@@ -272,7 +322,7 @@ async function updateGroup(req, res, id) {
     // Check if user is owner or admin
     const { data: group, error: groupError } = await getSupabase()
       .from('commander_home_groups')
-      .select('owner_id, cover_photo_url')
+      .select('owner_id, cover_photo_url, updated_at, typical_buyin_min, typical_buyin_max, auto_generate_games, frequency, typical_day, typical_time')
       .eq('id', id)
       .maybeSingle();
     if (groupError) throw groupError;
@@ -313,6 +363,12 @@ async function updateGroup(req, res, id) {
     // Only expose the fields that hosts/admins are supposed to be able to
     // edit from the Commander group-settings UI. Unknown keys are silently
     // dropped (not rejected) so clients with cached extra fields don't fail.
+    const stale = () => res.status(409).json({
+      success: false, code: 'STALE_GROUP', error: 'Group Settings Changed. Reload Before Saving.',
+    });
+    const expected = req.body?.expected_updated_at;
+    if (expected !== undefined && expected !== (group.updated_at ?? null)) return stale();
+
     const { updates, error: updateValidationError } = normalizeGroupUpdates(req.body);
     if (updateValidationError) {
       return res.status(400).json({ success: false, error: updateValidationError });
@@ -325,51 +381,32 @@ async function updateGroup(req, res, id) {
       return res.status(400).json({ success: false, error: updateInputError, code: 'VALIDATION_ERROR' });
     }
 
-    const { data: updated, error } = await getSupabase()
+    // Match the precise stored token, including PostgreSQL's microseconds.
+    // Advance even for two saves in the same millisecond or a skewed clock.
+    if (group.updated_at && Date.parse(updates.updated_at) <= Date.parse(group.updated_at)) {
+      updates.updated_at = new Date(Date.parse(group.updated_at) + 1).toISOString();
+    }
+    let write = getSupabase()
       .from('commander_home_groups')
       .update(updates)
       .eq('id', id)
-      .select(STAFF_GROUP_SELECT)
-      .maybeSingle();
+      .eq('owner_id', group.owner_id);
+    write = group.updated_at == null ? write.is('updated_at', null) : write.eq('updated_at', group.updated_at);
+    const { data: updated, error } = await write.select(STAFF_GROUP_SELECT).maybeSingle();
 
     if (error) {
       if (respondToTrustDbError(res, error)) return;
       throw error;
     }
-    if (!updated) {
-      return res.status(404).json({ success: false, error: 'Group Not Found' });
-    }
+    if (!updated) return stale();
 
-    // Keep linked social_pages.is_public in atomic lockstep with commander_home_groups.is_private
-    let socialPageSynced = null;
-    if (updates.is_private !== undefined) {
-      try {
-        const { error: syncError } = await getSupabase()
-          .from('social_pages')
-          .update({
-            is_public: !updated.is_private,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('linked_entity_type', 'home_group')
-          .eq('linked_entity_id', String(id));
-        if (syncError) {
-          socialPageSynced = false;
-          try { reportApiError(syncError, req); } catch { /* ignore telemetry failure */ }
-          console.warn('[home-games/groups/[id]] social_pages visibility sync warning:', syncError.message || syncError);
-        } else {
-          socialPageSynced = true;
-        }
-      } catch (syncErr) {
-        socialPageSynced = false;
-        try { reportApiError(syncErr, req); } catch { /* ignore telemetry failure */ }
-        console.warn('[home-games/groups/[id]] social_pages visibility sync warning:', syncErr?.message || syncErr);
-      }
-    }
-
+    // trg_sync_home_group_to_social_page runs in this transaction. A second
+    // request to social_pages after commit could undo a newer privacy change
+    // or incorrectly publish a suspended group. A trigger failure rolls back.
     return res.status(200).json({
       success: true,
       group: toStaffGroup(updated, user.id),
-      ...(socialPageSynced !== null ? { social_page_synced: socialPageSynced } : {}),
+      ...(updates.is_private !== undefined ? { social_page_synced: true } : {}),
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
@@ -410,12 +447,16 @@ async function deleteGroup(req, res, id) {
       return res.status(403).json({ success: false, error: 'Only The Owner Can Delete This Group' });
     }
 
-    const { error } = await getSupabase()
+    const { data: deleted, error } = await getSupabase()
       .from('commander_home_groups')
       .delete()
-      .eq('id', id);
+      .eq('id', id)
+      .eq('owner_id', user.id)
+      .select('id')
+      .maybeSingle();
 
     if (error) throw error;
+    if (!deleted) return res.status(409).json({ success: false, error: 'Group Ownership Changed' });
 
     return res.status(200).json({ success: true, message: 'Group Deleted' });
   } catch (error) {

@@ -72,7 +72,7 @@ function seed() {
     commander_home_groups: [{
       id: GROUP, owner_id: HOST, name: 'Contract Check Game', slug: 'contract-check-game', description: 'Thursday Cash',
       is_private: true, is_active: true, requires_approval: true, invite_code: INVITE, club_code: 'CC1234',
-      city: 'Chicago', state: 'IL', default_game_type: 'nlhe', default_stakes: '1/2', max_players: 9, member_count: 3,
+      city: 'Chicago', state: 'IL', timezone: 'America/Chicago', updated_at: '2026-12-01T00:00:00Z', default_game_type: 'nlhe', default_stakes: '1/2', max_players: 9, member_count: 3,
       contact_phone: '+13125550100', website_url: 'https://example.invalid', settings: {}, created_at: '2026-12-01T00:00:00Z',
     }],
     commander_home_members: [

@@ -99,7 +99,7 @@ it('the group edit route runs that check before it writes', () => {
   const write = route.indexOf('.update(updates)');
   expect(check).toBeGreaterThan(0);
   expect(write).toBeGreaterThan(check);
-  expect(route).toContain(".select('owner_id, cover_photo_url')");
+  expect(route).toContain(".select('owner_id, cover_photo_url, updated_at, typical_buyin_min, typical_buyin_max, auto_generate_games, frequency, typical_day, typical_time')");
 });
 
 it('Start Game can be pressed again after a failed attempt', async () => {

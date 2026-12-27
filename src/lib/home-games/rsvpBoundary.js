@@ -1,3 +1,20 @@
+import { businessDateKey, venueTimeZone } from '../commander/businessDate';
+
+// The service client is exempt from the database's caller-only deadline
+// guard. A manager must not admit new players through a stale review page.
+export function homeAdmissionClosed(event, group = event?.commander_home_groups, now = Date.now()) {
+  if (!['scheduled', 'confirmed'].includes(event?.status) || event.cancelled_at || event.rsvps_closed ||
+      group?.is_active === false || (event.rsvp_closes_at != null && !(Date.parse(event.rsvp_closes_at) > now))) return true;
+  const zone = venueTimeZone({ timezone: event.timezone || group?.timezone, state: group?.state });
+  return Boolean(event.scheduled_date && event.scheduled_date < businessDateKey(new Date(now), zone));
+}
+
+// Do not overwrite a withdrawal or issue duplicate approval messages when
+// two managers act on the same snapshot. Use the raw database token.
+export function atRsvpRevision(write, rsvp) {
+  return rsvp.updated_at == null ? write.is('updated_at', null) : write.eq('updated_at', rsvp.updated_at);
+}
+
 export const MANAGER_RSVP_SELECT = `
   id,
   game_id,

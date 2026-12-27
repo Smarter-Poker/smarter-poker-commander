@@ -22,7 +22,11 @@ export function homeGameForViewer(event, userId) {
   if (!event || typeof event !== 'object' || mayReadHomeGameAddress(event, userId)) return event;
   const area = generalHomeGameArea(event.approximate_lat, event.approximate_lng);
   return {
-    ...event, address: null, location_notes: null, notes_for_attendees: null,
+    ...event,
+    // A free-form JSON document may contain old arrival instructions. It is
+    // for the host, never for the public calendar or an approved guest.
+    ...(event.settings !== undefined ? { settings: {} } : {}),
+    address: null, location_notes: null, notes_for_attendees: null,
     approximate_lat: area.lat, approximate_lng: area.lng,
   };
 }

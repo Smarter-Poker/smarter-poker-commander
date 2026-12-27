@@ -5,7 +5,7 @@
  * POST /api/commander/home-games/events - Create event
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { homeEventInputError } from '../../../../src/lib/commander/homeGameInput';
+import { homeEventInputError, homeScheduleError } from '../../../../src/lib/commander/homeGameInput';
 import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -164,6 +164,9 @@ async function listEvents(req, res) {
       data = await read(query.order('scheduled_date', { ascending: true }).limit(50));
       if (upcoming === 'true') data = data.filter(isUpcomingHomeGame);
     }
+    // The host's draft cannot enter another member's calendar or counts.
+    const managedGroups = new Set(memberships.filter(m => ['owner', 'admin'].includes(m.role)).map(m => m.group_id));
+    data = data.filter(row => row.status !== 'draft' || row.host_id === user.id || managedGroups.has(row.group_id));
     const total = data.length;
     const requested = Number.parseInt(safeP(req.query.limit), 10);
     if (requested > 0) data = data.slice(0, requested);
@@ -274,13 +277,29 @@ async function createEvent(req, res) {
     // Get group defaults
     const { data: group, error: groupErr } = await getSupabase()
       .from('commander_home_groups')
-      .select('default_game_type, default_stakes, max_players')
+      .select('default_game_type, default_stakes, max_players, timezone, state, is_active')
       .eq('id', group_id)
       .maybeSingle();
 
-    if (groupErr) {
-      console.error('[home-games/events] group defaults lookup error:', groupErr.message || groupErr);
+    if (groupErr) throw groupErr;
+    if (!group || group.is_active === false) {
+      return res.status(409).json({ error: 'This Group Is Not Scheduling Games' });
     }
+    const capacity = Number(max_players ?? group.max_players ?? 9);
+    const schedule = {
+      scheduled_date,
+      start_time,
+      timezone: venueTimeZone(group),
+      max_players: capacity,
+      min_players: min_players ?? Math.min(4, capacity),
+      buyin_min,
+      buyin_max,
+      allow_guests: allow_guests ?? false,
+      guest_limit: guest_limit ?? 1,
+      rsvp_closes_at: req.body.rsvp_closes_at ?? null,
+    };
+    const conflict = homeScheduleError(schedule);
+    if (conflict) return res.status(400).json({ error: conflict, code: 'VALIDATION_ERROR' });
 
     const { data: event, error } = await getSupabase()
       .from('commander_home_games')
@@ -296,18 +315,11 @@ async function createEvent(req, res) {
           : {}),
         ...(typeof structure === 'string' && structure.trim() ? { structure: structure.trim().slice(0, 500) } : {}),
         stakes: stakes || group?.default_stakes,
-        buyin_min,
-        buyin_max,
-        scheduled_date,
-        start_time,
+        ...schedule,
         end_time,
         address,
         address_visible_to: address_visible_to || 'rsvp',
         location_notes,
-        max_players: max_players || group?.max_players || 9,
-        min_players: min_players || 4,
-        allow_guests: allow_guests || false,
-        guest_limit: guest_limit || 1,
         food_drinks,
         special_rules,
         settings: settings || {},
@@ -322,19 +334,27 @@ async function createEvent(req, res) {
 
     if (error) throw error;
 
-    // Auto-RSVP host as yes
-    noteWrite(await getSupabase()
+    if (!event?.id) return res.status(502).json({ error: 'Unable To Confirm Game. Reload The Schedule Before Retrying.' });
+    // The game has already committed. A failed host seat must never prompt
+    // a second event creation or claim the host is confirmed.
+    const seat = noteWrite(await Promise.resolve(getSupabase()
       .from('commander_home_rsvps')
       .insert({
         game_id: event.id,
         user_id: user.id,
         response: 'yes',
         is_confirmed: true
-      }), 'home-games/events/index:commander_home_rsvps.insert');
+      })
+      .select('response, is_confirmed')
+      .maybeSingle())
+      .catch(error => ({ error })), 'home-games/events/index:commander_home_rsvps.insert');
 
     await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: event, source: 'event' });
 
-    return res.status(201).json({ event });
+    return res.status(201).json({
+      event,
+      host_seat_confirmed: seat?.data?.response === 'yes' && seat.data.is_confirmed === true,
+    });
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create event error:', error);
