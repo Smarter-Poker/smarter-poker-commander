@@ -23,7 +23,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Synthetic screen fixtures require a local server.');
   const device = { device_id: 'rail-tv', device_type: 'tv', device_name: 'Rail TV', venue_id: 990001, display_mode: 'clock', clock_tournament_id: a, reported_screen: 'clock', reported_tournament_id: b as string | null, reported_at: new Date().toISOString(), is_online: true, last_heartbeat: new Date().toISOString() };
   const observedEvents: string[] = [];
-  const state = { eventStatus: 'running', liveEvent: null as typeof events[number] | null, offline: false, feedUnavailable: false, floorUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null, presetId: 'navy', presetColor: '#86DAFF', presetTheme: {} as Record<string, string>, presetDisplay: {} as Record<string, any>, cycle: false, floor: { dealer_rotation_tables: [] as number[], table_breaks: [] as number[] } };
+  const state = { eventStatus: 'running', publicResults: true, liveEvent: null as typeof events[number] | null, offline: false, feedUnavailable: false, floorUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null, presetId: 'navy', presetColor: '#86DAFF', presetTheme: {} as Record<string, string>, presetDisplay: {} as Record<string, any>, cycle: false, floor: { dealer_rotation_tables: [] as number[], table_breaks: [] as number[] } };
   const writes: string[] = [];
   await context.routeWebSocket('**/*', socket => socket.close());
   await context.addInitScript(({ origin, publicScreen }) => {
@@ -87,7 +87,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
           preset:{id:'navy',theme:{text:'#86DAFF'},display_options:{}}};
       }
       if (event) data = path.endsWith('/floor-view') ? {
-        server_now_ms: Date.now(), tournament: { ...event, status: event.id === a ? state.eventStatus : event.status, settings: { clock_preset_id: state.presetId } },
+        server_now_ms: Date.now(), tournament: { ...event, public_results: state.publicResults, status: event.id === a ? state.eventStatus : event.status, settings: { clock_preset_id: state.presetId } },
         ...(url.searchParams.get('include')?.split(',').includes('preset') ? { preset: currentPreset } : {}),
         clock: { current_level: state.level, current_blinds: blinds[state.level], next_blinds: blinds[state.level+1], clock_state: { status: state.status, remaining_seconds: state.seconds } },
         alerts: { on_break: Boolean(state.breakEnd), break_ends_at: state.breakEnd }, stats: {},
@@ -1604,6 +1604,15 @@ test('completed clock stops and hands off only in auto-follow mode with wall pre
     venue_id: '990001', auto_follow: '1', muted: '1', orientation: 'landscape', fallback: 'waitlist',
   });
   expect(writes.filter(path => path.endsWith('/clock'))).toEqual([]);
+});
+
+test('completed private tournament hides a results QR that would fail signed out', async ({ page, context, baseURL }) => {
+  const { state } = await screens(context, baseURL);
+  state.eventStatus = 'completed';
+  state.publicResults = false;
+  await page.goto('/commander/tournaments/' + a + '/clock-display?venue_id=990001');
+  await expect(page.locator('[data-clock-result="completed"]')).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Tournament Results QR Code' })).toHaveCount(0);
 });
 
 test('cancelled event suppresses the results QR and the clock controls', async ({ page, context, baseURL }) => {

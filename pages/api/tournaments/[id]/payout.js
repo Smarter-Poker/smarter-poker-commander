@@ -24,7 +24,7 @@ import { businessDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
 import { sendPushNotification, isOneSignalConfigured } from '../../../../src/lib/commander/pushNotifications';
-import { publishVenueSocialEvent } from '../../../../src/lib/commander/socialAutoPost';
+import { publishTournamentCoverage } from '../../../../src/lib/commander/tournamentCoverage';
 import {
   evaluateW2GTournamentPayout,
   evaluateTournamentPayoutCompliance,
@@ -2023,7 +2023,7 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
       // season whose window actually contains this event.
       // rebuy_amount/addon_amount/ended_at additionally feed the W-2G
       // assessment below (net of that entry's own total investment).
-      .select('id, name, venue_id, buyin_amount, buyin_fee, rebuy_amount, addon_amount, bounty_amount, tournament_type, settings, final_payouts, ended_at, leaderboard_id, scheduled_start, actual_start')
+      .select('id, name, venue_id, buyin_amount, buyin_fee, rebuy_amount, addon_amount, bounty_amount, tournament_type, settings, final_payouts, status, ended_at, leaderboard_id, scheduled_start, actual_start')
       .eq('id', tournamentId)
       .maybeSingle();
 
@@ -2390,25 +2390,10 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
       });
     }
 
-    // Non-blocking closed-loop social feed milestone publish on finalized payouts
-    if (!dealOnly && !explicitClear && results.length > 0 && tournament?.venue_id) {
-      try {
-        const winner = results.find((r) => Number(r?.finish_position || r?.payout_position) === 1) || null;
-        await publishVenueSocialEvent(getSupabase(), {
-          venueId: tournament.venue_id,
-          eventType: 'tournament_milestone',
-          data: {
-            tournament_id: tournamentId,
-            tournament_name: tournament.name || 'Tournament',
-            milestone: 'payouts_finalized',
-            prize_pool: payoutsTotal || Number(tournament.actual_prizepool || 0),
-            champion_name: winner?.player_name || null,
-          },
-        });
-      } catch (spErr) {
-        console.warn('[payout] social auto-post warning:', spErr?.message || spErr);
-      }
-    }
+    // The result belongs to the tournament, never to a cage transaction.
+    const coverage = !dealOnly && tournament?.status === 'completed'
+      ? await publishTournamentCoverage(getSupabase(), tournamentId, tournament.venue_id)
+      : null;
 
     // B-28 (2026-12-07): finalized payouts change earnings and places, so the
     // room's leagues are brought up to date (only once the event is completed;
@@ -2437,6 +2422,7 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
         skipped_count: skipped.length,
         payouts: results,
         deal_only: dealOnly,
+        ...(coverage ? { coverage } : {}),
         denomination: appliedDenomination,
         rounding_remainder: roundingRemainder,
         rounding_adjustments: roundingAdjustments,

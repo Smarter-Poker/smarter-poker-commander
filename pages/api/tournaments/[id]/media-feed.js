@@ -4,6 +4,12 @@
  * POST /api/commander/tournaments/[id]/media-feed  (staff-guarded TD/media blog post creation)
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { isPublicTournamentRow, isPublicVenueRow } from '../../../../src/lib/commander/publicVisibility';
+import { publicAlias } from '../../../../src/lib/commander/publicAlias';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import { recapName, tournamentRecap } from '../../../../src/lib/commander/tournamentRecap';
+import { countsTowardPrizePool } from '../../../../src/lib/commander/prizePoolCounts';
+import { publishTournamentCoverage } from '../../../../src/lib/commander/tournamentCoverage';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -11,6 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import {
+  publicTournamentPhotoUrl,
   DEFAULT_RFID_EMBARGO_MINUTES,
   validateAndSanitizeMediaPostInput,
   filterAndSanitizePublicMediaUpdates,
@@ -49,38 +56,41 @@ export default async function handler(req, res) {
 
       const { data: tournament, error: tourneyErr } = await sb
         .from('commander_tournaments')
-        .select('id, venue_id, name, status, buyin_amount, current_entries, current_level, blind_structure, settings')
+        .select('id, venue_id, name, status, broadcast_to_smarter, buyin_amount, buyin_fee, current_entries, actual_prizepool, guaranteed_pool, rebuy_amount, addon_amount, bounty_amount, tournament_type, settings')
         .eq('id', tournamentId)
         .maybeSingle();
 
       if (tourneyErr) throw tourneyErr;
-      if (!tournament) {
+      if (!isPublicTournamentRow(tournament)) {
         return res.status(404).json({ success: false, error: 'Tournament Not Found' });
       }
 
       const [
         { data: venueRow, error: venueErr },
         { data: mediaRows, error: mediaErr },
-        { data: entryRows, error: entryErr },
+        { rows: entryRows, truncated },
       ] = await Promise.all([
-        sb.from('poker_venues').select('id, name, city, state').eq('id', tournament.venue_id).maybeSingle(),
+        sb.from('poker_venues').select('id, name, city, state, is_active, is_suppressed, canonical_venue_id').eq('id', tournament.venue_id).maybeSingle(),
         sb
           .from('commander_tournament_media_updates')
           .select('id, venue_id, tournament_id, update_type, headline, body_markdown, table_number, chip_counts, share_card_meta, is_published, author_name, created_at')
           .eq('tournament_id', tournamentId)
+          .eq('venue_id', tournament.venue_id)
           .eq('is_published', true)
           .order('created_at', { ascending: false })
           .limit(500),
-        sb
+        readAllPages(() => sb
           .from('commander_tournament_entries')
-          .select('id, tournament_id, player_name, table_number, seat_number, current_chips, status, finish_position, payout_amount')
-          .eq('tournament_id', tournamentId)
-          .limit(1000),
+          .select('id, player_id, player_name, table_number, seat_number, current_chips, status, finish_position, payout_amount, metadata, notes, rebuy_count, addon_taken, reentry_of')
+          .eq('tournament_id', tournamentId)),
       ]);
 
-      if (venueErr) console.warn('[media-feed] venue read warning:', venueErr.message || venueErr);
-      if (mediaErr) console.warn('[media-feed] media rows warning:', mediaErr.message || mediaErr);
-      if (entryErr) console.warn('[media-feed] entries warning:', entryErr.message || entryErr);
+      if (venueErr) throw venueErr;
+      if (!isPublicVenueRow(venueRow)) {
+        return res.status(404).json({ success: false, error: 'Tournament Not Found' });
+      }
+      if (mediaErr) throw mediaErr;
+      if (truncated) throw new Error('Incomplete tournament field');
 
       const embargoMinutes = Number(tournament?.settings?.stream_delay_minutes) > 0
         ? Math.max(DEFAULT_RFID_EMBARGO_MINUTES, Number(tournament.settings.stream_delay_minutes))
@@ -91,14 +101,12 @@ export default async function handler(req, res) {
         { nowMs: Date.now(), embargoMinutes },
       );
 
-      const entries = Array.isArray(entryRows) ? entryRows : [];
+      const entries = entryRows.filter(countsTowardPrizePool).map((entry) => ({
+        ...entry, player_name: recapName(entry),
+      }));
       const chipLeaders = rankPublicChipLeaders(entries, { limit: 25 });
-
-      const podiumEntries = entries
-        .filter((e) => e && Number(e.finish_position) >= 1 && Number(e.finish_position) <= 9)
-        .sort((a, b) => Number(a.finish_position) - Number(b.finish_position));
-
-      const winnerEntry = podiumEntries.find((e) => Number(e.finish_position) === 1) || podiumEntries[0] || chipLeaders[0] || null;
+      const recap = tournament.status === 'completed' ? tournamentRecap(tournament, entries) : null;
+      const winnerEntry = recap && entries.find((e) => Number(e.finish_position) === 1);
       const shareCard = winnerEntry
         ? buildTournamentWinnerShareCard({
             tournament,
@@ -106,7 +114,7 @@ export default async function handler(req, res) {
             entry: winnerEntry,
             finishPosition: Number(winnerEntry.finish_position) || 1,
             payoutAmount: Number(winnerEntry.payout_amount) || 0,
-            totalEntries: Number(tournament.current_entries) || entries.length || 1,
+            totalEntries: recap.entries,
           })
         : null;
 
@@ -118,7 +126,14 @@ export default async function handler(req, res) {
           status: tournament.status,
           rfid_embargo_minutes: embargoMinutes,
           embargoed_rfid_count: embargoedRfidCount,
-          updates,
+          recap,
+          updates: updates.map((row) => ({
+            ...row,
+            chip_counts: row.chip_counts.map((stack) => ({ ...stack, player_name: publicAlias(stack.player_name) })),
+            share_card_meta: {
+              photo_url: publicTournamentPhotoUrl(row.share_card_meta.photo_url, tournament),
+            },
+          })),
           chip_leaders: chipLeaders,
           winner_share_card: shareCard,
         },
@@ -193,6 +208,7 @@ export default async function handler(req, res) {
       success: true,
       data: {
         update: created || insertPayload,
+        coverage: insertPayload.is_published ? await publishTournamentCoverage(sb, tournament.id, tournament.venue_id) : null,
       },
     });
   } catch (err) {

@@ -1032,14 +1032,15 @@ describe('3. C-05, H-30, H-31, M-17, M-19, M-21, L-06, L-08 Tournament Route Har
     expect(updatedTourn.settings.clock_state.isRunning).toBe(true);
 
     // sync-tournament-to-club.js ignores forged req.body.standings/summary and masks privacy_opt_out
-    harness.db.tables.social_pages.push({ id: 'page-12', linked_venue_id: '12', owner_id: OWNER_USER_A });
+    harness.db.tables.poker_venues.find(v => v.id === 12).social_hub_page_id = 'page-12';
+    harness.db.tables.social_pages.push({ id: 'page-12', is_public: true, linked_venue_id: '12', owner_id: OWNER_USER_A });
     const DONE_T = '33333333-3333-4333-8333-333333333366';
     harness.db.tables.commander_tournaments.push({
       id: DONE_T,
       venue_id: 12,
       name: 'Sunday Major',
       tournament_type: 'freezeout',
-      status: 'completed',
+      status: 'running',
       buyin_amount: 200,
       buyin_fee: 25,
       starting_chips: 25000,
@@ -1071,6 +1072,16 @@ describe('3. C-05, H-30, H-31, M-17, M-19, M-21, L-06, L-08 Tournament Route Har
       }
     );
 
+    // Exercise the actual finish transition first. A later manual publication
+    // must update that result rather than creating a second recap.
+    const byId = (await import('../../pages/api/tournaments/[id].js')).default;
+    const finish = await call(byId, {
+      method: 'PUT', query: { id: DONE_T }, headers: await staffHeader(FLOOR_12),
+      body: { venue_id: 12, status: 'completed' },
+    });
+    expect(finish.statusCode).toBe(200);
+    expect(harness.db.tables.social_page_posts).toHaveLength(1);
+    expect(harness.db.tables.social_page_posts[0].content).toContain('Champion: Anonymous Player - $260');
     const syncRes = await call(syncClubApi, {
       method: 'POST',
       headers: await staffHeader(FLOOR_12),
@@ -1083,11 +1094,12 @@ describe('3. C-05, H-30, H-31, M-17, M-19, M-21, L-06, L-08 Tournament Route Har
       },
     });
     expect(syncRes.statusCode).toBe(201);
+    expect(harness.db.tables.social_page_posts).toHaveLength(1);
     const createdPost = harness.db.tables.social_page_posts[0];
     expect(createdPost.content).not.toContain('FORGED FAKE WINNER');
     expect(createdPost.content).not.toContain('Secret Whale');
     expect(createdPost.content).toContain('Champion: Anonymous Player - $260');
-    expect(createdPost.content).toContain('2nd Bob Builder - $140');
+    expect(createdPost.content).toContain('2nd Bob B. - $140');
     expect(createdPost.metadata.actual_prizepool).toBe(400);
   });
 });

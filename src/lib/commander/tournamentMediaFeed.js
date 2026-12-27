@@ -14,6 +14,8 @@
  *
  * Rule 0: Zero U+2014 em-dashes anywhere.
  */
+import { isEntryPrivacyOptOut } from './entryPrivacy';
+
 export const VALID_MEDIA_UPDATE_TYPES = Object.freeze([
   'hand_update',
   'chip_leader',
@@ -25,6 +27,16 @@ export const VALID_MEDIA_UPDATE_TYPES = Object.freeze([
 ]);
 
 export const DEFAULT_RFID_EMBARGO_MINUTES = 15;
+
+// Public feeds may embed only this event's canonical, re-encoded image.
+export function publicTournamentPhotoUrl(rawUrl, tournament) {
+  if (typeof rawUrl !== 'string' || !tournament?.venue_id || !tournament?.id) return null;
+  const origin = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+  const prefix = origin.replace(/\/$/, '') + '/storage/v1/object/public/social-media/tournaments/'
+    + tournament.venue_id + '/' + tournament.id + '/';
+  return rawUrl.startsWith(prefix) && /^[a-f0-9]{64}\.webp$/.test(rawUrl.slice(prefix.length))
+    ? rawUrl : null;
+}
 
 const PHONE_PII_RE = /(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b/g;
 const RAW_10DIGIT_PHONE_RE = /\b\d{10}\b/g;
@@ -59,7 +71,7 @@ function escapeXml(val) {
 
 export function isEntrantRedacted(entry) {
   if (!entry || typeof entry !== 'object') return false;
-  if (entry.is_self_excluded === true || entry.is_tombstoned === true) return true;
+  if (isEntryPrivacyOptOut(entry) || entry.is_self_excluded === true || entry.is_tombstoned === true) return true;
   const notes = String(entry.notes || entry.member_notes || '');
   if (TOMBSTONE_RE.test(notes)) return true;
   const status = String(entry.membership_status || '').toLowerCase();

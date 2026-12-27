@@ -16,6 +16,7 @@ import { resolveAuditActor } from '../../../../../../src/lib/commander/auditActo
 import { matchEntrySnapshot, rejectChangedEntry } from '../../../../../../src/lib/commander/tournamentTicket';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
+import { publishTournamentCoverage } from '../../../../../../src/lib/commander/tournamentCoverage';
 import { chipTotals } from '../../../../../../src/lib/commander/chipsIssued';
 import { chipCountRefusal, overrideMarker } from '../../../../../../src/lib/commander/chipCountRefusal';
 import { LIVE_SEAT_STATUSES } from '../../../../../../src/lib/commander/tournamentSeating';
@@ -274,6 +275,9 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         data: {
+          // Refresh the club post only after a complete, balanced count.
+          coverage: chipCheck?.issued > 0 && chipCheck.issued === chipCheck.counted
+            ? await publishTournamentCoverage(supabase, tournamentId, tournament.venue_id) : null,
           chip_check: chipCheck,
           entry_id: entryId,
           player_name: entry.player_name,
