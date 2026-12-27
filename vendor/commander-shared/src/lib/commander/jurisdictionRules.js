@@ -120,7 +120,7 @@ export function validateVenueSettingsForJurisdiction(patch = {}, existing = {}) 
   if (rules.requireMaxBuyinCap) {
     const cap = Number(merged.charity_max_buyin || 0);
     if (!Number.isFinite(cap) || cap <= 0) {
-      violations.push('Charitable Gaming preset requires a positive charity_max_buyin ceiling.');
+      violations.push('Charitable Gaming Preset Requires A Positive charity_max_buyin Ceiling.');
     }
   }
 
@@ -150,7 +150,7 @@ export function validateGameConfigForJurisdiction(gameConfig = {}, venueSettings
     violations.push(`${rules.label} prohibits per-hand pot collection.`);
   }
   if (rules.requireMaxBuyinCap && charityCap > 0 && (maxBuyin <= 0 || maxBuyin > charityCap)) {
-    violations.push(`Charitable Gaming max buy-in cannot exceed $${charityCap}.`);
+    violations.push(`Charitable Gaming Max Buy-In Cannot Exceed $${charityCap}.`);
   }
 
   return {

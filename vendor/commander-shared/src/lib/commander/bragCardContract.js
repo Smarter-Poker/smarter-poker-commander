@@ -33,11 +33,11 @@ function fromBase64Url(b64url) {
 export function normalizeBragCardPayload(raw = {}) {
   const kind = String(raw.kind || '').trim();
   if (!BRAG_CARD_KINDS.has(kind)) {
-    throw new Error(`Unsupported brag card kind: ${kind || 'empty'}`);
+    throw new Error(`Unsupported Brag Card Kind: ${kind || 'empty'}`);
   }
   const venueId = Number(raw.venueId ?? raw.venue_id);
   if (!Number.isInteger(venueId) || venueId <= 0) {
-    throw new Error('Brag card requires a positive integer venueId');
+    throw new Error('Brag Card Requires A Positive Integer venueId');
   }
   const venueName = String(raw.venueName ?? raw.venue_name ?? 'Poker Room').trim().slice(0, 120);
   const playerAlias = String(raw.playerAlias ?? raw.player_name ?? 'Player').trim().slice(0, 80);
@@ -50,7 +50,7 @@ export function normalizeBragCardPayload(raw = {}) {
   const issuedAt = Number.isFinite(Number(raw.issuedAt)) ? Math.trunc(Number(raw.issuedAt)) : Math.trunc(Date.now() / 1000);
 
   if (!headline || !statPrimary || !referenceId) {
-    throw new Error('Brag card requires headline, statPrimary, and referenceId');
+    throw new Error('Brag Card Requires Headline, statPrimary, And referenceId');
   }
 
   return {
@@ -71,7 +71,7 @@ export function normalizeBragCardPayload(raw = {}) {
 
 export function signBragCardPayload(rawPayload, secret) {
   if (!secret || typeof secret !== 'string' || secret.trim().length < 16) {
-    throw new Error('Brag card signing secret must be at least 16 characters');
+    throw new Error('Brag Card Signing Secret Must Be At Least 16 Characters');
   }
   const normalized = normalizeBragCardPayload(rawPayload);
   const bodyB64 = toBase64Url(JSON.stringify(normalized));

@@ -101,13 +101,13 @@ export function resolveAnonKey(configured) {
  */
 export function anonKeyWarning(source) {
     if (source === 'fallback-legacy') {
-        return '[Supabase] NEXT_PUBLIC_SUPABASE_ANON_KEY holds a LEGACY JWT key, which was '
-            + 'disabled on this project 2026-08-16. Falling back to the publishable key so the '
-            + 'client keeps working. Update the env var to the sb_publishable_ key and redeploy.';
+        return '[Supabase] NEXT_PUBLIC_SUPABASE_ANON_KEY Holds A LEGACY JWT Key, Which Was '
+            + 'Disabled On This Project 2026-08-16. Falling Back To The Publishable Key So The '
+            + 'Client Keeps Working. Update The Env Var To The sb_publishable_ Key And Redeploy.';
     }
     if (source === 'fallback-missing') {
-        return '[Supabase] NEXT_PUBLIC_SUPABASE_ANON_KEY is not set. Using the publishable '
-            + 'fallback. Set the env var and redeploy.';
+        return '[Supabase] NEXT_PUBLIC_SUPABASE_ANON_KEY Is Not Set. Using The Publishable '
+            + 'Fallback. Set The Env Var And Redeploy.';
     }
     return null;
 }
