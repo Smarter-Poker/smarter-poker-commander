@@ -411,13 +411,15 @@ async function updateEvent(req, res, id) {
 
     // The database updates updated_at on every RSVP. A seat reserved after
     // our count or a concurrent cancellation must invalidate this edit.
-    let write = getSupabase()
+    const revisionFilter = event.updated_at == null ? 'is' : 'eq';
+    const { data: updated, error } = await getSupabase()
       .from('commander_home_games')
       .update(updates)
       .eq('id', id)
-      .eq('status', event.status);
-    write = event.updated_at == null ? write.is('updated_at', null) : write.eq('updated_at', event.updated_at);
-    const { data: updated, error } = await write.select().maybeSingle();
+      .eq('status', event.status)
+      [revisionFilter]('updated_at', event.updated_at ?? null)
+      .select()
+      .maybeSingle();
     if (error) throw error;
     if (!updated) return res.status(409).json({ success: false, error: 'Game Changed. Reload Before Saving.' });
 
