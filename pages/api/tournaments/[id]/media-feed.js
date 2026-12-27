@@ -6,6 +6,7 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { isPublicTournamentRow, isPublicVenueRow } from '../../../../src/lib/commander/publicVisibility';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
+import { clockSnapshot } from '../../../../src/lib/commander/tournamentStory';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { recapName, tournamentRecap } from '../../../../src/lib/commander/tournamentRecap';
 import { countsTowardPrizePool } from '../../../../src/lib/commander/prizePoolCounts';
@@ -24,6 +25,15 @@ import {
   rankPublicChipLeaders,
   buildTournamentWinnerShareCard,
 } from '../../../../src/lib/commander/tournamentMediaFeed';
+
+// Never expose raw share metadata or invent historical stakes for older coverage.
+function publicReport(report) {
+  if (report?.is_break === true) return { is_break: true };
+  if (!Number.isSafeInteger(report?.level) || report.level < 1) return null;
+  const { level, sb, bb, ante } = report;
+  if (![sb, bb, ante].every(value => Number.isSafeInteger(value) && value >= 0) || !bb) return { level };
+  return { level, sb, bb, ante };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -67,18 +77,16 @@ export default async function handler(req, res) {
 
       const [
         { data: venueRow, error: venueErr },
-        { data: mediaRows, error: mediaErr },
+        { rows: mediaRows, truncated: incompleteHistory },
         { rows: entryRows, truncated },
       ] = await Promise.all([
         sb.from('poker_venues').select('id, name, city, state, is_active, is_suppressed, canonical_venue_id').eq('id', tournament.venue_id).maybeSingle(),
-        sb
+        readAllPages(() => sb
           .from('commander_tournament_media_updates')
           .select('id, venue_id, tournament_id, update_type, headline, body_markdown, table_number, chip_counts, share_card_meta, is_published, author_name, created_at')
           .eq('tournament_id', tournamentId)
           .eq('venue_id', tournament.venue_id)
-          .eq('is_published', true)
-          .order('created_at', { ascending: false })
-          .limit(500),
+          .eq('is_published', true)),
         readAllPages(() => sb
           .from('commander_tournament_entries')
           .select('id, player_id, player_name, table_number, seat_number, current_chips, status, finish_position, payout_amount, metadata, notes, rebuy_count, addon_taken, reentry_of')
@@ -89,7 +97,7 @@ export default async function handler(req, res) {
       if (!isPublicVenueRow(venueRow)) {
         return res.status(404).json({ success: false, error: 'Tournament Not Found' });
       }
-      if (mediaErr) throw mediaErr;
+      if (incompleteHistory) throw new Error('Incomplete tournament coverage');
       if (truncated) throw new Error('Incomplete tournament field');
 
       const embargoMinutes = Number(tournament?.settings?.stream_delay_minutes) > 0
@@ -132,6 +140,7 @@ export default async function handler(req, res) {
             chip_counts: row.chip_counts.map((stack) => ({ ...stack, player_name: publicAlias(stack.player_name) })),
             share_card_meta: {
               photo_url: publicTournamentPhotoUrl(row.share_card_meta.photo_url, tournament),
+              report: publicReport(row.share_card_meta.report),
             },
           })),
           chip_leaders: chipLeaders,
@@ -149,7 +158,7 @@ export default async function handler(req, res) {
 
     const { data: tournament, error: tourneyErr } = await sb
       .from('commander_tournaments')
-      .select('id, venue_id, name, current_entries')
+      .select('id, venue_id, name, status, current_entries, current_level, blind_structure')
       .eq('id', tournamentId)
       .maybeSingle();
 
@@ -168,8 +177,11 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: sanitized.error });
     }
 
-    let shareCardMeta = {};
-    if (sanitized.record.update_type === 'winner' || sanitized.record.update_type === 'final_table') {
+    if (sanitized.record.update_type === 'winner' && tournament.status !== 'completed') {
+      return res.status(409).json({ success: false, error: 'Final Results Pending' });
+    }
+    const shareCardMeta = clockSnapshot(tournament);
+    if (tournament.status === 'completed' && ['winner', 'final_table'].includes(sanitized.record.update_type)) {
       const card = buildTournamentWinnerShareCard({
         tournament,
         venue: { name: staff.venue_name || 'Club Commander' },
@@ -178,14 +190,14 @@ export default async function handler(req, res) {
         payoutAmount: Number(body.payout_amount) || 0,
         totalEntries: Number(tournament.current_entries) || 1,
       });
-      shareCardMeta = {
+      Object.assign(shareCardMeta, {
         badge_title: card.badge_title,
         player_name: card.player_name,
         place_ordinal: card.place_ordinal,
         payout_formatted: card.payout_formatted,
         verification_code: card.verification_code,
         share_caption: card.share_caption,
-      };
+      });
     }
 
     const insertPayload = {

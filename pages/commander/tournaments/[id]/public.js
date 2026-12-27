@@ -58,6 +58,7 @@ import {
   buildLiveMediaUpdateEntry,
 } from '../../../../src/lib/commander/tournamentOperationsWave8';
 import { buildTournamentWinnerShareCard } from '../../../../src/lib/commander/tournamentMediaFeed';
+import TournamentStory from '../../../../src/components/commander/tournaments/TournamentStory';
 import { qrSymbol } from '../../../../src/lib/commander/qrSymbol';
 
 const parseBlinds = (raw) => {
@@ -1200,7 +1201,8 @@ export default function TournamentPublic() {
     id: row.id || `media_${row.created_at || ''}`,
     category: row.update_type || 'hand_update',
     reporter_name: row.author_name || 'Tournament Media',
-    level: 0,
+    created_at: row.created_at,
+    ...row.share_card_meta?.report,
     headline: row.headline || 'Live Media Update',
     body: row.body_markdown || '',
     photoUrl: row.share_card_meta?.photo_url,
@@ -1209,15 +1211,15 @@ export default function TournamentPublic() {
   const wave8MediaUpdates = [
     ...dbMediaUpdates,
     ...asArray(wave8Telemetry?.media_updates)
-      .map((item) => buildLiveMediaUpdateEntry(item))
+      .map((item) => ({ ...buildLiveMediaUpdateEntry(item), created_at: item?.created_at }))
       .filter((item) => item.public_visible !== false),
-  ];
-  const brandedWinnerShareCard = coverage?.winner_share_card
-    || (champion || (!isCompleted && topTenStacks[0])
+  ].sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0));
+  const brandedWinnerShareCard = !isCompleted ? null : coverage?.winner_share_card
+    || (champion
       ? buildTournamentWinnerShareCard({
           tournament: t,
           venue: { name: t.venue_name || 'Club Commander' },
-          entry: champion || topTenStacks[0],
+          entry: champion,
           finishPosition: Number(champion?.finish_position) || 1,
           payoutAmount: Number(champion?.payout_amount) || 0,
           totalEntries: allEntries || 1,
@@ -1268,24 +1270,15 @@ export default function TournamentPublic() {
   };
 
   const finisherTargetEntry = (() => {
-    const cashers = finalStandings.length > 0
-      ? finalStandings
-      : entries.filter((e) => Number(e?.payout_amount) > 0);
-    const searchedCasher = trimmedQuery
-      ? cashers.find((e) => getName(e).toLowerCase().includes(trimmedQuery))
-      : null;
-    const chosen = searchedCasher || cashers[0] || livePlayersSorted[0] || entries[0] || null;
-    const topPayout = payoutStructure.length > 0 ? computePublicPayoutAmount(payoutStructure[0], prizePool) : 0;
-    if (!chosen) {
-      return { player_name: 'Event Leader', finish_position: 1, payout_amount: topPayout };
-    }
+    if (!isCompleted || !champion) return null;
+    const chosen = (trimmedQuery && awards.find(e => getName(e).toLowerCase().includes(trimmedQuery))) || champion;
     return {
       player_name: getName(chosen),
-      finish_position: Number(chosen.finish_position) || 1,
-      payout_amount: Number(chosen.payout_amount) > 0 ? Number(chosen.payout_amount) : topPayout,
+      finish_position: Number(chosen.finish_position),
+      payout_amount: Number(chosen.payout_amount) || 0,
     };
   })();
-  const finisherCard = buildShareableFinisherCard(
+  const finisherCard = finisherTargetEntry && buildShareableFinisherCard(
     finisherTargetEntry,
     { id: id || t.id, name: t.name, venue_name: t.venue_name, total_entries: allEntries, currency: publicCurrency },
     { venue_name: t.venue_name, currency: publicCurrency }
@@ -1322,7 +1315,7 @@ export default function TournamentPublic() {
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans pb-12">
 
         {/* Header */}
-        <div className="px-6 py-6 text-center" style={{ backgroundColor: `${sc.bg}10` }}>
+        <div id="event-info" className="px-6 py-6 text-center" style={{ backgroundColor: `${sc.bg}10` }}>
           <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold mb-3"
             style={{ backgroundColor: `${sc.bg}20`, color: sc.color }}>
             <div className="w-2 h-2 rounded-full" style={{ backgroundColor: sc.bg }} />
@@ -1489,16 +1482,37 @@ export default function TournamentPublic() {
           </div>
         )}
 
-        <div className="px-4 mt-3">
+        <div className="px-4 mt-3 max-w-4xl mx-auto">
+          <nav aria-label={publicLang === 'es' ? 'Torneo' : 'Tournament'}
+            className="grid grid-cols-2 sm:grid-flow-col sm:auto-cols-fr sm:grid-cols-none gap-1 mb-3 text-sm font-bold text-center">
+            <a href="#coverage" className="rounded-lg px-2 py-3 bg-[#1054AE] text-white">
+              {publicLang === 'es' ? 'Cobertura En Vivo' : 'Live Coverage'}
+            </a>
+            {!isCompleted && topTenStacks.length > 0 && (
+              <a href="#chip-counts" className="rounded-lg px-2 py-3 bg-[#132A42] text-white">{tr('Chip Counts')}</a>
+            )}
+            {isCompleted && finalStandings.length > 0 && (
+              <a href="#standings" onClick={() => setShowResults(true)} className="rounded-lg px-2 py-3 bg-[#132A42] text-white">
+                {publicLang === 'es' ? 'Clasificación' : 'Standings'}
+              </a>
+            )}
+            {payoutStructure.length > 0 && (
+              <a href="#payouts" onClick={() => setShowPayouts(true)} className="rounded-lg px-2 py-3 bg-[#132A42] text-white">{tr('Payouts')}</a>
+            )}
+            <a href="#event-info" className="rounded-lg px-2 py-3 bg-[#132A42] text-white">
+              {publicLang === 'es' ? 'Información' : 'Event Info'}
+            </a>
+          </nav>
           {/* 1. Live Media Updates Feed */}
           <div
-            data-testid="public-live-media-feed"
+            id="coverage" data-testid="public-live-media-feed"
             className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-2.5"
           >
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>
-                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Live Media Updates Feed</h2>
-                <p className="text-xs text-[#9FB3C8]">Official Live Reporter Chip Counts, Notable Hands &amp; Bustouts</p>
+                <h2 className="text-lg font-extrabold text-white">
+                  {publicLang === 'es' ? 'Crónica Del Torneo' : 'Tournament Report'}
+                </h2>
               </div>
               <div className="flex items-center gap-2">
                 {Number(liveMediaCoverage?.rfid_embargo_minutes) > 0 && (
@@ -1519,42 +1533,13 @@ export default function TournamentPublic() {
                 Live Reporter Chip Counts, Notable Hands &amp; Bustouts Appear Here Automatically.
               </p>
             ) : (
-              <div className="space-y-2 max-h-64 overflow-y-auto">
-                {wave8MediaUpdates.slice(0, 10).map((item) => {
-                  const catLabel = String(item.category || 'chip_count').replace(/_/g, ' ');
-                  const isBust = item.category === 'bustout';
-                  return (
-                    <div
-                      key={item.id}
-                      className={`rounded-xl bg-[#0D192E] border p-3 space-y-1 ${
-                        isBust ? 'border-[#EF4444]' : 'border-[#1E3A5F]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider text-[#FFFFFF] ${
-                            isBust ? 'bg-[#EF4444]' : 'bg-[#0C55C0]'
-                          }`}
-                        >
-                          {catLabel}
-                        </span>
-                        <span className="text-[11px] font-semibold text-[#9FB3C8]">
-                          {item.reporter_name}{item.level > 0 ? ` · Level ${item.level}` : ''}
-                        </span>
-                      </div>
-                      <p className="text-xs sm:text-sm font-extrabold text-[#FFFFFF]">{item.headline}</p>
-                      {item.photoUrl && (
-                        <a href={item.photoUrl} target="_blank" rel="noopener noreferrer" className="block">
-                          <img src={item.photoUrl} alt={item.headline} loading="lazy"
-                            className="w-full rounded-lg max-h-80 object-contain" />
-                        </a>
-                      )}
-                      {item.body && (
-                        <p className="text-sm text-[#BDD0E2] leading-relaxed whitespace-pre-wrap break-words">{item.body}</p>
-                      )}
-                    </div>
-                  );
-                })}
+              <div className="divide-y divide-[#445E77]">
+                {wave8MediaUpdates.map((item) => (
+                  <TournamentStory key={item.id} lang={publicLang} headline={item.headline}
+                    body={item.body} reporter={item.reporter_name} published={item.created_at}
+                    category={item.category} photo={item.photoUrl} isBreak={item.is_break}
+                    level={item.level} sb={item.sb} bb={item.bb} ante={item.ante} />
+                ))}
               </div>
             )}
           </div>
@@ -1562,7 +1547,7 @@ export default function TournamentPublic() {
 
         {/* Live Top Chip Counts Wall (Top 10 Active Stacks) */}
         {!isCompleted && topTenStacks.length > 0 && (
-          <div className="px-4 mt-3">
+          <div id="chip-counts" className="scroll-mt-24 px-4 mt-3">
             <div className="bg-[#0A1829] border border-[#2A4560] rounded-xl overflow-hidden">
               <div className="cmd-device-band px-4 py-3 border-b border-[#2A4560] flex items-center justify-between bg-[#132A42]/50">
                 <div className="flex items-center gap-2">
@@ -1620,7 +1605,7 @@ export default function TournamentPublic() {
 
         {/* COMPLETED: Final Standings */}
         {isCompleted && finalStandings.length > 0 && (
-          <div className="px-4 mt-4">
+          <div id="standings" className="scroll-mt-24 px-4 mt-4">
             <SatinButton variant="secondary" type="button" onClick={() => setShowResults(!showResults)}
               className="w-full flex items-center justify-between px-4 py-3 border border-[#445E77] rounded-xl">
               <span className="text-sm font-semibold text-white">Final Standings ({finalStandings.length} {finalStandings.length === 1 ? 'Place' : 'Places'})</span>
@@ -2505,7 +2490,7 @@ export default function TournamentPublic() {
           </div>
 
           {/* 3. Shareable Winner / Cash Finisher Card */}
-          <div
+          {finisherCard && <div
             data-testid="public-finisher-card"
             className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-3"
           >
@@ -2554,7 +2539,7 @@ export default function TournamentPublic() {
             >
               {finisherCopied ? 'Share Text Copied!' : 'Copy Share Text'}
             </SatinButton>
-          </div>
+          </div>}
         </div>
 
         {/* Wave 6: 1-Tap Post-Event Player Satisfaction Pulse */}
@@ -2728,7 +2713,7 @@ export default function TournamentPublic() {
 
         {/* Payouts (collapsible - reads BOTH p.pct and p.percentage) */}
         {payoutStructure.length > 0 && (
-          <div className="px-4 mt-3">
+          <div id="payouts" className="scroll-mt-24 px-4 mt-3">
             <SatinButton variant="secondary" type="button" onClick={() => setShowPayouts(!showPayouts)}
               className="w-full flex items-center justify-between px-4 py-3 border border-[#445E77] rounded-xl">
               <span className="text-sm font-semibold text-white">{tr('Payouts')} ({payoutStructure.length} {payoutStructure.length === 1 ? 'Place' : 'Places'})</span>

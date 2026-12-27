@@ -47,6 +47,7 @@ export default function TdMediaFeedComposerPanel({
   venueName = '',
   entries = [],
   onNotify,
+  totalEntries,
 }) {
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -102,17 +103,9 @@ export default function TdMediaFeedComposerPanel({
     }
   }, [expanded, tournamentId, loadMediaFeed]);
 
-  // Seed Winner / Final-Table SVG studio defaults from top finisher or chip leader
+  const champion = tournament?.status === 'completed' &&
+    asArray(entries).find(e => e && e.status !== 'cancelled' && Number(e.finish_position) === 1);
   useEffect(() => {
-    const safeEntries = asArray(entries).filter((e) => e && e.status !== 'cancelled');
-    if (safeEntries.length === 0) return;
-    const champion =
-      safeEntries.find((e) => Number(e.finish_position) === 1)
-      || [...safeEntries]
-        .filter((e) => Number(e.finish_position) > 0)
-        .sort((a, b) => Number(a.finish_position) - Number(b.finish_position))[0]
-      || [...safeEntries].sort((a, b) => (Number(b.current_chips) || 0) - (Number(a.current_chips) || 0))[0];
-
     if (champion && !cardPlayerName) {
       setCardPlayerName(String(champion.player_name || 'Tournament Champion'));
       if (Number(champion.finish_position) > 0) {
@@ -122,7 +115,7 @@ export default function TdMediaFeedComposerPanel({
         setCardPayoutUsd(String(champion.payout_amount));
       }
     }
-  }, [entries, cardPlayerName]);
+  }, [champion, cardPlayerName]);
 
   const pulseSummary = useMemo(() => {
     const rawPulse = tournament?.settings?.satisfaction_pulse;
@@ -137,7 +130,7 @@ export default function TdMediaFeedComposerPanel({
     const activeEntriesCount = Math.max(
       1,
       asNumber(
-        tournament?.current_entries ?? tournament?.total_entries,
+        totalEntries ?? tournament?.total_entries ?? tournament?.current_entries,
         asArray(entries).filter((e) => e && e.status !== 'cancelled').length || 1,
       ),
     );
@@ -175,6 +168,7 @@ export default function TdMediaFeedComposerPanel({
     cardFinishPosition,
     cardPayoutUsd,
     serverWinnerCard,
+    totalEntries,
   ]);
 
   const handlePublishUpdate = async (e) => {
@@ -191,7 +185,7 @@ export default function TdMediaFeedComposerPanel({
         headline: headline.trim(),
         body_markdown: bodyMarkdown.trim(),
         ...(tableNumber.trim() ? { table_number: Math.max(1, Math.trunc(Number(tableNumber) || 1)) } : {}),
-        ...(updateType === 'winner' || updateType === 'final_table'
+        ...(champion && (updateType === 'winner' || updateType === 'final_table')
           ? {
               winner_name: cardPlayerName.trim() || headline.trim(),
               finish_position: updateType === 'winner' ? 1 : Math.max(1, Math.trunc(Number(cardFinishPosition) || 9)),
@@ -355,7 +349,7 @@ export default function TdMediaFeedComposerPanel({
               </div>
 
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="Media Update Category">
-                {VALID_MEDIA_UPDATE_TYPES.map((tKey) => (
+                {VALID_MEDIA_UPDATE_TYPES.filter(type => type !== 'winner' || champion).map((tKey) => (
                   <SatinChip
                     key={tKey}
                     selected={updateType === tKey}
@@ -414,7 +408,7 @@ export default function TdMediaFeedComposerPanel({
             </SatinPanel>
 
             {/* Right: Branded Cobalt/Satin Winner & Final-Table SVG Share Card Studio */}
-            <SatinPanel depth="inset" className="p-3.5 space-y-3">
+            {champion && <SatinPanel depth="inset" className="p-3.5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5">
                   <Trophy className="w-3.5 h-3.5 text-[#F2F7FF]" />
@@ -479,7 +473,7 @@ export default function TdMediaFeedComposerPanel({
                   Download .SVG Card
                 </SatinButton>
               </div>
-            </SatinPanel>
+            </SatinPanel>}
           </div>
 
           {/* Live & Embargoed Media Feed Stream */}
