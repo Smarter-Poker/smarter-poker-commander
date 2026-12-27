@@ -3,8 +3,7 @@
  * GET  /api/commander/home-games/recurring?group_id=<uuid>
  * POST /api/commander/home-games/recurring
  *   - action = 'schedule_series'   : generates up to 12 idempotent recurring occurrences
- *   - action = 'cancel_and_promote': cancels confirmed RSVP, promotes earliest waitlisted player
- *                                    with a 15m claim window, and fires non-blocking WebPush
+ *   - action = 'cancel_and_promote': withdraws an RSVP. The database owns offer allocation.
  *
  * Auth: USER (`guardUser` + host/owner verification)
  */
@@ -13,11 +12,9 @@ import { guardUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
-import { sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
-import {
-  selectNextWaitlistPromotion,
-  computeAttendanceReliability,
-} from '../../../src/lib/commander/recurringSeries';
+import { computeAttendanceReliability } from '../../../src/lib/commander/recurringSeries';
+import { homeListingError } from '../../../src/lib/commander/homeGameInput';
+import { atRsvpRevision } from '../../../src/lib/home-games/rsvpBoundary';
 import { previewSeries } from '../../../src/lib/home-games/series';
 import { venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -38,12 +35,12 @@ function getSupabase() {
 async function isAuthorizedHost(supabase, groupId, userId) {
   const { data: group, error: grpErr } = await supabase
     .from('commander_home_groups')
-    .select('id, owner_id, name, default_game_type, default_stakes, max_players, timezone, state')
+    .select('id, owner_id, name, default_game_type, default_stakes, max_players, timezone, state, is_active')
     .eq('id', groupId)
     .maybeSingle();
 
   if (grpErr) return { error: grpErr, authorized: false, group: null };
-  if (!group) return { error: null, authorized: false, group: null };
+  if (!group || group.is_active === false) return { error: null, authorized: false, group: null };
   if (String(group.owner_id) === String(userId)) {
     return { error: null, authorized: true, group };
   }
@@ -217,6 +214,8 @@ export default async function handler(req, res) {
 
       let occurrences;
       try {
+        const listing = homeListingError(body.title, body.game_type, body.stakes);
+        if (listing) throw new Error(listing);
         occurrences = previewSeries(body, venueTimeZone(authCheck.group));
       } catch (valErr) {
         timer.flush();
@@ -249,7 +248,7 @@ export default async function handler(req, res) {
 
       const gameType = String(body.game_type || authCheck.group.default_game_type || 'nlhe').toLowerCase();
       const stakes = String(body.stakes ?? authCheck.group.default_stakes ?? '').trim().slice(0, 60) || null;
-      const maxPlayers = Math.max(2, Math.min(200, Number(body.max_players || authCheck.group.max_players) || 9));
+      const maxPlayers = Math.max(2, Math.min(100, Number(body.max_players || authCheck.group.max_players) || 9));
       const baseTitle = String(body.title || `${authCheck.group.name || 'Home Game'} Series`).trim().slice(0, 120);
 
       let createdRows = [];
@@ -263,6 +262,7 @@ export default async function handler(req, res) {
           scheduled_date: occ.scheduled_date,
           start_time: occ.start_time,
           max_players: maxPlayers,
+          min_players: Math.min(4, maxPlayers),
           timezone: venueTimeZone(authCheck.group),
           status: 'scheduled',
           settings: {
@@ -321,7 +321,7 @@ export default async function handler(req, res) {
 
       const { data: game, error: gameErr } = await supabase
         .from('commander_home_games')
-        .select('id, group_id, host_id, title, scheduled_date, start_time, max_players, address_visible_to, settings')
+        .select('id, group_id, host_id')
         .eq('id', gameId)
         .maybeSingle();
 
@@ -344,7 +344,7 @@ export default async function handler(req, res) {
 
       const { data: targetRsvp, error: rsvpErr } = await supabase
         .from('commander_home_rsvps')
-        .select('id, game_id, user_id, response, is_confirmed')
+        .select('id, game_id, user_id, response, is_confirmed, updated_at')
         .eq('id', rsvpId)
         .eq('game_id', gameId)
         .maybeSingle();
@@ -392,7 +392,7 @@ export default async function handler(req, res) {
       }
 
       const nowIso = new Date().toISOString();
-      const { error: cancelErr } = await supabase
+      const cancellation = supabase
         .from('commander_home_rsvps')
         .update({
           response: 'no',
@@ -401,6 +401,14 @@ export default async function handler(req, res) {
         })
         .eq('id', rsvpId)
         .eq('game_id', gameId);
+      const { data: cancelled, error: cancelErr } = await atRsvpRevision(cancellation, targetRsvp)
+        .select('id').maybeSingle();
+      if (!cancelErr && !cancelled) {
+        timer.flush();
+        return res.status(409).json({
+          success: false, error: { code: 'STALE_RSVP', message: 'Reply Changed. Reload Before Cancelling.' },
+        });
+      }
 
       if (cancelErr) {
         console.error('[home-games/recurring] Cancel RSVP error:', cancelErr.message || cancelErr);
@@ -412,134 +420,20 @@ export default async function handler(req, res) {
         });
       }
 
-      // Load remaining RSVPs to select earliest waitlisted player
-      const { data: allRsvps, error: listErr } = await supabase
-        .from('commander_home_rsvps')
-        .select('id, game_id, user_id, response, is_confirmed, responded_at, updated_at')
-        .eq('game_id', gameId)
-        .neq('id', rsvpId)
-        .limit(200);
-
-      if (listErr) {
-        console.error('[home-games/recurring] Waitlist lookup error:', listErr.message || listErr);
-        timer.flush();
-        if (respondToHomeGamesDbError(res, listErr)) return;
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Failed To Evaluate Game Waitlist' },
-        });
-      }
-
-      // H-34: Only trigger waitlist auto-promotion when the cancelled RSVP ACTUALLY vacated a
-      // confirmed seat (previousRsvp.response === 'yes' && previousRsvp.is_confirmed === true)
-      // AND current confirmed seats < max_players. When address_visible_to === 'approved' (default)
-      // or host-approval mode is active, promote to pending host confirmation (is_confirmed: false).
-      const vacatedConfirmedSeat =
-        targetRsvp.response === 'yes' && targetRsvp.is_confirmed === true;
-      const maxPlayers = Math.max(2, Number(game.max_players) || 9);
-      const currentConfirmedSeats = (allRsvps || []).filter(
-        (r) => r && r.response === 'yes' && r.is_confirmed === true
-      ).length;
-
-      let groupRequiresApproval = false;
-      if (game.group_id) {
-        const { data: grpRow, error: grpRowErr } = await supabase
-          .from('commander_home_groups')
-          .select('requires_approval')
-          .eq('id', game.group_id)
-          .maybeSingle();
-        if (grpRowErr) {
-          console.warn('[home-games/recurring] Group approval check warning:', grpRowErr.message || grpRowErr);
-        }
-        if (grpRow?.requires_approval === true) groupRequiresApproval = true;
-      }
-
-      const effectiveVisibility = String(game.address_visible_to || '').trim().toLowerCase() || 'approved';
-      const requiresHostApproval =
-        effectiveVisibility === 'approved' ||
-        game.settings?.require_host_approval === true ||
-        groupRequiresApproval;
-
-      const basePromotion = selectNextWaitlistPromotion(allRsvps || []);
-      const shouldPromote = Boolean(
-        vacatedConfirmedSeat && currentConfirmedSeats < maxPlayers && basePromotion.promoted
-      );
-      const promotion = shouldPromote
-        ? basePromotion
-        : {
-            promoted: null,
-            claim_expires_at: null,
-            claim_window_minutes: basePromotion.claim_window_minutes,
-            remaining_waitlist_count: (allRsvps || []).filter((r) => r?.response === 'waitlist').length,
-          };
-      let pushResult = { sent: 0, skipped: 'no_promotion' };
-
-      if (promotion.promoted) {
-        const nextConfirmed = !requiresHostApproval;
-        const promoMsg = requiresHostApproval
-          ? `[Auto-Promoted Pending Host Approval | Claim By ${promotion.claim_expires_at}]`
-          : `[Auto-Promoted | Claim By ${promotion.claim_expires_at}]`;
-        const { error: promoErr } = await supabase
-          .from('commander_home_rsvps')
-          .update({
-            response: 'yes',
-            is_confirmed: nextConfirmed,
-            message: promoMsg,
-            updated_at: nowIso,
-          })
-          .eq('id', promotion.promoted.id)
-          .eq('game_id', gameId);
-
-        if (promoErr) {
-          console.error('[home-games/recurring] Promote RSVP error:', promoErr.message || promoErr);
-          timer.flush();
-          if (respondToHomeGamesDbError(res, promoErr)) return;
-          return res.status(500).json({
-            success: false,
-            error: { code: 'DATABASE_ERROR', message: 'Failed To Promote Waitlisted Player' },
-          });
-        }
-
-        promotion.promoted = {
-          ...promotion.promoted,
-          response: 'yes',
-          is_confirmed: nextConfirmed,
-          pending_host_approval: requiresHostApproval,
-        };
-
-        // Non-blocking WebPush notification to promoted player
-        pushResult = await sendWebPushToPlayer(supabase, {
-          playerId: promotion.promoted.user_id,
-          payload: {
-            title: `Seat Opened: ${game.title || 'Home Game'}`,
-            body: requiresHostApproval
-              ? 'A Seat Opened! Your Waitlist Spot Was Promoted Pending Host Confirmation.'
-              : `You Were Promoted From The Waitlist! Claim Your Seat Within ${promotion.claim_window_minutes} Minutes.`,
-            tag: `home-game-promote-${game.id}`,
-            data: {
-              type: 'home_game_waitlist_promoted',
-              game_id: game.id,
-              claim_expires_at: promotion.claim_expires_at,
-              pending_host_approval: requiresHostApproval,
-            },
-          },
-        });
-      }
-
+      // trg_auto_promote_waitlist handles capacity, offers and notifications
+      // in the withdrawal transaction. A second API-side promotion used to
+      // skip over the first candidate and could override a numbered offer.
+      // A player withdrawing must never learn another player's RSVP or id.
       timer.flush();
       return res.status(200).json({
         success: true,
         data: {
           cancelled_rsvp_id: rsvpId,
-          promoted_rsvp: promotion.promoted,
-          claim_expires_at: promotion.claim_expires_at,
-          claim_window_minutes: promotion.claim_window_minutes,
-          remaining_waitlist_count: promotion.remaining_waitlist_count,
-          web_push: pushResult,
+          promoted_rsvp: null,
+          claim_expires_at: null,
+          promotion_managed_by_database: true,
         },
-        message: promotion.promoted
-          ? 'RSVP Cancelled And Next Waitlisted Player Promoted'
-          : 'RSVP Cancelled With No Waitlisted Players Pending',
+        message: 'RSVP Cancelled',
       });
     }
 

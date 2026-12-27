@@ -13,6 +13,8 @@ export const PUBLIC_GROUP_SELECT = `
   tagline,
   owner_id,
   club_code,
+  is_active,
+  timezone,
   is_private,
   requires_approval,
   city,
@@ -44,6 +46,7 @@ export const STAFF_GROUP_SELECT = `
   club_code,
   invite_code,
   qr_code_url,
+  timezone,
   is_private,
   requires_approval,
   city,
@@ -130,7 +133,8 @@ export function toPublicGroup(group, membership = null) {
     tagline: group.tagline || null,
     owner_id: group.owner_id || null,
     club_code: group.club_code || null,
-    is_private: Boolean(group.is_private),
+    is_private: group.is_private !== false,
+    timezone: group.timezone || null,
     requires_approval: group.requires_approval !== false,
     city: group.city || null,
     state: group.state || null,
@@ -140,7 +144,7 @@ export function toPublicGroup(group, membership = null) {
     // names until those clients have migrated to the canonical DB columns.
     game_type: group.default_game_type || null,
     stakes: group.default_stakes || null,
-    visibility: group.is_private ? 'private' : 'public',
+    visibility: group.is_private === false ? 'public' : 'private',
     typical_buyin_min: group.typical_buyin_min ?? null,
     typical_buyin_max: group.typical_buyin_max ?? null,
     max_players: group.max_players ?? null,
@@ -231,7 +235,7 @@ export function determineGroupAccess({ group, userId, membership, viaInviteCode 
   );
   const mayReadMembers = isOwner || isApprovedMember;
   const isPreview = Boolean(group?.is_private && !mayReadMembers && viaInviteCode);
-  const allowed = Boolean(group && (!group.is_private || mayReadMembers || isPreview));
+  const allowed = Boolean(group && group.is_active !== false && (group.is_private === false || mayReadMembers || isPreview));
 
   return {
     allowed,
@@ -273,6 +277,7 @@ const GROUP_UPDATE_FIELDS = new Set([
   'zip_code',
   'latitude',
   'longitude',
+  'timezone',
   'default_game_type',
   'default_stakes',
   'typical_buyin_min',
@@ -305,17 +310,24 @@ export function normalizeGroupUpdates(body, updatedAt = new Date().toISOString()
   }
 
   if (Object.prototype.hasOwnProperty.call(input, 'game_type')) {
+    if (updates.default_game_type !== undefined && updates.default_game_type !== input.game_type)
+      return { updates: null, error: 'Conflicting Game Types' };
     updates.default_game_type = input.game_type;
   }
   if (Object.prototype.hasOwnProperty.call(input, 'stakes')) {
+    if (updates.default_stakes !== undefined && updates.default_stakes !== input.stakes)
+      return { updates: null, error: 'Conflicting Stakes' };
     updates.default_stakes = input.stakes;
   }
   if (Object.prototype.hasOwnProperty.call(input, 'visibility')) {
     if (!['private', 'public'].includes(input.visibility)) {
       return { updates: null, error: 'Visibility Must Be Private Or Public' };
     }
+    if (updates.is_private !== undefined && updates.is_private !== (input.visibility === 'private'))
+      return { updates: null, error: 'Conflicting Visibility Settings' };
     updates.is_private = input.visibility === 'private';
   }
 
+  if (Object.keys(updates).length === 1) return { updates: null, error: 'Choose A Setting To Update' };
   return { updates, error: null };
 }

@@ -62,10 +62,12 @@
           "schedule_summary": "Thursdays",
           "tables_count": 1,
           "schedules_tournaments": false
-        }
+        },
+        "timezone": "America/Chicago"
       },
       "response": [
-        "group.id"
+        "group.id",
+        "group.timezone"
       ],
       "response_optional": [
         "group.social_page"
@@ -77,7 +79,6 @@
       "hub_path": "/api/commander/home-games/groups/:id",
       "handler": "pages/api/home-games/groups/[id].js",
       "callers": [
-        "src/components/social/ClubPageDashboard.jsx",
         "pages/hub/commander/home-games/[id].js",
         "pages/hub/commander/home-games/[id]/manage.js",
         "pages/hub/commander/home-games/[id]/roster.js",
@@ -90,7 +91,13 @@
         "group.owner_id",
         "group.name",
         "group.contact_phone",
-        "group.website_url"
+        "group.website_url",
+        "group.timezone",
+        "group.updated_at",
+        "settings_history"
+      ],
+      "payload_sources": [
+        "src/components/home-games/manage/SettingsTab.jsx"
       ]
     },
     {
@@ -99,7 +106,6 @@
       "hub_path": "/api/commander/home-games/groups/:id",
       "handler": "pages/api/home-games/groups/[id].js",
       "callers": [
-        "src/components/social/ClubPageDashboard.jsx",
         "src/components/home-games/manage/SettingsTab.jsx"
       ],
       "query": {},
@@ -111,10 +117,17 @@
         "stakes": "1/2",
         "max_players": 8,
         "requires_approval": true,
-        "visibility": "private"
+        "visibility": "private",
+        "timezone": "America/Chicago",
+        "default_game_type": "nlhe",
+        "typical_buyin_min": 100,
+        "typical_buyin_max": 300,
+        "expected_updated_at": "2026-12-01T00:00:00Z"
       },
       "response": [
-        "group.id"
+        "group.id",
+        "group.timezone",
+        "group.updated_at"
       ],
       "response_absent": [
         "error"
@@ -344,7 +357,8 @@
         "special_rules": "No Rabbit Hunting"
       },
       "response": [
-        "event.id"
+        "event.id",
+        "host_seat_confirmed"
       ]
     },
     {
@@ -574,6 +588,30 @@
       "response_absent": [
         "error"
       ]
+    },
+    {
+      "id": "home-game-matchmaker",
+      "method": "GET",
+      "hub_path": "/api/commander/home-games/matchmaker",
+      "handler": "pages/api/home-games/matchmaker.js",
+      "callers": [
+        "src/components/commander/home-games/HomeGameMatchmakerCard.jsx"
+      ],
+      "query": {
+        "game_type": "nlhe",
+        "city": "Chicago",
+        "state": "IL",
+        "max_results": "5"
+      },
+      "body": {},
+      "response": [
+        "success",
+        "data.matches"
+      ],
+      "response_optional": [
+        "data.player_summary",
+        "data.message"
+      ]
     }
   ],
   "dynamic_calls": [
@@ -604,7 +642,6 @@
     "pages/api/home-games/approve-rsvp.js": "No World Hub call site (scanned 2026-12-17). The World Hub approves through PATCH rsvps/:id.",
     "pages/api/home-games/discover.js": "No World Hub call site (scanned 2026-12-17). The World Hub reads its own /api/public/home-games/discover.",
     "pages/api/home-games/host-summary.js": "Read by Commander's own HomeHost dashboard (src/components/commander/dashboard/HomeHost.jsx); no World Hub call site (scanned 2026-12-17).",
-    "pages/api/home-games/matchmaker.js": "No World Hub call site (scanned 2026-12-17).",
     "pages/api/home-games/recurring.js": "Called by Commander's own HomeHost dashboard (src/components/commander/dashboard/HomeHost.jsx); no World Hub call site (scanned 2026-12-17).",
     "pages/api/home-games/groups/[id]/announcements.js": "No World Hub call site (scanned 2026-12-17). The World Hub announces through POST groups/:id/broadcast.",
     "pages/api/home-games/groups/[id]/subscribe.js": "No World Hub call site (scanned 2026-12-17). The World Hub follows a group through /api/public/home-games/:slug/follow."

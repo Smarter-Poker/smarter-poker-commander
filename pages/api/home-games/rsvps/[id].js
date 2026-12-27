@@ -60,6 +60,7 @@
 
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { createPagesServerClient } from '@supabase/auth-helpers-nextjs';
+import { atRsvpRevision, homeAdmissionClosed } from '../../../../src/lib/home-games/rsvpBoundary';
 import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { sendPushNotification } from '../../../../src/lib/commander/pushNotifications';
@@ -222,7 +223,7 @@ export default async function handler(req, res) {
 
     const { data: event, error: eventErr } = await supabase
       .from('commander_home_games')
-      .select('id, group_id, host_id, scheduled_date, start_time, status, title, address, address_visible_to, max_players, rsvp_yes')
+      .select('id, group_id, host_id, scheduled_date, start_time, status, title, address, address_visible_to, max_players, rsvp_yes, timezone, rsvps_closed, rsvp_closes_at, cancelled_at')
       .eq('id', rsvp.game_id)
       .maybeSingle();
     if (eventErr) throw eventErr;
@@ -230,7 +231,7 @@ export default async function handler(req, res) {
 
     const { data: group, error: groupErr } = await supabase
       .from('commander_home_groups')
-      .select('id, owner_id, name')
+      .select('id, owner_id, name, is_active, timezone, state')
       .eq('id', event.group_id)
       .maybeSingle();
     if (groupErr) throw groupErr;
@@ -309,6 +310,9 @@ export default async function handler(req, res) {
       // that action uses the audited lifecycle RPC first. Waitlisting keeps a
       // pending membership pending under the World database contract.
       if (action === 'approve' || action === 'waitlist') {
+        if (homeAdmissionClosed(event, group)) {
+          return res.status(409).json({ success: false, code: 'RSVPS_CLOSED', error: 'Registration Is Closed' });
+        }
         const eligibility = await ensureRsvpMembershipEligible(
           req,
           res,
@@ -338,21 +342,19 @@ export default async function handler(req, res) {
 
       const wasApproved = rsvp.response === 'yes' && rsvp.is_confirmed === true;
 
-      const { data: updated, error: updErr } = await supabase
-        .from('commander_home_rsvps')
-        .update(patch)
-        .eq('id', id)
+      const write = supabase.from('commander_home_rsvps').update(patch).eq('id', id);
+      const { data: updated, error: updErr } = await atRsvpRevision(write, rsvp)
         .select('id, game_id, user_id, response, is_confirmed, bringing_guests, guest_names, message, responded_at, updated_at')
         .maybeSingle();
       if (updErr) {
         if (respondToMembershipRpcError(res, updErr)) return;
         try { reportApiError(updErr, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
         console.error('[rsvps/[id]] update failed:', updErr.message || updErr);
-        if (respondToHomeGamesDbError(res, respondToMembershipRpcError) || respondToHomeGamesDbError(res, updErr)) return;
+        if (respondToHomeGamesDbError(res, updErr)) return;
         return res.status(500).json({ success: false, error: 'Database Error' });
       }
       if (!updated) {
-        return res.status(404).json({ success: false, error: 'RSVP not found' });
+        return res.status(409).json({ success: false, code: 'STALE_RSVP', error: 'Reply Changed. Reload Before Saving.' });
       }
 
       // Fire requester notification ONLY on state-change approve.
@@ -361,6 +363,9 @@ export default async function handler(req, res) {
       const approvalApplied = action === 'approve'
         && updated.response === 'yes'
         && updated.is_confirmed === true;
+      if (action === 'approve' && !approvalApplied) {
+        return res.status(409).json({ success: false, code: 'GAME_FULL', error: 'No Seat Was Confirmed. Reload The Waitlist.' });
+      }
       const approvalStateChanged = approvalApplied && !wasApproved;
       if (approvalStateChanged) {
         try {

@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-27",
-  "tableCount": 202,
+  "tableCount": 203,
   "rpcCount": 172,
   "tables": {
     "club_arena_audit_logs": {
@@ -3870,6 +3870,16 @@
       "tier": "string | null",
       "updated_at": "string | null",
       "user_id": "string | null"
+    },
+    "commander_home_audit_log": {
+      "action": "string",
+      "actor_id": "string | null",
+      "created_at": "string",
+      "group_id": "string | null",
+      "id": "string",
+      "metadata": "Json | null",
+      "target_id": "string | null",
+      "target_type": "string"
     }
   },
   "rpcs": {

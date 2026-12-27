@@ -15,6 +15,8 @@ import {
   resolveGroupMembershipAccess,
 } from '../../../../../src/lib/home-games/membershipBoundary';
 import {
+  atRsvpRevision,
+  homeAdmissionClosed,
   groupManagerRsvps,
   MANAGER_RSVP_SELECT,
   toManagerRsvpDto,
@@ -45,7 +47,8 @@ const RSVP_WITH_EVENT_SELECT = `
   seat_number,
   responded_at,
   updated_at,
-  commander_home_games (group_id, host_id, max_players, rsvp_yes)
+  commander_home_games (group_id, host_id, max_players, rsvp_yes, status, cancelled_at,
+    rsvps_closed, rsvp_closes_at, scheduled_date, timezone, commander_home_groups(is_active, timezone, state))
 `;
 
 export default async function handler(req, res) {
@@ -467,6 +470,13 @@ async function updateRsvp(req, res, eventId) {
       }
     }
 
+    if (['confirm', 'move_from_waitlist', 'move_to_waitlist'].includes(action) && homeAdmissionClosed(event)) {
+      return res.status(409).json({ error: 'Registration Is Closed', code: 'RSVPS_CLOSED' });
+    }
+    if ((['confirm', 'set_seat'].includes(action) && rsvp.response !== 'yes') ||
+        (action === 'move_from_waitlist' && rsvp.response !== 'waitlist')) {
+      return res.status(409).json({ code: 'STALE_RSVP', error: 'Reply Changed. Reload Before Saving.' });
+    }
     let updates = {};
 
     // Validate seat_number when the action would write one. The RSVP seat_number
@@ -502,7 +512,7 @@ async function updateRsvp(req, res, eventId) {
         break;
 
       case 'move_to_waitlist':
-        updates = { response: 'waitlist', is_confirmed: false };
+        updates = { response: 'waitlist', is_confirmed: false, seat_number: null };
         break;
 
       case 'set_seat':
@@ -515,10 +525,8 @@ async function updateRsvp(req, res, eventId) {
 
     updates.updated_at = new Date().toISOString();
 
-    const { data: updated, error } = await getSupabase()
-      .from('commander_home_rsvps')
-      .update(updates)
-      .eq('id', rsvp_id)
+    const write = getSupabase().from('commander_home_rsvps').update(updates).eq('id', rsvp_id);
+    const { data: updated, error } = await atRsvpRevision(write, rsvp)
       .select(MANAGER_RSVP_SELECT)
       .maybeSingle();
 
@@ -529,7 +537,11 @@ async function updateRsvp(req, res, eventId) {
 
     const normalizedRsvp = toManagerRsvpDto(updated);
     if (!normalizedRsvp) {
-      return res.status(502).json({ error: 'RSVP was updated but could not be loaded' });
+      return res.status(409).json({ code: 'STALE_RSVP', error: 'Reply Changed. Reload Before Saving.' });
+    }
+    if ((action === 'move_from_waitlist' && normalizedRsvp.response !== 'yes') ||
+        (action === 'confirm' && (normalizedRsvp.response !== 'yes' || !normalizedRsvp.is_confirmed))) {
+      return res.status(409).json({ code: 'GAME_FULL', error: 'No Seat Was Confirmed. Reload The Waitlist.' });
     }
 
     return res.status(200).json({ rsvp: normalizedRsvp });

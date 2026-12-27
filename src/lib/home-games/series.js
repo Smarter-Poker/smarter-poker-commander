@@ -9,8 +9,8 @@ export function previewSeries(body, zone, now = Date.now()) {
   if (typeof startTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d(:00)?$/.test(startTime))
     throw new Error('Choose A Valid Start Time');
   if (body.max_players != null && (!Number.isInteger(Number(body.max_players)) ||
-    Number(body.max_players) < 2 || Number(body.max_players) > 200))
-    throw new Error('Choose 2 To 200 Seats');
+    Number(body.max_players) < 2 || Number(body.max_players) > 100))
+    throw new Error('Choose 2 To 100 Seats');
   const first = body.cadence === 'first_weekday';
   const dates = generateRecurringOccurrences({
     startDate: body.start_date ?? body.startDate, cadence: first ? 'monthly' : body.cadence || 'weekly',

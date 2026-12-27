@@ -10,7 +10,8 @@ import { getAIClient } from '../../../src/lib/grokClient';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
-import { addDaysToKey, businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
+import { addDaysToKey, businessDateKey } from '../../../src/lib/commander/businessDate';
+import { homeAdmissionClosed } from '../../../src/lib/home-games/rsvpBoundary';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { respondToHomeGamesDbError } from '../../../src/lib/home-games/homeGamesDbError';
 
@@ -222,7 +223,11 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         data: {
-          matches,
+          // An event id cannot open a group route. The database relation
+          // supplies the destination for model and fallback suggestions.
+          matches: matches.map(match => match.type === 'game'
+            ? { ...match, group_id: gameContext.find(game => game.id === match.id)?.group_id }
+            : match),
           player_summary: playerContext.summary,
           groups_considered: newGroups.length,
           games_considered: upcomingGames.length
@@ -288,9 +293,9 @@ async function fetchUpcomingGames({ city, state, game_type }) {
       id, title, game_type, stakes,
       buyin_min, buyin_max,
       scheduled_date, start_time, timezone,
-      max_players, rsvp_yes, status,
+      max_players, rsvp_yes, status, cancelled_at, rsvps_closed, rsvp_closes_at,
       commander_home_groups!inner (
-        id, name, city, state, timezone, is_private
+        id, name, city, state, timezone, is_private, is_active
       )
     `)
     .in('status', ['scheduled', 'confirmed'])
@@ -307,16 +312,13 @@ async function fetchUpcomingGames({ city, state, game_type }) {
     return [];
   }
 
-  // Filter by location (group's city/state) and only public groups
-  let games = (data || []).filter(g => !g.commander_home_groups?.is_private);
-  games = games.filter(g => {
-    const group = g.commander_home_groups || {};
-    const gameToday = businessDateKey(new Date(), venueTimeZone({
-      timezone: g.timezone || group.timezone,
-      state: group.state,
-    }));
-    return String(g.scheduled_date).slice(0, 10) >= gameToday;
-  });
+  // A game is an independent source for suggestions, even when the
+  // public group query returned nothing. Fail closed before model input.
+  let games = (data || []).filter(game =>
+    game.commander_home_groups?.is_active === true &&
+    game.commander_home_groups.is_private === false &&
+    !homeAdmissionClosed(game)
+  );
 
   if (city) {
     games = games.filter(g =>
