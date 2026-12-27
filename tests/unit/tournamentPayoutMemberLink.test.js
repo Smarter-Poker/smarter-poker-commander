@@ -150,3 +150,32 @@ describe('payoutNotes', () => {
       .toBe(`[MEMBER:${MEMBER}] ${plain}`);
   });
 });
+
+describe('single use cage payout tickets', () => {
+  it('checks history without paying and refuses repeat, force and voided paper', async () => {
+    const status = () => payPrize({ action: 'ticket_status' });
+    expect((await status()).body.data.spent).toBe(false);
+    expect(cash()).toHaveLength(0);
+    expect((await payPrize({ action: 'ticket_pay' })).statusCode).toBeLessThan(300);
+    expect((await status()).body.data.spent).toBe(true);
+    expect((await payPrize({ action: 'ticket_pay', force: true })).statusCode).toBe(409);
+    const entry = harness.db.tables.commander_tournament_entries[0];
+    entry.paid_at = null;
+    entry.payout_status = null;
+    expect((await status()).body.data.spent).toBe(true);
+    cash()[0].voided_at = new Date().toISOString();
+    expect((await payPrize({ action: 'ticket_pay' })).statusCode).toBe(409);
+    expect(cash()).toHaveLength(1);
+  });
+
+  it('only one cashier can succeed when the ticket is presented twice together', async () => {
+    harness.db.uniqueKeys = { commander_cash_transactions: ['idempotency_key'] };
+    const headers = await staffHeader(CASHIER);
+    const scan = () => call(pay, { method: 'POST', query: { id: 't-1', entryId: ENTRY },
+      headers, body: { action: 'ticket_pay' } });
+    const responses = await Promise.all([scan(), scan()]);
+    expect(responses.filter(r => r.statusCode < 300)).toHaveLength(1);
+    expect(responses.find(r => r.statusCode === 409)?.body.error.code).toBe('ALREADY_PAID');
+    expect(cash()).toHaveLength(1);
+  });
+});

@@ -446,7 +446,7 @@ export default function TDPayouts() {
                     setToast({ type: 'error', text: match ? 'Close The Open Sheet First' : 'No Recorded Payout Matches This Receipt In This Tournament' });
                     return;
                 }
-                setScannedPayoutEntryId({ id: ref.entryId, nonce: Date.now() });
+                setScannedPayoutEntryId({ id: ref.entryId, nonce: Date.now(), ticket: true });
                 return;
             }
             if (!isMemberCardScan(parsed)) return;

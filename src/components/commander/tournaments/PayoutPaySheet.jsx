@@ -59,7 +59,7 @@ function formatWhen(ts) {
  * @param {Function} props.onDone     called after a successful pay or void
  * @param {Function} props.setToast   optional, for the parent's toast strip
  */
-export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, setToast }) {
+export default function PayoutPaySheet({ tournamentId, ticket = false, row, onClose, onDone, setToast }) {
   const titleId = useId();
   const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   const owed = payoutMoney(row?.amount);
@@ -87,6 +87,21 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
     setManagerStep(null);
     setManagerPin('');
   }, [row?.entry_id, row?.amount]);
+
+  const [ticketState, setTicketState] = useState('checking');
+  useEffect(() => {
+    if (!ticket || !row?.entry_id) return;
+    let active = true;
+    commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${row.entry_id}/pay`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'ticket_status' }),
+    }).then(async res => {
+      const json = await res.json();
+      if (!res.ok || !json?.success || typeof json.data?.spent !== 'boolean') throw new Error();
+      if (active) setTicketState(json.data.spent ? 'spent' : 'open');
+    }).catch(() => { if (active) setTicketState('failed'); });
+    return () => { active = false; };
+  }, [ticket, row?.entry_id, tournamentId]);
 
   if (!row) return null;
 
@@ -134,6 +149,7 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
   };
 
   const runPay = async (force, overrideSession) => {
+    if (ticket && (force || isPaid || ticketState !== 'open')) return;
     setBusy(true);
     setError(null);
     const result = await payTournamentEntry({
@@ -142,11 +158,16 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
       amount: entered,
       paymentMethod: method,
       notes: note.trim() || undefined,
+      ticket,
       force,
       overrideSession
     });
     setBusy(false);
 
+    if (ticket && (result.code === 'ALREADY_PAID' || result.data?.replayed)) {
+      setTicketState('spent');
+      return;
+    }
     if (result.ok) {
       if (!result.data?.replayed) {
         printPaidReceipt(result.data || {}, {
@@ -299,7 +320,12 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
         </div>
 
         <div className="px-5 py-4 space-y-4">
-          {isPaid ? (
+          {ticket && (isPaid || ticketState !== 'open') ? (
+            <div role="alert" className="rounded-xl border border-[#78BAFF] bg-[#132A42] p-4 text-lg font-bold text-white">
+              {isPaid || ticketState === 'spent' ? 'This Ticket Was Already Cashed Out'
+                : ticketState === 'failed' ? 'Could Not Verify Ticket. Do Not Pay.' : 'Checking Payout Ticket'}
+            </div>
+          ) : isPaid ? (
             <>
               <div className="rounded-xl border border-[#1054AE]/30 bg-[#0C55C0]/10 px-4 py-3 space-y-2">
                 <p className="text-sm font-semibold text-[#F2F7FF]">Already Paid</p>

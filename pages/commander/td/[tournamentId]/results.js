@@ -431,7 +431,7 @@ export default function TDResults() {
                     setToast({ type: 'error', text: match ? 'Close The Open Sheet First' : 'No Recorded Payout Matches This Receipt In This Tournament' });
                     return;
                 }
-                setFocusedEntryTrigger({ id: ref.entryId, nonce: Date.now() });
+                setFocusedEntryTrigger({ id: ref.entryId, nonce: Date.now(), ticket: true });
                 return;
             }
             if (!isMemberCardScan(parsed)) return;

@@ -118,7 +118,7 @@ export function isPayable(row) {
  *
  * @returns {Promise<{ ok:boolean, data?:object, code?:string, message?:string }>}
  */
-export async function payTournamentEntry({ tournamentId, entryId, amount, paymentMethod, notes, force, overrideSession }) {
+export async function payTournamentEntry({ tournamentId, entryId, amount, paymentMethod, notes, force, overrideSession, ticket }) {
   if (!tournamentId || !entryId) {
     return { ok: false, code: 'VALIDATION_ERROR', message: 'Tournament And Entry Are Both Required.' };
   }
@@ -127,7 +127,8 @@ export async function payTournamentEntry({ tournamentId, entryId, amount, paymen
   if (amount !== undefined && amount !== null && amount !== '') body.amount = Number(amount);
   if (paymentMethod) body.payment_method = paymentMethod;
   if (notes) body.notes = notes;
-  if (force) body.force = true;
+  if (ticket) body.action = 'ticket_pay';
+  else if (force) body.force = true;
   // A manager's PIN-verified session, when the route asked for one (re-paying
   // voids the earlier payment, which is dual custody above the room's threshold).
   if (overrideSession && overrideSession.sig) body.override_staff_session = overrideSession;

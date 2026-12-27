@@ -200,7 +200,7 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
           : events.length === 0 ? <p className={styles.sheetStatus}>No Tournaments Are Available At This Venue.</p>
             : <label className={styles.eventField} htmlFor="cashier-payout-tournament">
               Tournament
-              <select id="cashier-payout-tournament" value={selectedEventId} onChange={event => setSelectedEventId(event.target.value)}>
+              <select id="cashier-payout-tournament" disabled={!!payoutScan} value={selectedEventId} onChange={event => setSelectedEventId(event.target.value)}>
                 <option value="">Choose A Tournament</option>
                 {events.map(event => <option key={event.id} value={event.id}>{tournamentLabel(event)}</option>)}
               </select>
@@ -285,7 +285,8 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
                   </SatinPanel>
                 )}
                 <CagePayoutsCard key={`${venueId}:${selectedEventId}:${showAllPlayers ? 'all' : selectedPlayer?.id || 'all'}:${w2gConfirmed ? 'clr' : 'hold'}`}
-                  focusedEntryTrigger={scannedEntry && w2gConfirmed ? { id: scannedEntry, nonce: payoutScan.nonce } : null}
+                  onTicketClose={scannedEntry ? onClose : null}
+                  focusedEntryTrigger={scannedEntry && w2gConfirmed ? { id: scannedEntry, nonce: payoutScan.nonce, ticket: true } : null}
                   tournamentId={selectedEventId} rows={displayRows} onRefresh={refreshAfterPayment} setToast={onNotify} title="Recorded Tournament Payouts" />
               </>}
       </>}
