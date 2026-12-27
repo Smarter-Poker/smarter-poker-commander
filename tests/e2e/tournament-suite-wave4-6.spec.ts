@@ -349,8 +349,10 @@ test.describe('Tournament Suite Wave 4-6 Interactive Hub & OBS Stream Overlays',
     }
     await expect(lead.locator('time')).toHaveAttribute('datetime', '2026-01-02T00:00:00Z');
     await expect(lead.locator('p')).toHaveCount(2);
-    await expect(feed.locator('article').last()).toContainText('Story 0');
-    await expect(feed.locator('article')).toHaveCount(13);
+    await expect(feed.locator('article').nth(12)).toContainText('Story 0');
+    await expect(feed.locator('article').last()).toContainText('Maya Chen Scoops');
+    await expect(feed.locator('article').last().locator('time')).toHaveCount(0);
+    await expect(feed.locator('article')).toHaveCount(14);
     await page.locator('a[href="#standings"]').click();
     await expect(page.locator('#standings')).toBeInViewport();
     const finisherCard = page.getByTestId('public-finisher-card');
