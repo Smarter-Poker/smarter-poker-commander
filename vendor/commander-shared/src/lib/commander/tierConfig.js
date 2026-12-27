@@ -222,6 +222,7 @@ export const NAV_ROUTE_FEATURES = {
     '/commander/kiosk': 'kiosk',                      // charity+
     '/commander/print-station': 'kiosk',              // charity+
     '/commander/member-import': 'member_import',       // charity+
+    '/commander/switchover': 'member_import',          // charity+
     '/commander/membership-plans': 'membership_plans', // club only
     '/commander/displays/waitlist': 'tv_displays',     // charity+
 
@@ -236,6 +237,7 @@ export const NAV_ROUTE_FEATURES = {
     '/commander/tournament-leaderboards': 'tournaments',
     '/commander/clock-setup': 'tournaments',
     '/commander/tournament-maintenance': 'tournaments',
+    '/commander/corporate-events': 'tournaments',
 
     // ── TABLES & FLOOR CARD ──
     '/commander/tables': 'tables',
@@ -248,6 +250,7 @@ export const NAV_ROUTE_FEATURES = {
     '/commander/floor-calls': 'floor_calls',           // charity+
     '/commander/dealers': 'dealers',                   // charity+
     '/commander/dealer-rotation': 'dealer_rotation',   // charity+
+    '/commander/dealer-portal': 'dealers',             // charity+
     '/commander/table-vibes': 'tables',
 
     // ── STAFF & OPERATIONS CARD ──
@@ -272,6 +275,7 @@ export const NAV_ROUTE_FEATURES = {
     '/commander/displays/leaderboard': 'tv_displays',
     '/commander/displays/combined': 'tv_displays',
     '/commander/displays/service-queue': 'tv_displays',
+    '/commander/displays/stream-overlay': 'tv_displays',
     '/commander/streaming': 'tv_displays',              // charity+
     '/commander/notifications': 'promotions',            // charity+
     '/commander/announcements': 'promotions',            // charity+
@@ -284,6 +288,7 @@ export const NAV_ROUTE_FEATURES = {
     // ── REPORTS & SYSTEM CARD ──
     '/commander/reports': 'reports',                     // charity+
     '/commander/enterprise': 'reports',                  // charity+
+    '/commander/sar-vault': 'reports',                   // charity+ (owner/manager only via roleAccess)
     '/commander/arena-ledger': 'reports',                // charity+
     '/commander/reports/loss-prevention': 'reports',
     '/commander/reports/daily-summary': 'reports',

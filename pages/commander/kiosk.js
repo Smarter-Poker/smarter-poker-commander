@@ -60,6 +60,11 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { formatPhone, titleCase } from '../../src/lib/commander/formatters';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
+import {
+  PLAYER_LOCALE_OPTIONS,
+  normalizePlayerLocale,
+  tPlayer,
+} from '@smarter-poker/commander-shared/lib/commander/playerApiContracts';
 import { isWebNfcSupported, startNfcScan, parseCardPayload } from '../../src/lib/commander/nfcReader';
 import { attachWindowHardwareWedge, classifyHardwareScan, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
 import { attachHidScannerWedge, flushOfflineHidOutbox } from '../../src/lib/commander/hidScannerWedge';
@@ -447,8 +452,9 @@ export default function MembershipKiosk() {
   const [toast, setToast] = useState(null);
   const autoPrintedMetaRef = useRef(null);
 
-  // Language (EN / ES) state hydrated after mount for SSR safety
+  // Language (EN / ES / VI / ZH / KO) state hydrated after mount for SSR safety
   const [lang, setLang] = useState('en');
+  const [playerLocale, setPlayerLocale] = useState('en');
 
   // Driver's License / ID Quick-Fill (AAMVA PDF417) state
   const [idQuickFillOpen, setIdQuickFillOpen] = useState(false);
@@ -514,7 +520,16 @@ export default function MembershipKiosk() {
 
   useEffect(() => {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
-    setLang(getCommanderLang());
+    const initialLang = getCommanderLang();
+    setLang(initialLang);
+    try {
+      const savedPlayerLocale = typeof window !== 'undefined'
+        ? window.localStorage.getItem('commander_kiosk_player_locale')
+        : null;
+      setPlayerLocale(normalizePlayerLocale(savedPlayerLocale || initialLang));
+    } catch {
+      setPlayerLocale(normalizePlayerLocale(initialLang));
+    }
     setNfcSupported(isWebNfcSupported());
     tryReconnectThermalPrinter().catch((err) => console.warn('[kiosk printer]', err?.message));
     return () => {
@@ -958,7 +973,10 @@ export default function MembershipKiosk() {
     const res = await commanderFetch('/api/commander/members/checkin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...kioskAuthHeaders },
-      body: JSON.stringify({ member_id: memberId })
+      body: JSON.stringify({
+        member_id: memberId,
+        preferred_locale: normalizePlayerLocale(playerLocale),
+      })
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok || !json.success) {
@@ -1634,7 +1652,14 @@ export default function MembershipKiosk() {
 
   const handleLangChange = (nextLang) => {
     haptic();
-    setLang(setCommanderLang(nextLang));
+    const normalized = normalizePlayerLocale(nextLang);
+    setPlayerLocale(normalized);
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('commander_kiosk_player_locale', normalized);
+      }
+    } catch { /* ignore */ }
+    setLang(setCommanderLang(normalized === 'es' ? 'es' : 'en'));
   };
 
   const handleApplyAamva = (rawVal, targetField) => {
@@ -1783,23 +1808,30 @@ export default function MembershipKiosk() {
           <div
             role="group"
             aria-label="Language Selector"
+            data-testid="kiosk-locale-pill-bar"
             style={{
-              display: 'flex', alignItems: 'center', gap: '4px',
+              display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px',
               background: '#0A1829', border: '1px solid #445E77',
               borderRadius: '12px', padding: '4px'
             }}
           >
-            {['en', 'es'].map(code => (
-              <SatinButton variant={lang === code ? 'primary' : 'secondary'}
-                key={code}
-                type="button"
-                onClick={() => handleLangChange(code)}
-                aria-pressed={lang === code}
-                style={{ padding: '6px 12px', borderRadius: '8px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', border: lang === code ? '1px solid #1054AE' : '1px solid transparent', color: lang === code ? '#F2F7FF' : '#9FB3C8' }}
-              >
-                {code.toUpperCase()}
-              </SatinButton>
-            ))}
+            {PLAYER_LOCALE_OPTIONS.map((opt) => {
+              const active = playerLocale === opt.code;
+              return (
+                <SatinButton
+                  variant={active ? 'primary' : 'secondary'}
+                  key={opt.code}
+                  type="button"
+                  onClick={() => handleLangChange(opt.code)}
+                  aria-pressed={active}
+                  data-testid={`kiosk-locale-${opt.code}`}
+                  className="min-h-[44px] px-3"
+                  style={{ borderRadius: '8px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', border: active ? '1px solid #1054AE' : '1px solid transparent', color: active ? '#F2F7FF' : '#9FB3C8' }}
+                >
+                  {opt.shortLabel}
+                </SatinButton>
+              );
+            })}
           </div>
         </div>
 
@@ -1823,11 +1855,33 @@ export default function MembershipKiosk() {
             {venueId && <RoomAnnouncementBanner venueId={venueId} headers={announcementHeaders} />}
             <section className="kiosk-welcome" aria-labelledby="kiosk-welcome-title">
               {logoUrl && <img src={logoUrl} alt={displayVenueName || 'Club Logo'} className="kiosk-club-logo" />}
-              <h1 id="kiosk-welcome-title">{lang === 'es' ? 'Bienvenido A' : 'Welcome To'} {displayVenueName || 'Your Poker Room'}</h1>
-              <p className="kiosk-tagline">{lang === 'es' ? 'Tu Asiento. Tu Juego. Tu Club.' : 'Your Seat. Your Game. Your Club.'}</p>
+              <h1 id="kiosk-welcome-title">
+                {playerLocale === 'en'
+                  ? `Welcome To ${displayVenueName || 'Your Poker Room'}`
+                  : playerLocale === 'es'
+                    ? `Bienvenido A ${displayVenueName || 'Your Poker Room'}`
+                    : `${tPlayer('kiosk_welcome', playerLocale)}${displayVenueName ? ` - ${displayVenueName}` : ''}`}
+              </h1>
+              <p className="kiosk-tagline">
+                {playerLocale === 'en'
+                  ? 'Your Seat. Your Game. Your Club.'
+                  : playerLocale === 'es'
+                    ? 'Tu Asiento. Tu Juego. Tu Club.'
+                    : tPlayer('kiosk_scan_or_phone', playerLocale)}
+              </p>
               <div className="kiosk-destinations">
-                <KioskAction icon="checkin" title={t(lang, 'checkIn', 'Check In')} detail="Scan Your Card And Get Seated" onClick={() => { haptic(); setScanError(''); setNoMatchPrompt(null); setMode('checkin_pick'); }} />
-                <KioskAction icon="waiting" title={lang === 'es' ? 'Unirse A La Lista' : 'Join Waiting List'} detail="Choose Your Game" onClick={() => { haptic(); fetchGames(); setScanError(''); setMode('join_name'); }} />
+                <KioskAction
+                  icon="checkin"
+                  title={playerLocale === 'en' || playerLocale === 'es' ? t(lang, 'checkIn', 'Check In') : tPlayer('kiosk_check_in', playerLocale)}
+                  detail="Scan Your Card And Get Seated"
+                  onClick={() => { haptic(); setScanError(''); setNoMatchPrompt(null); setMode('checkin_pick'); }}
+                />
+                <KioskAction
+                  icon="waiting"
+                  title={playerLocale === 'en' ? 'Join Waiting List' : playerLocale === 'es' ? 'Unirse A La Lista' : tPlayer('kiosk_join_waitlist', playerLocale)}
+                  detail="Choose Your Game"
+                  onClick={() => { haptic(); fetchGames(); setScanError(''); setMode('join_name'); }}
+                />
                 <KioskAction icon="balances" title={lang === 'es' ? 'Consultar Saldos' : 'Check Balances'} detail="Time, Points, Visits And Your Profile" onClick={() => { haptic(); setAccountCard(''); setMode('account_scan'); }} />
                 <KioskAction icon="member" title={t(lang, 'newMember', 'New Member')} detail="Create Your Player Account" onClick={() => { haptic(); setMode('signup'); }} />
                 <KioskAction icon="points" title={lang === 'es' ? 'Canjear Puntos' : 'Redeem Points'} detail="Explore Your Available Rewards" className="kiosk-rewards" onClick={() => { haptic(); setMode('comps'); }} />
@@ -1936,6 +1990,7 @@ export default function MembershipKiosk() {
               rawCode={waiverPrompt.rawCode}
               requiredVersion={waiverPrompt.requiredVersion}
               bylawsText={waiverPrompt.bylawsText}
+              preferredLocale={playerLocale}
               onCancel={reset}
               onSigned={() => {
                 const resume = waiverPrompt.resumeFn;

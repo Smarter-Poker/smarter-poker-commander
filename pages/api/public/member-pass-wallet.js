@@ -30,7 +30,9 @@ import {
   getGoogleWalletConfig,
   buildApplePkpassBuffer,
   buildGoogleWalletSaveUrl,
+  deriveWalletPassAuthToken,
 } from '../../../src/lib/commander/nativeWalletPass';
+import { resolveWalletPassAuthSecret } from '../../../src/lib/commander/walletLivePush';
 import { resolveEffectiveCardTheme } from '@smarter-poker/commander-shared/components/commander/members/MemberCard';
 
 const PROVIDERS = new Set(['apple', 'google']);
@@ -116,7 +118,37 @@ export default async function handler(req, res) {
     const theme = resolveEffectiveCardTheme(member, themePref) === 'dark' ? 'dark' : 'light';
 
     if (provider === 'apple') {
-      const pkpass = buildApplePkpassBuffer({ member: cardFace, venueName, qrPayload: staticQr, theme });
+      const authSecret = resolveWalletPassAuthSecret();
+      const rawWebServiceOrigin = (
+        process.env.APPLE_WALLET_WEB_SERVICE_URL ||
+        process.env.COMMANDER_PUBLIC_ORIGIN ||
+        'https://commander.smarter.poker/api/commander/wallet'
+      ).trim();
+      const webServiceUrl = rawWebServiceOrigin.endsWith('/wallet')
+        ? rawWebServiceOrigin
+        : `${rawWebServiceOrigin.replace(/\/+$/, '')}/api/commander/wallet`;
+      const authenticationToken = authSecret
+        ? deriveWalletPassAuthToken(member.id, authSecret)
+        : null;
+
+      let venueLocation = null;
+      if (lookup.venue && (lookup.venue.latitude != null || lookup.venue.lat != null)) {
+        venueLocation = {
+          latitude: lookup.venue.latitude ?? lookup.venue.lat,
+          longitude: lookup.venue.longitude ?? lookup.venue.lng,
+          relevantText: `Welcome To ${venueName} - Show Pass At Desk Or Table`,
+        };
+      }
+
+      const pkpass = buildApplePkpassBuffer({
+        member: cardFace,
+        venueName,
+        qrPayload: staticQr,
+        theme,
+        webServiceUrl,
+        authenticationToken,
+        venueLocation,
+      });
       res.setHeader('Content-Type', 'application/vnd.apple.pkpass');
       res.setHeader('Content-Disposition', `attachment; filename="${safeFileStem(venueName)}-member-pass.pkpass"`);
       res.setHeader('X-Content-Type-Options', 'nosniff');

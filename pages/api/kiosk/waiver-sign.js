@@ -20,6 +20,7 @@ import {
   checkMemberScanEligibility,
 } from '../../../src/lib/commander/memberQrLookup';
 import { sanitizeRequiredWaiverVersion } from '../../../src/lib/commander/waiverVersionGate';
+import { normalizePlayerLocale } from '@smarter-poker/commander-shared/lib/commander/playerApiContracts';
 
 let _supabase = null;
 function getSupabase() {
@@ -200,16 +201,31 @@ export default async function handler(req, res) {
       || 'v1';
     const signedAt = new Date().toISOString();
 
+    const hasExplicitLocale =
+      body.preferred_locale !== undefined
+      && body.preferred_locale !== null
+      && String(body.preferred_locale).trim() !== '';
+    const resolvedPreferredLocale = hasExplicitLocale
+      ? normalizePlayerLocale(String(body.preferred_locale))
+      : null;
+
+    const updatePayload = {
+      signed_waiver_version: targetVersion,
+      signed_waiver_at: signedAt,
+      updated_at: signedAt,
+      ...(resolvedPreferredLocale ? { preferred_locale: resolvedPreferredLocale } : {}),
+    };
+
     const { data: updated, error: updateErr } = await sb
       .from('commander_members')
-      .update({
-        signed_waiver_version: targetVersion,
-        signed_waiver_at: signedAt,
-        updated_at: signedAt,
-      })
+      .update(updatePayload)
       .eq('id', member.id)
       .eq('venue_id', member.venue_id)
-      .select('id, venue_id, signed_waiver_version, signed_waiver_at')
+      .select(
+        resolvedPreferredLocale
+          ? 'id, venue_id, signed_waiver_version, signed_waiver_at, preferred_locale'
+          : 'id, venue_id, signed_waiver_version, signed_waiver_at',
+      )
       .maybeSingle();
 
     if (updateErr) throw updateErr;
@@ -221,6 +237,9 @@ export default async function handler(req, res) {
         venue_id: updated?.venue_id || member.venue_id,
         signed_waiver_version: updated?.signed_waiver_version || targetVersion,
         signed_waiver_at: updated?.signed_waiver_at || signedAt,
+        ...(resolvedPreferredLocale
+          ? { preferred_locale: updated?.preferred_locale || resolvedPreferredLocale }
+          : {}),
         waiver_required: false,
       },
     });

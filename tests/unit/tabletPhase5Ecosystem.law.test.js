@@ -186,9 +186,10 @@ describe('Phase 5 Tablet Fleet, QR Security, NFC & Dealer Operations', () => {
 
     // 2. listPendingActions is synchronous and requires venueId; Retry Now is wired
     const ttPage = read('pages/commander/table-tablets.js');
+    const ttDrawer = read('src/components/commander/tablets/TabletOfflineQueueDrawer.jsx');
     expect(ttPage).not.toMatch(/listPendingActions\(\s*\)/);
     expect(ttPage).not.toMatch(/listPendingActions\([^)]*\)\.catch/);
-    expect(ttPage).toContain('retryPendingAction(venueId');
+    expect(`${ttPage}\n${ttDrawer}`).toContain('retryPendingAction(venueId');
 
     // 3. Web NFC + GUEST-DEALER. passes are accepted by hardwareWedge & onHardwareScan
     const { token } = signGuestDealerPass({

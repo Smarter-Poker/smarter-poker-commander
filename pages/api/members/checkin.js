@@ -10,6 +10,7 @@ import { readMemberPlayRewards, mutualSisterVenues } from '../../../src/lib/comm
 import { evaluateSisterClubExclusion } from '../../../src/lib/commander/sisterClubFederation';
 import { raiseHostAlert, syncTierAndAlert } from '../../../src/lib/commander/hostAlerts';
 import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
+import { normalizePlayerLocale } from '@smarter-poker/commander-shared/lib/commander/playerApiContracts';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -270,6 +271,22 @@ export default async function handler(req, res) {
 
       const member = await recordMemberVisit(getSupabase(), currentMember, nowIso);
       visit = { member_id, checked_in_at: nowIso, total_visits: member.total_visits };
+
+      if (
+        req.body?.preferred_locale !== undefined
+        && req.body?.preferred_locale !== null
+        && String(req.body.preferred_locale).trim() !== ''
+      ) {
+        const nextLocale = normalizePlayerLocale(String(req.body.preferred_locale));
+        try {
+          const { error: localeErr } = await getSupabase()
+            .from('commander_members')
+            .update({ preferred_locale: nextLocale })
+            .eq('id', member_id)
+            .eq('venue_id', member.venue_id);
+          if (localeErr) console.warn('[members/checkin] preferred_locale update warning:', localeErr.message || localeErr);
+        } catch { /* non-fatal on pre-migration mocks */ }
+      }
 
       // Log check-in event (non-fatal if table doesn't exist; never call .catch() directly on query builder)
       try {

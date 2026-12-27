@@ -24,6 +24,14 @@ const ERASURE_PATH = path.join(ROOT, 'pages/api/compliance/lawful-erasure.js');
 const MERGE_EXEMPT_TABLES = new Set([
   'commander_member_events',
   'commander_game_interest_commitments',
+  'commander_wallet_pass_registrations',
+  'commander_fincen_sar_cases',
+  'commander_physical_safe_lockers',
+  'commander_safe_locker_access_log',
+  'commander_abandoned_chip_bags',
+  'commander_counterfeit_alerts',
+  'commander_rathole_locks',
+  'commander_table_absent_timers',
 ]);
 
 // Non-PII operational, financial, or statutory compliance tables intentionally
@@ -32,6 +40,8 @@ const ERASURE_EXEMPT_NON_PII_TABLES = new Set([
   'commander_activity_log',
   'commander_card_time_receipts',
   'commander_checkins',
+  'commander_counterfeit_alerts',
+  'commander_fincen_sar_cases',
   'commander_leaderboard_entries',
   'commander_league_adjustments',
   'commander_league_event_results',
@@ -47,6 +57,7 @@ const ERASURE_EXEMPT_NON_PII_TABLES = new Set([
   'commander_reward_season_archives',
   'commander_reward_seat_intervals',
   'commander_reward_tier_events',
+  'commander_safe_locker_access_log',
   'commander_satellite_tickets',
   'commander_self_exclusions',
   'commander_spending_limits',

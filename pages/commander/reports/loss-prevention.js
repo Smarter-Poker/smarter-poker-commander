@@ -11,6 +11,7 @@
  *  - 1-Click ADP / Gusto Formula-Safe Payroll CSV Download (`?format=payroll_csv`)
  */
 import { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import {
   ShieldAlert,
@@ -23,6 +24,9 @@ import {
   Clock,
   Loader2,
   Building2,
+  Lock,
+  ArrowRight,
+  FileText,
 } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
@@ -41,6 +45,15 @@ const DAY_WINDOWS = [
   { days: 30, label: '30 Days' },
 ];
 
+const PhysicalSafeLockersPanel = dynamic(
+  () => import('../../../src/components/commander/cashier/PhysicalSafeLockersPanel'),
+  { ssr: false }
+);
+const CounterfeitSerialRadarBanner = dynamic(
+  () => import('../../../src/components/commander/cashier/CounterfeitSerialRadarBanner'),
+  { ssr: false }
+);
+
 function fmtUsd(val) {
   const n = asNumber(val, 0);
   const sign = n < 0 ? '-' : '';
@@ -58,11 +71,14 @@ export default function LossPreventionReportPage() {
   const [loadError, setLoadError] = useState('');
   const [downloadError, setDownloadError] = useState('');
   const [venueId, setVenueId] = useState(null);
+  const [staffRole, setStaffRole] = useState('');
+  const [downloadingFormat, setDownloadingFormat] = useState('');
 
   useEffect(() => {
     try {
       const staff = getStaffData();
       if (staff?.venue_id) setVenueId(staff.venue_id);
+      if (staff?.role) setStaffRole(String(staff.role).trim().toLowerCase());
     } catch { /* ignore */ }
   }, []);
 
@@ -136,6 +152,43 @@ export default function LossPreventionReportPage() {
       setDownloadError('Network Error Exporting Payroll CSV');
     } finally {
       setDownloadingPayroll(false);
+    }
+  };
+
+  const handleDownloadRegulatoryExport = async (format, ext, mimeType) => {
+    if (downloadingFormat) return;
+    setDownloadingFormat(format);
+    setDownloadError('');
+    try {
+      const activeVid = report?.venue_id || venueId;
+      const qs = new URLSearchParams({
+        format,
+        days: String(days),
+        ...(activeVid ? { venue_id: String(activeVid) } : {}),
+      });
+      const res = await commanderFetch(`/api/commander/compliance/efiling-export?${qs.toString()}`);
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setDownloadError(apiError(res, errJson, 'Regulatory E-Filing Export'));
+        return;
+      }
+      const text = await res.text();
+      const blob = new Blob([text], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `commander-${format}-${activeVid || 'venue'}.${ext}`;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => {
+        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+      }, 1000);
+    } catch {
+      setDownloadError('Network Error Downloading Regulatory E-Filing File');
+    } finally {
+      setDownloadingFormat('');
     }
   };
 
@@ -471,6 +524,97 @@ export default function LossPreventionReportPage() {
                     )}
                   </SatinPanel>
                 </div>
+
+                {/* 5. Direct Regulatory E-Filing Exports (FinCEN CTR XML 2.0, IRS FIRE Pub. 1220, Form 5754) */}
+                <SatinPanel depth="raised" className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-bold text-[#F2F7FF] flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-[#0C55C0]" />
+                        Direct FinCEN BSA &amp; IRS FIRE Regulatory E-Filing Exports
+                      </h2>
+                      <p className="text-xs text-[#BDD0E2]">
+                        Download Upload-Ready FinCEN CTR Batch XML (Schema 2.0), 750-Character Fixed-Width IRS FIRE Pub. 1220 W-2G Files, And Multi-Winner Form 5754 Split Schedules.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      disabled={Boolean(downloadingFormat)}
+                      onClick={() => handleDownloadRegulatoryExport('fincen_ctr_xml', 'xml', 'application/xml;charset=utf-8;')}
+                      data-testid="efiling-fincen-ctr-xml-btn"
+                      className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <Download className="w-4 h-4" />
+                      {downloadingFormat === 'fincen_ctr_xml' ? 'Building CTR XML...' : 'FinCEN CTR Batch XML 2.0'}
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      disabled={Boolean(downloadingFormat)}
+                      onClick={() => handleDownloadRegulatoryExport('irs_fire_1220', 'txt', 'text/plain;charset=us-ascii;')}
+                      data-testid="efiling-irs-fire-1220-btn"
+                      className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <Download className="w-4 h-4" />
+                      {downloadingFormat === 'irs_fire_1220' ? 'Building FIRE 1220...' : 'IRS FIRE Pub. 1220 (750-Char)'}
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      disabled={Boolean(downloadingFormat)}
+                      onClick={() => handleDownloadRegulatoryExport('form_5754_csv', 'csv', 'text/csv;charset=utf-8;')}
+                      data-testid="efiling-form-5754-csv-btn"
+                      className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <Download className="w-4 h-4" />
+                      {downloadingFormat === 'form_5754_csv' ? 'Building Form 5754...' : 'IRS Form 5754 Split Schedule CSV'}
+                    </SatinButton>
+                  </div>
+                </SatinPanel>
+
+                {/* 6. Confidential FinCEN SAR (Form 111) Vault Link Tile - STRICTLY Owner / Manager / Admin Only */}
+                {['owner', 'manager', 'admin'].includes(staffRole) && (
+                  <SatinPanel
+                    depth="raised"
+                    data-testid="loss-prevention-sar-vault-tile"
+                    className="p-4 border border-[#0C55C0] flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <h2 className="text-base font-bold text-[#F2F7FF] flex items-center gap-2">
+                        <Lock className="w-4 h-4 text-[#0C55C0]" />
+                        Confidential FinCEN SAR (Form 111) 30-Day Case Vault &amp; OFAC Screener
+                      </h2>
+                      <p className="text-xs text-[#BDD0E2]">
+                        31 U.S.C. 5318(g)(2) No-Tipping-Off Isolated Case Dossiers, 30-Day Statutory Countdown, And $10,000+ OFAC Sanctions Screening.
+                      </p>
+                    </div>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() => router.push('/commander/sar-vault')}
+                      className="min-h-[44px] px-4 text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      Open Confidential SAR Vault
+                      <ArrowRight className="w-4 h-4" />
+                    </SatinButton>
+                  </SatinPanel>
+                )}
+
+                {/* 7. Cage Counterfeit Bill Serial-Prefix & Sister-Club Flash Radar */}
+                {(report?.venue_id || venueId) && (
+                  <CounterfeitSerialRadarBanner
+                    venueId={report?.venue_id || venueId}
+                    allowReportWhenEmpty={true}
+                  />
+                )}
+
+                {/* 8. Physical Numbered Safe-Deposit & Chip Lockers Dual-Key Custody */}
+                {(report?.venue_id || venueId) && (
+                  <PhysicalSafeLockersPanel venueId={report?.venue_id || venueId} />
+                )}
               </>
             )}
           </div>

@@ -56,6 +56,7 @@ export const EXPORT_ROLE_POLICY = Object.freeze({
   waitlist_history: OPERATIONAL_EXPORT_ROLES,
   table_utilization: OPERATIONAL_EXPORT_ROLES,
   hendon_mob: OPERATIONAL_EXPORT_ROLES,
+  gpi_poy: OPERATIONAL_EXPORT_ROLES,
   tournaments: OPERATIONAL_EXPORT_ROLES,
   promotions: OPERATIONAL_EXPORT_ROLES,
 

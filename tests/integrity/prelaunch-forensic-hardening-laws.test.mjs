@@ -131,8 +131,11 @@ test('LAW-RC03 (A6 Cross-Tenant Isolation Gate): Cross-venue vouchers, regional 
     'pages/api/public/venue-inquiry.js',
     'pages/api/verify-sms.js',
   ]);
+  const walletLivePush = read('src/lib/commander/walletLivePush.js');
+  assert.match(walletLivePush, /timingSafeEqual/, 'walletLivePush.js verifyApplePassRequestAuth must enforce constant-time timingSafeEqual');
+
   const AUTH_TOKEN_RE =
-    /\b(guardStaff|guardManager|guardWriteStaff|guardOwnerStaff|guardUser|guardKioskOrStaff|guardStaffOrTvRead|resolveTableTabletCaller|resolveFloorCaller|requireAuth|requireStaff|requireManager|requireFloor|verifyStaffSession|verifyManagerSession|resolveAdminScope|verifyPinSession|verifyPin|fn_verify_staff_pin|verifyOAuthState|verifyWaitlistSelfToken|verifyMemberPassToken|lookupPublicMemberPass|verifyReceiptVerificationToken|sso_bridge_tokens|renewOwnerSession|getUser|verifySupabaseJwt|getServerUser|requireServerAuth|CRON_SECRET|INTERNAL_API_KEY|verifyProbeTicket|verifyRelayTicket|verifyInternalJobRequest|constructEvent|validateRequest|verifyTwilioSignature|timingSafeEqual|checkDeviceCredential)\b/;
+    /\b(guardStaff|guardManager|guardWriteStaff|guardOwnerStaff|guardUser|guardKioskOrStaff|guardStaffOrTvRead|resolveTableTabletCaller|resolveFloorCaller|requireAuth|requireStaff|requireManager|requireFloor|verifyStaffSession|verifyManagerSession|resolveAdminScope|verifyPinSession|verifyPin|fn_verify_staff_pin|verifyOAuthState|verifyWaitlistSelfToken|verifyMemberPassToken|lookupPublicMemberPass|verifyReceiptVerificationToken|verifyApplePassRequestAuth|sso_bridge_tokens|renewOwnerSession|getUser|verifySupabaseJwt|getServerUser|requireServerAuth|CRON_SECRET|INTERNAL_API_KEY|verifyProbeTicket|verifyRelayTicket|verifyInternalJobRequest|constructEvent|validateRequest|verifyTwilioSignature|timingSafeEqual|checkDeviceCredential)\b/;
 
   const apiFiles = walkFiles(join(ROOT, 'pages/api'));
   assert.ok(apiFiles.length >= 550, `Expected >= 550 API routes, found ${apiFiles.length}`);

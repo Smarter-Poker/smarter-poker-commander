@@ -20,6 +20,10 @@ import {
 } from '../../../../src/lib/commander/selfExclusionGuard';
 import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../../src/lib/commander/venueSettings';
 import { nextWaitlistPosition, normalizeStakes } from '../../../../src/lib/commander/waitlistPosition';
+import {
+  normalizePlayerLocale,
+  formatLocalizedWaitlistSms,
+} from '@smarter-poker/commander-shared/lib/commander/playerApiContracts';
 
 let _supabase = null;
 function getSupabase() {
@@ -114,14 +118,38 @@ export function extractInboundClubPrefix(bodyText) {
 }
 
 /**
+ * Extract an optional explicit 2-letter SMS locale prefix (`ES `, `VI `, `ZH `, `KO `)
+ * either before or after an optional `@ClubCode` prefix.
+ */
+export function extractInboundSmsLocalePrefix(rawText) {
+  const trimmed = String(rawText ?? '').trim();
+  if (!trimmed) return { explicitLocale: null, strippedText: '' };
+  const leadMatch = trimmed.match(/^(ES|VI|ZH|KO)\s+([\s\S]+)$/i);
+  if (leadMatch) {
+    return {
+      explicitLocale: normalizePlayerLocale(leadMatch[1]),
+      strippedText: leadMatch[2].trim(),
+    };
+  }
+  return { explicitLocale: null, strippedText: trimmed };
+}
+
+/**
  * Pure helper: parses an inbound SMS body into a normalized waitlist or A2P 10DLC compliance action.
  * @param {string} bodyText
- * @returns {{ action: 'confirm'|'pass'|'status'|'leave'|'opt_out'|'opt_in'|'join'|'help', rawGame?: string, gameAfterClubCode?: string, candidateClubCode?: string|null, clubCode?: string, keyword?: string }}
+ * @returns {{ action: 'confirm'|'pass'|'status'|'leave'|'opt_out'|'opt_in'|'join'|'help', rawGame?: string, gameAfterClubCode?: string, candidateClubCode?: string|null, clubCode?: string, keyword?: string, explicitLocale?: string }}
  */
 export function parseInboundSmsCommand(bodyText) {
-  const { clubCode, commandBody } = extractInboundClubPrefix(bodyText);
-  const cleaned = String(commandBody ?? '').trim().replace(/\s+/g, ' ');
-  const withClub = (obj) => (clubCode ? { ...obj, clubCode } : obj);
+  const pre = extractInboundSmsLocalePrefix(bodyText);
+  const { clubCode, commandBody } = extractInboundClubPrefix(pre.strippedText);
+  const post = extractInboundSmsLocalePrefix(commandBody);
+  const explicitLocale = pre.explicitLocale || post.explicitLocale || null;
+  const cleaned = String(post.strippedText ?? '').trim().replace(/\s+/g, ' ');
+  const withClub = (obj) => {
+    const next = clubCode ? { ...obj, clubCode } : { ...obj };
+    if (explicitLocale && explicitLocale !== 'en') next.explicitLocale = explicitLocale;
+    return next;
+  };
   if (!cleaned) return withClub({ action: 'help' });
 
   const upper = cleaned.toUpperCase();
@@ -159,12 +187,12 @@ export function parseInboundSmsCommand(bodyText) {
       const KNOWN_GAME_WORDS = new Set(['NLH', 'NLHE', 'HOLDEM', 'PLO', 'PLO5', 'OMAHA', 'MIXED', 'LIMIT', 'STUD', 'BIGO']);
       const candidateClubCode = codeMatch && !KNOWN_GAME_WORDS.has(firstUpper) ? firstUpper : null;
       if (candidateClubCode) {
-        return {
+        return withClub({
           action: 'join',
           rawGame: rest,
           gameAfterClubCode: codeMatch[2].trim(),
           candidateClubCode,
-        };
+        });
       }
     }
     return withClub({
@@ -323,7 +351,7 @@ async function lookupPhoneViaIndexedRpc(supabase, last10, resolvedVenueId) {
       .limit(100);
     let memQuery = supabase
       .from('commander_members')
-      .select('id, venue_id, user_id, first_name, last_name, phone, email, membership_status, notes')
+      .select('id, venue_id, user_id, first_name, last_name, phone, email, membership_status, preferred_locale, notes')
       .limit(100);
     if (resolvedVenueId != null) {
       wlQuery = wlQuery.eq('venue_id', resolvedVenueId);
@@ -506,7 +534,7 @@ export default async function handler(req, res) {
 
       let memberLookupQ = supabase
         .from('commander_members')
-        .select('id, venue_id, user_id, first_name, last_name, phone, email, membership_status, notes')
+        .select('id, venue_id, user_id, first_name, last_name, phone, email, membership_status, preferred_locale, notes')
         .limit(25);
       if (resolvedVenueId != null) {
         memberLookupQ = memberLookupQ.eq('venue_id', resolvedVenueId);
@@ -528,6 +556,25 @@ export default async function handler(req, res) {
 
     const matchedEntries = lookup.waitlist;
     const matchedMembers = lookup.members;
+
+    const resolveEffectiveSmsLocale = (targetVenueId = null) => {
+      if (cmd.explicitLocale && cmd.explicitLocale !== 'en') return cmd.explicitLocale;
+      const scopedMember = targetVenueId != null
+        ? matchedMembers.find((m) => String(m.venue_id) === String(targetVenueId))
+        : (matchedMembers.length === 1 ? matchedMembers[0] : null);
+      return normalizePlayerLocale(scopedMember?.preferred_locale || 'en');
+    };
+
+    const appendLocalizedReply = (englishMsg, templateKey, vars = {}, targetVenueId = null) => {
+      const locale = resolveEffectiveSmsLocale(targetVenueId);
+      if (!locale || locale === 'en') return englishMsg;
+      const localized = formatLocalizedWaitlistSms(templateKey, {
+        locale,
+        venueName: 'Club Commander',
+        ...vars,
+      });
+      return localized ? `${englishMsg}\n${localized}` : englishMsg;
+    };
 
     const waitlistVenueIds = new Set(
       matchedEntries.map((r) => Number(r.venue_id)).filter((v) => Number.isFinite(v) && v > 0)
@@ -750,7 +797,12 @@ export default async function handler(req, res) {
       const label = formatGameLabel(primaryEntry.game_type, primaryEntry.stakes);
       return sendTwiml(
         res,
-        `You Have Been Removed From The ${label} Waitlist. Reply JOIN <Game> Anytime To Rejoin.`
+        appendLocalizedReply(
+          `You Have Been Removed From The ${label} Waitlist. Reply JOIN <Game> Anytime To Rejoin.`,
+          'sms_waitlist_left',
+          { gameLabel: label },
+          targetVenueId,
+        )
       );
     }
 
@@ -790,7 +842,12 @@ export default async function handler(req, res) {
 
       return sendTwiml(
         res,
-        `${label} Waitlist Status: Position #${pos} Of ${total} (${stateLabel}). Reply 1 To Confirm, 2 To Pass, Or LEAVE To Cancel.`
+        appendLocalizedReply(
+          `${label} Waitlist Status: Position #${pos} Of ${total} (${stateLabel}). Reply 1 To Confirm, 2 To Pass, Or LEAVE To Cancel.`,
+          primaryEntry.status === 'called' ? 'sms_seat_called' : 'sms_waitlist_status',
+          { gameLabel: label, position: pos },
+          primaryEntry.venue_id,
+        )
       );
     }
 
@@ -947,7 +1004,12 @@ export default async function handler(req, res) {
 
       return sendTwiml(
         res,
-        `Joined The ${gameLabel} Waitlist! Reply STATUS For Your Position Or LEAVE To Cancel.`
+        appendLocalizedReply(
+          `Joined The ${gameLabel} Waitlist! Reply STATUS For Your Position Or LEAVE To Cancel.`,
+          'sms_waitlist_joined',
+          { gameLabel, position },
+          matchedGame.venue_id,
+        )
       );
     }
 

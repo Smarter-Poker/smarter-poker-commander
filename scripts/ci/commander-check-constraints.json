@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "projectRef": "kuklfnapbkmacvwxktbh",
-  "generatedAt": "2026-12-26",
+  "generatedAt": "2026-12-27",
   "source": "scripts/ci/commander-constraints.sql through scripts/generate-commander-constraint-manifest.mjs",
   "note": "Generated from the live database. tables: values each CHECK-constrained column accepts. required: NOT NULL columns with no default. Regenerate when a migration changes a constraint; never edit by hand.",
   "tables": {
@@ -1072,6 +1072,118 @@
         "cage_second_factor",
         "shift_handoff"
       ]
+    },
+    "commander_abandoned_chip_bags": {
+      "item_type": [
+        "abandoned_chips",
+        "left_property",
+        "mixed_chips_and_property"
+      ],
+      "status": [
+        "sealed_in_vault",
+        "claimed_by_patron",
+        "escheated_expired",
+        "voided"
+      ]
+    },
+    "commander_counterfeit_alerts": {
+      "detection_method": [
+        "bill_counter_mg_uv",
+        "cashier_pen_uv",
+        "law_enforcement_bulletin",
+        "sister_club_alert"
+      ]
+    },
+    "commander_feature_lineups": {
+      "status": [
+        "curating",
+        "locked",
+        "live",
+        "completed",
+        "cancelled"
+      ]
+    },
+    "commander_fincen_sar_cases": {
+      "activity_category": [
+        "structuring",
+        "chip_dumping",
+        "counterfeit_currency",
+        "identity_fraud",
+        "minimal_play_cashout",
+        "third_party_funding",
+        "ofac_match",
+        "other_suspicious"
+      ],
+      "status": [
+        "investigating",
+        "ready_to_file",
+        "filed",
+        "closed_no_sar"
+      ]
+    },
+    "commander_physical_safe_lockers": {
+      "status": [
+        "available",
+        "assigned",
+        "delinquent_hold",
+        "dormant_review",
+        "maintenance"
+      ],
+      "tier_size": [
+        "standard",
+        "large",
+        "vip_vault"
+      ]
+    },
+    "commander_safe_locker_access_log": {
+      "access_type": [
+        "assign",
+        "open_dual_key",
+        "rental_charge",
+        "hold",
+        "release"
+      ]
+    },
+    "commander_table_absent_timers": {
+      "status": [
+        "away",
+        "returned",
+        "picked_up"
+      ]
+    },
+    "commander_tournament_media_updates": {
+      "update_type": [
+        "hand_update",
+        "chip_leader",
+        "elimination",
+        "level_change",
+        "final_table",
+        "winner",
+        "rfid_feature_hand"
+      ]
+    },
+    "commander_tournament_staking_splits": {
+      "status": [
+        "active",
+        "locked",
+        "settled",
+        "cancelled"
+      ]
+    },
+    "commander_venue_settings": {
+      "jurisdiction_preset": [
+        "standard",
+        "texas_social_club",
+        "california_cardroom",
+        "charity_poker",
+        "title31_casino"
+      ]
+    },
+    "commander_wallet_pass_registrations": {
+      "platform": [
+        "apple",
+        "google"
+      ]
     }
   },
   "required": {
@@ -1814,6 +1926,97 @@
       "challenge",
       "expires_at",
       "purpose",
+      "venue_id"
+    ],
+    "commander_abandoned_chip_bags": [
+      "dormant_after",
+      "seal_bag_number",
+      "sealed_by_name",
+      "sealed_by_staff_id",
+      "venue_id",
+      "witness_name",
+      "witness_staff_id"
+    ],
+    "commander_counterfeit_alerts": [
+      "denomination_dollars",
+      "reported_by_name",
+      "reported_by_staff_id",
+      "serial_number",
+      "serial_prefix",
+      "venue_id"
+    ],
+    "commander_feature_lineups": [
+      "game_type",
+      "scheduled_start",
+      "stakes",
+      "title",
+      "venue_id"
+    ],
+    "commander_fincen_sar_cases": [
+      "activity_category",
+      "case_number",
+      "created_by_name",
+      "created_by_staff_id",
+      "filing_due_at",
+      "subject_name",
+      "venue_id"
+    ],
+    "commander_lan_relay_batches": [
+      "batch_id",
+      "event_count",
+      "manifest_sha256",
+      "outage_started_at",
+      "relay_node_id",
+      "venue_id"
+    ],
+    "commander_physical_safe_lockers": [
+      "locker_number",
+      "venue_id"
+    ],
+    "commander_rathole_locks": [
+      "departing_stack_cents",
+      "expires_at",
+      "game_type",
+      "player_name",
+      "stakes",
+      "venue_id"
+    ],
+    "commander_safe_locker_access_log": [
+      "access_type",
+      "locker_id",
+      "staff_id",
+      "staff_name",
+      "venue_id"
+    ],
+    "commander_table_absent_timers": [
+      "allowed_minutes",
+      "due_at",
+      "player_name",
+      "seat_number",
+      "table_number",
+      "venue_id"
+    ],
+    "commander_tournament_media_updates": [
+      "headline",
+      "tournament_id",
+      "venue_id"
+    ],
+    "commander_tournament_staking_splits": [
+      "backer_name",
+      "entry_id",
+      "seller_name",
+      "share_bps",
+      "tournament_id",
+      "venue_id"
+    ],
+    "commander_wallet_pass_registrations": [
+      "auth_token_hash",
+      "device_library_identifier",
+      "member_id",
+      "pass_type_identifier",
+      "platform",
+      "push_token",
+      "serial_number",
       "venue_id"
     ]
   }

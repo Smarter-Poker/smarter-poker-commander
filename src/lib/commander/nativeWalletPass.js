@@ -83,6 +83,83 @@ export function getWalletCapabilities(env = process.env) {
   };
 }
 
+/**
+ * Derive a deterministic >= 32-char Apple PassKit `authenticationToken` for a member.
+ * Apple PassKit requires `authenticationToken` to be at least 16 characters.
+ */
+export function deriveWalletPassAuthToken(memberId, secret) {
+  const cleanMemberId = String(memberId || '').trim();
+  const cleanSecret = String(secret || '').trim();
+  if (!cleanMemberId) {
+    throw new Error('Member ID Is Required To Derive Wallet Pass Authentication Token');
+  }
+  if (!cleanSecret || cleanSecret.length < 8) {
+    throw new Error('Wallet Pass Secret Must Be At Least 8 Characters');
+  }
+  return crypto
+    .createHmac('sha256', cleanSecret)
+    .update(`commander-wallet-pass-v1:${cleanMemberId}`, 'utf8')
+    .digest('hex');
+}
+
+/**
+ * Compute SHA-256 hex digest of an Apple PassKit `authenticationToken` for DB storage
+ * in `commander_wallet_pass_registrations.auth_token_hash` (never store raw tokens).
+ */
+export function hashWalletPassAuthToken(token) {
+  const clean = String(token || '').trim();
+  if (!clean) {
+    throw new Error('Authentication Token Is Required For Hashing');
+  }
+  return crypto.createHash('sha256').update(clean, 'utf8').digest('hex');
+}
+
+export function normalizeWalletWebServiceUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return null;
+  try {
+    const parsed = new URL(s);
+    const isLocalHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if (parsed.protocol !== 'https:' && !isLocalHttp) return null;
+    return s.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeWalletVenueLocation(venueLocation, fallbackVenueName = 'Club Commander') {
+  if (!venueLocation || typeof venueLocation !== 'object') return null;
+  const rawLat = venueLocation.latitude ?? venueLocation.lat;
+  const rawLng = venueLocation.longitude ?? venueLocation.lng;
+  if (rawLat === null || rawLat === undefined || rawLat === '' || rawLng === null || rawLng === undefined || rawLng === '') {
+    return null;
+  }
+  const latitude = Number(rawLat);
+  const longitude = Number(rawLng);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
+  if (latitude === 0 && longitude === 0) return null;
+
+  const relevantText = String(
+    venueLocation.relevantText || `Welcome To ${String(fallbackVenueName || 'Club Commander').trim()} - Tap For Fast Floor Check-In`
+  )
+    .trim()
+    .slice(0, 140);
+
+  const out = {
+    latitude,
+    longitude,
+    relevantText,
+  };
+  const maxDist = Number(venueLocation.maxDistance);
+  if (Number.isFinite(maxDist) && maxDist > 0 && maxDist <= 5000) {
+    out.maxDistance = Math.round(maxDist);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Minimal Pure-Node Solid PNG Generator (for Apple Wallet icon / logo assets)
 // ---------------------------------------------------------------------------
@@ -503,6 +580,9 @@ export function buildApplePkpassBuffer({
   venueName = 'Club Commander',
   qrPayload = null,
   theme = 'light',
+  webServiceUrl = null,
+  authenticationToken = null,
+  venueLocation = null,
   env = process.env,
 } = {}) {
   const cfg = getAppleWalletConfig(env);
@@ -523,6 +603,28 @@ export function buildApplePkpassBuffer({
   const cardVersion = Math.max(1, Number(member.card_version) || 1);
   const isDark = theme === 'dark';
 
+  const cleanWebServiceUrl = normalizeWalletWebServiceUrl(webServiceUrl);
+  const cleanAuthToken = typeof authenticationToken === 'string' ? authenticationToken.trim() : '';
+  const cleanVenueLocation = normalizeWalletVenueLocation(venueLocation, cleanVenue);
+
+  const auxiliaryFields = [];
+  if (member.comp_balance !== undefined && member.comp_balance !== null && Number.isFinite(Number(member.comp_balance))) {
+    const comps = Math.max(0, Number(member.comp_balance));
+    auxiliaryFields.push({
+      key: 'comps',
+      label: 'COMPS',
+      value: `$${comps.toFixed(2)}`,
+    });
+  }
+  if (member.time_balance_minutes !== undefined && member.time_balance_minutes !== null && Number.isFinite(Number(member.time_balance_minutes))) {
+    const mins = Math.max(0, Math.trunc(Number(member.time_balance_minutes)));
+    auxiliaryFields.push({
+      key: 'time_bank',
+      label: 'CARD TIME',
+      value: `${mins}m`,
+    });
+  }
+
   const passJsonObj = {
     formatVersion: 1,
     passTypeIdentifier: cfg.passTypeId,
@@ -536,6 +638,17 @@ export function buildApplePkpassBuffer({
     // A membership pass belongs to one person: no AirDrop / share sheet.
     sharingProhibited: true,
     logoText: cleanVenue,
+    ...(cleanWebServiceUrl && cleanAuthToken.length >= 16
+      ? {
+          webServiceURL: cleanWebServiceUrl,
+          authenticationToken: cleanAuthToken,
+        }
+      : {}),
+    ...(cleanVenueLocation
+      ? {
+          locations: [cleanVenueLocation],
+        }
+      : {}),
     barcodes: [
       {
         format: 'PKBarcodeFormatQR',
@@ -558,6 +671,7 @@ export function buildApplePkpassBuffer({
         { key: 'tier', label: 'TIER', value: tierLabel },
         { key: 'number', label: 'MEMBER ID', value: memberNum },
       ],
+      ...(auxiliaryFields.length > 0 ? { auxiliaryFields } : {}),
     },
   };
 
