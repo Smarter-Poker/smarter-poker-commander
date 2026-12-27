@@ -1,0 +1,1 @@
+The director now retires the level clock when an event closes. Prize summaries use recorded cash awards at closeout and distinguish them from projected places and collection status. Browser tests cover a stale clock at a paid finish and a completed freeroll.
