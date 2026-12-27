@@ -17,9 +17,10 @@ import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tour
 import { requireTournamentShotClock, validateTournamentShotClockSettings } from '../../../../src/lib/commander/tournamentShotClock';
 import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCageRadarEntries';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { redactMediaPiiText } from '../../../../src/lib/commander/tournamentMediaFeed';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
 import { recordToolUse } from '../../../../src/lib/commander/toolUsage';
-import { denyNonDirector, isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { denyNonDirector, denyTournamentMediaWrite, isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { releaseEventTables } from '../../../../src/lib/commander/releaseEventTables';
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
 import {
@@ -417,14 +418,11 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      // Wave 4: Feature moment tagging is open to staff (directors & dealers) AND paired table tablets
+      // A hand report belongs to the media desk, never to a table device.
       if (req.body?.action === 'tag_feature_moment') {
-        const caller = await resolveTableTabletCaller(req, res, getSupabase(), {
-          allowDevice: true,
-          guardStaffImpl: guardWriteStaff,
-        });
-        if (!caller.ok) return;
-        return handleTagFeatureMoment(req, res, tournamentId, caller);
+        const staff = await guardWriteStaff(req, res);
+        if (!staff || denyTournamentMediaWrite(req, res, staff)) return;
+        return handleTagFeatureMoment(req, res, tournamentId, staff);
       }
 
       // Wave 5, Wave 6 & Wave 8: Floor dispatch ticket, mixed-game advance, break chip verification, tag-team swaps, chip-race audit, satisfaction pulse, tablet-synced Hand-for-Hand bubble mode, and table-tablet TDA penalty hand decrement are open to paired table tablets AND staff
@@ -1644,7 +1642,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
   }
 }
 
-async function handleTagFeatureMoment(req, res, tournamentId, caller) {
+async function handleTagFeatureMoment(req, res, tournamentId, staff) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
     const { data: tournament, error: fetchError } = await getSupabase()
@@ -1660,23 +1658,11 @@ async function handleTagFeatureMoment(req, res, tournamentId, caller) {
       });
     }
 
-    if (caller.access === 'staff') {
-      if (denyCrossVenue(res, caller.staff, tournament)) return;
-    } else if (String(caller.venueId ?? '') !== String(tournament.venue_id ?? '')) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'VENUE_MISMATCH', message: 'Device Credential Is Locked To Another Venue' },
-      });
-    }
+    if (denyCrossVenue(res, staff, tournament)) return;
 
     const rawTableNum = req.body?.table_number;
     const hasExplicitTable = rawTableNum !== undefined && rawTableNum !== null && rawTableNum !== '';
-    if (caller.access === 'device' && hasExplicitTable && denyWrongDeviceTable(res, caller, rawTableNum)) {
-      return;
-    }
-    const tableNumber = hasExplicitTable
-      ? Number(rawTableNum)
-      : (caller.tableNumber != null ? Number(caller.tableNumber) : null);
+    const tableNumber = hasExplicitTable ? Number(rawTableNum) : null;
     if (hasExplicitTable && (!Number.isInteger(tableNumber) || tableNumber <= 0)) {
       return res.status(400).json({
         success: false,
@@ -1687,7 +1673,7 @@ async function handleTagFeatureMoment(req, res, tournamentId, caller) {
     const momentType = typeof req.body?.moment_type === 'string' && req.body.moment_type.trim()
       ? req.body.moment_type.trim().slice(0, 64)
       : 'notable_pot';
-    const summary = typeof req.body?.summary === 'string' ? req.body.summary.trim().slice(0, 500) : '';
+    const summary = typeof req.body?.summary === 'string' ? redactMediaPiiText(req.body.summary).slice(0, 500) : '';
     if (!summary && !req.body?.moment_type) {
       return res.status(400).json({
         success: false,
@@ -3584,6 +3570,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
     }
 
     if (action === 'publish_media_update') {
+      if (denyTournamentMediaWrite(req, res, staff)) return;
       const nowIso = new Date().toISOString();
       const mediaEntry = buildLiveMediaUpdateEntry(req.body?.update || req.body || {}, {
         reporter_name: req.body?.reporter_name || staff?.display_name || staff?.name || 'Media Desk',

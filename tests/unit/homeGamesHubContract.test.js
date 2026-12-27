@@ -72,7 +72,7 @@ function seed() {
     commander_home_groups: [{
       id: GROUP, owner_id: HOST, name: 'Contract Check Game', slug: 'contract-check-game', description: 'Thursday Cash',
       is_private: true, is_active: true, requires_approval: true, invite_code: INVITE, club_code: 'CC1234',
-      city: 'Chicago', state: 'IL', default_game_type: 'nlhe', default_stakes: '1/2', max_players: 9, member_count: 3,
+      city: 'Chicago', state: 'IL', timezone: 'America/Chicago', updated_at: '2026-12-01T00:00:00Z', default_game_type: 'nlhe', default_stakes: '1/2', max_players: 9, member_count: 3,
       contact_phone: '+13125550100', website_url: 'https://example.invalid', settings: {}, created_at: '2026-12-01T00:00:00Z',
     }],
     commander_home_members: [
@@ -147,6 +147,7 @@ const CASES = {
   'event-review-submit': { token: 'tok-player', params: { id: PAST_GAME } },
   'join-by-code': { token: 'tok-new', params: { code: INVITE } },
   'group-post-create': { token: 'tok-player', params: { id: GROUP } },
+  'home-game-matchmaker': { token: 'tok-player' },
 };
 
 /** Read a dotted path; `a[].b` means "b on every element of array a" (at least one element). */
@@ -355,7 +356,10 @@ export function scanHubCalls(source, prefix) {
   while ((m = re.exec(source))) {
     const open = source.indexOf('(', m.index);
     const text = callText(source, open);
-    const path = callPath(text);
+    // The Hub routes invite codes through a signed, rate-limited relay
+    // outside its wide Commander rewrite. Validate the upstream call using
+    // the same mapping as __tests__/home-games-hub-contract.test.mjs.
+    const path = callPath(text).replace(/^\/api\/commander-home-join\//, '/api/commander/home-games/join/');
     if (!path.startsWith(prefix)) continue;
     const method = (/\bmethod\s*:\s*['"`]([A-Z]+)['"`]/.exec(text) || [])[1] || 'GET';
     const stringified = /JSON\.stringify\(\s*\{/.exec(text);
@@ -441,6 +445,18 @@ describe('the contract covers every Commander Home Games route', () => {
     ]);
     expect(classifyCall(calls[1], 'x').kind).toBe('commander');
     expect(classifyCall({ path: '/api/commander/home-games/events/:param', method: 'PATCH' }, 'x').kind).toBe('missing');
+  });
+
+  it('recognizes both join relay callers and still rejects an unsupported method', () => {
+    const calls = scanHubCalls([
+      "fetch('/api/commander-home-join/'+encodeURIComponent(code), {method:'POST'})",
+      "fetch(`/api/commander-home-join/${encodeURIComponent(code)}`, { method: 'POST' })",
+      "fetch('/api/commander-home-join/ABC123', {method:'DELETE'})",
+    ].join('\n'), contract.hub_prefix);
+    expect(calls.map(c => classifyCall(c, 'caller').kind)).toEqual(['commander', 'commander', 'missing']);
+    for (const call of calls.slice(0, 2)) {
+      expect(classifyCall(call, 'caller').routes.map(route => route.id)).toEqual(['join-by-code']);
+    }
   });
 
   const hubDir = [process.env.WORLD_HUB_DIR, join(ROOT, '../smarter-poker-world-hub'), join(ROOT, '../../smarter-poker-world-hub')]

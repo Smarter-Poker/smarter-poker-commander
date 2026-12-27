@@ -832,28 +832,19 @@ export async function handlePost(req, res, staff, operation) {
       baseRow.receipt_previous_dealer = previousDealer;
     }
 
-    let insertResult = await getSupabase()
+    // commander_cash_transactions.type has never held chip_fill or table_credit. They are stored
+    // as the cash_out / add_on they are to the cage, paid in chips, and named by the prefix in
+    // notes, which normalizeRow and every report read back. Until 2026-12-27 the row was sent
+    // under its own name first, refused by the database, and then sent again like this.
+    if (isTableChipOp) {
+      baseRow.type = type === 'chip_fill' ? 'cash_out' : 'add_on';
+      baseRow.payment_method = 'chips';
+    }
+    const insertResult = await getSupabase()
       .from('commander_cash_transactions')
       .insert(baseRow)
       .select()
       .maybeSingle();
-
-    // Compatibility with live DB CHECK constraint on commander_cash_transactions.type:
-    // if chip_fill / table_credit violates CHECK (23514), persist under a constraint-safe
-    // type with payment_method='chips' and the structured [CHIP FILL]/[TABLE CREDIT] prefix
-    // so classifyCashTxType() and daily reconciliation classify it cleanly without failing.
-    if (insertResult.error && String(insertResult.error.code) === '23514' && isTableChipOp) {
-      const fallbackType = type === 'chip_fill' ? 'cash_out' : 'add_on';
-      insertResult = await getSupabase()
-        .from('commander_cash_transactions')
-        .insert({
-          ...baseRow,
-          type: fallbackType,
-          payment_method: 'chips',
-        })
-        .select()
-        .maybeSingle();
-    }
 
     if (insertResult.error || !insertResult.data) {
       await undoCompRedemption(getSupabase(), { venueId: venue_id, redemption, actor: actorStaff });

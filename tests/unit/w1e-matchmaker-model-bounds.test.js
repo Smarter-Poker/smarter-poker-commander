@@ -79,6 +79,19 @@ describe('GET /api/home-games/matchmaker (W1-E)', () => {
     ]);
   });
 
+  it('links an event to its real group even when the recommendation suggests another', async () => {
+    harness.db.tables.commander_home_games = [{
+      id: 'event', title: 'Open Night', status: 'scheduled', scheduled_date: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+      commander_home_groups: { id: 'real-group', name: 'Sunday', is_active: true, is_private: false },
+    }];
+    state.reply = JSON.stringify({ matches: [
+      { type: 'game', id: 'event', group_id: PRIVATE_GROUP, score: 90, reason: 'Nearby' },
+    ] });
+    const res = await get();
+    expect(res.body.data.matches).toMatchObject([{ id: 'event', type: 'game', group_id: 'real-group' }]);
+    expect(JSON.stringify(res.body)).not.toContain(PRIVATE_GROUP);
+  });
+
   it('restricted: an oversized filter is refused before the model call', async () => {
     const res = await get({ city: 'c'.repeat(500) });
     expect(res.statusCode).toBe(400);

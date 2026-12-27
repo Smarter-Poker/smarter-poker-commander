@@ -428,3 +428,52 @@ test('director press pack waits for a recorded winner and uses rebuy-inclusive t
   await expect(press).toContainText('$400 prize pool');
   await expect(press.getByText('Media Pack JSON')).toBeEnabled();
 });
+
+test('isolated field simulation at phone width', async ({page,context,baseURL})=>{
+  await room(context,baseURL);
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/commander/tournaments');
+  await page.getByRole('button',{name:'Tournament Simulation'}).click();
+  const panel = page.getByRole('region',{name:'Tournament Simulation'});
+  await panel.getByRole('spinbutton').fill('10000');
+  await panel.getByRole('button',{name:'Run Simulation'}).click();
+  await expect(panel).toContainText('12,000');
+  await expect(panel.getByText('Passed',{exact:true})).toHaveCount(7);
+  await panel.getByRole('spinbutton').fill('10001');
+  await expect(panel.getByRole('button',{name:'Run Simulation'})).toBeDisabled();
+  await expect(panel.getByText('Passed',{exact:true})).toHaveCount(0);
+});
+
+
+test('director operations distinguishes a missing dealer from an unreadable device feed and shows actual closeout', async ({ page, context, baseURL }) => {
+  await room(context,baseURL);
+  await page.setViewportSize({ width: 390, height: 844 });
+  let done = false;
+  await page.route('**/floor-view', route => route.fulfill({ json: { success: true, data: {
+    tournament: { ...event, status: done ? 'completed' : 'break' },
+    stats: { total_chips: 9400, issued_chips: 10000, players_remaining: done ? 0 : 1, payment_status_visible: true },
+    entries: done ? [
+      { entry_id:'a', status:'winner', payout_amount:2790, payout_paid:false },
+      { entry_id:'b', status:'eliminated', payout_amount:1830, payout_paid:true },
+    ] : [{ status:'active', table_number:3, seat_number:1, current_chips:9400 }],
+  } } }));
+  await page.route('**/dealers', route => route.fulfill({ json: { success:true, data:{ tournament:event, tables:[{ table_number:3, current_dealer:null }] } } }));
+  await page.route('**/readiness?**', route => route.fulfill({ status:503, json:{ success:false, error:'Offline' } }));
+  await page.route('**/reconciliation?**', route => route.fulfill({ json:{ success:true, data:{
+    tournament:event, balanced:false, variance:{ over_short:2790 }, discrepancies:[{code:'UNPAID_ITM_FINISHERS'}],
+  } } }));
+  await page.goto(base);
+  const panel = page.getByTestId('director-operations');
+  await expect(panel).toContainText('Need Dealer #3');
+  await expect(panel).toContainText('-600');
+  await expect(panel.getByRole('button',{name:/Table Tablets/})).toContainText('Not Verified');
+  done = true;
+  await panel.getByRole('button',{name:'Check Again'}).click();
+  await expect(panel).toContainText('Tournament Closeout');
+  await expect(panel).toContainText('1 Pending');
+  await expect(panel).toContainText('1 / 2 Paid');
+  await expect(panel).toContainText('Review Drawer');
+  await expect(panel).not.toContainText('Chip Reconciliation');
+  await panel.getByRole('button',{name:/Drawer Reconciliation/}).click();
+  await expect(page).toHaveURL(/reports\?tab=closeout/);
+});

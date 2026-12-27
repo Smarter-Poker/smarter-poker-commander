@@ -323,7 +323,7 @@ test.describe('Tournament Suite Wave 4-6 Interactive Hub & OBS Stream Overlays',
       tournament_id: tournament.id,
       recap: { players: 101, entries: 160, pool: 16000, places: 16, champion: 'Amanda J.', amount: 2790 },
       updates: photo ? [
-        ...Array.from({ length: 12 }, (_, n) => ({ id: 'old-' + n, headline: 'Story ' + n,
+        ...Array.from({ length: 22 }, (_, n) => ({ id: 'old-' + n, headline: 'Story ' + n,
           created_at: new Date(Date.UTC(2026, 0, 1, n)).toISOString() })),
         { id: 'photo', headline: 'Winner Photo', author_name: 'Floor Desk', created_at: '2026-01-02T00:00:00Z',
           body_markdown: 'Congratulations!\n\nFinal hand.', share_card_meta: {
@@ -349,10 +349,16 @@ test.describe('Tournament Suite Wave 4-6 Interactive Hub & OBS Stream Overlays',
     }
     await expect(lead.locator('time')).toHaveAttribute('datetime', '2026-01-02T00:00:00Z');
     await expect(lead.locator('p')).toHaveCount(2);
-    await expect(feed.locator('article').nth(12)).toContainText('Story 0');
+    await expect(feed).toContainText('Amanda J. wins Afternoon Deepstack');
+    await expect(feed.locator('article')).toHaveCount(20);
+    await feed.getByRole('button',{name:/Photo Gallery/}).click();
+    await expect(feed.locator('article')).toHaveCount(1);
+    await feed.getByRole('button',{name:'All Stories'}).click();
+    await feed.getByRole('button',{name:'Show Earlier Updates'}).click();
+    await expect(feed.locator('article').nth(22)).toContainText('Story 0');
     await expect(feed.locator('article').last()).toContainText('Maya Chen Scoops');
     await expect(feed.locator('article').last().locator('time')).toHaveCount(0);
-    await expect(feed.locator('article')).toHaveCount(14);
+    await expect(feed.locator('article')).toHaveCount(24);
     await page.locator('a[href="#standings"]').click();
     await expect(page.locator('#standings')).toBeInViewport();
     const finisherCard = page.getByTestId('public-finisher-card');

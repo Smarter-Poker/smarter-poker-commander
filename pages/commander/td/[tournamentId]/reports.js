@@ -310,6 +310,9 @@ export default function TDReports() {
     const router = useRouter();
     const { tournamentId } = router.query;
     const [tab, setTab] = useState('registration');
+    useEffect(() => {
+        if (router.query.tab === 'closeout' || router.query.tab === 'reconciliation') setTab(router.query.tab);
+    }, [router.query.tab]);
     const toolSwitches = useTournamentToolSwitches();
     const [loading, setLoading] = useState(true);
     const [reportData, setReportData] = useState(null);

@@ -1440,7 +1440,8 @@ for (const { mode, theme } of referenceThemeCases) {
       const tools = fullscreen.getByRole('button', { name: 'Tournament Tools', exact: true });
       await expect(tools).toBeVisible();
       await tools.click();
-      await expect(fullscreen.getByTestId('fullscreen-tag-moment-toggle')).toBeVisible();
+      await expect(fullscreen.getByTestId('fullscreen-tag-moment-toggle')).toHaveCount(0);
+      await expect(fullscreen.getByRole('button', { name: /tag moment|report hand/i })).toHaveCount(0);
       await expect(fullscreen.getByRole('button', { name: /^(Mute Sound|Turn Sound On)$/ })).toBeVisible();
       await expect(fullscreen.getByTestId('fullscreen-bag-photo-btn')).toBeVisible();
       const floorTools = fullscreen.getByTestId('fullscreen-w5-toggle');
@@ -1451,12 +1452,7 @@ for (const { mode, theme } of referenceThemeCases) {
       await floorTools.click();
       await expect(fullscreen.getByTestId('fullscreen-w5-chip-fill')).toHaveCount(0);
       if (!theme) {
-        await fullscreen.getByTestId('fullscreen-tag-moment-toggle').click();
-        await expect(fullscreen.getByTestId('fullscreen-feature-moment-strip')).toBeVisible();
-        await tools.click();
-        await fullscreen.getByTestId('fullscreen-tag-moment-toggle').click();
         await expect(fullscreen.getByTestId('fullscreen-feature-moment-strip')).toHaveCount(0);
-        await tools.click();
         await fullscreen.getByTestId('fullscreen-bag-photo-btn').click();
         await expect(fullscreen.getByRole('button', {name: 'Close Bag Photo Proof'})).toBeVisible();
         await fullscreen.getByRole('button', {name: 'Close Bag Photo Proof'}).click();

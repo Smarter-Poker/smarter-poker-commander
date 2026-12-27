@@ -135,9 +135,11 @@ describe('Club Commander <-> Poker Near Me Claim & Sync Bridge Laws', () => {
     expect(createSubSrc).toContain('create-subscription:poker_venues.unclaim');
     expect(createSubSrc).toContain('isOwnerReclaimingSameVenue');
 
-    // Home group social_pages lockstep sync with updated_at + error reporting + response flag
-    expect(homeGroupApiSrc).toContain("from('social_pages')");
-    expect(homeGroupApiSrc).toContain('is_public: !updated.is_private');
+    // The database trigger owns lockstep publication. Never add a delayed
+    // second mutation that bypasses its current active/visibility checks.
+    expect(homeGroupApiSrc).toContain('trg_sync_home_group_to_social_page');
+    expect(homeGroupApiSrc).not.toMatch(/from\('social_pages'\)\s*\.update/);
+    expect(homeGroupApiSrc).toContain("write.eq('updated_at', group.updated_at)");
     expect(homeGroupApiSrc).toContain('social_page_synced');
 
     // Distribution health API excludes test_batch, stale scheduled rows, and expired promos; UI renders all 3

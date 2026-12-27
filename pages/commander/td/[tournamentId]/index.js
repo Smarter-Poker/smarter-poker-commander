@@ -46,6 +46,7 @@ import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentM
 import { evaluateFloorCageExceptions } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCageRadarEntries';
 import { SatinPanel, SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+const DirectorOperations = dynamic(() => import('../../../../src/components/commander/td/DirectorOperations'), { ssr: false });
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 const TdQrActionBar = dynamic(() => import('../../../../src/components/commander/td/TdQrActionBar'), { ssr: false });
 const BlackoutCrashBinderPanel = dynamic(
@@ -1166,8 +1167,10 @@ export default function TDControlCenter() {
           </div>
         )}
 
+        <DirectorOperations floor={floor} navigateTo={navigateTo} router={router} refreshFloor={fetchFloor} />
+
         {/* ===== REAL-TIME FLOOR-VS-CAGE EXCEPTION RADAR ===== */}
-        {toolSwitches.isOn('exception_radar') && (
+        {toolSwitches.isOn('exception_radar') && stats.payment_status_visible === true && !floorCageRadar.healthy && (
         <div
           role="region"
           aria-label="Floor Vs Cage Exception Radar"
@@ -1195,7 +1198,7 @@ export default function TDControlCenter() {
                 {floorCageRadar.healthy ? 'All Clear' : `${floorCageRadar.totalCount} Exception${floorCageRadar.totalCount === 1 ? '' : 's'}`}
               </span>
             </div>
-            <SatinButton size="sm" onClick={() => navigateTo('reports')}>
+            <SatinButton size="sm" onClick={() => navigateTo('reports?tab=reconciliation')}>
               Open Reconciliation
             </SatinButton>
           </div>
@@ -1218,13 +1221,13 @@ export default function TDControlCenter() {
                 <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-[#EF4444]">
-                      {floorCageRadar.unpaidItm.length} Unpaid ITM Bust{floorCageRadar.unpaidItm.length === 1 ? '' : 's'}
+                      {floorCageRadar.unpaidItm.length} Pending Prize{floorCageRadar.unpaidItm.length === 1 ? '' : 's'}
                     </div>
                     <div className="text-[11px] text-[#A9BDD1] truncate">
                       {floorCageRadar.unpaidItm.slice(0, 2).map((u) => `${u.player_name} ($${u.payout_amount.toLocaleString()})`).join(', ')}
                     </div>
                   </div>
-                  <SatinButton size="sm" variant="primary" onClick={() => navigateTo('payouts')}>Pay</SatinButton>
+                  <SatinButton size="sm" variant="primary" onClick={() => navigateTo('results')}>Review</SatinButton>
                 </div>
               )}
               {floorCageRadar.zeroChipActive.length > 0 && (
