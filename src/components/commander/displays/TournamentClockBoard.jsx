@@ -1,4 +1,4 @@
-import { Component, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useSyncExternalStore, Component, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ContinuousClockTicker from './ContinuousClockTicker';
 import VenueBrandMark from './VenueBrandMark';
 import { announceSponsorShown } from '../../../lib/commander/sponsorAirtime';
@@ -179,7 +179,48 @@ export default function TournamentClockBoard({ layout, ...props }) {
   </ClockLayoutFallback>;
 }
 
-function ClockBoard({ countdown, level, status, statusDetail, totalEntries, playersRemaining,
+// Only the numeric leaves subscribe to the running clock. In particular a
+// second boundary must never rebuild either conveyor or the QR artwork.
+const noPulse = { subscribe: () => () => {}, read: () => null };
+function useClockSeconds(pulse) {
+  const source = pulse?.source || noPulse;
+  return useSyncExternalStore(source.subscribe, source.read, noPulse.read);
+}
+
+function BreakTime({ pulse, fallback }) {
+  const seconds = useClockSeconds(pulse);
+  return seconds == null || pulse.breakOffset == null ? fallback
+    : pulse.format(seconds + pulse.breakOffset);
+}
+
+function ClockDigits({ pulse, countdown, progress, onTimerClick, registration, breakActive, breakInline, nextBreak, tr }) {
+  const seconds = useClockSeconds(pulse);
+  if (seconds != null) {
+    countdown = pulse.format(seconds);
+    if (pulse.duration > 0) progress = 100 * (1 - seconds / pulse.duration);
+  }
+  const levelProgress = Math.max(0, Math.min(100, progress));
+  const timerText = String(countdown);
+  // Allocate room for the wide tabular digits and colons in longer times.
+  const timerWidth = [...timerText].reduce((width, char) => width + (char === ':' ? 0.35 : 0.62), 0);
+  const longTimer = timerText.length >= 5;
+  return <>
+    <div className={styles.timerWindow} style={longTimer ? { fontSize: `${87.5 / timerText.length}cqw` } : undefined}>
+      <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={longTimer ? { '--countdown-fit': `${100 / timerWidth}cqw` } : undefined} onClick={onTimerClick}>{countdown}</div>
+    </div>
+    {(registration || breakActive || breakInline) && <div className={styles.registration} style={breakInline ? { fontSize: '1.52cqw' } : undefined}>
+      {breakActive ? tr('Play Resumes In') + ' ' + countdown : <>
+        {registration && <><ClockStateIcon cue={clockRegistrationCue(registration)} />{registration}</>}
+        {breakInline && <span>{registration ? ' · ' : ''}{tr('Next Break')} <BreakTime pulse={pulse} fallback={nextBreak} /></span>}
+      </>}
+    </div>}
+    <div className={styles.progress} role="progressbar" aria-label="Level Progress" aria-valuenow={levelProgress}>
+      <span style={{ transform: `scaleX(${levelProgress / 100})` }} />
+    </div>
+  </>;
+}
+
+function ClockBoard({ pulse, countdown, level, status, statusDetail, totalEntries, playersRemaining,
   averageStack, totalChips, blinds, blindsTitle = 'Current Blinds', ante, nextRound, nextRoundTitle, registration, progress = 0,
   prizePool, payouts = [], mysteryRows = [], nextBreak, breakActive = false, colorUp, leaders = [], eliminationName, qr, onTimerClick,
   showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s, layout, facts, screen, bilingual = null }) {
@@ -226,11 +267,6 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
     };
   }, [hasQr]);
   const prizeAmount = money(prizePool);
-  const levelProgress = Math.max(0, Math.min(100, progress));
-  const timerText = String(countdown);
-  // Allocate room for the wide tabular digits and colons in longer times.
-  const timerWidth = [...timerText].reduce((width, char) => width + (char === ':' ? 0.35 : 0.62), 0);
-  const longTimer = timerText.length >= 5;
   const anteLabel = typeof ante === 'string' ? (/^BBA\s+/.test(ante) ? <><span>{tr('Big Blind Ante')}</span> {ante.replace(/^BBA\s+/, '')}</> : ante) : ante;
 
   // Everything a tile can read. The board's own props win over `facts`, and the
@@ -276,7 +312,8 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
       {showLabel && <span>{label}</span>}
       <strong style={prizeAmount.length > 12 ? { fontSize: `min(2.45cqw, ${36 / prizeAmount.length}cqw)` } : undefined}>{prizeAmount}</strong>
     </div>;
-    if (at.slim) return <div className={styles.compact + finish} key={id} {...frame}>{showLabel && <span>{label}</span>}<strong>{value}</strong>{colorUp && <small>{colorUp}</small>}</div>;
+    const displayValue = id === 'next_break' ? <BreakTime pulse={pulse} fallback={value} /> : value;
+    if (at.slim) return <div className={styles.compact + finish} key={id} {...frame}>{showLabel && <span>{label}</span>}<strong>{displayValue}</strong>{colorUp && <small>{colorUp}</small>}</div>;
     if (tile.form === 'payouts') {
       const combined = appendMystery && !look.label ? `${label} · ${tr('Mystery Bounties')}` : null;
       const headingStyle = combined ? { fontSize: `${fitEm(combined.toUpperCase(), 1.8, railEm)}cqw` } : undefined;
@@ -333,10 +370,10 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
     </section>;
     if (tile.form === 'leaders' || tile.form === 'ticker') return drawStrip(item, place);
     const text = String(value);
-    if (!custom) return <div className={styles.stat} key={id}><span>{label}</span><strong style={text.length > 9 ? { fontSize: `min(${32 / text.length}em, calc((100cqh - 2.28em) / 1.02))` } : undefined}>{text}</strong></div>;
+    if (!custom) return <div className={styles.stat} key={id}><span>{label}</span><strong style={text.length > 9 ? { fontSize: `min(${32 / text.length}em, calc((100cqh - 2.28em) / 1.02))` } : undefined}>{id === 'next_break' ? displayValue : text}</strong></div>;
     return <div className={styles.stat + finish} key={id} {...frame} style={place || undefined}>
       {showLabel && <span style={{ fontSize: `min(${fitEm(label, 1.9 * textBoost, railEm)}em, ${Math.round(28 * textBoost)}cqh)`, whiteSpace: 'nowrap' }}>{label}</span>}
-      <strong style={{ fontSize: `min(${fitEm(text, 5.65 * look.scale, railEm)}em, calc((100cqh - ${showLabel ? 'min(2.28em, 33.6cqh)' : '0em'}) / 1.02))`, whiteSpace: 'nowrap' }}>{text}</strong>
+      <strong style={{ fontSize: `min(${fitEm(text, 5.65 * look.scale, railEm)}em, calc((100cqh - ${showLabel ? 'min(2.28em, 33.6cqh)' : '0em'}) / 1.02))`, whiteSpace: 'nowrap' }}>{id === 'next_break' ? displayValue : text}</strong>
     </div>;
   };
 
@@ -384,18 +421,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
     <div className={styles.level}>{tr(`Level ${level}`)}</div>
     {status && <div className={styles.status}><ClockStateIcon cue={clockStatusCue(status)} />{status}</div>}
     {statusDetail && <div data-clock-pause-reason="1" style={{ fontSize: '1.35cqw', fontWeight: 700, color: '#F2F7FF', letterSpacing: '0.04em', opacity: 0.92, marginTop: '0.15em', textAlign: 'center' }}>{statusDetail}</div>}
-    <div className={styles.timerWindow} style={longTimer ? { fontSize: `${87.5 / timerText.length}cqw` } : undefined}>
-      <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={longTimer ? { '--countdown-fit': `${100 / timerWidth}cqw` } : undefined} onClick={onTimerClick}>{countdown}</div>
-    </div>
-    {(registration || breakActive || breakInline) && <div className={styles.registration} style={breakInline ? { fontSize: '1.52cqw' } : undefined}>
-      {breakActive ? tr('Play Resumes In') + ' ' + countdown : <>
-        {registration && <><ClockStateIcon cue={clockRegistrationCue(registration)} />{registration}</>}
-        {breakInline && <span>{registration ? ' · ' : ''}{tr('Next Break')} {nextBreak}</span>}
-      </>}
-    </div>}
-    <div className={styles.progress} role="progressbar" aria-label="Level Progress" aria-valuenow={levelProgress}>
-      <span style={{ transform: `scaleX(${levelProgress / 100})` }} />
-    </div>
+    <ClockDigits {...{ pulse, countdown, progress, onTimerClick, registration, breakActive, breakInline, nextBreak, tr }} />
   </div>;
   // On the grid the blinds may sit in a narrower cell than the default panel: their width is also capped by the cell.
   const blindsText = String(blinds);
