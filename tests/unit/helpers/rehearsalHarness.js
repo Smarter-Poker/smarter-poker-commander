@@ -110,8 +110,11 @@ export function installRebuyAddon(db) {
     if (replay) return { data: { replayed: true, entry: { ...entry }, transaction: replay }, error: null };
     if (!entry) return err('P0002', 'entry not found');
     if ((Number(entry.rebuy_count) || 0) >= (a.p_max_rebuys ?? 999)) return err('P0001', 'maximum rebuys reached');
+    const fee = Number(db.tables.commander_tournaments.find((t) => t.id === a.p_tournament_id).buyin_fee || 0);
+    if (txn) txn.rebuy_fee = fee;
     Object.assign(entry, {
       ...reseat(db, entry),
+      rebuy_fees: Number(entry.rebuy_fees || 0) + fee,
       current_chips: Number(a.p_chips),
       rebuy_count: (Number(entry.rebuy_count) || 0) + 1,
       finish_position: null,

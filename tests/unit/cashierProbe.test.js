@@ -140,7 +140,7 @@ function invokers(db, fail = {}) {
     if (stored && !fail.chargeTwice) return { status: 200, body: { success: true, data: { entry_id: entry.id, replayed: true } } };
     t.commander_cash_transactions.push({
       id: `cash-${kind}-${t.commander_cash_transactions.length + 1}`, venue_id: VENUE, tournament_id: body.tournament_id, type: 'buy_in',
-      amount: kind === 'rebuy' ? tour.rebuy_amount : tour.addon_amount, payment_method: 'cash', processed_by: STAFF,
+      amount: kind === 'rebuy' ? tour.rebuy_amount + tour.buyin_fee : tour.addon_amount, payment_method: 'cash', processed_by: STAFF,
       notes: `${fail.untaggedCharge ? '' : `${memberTagFor(MEMBER)} `}Tournament ${label}: Cage Probe (ID: ${entry.id})`,
       // fail.chargeTwice: a route that dropped the key, so the database could not replay it.
       voided_at: null, idempotency_key: stored ? null : body.idempotency_key, created_at: new Date().toISOString(),
@@ -866,7 +866,7 @@ describe('cashier probe: rebuy and add-on replays', () => {
     }
     expect(invoke.rebuy.mock.calls[0][1]).toMatchObject({ tournament_id: TOURNEY, entry_id: ENTRY });
     const rows = chargeRows(db);
-    expect(rows.map((r) => [r.amount, r.notes.startsWith(memberTagFor(MEMBER)), r.void_reason])).toEqual([[4, true, PROBE_VOID_REASON], [3, true, PROBE_VOID_REASON]]);
+    expect(rows.map((r) => [r.amount, r.notes.startsWith(memberTagFor(MEMBER)), r.void_reason])).toEqual([[5, true, PROBE_VOID_REASON], [3, true, PROBE_VOID_REASON]]);
     expect(money(db)).toEqual(clean);
     expect(report.steps.find((s) => s.name === 'rebuy_retry').detail).toMatch(/original charge/);
   });
