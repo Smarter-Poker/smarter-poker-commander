@@ -3,6 +3,7 @@
  * (2026-12-24). Most events had Rebuys off, so the Cashier's Rebuy key charged the
  * whole buy-in and nobody had seen that coming. Same rules as liveTournaments.js.
  */
+import { rebuyPrice } from './rebuyPrice';
 import { hasKnockoutPrize } from './liveTournaments';
 
 const dollars = (n) => `$${(Number(n) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
@@ -18,5 +19,5 @@ export function rebuySetupText(t) {
   const each = t.max_rebuys == null ? 'No Limit Per Player' : `${t.max_rebuys} Per Player`;
   const chips = Number(t.rebuy_chips) || Number(t.starting_chips) || 0;
   const after = canReenter ? ` Once Rebuys Are Used Or Closed, A New Entry Costs ${full}${until(t.late_registration_levels)}.` : '';
-  return `Rebuy ${dollars(t.rebuy_amount)} For ${chips.toLocaleString('en-US')} Chips${until(t.rebuy_end_level)}, ${each}.${after}`;
+  return `Rebuy ${dollars(rebuyPrice(t))} For ${chips.toLocaleString('en-US')} Chips${until(t.rebuy_end_level)}, ${each}.${after}`;
 }

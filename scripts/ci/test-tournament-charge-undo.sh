@@ -45,11 +45,16 @@ migration="$(ls supabase/migrations/*_commander_tournament_money_undo_and_room_p
 "${psql[@]}" -f "$migration"
 is "select $(sed -n '1s/^-- @live-proof: //p' "$migration")" t 'live proof'
 
+q 'ALTER TABLE commander_tournaments ADD rebuy_amount numeric DEFAULT 50, ADD addon_amount numeric DEFAULT 20; ALTER TABLE commander_tournament_entries ADD total_invested numeric'
+fee=supabase/migrations/20261227022500_commander_rebuy_house_fee.sql
+"${psql[@]}" -f "$fee"
+is "select $(sed -n '1s/^-- @live-proof: //p' "$fee")" t 'fee proof'
+q 'CREATE TRIGGER entry_investment_trigger BEFORE INSERT OR UPDATE ON commander_tournament_entries FOR EACH ROW EXECUTE FUNCTION public.calculate_entry_investment()'
 T=22222222-0000-4000-8000-000000000001
 S=99999999-0000-4000-8000-000000000001
 e() { printf '33333333-0000-4000-8000-%012d' "$1"; }
 bust() { q "select finish_position from public.commander_claim_finish_position('$1','$T')"; q "select pg_sleep(0.01)" >/dev/null; }
-rebuy() { q "select r->'entry'->>'table_number' from public.commander_txn_tournament_rebuy('$1','$T',8000,5,1,1,50,'P','$S','$2','cash',true) r"; }
+rebuy() { q "select r->'entry'->>'table_number' from public.commander_txn_tournament_rebuy('$1','$T',8000,5,1,1,70,'P','$S','$2','cash',true) r"; }
 addon() { q "select r->'entry'->>'current_chips' from public.commander_txn_tournament_addon('$1','$T',3000,1,20,'P','$S','$2','${3:-cash}') r"; }
 tx() { q "select id from commander_cash_transactions where idempotency_key='$1'"; }
 void() { q "select (r->>'undone')||' '||(r->>'kind') from public.commander_void_tournament_charge(1,'$(tx "$1")','$S','Wrong Player') r"; }
@@ -62,9 +67,14 @@ for n in 11 12 13 14 15 16; do q "insert into commander_tournament_entries (id,t
 # Out 5th, back in, voided: out 5th again, the chair free, the money gone.
 [[ "$(bust "$(e 11)")" = 6 && "$(bust "$(e 12)")" = 5 ]]
 [[ "$(rebuy "$(e 12)" r1)" = 2 ]]
+rebuy "$(e 12)" r1 >/dev/null
+is "select amount=70 and rebuy_fee=20 from commander_cash_transactions where idempotency_key='r1'" t 'gross charge exactly once'
+is "select total_invested=190 and rebuy_fees=20 and rebuy_count=1 from commander_tournament_entries where id='$(e 12)'" t 'investment on replay'
+refused "select public.commander_txn_tournament_rebuy('$(e 12)','$T',8000,5,1,1,50,'P','$S','short','cash',true)" 'Rebuy price changed'
 [[ "$(void r1)" = 'true rebuy' ]]
 [[ "$(at "$(e 12)")" = 'eliminated 5 0/0 0 0' ]] || { at "$(e 12)"; exit 1; }
 is "select (voided_at is not null)||' '||void_reason||' '||voided_by from commander_cash_transactions where idempotency_key='r1'" "true Wrong Player $S" 'voided once, with who and why'
+is "select total_invested=120 and rebuy_fees=0 from commander_tournament_entries where id='$(e 12)'" t 'fee reversed'
 refused "select public.commander_void_tournament_charge(1,'$(tx r1)','$S','again')" 'Already Voided'
 is "select rebuy_count from commander_tournament_entries where id='$(e 12)'" 0 'a second void takes nothing more'
 refused "select public.commander_void_tournament_charge(2,'$(tx r1)','$S','other room')" 'Not Found'
@@ -79,6 +89,8 @@ void r2 >/dev/null
 # An add-on after the rebuy goes back first; then its chips, its flag and its waiting receipt go too.
 rebuy "$(e 12)" r3 >/dev/null
 [[ "$(addon "$(e 12)" a1)" = 11000 ]]
+is "select amount=20 and rebuy_fee=0 from commander_cash_transactions where idempotency_key='a1'" t 'no fee on add-on'
+is "select total_invested=210 and rebuy_fees=20 from commander_tournament_entries where id='$(e 12)'" t 'one fee after add-on'
 q "insert into commander_print_jobs (venue_id,job_type,status,payload) values (1,'addon','queued',jsonb_build_object('transaction_id','$(tx a1)')),(1,'addon','queued','{\"transaction_id\":\"other\"}')"
 refused "select public.commander_void_tournament_charge(1,'$(tx r3)','$S','x')" 'Void The Add-On First'
 is "select voided_at is null from commander_cash_transactions where idempotency_key='r3'" t 'a refused void changes nothing'
@@ -121,4 +133,16 @@ is "select r::text from public.commander_receive_table_cash(1, array['$(tx b1)',
 is "select r->>'received' from public.commander_receive_table_cash(1, array['$(tx b1)']::uuid[], '$S') r" 0 'never twice'
 is "select drawer_id from commander_cash_transactions where idempotency_key='b1'" 88888888-0000-4000-8000-000000000001 'in the drawer'
 is "select r->>'received' from public.commander_receive_table_cash(2, array['$(tx b1)']::uuid[], '$S') r" 0 'not another room'
+# Simulate an older fee-free row on an entry that also takes a new rebuy.
+q "insert into commander_tournament_entries(id,tournament_id,player_name,status,current_chips,rebuy_count) values ('$(e 18)','$T','Mixed','active',1000,1);
+insert into commander_cash_transactions(venue_id,tournament_id,player_name,type,amount,payment_method,idempotency_key,notes) values (1,'$T','Mixed','buy_in',50,'cash','old','Tournament Rebuy: Mixed (ID: $(e 18))')"
+same="select public.commander_txn_tournament_rebuy('$(e 18)','$T',8000,5,1,1,70,'Mixed','$S','same','chips',false)"
+q "$same" >/dev/null & first=$!
+q "$same" >/dev/null & second=$!
+wait "$first"; wait "$second"
+is "select total_invested=240 and rebuy_fees=20 and rebuy_count=2 from commander_tournament_entries where id='$(e 18)'" t 'concurrent replay bills once'
+void old >/dev/null
+is "select total_invested=190 and rebuy_fees=20 and rebuy_count=1 from commander_tournament_entries where id='$(e 18)'" t 'legacy void preserves the new fee'
+q "update commander_tournaments set buyin_fee=0 where id='$T'; insert into commander_tournament_entries(id,tournament_id,player_name,status,current_chips) values ('$(e 17)','$T','Free','active',1000)"
+is "select (r->'transaction'->>'amount')::numeric=50 and (r->'entry'->>'rebuy_fees')::numeric=0 from public.commander_txn_tournament_rebuy('$(e 17)','$T',8000,5,1,1,50,'Free','$S','free','chips',false) r" t 'explicitly fee-free event'
 echo 'Passed tournament undo: rebuy, add-on, places, prizes, chairs, receipts, and table cash received once.'

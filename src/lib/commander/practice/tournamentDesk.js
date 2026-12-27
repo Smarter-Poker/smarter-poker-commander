@@ -1,4 +1,5 @@
 /** Practice tournaments at the cage: entries, rebuys, add-ons, payouts and satellite vouchers. */
+import { rebuyPrice } from '../rebuyPrice';
 import { roundMoney } from '../cageReport';
 import { extractSatelliteVoucherToken } from '../hardwareWedge';
 import { BUY_IN_PAYMENT_TEXT, buyInPaymentMethod, normalizeCashTxPaymentMethod } from '../paymentMethods';
@@ -116,7 +117,7 @@ export function tournamentDesk(room) {
   };
   const chargeAnswer = (t, e, row) => ({
     entry_id: e.id, player_name: e.player_name, rebuy_number: e.rebuy_count, chips_added: t.starting_chips, total_chips: e.current_chips,
-    cost: row.amount, payment_method: row.payment_method, status: e.status, seat_assignment: e.seat_number ? { table_number: e.table_number, seat_number: e.seat_number } : null,
+    cost: row.amount, rebuy_fee: row.rebuy_fee || 0, payment_method: row.payment_method, status: e.status, seat_assignment: e.seat_number ? { table_number: e.table_number, seat_number: e.seat_number } : null,
     is_alternate: e.status === 'alternate', receipt_queued: true,
   });
 
@@ -138,7 +139,7 @@ export function tournamentDesk(room) {
     }
     const stop = idStop(findMember(e.metadata.member_id), { type: 'buy_in', methods: [method], body, headers });
     if (stop.refused) return stopped(stop);
-    const row = write({ player_name: e.player_name, type: rebuy ? 'buy_in' : 'add_on', amount: rebuy ? t.rebuy_amount : t.addon_amount, payment_method: method, notes: tagged(`Tournament ${rebuy ? 'Rebuy' : 'Add-On'}: ${e.player_name} (ID: ${e.id})`, e.metadata.member_id), tournament_id: t.id });
+    const row = write({ player_name: e.player_name, type: rebuy ? 'buy_in' : 'add_on', rebuy_fee: rebuy ? t.buyin_fee : 0, amount: rebuy ? rebuyPrice(t) : t.addon_amount, payment_method: method, notes: tagged(`Tournament ${rebuy ? 'Rebuy' : 'Add-On'}: ${e.player_name} (ID: ${e.id})`, e.metadata.member_id), tournament_id: t.id });
     const before = { ...e };
     if (rebuy) {
       // A new stack in another chair, as the real rebuy gives (the practice room has one table).

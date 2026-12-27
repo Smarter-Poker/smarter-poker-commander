@@ -1,3 +1,4 @@
+import { recordedRebuyFees } from '../../../../src/lib/commander/tournamentMoney';
 /**
  * Tournament Payout API - Enhanced with Auto-Calculation & Live Override
  * GET /api/commander/tournaments/:id/payout - Get payouts (saved or auto-calc)
@@ -290,7 +291,7 @@ function entryBuyinCost(tournament, entry) {
   const addonAmt = Math.max(0, Number(tournament?.addon_amount) || 0);
   const rebuys = Math.max(0, Number(entry?.rebuy_count) || 0);
   const addons = entry?.addon_taken ? 1 : 0;
-  return buyin + fee + (rebuys * rebuyAmt) + (addons * addonAmt);
+  return buyin + fee + (Number(entry?.rebuy_fees) || 0) + (rebuys * rebuyAmt) + (addons * addonAmt);
 }
 
 // Effective prize pool: actual_prizepool (when set) wins, otherwise
@@ -692,7 +693,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
     // Effective pool: actual_prizepool wins; otherwise max(collected, guaranteed).
     const prizePool = effectivePrizePool(tournament, collectedPool);
     const overlay = Math.max(0, (Number(tournament.guaranteed_pool) || 0) - collectedPool);
-    const houseFees = initialEntries * buyinFee;
+    const houseFees = Math.round((initialEntries * buyinFee + recordedRebuyFees(entries)) * 100) / 100;
 
     const buildWave5GetContext = (payoutRows) => {
       const tSettings = (tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {};

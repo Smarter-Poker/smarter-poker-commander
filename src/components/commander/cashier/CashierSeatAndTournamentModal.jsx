@@ -1,3 +1,4 @@
+import { rebuyPrice } from '../../../lib/commander/rebuyPrice';
 import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
 /**
  * Tournament Registration at the cage: who, which live tournament, how they pay.
@@ -655,7 +656,7 @@ export default function CashierSeatAndTournamentModal({
       const saved = apiData(json);
       const seat = saved?.seat_assignment;
       const text = `${saved?.replayed ? 'Rebuy Was Already Recorded' : 'Rebuy Recorded'} For ${playerDisplayName}. ${rebuySeatText(saved)}`;
-      const amt = Number(saved?.cost ?? tournament.rebuy_amount) || 0;
+      const amt = Number(saved?.cost ?? rebuyPrice(tournament)) || 0;
       playScanTone('success');
       if (!saved?.replayed) {
         recordScanTelemetry({

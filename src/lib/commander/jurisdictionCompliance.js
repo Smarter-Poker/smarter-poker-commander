@@ -307,7 +307,7 @@ export function buildStatutoryInspectorPacket({
     const actualPoolCents = t.actual_prizepool != null && Number(t.actual_prizepool) > 0
       ? toCents(t.actual_prizepool)
       : Math.max(collectedPoolCents, guaranteedCents);
-    const accessFeeTotalCents = entryCount * feeCents;
+    const accessFeeTotalCents = entryCount * feeCents + rows.reduce((s, r) => s + toCents(r.rebuy_fees || 0), 0);
 
     totalPrizePoolCollectedCents += collectedPoolCents;
     totalPrizePoolCreditedCents += actualPoolCents;

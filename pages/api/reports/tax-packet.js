@@ -85,7 +85,7 @@ function resolveEntryBuyIn(entry) {
   const addonAmt = Math.max(0, Number(t.addon_amount) || 0);
   const rebuys = Math.max(0, Number(entry?.rebuy_count) || 0);
   const addons = entry?.addon_taken ? 1 : 0;
-  return roundMoney(buyin + fee + (rebuys * rebuyAmt) + (addons * addonAmt));
+  return roundMoney(buyin + fee + (Number(entry?.rebuy_fees) || 0) + (rebuys * rebuyAmt) + (addons * addonAmt));
 }
 
 function playerBucketKey(playerId, playerName) {
@@ -582,7 +582,7 @@ export default async function handler(req, res) {
             .from('commander_tournament_entries')
             .select(`
               id, tournament_id, player_id, player_name, status,
-              total_invested, rebuy_count, addon_taken,
+              total_invested, rebuy_count, rebuy_fees, addon_taken,
               payout_amount, payout_position, finish_position,
               paid_at, registered_at, created_at
             `)

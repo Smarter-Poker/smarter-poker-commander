@@ -2350,7 +2350,7 @@ export default function TournamentSettings() {
                         className="w-full px-2 py-2 bg-[#132A42] rounded-lg text-sm text-white text-center" />
                     </div>
                     <div>
-                      <label className="text-xs text-[#BDD0E2]">Cost ($)</label>
+                      <label className="text-xs text-[#BDD0E2]">Before Fee ($)</label>
                       <input type="number" value={rebuyCost} onChange={e => setRebuyCost(parseInt(e.target.value, 10) || 0)}
                         className="w-full px-2 py-2 bg-[#132A42] rounded-lg text-sm text-white text-center" />
                     </div>

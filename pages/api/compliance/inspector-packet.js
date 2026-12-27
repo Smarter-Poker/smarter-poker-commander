@@ -124,7 +124,7 @@ export default async function handler(req, res) {
       if (tIds.length > 0) {
         const entriesRes = await sb
           .from('commander_tournament_entries')
-          .select('id, tournament_id, status, rebuy_count, addon_taken')
+          .select('id, tournament_id, status, rebuy_count, rebuy_fees, addon_taken')
           .in('tournament_id', tIds)
           .limit(1000);
         if (!entriesRes.error && Array.isArray(entriesRes.data)) {

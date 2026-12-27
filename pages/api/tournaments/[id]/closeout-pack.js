@@ -1,3 +1,4 @@
+import { recordedRebuyFees } from '../../../../src/lib/commander/tournamentMoney';
 /**
  * End-Of-Tournament Closeout Pack API
  * GET /api/commander/tournaments/[id]/closeout-pack
@@ -158,10 +159,10 @@ export default async function handler(req, res) {
 
     const grossBuyins = money(
       totalEntries * (buyinAmount + buyinFee)
-      + totalRebuys * rebuyAmount
+      + totalRebuys * rebuyAmount + recordedRebuyFees(liveEntries)
       + totalAddons * addonAmount
     );
-    const fees = money(totalEntries * buyinFee);
+    const fees = money(totalEntries * buyinFee + recordedRebuyFees(liveEntries));
 
     const defaultDealerBonusCost = Math.max(
       0,

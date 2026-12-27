@@ -62,7 +62,7 @@ export function chargeSettingsProblems(kind, t) {
  */
 export function chargeCheck({ db, invoke, staff, config, memberTag, step, skip, booksNow, newId }) {
   const readSettings = async () => single(db.from('commander_tournaments')
-    .select('id, allows_rebuys, rebuy_amount, max_rebuys, rebuy_end_level, allows_addon, addon_amount')
+    .select('id, allows_rebuys, buyin_fee, rebuy_amount, max_rebuys, rebuy_end_level, allows_addon, addon_amount')
     .eq('id', config.tournamentId).maybeSingle());
   const readEntry = async (entryId) => single(db.from('commander_tournament_entries')
     .select('id, status, rebuy_count, addon_taken, table_number, seat_number, current_chips').eq('id', entryId).maybeSingle());
@@ -191,7 +191,7 @@ export function chargeCheck({ db, invoke, staff, config, memberTag, step, skip, 
     let rebuy = null;
     let sent = { ok: false };
     let twice = false;
-    const rebuyAmount = Number(t?.rebuy_amount);
+    const rebuyAmount = Math.round((Number(t?.rebuy_amount) + Number(t?.buyin_fee ?? 0)) * 100) / 100;
     if (!rebuyProblems.length) {
       rebuy = charge('rebuy', entryId, rebuyAmount);
       sent = await step('rebuy', async () => { before = seatOf(await readEntry(entryId)); return rebuy.send(); });

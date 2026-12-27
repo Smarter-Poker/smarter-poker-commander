@@ -1,3 +1,4 @@
+import { recordedRebuyFees } from '../../../../src/lib/commander/tournamentMoney';
 /**
  * Per-Tournament Cash Drawer Reconciliation
  * GET /api/commander/tournaments/:id/reconciliation
@@ -235,7 +236,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   // ── Entries ──────────────────────────────────────────────────────────────
   const BASE_ENTRY_COLUMNS = `
     id, player_id, player_name, status, registration_method, payment_method,
-    cashier_staff_id, rebuy_count, addon_taken, total_invested,
+    cashier_staff_id, rebuy_count, rebuy_fees, addon_taken, total_invested,
     finish_position, payout_amount, payout_position, payout_status, paid_at,
     bounties_collected, registered_at, eliminated_at, metadata,
     profiles (id, display_name, city, state, country)`;
@@ -298,7 +299,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const expectedBuyins = money(live.reduce((s, e) => s + entryMoneyDue(e, tournament), 0));
   const paidEntryCount = live.filter(e => entryMoneyDue(e, tournament) > 0).length;
   const expectedDealerBonus = money(live.reduce((s, e) => s + dealerBonusFiled(e), 0));
-  const expectedRebuys = money(totalRebuys * rebuyAmount);
+  const expectedRebuys = money(totalRebuys * rebuyAmount + recordedRebuyFees(live));
   const expectedAddons = money(totalAddons * addonAmount);
   const expectedInTotal = money(expectedBuyins + expectedRebuys + expectedAddons + expectedDealerBonus);
   const listedInTotal = money(listedBuyins + expectedRebuys + expectedAddons);
@@ -307,7 +308,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const counts = prizePoolCounts(live);
   const collectedPool = money(collectedPrizePool(tournament, counts));
   const bountyPool = money(collectedBountyPool(tournament, counts));
-  const houseFees = money(totalEntries * buyinFee);
+  const houseFees = money(totalEntries * buyinFee + recordedRebuyFees(live));
   const prizePool = money(effectivePrizePool(tournament, collectedPool));
   const overlay = money(Math.max(0, (Number(tournament.guaranteed_pool) || 0) - collectedPool));
 
@@ -555,7 +556,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       const storedInvested = Number(e.total_invested);
       const buyinCost = Number.isFinite(storedInvested) && storedInvested > 0
         ? money(storedInvested)
-        : money(buyinAmount + buyinFee + (Number(e.rebuy_count) || 0) * rebuyAmount + (e.addon_taken ? addonAmount : 0));
+        : money(buyinAmount + buyinFee + (Number(e.rebuy_count) || 0) * rebuyAmount + (Number(e.rebuy_fees) || 0) + (e.addon_taken ? addonAmount : 0));
       const netProfit = money(gross - buyinCost);
       return {
         entry_id: e.id,
@@ -825,7 +826,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       const storedInv = Number(e.total_invested);
       const buyinBasis = Number.isFinite(storedInv) && storedInv > 0
         ? money(storedInv)
-        : money(buyinAmount + buyinFee + (Number(e.rebuy_count) || 0) * rebuyAmount + (e.addon_taken ? addonAmount : 0));
+        : money(buyinAmount + buyinFee + (Number(e.rebuy_count) || 0) * rebuyAmount + (Number(e.rebuy_fees) || 0) + (e.addon_taken ? addonAmount : 0));
       const recipients = Array.isArray(e?.metadata?.tax_split_recipients) && e.metadata.tax_split_recipients.length > 0
         ? e.metadata.tax_split_recipients
         : [{ name: nameOf(e), pct: 100, tin_provided: e?.metadata?.tin_provided !== false, role: 'player' }];
@@ -871,7 +872,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       },
       expected_in: {
         buyins: { count: totalEntries, unit: money(buyinAmount + buyinFee), amount: expectedBuyins, listed: listedBuyins },
-        rebuys: { count: totalRebuys, unit: money(rebuyAmount), amount: expectedRebuys },
+        rebuys: { count: totalRebuys, unit: money(rebuyAmount), fees: recordedRebuyFees(live), amount: expectedRebuys },
         addons: { count: totalAddons, unit: money(addonAmount), amount: expectedAddons },
         dealer_bonus: expectedDealerBonus,
         total: expectedInTotal
