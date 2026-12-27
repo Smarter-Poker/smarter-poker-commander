@@ -28,6 +28,7 @@ import { fallbackPlayerAvatar, resolvePlayerAvatar } from '../../src/lib/command
 
 const SeatActionDrawer = dynamic(() => import('../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });
 const AddTableModal = dynamic(() => import('../../src/components/commander/tables/AddTableModal'), { ssr: false });
+const BatchProvisionTablesModal = dynamic(() => import('../../src/components/commander/tables/BatchProvisionTablesModal'), { ssr: false });
 const BulkTimeCreditModal = dynamic(() => import('../../src/components/commander/tables/BulkTimeCreditModal'), { ssr: false });
 const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
 // Hosts TableMaintenanceModal, TableHistoryPanel, TableRuleTagsDrawer, LoadError, filters, idle grid & online reconcile banner.
@@ -123,6 +124,7 @@ export default function CommanderTablesPage() {
   const [selectedTableId, setSelectedTableId] = useState(null);
   const [seatDrawer, setSeatDrawer] = useState(null); // { tableId, seatNumber }
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showBatchProvisionModal, setShowBatchProvisionModal] = useState(false);
   const [showBulkCreditModal, setShowBulkCreditModal] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [maintenanceTable, setMaintenanceTable] = useState(null);
@@ -662,6 +664,14 @@ export default function CommanderTablesPage() {
                 )}
               </div>
               <SatinButton
+                variant="secondary"
+                data-testid="open-batch-provision-tables-btn"
+                onClick={() => setShowBatchProvisionModal(true)}
+                style={{ gap: '6px', padding: '0 14px', minHeight: 44, color: '#F2F7FF', fontWeight: 600, fontSize: '13px' }}
+              >
+                Batch Provision Tables
+              </SatinButton>
+              <SatinButton
                 variant="primary"
                 onClick={() => setShowAddModal(true)}
                 style={{ gap: '6px', padding: '0 16px', minHeight: 44, fontWeight: 600, fontSize: '14px' }}
@@ -1131,6 +1141,21 @@ export default function CommanderTablesPage() {
               fetchTables();
               broadcastChange('tables');
             }}
+          />
+        )}
+
+        {/* Lazy-Loaded 1-Click Batch Table Provisioning Modal */}
+        {showBatchProvisionModal && (
+          <BatchProvisionTablesModal
+            open={showBatchProvisionModal}
+            venueId={venueId}
+            existingTables={tables}
+            onClose={() => setShowBatchProvisionModal(false)}
+            onProvisioned={async () => {
+              broadcastChange('tables');
+              await fetchTables();
+            }}
+            onToast={(t) => setToast(t)}
           />
         )}
 
