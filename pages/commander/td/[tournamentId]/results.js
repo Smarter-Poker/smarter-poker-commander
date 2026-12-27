@@ -61,6 +61,10 @@ const Wave6TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave6TdOperationsPanels'),
     { ssr: false }
 );
+const TdMediaFeedComposerPanel = dynamic(
+    () => import('../../../../src/components/commander/td/TdMediaFeedComposerPanel'),
+    { ssr: false }
+);
 
 const TdLeagueContextStrip = dynamic(
     () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
@@ -778,6 +782,39 @@ export default function TDResults() {
         }
     };
 
+    const exportGpiOrCardPlayerCsv = async (format = 'gpi_csv') => {
+        if (!tournamentId) return;
+        const isCardPlayer = format === 'cardplayer_csv';
+        const label = isCardPlayer ? 'CardPlayer POY CSV' : 'GPI CSV';
+        setExportOpen(false);
+        setBusy(true);
+        try {
+            const res = await commanderFetch(
+                `/api/commander/exports/gpi-poy?tournament_id=${encodeURIComponent(tournamentId)}&format=${encodeURIComponent(format)}`
+            );
+            if (!res.ok) {
+                const json = await readJson(res);
+                setToast({ type: 'error', text: extractError(json, `Failed To Export ${label}.`) });
+                return;
+            }
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = isCardPlayer ? `cardplayer_poy_${tournamentId}.csv` : `gpi_${tournamentId}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+            setToast({ type: 'success', text: `${label} Downloaded.` });
+        } catch (err) {
+            console.warn('GPI/CardPlayer export error:', err);
+            setToast({ type: 'error', text: `Failed To Export ${label}.` });
+        } finally {
+            setBusy(false);
+        }
+    };
+
     const downloadPacket = async (format, filename) => {
         if (!tournamentId) return;
         setExportOpen(false);
@@ -1070,6 +1107,22 @@ export default function TDResults() {
                             <Scale className="w-4 h-4 text-[#F2F7FF]" /> Export Hendon Mob CSV
                         </SatinButton>
                         <SatinButton variant="secondary"
+                            type="button"
+                            onClick={() => exportGpiOrCardPlayerCsv('gpi_csv')}
+                            disabled={busy}
+                            className="min-h-[44px] px-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
+                        >
+                            <Download className="w-4 h-4 text-[#F2F7FF]" /> Export GPI CSV
+                        </SatinButton>
+                        <SatinButton variant="secondary"
+                            type="button"
+                            onClick={() => exportGpiOrCardPlayerCsv('cardplayer_csv')}
+                            disabled={busy}
+                            className="min-h-[44px] px-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
+                        >
+                            <Download className="w-4 h-4 text-[#F2F7FF]" /> Export CardPlayer POY CSV
+                        </SatinButton>
+                        <SatinButton variant="secondary"
                             onClick={() => downloadPacket('csv', `results_${tournamentId}.csv`)}
                             disabled={busy}
                             className="min-h-[44px] px-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
@@ -1276,6 +1329,17 @@ export default function TDResults() {
                                 </div>
                             ))}
                         </div>
+                    </div>
+
+                    {/* Phase 4: Live Media Feed Composer, Winner SVG Card Studio & Satisfaction Pulse Summary */}
+                    <div className="no-print">
+                        <TdMediaFeedComposerPanel
+                            tournamentId={tournamentId}
+                            tournament={tournament}
+                            venueName={tournament?.venue_name || 'Poker Room'}
+                            entries={liveEntries}
+                            onNotify={setToast}
+                        />
                     </div>
 
                     {/* Wave 4: Post-Event Structure Auto-Tuner Debrief */}
@@ -1485,6 +1549,20 @@ export default function TDResults() {
                                 title="Export Hendon Mob CSV"
                                 subtitle="Official Hendon Mob Tournament Database Import Format"
                                 onClick={exportHendonMobCSV}
+                                disabled={busy}
+                            />
+                            <ExportOption
+                                icon={Download}
+                                title="Export GPI CSV"
+                                subtitle="Global Poker Index Official Results Format With Self-Exclusion Redaction"
+                                onClick={() => exportGpiOrCardPlayerCsv('gpi_csv')}
+                                disabled={busy}
+                            />
+                            <ExportOption
+                                icon={Download}
+                                title="Export CardPlayer POY CSV"
+                                subtitle="CardPlayer Player Of The Year Official Results Format"
+                                onClick={() => exportGpiOrCardPlayerCsv('cardplayer_csv')}
                                 disabled={busy}
                             />
                             <ExportOption

@@ -28,6 +28,7 @@ import {
   MonitorSmartphone,
   Play,
   UserCheck,
+  Zap,
 } from 'lucide-react';
 import InlineStyle from '../shared/InlineStyle';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -130,6 +131,7 @@ export default function PushStringPanel({
   const lastGood = useLastGoodData();
   const [actionError, setActionError] = useState(null);
   const [statusNote, setStatusNote] = useState(null);
+  const [bombPotTriggerAlert, setBombPotTriggerAlert] = useState(null);
   const [breakTableMinutes, setBreakTableMinutes] = useState(DEFAULT_BREAK_TABLE_MINUTES);
   const [markingTableId, setMarkingTableId] = useState(null);
 
@@ -354,6 +356,11 @@ export default function PushStringPanel({
       if (pushedAt) {
         setLastPushAt(pushedAt);
         dueAlertCycleRef.current = null;
+      }
+      if (payload.bomb_pot_trigger?.triggered) {
+        setBombPotTriggerAlert(payload.bomb_pot_trigger);
+      } else {
+        setBombPotTriggerAlert(null);
       }
 
       finishFloorOperation(venueId, 'push');
@@ -581,14 +588,16 @@ export default function PushStringPanel({
               · {intervalMinutes} Min Down Complete - Ready To Advance String
             </span>
           </div>
-          <button
+          <SatinButton
             type="button"
+            variant="primary"
+            size="sm"
             onClick={handleAdvanceClick}
             disabled={!canAdvance}
-            className="min-h-[44px] rounded-lg bg-[#1054AE] px-3 py-1 text-xs font-extrabold text-white hover:bg-[#1054AE] disabled:opacity-50"
+            className="min-h-[44px] rounded-lg bg-[#1054AE] px-3 py-1 text-xs font-extrabold text-white"
           >
             Advance Now
-          </button>
+          </SatinButton>
         </div>
       )}
 
@@ -610,14 +619,16 @@ export default function PushStringPanel({
               {item.label}
             </Link>
           ) : (
-            <button
+            <SatinButton
               key={item.label}
               type="button"
+              variant="secondary"
+              size="sm"
               onClick={() => fetchString()}
-              className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1054AE] bg-[#040D18] px-3 text-xs font-bold text-[#F2F7FF] hover:bg-[#132A42]"
+              className="inline-flex min-h-[44px] items-center rounded-lg px-3 text-xs font-bold text-[#F2F7FF]"
             >
               {item.label}
-            </button>
+            </SatinButton>
           )))}
         </div>
       )}
@@ -625,6 +636,33 @@ export default function PushStringPanel({
         <div className="mt-3 rounded-xl border border-[#1054AE] bg-[#040D18] px-3.5 py-2 text-xs font-semibold text-[#F2F7FF]">
           {statusNote}
         </div>
+      )}
+      {bombPotTriggerAlert?.triggered && (
+        <SatinPanel
+          depth="raised"
+          role="status"
+          data-testid="push-string-bomb-pot-banner"
+          className="mt-3 rounded-xl border border-[#1054AE] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2 text-xs font-extrabold text-[#F2F7FF]">
+            <Zap className="w-4 h-4 shrink-0 text-[#F2F7FF]" />
+            <span>
+              {bombPotTriggerAlert.announcement ||
+                `Bomb Pot Triggered: $${asNumber(bombPotTriggerAlert.ante_dollars, 5)} Ante · ${
+                  bombPotTriggerAlert.is_double_board ? 'Double Board' : 'Single Board'
+                } ${String(bombPotTriggerAlert.game_variant || 'PLO').replace(/_/g, ' ').toUpperCase()}`}
+            </span>
+          </div>
+          <SatinButton
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setBombPotTriggerAlert(null)}
+            className="min-h-[44px] px-3 text-xs font-bold"
+          >
+            Dismiss
+          </SatinButton>
+        </SatinPanel>
       )}
 
       <FloorDataStatus lastGood={lastGood} onRetry={() => fetchString()} />

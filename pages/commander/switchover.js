@@ -224,7 +224,7 @@ export default function CompetitorSwitchoverPage() {
 
   return (
     <CommanderLayout title="1-Click Switchover Wizard | Commander" backHref="/commander/member-import">
-      <CobaltWorkspace section="members">
+      <CobaltWorkspace section="reports">
         <SEOHead
           title="Commander - 1-Click Competitor Switchover"
           description="1-Click PokerAtlas, Bravo Poker Live, And CasinoTrack Room Switchover Wizard."

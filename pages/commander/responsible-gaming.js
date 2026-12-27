@@ -209,6 +209,7 @@ export default function ResponsibleGaming() {
 
   const isSuperAdmin = staff && ['super_admin', 'platform_admin'].includes(String(staff.role || '').toLowerCase());
   const isManager = staff && ['owner', 'manager', 'super_admin', 'platform_admin'].includes(String(staff.role || '').toLowerCase());
+  const canOpenSarVault = Boolean(staff && ['owner', 'manager'].includes(String(staff.role || '').trim().toLowerCase()));
 
   useEffect(() => {
     if (!toast) return;
@@ -897,6 +898,18 @@ export default function ResponsibleGaming() {
           status={loading ? 'Syncing Registry...' : `${summary.active_exclusions} Active ${Number(summary.active_exclusions) === 1 ? 'Exclusion' : 'Exclusions'}`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
+          {canOpenSarVault && (
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => router.push('/commander/sar-vault')}
+              data-testid="rg-confidential-sar-vault-link"
+              className="min-h-[44px] px-3.5 text-sm font-semibold inline-flex items-center gap-1.5"
+            >
+              <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+              Confidential SAR Vault
+            </SatinButton>
+          )}
           <SatinButton
             variant="primary"
             size="sm"

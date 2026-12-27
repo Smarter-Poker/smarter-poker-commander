@@ -14,7 +14,7 @@ import {
   DEVICE_CREDENTIAL_HEADER,
   getDeviceCredential,
   clearDeviceCredential,
-} from './deviceCredentialClient';
+} from './tabletCredentialClient';
 
 export const PING_FRESH_WINDOW_MS = 90 * 1000;
 export const PING_AUTO_CLEAR_MS = 20 * 1000;

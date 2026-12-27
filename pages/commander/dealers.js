@@ -1081,6 +1081,16 @@ export default function DealersPage() {
               <DollarSign className="w-4 h-4" />
               Toke Pool
             </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => router.push('/commander/dealer-portal')}
+              data-testid="dealers-open-portal-btn"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-[#F2F7FF] text-sm font-semibold"
+            >
+              <Clock className="w-4 h-4" />
+              Dealer Portal
+            </SatinButton>
             <Link
               href="/commander/dealer-rotation"
               className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg bg-[#0A1829] border border-[#2A4560] text-[#F2F7FF] hover:border-[#1054AE] text-sm font-semibold"

@@ -39,10 +39,46 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
   try {
-    if (req.method !== 'POST') {
-      res.setHeader('Allow', ['POST']);
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      res.setHeader('Allow', ['GET', 'POST']);
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
+
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
+      if (denyUnlessRole(res, staff, MANAGER_ROLES, 'View LAN Contingency Relay Batches')) return;
+
+      const venueId = Number(req.query?.venue_id ?? staff.venue_id);
+      if (!Number.isInteger(venueId) || venueId <= 0) {
+        return res.status(400).json({ success: false, error: 'Valid Positive venue_id Is Required' });
+      }
+      if (denyCrossVenue(res, staff, { venue_id: venueId }, 'LAN Contingency Relay Batches')) return;
+
+      const limit = Math.min(100, Math.max(1, Math.trunc(Number(req.query?.limit) || 25)));
+      const sb = getSupabase();
+      const { data: batches, error: listErr } = await sb
+        .from('commander_lan_relay_batches')
+        .select('id, venue_id, batch_id, relay_node_id, outage_started_at, replayed_at, event_count, applied_count, conflict_count, manifest_sha256, events_digest, replayed_by_staff_id, created_at')
+        .eq('venue_id', venueId)
+        .order('replayed_at', { ascending: false })
+        .limit(limit);
+
+      if (listErr) {
+        return res.status(500).json({ success: false, error: 'Could Not Load LAN Contingency Relay Batches' });
+      }
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          venue_id: venueId,
+          batches: batches || [],
+        },
+      });
+    }
+
     if (!applyRateLimit(req, res, LIMITS.write)) return;
 
     const staff = await guardStaff(req, res);

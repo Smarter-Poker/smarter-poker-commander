@@ -558,6 +558,35 @@ export default function ExportsHub() {
     }
   };
 
+  const exportGpiOrCardPlayer = async (tournamentId, fmt = 'gpi_csv') => {
+    if (downloadingTournamentKey) return;
+    const isCardPlayer = fmt === 'cardplayer_csv';
+    const lockKey = `${tournamentId}:${fmt}`;
+    setDownloadingTournamentKey(lockKey);
+    try {
+      const res = await commanderFetch(
+        `/api/commander/exports/gpi-poy?tournament_id=${encodeURIComponent(tournamentId)}&format=${encodeURIComponent(fmt)}`
+      );
+      if (!res.ok) {
+        const json = await readJson(res);
+        setMessage({ type: 'error', text: extractErrorMsg(json, `Export Failed (${res.status})`) });
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = isCardPlayer ? `cardplayer_poy_${tournamentId}.csv` : `gpi_${tournamentId}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setMessage({ type: 'success', text: 'Export Downloaded' });
+    } catch {
+      setMessage({ type: 'error', text: 'Network Error' });
+    } finally {
+      setDownloadingTournamentKey(null);
+    }
+  };
+
   const handleAccountingExport = async (provider) => {
     if (!venueId || exportingAccounting) return;
     setExportingAccounting(provider);
@@ -1125,6 +1154,8 @@ export default function ExportsHub() {
                     const prizePool = Number(t.actual_prizepool) || Number(t.guaranteed_pool) || 0;
                     const csvBusy = downloadingTournamentKey === `${t.id}:csv`;
                     const jsonBusy = downloadingTournamentKey === `${t.id}:json`;
+                    const gpiBusy = downloadingTournamentKey === `${t.id}:gpi_csv`;
+                    const cpBusy = downloadingTournamentKey === `${t.id}:cardplayer_csv`;
                     return (
                       <div key={t.id} className={styles.row} data-hendon-row={t.id}>
                         <ExportArt art="tournaments" small />
@@ -1136,7 +1167,7 @@ export default function ExportsHub() {
                             {prizePool > 0 ? ` • $${prizePool.toLocaleString()} Pool` : ''}
                           </p>
                         </div>
-                        <div className={styles.rowActions}>
+                        <div className={`${styles.rowActions} flex-wrap`}>
                           <SatinButton
                             variant="primary"
                             size="sm"
@@ -1158,6 +1189,28 @@ export default function ExportsHub() {
                           >
                             {jsonBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                             JSON
+                          </SatinButton>
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => exportGpiOrCardPlayer(t.id, 'gpi_csv')}
+                            disabled={Boolean(downloadingTournamentKey)}
+                            aria-label={`Download ${t.name}`}
+                            className="min-h-[44px] px-3 text-sm font-semibold flex items-center gap-1.5"
+                          >
+                            {gpiBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                            Export GPI CSV
+                          </SatinButton>
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => exportGpiOrCardPlayer(t.id, 'cardplayer_csv')}
+                            disabled={Boolean(downloadingTournamentKey)}
+                            aria-label={`Download ${t.name}`}
+                            className="min-h-[44px] px-3 text-sm font-semibold flex items-center gap-1.5"
+                          >
+                            {cpBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                            Export CardPlayer POY CSV
                           </SatinButton>
                         </div>
                       </div>

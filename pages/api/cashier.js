@@ -57,6 +57,23 @@ import { openCageDownRow } from '../../src/lib/commander/cashier/cageDownGuards.
 import { readTableCash } from '../../src/lib/commander/cashierFloor';
 import { broadcastTableSync } from '../../src/lib/commander/tableTabletAuth';
 import { gateCashierRowOnExpiredId } from '../../src/lib/commander/expiredIdStop';
+import {
+  classifyCashTxType,
+  gateCashierOfacPayout,
+  gateCashierReentryRatholeBuyIn,
+  normalizeCashierRow as normalizeRow,
+  readCashierIdempotencyKey,
+  recordCashierDepartureRathole,
+  storedCashierIdempotencyKey,
+  summarizeCashierDay,
+} from '../../src/lib/commander/cashier/cashierComplianceAndRatholeGates';
+
+export {
+  classifyCashTxType,
+  readCashierIdempotencyKey,
+  storedCashierIdempotencyKey,
+  summarizeCashierDay,
+};
 
 const { guardStaff } = commanderAuth;
 
@@ -101,28 +118,6 @@ function getSupabase() {
   return _supabase;
 }
 
-// Idempotency (2026-12-09). Every cashier write carries a client key
-// (X-Idempotency-Key header, or idempotency_key in the body). The key is
-// stored room-scoped in commander_cash_transactions.idempotency_key, which has
-// a partial unique index (20260728180053_commander_money_idempotency_keys), so
-// the database itself refuses a second row for the same key: a double tap, a
-// network retry or an offline-queue replay records one transaction. A repeat
-// with the same key returns the original row; a key reused for a different
-// transaction is refused.
-const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_.:-]{8,200}$/;
-
-export function readCashierIdempotencyKey(req) {
-  const raw = req?.headers?.['x-idempotency-key'] ?? req?.headers?.['idempotency-key'] ?? req?.body?.idempotency_key;
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  return IDEMPOTENCY_KEY_PATTERN.test(trimmed) ? trimmed : null;
-}
-
-export function storedCashierIdempotencyKey(venueId, clientKey) {
-  return `cashier:${venueId}:${clientKey}`;
-}
-
 function isUniqueViolation(error) {
   return Boolean(error) && String(error.code) === '23505';
 }
@@ -140,11 +135,7 @@ export const VALID_TYPES = [
   'void',
 ];
 
-// Upper bound on a single cashier transaction (column is numeric(10,2)).
 const MAX_TXN_AMOUNT = 1000000;
-// Text a cashier types (CMD-H, 2026-12-10): stored on every ledger row and
-// shown on the cage, ledger and day-close screens; bounded like the other
-// cage routes.
 export const MAX_PLAYER_NAME_LENGTH = 120;
 export const MAX_NOTES_LENGTH = 500;
 
@@ -152,39 +143,6 @@ function roundMoney(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return 0;
   return Math.round((n + Number.EPSILON) * 100) / 100;
-}
-
-/**
- * Resolve semantic transaction type, supporting both native chip_fill / table_credit
- * rows and legacy CHECK-constraint fallback rows tagged with [CHIP FILL] / [TABLE CREDIT].
- */
-export function classifyCashTxType(tx) {
-  if (!tx) return 'buy_in';
-  if (tx.type === 'chip_fill' || tx.type === 'table_credit') return tx.type;
-  const notes = String(tx.notes || '');
-  if (notes.startsWith('[CHIP FILL]')) return 'chip_fill';
-  if (notes.startsWith('[TABLE CREDIT]')) return 'table_credit';
-  if (notes.startsWith(PROMO_PAYOUT_PREFIX)) return 'promo_payout';
-  return tx.type || 'buy_in';
-}
-
-function normalizeRow(tx) {
-  const effectiveType = classifyCashTxType(tx);
-  return {
-    ...tx,
-    type: effectiveType,
-    effective_type: effectiveType,
-  };
-}
-
-/**
- * The Cashier page's day summary from raw ledger rows, exactly as GET builds
- * it (normalizeRow, then buildDailySummary). The nightly cage reconciliation
- * (src/lib/commander/cageReconciliationCheck.js) uses it so the Cashier leg is
- * the screen's own number, not a copy of its arithmetic.
- */
-export function summarizeCashierDay(rawTransactions) {
-  return buildDailySummary((rawTransactions || []).map(normalizeRow));
 }
 
 export { DEFAULT_PAYOUT_DUAL_CUSTODY_THRESHOLD, resolvePayoutDualCustodyThreshold };
@@ -591,6 +549,11 @@ export async function handlePost(req, res, staff, operation) {
       return res.status(400).json({ success: false, error: 'Amount Must Be Greater Than Zero' });
     }
 
+    if (await gateCashierOfacPayout(getSupabase(), res, {
+      type, cageDown, parsedAmount, venueId: venue_id, playerName: player_name,
+      memberId: normalizeMemberId(suppliedMemberId), userId: req.body?.user_id, actorStaff, reqBody: req.body,
+    })) return;
+
     const postApprovalMeta = {};
     if (isTableChipOp && await refuseWithoutDualCustody(res, {
       venueId: venue_id, amount: parsedAmount, actorStaff, terminalStaff: staff, req, approvalOut: postApprovalMeta,
@@ -701,6 +664,10 @@ export async function handlePost(req, res, staff, operation) {
     if (idGate.refuse) return res.status(idGate.refuse.status).json(idGate.refuse.body);
     baseRow.notes = idGate.notes;
     const cageDownIdFlag = idGate.flag;
+
+    if (await gateCashierReentryRatholeBuyIn(getSupabase(), res, {
+      type, cageDown, venueId: venue_id, linkedMemberId, reqBody: req.body, parsedAmount, actorStaff,
+    })) return;
 
     if (membershipSale) {
       const { member_id, plan_id, operation_id, promo_code, apply_credit } = req.body || {};
@@ -892,6 +859,11 @@ export async function handlePost(req, res, staff, operation) {
     }
 
     const saved = normalizeRow(insertResult.data);
+
+    await recordCashierDepartureRathole(getSupabase(), {
+      type, cageDown, parsedAmount, venueId: venue_id, linkedMemberId,
+      reqBody: req.body, playerName: player_name, tableNumber: baseRow.table_number,
+    });
 
     // Audit log
     await logAction({ action: `cashier_${type}`, category: 'cashier' }, {

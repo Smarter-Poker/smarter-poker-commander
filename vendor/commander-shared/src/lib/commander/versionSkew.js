@@ -227,6 +227,107 @@ export function extractVerifiedHealthVersion(
   return null;
 }
 
+/**
+ * Keep common staff bundles independent of the full TV geometry module.
+ * Browser fullscreen and windowed Silk TV stages retain their document:
+ * reloading discards the gesture needed to restore browser fullscreen.
+ * Native and installed standalone kiosks own their window and may refresh.
+ */
+export function shouldPreserveTvDocument(doc, win) {
+  if (!doc || !win) return false;
+  const ua = win.navigator?.userAgent;
+  if (win.__COMMANDER_NATIVE_TV_KIOSK__ === true || /CommanderTvKiosk\//i.test(ua)) return false;
+  const browserFullscreen = doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement;
+  try {
+    const installedMode = '(display-mode: standalone)' + (browserFullscreen ? '' : ', (display-mode: fullscreen)');
+    if (win.navigator?.standalone || win.matchMedia?.(installedMode)?.matches) return false;
+  } catch { /* Restricted display-mode API: retain browser checks. */ }
+  return Boolean(
+    browserFullscreen ||
+      (doc.querySelector?.('[data-tv-stage-viewport]') &&
+        !doc.querySelector?.('[data-tv-pairing-screen]') &&
+        /Silk\/|\bAFT[A-Z0-9]+\b|Fire ?TV/i.test(ua)),
+  );
+}
+
+/**
+ * Install global chunk-error + periodic visibility version-skew recovery in the browser.
+ * Safe no-op during SSR. Returns a cleanup function for React `useEffect`.
+ */
+export function installVersionSkewRecovery({
+  currentVersion,
+  pollIntervalMs = 5 * 60 * 1000,
+  disablePolling = false,
+} = {}) {
+  if (typeof window === 'undefined') return () => {};
+
+  const attemptReload = () => {
+    if (shouldPreserveTvDocument(document, window)) return false;
+    return triggerSafeReload(window.sessionStorage, () => window.location.reload());
+  };
+
+  const recoverMissingFile = async () => {
+    if (window.navigator?.onLine === false) return;
+    try {
+      await fetch(COMMANDER_HEALTH_PATH, { cache: 'no-store' });
+    } catch {
+      return;
+    }
+    attemptReload();
+  };
+  const onError = (event) => {
+    if (isChunkLoadError(event?.error || event?.message)) return recoverMissingFile();
+    return undefined;
+  };
+  const onRejection = (event) => {
+    if (isChunkLoadError(event?.reason)) return recoverMissingFile();
+    return undefined;
+  };
+
+  let timer = null;
+  const checkServerVersion = async () => {
+    if (!currentVersion || currentVersion === 'local' || currentVersion === 'dev') return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (window.__commanderTvReloadOwner > 0) return;
+    if (shouldPreserveTvDocument(document, window)) return;
+    try {
+      const res = await fetch(COMMANDER_HEALTH_PATH, { cache: 'no-store' });
+      if (!res || !res.ok) return;
+      const body = await res.json().catch(() => null);
+      const serverVersion = extractVerifiedHealthVersion(res, body, COMMANDER_SERVICE_NAME);
+      if (isVersionSkewed(currentVersion, serverVersion)) {
+        attemptReload();
+      }
+    } catch {
+      // Transient offline / network blip: never reload while offline.
+    }
+  };
+
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'visible') {
+      checkServerVersion();
+    }
+  };
+
+  window.addEventListener('error', onError);
+  window.addEventListener('unhandledrejection', onRejection);
+  if (!disablePolling) {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    if (currentVersion && currentVersion !== 'local' && currentVersion !== 'dev' && pollIntervalMs > 0) {
+      timer = window.setInterval(checkServerVersion, pollIntervalMs);
+    }
+  }
+
+  return () => {
+    window.removeEventListener('error', onError);
+    window.removeEventListener('unhandledrejection', onRejection);
+    if (!disablePolling) {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
+    if (timer) window.clearInterval(timer);
+  };
+}
+
 export default {
   VERSION_HEADER,
   COMMANDER_HEALTH_PATH,
@@ -239,4 +340,6 @@ export default {
   triggerSafeReload,
   extractResponseVersion,
   extractVerifiedHealthVersion,
+  shouldPreserveTvDocument,
+  installVersionSkewRecovery,
 };

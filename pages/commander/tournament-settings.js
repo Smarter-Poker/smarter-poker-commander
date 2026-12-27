@@ -61,6 +61,10 @@ const Wave5GovernanceModals = dynamic(
     () => import('../../src/components/commander/tournaments/Wave5GovernanceModals'),
     { ssr: false }
 );
+const SeriesOverlaySimulatorPanel = dynamic(
+    () => import('../../src/components/commander/tournaments/SeriesOverlaySimulatorPanel'),
+    { ssr: false }
+);
 
 const DEFAULT_CUSTOM_BLINDS = [
     { level: 1, small_blind: 100, big_blind: 200, ante: 200, duration: 20 },
@@ -1691,6 +1695,13 @@ export default function TournamentSettingsPage() {
                             </div>
                         </div>
                     </details>
+
+                    {/* Phase 4: Interactive Series Overlay Risk Simulator (P10 / P50 / P90) */}
+                    <SeriesOverlaySimulatorPanel
+                        venueId={venue?.id}
+                        tournaments={parentEvents}
+                        onNotify={setToast}
+                    />
 
                     {/* Per-room on/off switches for the Wave 3 tournament tools */}
                     <TournamentToolsPanel />

@@ -58,6 +58,83 @@ export default async function handler(req, res) {
     const sb = getSupabase();
 
     if (req.method === 'GET') {
+      const rsvpToken = typeof req.query?.rsvp_token === 'string' ? req.query.rsvp_token.trim() : '';
+      const queryLineupId = typeof req.query?.lineup_id === 'string' ? req.query.lineup_id.trim() : '';
+      const querySeatEntryId = typeof req.query?.seat_entry_id === 'string' ? req.query.seat_entry_id.trim() : '';
+
+      // Token-authenticated PII-safe player VIP RSVP invitation preview (BEFORE guardStaff)
+      if (rsvpToken && queryLineupId && querySeatEntryId) {
+        const { data: lineup, error: findErr } = await sb
+          .from('commander_feature_lineups')
+          .select('id, venue_id, title, table_number, game_type, stakes, min_buyin_cents, min_hours_commitment, scheduled_start, stream_delay_minutes, status, roster')
+          .eq('id', queryLineupId)
+          .maybeSingle();
+
+        if (findErr) throw findErr;
+        if (!lineup) {
+          return res.status(404).json({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Feature Lineup Not Found' },
+          });
+        }
+
+        const verifyLineupRsvpToken = verifyFeatureLineupRsvpToken;
+        const tokenCheck = verifyLineupRsvpToken({
+          token: rsvpToken,
+          lineupId: lineup.id,
+          seatEntryId: querySeatEntryId,
+          venueId: lineup.venue_id,
+        });
+        if (!tokenCheck.valid) {
+          return res.status(401).json({
+            success: false,
+            error: { code: tokenCheck.reason, message: 'Invalid Or Expired Feature-Lineup RSVP Token' },
+          });
+        }
+
+        const normalizedRoster = normalizeFeatureLineupRoster(lineup.roster || []);
+        const inviteeEntry = normalizedRoster.find((r) => String(r.seat_entry_id) === querySeatEntryId);
+        if (!inviteeEntry) {
+          return res.status(404).json({
+            success: false,
+            error: { code: 'SEAT_ENTRY_NOT_FOUND', message: 'Player Entry Not Found On Feature Lineup' },
+          });
+        }
+
+        const { data: venueRow, error: venueErr } = await sb
+          .from('poker_venues')
+          .select('id, name')
+          .eq('id', lineup.venue_id)
+          .maybeSingle();
+        if (venueErr) {
+          console.warn('[api/streaming/feature-lineups] venue lookup warning:', venueErr.message || venueErr);
+        }
+
+        return res.status(200).json({
+          success: true,
+          data: {
+            lineup_id: lineup.id,
+            title: lineup.title,
+            venue_id: lineup.venue_id,
+            venue_name: venueRow?.name || 'Club Commander',
+            game_type: lineup.game_type,
+            stakes: lineup.stakes,
+            min_buyin_cents: lineup.min_buyin_cents,
+            min_hours_commitment: lineup.min_hours_commitment,
+            scheduled_start: lineup.scheduled_start,
+            stream_delay_minutes: lineup.stream_delay_minutes,
+            status: lineup.status,
+            invitee: {
+              seat_entry_id: inviteeEntry.seat_entry_id,
+              player_name: inviteeEntry.player_name,
+              role: inviteeEntry.role,
+              rsvp_status: inviteeEntry.rsvp_status,
+              reserved_seat_number: inviteeEntry.role === 'main' ? (inviteeEntry.seat_number ?? null) : null,
+            },
+          },
+        });
+      }
+
       const staff = await guardStaff(req, res);
       if (!staff) return;
       if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Feature-Table Curated Lineups')) return;
@@ -80,10 +157,27 @@ export default async function handler(req, res) {
 
       if (readErr) throw readErr;
 
-      const lineups = (Array.isArray(rows) ? rows : []).map((row) => ({
-        ...row,
-        seat_lock: buildFeatureTableSeatLockState(row),
-      }));
+      const lineups = (Array.isArray(rows) ? rows : []).map((row) => {
+        const rsvpTokens = {};
+        for (const entry of Array.isArray(row.roster) ? row.roster : []) {
+          if (entry?.seat_entry_id) {
+            try {
+              rsvpTokens[entry.seat_entry_id] = mintFeatureLineupRsvpToken({
+                lineupId: row.id,
+                seatEntryId: entry.seat_entry_id,
+                venueId: row.venue_id,
+              });
+            } catch {
+              /* secret optional in isolated test environments */
+            }
+          }
+        }
+        return {
+          ...row,
+          rsvp_tokens: rsvpTokens,
+          seat_lock: buildFeatureTableSeatLockState(row),
+        };
+      });
 
       return res.status(200).json({
         success: true,

@@ -8,7 +8,8 @@
  *   3. Player Chip Vault (Safety Box Deposit, Withdraw, Close & Custody Receipt Print)
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { ShieldAlert, Calculator, Vault, X, CheckCircle2, AlertTriangle } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { ShieldAlert, Calculator, Vault, Package, X, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts } from '../../../lib/commander/moneyAttempt';
@@ -25,8 +26,12 @@ import { CHIP_DENOMINATIONS, BILL_DENOMINATIONS, calculateDenominationTotal, eva
 import CageTitle31Tab from './CageTitle31Tab';
 import CageDenominationCounterTab from './CageDenominationCounterTab';
 import CagePlayerChipVaultTab from './CagePlayerChipVaultTab';
-import { SatinDialog } from '../shared/Satin';
+import { SatinButton, SatinDialog } from '../shared/Satin';
 import dlg from './CashierDialogs.module.css';
+
+const AbandonedChipBagsPanel = dynamic(() => import('./AbandonedChipBagsPanel'), { ssr: false });
+const PhysicalSafeLockersPanel = dynamic(() => import('./PhysicalSafeLockersPanel'), { ssr: false });
+const CounterfeitSerialRadarBanner = dynamic(() => import('./CounterfeitSerialRadarBanner'), { ssr: false });
 
 // Outside the component: closing the drawer after a lost answer keeps the key.
 const boxAttempts = createMoneyAttempts(() => `box_${generateCashierUuid()}`);
@@ -43,6 +48,7 @@ export default function CageComplianceDrawer({
 }) {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [notice, setNotice] = useState(null);
+  const [showCounterfeitQuickReport, setShowCounterfeitQuickReport] = useState(false);
 
   // Tab 1: Title 31 Compliance
   const [t31Loading, setT31Loading] = useState(false);
@@ -644,7 +650,7 @@ export default function CageComplianceDrawer({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="px-4 py-2.5 bg-[#0A1829] border-b border-[#2A4560] grid grid-cols-3 gap-2">
+        <div className="px-4 py-2.5 bg-[#0A1829] border-b border-[#2A4560] grid grid-cols-2 sm:grid-cols-4 gap-2">
           {[
             {
               id: 'title31',
@@ -665,6 +671,12 @@ export default function CageComplianceDrawer({
               Icon: Vault,
               badge: activeBoxes.length,
               badgeTone: 'bg-[#1054AE] text-white',
+            },
+            {
+              id: 'custody',
+              label: 'Seal Bags & Lockers',
+              Icon: Package,
+              badge: 0,
             },
           ].map(({ id, label, Icon, badge, badgeTone }) => {
             const isActive = activeTab === id;
@@ -757,6 +769,31 @@ export default function CageComplianceDrawer({
               displayedBoxes={displayedBoxes}
             />
 
+          )}
+
+          {/* === TAB 4: SEAL BAGS, SAFE LOCKERS & COUNTERFEIT QUICK-REPORT === */}
+          {activeTab === 'custody' && venueId && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
+                <div className="text-xs">
+                  <div className="font-bold text-[#F2F7FF]">Counterfeit Bill Serial Quick-Report &amp; Sister-Club Flash</div>
+                  <div className="text-[#BDD0E2]">Check Or Broadcast Rejected Federal Reserve Bill Serial Prefixes Without Leaving The Cage.</div>
+                </div>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setShowCounterfeitQuickReport((v) => !v)}
+                  className="min-h-[44px] px-3.5 text-xs font-semibold"
+                >
+                  {showCounterfeitQuickReport ? 'Hide Counterfeit Console' : 'Counterfeit Bill Quick-Report'}
+                </SatinButton>
+              </div>
+              {showCounterfeitQuickReport && (
+                <CounterfeitSerialRadarBanner venueId={venueId} allowReportWhenEmpty={true} />
+              )}
+              <AbandonedChipBagsPanel venueId={venueId} />
+              <PhysicalSafeLockersPanel venueId={venueId} />
+            </div>
           )}
         </div>
     </SatinDialog>

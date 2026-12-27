@@ -75,6 +75,14 @@ const Wave4TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
     { ssr: false }
 );
+const TournamentStakingPanel = dynamic(
+    () => import('../../../../src/components/commander/td/TournamentStakingPanel'),
+    { ssr: false }
+);
+const ArenaSatelliteBridgePanel = dynamic(
+    () => import('../../../../src/components/commander/td/ArenaSatelliteBridgePanel'),
+    { ssr: false }
+);
 
 const AUTO_PRINT_STORAGE_KEY = 'commander_td_auto_print_ticket';
 
@@ -1974,6 +1982,31 @@ export default function TDRegisterPlayer() {
                         venueId={venueId || tournament?.venue_id}
                         dealerBonusCost={tournament?.settings?.dealer_bonus?.enabled && includeDealerBonus ? Number(tournament.settings.dealer_bonus.cost || 0) : 0}
                         onChangeWave4Checkout={setWave4Checkout}
+                    />
+                </div>
+
+                {/* Phase 4: Online-To-Live Club Arena Satellite Bridge Desk (SAT-ARENA-*) */}
+                <div style={{ marginTop: 12, marginBottom: 12 }}>
+                    <ArenaSatelliteBridgePanel
+                        venueId={venueId || tournament?.venue_id}
+                        tournamentId={tournamentId}
+                        tournament={tournament}
+                        selectedPlayer={selectedPlayer}
+                        onRedeemed={() => {
+                            broadcastChange('tournaments');
+                            broadcastChange('tables');
+                            fetchTournament();
+                        }}
+                        onNotify={setMessage}
+                    />
+                </div>
+
+                {/* Phase 4: Pre-Lock Tournament Staking & Form 5754 Desk */}
+                <div style={{ marginTop: 12, marginBottom: 12 }}>
+                    <TournamentStakingPanel
+                        tournamentId={tournamentId}
+                        entries={entries}
+                        onNotify={setMessage}
                     />
                 </div>
 

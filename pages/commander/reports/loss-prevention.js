@@ -1,5 +1,5 @@
 /**
- * Visual FinCEN Title 31 & Cashier Loss-Prevention Dashboard (Phase 2 — Item #2)
+ * Visual FinCEN Title 31 & Cashier Loss-Prevention Dashboard (Phase 2 - Item #2)
  * /commander/reports/loss-prevention
  *
  * 7/14/30-day rolling window radar for:
@@ -49,6 +49,10 @@ const PhysicalSafeLockersPanel = dynamic(
   () => import('../../../src/components/commander/cashier/PhysicalSafeLockersPanel'),
   { ssr: false }
 );
+const AbandonedChipBagsPanel = dynamic(
+  () => import('../../../src/components/commander/cashier/AbandonedChipBagsPanel'),
+  { ssr: false }
+);
 const CounterfeitSerialRadarBanner = dynamic(
   () => import('../../../src/components/commander/cashier/CounterfeitSerialRadarBanner'),
   { ssr: false }
@@ -73,6 +77,7 @@ export default function LossPreventionReportPage() {
   const [venueId, setVenueId] = useState(null);
   const [staffRole, setStaffRole] = useState('');
   const [downloadingFormat, setDownloadingFormat] = useState('');
+  const [showCounterfeitConsole, setShowCounterfeitConsole] = useState(true);
 
   useEffect(() => {
     try {
@@ -315,7 +320,7 @@ export default function LossPreventionReportPage() {
                   <RadarMetric
                     label="$8K Structuring Watch"
                     value={String(structuringList.length)}
-                    sub="$8,000–$9,999 Or >= 3 Splits"
+                    sub="$8,000-$9,999 Or >= 3 Splits"
                     danger={structuringList.length > 0}
                   />
                   <RadarMetric
@@ -389,7 +394,7 @@ export default function LossPreventionReportPage() {
                         $8,000 Near-Threshold Structuring Watch ({structuringList.length})
                       </h2>
                       <p className="text-xs text-[#BDD0E2]">
-                        Rolling 24-Hour Currency Between $8,000–$9,999.99 Or 3+ Split Transactions Totaling $6,000+.
+                        Rolling 24-Hour Currency Between $8,000-$9,999.99 Or 3+ Split Transactions Totaling $6,000+.
                       </p>
                     </div>
                     {structuringList.length === 0 ? (
@@ -605,13 +610,32 @@ export default function LossPreventionReportPage() {
 
                 {/* 7. Cage Counterfeit Bill Serial-Prefix & Sister-Club Flash Radar */}
                 {(report?.venue_id || venueId) && (
-                  <CounterfeitSerialRadarBanner
-                    venueId={report?.venue_id || venueId}
-                    allowReportWhenEmpty={true}
-                  />
+                  <div className="space-y-2">
+                    <div className="flex justify-end">
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setShowCounterfeitConsole((v) => !v)}
+                        className="min-h-[44px] px-3 text-xs font-semibold"
+                      >
+                        {showCounterfeitConsole ? 'Hide Counterfeit Quick-Report' : 'Counterfeit Bill Quick-Report'}
+                      </SatinButton>
+                    </div>
+                    {showCounterfeitConsole && (
+                      <CounterfeitSerialRadarBanner
+                        venueId={report?.venue_id || venueId}
+                        allowReportWhenEmpty={true}
+                      />
+                    )}
+                  </div>
                 )}
 
-                {/* 8. Physical Numbered Safe-Deposit & Chip Lockers Dual-Key Custody */}
+                {/* 8. Abandoned Table-Chip Seal-Bag & Lost-Property Custody */}
+                {(report?.venue_id || venueId) && (
+                  <AbandonedChipBagsPanel venueId={report?.venue_id || venueId} />
+                )}
+
+                {/* 9. Physical Numbered Safe-Deposit & Chip Lockers Dual-Key Custody */}
                 {(report?.venue_id || venueId) && (
                   <PhysicalSafeLockersPanel venueId={report?.venue_id || venueId} />
                 )}

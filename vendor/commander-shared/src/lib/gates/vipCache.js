@@ -1,27 +1,27 @@
 /**
- * VIP CACHE — offline-degraded fallback ONLY
+ * VIP CACHE - a display hint, nothing more
  * ═══════════════════════════════════════════════════════════════════════════
  * SECURITY MODEL (read this before using any export here)
  *
  * localStorage is fully writable from devtools. Nothing in this file is, or
- * can be, an authorization decision. Before 2026-08-05 checkFeatureAccess()
- * read localStorage['sp-vip-status'] BEFORE any network call and returned
- * hasAccess:true on a bare string match — so `localStorage.setItem(
- * 'sp-vip-status','true')` granted every premium feature on the platform,
- * permanently, with no server round-trip at all.
+ * can be, an authorization decision.
  *
- * The rule now is: the server answer always wins when the server is
- * reachable. The cache is consulted ONLY after every server path has already
- * failed, and anything it grants is flagged `degraded: true` so callers can
- * tell a verified entitlement from an unverified one.
+ *   - Before 2026-08-05 checkFeatureAccess() read localStorage['sp-vip-status']
+ *     BEFORE any network call and returned hasAccess:true on a string match.
+ *   - From 2026-08-05 to 2026-12-22 the cache was an "offline fallback": it
+ *     granted access (flagged `degraded`) once every server path had failed,
+ *     and a proof younger than five minutes skipped the server call entirely.
+ *     Both still let a value on the device open a gate: write the proof, or
+ *     write the proof and block the request.
  *
- * That preserves the original anti-lockout intent (a paying VIP must never be
- * paywalled because their connection dropped) without letting the cache act
- * as a free VIP switch while the network is up.
+ * The rule since 2026-12-22: only a server answer grants access. This cache may
+ * be read to DRAW something a moment early (a badge, a menu row) while the
+ * server answer is on its way. It must never be read by code that decides
+ * whether a feature opens. When the server cannot be reached the answer is
+ * "unknown": the screen offers Try Again, which is neither a paywall for a
+ * paying member nor a free pass for anybody else.
  *
- * Entitlements that cost money or mint diamonds MUST be enforced server-side
- * regardless of anything here. See pages/api/bankroll/*, pages/api/poker/
- * player-notes.js and pages/api/store/* for the server-side checks.
+ * Pinned in World Hub by __tests__/no-gate-grants-from-the-device.law.test.mjs.
  * ═══════════════════════════════════════════════════════════════════════════
  */
 
@@ -31,7 +31,7 @@ export const VIP_CACHE_KEY = 'sp-vip-status';
 /** Structured, user-bound, expiring cache written only after server verification. */
 export const VIP_PROOF_KEY = 'sp-vip-proof';
 
-/** How long a verified VIP answer stays usable as an offline fallback. */
+/** How long a verified VIP answer stays usable as a display hint. */
 export const VIP_PROOF_TTL_MS = 24 * 60 * 60 * 1000;
 
 function hasStorage() {
@@ -41,7 +41,7 @@ function hasStorage() {
 /**
  * Record a SERVER-VERIFIED VIP answer.
  * Call this only with a value that came back from the database or from
- * /api/vip/check-status — never from another cache read.
+ * /api/vip/check-status - never from another cache read.
  *
  * @param {string} userId
  * @param {boolean} isVip
@@ -66,8 +66,9 @@ export function writeVipProof(userId, isVip) {
 }
 
 /**
- * Read the fallback proof. Returns true ONLY for a non-expired entry bound to
- * this exact user. Callers must treat a true result as degraded/unverified.
+ * Read the display hint. Returns true ONLY for a non-expired entry bound to
+ * this exact user. DISPLAY ONLY: a true result is unverified and must never
+ * open a feature, skip a charge or stand in for the server's answer.
  *
  * @param {string} userId
  * @returns {boolean}

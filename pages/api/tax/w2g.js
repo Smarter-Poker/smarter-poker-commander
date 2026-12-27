@@ -21,6 +21,7 @@ import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 import { logAudit } from '../../../src/lib/commander/audit';
 import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
+import { enforceRealtimeOfacPayoutGate } from '../../../src/lib/commander/fincenSarAndOfac';
 import {
   W2G_DELIVERY_METHODS,
   extractW2gDeliveryTag,
@@ -419,6 +420,32 @@ async function createManualTaxEvent(req, res, staff) {
     return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Winner Name Is Required' } });
   }
 
+  let resolvedOfacName = safePlayerName;
+  if (gross >= 10000 && !resolvedOfacName && player_id) {
+    const { data: profRow, error: profErr } = await getSupabase()
+      .from('profiles')
+      .select('display_name, full_name')
+      .eq('id', player_id)
+      .maybeSingle();
+    if (profErr) console.warn('[tax/w2g] OFAC profile lookup warning:', profErr.message || profErr);
+    resolvedOfacName = profRow?.full_name || profRow?.display_name || '';
+  }
+
+  if (gross >= 10000) {
+    const ofacGate = await enforceRealtimeOfacPayoutGate(getSupabase(), {
+      venueId: resolvedVenueId,
+      fullName: resolvedOfacName,
+      amountDollars: gross,
+      playerId: player_id || null,
+      actorStaff: staff,
+      reqBody: req.body,
+      sourceContext: 'w2g_create_event',
+    });
+    if (!ofacGate.allowed) {
+      return res.status(ofacGate.status).json(ofacGate.body);
+    }
+  }
+
   const safeType = ALLOWED_EVENT_TYPES.includes(event_type) ? event_type : 'other';
   const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), resolvedVenueId);
   const safeDate = isDateKey(String(event_date || ''))
@@ -572,6 +599,20 @@ async function generateW2G(req, res, staff, { reprint = false } = {}) {
     }
 
     const grossAmount = parseFloat(event.gross_amount) || 0;
+    if (!reprint && grossAmount >= 10000) {
+      const ofacGate = await enforceRealtimeOfacPayoutGate(getSupabase(), {
+        venueId: event.venue_id,
+        fullName: playerName,
+        amountDollars: grossAmount,
+        playerId: event.player_id || null,
+        actorStaff: staff,
+        reqBody: req.body,
+        sourceContext: 'w2g_generate',
+      });
+      if (!ofacGate.allowed) {
+        return res.status(ofacGate.status).json(ofacGate.body);
+      }
+    }
     const buyIn = parseFloat(event.buy_in || 0) || 0;
     const storedNet = event.net_amount === null || event.net_amount === undefined
       ? null

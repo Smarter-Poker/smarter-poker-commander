@@ -5,10 +5,10 @@
  * Mounted via `next/dynamic(..., { ssr: false })` in `pages/commander/td/[tournamentId]/payouts.js`.
  * Records verified backer basis-point packages (`1..10000` bps) prior to registration lock,
  * computes penny-exact Cage payout shares, and assesses per-recipient IRS Form 5754 / W-2G
- * reportability (`>$5,000` net of proportional buy-in) + 24% backup withholding when TIN is missing.
+ * reportability (`>=$5,000` net of proportional buy-in) + 24% backup withholding when TIN is missing.
  */
 import { useState, useEffect, useCallback } from 'react';
-import { Handshake, ChevronDown, ChevronUp, Lock, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { Handshake, ChevronDown, ChevronUp, Lock, ShieldCheck, CheckCircle2, XCircle } from 'lucide-react';
 import { SatinPanel, SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
@@ -58,8 +58,9 @@ export default function TournamentStakingPanel({ tournamentId, entries = [], onN
 
   useEffect(() => {
     if (!selectedEntryId && Array.isArray(entries) && entries.length > 0) {
-      const firstActive = entries.find((e) => e?.id && e.status !== 'cancelled');
-      if (firstActive?.id) setSelectedEntryId(String(firstActive.id));
+      const firstActive = entries.find((e) => (e?.id || e?.entry_id) && e.status !== 'cancelled');
+      const resolvedId = firstActive?.id || firstActive?.entry_id;
+      if (resolvedId) setSelectedEntryId(String(resolvedId));
     }
   }, [entries, selectedEntryId]);
 
@@ -126,7 +127,35 @@ export default function TournamentStakingPanel({ tournamentId, entries = [], onN
     }
   };
 
-  const activeEntries = asArray(entries).filter((e) => e?.id && e.status !== 'cancelled');
+  const handleCancelSplit = async (splitId) => {
+    if (!tournamentId || !splitId || busy || registrationLocked) return;
+    setBusy(true);
+    try {
+      const res = await commanderFetch(
+        `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/staking-splits`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'cancel_split', split_id: splitId }),
+        },
+      );
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        report('error', json?.error?.message || json?.error || 'Could Not Cancel Staking Split');
+        return;
+      }
+      report('success', 'Staking Split Cancelled Prior To Registration Lock');
+      await loadStaking();
+    } catch {
+      report('error', 'Network Error Cancelling Staking Split');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeEntries = asArray(entries)
+    .map((e) => (e && (e.id || e.entry_id) ? { ...e, resolved_id: String(e.id || e.entry_id) } : null))
+    .filter((e) => e && e.status !== 'cancelled');
 
   return (
     <SatinPanel depth="raised" data-testid="tournament-staking-5754-panel" className="p-4 space-y-3">
@@ -176,8 +205,8 @@ export default function TournamentStakingPanel({ tournamentId, entries = [], onN
                   >
                     <option value="">Select Seller Entry...</option>
                     {activeEntries.map((ent) => (
-                      <option key={ent.id} value={ent.id}>
-                        {ent.player_name || `Entry ${String(ent.id).slice(0, 8)}`}
+                      <option key={ent.resolved_id} value={ent.resolved_id}>
+                        {ent.player_name || `Entry ${String(ent.resolved_id).slice(0, 8)}`}
                       </option>
                     ))}
                   </select>
@@ -241,6 +270,7 @@ export default function TournamentStakingPanel({ tournamentId, entries = [], onN
               {worksheets.map((ws) => {
                 const pw = asObject(ws.payout_worksheet);
                 const allocations = asArray(pw.allocations);
+                const splitRows = asArray(ws.splits);
                 return (
                   <SatinPanel key={ws.entry_id} depth="inset" className="p-3.5 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -264,6 +294,33 @@ export default function TournamentStakingPanel({ tournamentId, entries = [], onN
                         Settle Cage Split
                       </SatinButton>
                     </div>
+                    {!registrationLocked && splitRows.some((sp) => sp?.status === 'active') && (
+                      <div className="space-y-1.5 pt-1">
+                        {splitRows
+                          .filter((sp) => sp?.status === 'active')
+                          .map((sp) => (
+                            <div
+                              key={sp.id}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#1E3A5F] flex flex-wrap items-center justify-between gap-2 text-xs"
+                            >
+                              <span className="font-semibold text-[#F2F7FF]">
+                                Active Backer: {sp.backer_name} ({(asNumber(sp.share_bps, 0) / 100).toFixed(2)}% @ {asNumber(sp.markup, 1).toFixed(2)}x)
+                              </span>
+                              <SatinButton
+                                variant="danger"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => handleCancelSplit(sp.id)}
+                                data-testid={`cancel-staking-split-${sp.id}`}
+                                className="min-h-[44px] px-3 text-xs font-bold flex items-center gap-1"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                Cancel Split
+                              </SatinButton>
+                            </div>
+                          ))}
+                      </div>
+                    )}
                     <div className="space-y-1">
                       {allocations.map((al, i) => (
                         <div

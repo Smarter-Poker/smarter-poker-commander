@@ -56,6 +56,10 @@ import {
 } from '../../../src/lib/commander/tableTabletAuth';
 import { resolveAuditActor } from '../../../src/lib/commander/auditActor';
 import { beginPromoIdempotency } from '../../../src/lib/commander/promotionCompliance';
+import {
+  enforceReentryRatholeLock,
+  extractRequestedBuyinCents,
+} from '../../../src/lib/commander/ratholeSessionBridge';
 
 let _supabase = null;
 function getSupabase() {
@@ -1009,6 +1013,59 @@ export default async function handler(req, res) {
             member_name: playerName,
             member_id: member.id,
           });
+        }
+      }
+
+      // ── 4b. Automated 2-Hour Rathole Minimum Re-Entry Buy-In Check (when buy-in amount is supplied) ──
+      const requestedBuyinCents = extractRequestedBuyinCents(body);
+      if (requestedBuyinCents !== null && !(existingSession && effectiveMoveExisting)) {
+        let scanGameType = body.game_type ? String(body.game_type).trim() : '';
+        let scanStakes = body.stakes ? String(body.stakes).trim() : '';
+        if (!scanGameType || !scanStakes) {
+          try {
+            const { data: tableGameMeta, error: tableGameMetaErr } = await supabase
+              .from('commander_tables')
+              .select('game_type, stakes')
+              .eq('id', tableRow.id)
+              .eq('venue_id', resolvedVenueId)
+              .maybeSingle();
+            if (tableGameMetaErr) {
+              console.warn('[dealer/player-scan-in] table game lookup warning:', tableGameMetaErr.message || tableGameMetaErr);
+            } else if (tableGameMeta) {
+              if (!scanGameType && tableGameMeta.game_type) scanGameType = String(tableGameMeta.game_type).trim();
+              if (!scanStakes && tableGameMeta.stakes) scanStakes = String(tableGameMeta.stakes).trim();
+            }
+          } catch (metaErr) {
+            console.warn('[dealer/player-scan-in] table game lookup exception:', metaErr?.message || metaErr);
+          }
+        }
+        const ratholeCheck = await enforceReentryRatholeLock(supabase, {
+          venueId: resolvedVenueId,
+          playerId: member.user_id || null,
+          memberId: member.id,
+          gameType: scanGameType,
+          stakes: scanStakes,
+          requestedBuyinCents,
+          overrideByStaffId:
+            caller.access === 'staff' && (body.rathole_override_reason || body.override_reason)
+              ? caller.staff?.id || null
+              : null,
+          overrideReason: body.rathole_override_reason || body.override_reason || null,
+          overrideStaffRole: caller.access === 'staff' ? caller.staff?.role || null : null,
+        });
+        if (!ratholeCheck.allowed) {
+          outRes.status(409).json({
+            success: false,
+            code: ratholeCheck.code || 'RATHOLE_MINIMUM_BUYIN_REQUIRED',
+            error: ratholeCheck.message,
+            required_min_buyin_cents: ratholeCheck.required_min_buyin_cents,
+            departing_stack_cents: ratholeCheck.departing_stack_cents,
+            shortfall_cents: ratholeCheck.shortfall_cents,
+            lock_id: ratholeCheck.lock_id,
+            expires_at: ratholeCheck.expires_at,
+          });
+          await finalizeIdem();
+          return;
         }
       }
 

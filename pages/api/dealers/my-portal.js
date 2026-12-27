@@ -51,6 +51,43 @@ async function loadVenueShiftSwaps(sb, venueId) {
   return Array.isArray(raw) ? raw : [];
 }
 
+/**
+ * Persist a dealer shift-swap mutation via `setDeskKey` with up to 2 conflict
+ * retries (3 total attempts), re-reading fresh `dealer_shift_swaps` before
+ * re-applying `buildNextSwaps(freshSwaps)` on `saved.conflict === true`.
+ */
+async function saveShiftSwapsWithConflictRetry(
+  sb,
+  { venueId, updatedBy, initialSwaps = null, buildNextSwaps },
+) {
+  let currentSwaps = Array.isArray(initialSwaps)
+    ? initialSwaps
+    : await loadVenueShiftSwaps(sb, venueId);
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) {
+      currentSwaps = await loadVenueShiftSwaps(sb, venueId);
+    }
+    const built = buildNextSwaps(currentSwaps, attempt);
+    if (!built || built.abortResponse) {
+      return built || { ok: false };
+    }
+    const saved = await setDeskKey(sb, {
+      venueId,
+      path: ['dealer_shift_swaps'],
+      value: built.nextSwaps,
+      updatedBy,
+    });
+    if (saved && !saved.error && !saved.conflict) {
+      return { ok: true, saved, nextSwaps: built.nextSwaps, value: built.value };
+    }
+    if (!saved?.conflict) {
+      return { ok: false, saved };
+    }
+  }
+  return { ok: false, conflict: true };
+}
+
 async function resolveDealerProfileForStaff(sb, venueId, staff) {
   const staffId = staff?.id ? String(staff.id) : '';
   const linkedUserId = staff?.linked_user_id || staff?.user_id || null;
@@ -282,14 +319,35 @@ export default async function handler(req, res) {
         created_at: nowIso,
       };
 
-      const nextSwaps = [swapEntry, ...swaps].slice(0, 300);
-      const saved = await setDeskKey(sb, {
+      const writeOutcome = await saveShiftSwapsWithConflictRetry(sb, {
         venueId,
-        path: ['dealer_shift_swaps'],
-        value: nextSwaps,
         updatedBy: staff.linked_user_id || staff.user_id || null,
+        initialSwaps: swaps,
+        buildNextSwaps: (freshSwaps) => {
+          const duplicateOpen = freshSwaps.find(
+            (sw) => String(sw?.shift_id) === shiftId && ['open', 'claimed_pending_approval'].includes(sw?.status),
+          );
+          if (duplicateOpen) {
+            return {
+              abortResponse: {
+                status: 409,
+                body: {
+                  success: false,
+                  error: { code: 'SWAP_ALREADY_OPEN', message: 'An Active Shift-Swap Listing Already Exists For This Shift' },
+                },
+              },
+            };
+          }
+          return {
+            nextSwaps: [swapEntry, ...freshSwaps].slice(0, 300),
+            value: swapEntry,
+          };
+        },
       });
-      if (!saved || saved.error || saved.conflict) {
+      if (writeOutcome?.abortResponse) {
+        return res.status(writeOutcome.abortResponse.status).json(writeOutcome.abortResponse.body);
+      }
+      if (!writeOutcome?.ok) {
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Save Shift-Swap Proposal' },
@@ -339,23 +397,45 @@ export default async function handler(req, res) {
         });
       }
 
-      const updatedSwap = {
-        ...targetSwap,
-        status: 'claimed_pending_approval',
-        claimed_by_staff_id: staff.id,
-        claimed_by_name: staff.display_name || dealerProfile?.name || 'Dealer',
-        claimed_at: nowIso,
-      };
-      const nextSwaps = swaps.slice();
-      nextSwaps[idx] = updatedSwap;
-
-      const saved = await setDeskKey(sb, {
+      const writeOutcome = await saveShiftSwapsWithConflictRetry(sb, {
         venueId,
-        path: ['dealer_shift_swaps'],
-        value: nextSwaps,
         updatedBy: staff.linked_user_id || staff.user_id || null,
+        initialSwaps: swaps,
+        buildNextSwaps: (freshSwaps) => {
+          const freshIdx = freshSwaps.findIndex((sw) => String(sw?.id) === swapId);
+          if (freshIdx < 0) {
+            return {
+              abortResponse: {
+                status: 404,
+                body: { success: false, error: { code: 'SWAP_NOT_FOUND', message: 'Shift-Swap Listing Not Found' } },
+              },
+            };
+          }
+          const freshTarget = freshSwaps[freshIdx];
+          if (freshTarget.status !== 'open') {
+            return {
+              abortResponse: {
+                status: 409,
+                body: { success: false, error: { code: 'SWAP_NOT_OPEN', message: 'Shift-Swap Listing Is No Longer Open' } },
+              },
+            };
+          }
+          const nextItem = {
+            ...freshTarget,
+            status: 'claimed_pending_approval',
+            claimed_by_staff_id: staff.id,
+            claimed_by_name: staff.display_name || dealerProfile?.name || 'Dealer',
+            claimed_at: nowIso,
+          };
+          const copy = freshSwaps.slice();
+          copy[freshIdx] = nextItem;
+          return { nextSwaps: copy, value: nextItem };
+        },
       });
-      if (!saved || saved.error || saved.conflict) {
+      if (writeOutcome?.abortResponse) {
+        return res.status(writeOutcome.abortResponse.status).json(writeOutcome.abortResponse.body);
+      }
+      if (!writeOutcome?.ok) {
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Record Shift-Swap Claim' },
@@ -364,7 +444,7 @@ export default async function handler(req, res) {
 
       return res.status(200).json({
         success: true,
-        data: { swap: updatedSwap },
+        data: { swap: writeOutcome.value },
       });
     }
 
@@ -399,22 +479,26 @@ export default async function handler(req, res) {
 
       if (shiftUpdateErr) throw shiftUpdateErr;
 
-      const updatedSwap = {
-        ...targetSwap,
-        status: 'approved',
-        approved_by_staff_id: staff.id,
-        approved_at: nowIso,
-      };
-      const nextSwaps = swaps.slice();
-      nextSwaps[idx] = updatedSwap;
-
-      const saved = await setDeskKey(sb, {
+      const writeOutcome = await saveShiftSwapsWithConflictRetry(sb, {
         venueId,
-        path: ['dealer_shift_swaps'],
-        value: nextSwaps,
         updatedBy: staff.linked_user_id || staff.user_id || null,
+        initialSwaps: swaps,
+        buildNextSwaps: (freshSwaps) => {
+          const freshIdx = freshSwaps.findIndex((sw) => String(sw?.id) === swapId);
+          const baseItem = freshIdx >= 0 ? freshSwaps[freshIdx] : targetSwap;
+          const approvedItem = {
+            ...baseItem,
+            status: 'approved',
+            approved_by_staff_id: staff.id,
+            approved_at: nowIso,
+          };
+          const copy = freshSwaps.slice();
+          if (freshIdx >= 0) copy[freshIdx] = approvedItem;
+          else copy.unshift(approvedItem);
+          return { nextSwaps: copy, value: approvedItem };
+        },
       });
-      if (!saved || saved.error || saved.conflict) {
+      if (!writeOutcome?.ok) {
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Shift Reassigned But Swap Ledger Update Failed' },
@@ -423,7 +507,7 @@ export default async function handler(req, res) {
 
       return res.status(200).json({
         success: true,
-        data: { swap: updatedSwap, shift: updatedShift },
+        data: { swap: writeOutcome.value, shift: updatedShift },
       });
     }
 
@@ -445,15 +529,30 @@ export default async function handler(req, res) {
         });
       }
 
-      const nextSwaps = swaps.slice();
-      nextSwaps[idx] = { ...targetSwap, status: 'cancelled', cancelled_at: nowIso };
-      const saved = await setDeskKey(sb, {
+      const writeOutcome = await saveShiftSwapsWithConflictRetry(sb, {
         venueId,
-        path: ['dealer_shift_swaps'],
-        value: nextSwaps,
         updatedBy: staff.linked_user_id || staff.user_id || null,
+        initialSwaps: swaps,
+        buildNextSwaps: (freshSwaps) => {
+          const freshIdx = freshSwaps.findIndex((sw) => String(sw?.id) === swapId);
+          if (freshIdx < 0) {
+            return {
+              abortResponse: {
+                status: 404,
+                body: { success: false, error: { code: 'SWAP_NOT_FOUND', message: 'Shift-Swap Listing Not Found' } },
+              },
+            };
+          }
+          const cancelledItem = { ...freshSwaps[freshIdx], status: 'cancelled', cancelled_at: nowIso };
+          const copy = freshSwaps.slice();
+          copy[freshIdx] = cancelledItem;
+          return { nextSwaps: copy, value: cancelledItem };
+        },
       });
-      if (!saved || saved.error || saved.conflict) {
+      if (writeOutcome?.abortResponse) {
+        return res.status(writeOutcome.abortResponse.status).json(writeOutcome.abortResponse.body);
+      }
+      if (!writeOutcome?.ok) {
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Cancel Shift-Swap Listing' },
@@ -462,7 +561,7 @@ export default async function handler(req, res) {
 
       return res.status(200).json({
         success: true,
-        data: { swap: nextSwaps[idx], message: 'Shift-Swap Listing Cancelled' },
+        data: { swap: writeOutcome.value, message: 'Shift-Swap Listing Cancelled' },
       });
     }
     return undefined;

@@ -16,7 +16,8 @@ import { buildCageZReport, classifyCashTxType, roundMoney } from './cageReport';
 import { memberTagFor, placeMemberTag } from './cashMemberTag';
 import { countsTowardTitle31, decideExpiredIdStop, readIdExpiredOverrideReason, withIdExpiredOverrideMarker } from './expiredIdRules';
 import { isIdExpired } from './memberIdExpiry';
-import { DUAL_CUSTODY, PRACTICE_VENUE_ID, nameOf, notInPractice, ok, refuseCoded } from './practice/answers';
+import { sanitizeCorporateEventConfig, generateCorporateB2bInvoiceSummary } from './corporateCharityMode';
+import { DUAL_CUSTODY, PRACTICE_ROOM_NAME, PRACTICE_VENUE_ID, nameOf, notInPractice, ok, refuseCoded } from './practice/answers';
 import { cashDesk } from './practice/cashDesk';
 import { chipBoxes } from './practice/chipBoxes';
 import { chipTickets } from './practice/chipTickets';
@@ -125,9 +126,11 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     'POST activity': () => ok({ logged: true }, {}, 201),
     'GET membership-plans': () => ok({ plans: set.plans }),
     'GET memberships/lifecycle': ({ query }) => cash.quoteMembership(query),
+    'GET members': ({ query }) => people.search({ ...query, q: query.q ?? query.search }),
     'GET members/search': ({ query }) => people.search(query),
     'GET members/wallet-pass': ({ query }) => people.walletPass(query),
     'POST members/scan': ({ body }) => people.scan(body),
+    'GET staff': () => ok({ staff: [{ ...cashier }] }),
     'GET tables': () => ok({ tables: set.tables }),
     'POST dealer/player-scan-in': ({ body }) => people.seatPlayer(body),
     'GET cashier': ({ query }) => cash.readLedger(query),
@@ -155,11 +158,69 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
       loss_prevention: { drawer_variance_summary: [] },
       ledger_invariants: { healthy: true },
     }),
-    'GET cashier/counterfeit-alerts': () => ok({ alerts: [], active_count: 0, sister_club_count: 0 }),
-    'GET cashier/safe-lockers': () => ok({ lockers: [], summary: { total: 0, assigned: 0, available: 0, dormant_count: 0 } }),
-    'GET compliance/sar-vault': () => ok({ cases: [], summary: { open_count: 0, due_soon_count: 0, overdue_count: 0, filed_count: 0 } }),
+    'GET cashier/counterfeit-alerts': () => ok({
+      venue_id: Number(PRACTICE_VENUE_ID) || 0,
+      sister_venue_ids: [],
+      local_alerts_count: 0,
+      sister_club_alerts_count: 0,
+      active_alerts: [],
+      serial_check: null,
+    }),
+    'GET cashier/safe-lockers': () => ok({
+      venue_id: Number(PRACTICE_VENUE_ID) || 0,
+      summary: {
+        total_lockers: 0,
+        available_count: 0,
+        assigned_count: 0,
+        dormant_over_90d_count: 0,
+        billing_due_count: 0,
+      },
+      lockers: [],
+      recent_access_log: [],
+    }),
+    'GET custody/abandoned-chip-bags': () => ok({
+      venue_id: Number(PRACTICE_VENUE_ID) || 0,
+      summary: {
+        total_bags: 0,
+        sealed_in_vault_count: 0,
+        sealed_total_cents: 0,
+        dormant_eligible_count: 0,
+        claimed_count: 0,
+        escheated_count: 0,
+      },
+      bags: [],
+    }),
+    'GET compliance/sar-vault': () => ok({
+      venue_id: Number(PRACTICE_VENUE_ID) || 0,
+      summary: {
+        total_cases: 0,
+        open_investigating: 0,
+        due_soon_count: 0,
+        overdue_count: 0,
+        filed_count: 0,
+      },
+      cases: [],
+    }),
     'GET dealers/my-portal': () => ok({ shifts: [], downs: [], toke_settlements: [], ytd_4070: { total_cents: 0, settlement_count: 0 }, swap_offers: [] }),
-    'GET venues/corporate-events': () => ok({ corporate_event_mode: { enabled: false } }),
+    'GET venues/corporate-events': () => {
+      const config = sanitizeCorporateEventConfig({}).config;
+      return ok({
+        venue_id: Number(PRACTICE_VENUE_ID) || 0,
+        venue_name: PRACTICE_ROOM_NAME,
+        config,
+        invoice_summary: generateCorporateB2bInvoiceSummary({
+          clientCompany: config.organization_name || 'Corporate Sponsor',
+          eventName: config.event_name || 'Corporate Poker Night',
+          tableCount: config.table_count,
+          hoursBooked: config.hours_booked,
+          flatTableHourRateCents: config.flat_table_hour_rate_cents,
+          flatPackageFeeCents: config.flat_package_fee_cents,
+          dealerStaffingFeeCents: config.dealer_staffing_fee_cents,
+          avSponsorTakeoverFeeCents: config.av_sponsor_takeover_fee_cents,
+          cateringHospitalityCents: config.catering_hospitality_cents,
+        }),
+      });
+    },
     'GET cashier/receipt': ({ query }) => records.readReceipt(query),
     'POST receipts/sign-cashier': ({ body }) => records.signReceipt(body),
   };

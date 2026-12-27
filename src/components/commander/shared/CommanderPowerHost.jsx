@@ -1,5 +1,5 @@
 /**
- * Commander Power Host — Lazy-Loaded Global Staff Productivity Layer
+ * Commander Power Host - Lazy-Loaded Global Staff Productivity Layer
  *
  * Mounted via next/dynamic({ ssr: false }) in pages/_app.js on authenticated
  * staff routes only (zero First-Load JS impact on login, kiosk, or TV displays).
@@ -121,12 +121,14 @@ export const COMMANDER_ROUTE_CATALOG = [
   { label: 'Table Assignments', href: '/commander/table-assignments', group: 'Floor Operations', keywords: 'seat map' },
   { label: 'Dealer Rotation', href: '/commander/dealer-rotation', group: 'Floor Operations', keywords: 'push string downs breaks' },
   { label: 'Dealers Roster', href: '/commander/dealers', group: 'Floor Operations', keywords: 'staff dealer roster' },
+  { label: 'Dealer Self-Service Portal', href: '/commander/dealer-portal', group: 'Floor Operations', keywords: 'my shifts swap tokes 4070 downs' },
   { label: 'Room Presets', href: '/commander/room-presets', group: 'Floor Operations', keywords: 'opening templates layouts' },
 
   // Cage, Members & Comps
   { label: 'Cashier & Cage', href: '/commander/cashier', group: 'Cage & Members', keywords: 'buyin cashout chips fill credit time' },
   { label: 'Members Directory', href: '/commander/members', group: 'Cage & Members', keywords: 'players cards profiles scan' },
   { label: 'Member Import', href: '/commander/member-import', group: 'Cage & Members', keywords: 'csv bulk upload' },
+  { label: '1-Click Competitor Switchover', href: '/commander/switchover', group: 'Cage & Members', keywords: 'pokeratlas bravo casinotrack migrate balances exclusions' },
   { label: 'Membership Plans', href: '/commander/membership-plans', group: 'Cage & Members', keywords: 'daily monthly annual tiers' },
   { label: 'Time Billing', href: '/commander/time-billing', group: 'Cage & Members', keywords: 'seat timer hourly rake prepaid' },
   { label: 'Comps & Rewards', href: '/commander/comps', group: 'Cage & Members', keywords: 'points food free time balance' },
@@ -143,6 +145,7 @@ export const COMMANDER_ROUTE_CATALOG = [
   { label: 'Leagues & Series', href: '/commander/leagues', group: 'Tournaments', keywords: 'season standings' },
   { label: 'Free Rolls', href: '/commander/freerolls', group: 'Tournaments', keywords: 'freeroll cash hours points qualifier templates' },
   { label: 'Tournament Settings & Templates', href: '/commander/tournament-settings', group: 'Tournaments', keywords: 'rules defaults receipts templates structures reusable' },
+  { label: 'Corporate & Charity Events', href: '/commander/corporate-events', group: 'Tournaments', keywords: 'b2b 501c3 charity sponsor takeover invoice' },
 
   // Displays, Promotions & Comms
   { label: 'TV Displays Hub', href: '/commander/displays', group: 'Displays & Comms', keywords: 'screens monitors signage' },
@@ -168,6 +171,9 @@ export const COMMANDER_ROUTE_CATALOG = [
   { label: 'Reports Hub', href: '/commander/reports', group: 'Operations & Reports', keywords: 'revenue daily analytics' },
   { label: 'Daily Summary Report', href: '/commander/reports/daily-summary', group: 'Operations & Reports', keywords: 'totals revenue drop' },
   { label: 'Tax & W-2G Compliance', href: '/commander/reports/tax-compliance', group: 'Operations & Reports', keywords: 'irs jackpot 1099' },
+  { label: 'Loss Prevention & Title 31', href: '/commander/reports/loss-prevention', group: 'Operations & Reports', keywords: 'fincen ctr structuring counterfeit safe lockers payroll' },
+  { label: 'Confidential FinCEN SAR Vault', href: '/commander/sar-vault', group: 'Operations & Reports', keywords: 'sar form 111 ofac sanctions confidential', allowedRoles: ['owner', 'manager'] },
+  { label: 'Multi-Club Enterprise HQ', href: '/commander/enterprise', group: 'Operations & Reports', keywords: 'chain multi property rollup' },
   { label: 'Analytics & Insights', href: '/commander/analytics', group: 'Operations & Reports', keywords: 'charts trends traffic' },
   { label: 'Activity Audit Log', href: '/commander/activity', group: 'Operations & Reports', keywords: 'history events trail' },
   { label: 'Data Exports', href: '/commander/exports', group: 'Operations & Reports', keywords: 'csv download backup' },
@@ -230,7 +236,11 @@ export function isTypingTarget(target) {
 
 export function filterRouteCatalog(catalog, query, staffRole, homeHost = false) {
   const q = String(query || '').trim().toLowerCase();
+  const normRole = String(staffRole || '').trim().toLowerCase();
   return catalog.filter((item) => {
+    if (Array.isArray(item.allowedRoles) && item.allowedRoles.length > 0 && !item.allowedRoles.includes(normRole)) {
+      return false;
+    }
     if (staffRole && !canRoleAccessRoute(staffRole, item.href)) return false;
     if (homeHost && !homeHostCanOpen(item.href)) return false;
     if (!q) return true;
@@ -744,7 +754,7 @@ export default function CommanderPowerHost() {
 
   useEffect(() => warmOfflineDesk(router.pathname), [router.pathname]);
 
-  // First-Party Web Vitals Observer (LCP / CLS / TTFB — zero external telemetry)
+  // First-Party Web Vitals Observer (LCP / CLS / TTFB - zero external telemetry)
   useEffect(() => {
     const stopObserver = startFirstPartyVitalsObserver();
     return () => {
@@ -1567,7 +1577,7 @@ export default function CommanderPowerHost() {
 
   useEffect(() => {
     if (!scanHud) return undefined;
-    // Compliance hard-stop modals MUST NEVER auto-dismiss — require explicit staff acknowledgment.
+    // Compliance hard-stop modals MUST NEVER auto-dismiss - require explicit staff acknowledgment.
     if (isHardStopHud(scanHud)) return undefined;
     const ttlMs = scanHud.tone === 'error' ? 12000 : 5500;
     const t = setTimeout(() => setScanHud(null), ttlMs);

@@ -29,6 +29,9 @@ import { syncTierAndAlert } from '../../../../../src/lib/commander/hostAlerts';
 import { planSessionSettlement, returnUnusedPrepaidMinutes } from '../../../../../src/lib/commander/sessionSettlement';
 import { releaseGameSeatForTableSeat, releaseTableSeat } from '../../../../../src/lib/commander/tableSeatMirror';
 import { broadcastTableSync } from '../../../../../src/lib/commander/tableTabletAuth';
+import { recordDepartureRatholeLock } from '../../../../../src/lib/commander/ratholeSessionBridge';
+import { resolveEffectiveSeatRateAndComps } from '../../../../../src/lib/commander/yieldPricingEngine';
+import { fetchVenueBusinessContext } from '../../../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
@@ -274,7 +277,7 @@ export default async function handler(req, res) {
         try {
           const { data: compSettings, error: compSettingsErr } = await getSupabase()
             .from('commander_venue_settings')
-            .select('auto_comp_rate')
+            .select('auto_comp_rate, yield_pricing_rules')
             .eq('venue_id', session.venue_id)
             .maybeSingle();
           if (compSettingsErr) console.error('[time-billing/stop] compSettings lookup failed:', compSettingsErr.message || compSettingsErr);
@@ -292,10 +295,53 @@ export default async function handler(req, res) {
           // rates fall back to the rake-back (chooseSeatAward).
           const seatAward = chooseSeatAward(rateComps, autoCompRate, billableMinutes);
           const hourlyRate = seatAward.hourlyRate;
-          const compAward = seatAward.amount;
-          const compReason = hourlyRate
+          let activeCompMultiplier = 1;
+          const yieldRules = Array.isArray(compSettings?.yield_pricing_rules) ? compSettings.yield_pricing_rules : [];
+          if (yieldRules.length > 0 && seatAward.amount > 0) {
+            try {
+              const [{ timeZone }, { data: cashTablesRows, error: cashTablesErr }] = await Promise.all([
+                fetchVenueBusinessContext(getSupabase(), session.venue_id),
+                getSupabase()
+                  .from('commander_tables')
+                  .select('table_number, status, mode, game_type')
+                  .eq('venue_id', session.venue_id)
+                  .limit(500),
+              ]);
+              if (cashTablesErr) {
+                console.warn('[time-billing/stop] yield tables warning:', cashTablesErr.message || cashTablesErr);
+              }
+              const cashTables = (Array.isArray(cashTablesRows) ? cashTablesRows : []).filter(
+                (t) => t && String(t.mode || 'cash').toLowerCase() !== 'tournament' && String(t.status || '').toLowerCase() !== 'maintenance',
+              );
+              const activeTables = cashTables.filter((t) => String(t.status || '').toLowerCase() === 'in_use');
+              const occupancyPct = cashTables.length > 0
+                ? Math.round((activeTables.length / cashTables.length) * 1000) / 10
+                : 0;
+              const sessionTable = cashTables.find((t) => Number(t.table_number) === Number(session.table_number)) || null;
+              const yieldEval = resolveEffectiveSeatRateAndComps({
+                baseHourlyRate: Number(ratePerHour) || 0,
+                baseCompRate: Number.isFinite(autoCompRate) ? autoCompRate : 1,
+                occupancyPct,
+                rules: yieldRules,
+                timezone: timeZone || 'America/Chicago',
+                gameType: sessionTable?.game_type || null,
+              });
+              if (yieldEval.is_yield_active && Number(yieldEval.comp_multiplier) > 1) {
+                activeCompMultiplier = Number(yieldEval.comp_multiplier);
+              }
+            } catch (yieldCompErr) {
+              console.warn('[time-billing/stop] yield comp multiplier warning:', yieldCompErr?.message || yieldCompErr);
+            }
+          }
+          const compAward = activeCompMultiplier > 1
+            ? Math.round(seatAward.amount * activeCompMultiplier * 100) / 100
+            : seatAward.amount;
+          const baseCompReason = hourlyRate
             ? hourlyRate.reason
             : `Seat-Time Auto-Comp (${billableMinutes} Min @ $${autoCompRate}/Hr)`;
+          const compReason = activeCompMultiplier > 1
+            ? `${baseCompReason} (${activeCompMultiplier}x Yield Comps)`
+            : baseCompReason;
           const autoCompTag = `[AUTO-COMP:${session.id}]`;
           const description = `${compReason} ${autoCompTag}`;
 
@@ -406,6 +452,24 @@ export default async function handler(req, res) {
       }
 
       const rewardBonus = session.member_id ? await awardSessionBonus(getSupabase(), session.venue_id, id) : null;
+
+      // Automated 2-Hour Rathole Departure Lock when cash session ends with chips > 0 (Phase 4 - P4-08)
+      const explicitDepartCents = Number(req.body?.departing_stack_cents);
+      const departedChipsCents = Number.isFinite(explicitDepartCents) && explicitDepartCents > 0
+        ? Math.round(explicitDepartCents)
+        : (Number(session.current_chips) > 0 ? Math.round(Number(session.current_chips) * 100) : 0);
+      if (!isTournamentSession && departedChipsCents > 0 && (session.member_id || session.player_id)) {
+        await recordDepartureRatholeLock(getSupabase(), {
+          venueId: session.venue_id,
+          playerId: session.player_id || null,
+          memberId: session.member_id || null,
+          playerName: session.player_name || 'Player',
+          gameType: req.body?.game_type || '',
+          stakes: req.body?.stakes || '',
+          departedChipsCents,
+          tableNumber: session.table_number,
+        });
+      }
 
       // A tier crossed by this session is recorded now (not on the next profile
       // view) so the tier-up host alert reaches the floor while the player is here.

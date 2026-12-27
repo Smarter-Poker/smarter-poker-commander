@@ -21,7 +21,7 @@ const DealerStrings = dynamic(() => import('../../../src/components/commander/de
 const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { Lock, Trophy, Users, Printer, Bell, QrCode, Wifi, WifiOff, Maximize2 } from 'lucide-react';
+import { Lock, Trophy, Users, Printer, QrCode, Wifi, WifiOff, Maximize2 } from 'lucide-react';
 import { getVenueId, getStaffSession, getToken } from '../../../src/lib/commander/clientAuth';
 const EarnedTierBadge = dynamic(
     () => import('../../../src/components/commander/shared/EarnedTierBadge'),
@@ -41,6 +41,7 @@ const SeatPortrait = dynamic(
 import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
 // Only a paired table with a feeder line needs it, so it stays out of the first load.
 const TabletFeederPanel = dynamic(() => import('../../../src/components/commander/tablets/TabletFeederPanel'), { ssr: false });
+const TabletLivePitAlertsBanner = dynamic(() => import('../../../src/components/commander/tablets/TabletLivePitAlertsBanner'), { ssr: false });
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
@@ -126,6 +127,7 @@ const TabletActionModals = dynamic(
     () => import('../../../src/components/commander/tablets/TabletActionModals'),
     { ssr: false }
 );
+const importWave3Overlays = () => import('../../../src/components/commander/tablets/TabletWave3Overlays');
 const TabletWave3Overlays = dynamic(
     () => import('../../../src/components/commander/tablets/TabletWave3Overlays'),
     { ssr: false }
@@ -139,19 +141,19 @@ const PendingSyncBanner = dynamic(
     { ssr: false }
 );
 const TabletBatchVerifyModal = dynamic(
-    () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletBatchVerifyModal),
+    () => importWave3Overlays().then((m) => m.TabletBatchVerifyModal),
     { ssr: false }
 );
 const TabletAuditDrawer = dynamic(
-    () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletAuditDrawer),
+    () => importWave3Overlays().then((m) => m.TabletAuditDrawer),
     { ssr: false }
 );
 const TabletStatusStrip = dynamic(
-    () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletStatusStrip),
+    () => importWave3Overlays().then((m) => m.TabletStatusStrip),
     { ssr: false }
 );
 const TabletExpiredTimersAlert = dynamic(
-    () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletExpiredTimersAlert),
+    () => importWave3Overlays().then((m) => m.TabletExpiredTimersAlert),
     { ssr: false }
 );
 const LoadError = dynamic(
@@ -166,7 +168,7 @@ const SeatedPlayerFreerollMeter = dynamic(
 let tabletOfflineModPromise = null;
 function loadTabletOfflineQueue() {
     if (!tabletOfflineModPromise) {
-        tabletOfflineModPromise = import('../../../src/components/commander/tablets/TabletWave3Overlays')
+        tabletOfflineModPromise = importWave3Overlays()
             .then((m) => m.tabletOfflineQueue)
             .catch((e) => {
                 tabletOfflineModPromise = null;
@@ -179,7 +181,7 @@ function loadTabletOfflineQueue() {
 let tabletTelemetryModPromise = null;
 function loadTabletTelemetry() {
     if (!tabletTelemetryModPromise) {
-        tabletTelemetryModPromise = import('../../../src/components/commander/tablets/TabletWave3Overlays')
+        tabletTelemetryModPromise = importWave3Overlays()
             .then((m) => m.tabletTelemetry)
             .catch((e) => {
                 tabletTelemetryModPromise = null;
@@ -1953,7 +1955,7 @@ export default function TabletDisplay() {
                 .filter((r) => houseRules[r.key])
                 .map((r) => r.label);
             const [{ buildTabletSeatReceiptConfig }, { printTabletSeatSlip }] = await Promise.all([
-                import('../../../src/components/commander/tablets/TabletWave3Overlays'),
+                importWave3Overlays(),
                 import('../../../src/lib/commander/receiptTemplates'),
             ]);
             const receiptConfig = buildTabletSeatReceiptConfig({
@@ -2130,6 +2132,18 @@ export default function TabletDisplay() {
                     {isTournamentTable && <DealerStrings groups={data?.dealer_strings} current={tableNum} />}
                     {/* Feeder line (paired tablet or staff only; the public view carries no feeder_status) */}
                     {!isTournamentTable && data?.feeder_status && <TabletFeederPanel status={data.feeder_status} />}
+                    {!isTournamentTable && (data?.absent_timers?.length > 0 || data?.live_pit_alerts?.has_active_alert || data?.access === 'staff') && (
+                        <TabletLivePitAlertsBanner
+                            venueId={venueId}
+                            tableNumber={tableNum}
+                            players={players}
+                            absentTimers={data?.absent_timers}
+                            livePitAlerts={data?.live_pit_alerts}
+                            canManage={data?.access === 'staff'}
+                            onRefresh={fetchData}
+                            onNotify={setToastMsg}
+                        />
+                    )}
                     {(!isOnline || justReconnected) && (
                         <div
                             role="status"
@@ -2237,7 +2251,7 @@ export default function TabletDisplay() {
                                 disabled={preview}
                                 onClick={() => { setSeatScanInitialCode(''); setSeatScanTarget(isTournamentTable ? null : firstOpenSeat); setSeatScanIntent('auto'); setSeatScanOpen(true); }}
                                 aria-label={isTournamentTable ? 'Verify Player' : 'Sit Player By QR Camera'}
-                                style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                                className="tt-tool-btn tt-tool-btn--pri"
                             >
                                 <QrCode size={14} color="currentColor" /> {isTournamentTable ? copy.verifyPlayer : copy.sitPlayer}
                             </SatinButton>
@@ -2247,7 +2261,7 @@ export default function TabletDisplay() {
                                 data-testid="tablet-dealer-scan-in-btn"
                                 onClick={() => { setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('dealer'); setSeatScanOpen(true); }}
                                 aria-label="Dealer Scan-In"
-                                style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                                className="tt-tool-btn"
                             >
                                 <QrCode size={14} color="#1054AE" /> Dealer Scan-In
                             </SatinButton>
@@ -2263,17 +2277,11 @@ export default function TabletDisplay() {
                                 disabled={preview}
                                 onClick={() => setConciergeOpen(true)}
                                 aria-label="QR Table Concierge"
-                                style={{ padding: '8px 12px', borderRadius: 10, border: `1px solid ${conciergeCount > 0 ? '#1054AE' : '#445E77'}`, color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                                className={conciergeCount > 0 ? 'tt-tool-btn tt-tool-btn--pri' : 'tt-tool-btn'}
                             >
                                 <QrCode size={14} color="#1054AE" /> QR Table Concierge
                                 {conciergeCount > 0 && (
-                                    <span style={{
-                                        padding: '1px 6px', borderRadius: 999,
-                                        background: '#1054AE', color: '#FFFFFF',
-                                        fontSize: 11, fontWeight: 900
-                                    }}>
-                                        {conciergeCount}
-                                    </span>
+                                    <span className="tt-tool-badge">{conciergeCount}</span>
                                 )}
                             </SatinButton>
                             <SatinButton variant="secondary"
@@ -2281,7 +2289,7 @@ export default function TabletDisplay() {
                                 disabled={preview || printingSlip}
                                 onClick={() => handlePrintSeatSlip(null)}
                                 aria-label="Print Seat Slip"
-                                style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, opacity: printingSlip ? 0.6 : 1 }}
+                                className="tt-tool-btn"
                             >
                                 <Printer size={14} color="#1054AE" /> Print Seat Slip
                             </SatinButton>
@@ -2289,7 +2297,7 @@ export default function TabletDisplay() {
                                 type="button"
                                 data-tablet-action="service"
                                 onClick={() => { setServiceType('food'); setServiceSeat(''); setServiceOpen(true); }}
-                                style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                                className="tt-tool-btn"
                             >
                                 <TabletActionIcon action="service" state={serviceBusy ? 'busy' : serviceOpen ? 'active' : 'idle'} /> {copy.service}
                             </SatinButton>
@@ -2309,7 +2317,7 @@ export default function TabletDisplay() {
                             }
                         }}
                         aria-label="Table Audit Log"
-                        style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                        className="tt-tool-btn"
                     >
                         <Lock size={14} color="#1054AE" /> {copy.audit}
                     </SatinButton>
@@ -2319,7 +2327,7 @@ export default function TabletDisplay() {
                         onClick={() => { setPlayerActionTarget(null); setPinValue(''); setPinError(''); setPinPurpose('dealer'); setPinOpen(true); }}
                         aria-label="Switch To Dealer Mode"
                         title="Switch To Dealer Mode (PIN Required)"
-                        style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#BDD0E2', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                        className="tt-tool-btn"
                     >
                         <Lock size={14} /> Dealer
                     </SatinButton>
@@ -2332,7 +2340,7 @@ export default function TabletDisplay() {
                                 else if (el?.webkitRequestFullscreen) el.webkitRequestFullscreen();
                             }}
                             aria-label="Enter Full Screen"
-                            style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                            className="tt-tool-btn tt-tool-btn--pri"
                         >
                             <Maximize2 size={14} /> Full Screen
                         </SatinButton>
@@ -2343,7 +2351,7 @@ export default function TabletDisplay() {
                             onClick={() => { setPinValue(''); setPinError(''); setPinPurpose('pair'); setPinOpen(true); }}
                             aria-label="Pair This Tablet"
                             title="This Tablet Is Not Paired - Names Are Shortened Until A Staff PIN Pairs It"
-                            style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                            className="tt-tool-btn tt-tool-btn--pri"
                         >
                             <Lock size={14} /> Pair Tablet
                         </SatinButton>
@@ -3152,6 +3160,9 @@ export default function TabletDisplay() {
           50% { border-color: #1054AE; box-shadow: 0 0 42px 8px rgba(16,84,174,0.75); }
         }
         @keyframes ticker-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+        .tt-tool-btn { padding: 8px 12px; border-radius: 10px; border: 1px solid #445E77; color: #F2F7FF; font-size: 12px; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+        .tt-tool-btn--pri { border-color: #1054AE; }
+        .tt-tool-badge { padding: 1px 6px; border-radius: 999px; background: #1054AE; color: #FFF; font-size: 11px; font-weight: 900; }
         ::-webkit-scrollbar { display: none; }
       `} />
         </>

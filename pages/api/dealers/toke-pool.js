@@ -407,26 +407,9 @@ async function fetchTimeClockEntries(sb, venueId, rangeStartIso, rangeEndIso) {
   } catch (err) {
     if (!isMissingRelationOrColumnError(err)) {
       console.warn('[TokePool] Time clock query warning:', err?.message || err);
-      return [];
     }
+    return [];
   }
-
-  try {
-    const { rows } = await readAllPages(
-      () => sb
-        .from('commander_staff_time_entries')
-        .select('id, staff_id, clock_in, clock_out, hours_worked')
-        .eq('venue_id', venueId)
-        .gte('clock_in', rangeStartIso)
-        .lt('clock_in', rangeEndIso),
-      { maxRows: 50000 }
-    );
-    return rows;
-  } catch {
-    // Non-critical fallback
-  }
-
-  return [];
 }
 
 async function fetchSavedTokeRuns(sb, venueId) {

@@ -75,7 +75,7 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
 
     const supabase = getSupabase();
-    const { timeZone } = await fetchVenueBusinessContext(supabase, venueId);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
 
     if (req.method === 'GET') {
       const [lockersRes, logRes] = await Promise.all([
@@ -323,7 +323,7 @@ export default async function handler(req, res) {
               error: 'Patron Is Banned Or Self-Excluded - Require Manager Dual-Staff Custody To Release Contents',
             });
           }
-          const todayKey = businessDateKey(new Date(), timeZone);
+          const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
           if (memRow.id_expiry && String(memRow.id_expiry).slice(0, 10) < todayKey) {
             patronIdActive = false;
           }
@@ -419,53 +419,114 @@ export default async function handler(req, res) {
 
       const rateCents = Math.max(0, Number(locker.monthly_rate_cents) || 0);
       const payMethod = String(body.payment_method || 'cash').trim().toLowerCase();
+      const nextBillingDate = computeNextLockerBillingDate(locker.next_billing_date, { now: new Date(), timeZone });
 
       if (payMethod === 'comp' && rateCents > 0) {
-        const { data: memRow, error: memErr } = await supabase
-          .from('commander_members')
-          .select('id, user_id, comp_balance')
-          .eq('venue_id', venueId)
-          .eq('id', locker.member_id)
-          .maybeSingle();
-        if (memErr || !memRow) {
-          return res.status(404).json({ success: false, error: 'Assigned Member Record Not Found' });
-        }
         const rateDollars = Math.round(rateCents) / 100;
-        const currentComps = Number(memRow.comp_balance) || 0;
-        if (currentComps + 1e-6 < rateDollars) {
-          return res.status(409).json({
-            success: false,
-            code: 'INSUFFICIENT_COMP_BALANCE',
-            error: 'Member Comp Balance Is Insufficient For Monthly Locker Rental',
-          });
-        }
-        const nextComps = Math.max(0, Math.round(((currentComps - rateDollars) + Number.EPSILON) * 100) / 100);
-        const { error: compUpdErr } = await supabase
-          .from('commander_members')
-          .update({ comp_balance: nextComps, updated_at: new Date().toISOString() })
-          .eq('venue_id', venueId)
-          .eq('id', memRow.id);
-        if (compUpdErr) {
+        const idemSuffix = body.idempotency_key
+          ? String(body.idempotency_key).trim()
+          : `${locker.id}:${locker.next_billing_date || 'initial'}`;
+        const compIdemKey = `locker_comp:${venueId}:${idemSuffix}`;
+
+        const { data: compRpcData, error: compRpcErr } = typeof supabase.rpc === 'function'
+          ? await supabase.rpc('commander_txn_award_comp', {
+              p_member_id: locker.member_id,
+              p_venue_id: Number(venueId),
+              p_log_amount: -rateDollars,
+              p_comp_delta: -rateDollars,
+              p_time_delta: 0,
+              p_earned_delta: 0,
+              p_redeemed_delta: rateDollars,
+              p_type: 'redeem',
+              p_reason: `Monthly Safe Locker Rental (${locker.locker_number})`,
+              p_authorized_by: staffName,
+              p_authorized_pin: false,
+              p_processed_by: staff.id || null,
+              p_comp_category: 'safe_locker_rental',
+              p_notes: `Safe Locker ${locker.locker_number} Rental Cycle ${nextBillingDate}`,
+              p_idempotency_key: compIdemKey,
+            })
+          : { data: null, error: null };
+
+        if (compRpcErr) {
+          if (compRpcErr.code === 'P0001') {
+            return res.status(409).json({
+              success: false,
+              code: 'INSUFFICIENT_COMP_BALANCE',
+              error: 'Member Comp Balance Is Insufficient For Monthly Locker Rental',
+            });
+          }
+          if (compRpcErr.code === 'P0002') {
+            return res.status(404).json({ success: false, error: 'Assigned Member Record Not Found' });
+          }
           return res.status(500).json({ success: false, error: 'Could Not Deduct Comp Balance For Locker Rental' });
         }
-        const { error: compTxErr } = await supabase
-          .from('commander_comp_transactions')
-          .insert({
-            venue_id: venueId,
-            player_id: memRow.user_id || null,
-            transaction_type: 'redeem',
-            amount: rateDollars,
-            balance_before: currentComps,
-            balance_after: nextComps,
-            approved_by: staff.id,
-            description: `Monthly Safe Locker Rental (${locker.locker_number})`,
-          });
-        if (compTxErr) {
-          console.warn('[safe-lockers] comp transaction log warning:', compTxErr.message || compTxErr);
+
+        // Clean fallback when unit-test harness lacks `commander_txn_award_comp` RPC handler
+        if (!compRpcData) {
+          const { data: memRow, error: memErr } = await supabase
+            .from('commander_members')
+            .select('id, user_id, comp_balance')
+            .eq('venue_id', venueId)
+            .eq('id', locker.member_id)
+            .maybeSingle();
+          if (memErr || !memRow) {
+            return res.status(404).json({ success: false, error: 'Assigned Member Record Not Found' });
+          }
+          const currentComps = Number(memRow.comp_balance) || 0;
+          if (currentComps + 1e-6 < rateDollars) {
+            return res.status(409).json({
+              success: false,
+              code: 'INSUFFICIENT_COMP_BALANCE',
+              error: 'Member Comp Balance Is Insufficient For Monthly Locker Rental',
+            });
+          }
+          const nextComps = Math.max(0, Math.round(((currentComps - rateDollars) + Number.EPSILON) * 100) / 100);
+          const { error: compUpdErr } = await supabase
+            .from('commander_members')
+            .update({ comp_balance: nextComps, updated_at: new Date().toISOString() })
+            .eq('venue_id', venueId)
+            .eq('id', memRow.id);
+          if (compUpdErr) {
+            return res.status(500).json({ success: false, error: 'Could Not Deduct Comp Balance For Locker Rental' });
+          }
+          const { error: compLogErr } = await supabase
+            .from('commander_member_comp_log')
+            .insert({
+              venue_id: venueId,
+              member_id: memRow.id,
+              amount: -rateDollars,
+              balance_after: nextComps,
+              type: 'redeem',
+              comp_category: 'safe_locker_rental',
+              reason: `Monthly Safe Locker Rental (${locker.locker_number})`,
+              authorized_by: staffName,
+              authorized_pin: false,
+              processed_by: staff.id || null,
+              notes: `Safe Locker ${locker.locker_number} Rental Cycle ${nextBillingDate}`,
+              idempotency_key: compIdemKey,
+            });
+          if (compLogErr) {
+            console.warn('[safe-lockers] member comp log fallback warning:', compLogErr.message || compLogErr);
+          }
+          const { error: compTxErr } = await supabase
+            .from('commander_comp_transactions')
+            .insert({
+              venue_id: venueId,
+              player_id: memRow.user_id || null,
+              transaction_type: 'redeem',
+              amount: rateDollars,
+              balance_before: currentComps,
+              balance_after: nextComps,
+              approved_by: staff.id,
+              description: `Monthly Safe Locker Rental (${locker.locker_number})`,
+            });
+          if (compTxErr) {
+            console.warn('[safe-lockers] comp transaction log warning:', compTxErr.message || compTxErr);
+          }
         }
       }
 
-      const nextBillingDate = computeNextLockerBillingDate(locker.next_billing_date, { now: new Date(), timeZone });
       const nowIso = new Date().toISOString();
 
       const { data: updated, error: updErr } = await supabase

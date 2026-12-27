@@ -259,8 +259,8 @@ describe('Wave R+S — Hardware Wedge, Undo Bus, Telemetry, Display Prefs, 4-Lan
     expect(scanned.length).toBe(1);
   });
 
-  it('supports 4 player languages (en, es, zh, vi), offline blind audio, display prefs, undo & perf snapshot', () => {
-    expect(SUPPORTED_LANGS).toEqual(['en', 'es', 'zh', 'vi']);
+  it('supports 5 player languages (en, es, zh, vi, ko), offline blind audio, display prefs, undo & perf snapshot', () => {
+    expect(SUPPORTED_LANGS).toEqual(['en', 'es', 'zh', 'vi', 'ko']);
     for (const lang of SUPPORTED_LANGS) {
       expect(t(lang, 'seatReady')).toBeTruthy();
       expect(formatSmsTemplate(lang, 'seat_called', { venueName: 'Club', gameLabel: '$1/$3 NLH' })).toContain('$1/$3 NLH');

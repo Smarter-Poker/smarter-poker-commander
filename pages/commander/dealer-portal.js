@@ -146,7 +146,7 @@ export default function DealerPortalPage() {
 
   return (
     <CommanderLayout title="Dealer Portal | Commander" backHref="/commander/dealers">
-      <CobaltWorkspace section="dealers">
+      <CobaltWorkspace section="staff">
         <SEOHead
           title="Commander - Dealer Self-Service Portal"
           description="Mobile Dealer Schedule, Certified Shift-Swap Marketplace, Verified Downs, And IRS Form 4070 Toke Ledger."
@@ -457,6 +457,25 @@ export default function DealerPortalPage() {
                                   Approve Reassignment
                                 </SatinButton>
                               )}
+                              {['open', 'claimed_pending_approval'].includes(sw.status)
+                                && (isManagerViewer || String(sw.proposer_staff_id) === String(staffMember.id)) && (
+                                  <SatinButton
+                                    variant="danger"
+                                    size="sm"
+                                    disabled={Boolean(busyActionId)}
+                                    data-testid={`cancel-swap-btn-${sw.id}`}
+                                    onClick={() =>
+                                      runSwapMutation(
+                                        { action: 'cancel_swap', swap_id: sw.id },
+                                        `cancel-${sw.id}`,
+                                        'Shift-Swap Listing Cancelled',
+                                      )
+                                    }
+                                    className="min-h-[44px] px-3.5 text-xs font-bold"
+                                  >
+                                    {busyActionId === `cancel-${sw.id}` ? 'Cancelling...' : 'Cancel Swap'}
+                                  </SatinButton>
+                                )}
                             </div>
                           </div>
                         </SatinPanel>

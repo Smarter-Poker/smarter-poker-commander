@@ -192,6 +192,7 @@ export function screenPayeeAgainstOfacWatchlist({
   if (cleanAmount < OFAC_HIGH_PAYOUT_THRESHOLD_CENTS) {
     return {
       clear: true,
+      blocked: false,
       requires_compliance_review: false,
       threshold_triggered: false,
       amount_cents: cleanAmount,
@@ -203,6 +204,7 @@ export function screenPayeeAgainstOfacWatchlist({
   if (tokens.length === 0) {
     return {
       clear: false,
+      blocked: true,
       requires_compliance_review: true,
       threshold_triggered: true,
       amount_cents: cleanAmount,
@@ -285,10 +287,137 @@ export function screenPayeeAgainstOfacWatchlist({
   const requiresReview = bestScore >= OFAC_REVIEW_SIMILARITY_THRESHOLD;
   return {
     clear: !requiresReview,
+    blocked: requiresReview,
     requires_compliance_review: requiresReview,
     threshold_triggered: true,
     amount_cents: cleanAmount,
     score: bestScore,
     matched_entry: requiresReview ? bestEntry : null,
+  };
+}
+
+const OFAC_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Real-time >= $10,000 Cashier Cash-Out & W-2G OFAC SDN Gate + Confidential SAR Auto-Staging.
+ *
+ * Statutory Mandate (31 U.S.C. 5318(g)(2) No-Tipping-Off):
+ *  - NEVER writes to `commander_activity_log`.
+ *  - Auto-stages an idempotent `investigating` dossier in `commander_fincen_sar_cases`
+ *    (`activity_category: 'identity_fraud'`) when a high-similarity OFAC match is detected
+ *    without an authorized manager clearance (`ofac_cleared_by_manager === true` +
+ *    manager role + `ofac_clearance_reason` >= 8 chars).
+ */
+export async function enforceRealtimeOfacPayoutGate(
+  supabase,
+  {
+    venueId,
+    fullName,
+    dateOfBirth = null,
+    amountDollars = 0,
+    memberId = null,
+    playerId = null,
+    actorStaff = null,
+    reqBody = null,
+    sourceContext = 'cashier_cash_out',
+  } = {}
+) {
+  const amountCents = Math.max(0, Math.round((Number(amountDollars) || 0) * 100));
+  if (amountCents < OFAC_HIGH_PAYOUT_THRESHOLD_CENTS) {
+    return { allowed: true, screening: null };
+  }
+
+  const screening = screenPayeeAgainstOfacWatchlist({
+    fullName,
+    dateOfBirth,
+    amountCents,
+  });
+
+  if (!screening.blocked) {
+    return { allowed: true, screening };
+  }
+
+  const role = String(actorStaff?.role || '').trim().toLowerCase();
+  const isManagerRole = SAR_AUTHORIZED_ROLES.includes(role);
+  const clearanceReason = String(reqBody?.ofac_clearance_reason || '').trim();
+
+  if (reqBody?.ofac_cleared_by_manager === true && isManagerRole && clearanceReason.length >= 8) {
+    return {
+      allowed: true,
+      cleared_by_manager: true,
+      clearance_reason: clearanceReason,
+      screening,
+    };
+  }
+
+  // Auto-stage idempotent confidential `investigating` dossier in `commander_fincen_sar_cases`
+  // ZERO writes to `commander_activity_log` per 31 U.S.C. 5318(g)(2) No-Tipping-Off!
+  const numericVenueId = Number(venueId);
+  const cleanSubject = String(fullName || 'Unknown High-Payout Recipient').trim().slice(0, 160) || 'Unknown High-Payout Recipient';
+
+  if (supabase && Number.isInteger(numericVenueId) && numericVenueId > 0) {
+    try {
+      const { data: existingCases, error: lookupErr } = await supabase
+        .from('commander_fincen_sar_cases')
+        .select('id, case_number, status')
+        .eq('venue_id', numericVenueId)
+        .eq('activity_category', 'identity_fraud')
+        .eq('subject_name', cleanSubject)
+        .in('status', ['investigating', 'ready_to_file'])
+        .limit(1);
+
+      if (lookupErr) {
+        console.warn('[ofac-gate] confidential SAR lookup warning:', lookupErr.message || lookupErr);
+      }
+
+      if (!Array.isArray(existingCases) || existingCases.length === 0) {
+        const nowIso = new Date().toISOString();
+        const deadline = computeSarFilingDeadline(nowIso);
+        const sdnRef = screening.matched_entry?.sdn_id || 'SDN-THRESHOLD';
+        const sdnName = screening.matched_entry?.full_name || cleanSubject;
+        const caseNumber = `SAR-OFAC-${numericVenueId}-${Date.now().toString(36).toUpperCase()}`.slice(0, 48);
+        const staffUuid = OFAC_UUID_RE.test(String(actorStaff?.id || ''))
+          ? String(actorStaff.id)
+          : '00000000-0000-4000-8000-000000000000';
+        const actorDisplay = String(actorStaff?.display_name || actorStaff?.name || 'Automated OFAC Gate').slice(0, 120);
+
+        const { error: stageErr } = await supabase
+          .from('commander_fincen_sar_cases')
+          .insert({
+            venue_id: numericVenueId,
+            case_number: caseNumber,
+            member_id: OFAC_UUID_RE.test(String(memberId || '')) ? String(memberId) : null,
+            player_id: OFAC_UUID_RE.test(String(playerId || '')) ? String(playerId) : null,
+            subject_name: cleanSubject,
+            activity_category: 'identity_fraud',
+            suspicious_amount_cents: amountCents,
+            detected_at: deadline.detected_at,
+            filing_due_at: deadline.filing_due_at,
+            status: 'investigating',
+            ofac_screening_result: screening,
+            nvr_bookmark_ids: [],
+            narrative: `Automated Real-Time OFAC Hold (${sourceContext}): High-Similarity Match Score ${screening.score} Against ${sdnRef} (${sdnName}) On $${(amountCents / 100).toFixed(2)} Disbursement.`,
+            created_by_staff_id: staffUuid,
+            created_by_name: actorDisplay,
+          });
+
+        if (stageErr) {
+          console.warn('[ofac-gate] confidential SAR stage warning:', stageErr.message || stageErr);
+        }
+      }
+    } catch (err) {
+      console.warn('[ofac-gate] confidential SAR auto-stage exception:', err?.message || err);
+    }
+  }
+
+  return {
+    allowed: false,
+    status: 409,
+    body: {
+      success: false,
+      code: 'OFAC_COMPLIANCE_HOLD_REQUIRED',
+      error: 'High-Similarity OFAC Watchlist Match Requires Manager Verification Prior To Disbursement',
+    },
+    screening,
   };
 }

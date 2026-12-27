@@ -26,6 +26,7 @@ import {
 } from '../../../src/lib/commander/dealerDownAlerts';
 import { BREAK_TABLE_BREAK_MINUTES, isBreakTable, markBreakTableRotation, settleBreakTableBreaks, splitStringAtBreakTables } from '../../../src/lib/commander/dealerBreakTable';
 import { evaluateBombPotOnDealerPush, normalizeBombPotConfig } from '../../../src/lib/commander/bombPotCadence';
+import { clearVenueSettingsCache } from '../../../src/lib/commander/venueSettings';
 
 const DEFAULT_PUSH_INTERVAL_MINUTES = 30;
 const MIN_PUSH_INTERVAL_MINUTES = 10;
@@ -77,26 +78,38 @@ async function resolveAndAdvanceBombPotTrigger(sb, venueId) {
       .eq('venue_id', venueId)
       .maybeSingle();
     if (error || !data?.bomb_pot_config) return null;
-    const cfg = normalizeBombPotConfig(data.bomb_pot_config);
+    const rawBombPot = data.bomb_pot_config && typeof data.bomb_pot_config === 'object' ? data.bomb_pot_config : {};
+    const cfg = normalizeBombPotConfig(rawBombPot);
     if (!cfg.enabled) return null;
+    const nowMs = Date.now();
+    const triggeredAt = new Date(nowMs).toISOString();
     const nextCounter = cfg.push_counter + 1;
-    const trigger = evaluateBombPotOnDealerPush({
+    const baseTrigger = evaluateBombPotOnDealerPush({
       bombPotConfig: cfg,
       pushIndex: nextCounter,
-      nowMs: Date.now(),
+      nowMs,
     });
+    const trigger = baseTrigger.triggered
+      ? { ...baseTrigger, triggered_at: triggeredAt }
+      : baseTrigger;
     const nextCfg = {
+      ...rawBombPot,
       ...cfg,
       push_counter: nextCounter,
       ...(trigger.triggered && cfg.cadence_mode === 'top_of_hour'
         ? { last_top_of_hour_key: trigger.hour_bucket_key }
         : {}),
+      ...(trigger.triggered ? { last_bomb_pot_trigger: trigger } : {}),
     };
     const { error: updErr } = await sb
       .from('commander_venue_settings')
       .update({ bomb_pot_config: nextCfg })
       .eq('venue_id', venueId);
-    if (updErr) console.warn('[PushString] bomb_pot_config counter update warning:', updErr?.message || updErr);
+    if (updErr) {
+      console.warn('[PushString] bomb_pot_config counter update warning:', updErr?.message || updErr);
+    } else {
+      clearVenueSettingsCache(venueId);
+    }
     return trigger;
   } catch {
     return null;

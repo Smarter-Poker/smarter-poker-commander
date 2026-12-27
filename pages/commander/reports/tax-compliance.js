@@ -166,6 +166,7 @@ export default function TaxCompliance() {
   const [exportingPacketFormat, setExportingPacketFormat] = useState(null);
   const [exportingAuditPackFormat, setExportingAuditPackFormat] = useState(null);
   const [exportingEfileFormat, setExportingEfileFormat] = useState(null);
+  const [downloadingRegulatoryFormat, setDownloadingRegulatoryFormat] = useState('');
   const [downloadingWitness, setDownloadingWitness] = useState(false);
   const [witnessSummary, setWitnessSummary] = useState(null);
   const [witnessLoading, setWitnessLoading] = useState(false);
@@ -510,6 +511,45 @@ export default function TaxCompliance() {
       setToast({ type: 'error', msg: 'Could Not Download IRS W-2G Batch File' });
     } finally {
       setExportingEfileFormat(null);
+    }
+  };
+
+  const handleDownloadRegulatoryExport = async (format, ext, mimeType, okMessage) => {
+    if (!staff?.venue_id || downloadingRegulatoryFormat) return;
+    const targetYear = year || currentYear;
+    setDownloadingRegulatoryFormat(format);
+    try {
+      const qs = new URLSearchParams({
+        venue_id: String(staff.venue_id),
+        format,
+        tax_year: String(targetYear),
+        days: '30',
+      });
+      const res = await commanderFetch(`/api/commander/compliance/efiling-export?${qs.toString()}`);
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setToast({
+          type: 'error',
+          msg: extractErrorMessage(errJson, `Regulatory E-Filing Export Failed (${res.status})`),
+        });
+        return;
+      }
+      const text = await res.text();
+      const blob = new Blob([text], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `commander-${format}-${staff.venue_id}-${targetYear}.${ext}`;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+      setToast({ type: 'success', msg: okMessage });
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Download Regulatory E-Filing Export' });
+    } finally {
+      setDownloadingRegulatoryFormat('');
     }
   };
 
@@ -1243,6 +1283,84 @@ export default function TaxCompliance() {
                   <Download className="w-4 h-4" aria-hidden="true" />
                 )}
                 Download IRS FIRE (.txt)
+              </SatinButton>
+            </div>
+          </div>
+
+          {/* Direct FinCEN BSA CTR XML 2.0, IRS FIRE Pub. 1220 & Form 5754 Split Schedule Bar */}
+          <div className="bg-[#0A1829] border border-[#1054AE]/50 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-[#FFFFFF] flex items-center gap-2">
+                <FileText className="w-4 h-4 text-[#F2F7FF]" />
+                Direct FinCEN BSA &amp; IRS Regulatory E-Filing Exports
+              </h2>
+              <p className="text-xs text-[#BDD0E2] mt-0.5">
+                Download Upload-Ready FinCEN CTR Batch XML 2.0, 750-Character IRS FIRE Pub. 1220 W-2G Files, And Multi-Entry Form 5754 Split Schedules.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <SatinButton
+                variant="primary"
+                disabled={Boolean(downloadingRegulatoryFormat)}
+                onClick={() =>
+                  handleDownloadRegulatoryExport(
+                    'fincen_ctr_xml',
+                    'xml',
+                    'application/xml;charset=utf-8;',
+                    'FinCEN CTR Batch XML 2.0 Downloaded'
+                  )
+                }
+                data-testid="efiling-fincen-ctr-xml-btn"
+                className="min-h-[44px] px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
+              >
+                {downloadingRegulatoryFormat === 'fincen_ctr_xml' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                )}
+                FinCEN CTR Batch XML 2.0
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                disabled={Boolean(downloadingRegulatoryFormat)}
+                onClick={() =>
+                  handleDownloadRegulatoryExport(
+                    'irs_fire_1220',
+                    'txt',
+                    'text/plain;charset=us-ascii;',
+                    `IRS FIRE Pub. 1220 W-2G Downloaded For ${year || currentYear}`
+                  )
+                }
+                data-testid="efiling-irs-fire-1220-btn"
+                className="min-h-[44px] px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
+              >
+                {downloadingRegulatoryFormat === 'irs_fire_1220' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                )}
+                IRS FIRE Pub. 1220 W-2G
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                disabled={Boolean(downloadingRegulatoryFormat)}
+                onClick={() =>
+                  handleDownloadRegulatoryExport(
+                    'form_5754_csv',
+                    'csv',
+                    'text/csv;charset=utf-8;',
+                    'IRS Form 5754 Split Schedule CSV Downloaded'
+                  )
+                }
+                data-testid="efiling-form-5754-csv-btn"
+                className="min-h-[44px] px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
+              >
+                {downloadingRegulatoryFormat === 'form_5754_csv' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                )}
+                IRS Form 5754 Split CSV
               </SatinButton>
             </div>
           </div>

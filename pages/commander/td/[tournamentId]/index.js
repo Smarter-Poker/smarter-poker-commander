@@ -52,6 +52,10 @@ const BlackoutCrashBinderPanel = dynamic(
   () => import('../../../../src/components/commander/system/BlackoutCrashBinderPanel'),
   { ssr: false }
 );
+const TdMediaFeedComposerPanel = dynamic(
+  () => import('../../../../src/components/commander/td/TdMediaFeedComposerPanel'),
+  { ssr: false }
+);
 
 function computeLateRegRemainingMinutes(structure, currentIndex, remainingSeconds, lateRegLevels) {
   if (!Array.isArray(structure) || structure.length === 0) return 0;
@@ -1784,6 +1788,14 @@ export default function TDControlCenter() {
             </div>
           </div>
         )}
+
+        <TdMediaFeedComposerPanel
+          tournamentId={tournamentId}
+          tournament={floor?.tournament || null}
+          venueName={floor?.tournament?.venue_name || ''}
+          entries={floor?.entries || []}
+          onNotify={setToast}
+        />
 
         <BlackoutCrashBinderPanel
           venueId={floor?.tournament?.venue_id || null}

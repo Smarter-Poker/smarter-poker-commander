@@ -248,6 +248,7 @@ export default function WaitlistDesk() {
   const [editGame, setEditGame] = useState(null);
   const [mergeGame, setMergeGame] = useState(null);
   const [tableView, setTableView] = useState(null);
+  const [etaByGameKey, setEtaByGameKey] = useState({});
   const [splitLists, setSplitLists] = useState([]);
   const [splitGame, setSplitGame] = useState(null);
   const [feederTextOn, setFeederTextOn] = useState(false);
@@ -554,6 +555,22 @@ export default function WaitlistDesk() {
         setNowMs(Date.now());
         setHoldMinutes(Number(wlJson.hold_minutes) > 0 ? Number(wlJson.hold_minutes) : null);
       }
+      commanderFetch(`/api/commander/waitlist/eta?venue_id=${encodeURIComponent(vid)}`, fetchOpts)
+        .then((r) => (r ? readJson(r) : null))
+        .then((etaJson) => {
+          if (request !== requestNumber.current || fetchOpts.signal?.aborted || !etaJson?.success) return;
+          const gamesList = Array.isArray(apiData(etaJson)?.games) ? apiData(etaJson).games : [];
+          const nextMap = {};
+          for (const g of gamesList) {
+            if (!g?.eta?.label) continue;
+            const gt = String(g.game_type || '').trim().toLowerCase();
+            const st = normStakes(g.stakes);
+            nextMap[`${gt}::${st}`] = g.eta.label;
+            if (!nextMap[`${gt}::`]) nextMap[`${gt}::`] = g.eta.label;
+          }
+          setEtaByGameKey(nextMap);
+        })
+        .catch(() => {});
     } catch (err) {
       if (request === requestNumber.current && err?.name !== 'AbortError') {
         console.warn(err);
@@ -1732,6 +1749,10 @@ export default function WaitlistDesk() {
               const cardTitle = (gameTitles.get(gameLabel) || gameLabel).replace('::', ' ').trim();
               const colGameType = parsedCol.gameType.toLowerCase();
               const colStakesNorm = normStakes(parsedCol.stakes);
+              const empiricalEtaLabel =
+                etaByGameKey[`${colGameType}::${colStakesNorm}`]
+                || etaByGameKey[`${colGameType}::`]
+                || null;
               const mmGroup = mmGroups.find(g =>
                 (g.game_type || '').toLowerCase() === colGameType &&
                 normStakes(g.stakes) === colStakesNorm
@@ -1753,7 +1774,14 @@ export default function WaitlistDesk() {
                             setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes,
                               canMerge: allGames.length > 1, canSetMain: tableNums.length > 1, running: tableNums.length > 0 });
                           }}>{cardTitle}</button>
-                        <span className="wl-count"><span>{waiting.length} Waiting</span>{waitMinutes !== null && <span>{waitMinutes} Min Avg</span>}</span>
+                        <span className="wl-count">
+                          <span>{waiting.length} Waiting</span>
+                          {empiricalEtaLabel ? (
+                            <span data-testid="desk-game-eta-band">{empiricalEtaLabel}</span>
+                          ) : (
+                            waitMinutes !== null && <span>{waitMinutes} Min Avg</span>
+                          )}
+                        </span>
                       </div>
                       <button type="button" className="wl-game-control wl-game-add" aria-label={`Add Player To ${cardTitle}`} onClick={() => openAddPlayer(gameLabel)}>
                         <Plus size={18} strokeWidth={2.4} />

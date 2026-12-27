@@ -32,8 +32,8 @@ const ActiveFreerollTicker = dynamic(
   { ssr: false }
 );
 
-const SUPPORTED_LANGS = ['en', 'es', 'zh', 'vi'];
-const LANG_LABELS = { en: 'EN', es: 'ES', zh: '\u4E2D\u6587', vi: 'VI' };
+const SUPPORTED_LANGS = ['en', 'es', 'zh', 'vi', 'ko'];
+const LANG_LABELS = { en: 'EN', es: 'ES', zh: '\u4E2D\u6587', vi: 'VI', ko: '\uD55C\uAD6D\uC5B4' };
 const LANG_STORAGE_KEY = 'commander_ui_lang';
 const EN_TEXT_OVERRIDES = { imHereCheckIn: "I'm Here \u00B7 Check In" };
 
@@ -251,9 +251,23 @@ function PersonalStatus({ router, id }) {
     return fallback !== undefined ? fallback : key;
   }, [i18nTranslate]);
 
+  const queryLang = typeof router.query?.lang === 'string' ? router.query.lang.trim().toLowerCase() : '';
   useEffect(() => {
+    if (queryLang && SUPPORTED_LANGS.includes(queryLang)) {
+      setLang(writeStoredLang(queryLang));
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        const urlLang = new URLSearchParams(window.location.search).get('lang');
+        if (urlLang && SUPPORTED_LANGS.includes(urlLang.trim().toLowerCase())) {
+          setLang(writeStoredLang(urlLang.trim().toLowerCase()));
+          return;
+        }
+      } catch { /* ignore */ }
+    }
     setLang(readStoredLang());
-  }, []);
+  }, [queryLang]);
 
   useEffect(() => {
     if (lang === 'en' || i18nRef.current) return undefined;
@@ -598,6 +612,9 @@ function PersonalStatus({ router, id }) {
   const callRemainingSec = remainingSeconds(callDeadline);
   const holdRemainingSec = remainingSeconds(holdDeadline);
   const canExtend = !entry?.checked_in_at && !entry?.arrival_extension_used && (isCalled ? callRemainingSec > 0 : holdRemainingSec > 0);
+  const etaBandLabel = typeof entry?.eta_band?.label === 'string' && entry.eta_band.label.trim()
+    ? entry.eta_band.label.trim()
+    : null;
   const estWait = typeof entry?.estimated_wait_minutes === 'number' && entry.estimated_wait_minutes > 0
     ? entry.estimated_wait_minutes
     : null;
@@ -739,11 +756,13 @@ function PersonalStatus({ router, id }) {
                 )}
               </div>
 
-              {estWait && (
-                <div className="cmd-panel p-4 flex items-center gap-3">
+              {(etaBandLabel || estWait) && (
+                <div className="cmd-panel p-4 flex items-center gap-3" data-testid="waitlist-status-eta-band">
                   <Clock className="w-6 h-6 text-[#F2F7FF] flex-shrink-0" />
                   <div>
-                    <p className="text-base font-semibold text-white">~{estWait} Min · {t(lang, 'estimatedWait', 'Estimated Wait')}</p>
+                    <p className="text-base font-semibold text-white">
+                      {etaBandLabel || `~${estWait} Min`} · {t(lang, 'estimatedWait', 'Estimated Wait')}
+                    </p>
                     <p className="text-xs text-[#BDD0E2]">{t(lang, 'weWillNotifyYou', 'We Will Notify You When Called')}</p>
 
                   </div>

@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowDownLeft, ClipboardList, Coins, GraduationCap, Layers, ListOrdered, MonitorCheck, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
+import { ArrowDownLeft, ClipboardList, Coins, Gift, GraduationCap, Layers, ListOrdered, MonitorCheck, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { useRoomReceiptCopies } from '../../../hooks/useRoomReceiptCopies';
 import { FINANCIAL_RECEIPT_COPIES, MIN_RECEIPT_COPIES } from '../../../lib/commander/receiptCopyPolicy';
@@ -14,6 +14,7 @@ import styles from './CobaltCashier.module.css';
 const ChipPreorderQueuePanel = dynamic(() => import('./ChipPreorderQueuePanel'), { ssr: false, loading: () => null });
 const CashierStationCheckModal = dynamic(() => import('./CashierStationCheckModal'), { ssr: false, loading: () => null });
 const CageLeagueEscrowPanel = dynamic(() => import('./CageLeagueEscrowPanel'), { ssr: false, loading: () => null });
+const GiftPassesPanel = dynamic(() => import('../members/GiftPassesPanel'), { ssr: false, loading: () => null });
 
 const COPIES_TEXT = { 2: '2 · Player Copy And Dealer Copy', 3: '3 · Player, Dealer And Cashier / Casino Copy' };
 
@@ -37,6 +38,7 @@ export default function CashierToolsPanel({
   scanMode, onScanMode, alertCount, open, on,
 }) {
   const [checking, setChecking] = useState(false);
+  const [giftPassesOpen, setGiftPassesOpen] = useState(false);
   // One choice for the room: registrations, rebuys, buy-ins and cash-outs on every computer.
   const { copies, save, saving, error: copiesError } = useRoomReceiptCopies();
   return (
@@ -50,8 +52,10 @@ export default function CashierToolsPanel({
       <ToolGroup title="Players And Tournaments" tools={[
         { label: 'Cancel A Registration', Icon: TicketX, onClick: on.cancelRegistration },
         { label: 'League Escrow & Dues', Icon: Trophy, onClick: on.leagues, pressed: open.leagues },
+        ...(window.__cashierPractice ? [] : [{ label: 'Gift Membership Passes', Icon: Gift, onClick: () => setGiftPassesOpen((v) => !v), pressed: giftPassesOpen }]),
       ]} />
       {open.leagues && <CageLeagueEscrowPanel venueId={venueId} onClose={on.leagues} />}
+      {giftPassesOpen && <GiftPassesPanel venueId={venueId} selectedPlayer={selectedPlayer} onClose={() => setGiftPassesOpen(false)} />}
       <ToolGroup title="Cage And Compliance" tools={[
         { label: 'Vault & Markers', Icon: Vault, onClick: on.vault, pressed: open.vault },
         { label: 'Cage Tools & Title 31', Icon: ShieldAlert, onClick: on.compliance, pressed: open.compliance, badge: alertCount },

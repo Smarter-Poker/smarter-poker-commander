@@ -15,6 +15,10 @@ import { isSamePlayer, findSeatedElsewhere } from '../../../src/lib/commander/pl
 import { seatTakenError, seatWaitlistAtomic } from '../../../src/lib/commander/seatWaitlistAtomic';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { resolveMemberUserId, ensureActivePlayerSession } from '../../../src/lib/commander/resolveMemberUserId';
+import {
+  enforceReentryRatholeLock,
+  extractRequestedBuyinCents,
+} from '../../../src/lib/commander/ratholeSessionBridge';
 
 let _supabase = null;
 function getSupabase() {
@@ -299,6 +303,36 @@ export default async function handler(req, res) {
           } else {
             entry.player_id = resolvedMember.playerId;
           }
+        }
+      }
+
+      // 5c. Automated 2-Hour Rathole Minimum Re-Entry Buy-In Check (when buy-in amount is supplied)
+      const requestedBuyinCents = extractRequestedBuyinCents(req.body || {});
+      if (requestedBuyinCents !== null) {
+        const ratholeCheck = await enforceReentryRatholeLock(getSupabase(), {
+          venueId: entry.venue_id,
+          playerId: entry.player_id || null,
+          memberId: member_id || entry.member_id || null,
+          gameType: targetGame.game_type || entry.game_type || '',
+          stakes: targetGame.stakes || entry.stakes || '',
+          requestedBuyinCents,
+          overrideByStaffId: req.body?.rathole_override_reason || req.body?.override_reason ? staff.id : null,
+          overrideReason: req.body?.rathole_override_reason || req.body?.override_reason || null,
+          overrideStaffRole: staff.role || null,
+        });
+        if (!ratholeCheck.allowed) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: ratholeCheck.code || 'RATHOLE_MINIMUM_BUYIN_REQUIRED',
+              message: ratholeCheck.message,
+              required_min_buyin_cents: ratholeCheck.required_min_buyin_cents,
+              departing_stack_cents: ratholeCheck.departing_stack_cents,
+              shortfall_cents: ratholeCheck.shortfall_cents,
+              lock_id: ratholeCheck.lock_id,
+              expires_at: ratholeCheck.expires_at,
+            },
+          });
         }
       }
 

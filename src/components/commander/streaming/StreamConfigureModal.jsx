@@ -21,6 +21,7 @@ import {
   OVERLAY_THEME_OPTIONS,
   mergeOverlayConfig,
   buildObsOverlayUrl,
+  buildRfidStreamOverlayUrl,
   validateObsWsUrl,
 } from './streamOverlayUtils';
 
@@ -49,6 +50,7 @@ export default function StreamConfigureModal({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState(null);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [copiedRfidKey, setCopiedRfidKey] = useState(false);
 
   useEffect(() => {
     function handleKeyDown(e) {
@@ -63,6 +65,12 @@ export default function StreamConfigureModal({
   const delayError = streamDelayError(customDelayInput, rfidActive && config.overlay_config.holeCardSecurityLock);
   const lockToggleBlocked = config.overlay_config.holeCardSecurityLock && !canDisableHoleCardLock(staffRole);
   const obsUrl = buildObsOverlayUrl(origin, venueId, stream, config);
+  const rfidObsUrl = buildRfidStreamOverlayUrl({
+    baseUrl: origin,
+    tableId: stream.table_id,
+    venueId,
+    overlayKey: stream.obs_overlay_key || null,
+  });
 
   function togglePlatform(platformId) {
     setConfig((prev) => ({
@@ -135,6 +143,12 @@ export default function StreamConfigureModal({
     onCopyUrl(obsUrl, stream.table_number);
     setCopiedKey(true);
     setTimeout(() => setCopiedKey(false), 2000);
+  }
+
+  function handleCopyRfidObsInline() {
+    onCopyUrl(rfidObsUrl, stream.table_number);
+    setCopiedRfidKey(true);
+    setTimeout(() => setCopiedRfidKey(false), 2000);
   }
 
   return (
@@ -355,6 +369,27 @@ export default function StreamConfigureModal({
           </div>
           <p className="text-xs font-mono text-[#BDD0E2] break-all bg-[#0A1829] p-2 rounded border border-[#2A4560]">
             {obsUrl}
+          </p>
+        </SatinPanel>
+
+        <SatinPanel depth="inset" className="p-3.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#F2F7FF] uppercase tracking-wide">
+              Signed 1920x1080 RFID OBS Broadcast HUD URL
+            </span>
+            <SatinButton
+              variant="primary"
+              size="sm"
+              onClick={handleCopyRfidObsInline}
+              data-testid="modal-copy-rfid-obs-url-btn"
+              className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+            >
+              {copiedRfidKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedRfidKey ? 'Copied' : 'Copy 1920x1080 RFID OBS URL'}
+            </SatinButton>
+          </div>
+          <p className="text-xs font-mono text-[#BDD0E2] break-all bg-[#0A1829] p-2 rounded border border-[#2A4560]">
+            {rfidObsUrl}
           </p>
         </SatinPanel>
 

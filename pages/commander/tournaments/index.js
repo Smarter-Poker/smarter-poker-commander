@@ -14,7 +14,6 @@ import {
   Plus, LayoutGrid, MoreHorizontal, ChevronDown, ChevronUp, Loader2, RefreshCw, SlidersHorizontal, Copy, X, Search, Layers, Clock, ArrowRight, Trophy, Calendar
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
-import CreateTournamentModal from '../../../src/components/commander/modals/CreateTournamentModal';
 import Pagination from '../../../src/components/commander/shared/Pagination';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -53,6 +52,14 @@ const Wave5GovernanceModals = dynamic(
 );
 const Wave6SeriesToolsModal = dynamic(
   () => import('../../../src/components/commander/tournaments/Wave6SeriesToolsModal'),
+  { ssr: false }
+);
+const CreateTournamentModal = dynamic(
+  () => import('../../../src/components/commander/modals/CreateTournamentModal'),
+  { ssr: false }
+);
+const SeriesOverlaySimulatorPanel = dynamic(
+  () => import('../../../src/components/commander/tournaments/SeriesOverlaySimulatorPanel'),
   { ssr: false }
 );
 
@@ -713,6 +720,16 @@ export default function CommanderTournamentsPage() {
           }}
         />
 
+        {!loadError && (
+          <div style={{ marginBottom: 14 }}>
+            <SeriesOverlaySimulatorPanel
+              venueId={venueId}
+              tournaments={tournaments}
+              onNotify={setToast}
+            />
+          </div>
+        )}
+
         {!loadError && multiFlightSeries.length > 0 && (
           <section
             aria-label="Multi-Flight Series"
@@ -943,23 +960,25 @@ export default function CommanderTournamentsPage() {
         <TournamentScheduleDialog event={editSchedule} zone={venueTz} onClose={() => setEditSchedule(null)}
           onDone={count => { setEditSchedule(null); fetchTournaments(true); broadcastChange('tournaments'); setToast({ type: 'success', text: `Updated ${count} Event(s).` }); }} />
       )}
-      <CreateTournamentModal
-        isOpen={showCreateModal}
-        onClose={() => setShowCreate(false)}
-        onSubmit={(created, meta) => {
-          if (meta?.tableWarning) {
-            setToast({ type: 'error', text: meta.tableWarning });
+      {showCreateModal && (
+        <CreateTournamentModal
+          isOpen={showCreateModal}
+          onClose={() => setShowCreate(false)}
+          onSubmit={(created, meta) => {
+            if (meta?.tableWarning) {
+              setToast({ type: 'error', text: meta.tableWarning });
+              fetchTournaments(true);
+              return;
+            }
+            if (created?.id) {
+              router.push(`/commander/td/${created.id}`);
+              return;
+            }
             fetchTournaments(true);
-            return;
-          }
-          if (created?.id) {
-            router.push(`/commander/td/${created.id}`);
-            return;
-          }
-          fetchTournaments(true);
-        }}
-        venueId={venueId}
-      />
+          }}
+          venueId={venueId}
+        />
+      )}
 
       {copyDayOpen && (
         <CopyDayModal

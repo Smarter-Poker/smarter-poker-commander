@@ -34,6 +34,7 @@ import { runInBatches } from '../../../src/lib/commander/batchAsync';
 import { normalizeTvAutomation } from '../../../src/lib/commander/tvAutoTakeover';
 import { isValidCustomPaClipUrl } from '../../../src/lib/commander/announcementVoices';
 import { isStaleWrite } from '../../../src/lib/commander/dbErrors';
+import { validateSponsorLogoHttpsUrl } from '../../../src/lib/commander/corporateCharityMode';
 
 const PA_CALLOUT_TTL_SECONDS = 60;
 const MAX_SNAPSHOT_DEVICES = 100;
@@ -358,7 +359,7 @@ export default async function handler(req, res) {
 
     const { data: settingsRow, error: fetchErr } = await supabase
       .from('commander_venue_settings')
-      .select('room_open, desk_customization')
+      .select('room_open, desk_customization, corporate_event_mode')
       .eq('venue_id', venue_id)
       .maybeSingle();
 
@@ -398,6 +399,23 @@ export default async function handler(req, res) {
       ? currentTcConfig.tv_last_fleet_snapshot
       : null;
     const lastFleetSnapshot = summarizeFleetSnapshot(rawFleetSnapshot);
+
+    const rawCorporateMode =
+      settingsRow?.corporate_event_mode && typeof settingsRow.corporate_event_mode === 'object'
+        ? settingsRow.corporate_event_mode
+        : null;
+    let corporateSponsorBanner = null;
+    if (rawCorporateMode?.enabled === true && rawCorporateMode?.tv_takeover_enabled === true) {
+      const logoCheck = validateSponsorLogoHttpsUrl(rawCorporateMode.sponsor_logo_url);
+      corporateSponsorBanner = {
+        mode: rawCorporateMode.mode === 'charity_501c3' ? 'charity_501c3' : 'corporate_b2b',
+        event_name: typeof rawCorporateMode.event_name === 'string' ? rawCorporateMode.event_name : 'Private Poker Night',
+        organization_name: typeof rawCorporateMode.organization_name === 'string' ? rawCorporateMode.organization_name : '',
+        sponsor_name: typeof rawCorporateMode.sponsor_name === 'string' ? rawCorporateMode.sponsor_name : '',
+        sponsor_logo_url: logoCheck.ok ? logoCheck.url : null,
+        tv_banner_headline: typeof rawCorporateMode.tv_banner_headline === 'string' ? rawCorporateMode.tv_banner_headline : '',
+      };
+    }
 
     if (req.method === 'GET') {
       const dedicatedRead = await readDedicatedRows(supabase, 'display_takeovers', venue_id, {
@@ -454,6 +472,7 @@ export default async function handler(req, res) {
           bilingual_tv_mode: bilingualTvMode,
           tv_automation: tvAutomation,
           rewards_ladder: rewardsLadder,
+          corporate_sponsor_banner: corporateSponsorBanner,
           room_open: settingsRow?.room_open !== false,
         },
       });

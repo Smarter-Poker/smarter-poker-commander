@@ -37,11 +37,37 @@ export const REPORT_DISCOVERY_TOOLS = REPORT_TOOLS.map((tool) => ({ ...tool, ...
 
 const dailyReport = REPORT_TOOLS.find((tool) => tool.href === '/commander/reports/daily-summary');
 const staffReport = REPORT_TOOLS.find((tool) => tool.href === '/commander/reports/staff-activity');
+const taxReport = REPORT_TOOLS.find((tool) => tool.href === '/commander/reports/tax-compliance');
+const reportsHub = REPORT_TOOLS.find((tool) => tool.href === '/commander/reports');
+const rgReport = REPORT_TOOLS.find((tool) => tool.href === '/commander/responsible-gaming');
 
 export const REPORT_SHORTCUTS = [
   { ...dailyReport, label: 'Manual Time Adjustments', href: `${dailyReport.href}?section=card-time`, description: 'Additions, Deductions And Reversals', supportsRange: true },
   { ...staffReport, label: 'End-Of-Shift Floor Report', href: `${staffReport.href}?tab=floor`, description: 'Floor Calls, Dealer Pushes And Occupancy' },
+  { ...taxReport, label: 'Loss Prevention & Title 31', href: '/commander/reports/loss-prevention', description: 'Rolling 24h CTR, Structuring Watch And Safe Lockers' },
+  { ...reportsHub, label: 'Multi-Club Enterprise HQ', href: '/commander/enterprise', description: 'Chain-Wide Occupancy, Cage Flow And Ledger Invariants' },
+  { ...reportsHub, label: '1-Click Competitor Switchover', href: '/commander/switchover', description: 'PokerAtlas, Bravo And CasinoTrack Roster Migration' },
+  { ...reportsHub, label: 'Corporate & Charity Events', href: '/commander/corporate-events', description: 'B2B Event Invoices, TV Takeovers And 501(c)(3) Receipts' },
+  { ...staffReport, label: 'Dealer Self-Service Portal', href: '/commander/dealer-portal', description: 'Dealer Shifts, Game-Certified Swaps And Form 4070 Tokes' },
 ];
+
+export const ROLE_GATED_REPORT_SHORTCUTS = [
+  {
+    ...rgReport,
+    label: 'Confidential FinCEN SAR Vault',
+    href: '/commander/sar-vault',
+    description: '30-Day Form 111 Dossiers And $10,000+ OFAC Screening',
+    roles: ['owner', 'manager'],
+  },
+];
+
+export function getReportShortcutsForRole(staffRole) {
+  const normRole = String(staffRole || '').trim().toLowerCase();
+  const gated = ROLE_GATED_REPORT_SHORTCUTS.filter(
+    (item) => Array.isArray(item.roles) && item.roles.includes(normRole)
+  );
+  return [...REPORT_SHORTCUTS, ...gated];
+}
 
 export function filterReportTools(query = '', group = 'all') {
   const terms = String(query).trim().toLowerCase().split(/\s+/).filter(Boolean);

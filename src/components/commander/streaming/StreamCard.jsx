@@ -1,6 +1,7 @@
 /**
  * Lazy-loaded Feature Table Card for the Streaming Tracker.
  */
+import { useState } from 'react';
 import {
   Video,
   Clock,
@@ -10,13 +11,16 @@ import {
   Facebook,
   ExternalLink,
   Shield,
+  Copy,
+  Check,
 } from 'lucide-react';
-import { SatinPanel } from '../shared/Satin';
+import { SatinPanel, SatinButton } from '../shared/Satin';
 import { asArray } from '../../../lib/commander/apiShape';
 import {
   mergeOverlayConfig,
   formatDurationClock,
   buildObsOverlayUrl,
+  buildRfidStreamOverlayUrl,
 } from './streamOverlayUtils';
 
 const PLATFORMS = [
@@ -35,12 +39,31 @@ export default function StreamCard({
   renderCopyAction,
   renderPrimaryActions,
 }) {
+  const [copiedRfid, setCopiedRfid] = useState(false);
   const isLive = stream.status === 'live';
   const overlay = mergeOverlayConfig(stream.overlay_config);
   const roster = asArray(stream.seated_players);
   const delayMinutes = stream.delay_minutes ?? 15;
   const securityLocked = (overlay.showHoleCards || overlay.rfidEnabled) && overlay.holeCardSecurityLock;
   const obsUrl = buildObsOverlayUrl(origin, venueId, stream);
+  const rfidObsUrl = buildRfidStreamOverlayUrl({
+    baseUrl: origin,
+    tableId: stream.table_id,
+    venueId,
+    overlayKey: stream.obs_overlay_key || null,
+  });
+
+  const handleCopyRfidObsUrl = async () => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(rfidObsUrl);
+        setCopiedRfid(true);
+        setTimeout(() => setCopiedRfid(false), 2000);
+      }
+    } catch {
+      /* clipboard blocked */
+    }
+  };
 
   return (
     <SatinPanel
@@ -145,6 +168,17 @@ export default function StreamCard({
             <ExternalLink className="w-4 h-4" />
           </a>
         </div>
+
+        <SatinButton
+          variant="secondary"
+          size="sm"
+          onClick={handleCopyRfidObsUrl}
+          data-testid={`copy-rfid-obs-url-${stream.table_id}`}
+          className="w-full min-h-[44px] px-3 text-xs font-semibold flex items-center justify-center gap-1.5"
+        >
+          {copiedRfid ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+          {copiedRfid ? 'Copied 1920x1080 RFID OBS URL' : 'Copy 1920x1080 RFID OBS URL'}
+        </SatinButton>
 
         <div className="flex gap-2">
           {renderPrimaryActions()}

@@ -170,6 +170,17 @@ export function buildTournamentStreamOverlayPath({ tournamentId, venueId, bg = '
   return `/commander/displays/stream-overlay?${params.toString()}`;
 }
 
+export function buildRfidStreamOverlayUrl({
+  baseUrl,
+  tableId,
+  venueId,
+  overlayKey,
+  bg,
+} = {}) {
+  const base = String(baseUrl || 'https://commander.smarter.poker').replace(/\/+$/, '');
+  return `${base}/commander/displays/stream-overlay/${encodeURIComponent(tableId ?? '')}?venue_id=${encodeURIComponent(venueId ?? '')}${overlayKey ? `&overlay_key=${encodeURIComponent(overlayKey)}` : ''}${bg === 'chroma' ? '&bg=chroma' : ''}`;
+}
+
 export function formatPublicPlayerAlias(rawName) {
   const cleaned = String(rawName || '')
     .replace(/\S+@\S+\.\S+/g, '')
