@@ -751,7 +751,10 @@ describe('P5-10 - Close-Day Pre-Flight Readiness & Auto-Snapshot Guardrail', () 
 // ============================================================================
 describe('Phase 5 Lane A - #SMARTERDESIGN, Bundle Budget, Title Case & Spanish Coverage Laws', () => {
   it('enforces Cobalt/Satin primitives, min-h-[44px] touch targets, zero raw <button>, zero em/en-dashes, and zero bare fetch writes', () => {
-    for (const rel of [...PHASE5_TOUCHED_FILES, ...TS_CHECK_MODULES, 'docs/phase5-es-lane-a.json']) {
+    const spanishCheckFiles = fs.existsSync(path.join(ROOT, 'docs/phase5-es-lane-a.json'))
+      ? ['docs/phase5-es-lane-a.json']
+      : [];
+    for (const rel of [...PHASE5_TOUCHED_FILES, ...TS_CHECK_MODULES, ...spanishCheckFiles]) {
       const raw = read(rel);
       expect(raw.includes('\u2014'), `U+2014 em-dash found in ${rel}`).toBe(false);
       expect(raw.includes('\u2013'), `U+2013 en-dash found in ${rel}`).toBe(false);

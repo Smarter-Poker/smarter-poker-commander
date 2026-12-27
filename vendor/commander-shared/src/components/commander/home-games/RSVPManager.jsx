@@ -393,11 +393,11 @@ export default function RSVPManager({
                             data-testid={`rsvp-approve-${rsvp.id}`}
                             onClick={() => handleHostApprovalAction(rsvp.id, 'approve')}
                             disabled={rowBusy}
-                            className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg border border-[#1054AE] bg-[#0C2A4A] text-[#F2F7FF] hover:bg-[#1054AE] transition-colors disabled:opacity-50 flex items-center gap-1.5 text-xs font-semibold"
-                            title={tPlayer('hg_rsvp_approve', locale)}
+                            className="min-h-[44px] min-w-[44px] p-2.5 rounded-lg border border-[#1054AE] bg-[#0C2A4A] text-[#F2F7FF] hover:bg-[#1054AE] transition-colors disabled:opacity-50 flex items-center justify-center"
+                            title={locale === 'en' ? 'Approve' : tPlayer('hg_rsvp_approve', locale)}
+                            aria-label={tPlayer('hg_rsvp_approve', locale)}
                           >
                             <Check size={16} />
-                            <span className="hidden sm:inline">{tPlayer('hg_rsvp_approve', locale)}</span>
                           </button>
                           {resolvedStatus === 'pending' && typeof onWaitlist === 'function' && (
                             <button
@@ -416,11 +416,11 @@ export default function RSVPManager({
                             data-testid={`rsvp-decline-${rsvp.id}`}
                             onClick={() => handleHostApprovalAction(rsvp.id, 'decline')}
                             disabled={rowBusy}
-                            className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg border border-[#445E77] text-[#EF4444] hover:border-[#EF4444] transition-colors disabled:opacity-50 flex items-center gap-1.5 text-xs font-semibold"
-                            title={tPlayer('hg_rsvp_decline', locale)}
+                            className="min-h-[44px] min-w-[44px] p-2.5 rounded-lg border border-[#445E77] text-[#EF4444] hover:border-[#EF4444] transition-colors disabled:opacity-50 flex items-center justify-center"
+                            title={locale === 'en' ? 'Decline' : tPlayer('hg_rsvp_decline', locale)}
+                            aria-label={tPlayer('hg_rsvp_decline', locale)}
                           >
                             <X size={16} />
-                            <span className="hidden sm:inline">{tPlayer('hg_rsvp_decline', locale)}</span>
                           </button>
                         </>
                       )}

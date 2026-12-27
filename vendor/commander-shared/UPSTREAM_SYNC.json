@@ -1,6 +1,6 @@
 {
   "$comment": "The Smarter-Poker/commander-shared commit this vendor copy was last synced from. `base` holds for the whole src/ tree; `files` holds a later commit for a file synced on its own. Written by scripts/sync-vendor-from-upstream.sh; read by scripts/check-vendor-upstream-sync.mjs, which fails on a vendor file that differs from its recorded commit (and is not in scripts/ci/vendor-upstream-divergence.json) and only REPORTS upstream main being ahead. CLAUDE.md law 3.5.",
   "repository": "Smarter-Poker/commander-shared",
-  "base": "705c113900176b5bb7c8458437b30f8b4fccbdc1",
+  "base": "3c30d8bc4d3b1d420dd0d6fe2063941a534c2b12",
   "files": {}
 }

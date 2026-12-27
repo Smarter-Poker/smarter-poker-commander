@@ -19,7 +19,7 @@ export const BAG_SEAL_PREFIX = 'BAG1';
 function computeHmac24(secret, canonical) {
   const key = String(secret || '').trim();
   if (key.length < 16) {
-    throw new Error('Cryptographic signing secret (>= 16 chars) is required');
+    throw new Error('Cryptographic Signing Secret (>= 16 Chars) Is Required');
   }
   return crypto
     .createHmac('sha256', Buffer.from(key, 'utf8'))
@@ -52,10 +52,10 @@ export function mintTablePresenceToken({
   const vId = Number(venueId);
   const tNum = Number(tableNumber);
   if (!Number.isInteger(vId) || vId <= 0) {
-    throw new Error('Valid positive integer venueId is required');
+    throw new Error('Valid Positive Integer venueId Is Required');
   }
   if (!Number.isInteger(tNum) || tNum <= 0) {
-    throw new Error('Valid positive integer tableNumber is required');
+    throw new Error('Valid Positive Integer tableNumber Is Required');
   }
   const safeWindow = Math.max(30_000, Math.trunc(Number(windowMs) || TABLE_PRESENCE_WINDOW_MS));
   const bucket = computePresenceBucket(nowMs, safeWindow);
@@ -162,7 +162,7 @@ export function mintDay2BagSealToken({
     throw new Error('tournamentId and entryId are required for Day-2 bag seal');
   }
   if (!Number.isFinite(chips) || chips <= 0) {
-    throw new Error('Positive integer chipCount is required for Day-2 bag seal');
+    throw new Error('Positive Integer chipCount Is Required For Day-2 Bag Seal');
   }
   const cleanSerial = sanitizeBagSerial(bagSerial);
   const canonical = `${BAG_SEAL_PREFIX}|${tId}|${eId}|${chips}|${cleanSerial}|${day}`;

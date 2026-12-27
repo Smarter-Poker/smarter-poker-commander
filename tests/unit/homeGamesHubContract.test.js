@@ -31,8 +31,9 @@ import { resetCmdh } from './helpers/cmdhHarness';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
-vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {}, auth: {} } }));
+vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {}, auth: {}, ai: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
+vi.mock('../../src/lib/grokClient', () => ({ getAIClient: () => null }));
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const CONTRACT_PATH = join(ROOT, 'tests/contracts/home-games-hub-contract.json');
@@ -92,6 +93,8 @@ function seed() {
       { id: RSVP_PLAYER, game_id: PAST_GAME, user_id: PLAYER, response: 'yes', is_confirmed: true, bringing_guests: 0, attended: true, profiles: profile(PLAYER, 'Player') },
     ],
     commander_home_reviews: [],
+    commander_player_preferences: [],
+    commander_player_sessions: [],
     profiles: [profile(HOST, 'Host'), profile(PLAYER, 'Player'), profile(PENDING, 'Pending'), profile(NEWCOMER, 'Newcomer')],
     social_pages: [],
   }, {
@@ -147,6 +150,12 @@ const CASES = {
   'event-review-submit': { token: 'tok-player', params: { id: PAST_GAME } },
   'join-by-code': { token: 'tok-new', params: { code: INVITE } },
   'group-post-create': { token: 'tok-player', params: { id: GROUP } },
+  'home-game-matchmaker': {
+    token: 'tok-player',
+    before: (db) => {
+      db.rpcHandlers.check_rate_limit_strict = () => ({ data: true, error: null });
+    },
+  },
 };
 
 /** Read a dotted path; `a[].b` means "b on every element of array a" (at least one element). */
@@ -451,13 +460,24 @@ describe('the contract covers every Commander Home Games route', () => {
   });
 
   it.skipIf(!hubDir)('no World Hub call site reaches a Commander Home Games route or method missing from the contract', () => {
+    const LOCAL_RELAY_PREFIXES = [
+      ['/api/commander-home-join/', '/api/commander/home-games/join/'],
+    ];
+    const prefixes = [...contract.hub_prefixes, ...LOCAL_RELAY_PREFIXES.map(([p]) => p.replace(/\/$/, ''))];
     const problems = [];
     const seen = new Set();
     for (const root of contract.hub_source_roots) {
       for (const p of walk(join(hubDir, root))) {
-        const file = relative(hubDir, p);
+        const file = relative(hubDir, p).split('\\').join('/');
         if (file.startsWith('pages/api/')) continue; // the Hub's own forwarding routes, not call sites
-        for (const c of contract.hub_prefixes.flatMap((prefix) => scanHubCalls(readFileSync(p, 'utf8'), prefix))) {
+        for (const rawCall of prefixes.flatMap((prefix) => scanHubCalls(readFileSync(p, 'utf8'), prefix))) {
+          let normalizedPath = rawCall.path;
+          for (const [aliasPrefix, canonicalPrefix] of LOCAL_RELAY_PREFIXES) {
+            if (normalizedPath.startsWith(aliasPrefix)) {
+              normalizedPath = canonicalPrefix + normalizedPath.slice(aliasPrefix.length);
+            }
+          }
+          const c = { ...rawCall, path: normalizedPath };
           const k = classifyCall(c, file);
           if (k.kind === 'missing') problems.push(`${file}:${c.line} ${c.method} ${c.path}`);
           for (const r of k.routes || []) seen.add(`${typeof r === 'string' ? r : r.id}|${file}`);

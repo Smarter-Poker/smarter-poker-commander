@@ -187,6 +187,17 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/displays/ClockMomentsFields.jsx',
   'src/components/commander/displays/TvClockLayoutEditor.jsx',
   'vendor/commander-shared/src/components/commander/members/IdCaptureModal.jsx',
+  // Phase 5 operational panels & lazy monolith modals (2026-12-27).
+  'src/components/commander/system/VenueSnapshotsPanel.jsx',
+  'src/components/commander/system/CredentialExpiryRadarCard.jsx',
+  'src/components/commander/ops/CloseDayPreflightCard.jsx',
+  'src/components/commander/members/MemberWalletAndSeatPrefsModal.jsx',
+  'src/components/commander/tables/BatchProvisionTablesModal.jsx',
+  'src/components/commander/print/PrintStationSecondaryPanels.jsx',
+  'src/components/commander/tablets/DealerTabletSecondaryModals.jsx',
+  'src/components/commander/tablets/TableTabletsSecondaryModals.jsx',
+  'src/components/commander/tournaments/CombineFlightsModal.jsx',
+  'src/components/commander/tournaments/TdClockSecondaryModals.jsx',
 ];
 
 /**

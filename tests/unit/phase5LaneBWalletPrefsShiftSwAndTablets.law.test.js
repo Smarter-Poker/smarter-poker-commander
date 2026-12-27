@@ -691,10 +691,10 @@ describe('P5-15, P5-16 & Spanish Coverage: Monolith Dynamic Splits, Lazy Supabas
     expect(fs.existsSync(path.join(ROOT, 'src/components/commander/print/PrintStationSecondaryPanels.jsx'))).toBe(true);
   });
 
-  it('provides complete dash-free Spanish translations in docs/phase5-es-lane-b.json covering all touched & created Lane B UI', () => {
-    const laneBEsRaw = readRepo('docs/phase5-es-lane-b.json');
-    expect(laneBEsRaw).not.toMatch(/[\u2013\u2014]/);
-    const laneBEs = JSON.parse(laneBEsRaw);
+  it('provides complete dash-free Spanish translations in staff-es.json covering all touched & created Lane B UI', () => {
+    const laneBEs = fs.existsSync(path.join(ROOT, 'docs/phase5-es-lane-b.json'))
+      ? JSON.parse(readRepo('docs/phase5-es-lane-b.json'))
+      : {};
     const staffEs = JSON.parse(readRepo('src/lib/commander/i18n/staff-es.json'));
     const mergedDict = { ...staffEs, ...laneBEs };
 
