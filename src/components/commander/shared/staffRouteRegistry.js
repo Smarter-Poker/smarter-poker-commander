@@ -138,6 +138,7 @@ export const SATIN_DIALOG_IDS = {
   'tournament-master-tour-governance': 'src/components/commander/tournaments/Wave5GovernanceModals.jsx',
   'tournament-pots-last-call': 'src/components/commander/tournaments/Wave5GovernanceModals.jsx',
   'tournament-wave6-series-tools': 'src/components/commander/tournaments/Wave6SeriesToolsModal.jsx',
+  'td-combine-flights': 'src/components/commander/tournaments/CombineFlightsModal.jsx',
   'td-tax-forms-5754': 'src/components/commander/td/Wave4TdOperationsPanels.jsx',
   'td-bust-cash-bridge': 'src/components/commander/td/Wave4TdOperationsPanels.jsx',
   'td-wave2-operations-drawer': 'src/components/commander/td/TdWave2OperationsDrawer.jsx',

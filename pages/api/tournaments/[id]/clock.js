@@ -5,116 +5,64 @@ import crypto from 'node:crypto';
 import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBrand';
 /**
  * Tournament Clock API
- * Reference: IMPLEMENTATION_PHASES.md - Phase 3
+ * Reference: IMPLEMENTATION_PHASES.md - Phase 3 & Phase 5 (P5-17 decomposed)
  * GET /api/commander/tournaments/[id]/clock - Get clock state
  * POST /api/commander/tournaments/[id]/clock - Clock actions (start, pause, resume, next_level, etc.)
  *
- * Clock state is persisted in the tournament row (clock_state JSONB column)
- * so it survives server restarts and works across multiple instances.
+ * Sub-handlers and telemetry builders live in `src/lib/commander/tournamentClockSubHandlers.js`.
  */
-import { fetchTournamentToolSwitches, isToolOn, TOOL_OFF_BODY } from '../../../../src/lib/commander/tournamentToolSwitches';
 import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
-import { requireTournamentShotClock, validateTournamentShotClockSettings } from '../../../../src/lib/commander/tournamentShotClock';
-import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCageRadarEntries';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
-import { recordToolUse } from '../../../../src/lib/commander/toolUsage';
 import { denyNonDirector, isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { releaseEventTables } from '../../../../src/lib/commander/releaseEventTables';
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
-import {
-  sendPushNotification,
-  isOneSignalConfigured
-} from '../../../../src/lib/commander/pushNotifications';
-import { executeSeatMoves } from '../../../../src/lib/commander/executeSeatMoves';
 import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 import { checkAndExecuteAutoBreak } from '../../../../src/lib/commander/tournamentAutoBreak';
-// Shared payout math so the public Payouts tab always matches the TD screen.
 import {
   effectivePrizePool,
   collectedPrizePool,
   collectedBountyPool,
   buildPayoutTable,
-  bountyPortionPerEntry
+  bountyPortionPerEntry,
 } from './payout';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { publishTournamentCoverage } from '../../../../src/lib/commander/tournamentCoverage';
-import { noteWrite } from '../../../../src/lib/commander/writeGuard';
-import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
-import { CLOCK_SCREEN_MAIN_ID, cleanClockPortraits, cleanClockScreens, normalizeClockLayout } from '../../../../src/lib/commander/clockLayout';
-import { cleanClockMoments } from '../../../../src/lib/commander/clockMoments';
 import { isPublicTournamentRow } from '../../../../src/lib/commander/publicVisibility';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import {
   getActiveMixedGame,
   getMilestoneAnnouncement,
   normalizeShotClockConfig,
-  calculateChipsetBreakdown,
   calculateRegistrationVelocityAndOverlay,
   validateStructurePreflight,
   evaluateFinalTableStructureAdjustment,
-  computeLiveLateRegMetrics,
-  estimateTournamentFinishTime,
-  evaluateFloorCageExceptions,
-  PRESET_FLOOR_ANNOUNCEMENTS,
   computeLivePaceDriftAndOverflow,
-  evaluateBubbleProtectionAndVipAlerts,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 import {
-  buildFloorDispatchTicket,
   summarizeFloorDispatchQueue,
   evaluatePlayerPenaltyState,
-  computeMixedGameRotationState,
-  WAVE5_MIXED_GAME_ROTATIONS,
-  reconcileOfflineMutationQueue,
-  predictCashFloorSurgeFromTournament,
-  buildLateRegLastCallCampaign,
-  reconcileBreakChipCounts,
-  evaluateTagTeamRosterState,
 } from '../../../../src/lib/commander/tournamentOperationsWave5';
 import {
-  computeChipRaceAudit,
-  evaluateBestStackForwardForfeiture,
-  selectBreakSponsorSlideAndLogAirtime,
-  summarizePlayerSatisfactionPulse,
-  computeLiveSeatAvailabilityMeter,
-  buildRealtimeFloorBroadcastPayload,
-} from '../../../../src/lib/commander/tournamentOperationsWave6';
-import {
-  normalizeRfidFeatureTableSnapshot,
   buildFloorWalkQuickQueue,
 } from '../../../../src/lib/commander/tournamentOperationsWave7';
-import {
-  WAVE8_FX_CURRENCIES,
-  computeGuaranteeOverlayVelocity,
-  evaluateAlternatesQueue,
-  computeMysteryBountyPodiumState,
-  evaluateTdaPenaltyAndRuling,
-  buildLiveMediaUpdateEntry,
-  formatTournamentCurrencyAndFx,
-  evaluateSatelliteSeatBridge,
-} from '../../../../src/lib/commander/tournamentOperationsWave8';
 import { summarizeMysteryBountyPool } from '../../../../src/lib/commander/mysteryBounty';
-import { buildMysteryVaultState } from '../../../../src/lib/commander/mysteryVaultState';
 import { dispatchLifecycleStage } from '../../../../src/lib/commander/tournamentLifecycle';
-import { WAVE5_SETTING_KEYS, cleanWave5Setting } from '../../../../src/lib/commander/wave5Settings';
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
 import {
   broadcastTableSync,
   resolveTableTabletCaller,
   denyWrongDeviceTable,
 } from '../../../../src/lib/commander/tableTabletAuth';
-import { lateRegistrationFeed, loadClockExtras, requestedClockExtras } from '../../../../src/lib/commander/clockExtras';
+import { lateRegistrationFeed } from '../../../../src/lib/commander/clockExtras';
 import { loadScreenClockPreset } from '../../../../src/lib/commander/screenClockPreset';
 import { describeNextColorUp } from '../../../../src/lib/commander/colorUpDisplay';
-import { sanitizePaSchedule } from '../../../../src/lib/commander/paScheduler';
 import { isStaleWrite } from '../../../../src/lib/commander/dbErrors';
-import { dealerStrings } from '../../../../src/lib/commander/dealerStrings';
 import { prizePoolCounts, tournamentEntryTotal } from '../../../../src/lib/commander/prizePoolCounts';
 import { dealPayoutTable, dealSavedForFirst } from '../../../../src/lib/commander/recordedDeal';
 import {
@@ -124,25 +72,42 @@ import {
   isBigBlindAnte,
   findNextColorUp,
   VALID_ANNOUNCER_VOICES,
-  VALID_PA_CHIME_PRESETS,
-  VALID_PA_EQ_PRESETS,
   RESUMABLE_STATUSES,
-  UNDOABLE_CLOCK_ACTIONS,
-  CLOCK_UNDO_TTL_MS,
   EMPTY_ANNOUNCER_CONFIG,
   sanitizeVenueAnnouncerConfig,
   parseClientPausedAtMs,
   resolvePauseEtaInput,
   closeOpenPauseHistory,
   computeTotalPausedMs,
-  SERVER_ADVANCE_GRACE_MS,
-  ON_TIME_ADVANCE_WINDOW_MS,
   nextLevelStartTime,
   serverAdvanceDue,
   manualBreakMinutes,
   breakSecondsLeft,
   breakEndDue,
 } from '../../../../src/lib/commander/tournamentClockEngine';
+import {
+  WAVE3_SETTINGS_CLOCK_ACTIONS,
+  WAVE5_TO_8_DIRECTOR_CLOCK_ACTIONS,
+  computeColorUpPrepAlert,
+  computeMysteryRevealSplash,
+  sanitizeClockPresetRow,
+  formatClockBlindRow,
+  buildPublicChipsPayload,
+  buildPublicPayoutsPayload,
+  buildWave3And4TelemetryBundle,
+  buildWave5OperationalTelemetry,
+  buildWave6BaseTelemetry,
+  buildWave8TelemetryBundle,
+  broadcastWave6FloorEvent,
+  executeTagFeatureMoment,
+  executeWave5TabletOrStaffSubAction,
+  executeWave3SettingsSubAction,
+  executeWave5To8DirectorSubAction,
+  pushBlindsToTournamentTables,
+  persistClockUndoAndAuditLog,
+  fireTournamentStartNotification,
+} from '../../../../src/lib/commander/tournamentClockSubHandlers';
+
 export {
   isBigBlindAnte,
   findNextColorUp,
@@ -155,7 +120,33 @@ export {
   manualBreakMinutes,
   breakSecondsLeft,
   breakEndDue,
+  computeColorUpPrepAlert,
+  computeMysteryRevealSplash,
+  sanitizeClockPresetRow,
+  formatClockBlindRow,
+  buildPublicChipsPayload,
+  buildPublicPayoutsPayload,
+  buildWave3And4TelemetryBundle,
+  buildWave5OperationalTelemetry,
+  buildWave6BaseTelemetry,
+  buildWave8TelemetryBundle,
+  broadcastWave6FloorEvent,
+  executeTagFeatureMoment,
+  executeWave5TabletOrStaffSubAction,
+  executeWave3SettingsSubAction,
+  executeWave5To8DirectorSubAction,
+  pushBlindsToTournamentTables,
+  persistClockUndoAndAuditLog,
+  fireTournamentStartNotification,
 };
+
+const PRESET_PUBLIC_DISPLAY_OPTION_KEYS = [
+  'show_prize_pool', 'show_payouts', 'show_icm', 'show_chip_chop', 'show_chip_colors',
+  'show_next_round', 'show_schedule_preview', 'show_seating', 'screen_cycle_enabled',
+  'screen_cycle_interval', 'sound_level_change', 'sound_break', 'sound_final_table',
+  'voice_announcements', 'announcer_voice', 'burn_in_prevention', 'sound_pack',
+  'logo_url', 'background_image_url',
+];
 
 const CARRIED_CLOCK_FIELDS = [
   'hand_for_hand',
@@ -185,14 +176,6 @@ const CARRIED_CLOCK_FIELDS = [
   'last_pause_idempotency_key',
 ];
 
-/**
- * Whether the caller of the public clock may see full player names on the
- * chip board (2026-12-09). Only a staff session or a paired floor device of
- * the tournament's own room may; everyone else, including staff of another
- * room and a device credential that does not verify, gets the same
- * "First L." alias the entries list and the chip history give a stranger.
- * "Could not tell" (a refused or unverifiable credential) is a stranger.
- */
 export async function clockCallerSeesFullNames(req, supabase, tournamentVenueId) {
   if (tournamentVenueId === undefined || tournamentVenueId === null) return false;
   let caller;
@@ -240,7 +223,6 @@ export async function getVenueAnnouncerConfig(venueId, sbClient = null) {
       .eq('venue_id', venueId)
       .maybeSingle();
     if (vErr) {
-      console.warn('[clock.js] Venue announcer config lookup warning:', vErr.message || vErr);
       return cached?.config || {
         defaultAnnouncerVoice: EMPTY_ANNOUNCER_CONFIG.defaultAnnouncerVoice,
         voiceRouting: { byTournamentType: {}, byZone: {} },
@@ -264,18 +246,14 @@ export async function getVenueAnnouncerConfig(venueId, sbClient = null) {
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = requireServiceRoleKey('tournaments/[id]/clock');
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = requireServiceRoleKey('tournaments/[id]/clock');
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// GET is the public live clock, polled every 15 seconds by the live page, every
-// TV display and every kiosk in the room, so it reads columns instead of `*`.
-// The multi-day, engine and audit columns on commander_tournaments are never
-// referenced by this response.
 const CLOCK_TOURNAMENT_COLUMNS = [
   'id', 'venue_id', 'name', 'status', 'current_level', 'current_entries',
   'players_remaining', 'average_stack', 'total_chips_in_play', 'blind_structure',
@@ -286,13 +264,9 @@ const CLOCK_TOURNAMENT_COLUMNS = [
   'resume_time', 'late_registration_levels', 'late_reg_open', 'starting_chips',
   'allows_rebuys', 'rebuy_chips', 'addon_chips', 'actual_start', 'scheduled_start', 'tables_remaining',
   'broadcast_to_smarter',
-  'poker_venues(id,name,logo_url,is_active,is_suppressed,canonical_venue_id)'
+  'poker_venues(id,name,logo_url,is_active,is_suppressed,canonical_venue_id)',
 ].join(', ');
 
-// See floor-view.js: the same clock_state backfill used to fire from this
-// public GET on every poll from every display, and commander_clock_write
-// restamps levelStartedAt each time, so a busy room could hold the level timer
-// at full duration indefinitely. Throttled per process, guarded in the database.
 const CLOCK_BACKFILL_TTL_MS = 60 * 1000;
 const _clockBackfillAt = new Map();
 function claimClockBackfill(tournamentId) {
@@ -304,13 +278,6 @@ function claimClockBackfill(tournamentId) {
   return true;
 }
 
-// SERVER-SIDE LEVEL ADVANCE (2026-12-06).
-// A level used to end only when a browser said so: the TV clock screen or the
-// Tournament Director's clock screen called `next_level` at 0:00. With neither
-// open (TV asleep, director working on the Players screen) the clock sat at
-// 0:00 and the level never changed - seen for 22 minutes on the review room.
-// Any read of the clock now advances an overdue level itself. The grace period
-// leaves an open screen the first move, so its sounds and animation still lead.
 const SERVER_ADVANCE_CLAIM_TTL_MS = 30 * 1000;
 const _serverAdvanceAt = new Map();
 function claimServerAdvance(tournamentId, level) {
@@ -323,9 +290,6 @@ function claimServerAdvance(tournamentId, level) {
   return true;
 }
 
-// Runs the normal `next_level` action (blinds pushed to tables, auto-break
-// check, audit entry) as the system. `from_level` makes it a no-op if a screen
-// advanced the level in the meantime.
 async function serverAdvanceLevel(tournament, fromLevel) {
   const capture = {
     statusCode: 200,
@@ -346,10 +310,6 @@ async function serverAdvanceLevel(tournament, fromLevel) {
   return capture.statusCode === 200 && capture.body?.success !== false;
 }
 
-/**
- * For other routes that read the clock (the Tournament Director's floor view):
- * ends an overdue level the same way. Returns true when it advanced.
- */
 export async function advanceOverdueLevel(tournament, nowMs = Date.now()) {
   if (!tournament?.id) return false;
   const structure = parseBlindStructure(tournament.blind_structure);
@@ -367,11 +327,6 @@ export async function advanceOverdueLevel(tournament, nowMs = Date.now()) {
   }
 }
 
-/**
- * Ends a manual break whose countdown is over, as the system, through the
- * normal end_break action. Any clock read calls this (same idea as the level
- * auto-advance), so the room resumes on time with no screen open.
- */
 export async function endOverdueBreak(tournament, nowMs = Date.now()) {
   if (!tournament?.id) return false;
   const clockState = tournament.settings?.clock_state || null;
@@ -396,7 +351,6 @@ export async function endOverdueBreak(tournament, nowMs = Date.now()) {
   }
 }
 
-// Auth: GET is PUBLIC (live clock page); POST clock actions require STAFF_WRITE.
 export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
@@ -404,11 +358,10 @@ export default async function handler(req, res) {
     }
 
     const { id: tournamentId } = req.query;
-
     if (!tournamentId) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Required' },
       });
     }
 
@@ -417,19 +370,18 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      // Wave 4: Feature moment tagging is open to staff (directors & dealers) AND paired table tablets
-      if (req.body?.action === 'tag_feature_moment') {
+      const body = req.body || {};
+      if (body.action === 'tag_feature_moment') {
         const caller = await resolveTableTabletCaller(req, res, getSupabase(), {
           allowDevice: true,
           guardStaffImpl: guardWriteStaff,
         });
         if (!caller.ok) return;
-        return handleTagFeatureMoment(req, res, tournamentId, caller);
+        return executeTagFeatureMoment({ sb: getSupabase(), req, res, tournamentId, caller });
       }
 
-      // Wave 5, Wave 6 & Wave 8: Floor dispatch ticket, mixed-game advance, break chip verification, tag-team swaps, chip-race audit, satisfaction pulse, tablet-synced Hand-for-Hand bubble mode, and table-tablet TDA penalty hand decrement are open to paired table tablets AND staff
-      const isTabletTdaPenaltyServe = req.body?.action === 'record_tda_penalty'
-        && ['serve_hand', 'decrement'].includes(String(req.body?.operation || req.body?.mode || '').toLowerCase());
+      const isTabletTdaPenaltyServe = body.action === 'record_tda_penalty'
+        && ['serve_hand', 'decrement'].includes(String(body.operation || body.mode || '').toLowerCase());
       if (isTabletTdaPenaltyServe || [
         'floor_dispatch_ticket',
         'advance_mixed_game',
@@ -440,25 +392,21 @@ export default async function handler(req, res) {
         'hand_for_hand_table_complete',
         'hand_for_hand_table_in_progress',
         'hand_for_hand_next_hand',
-      ].includes(req.body?.action)) {
+      ].includes(body.action)) {
         const caller = await resolveTableTabletCaller(req, res, getSupabase(), {
-          allowDevice: req.body?.action !== 'hand_for_hand_next_hand',
+          allowDevice: body.action !== 'hand_for_hand_next_hand',
           guardStaffImpl: guardWriteStaff,
         });
         if (!caller.ok) return;
-        if (req.body?.action === 'hand_for_hand_next_hand' && caller.access === 'staff' && denyNonDirector(res, caller.staff)) {
+        if (body.action === 'hand_for_hand_next_hand' && caller.access === 'staff' && denyNonDirector(res, caller.staff)) {
           return;
         }
         return handleWave5TabletOrStaffAction(req, res, tournamentId, caller);
       }
 
-      // Clock actions remain staff-gated.
-      const _g = await guardWriteStaff(req, res); if (!_g) return;
-      // 2026-12-07 QA sweep: only directors run the clock. The one exception
-      // is a TV display's level-end auto-advance, which carries from_level and
-      // is idempotent (a stale from_level gets 409), so any signed display may
-      // send it.
-      const isDisplayAutoAdvance = req.body?.action === 'next_level' && req.body?.from_level !== undefined && req.body?.from_level !== null;
+      const _g = await guardWriteStaff(req, res);
+      if (!_g) return;
+      const isDisplayAutoAdvance = body.action === 'next_level' && body.from_level !== undefined && body.from_level !== null;
       if (!isDisplayAutoAdvance && denyNonDirector(res, _g)) return;
       return handleClockAction(req, res, tournamentId, _g);
     }
@@ -466,9 +414,8 @@ export default async function handler(req, res) {
     res.setHeader('Allow', ['GET', 'POST']);
     return res.status(405).json({
       success: false,
-      error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
+      error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
     });
-
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -478,22 +425,11 @@ export default async function handler(req, res) {
 
 async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
   try {
-    // This is the live clock. clock.timeRemaining is recomputed from Date.now()
-    // on every request, so an ETag would change on essentially every poll and
-    // never produce a 304 - conditional responses are not worth adding here.
-    // What IS worth stating explicitly is that nothing may cache it: the route
-    // is public and kiosks often sit behind a venue proxy, and a proxy applying
-    // heuristic freshness to a 200 with no validators would freeze the clock on
-    // every screen in the room.
     res.setHeader('Cache-Control', 'no-store, max-age=0');
 
-    // Decide up front whether the caller wants the heavy entries scan, so the
-    // tournament row and the entries list can go out in one batch instead of
-    // two serial round trips. Public live pages poll this with
-    // ?include=chips,payouts.
     const include = String(req.query.include || '')
       .split(',')
-      .map(s => s.trim().toLowerCase())
+      .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
     const wantsEntries = include.includes('chips') || include.includes('payouts') || include.includes('telemetry');
 
@@ -507,13 +443,12 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         ? readAllPages(
             () => getSupabase()
               .from('commander_tournament_entries')
-              // finish_position, payout_amount, created_at, payout_status/paid_at feed chips, payouts & exception radar.
               .select('id, player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, finish_position, payout_amount, payout_status, paid_at, created_at, eliminated_at')
               .eq('tournament_id', tournamentId)
               .neq('status', 'cancelled'),
             { maxRows: 50000 }
           ).then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error }))
-        : Promise.resolve({ data: null })
+        : Promise.resolve({ data: null }),
     ]);
 
     const { data: storedTournament, error } = tournamentRes;
@@ -522,59 +457,43 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     if (error || !tournament) {
       return res.status(404).json({
         success: false,
-        error: { code: 'NOT_FOUND', message: 'Tournament Not Found' }
+        error: { code: 'NOT_FOUND', message: 'Tournament Not Found' },
       });
     }
 
-    // Resolve caller privilege ONCE unconditionally so authenticated staff & paired
-    // tablets are never wrongly redacted when ?include=chips is omitted.
     const fullNamesResolved = await clockCallerSeesFullNames(req, getSupabase(), tournament.venue_id);
 
     if (!fullNamesResolved && !isPublicTournamentRow(tournament)) {
       return res.status(404).json({
         success: false,
-        error: { code: 'NOT_FOUND', message: 'Tournament Not Found' }
+        error: { code: 'NOT_FOUND', message: 'Tournament Not Found' },
       });
     }
 
     const blindStructure = parseBlindStructure(tournament.blind_structure);
     const currentLevel = tournament.current_level || 0;
     const currentBlind = blindStructure[currentLevel] || null;
-
-    // Read persisted clock state from the settings JSONB (not the clock_state column which has schema cache issues)
     const settings = tournament.settings || {};
     let clockState = settings.clock_state || null;
 
     if (!clockState && ['running', 'paused', 'final_table'].includes(tournament.status)) {
-      // Initialize clock state and persist it
-      // 2026-07-25 audit fix: when backfilling mid-tournament use now, not
-      // actual_start - actual_start would make the current level appear expired.
       clockState = {
         isRunning: ['running', 'final_table'].includes(tournament.status),
         levelStartedAt: new Date().toISOString(),
         pausedAt: tournament.status === 'paused' ? new Date().toISOString() : null,
-        pausedDuration: 0
+        pausedDuration: 0,
       };
-      // Throttled per process and guarded in the database, so a room full of
-      // displays polling a tournament with no clock_state produces ONE write
-      // rather than one per poll per device. The response never depends on it:
-      // clockState above is already the value being returned.
       if (claimClockBackfill(tournamentId)) {
         try {
           const { error: guardErr } = await getSupabase()
             .from('commander_tournaments')
             .update({ settings: { ...settings, clock_state: clockState } })
             .eq('id', tournamentId)
-            // `->>` not `->`: a stored JSON null (left behind by the clock
-            // `end` action) must count as "no clock state" too.
             .is('settings->>clock_state', null);
-          // Fallback for any PostgREST build that will not filter on a jsonb
-          // path. Atomic jsonb_set on settings.clock_state so a concurrent
-          // settings write from another tablet is never clobbered.
           if (guardErr) {
             const { error: clockWriteErr } = await getSupabase().rpc('commander_clock_write', {
               p_tournament_id: tournamentId,
-              p_clock_state: clockState
+              p_clock_state: clockState,
             });
             if (clockWriteErr) {
               console.error('[clock.js] Clock backfill RPC fallback failed:', {
@@ -590,16 +509,14 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       }
     }
 
-    // B-30: a manual break whose countdown ran out ends here.
     if (!alreadyAdvanced && await endOverdueBreak(tournament)) {
       return getClockState(req, res, tournamentId, true);
     }
 
-    // Calculate time remaining in level anchored to a single server timestamp
     const serverNowMs = Date.now();
     let timeRemaining = 0;
     if (currentBlind && clockState) {
-      const levelDuration = (currentBlind.duration ?? currentBlind.duration_minutes ?? 0) * 60 * 1000; // Convert to ms
+      const levelDuration = (currentBlind.duration ?? currentBlind.duration_minutes ?? 0) * 60 * 1000;
       const elapsed = clockState.isRunning
         ? serverNowMs - new Date(clockState.levelStartedAt).getTime() - (clockState.pausedDuration || 0)
         : clockState.pausedAt
@@ -608,7 +525,6 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
 
       timeRemaining = Math.max(0, levelDuration - elapsed);
 
-      // Nobody ended this level: end it here, then answer with the new level.
       if (!alreadyAdvanced
           && serverAdvanceDue({ status: tournament.status, clockState, levelDurationMs: levelDuration, nowMs: serverNowMs })
           && claimServerAdvance(tournamentId, currentLevel)) {
@@ -630,46 +546,13 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     const currentPlayLevel = displayLevelNumber(blindStructure, currentLevel) || 1;
     const lateRegLevels = Number(tournament.late_registration_levels) || 0;
 
-    // Color-up prep alert when the next break within 1 play level has color_up > 0
-    let colorUpPrepAlert = null;
-    {
-      let playLevelsAhead = 0;
-      for (let i = Math.max(0, currentLevel); i < blindStructure.length; i += 1) {
-        const row = blindStructure[i];
-        if (!row) continue;
-        if (row.is_break) {
-          const retiredDenom = Number(row.color_up) || 0;
-          if (retiredDenom > 0 && playLevelsAhead <= 1) {
-            const liveEntries = Math.max(1, Number(tournament.current_entries) || 1);
-            const breakdown = calculateChipsetBreakdown({
-              startingChips: Number(tournament.starting_chips) || 20000,
-              expectedEntries: liveEntries,
-              blindStructure,
-              reentryRate: 0,
-            });
-            const matchedCu = (breakdown.colorUps || []).find((cu) => Number(cu.retiredDenomination) === retiredDenom);
-            const replacementDenom = matchedCu?.replacementDenomination || retiredDenom * 5;
-            const replacementChips = matchedCu?.replacementChips || 0;
-            colorUpPrepAlert = {
-              label: row.label || `Color Up ${retiredDenom}`,
-              retired_denomination: retiredDenom,
-              replacement_denomination: replacementDenom,
-              replacement_chips: replacementChips,
-              replacement_racks: Math.ceil(replacementChips / 100),
-              levels_away: playLevelsAhead,
-              minutes_until: nextColorUp?.minutes_until ?? null,
-            };
-          }
-          break;
-        }
-        if (i > currentLevel) {
-          playLevelsAhead += 1;
-          if (playLevelsAhead > 1) break;
-        }
-      }
-    }
+    const colorUpPrepAlert = computeColorUpPrepAlert({
+      blindStructure,
+      currentLevel,
+      tournament,
+      nextColorUp,
+    });
 
-    // Live late-reg velocity & guarantee overlay forecast while late reg is still open
     const isLateRegStillOpen = !registrationRefusal(tournament);
     const overlayForecast = (Number(tournament.guaranteed_pool) > 0 && isLateRegStillOpen)
       ? calculateRegistrationVelocityAndOverlay({
@@ -684,16 +567,8 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         })
       : null;
 
-    // Mystery bounty reveal splash (visible on TVs for < 5 minutes)
-    let mysteryBountyReveal = null;
-    if (settings.latest_mystery_reveal && typeof settings.latest_mystery_reveal === 'object') {
-      const revealedMs = Date.parse(settings.latest_mystery_reveal.revealed_at || '');
-      if (Number.isFinite(revealedMs) && (serverNowMs - revealedMs) < 5 * 60 * 1000 && (serverNowMs - revealedMs) >= -60 * 1000) {
-        mysteryBountyReveal = settings.latest_mystery_reveal;
-      }
-    }
+    const mysteryBountyReveal = computeMysteryRevealSplash(settings, serverNowMs);
 
-    // Structure preflight check before shuffle-up (scheduled / registration)
     const preflight = ['scheduled', 'registration', 'registering'].includes(tournament.status)
       ? validateStructurePreflight({
           blindStructure,
@@ -707,11 +582,6 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         })
       : null;
 
-    // Optional public live-event data (TableCaptain live page parity):
-    // ?include=chips,payouts adds per-player chip counts and the live payout
-    // table. This is intentionally public display data, name, table, seat and
-    // stack only. No phones, ids, or metadata. The name is the public alias
-    // unless the caller is the room's own staff or paired device.
     let publicChips;
     let publicPayouts;
     let loadedEntries = [];
@@ -722,136 +592,59 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       loadedEntries = entries;
 
       if (include.includes('chips')) {
-        const fullNames = Boolean(fullNamesResolved);
-        const latestBust = entries.filter(e => e.status === 'eliminated' && e.eliminated_at)
-          .sort((a, b) => Date.parse(b.eliminated_at) - Date.parse(a.eliminated_at))[0];
-        const stringEnds = tournament.settings?.dealer_string_ends;
-        const occupied = new Set(entries.filter(e => ['seated', 'active'].includes(e.status) && e.table_number != null).map(e => e.table_number));
-        publicChips = {
-          ...(fullNames && Array.isArray(stringEnds) && stringEnds.length ? {
-            dealer_strings: dealerStrings([...occupied].map(table_number => ({ table_number })), stringEnds),
-          } : {}),
-          last_eliminated: latestBust ? (fullNames ? latestBust.player_name : publicAlias(latestBust.player_name)) : null,
-          updated_at: tournament.updated_at,
-          // Public chip counts board. FIELD list, not seat occupancy: a
-          // 'bagged' player still owns their stack and is still in the event,
-          // so they belong on the board (their table/seat serialise as null,
-          // which is correct - they are not sitting anywhere).
-          players: entries
-            .filter(e => ['seated', 'active', 'bagged'].includes(e.status))
-            .sort((a, b) => (b.current_chips || 0) - (a.current_chips || 0))
-            .map(e => ({
-              player_name: fullNames ? (e.player_name || 'Player') : publicAlias(e.player_name),
-              table_number: e.table_number,
-              seat_number: e.seat_number,
-              chips: e.current_chips || 0
-            }))
-        };
+        publicChips = buildPublicChipsPayload({
+          entries,
+          tournament,
+          fullNames: Boolean(fullNamesResolved),
+        });
       }
 
       if (include.includes('payouts')) {
-        const poolCounts = prizePoolCounts(entries);
-        const { rebuys: totalRebuys, addons: totalAddons } = poolCounts;
-        // Shared pool math: the bounty slice of a bounty/PKO buy-in is bounty
-        // money, not prize money, so it is taken out here exactly as it is on
-        // the TD payouts screen and in eliminate.js.
-        const collected = collectedPrizePool(tournament, poolCounts);
-        const pool = effectivePrizePool(tournament, collected);
-
-        // Deal overrides win; otherwise the shared builder, which applies the
-        // saved structure (or the standard field-size band), the satellite
-        // seat schedule and the room's denomination rounding.
         const isDeal = Array.isArray(tournament.final_payouts) && tournament.final_payouts.length > 0;
-        const built = isDeal ? null : buildPayoutTable(tournament, pool, tournamentEntryTotal(poolCounts));
-        const table = isDeal
+        const dealTable = isDeal
           ? dealPayoutTable(tournament.final_payouts, entries, dealSavedForFirst(tournament))
-          : built.rows.map(r => ({
-              position: r.position,
-              percentage: r.percentage,
-              amount: r.amount,
-              // Satellites pay seats, and the live page labels them "Seat"
-              // rather than a dollar prize.
-              is_seat: r.is_seat || false,
-              is_bubble: r.is_bubble || false
-            }));
-
-        publicPayouts = {
-          prize_pool: pool,
-          collected_pool: collected,
-          overlay_amount: Math.max(0, (tournament.guaranteed_pool || 0) - collected),
-          guaranteed_pool: tournament.guaranteed_pool || 0,
-          is_deal: isDeal,
-          // Satellite display data. seat_value is what one seat is worth, and
-          // seats_awarded how many are being played for.
-          is_satellite: built ? built.is_satellite : false,
-          seat_value: built ? built.seat_value : 0,
-          seats_awarded: built ? built.seats_awarded : 0,
-          // Denomination rounding applied to the ladder above.
-          denomination: built ? built.denomination : 1,
-          // Bounty money, deliberately held out of prize_pool.
-          tournament_type: tournament.tournament_type || null,
-          bounty_pool: collectedBountyPool(tournament, poolCounts),
-          bounty_per_entry: bountyPortionPerEntry(tournament),
-          // Room totals for the wall clock's optional tiles. Counts only, the
-          // same definitions the staff floor view reports.
-          total_entries: tournamentEntryTotal(poolCounts),
-          total_rebuys: totalRebuys,
-          total_addons: totalAddons,
-          players_eliminated: entries.filter(e => e.status === 'eliminated').length,
-          tables_active: new Set(entries.filter(e => ['registered', 'seated', 'active'].includes(e.status)).map(e => e.table_number).filter(Boolean)).size,
-          places: table
-        };
+          : null;
+        publicPayouts = buildPublicPayoutsPayload({
+          entries,
+          tournament,
+          isDeal,
+          dealTable,
+          payoutHelpers: {
+            effectivePrizePool,
+            collectedPrizePool,
+            collectedBountyPool,
+            buildPayoutTable,
+            bountyPortionPerEntry,
+          },
+        });
       }
     }
 
-    // Null means the assignment was cleared or its row is gone. On
-    // store failure, omit the field so TVs retain the last preset.
-    // Null means no preset applies (built-in board). On store failure, omit
-    // the field so TVs retain the last preset. Scheduled Layouts (2026-12-13):
-    // the tournament's own preset, then the room schedule, then the room default.
     let screenPreset;
     let presetRule;
     if (include.includes('preset')) {
-      // ?preset_id= lets a stream overlay show another of this room's presets (Phase 5, 2026-12-13);
-      // the lookup is scoped to the event's own room, so another room's preset reads as none.
       const askedPreset = typeof req.query.preset_id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.query.preset_id)
-        ? req.query.preset_id : null;
+        ? req.query.preset_id
+        : null;
       let loaded;
       if (askedPreset) {
-        const { data: asked, error: askedError } = await getSupabase().from('commander_clock_presets')
-          .select('id,theme,display_options,is_default').eq('venue_id', tournament.venue_id).eq('id', askedPreset).maybeSingle();
+        const { data: asked, error: askedError } = await getSupabase()
+          .from('commander_clock_presets')
+          .select('id,theme,display_options,is_default')
+          .eq('venue_id', tournament.venue_id)
+          .eq('id', askedPreset)
+          .maybeSingle();
         if (askedError) console.warn('[clock] Could not load the asked preset:', askedError.message);
         loaded = { row: askedError ? undefined : (asked || null), rule: undefined };
       } else {
-        // A paired TV's own preset (2026-12-14, clockTvView.js) comes first in the usual order.
-        loaded = await loadScreenClockPreset(getSupabase(), tournament, { nowMs: serverNowMs, columns: 'id,theme,display_options,is_default', tvPresetId: typeof req.query.tv_preset === 'string' ? req.query.tv_preset : null });
+        loaded = await loadScreenClockPreset(getSupabase(), tournament, {
+          nowMs: serverNowMs,
+          columns: 'id,theme,display_options,is_default',
+          tvPresetId: typeof req.query.tv_preset === 'string' ? req.query.tv_preset : null,
+        });
       }
-      const data = loaded.row;
       presetRule = loaded.rule;
-      if (data === null) screenPreset = null;
-      else if (data) {
-        // This endpoint is public. Only expose the selected TV's rendering options.
-        const pick = (source, keys) => Object.fromEntries(keys.filter(key => source?.[key] !== undefined).map(key => [key, source[key]]));
-        screenPreset = {
-          id: data.id,
-          theme: pick(data.theme, ['background','text','accent','blinds','headerBg']),
-          display_options: pick(data.display_options, ['show_prize_pool','show_payouts','show_icm','show_chip_chop','show_chip_colors','show_next_round','show_schedule_preview','show_seating','screen_cycle_enabled','screen_cycle_interval','sound_level_change','sound_break','sound_final_table','voice_announcements','announcer_voice','burn_in_prevention','sound_pack','logo_url','background_image_url']),
-        };
-        if (Array.isArray(data.display_options?.chip_denominations)) {
-          screenPreset.display_options.chip_denominations = data.display_options.chip_denominations.map(chip => pick(chip, ['value','color','label']));
-        }
-        // Only a validated custom layout is published: tile ids from the registry, nothing else.
-        const screenLayout = normalizeClockLayout(data.display_options?.layout);
-        if (screenLayout) screenPreset.display_options.layout = screenLayout;
-        // Clock Builder Phase 4: the preset's other screens, through the same validator (tile ids and settings only).
-        const presetScreens = cleanClockScreens(data.display_options?.screens);
-        if (presetScreens) screenPreset.display_options.screens = presetScreens;
-        // 2026-12-14: moment animation settings and edited portrait versions, validated, nothing else.
-        const presetMoments = cleanClockMoments(data.display_options?.moments);
-        if (presetMoments) screenPreset.display_options.moments = presetMoments;
-        const presetPortraits = cleanClockPortraits(data.display_options?.portraits, [CLOCK_SCREEN_MAIN_ID, ...(presetScreens?.list || []).map(screen => screen.id)]);
-        if (presetPortraits) screenPreset.display_options.portraits = presetPortraits;
-      }
+      screenPreset = sanitizeClockPresetRow(loaded.row, PRESET_PUBLIC_DISPLAY_OPTION_KEYS);
     }
 
     const announcerConfig = await getVenueAnnouncerConfig(tournament.venue_id);
@@ -904,205 +697,49 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       ? clockState.pause_history[clockState.pause_history.length - 1]
       : null;
 
-    // Wave 3 live telemetry bundle (pure deterministic engines, zero PII on public reads)
-    const finalTableAdjustment = evaluateFinalTableStructureAdjustment({
-      playersRemaining: Number(tournament.players_remaining) || 0,
-      totalChipsInPlay: Number(tournament.total_chips_in_play) || 0,
+    const fieldEntries = wantsEntries
+      ? tournamentEntryTotal(prizePoolCounts(loadedEntries))
+      : Number(tournament.current_entries) || 0;
+
+    const {
+      clockExtras,
+      lateRegMetrics,
+      wave3Telemetry,
+      wave4Telemetry,
+      elapsedPlayMinutes,
+      tableMaxSeats,
+      activePlayersNow,
+      allocatedTablesNow,
+      recentBusts30m,
+    } = await buildWave3And4TelemetryBundle({
+      sb: getSupabase(),
+      tournament,
+      tournamentId,
+      settings,
       blindStructure,
-      currentLevelIndex: currentLevel,
-      ftMinAvgBb: Number(settings.ft_min_avg_bb ?? settings.final_table_rules?.min_avg_bb_rollback) || 25,
-      ftTargetAvgBb: Number(settings.ft_target_avg_bb) || 30,
-      headsUpHalveMinutes: (settings.heads_up_halve_minutes ?? settings.final_table_rules?.heads_up_halve_minutes) !== false,
-      tableMax: Number(settings.table_max) || 9,
-    });
-    const lateRegMetrics = computeLiveLateRegMetrics({
-      startingChips: Number(tournament.starting_chips) || 0,
-      currentBigBlind: Number(currentBlind?.big_blind) || 0,
-      blindStructure,
-      currentLevelIndex: currentLevel,
-      secondsRemainingInLevel: remainingSeconds,
+      currentLevel,
+      currentBlind,
+      currentPlayLevel,
+      remainingSeconds,
       lateRegLevels,
-      nowMs: serverNowMs,
-    });
-    const finishEta = estimateTournamentFinishTime({
-      totalChipsInPlay: Number(tournament.total_chips_in_play) || 0,
-      blindStructure,
-      currentLevelIndex: currentLevel,
-      secondsRemainingInLevel: remainingSeconds,
-      nowMs: serverNowMs,
-    });
-    const radarEntries = loadedEntries.length > 0
-      ? loadedEntries.map((e) => ({
-          ...e,
-          player_name: fullNamesResolved ? (e.player_name || 'Player') : publicAlias(e.player_name),
-        }))
-      : [];
-    const exceptionRadar = evaluateFloorCageExceptions({
-      entries: toFloorCageRadarEntries(radarEntries),
-      nowMs: serverNowMs,
-    });
-    let mysteryVaultTelemetry = null;
-    if (String(tournament.tournament_type || '').toLowerCase() === 'mystery_bounty') {
-      mysteryVaultTelemetry = buildMysteryVaultState(tournament, { currentLevel: currentPlayLevel });
-    }
-    // Clock Builder Phase 2: records the optional tiles read, only for a TV that
-    // asks (?include=extras&tiles=...) and only the tiles it named.
-    let clockExtras;
-    if (include.includes('extras')) {
-      const extraTiles = requestedClockExtras(req.query.tiles);
-      const namesNeeded = extraTiles.includes('last_eliminated') || extraTiles.includes('league_standings');
-      const extraFullNames = namesNeeded ? Boolean(fullNamesResolved) : false;
-      clockExtras = extraTiles.length
-        ? await loadClockExtras(getSupabase(), { tournament, tiles: extraTiles, fullNames: Boolean(extraFullNames), mysteryVault: mysteryVaultTelemetry, nowMs: serverNowMs })
-        : {};
-    }
-    const wave3Telemetry = {
-      final_table_adjustment: finalTableAdjustment,
-      late_reg_metrics: lateRegMetrics,
-      finish_eta: finishEta,
-      exception_radar: exceptionRadar,
-      mystery_vault: mysteryVaultTelemetry,
-      break_readiness: (settings.break_readiness_checks && typeof settings.break_readiness_checks === 'object' && !Array.isArray(settings.break_readiness_checks))
-        ? settings.break_readiness_checks
-        : {},
-      fleet_shot_clock: {
-        active: normalizeShotClockConfig(settings).enabled && Boolean(settings.fleet_shot_clock_active),
-        time_bank_grants: Array.isArray(settings.global_time_bank_grants) ? settings.global_time_bank_grants : [],
-      },
-    };
-
-    // Wave 4 live telemetry bundle: pace drift & overflow table forecaster, VIP late-reg nudges, feature moments & jurisdiction compliance
-    const plannedTotalMinutes = Math.max(
-      60,
-      blindStructure.reduce((sum, r) => sum + Math.max(0, Number(r?.duration ?? r?.duration_minutes ?? 20) || 0), 0) || 360
-    );
-    const actualStartMs = tournament.actual_start ? Date.parse(tournament.actual_start) : NaN;
-    const elapsedPlayMinutes = Number.isFinite(actualStartMs) && serverNowMs > actualStartMs
-      ? Math.max(0, Math.round((serverNowMs - actualStartMs - totalPausedMs) / 60000))
-      : 0;
-    const tableMaxSeats = Math.max(2, Number(settings.table_max) || 9);
-    const activePlayersNow = Math.max(0, Number(tournament.players_remaining) || 0);
-    const allocatedTablesNow = Math.max(
-      1,
-      Number(tournament.tables_remaining)
-        || Number(settings.allocated_tables)
-        || Math.ceil(Math.max(1, activePlayersNow) / tableMaxSeats)
-    );
-    const recentWindowStartMs = serverNowMs - 30 * 60 * 1000;
-    const recentEntries30m = loadedEntries.length > 0
-      ? loadedEntries.filter((e) => e?.created_at && Date.parse(e.created_at) >= recentWindowStartMs).length
-      : Number(settings.recent_entries_30m) || 0;
-    const recentBusts30m = Number(settings.recent_busts_30m) || 0;
-    const fieldEntries = wantsEntries ? tournamentEntryTotal(prizePoolCounts(loadedEntries)) : Number(tournament.current_entries) || 0;
-    const paceDriftOverflow = computeLivePaceDriftAndOverflow({
-      totalEntries: fieldEntries,
-      activePlayers: activePlayersNow,
-      elapsedMinutes: elapsedPlayMinutes,
-      plannedTotalMinutes,
-      allocatedTables: allocatedTablesNow,
-      tableMax: tableMaxSeats,
-      lateRegOpen: Boolean(isLateRegStillOpen),
-      entriesPer30Min: recentEntries30m,
-      bustsPer30Min: recentBusts30m,
+      serverNowMs,
+      totalPausedMs,
+      loadedEntries,
+      fieldEntries,
+      fullNamesResolved,
+      isLateRegStillOpen,
+      include,
+      tilesQuery: req.query.tiles,
     });
 
-    let vipLateRegNudges = [];
-    if (isLateRegStillOpen) {
-      const minutesToLateRegClose = lateRegMetrics?.secondsUntilLateRegClose != null
-        ? Math.round(Number(lateRegMetrics.secondsUntilLateRegClose) / 60)
-        : Math.max(1, Math.round(remainingSeconds / 60));
-      const isAuthorizedFloor = Boolean(fullNamesResolved);
-      let regularCashPlayers = [];
-      let registeredPlayerIds = [];
-      if (isAuthorizedFloor) {
-        if (Array.isArray(settings.regular_players_in_cash_games)) {
-          regularCashPlayers = settings.regular_players_in_cash_games;
-        } else if (minutesToLateRegClose > 0 && minutesToLateRegClose <= 45) {
-          try {
-            const [cashSessRes, regIdsRes] = await Promise.all([
-              getSupabase()
-                .from('commander_table_sessions')
-                .select('id, member_id, player_name, table_number')
-                .eq('venue_id', tournament.venue_id)
-                .eq('status', 'active')
-                .limit(100),
-              getSupabase()
-                .from('commander_tournament_entries')
-                .select('player_id, metadata')
-                .eq('tournament_id', tournamentId)
-                .neq('status', 'cancelled')
-                .limit(500),
-            ]);
-            if (cashSessRes.error) {
-              console.warn('[clock.js] VIP cash session lookup warning:', cashSessRes.error.message || cashSessRes.error);
-            }
-            if (regIdsRes.error) {
-              console.warn('[clock.js] VIP registered entries lookup warning:', regIdsRes.error.message || regIdsRes.error);
-            }
-            regularCashPlayers = (cashSessRes.data || [])
-              .filter((s) => s && s.member_id)
-              .map((s) => ({
-                player_id: String(s.member_id),
-                player_name: s.player_name || 'VIP Regular',
-                table_number: s.table_number ?? null,
-              }));
-            registeredPlayerIds = (regIdsRes.data || [])
-              .flatMap((r) => [r?.player_id, r?.metadata?.member_id])
-              .filter(Boolean)
-              .map(String);
-          } catch (vipErr) {
-            console.warn('[clock.js] VIP late-reg nudge lookup skipped:', vipErr?.message || vipErr);
-          }
-        }
-      }
-      const vipEval = evaluateBubbleProtectionAndVipAlerts({
-        payingPlaces: Number(tournament.paying_places) || 0,
-        bubbleProtectionEnabled: Boolean(settings.bubble_protection_enabled),
-        buyinAmount: Number(tournament.buyin_amount) || 0,
-        regularPlayersInCashGames: regularCashPlayers,
-        registeredPlayerIds,
-        minutesToLateRegClose,
-      });
-      vipLateRegNudges = vipEval.vipLateRegNudges;
-    }
-
-    const rawFeatureMoments = (Array.isArray(settings.feature_moments) ? settings.feature_moments : []).slice(-20);
-    const publicSafeFeatureMoments = fullNamesResolved
-      ? rawFeatureMoments
-      : rawFeatureMoments.map((m) => {
-          if (!m || typeof m !== 'object') return m;
-          const next = { ...m };
-          if (next.player_name) next.player_name = publicAlias(next.player_name);
-          if (next.opponent_name) next.opponent_name = publicAlias(next.opponent_name);
-          if (next.actor_name) next.actor_name = publicAlias(next.actor_name);
-          if (next.tagged_by) next.tagged_by = publicAlias(next.tagged_by);
-          if ('player_id' in next) next.player_id = null;
-          return next;
-        });
-
-    const wave4Telemetry = {
-      pace_drift_overflow: paceDriftOverflow,
-      vip_late_reg_nudges: vipLateRegNudges,
-      feature_moments: publicSafeFeatureMoments,
-      jurisdiction_compliance: {
-        preset: settings.jurisdiction_preset || null,
-        code: settings.jurisdiction_code || null,
-        fee_label: settings.fee_display_label || null,
-        disclosure: settings.receipt_compliance_disclosure || null,
-      },
-    };
-
-    // Wave 5 live telemetry bundle
-    const wave5MixedCfg = (settings.wave5_mixed_game && typeof settings.wave5_mixed_game === 'object')
-      ? settings.wave5_mixed_game
-      : {};
+    // Wave 5 public-caller PII redaction gate (penalties & floor dispatch notes)
     const wave5LateRegMins = isLateRegStillOpen
       ? (lateRegMetrics?.secondsUntilLateRegClose != null
           ? Math.round(Number(lateRegMetrics.secondsUntilLateRegClose) / 60)
           : Math.max(0, Math.round(remainingSeconds / 60)))
       : 0;
     const wave5PenaltiesRaw = Array.isArray(settings.wave5_penalties) ? settings.wave5_penalties : [];
-    const wave5ActivePenaltiesFull = wave5PenaltiesRaw
+    const wave5ActivePenalties = wave5PenaltiesRaw
       .map((p) => {
         if (!p || typeof p !== 'object') return null;
         const evalState = evaluatePlayerPenaltyState({
@@ -1129,7 +766,6 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         return row;
       })
       .filter((p) => p && p.is_active);
-    const wave5ActivePenalties = wave5ActivePenaltiesFull;
 
     const rawFloorDispatchTickets = Array.isArray(settings.wave5_floor_dispatch) ? settings.wave5_floor_dispatch : [];
     const sanitizedFloorDispatchInput = fullNamesResolved
@@ -1151,12 +787,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           if (!rawFloorDispatchSummary || typeof rawFloorDispatchSummary !== 'object') return rawFloorDispatchSummary;
           const stripTicketNotes = (ticket) => {
             if (!ticket || typeof ticket !== 'object') return ticket;
-            const {
-              notes: _n,
-              ruling_summary: _rs,
-              requested_by: _rb,
-              ...safeTicket
-            } = ticket;
+            const { notes: _n, ruling_summary: _rs, requested_by: _rb, ...safeTicket } = ticket;
             return safeTicket;
           };
           return {
@@ -1170,118 +801,22 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           };
         })();
 
-    const wave5Telemetry = {
-      floor_dispatch_queue: sanitizedFloorDispatchQueue,
-      mixed_game_rotation: computeMixedGameRotationState({
-        rotationKey: wave5MixedCfg.rotation_key || settings.game_variant || tournament.variant || 'horse',
-        customGames: Array.isArray(wave5MixedCfg.custom_games) ? wave5MixedCfg.custom_games : null,
-        mode: wave5MixedCfg.mode || 'hands',
-        handsPerGame: Number(wave5MixedCfg.hands_per_game) || 8,
-        minutesPerGame: Number(wave5MixedCfg.minutes_per_game) || 30,
-        currentHandNumber: Number(wave5MixedCfg.current_hand_number) || 1,
-        elapsedMinutes: elapsedPlayMinutes,
-        dealerSelectedGame: wave5MixedCfg.dealer_selected_game || '',
-      }),
-      cash_floor_surge: predictCashFloorSurgeFromTournament({
-        activePlayers: activePlayersNow,
-        totalEntries: fieldEntries,
-        minutesToLateRegClose: wave5LateRegMins,
-        playersToBubble: Math.max(0, activePlayersNow - (Number(tournament.paying_places) || 0)),
-        historicalCashConversionRate: Number(settings.wave5_cash_conversion_rate) || 0.28,
-        avgSeatsPerCashTable: tableMaxSeats,
-      }),
-      late_reg_last_call: buildLateRegLastCallCampaign({
-        minutesRemaining: wave5LateRegMins,
-        guaranteedPool: Number(tournament.guaranteed_pool) || 0,
-        currentPrizePool: Number(tournament.actual_prizepool)
-          || (Math.max(0, Number(tournament.current_entries) || 0) * (Number(tournament.buyin_amount) || 0)),
-        startingStack: Number(tournament.starting_chips) || 20000,
-        currentBigBlind: Number(currentBlind?.big_blind) || 400,
-        eligibleRegularIds: Array.isArray(settings.regular_players_in_cash_games)
-          ? settings.regular_players_in_cash_games.map((p) => p?.player_id).filter(Boolean)
-          : [],
-        alreadyEnteredIds: loadedEntries.map((e) => e?.player_id).filter(Boolean),
-      }),
-      break_chip_counts: reconcileBreakChipCounts(
-        (Array.isArray(settings.wave5_break_chips) ? settings.wave5_break_chips : []).map((s) => {
-          if (fullNamesResolved || !s || typeof s !== 'object') return s;
-          const { verified_by: _stripVerifiedBy, ...rest } = s;
-          return {
-            ...rest,
-            player_id: null,
-            player_name: publicAlias(s.player_name || 'Player'),
-          };
-        }),
-        { totalChipsInPlay: Number(tournament.total_chips_in_play) || 0 }
-      ),
-      active_penalties: wave5ActivePenalties,
-      tag_team_rosters: (Array.isArray(settings.wave5_tag_team) ? settings.wave5_tag_team : [])
-        .filter((team) => team && typeof team === 'object')
-        .map((team) => {
-          const safeMembers = (Array.isArray(team.members) ? team.members : []).map((m) => {
-            if (!m || typeof m !== 'object' || fullNamesResolved) return m;
-            return {
-              id: m.id || null,
-              name: publicAlias(m.name || m.player_name || 'Partner'),
-            };
-          });
-          const evaluated = evaluateTagTeamRosterState({
-            teamId: team.team_id || team.id || '',
-            members: safeMembers,
-            activeMemberId: fullNamesResolved ? (team.active_member_id || null) : null,
-            swapHistory: fullNamesResolved && Array.isArray(team.swap_history) ? team.swap_history : [],
-            mandatoryMinSwaps: Number(team.mandatory_min_swaps ?? 1),
-          });
-          if (fullNamesResolved) {
-            return {
-              ...evaluated,
-              team_name: team.team_name || null,
-              table_number: team.table_number ?? null,
-              members: Array.isArray(team.members) ? team.members : [],
-              swap_history: Array.isArray(team.swap_history) ? team.swap_history : [],
-              updated_at: team.updated_at || null,
-            };
-          }
-          return {
-            ...evaluated,
-            active_member_id: null,
-            active_player_name:
-              evaluated.active_player_name && evaluated.active_player_name !== 'Unassigned'
-                ? publicAlias(evaluated.active_player_name)
-                : evaluated.active_player_name,
-            team_name: team.team_name || null,
-            table_number: team.table_number ?? null,
-            members: (Array.isArray(team.members) ? team.members : []).map((m) => {
-              if (!m || typeof m !== 'object') return m;
-              return {
-                name: publicAlias(m.name || m.player_name || 'Player'),
-                ...(m.player_name !== undefined ? { player_name: publicAlias(m.player_name) } : {}),
-              };
-            }),
-            swap_history: (Array.isArray(team.swap_history) ? team.swap_history : []).map((sh) => {
-              if (!sh || typeof sh !== 'object') return sh;
-              return {
-                swapped_at: sh.swapped_at || null,
-                table_number: sh.table_number ?? null,
-                ...(sh.from_player_name ? { from_player_name: publicAlias(sh.from_player_name) } : {}),
-                ...(sh.to_player_name ? { to_player_name: publicAlias(sh.to_player_name) } : {}),
-              };
-            }),
-            updated_at: team.updated_at || null,
-          };
-        }),
-    };
+    const wave5Telemetry = buildWave5OperationalTelemetry({
+      tournament,
+      settings,
+      currentBlind,
+      elapsedPlayMinutes,
+      activePlayersNow,
+      fieldEntries,
+      tableMaxSeats,
+      wave5LateRegMins,
+      loadedEntries,
+      fullNamesResolved,
+      sanitizedFloorDispatchQueue,
+      wave5ActivePenalties,
+    });
 
-    // Wave 6 live telemetry bundle
-    const wave6TotalSeatsConfigured = Number(settings.wave6_total_seats_configured)
-      || Number(tournament.max_entries)
-      || (allocatedTablesNow * tableMaxSeats);
-    const wave6AlternatesWaiting = loadedEntries.length > 0
-      ? loadedEntries.filter((e) => String(e?.status || '').toLowerCase() === 'alternate').length
-      : 0;
-    const wave6AvgBustsPerHour = Number(settings.wave6_avg_busts_per_hour)
-      || Math.max(1, (Number(recentBusts30m) || 0) * 2 || 12);
-    const wave6SponsorAirtimeLog = Array.isArray(settings.wave6_sponsor_airtime) ? settings.wave6_sponsor_airtime : [];
+    // Wave 6 & Wave 7 public-caller PII redaction gate
     const wave6RawChipRaces = Array.isArray(settings.wave6_chip_races) ? settings.wave6_chip_races : [];
     const wave6ChipRaceHistory = fullNamesResolved
       ? wave6RawChipRaces
@@ -1296,27 +831,21 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           };
         });
     const wave6Telemetry = {
-      seat_availability_meter: computeLiveSeatAvailabilityMeter({
-        totalSeatsConfigured: wave6TotalSeatsConfigured,
-        seatedPlayers: activePlayersNow,
-        alternatesWaiting: wave6AlternatesWaiting,
-        avgBustsPerHour: wave6AvgBustsPerHour,
-      }),
-      break_sponsor_slides: Array.isArray(settings.wave6_sponsor_slides) ? settings.wave6_sponsor_slides : [],
-      sponsor_rotator: selectBreakSponsorSlideAndLogAirtime({
-        slides: Array.isArray(settings.wave6_sponsor_slides) ? settings.wave6_sponsor_slides : [],
-        isBreak: Boolean(clockState?.on_break || currentBlind?.is_break),
-        rotationIndex: Number(settings.wave6_sponsor_rotation_index ?? wave6SponsorAirtimeLog.length) || 0,
-        slotSeconds: Number(settings.wave6_sponsor_slot_seconds) || 20,
-      }),
-      satisfaction_pulse: summarizePlayerSatisfactionPulse({
-        responses: Array.isArray(settings.wave6_satisfaction_pulse) ? settings.wave6_satisfaction_pulse : [],
+      ...buildWave6BaseTelemetry({
+        tournament,
+        tournamentId,
+        settings,
+        clockState,
+        currentBlind,
+        allocatedTablesNow,
+        tableMaxSeats,
+        activePlayersNow,
+        loadedEntries,
+        recentBusts30m,
       }),
       chip_race_history: wave6ChipRaceHistory,
-      realtime_channel: buildRealtimeFloorBroadcastPayload({ tournamentId }).channel,
     };
 
-    // Wave 7 live telemetry bundle
     const wave7OpenFloorTickets = Array.isArray(wave5Telemetry?.floor_dispatch_queue?.open_tickets)
       ? wave5Telemetry.floor_dispatch_queue.open_tickets
       : (Array.isArray(settings.wave5_floor_dispatch)
@@ -1356,112 +885,19 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         : [],
     };
 
-    // Wave 8 live telemetry bundle (read safely from tournament.settings.wave8_state)
-    const wave8State = (settings.wave8_state && typeof settings.wave8_state === 'object' && !Array.isArray(settings.wave8_state))
-      ? settings.wave8_state
-      : {};
-    const wave8BuyinToPool = Math.max(1, (Number(tournament.buyin_amount) || 0) - (Number(bountyPortionPerEntry(tournament)) || 0));
-    const wave8LateRegTotalMins = Math.max(
-      1,
-      Number(wave8State.late_reg_total_minutes)
-        || ((Number(tournament.late_registration_levels) || 6) * (Number(currentBlind?.duration ?? currentBlind?.duration_minutes) || 20))
-    );
-    const wave8LateRegElapsedMins = Math.max(
-      1,
-      Math.min(wave8LateRegTotalMins, Number(elapsedPlayMinutes) || 1)
-    );
-    const wave8OverlayVelocity = computeGuaranteeOverlayVelocity({
-      guaranteed_pool: Number(tournament.guaranteed_pool) || 0,
-      buyin_to_pool: wave8BuyinToPool,
-      buyin_amount: Number(tournament.buyin_amount) || 0,
-      current_entries: Math.max(0, Number(tournament.current_entries) || loadedEntries.length || 0),
-      late_reg_elapsed_minutes: wave8LateRegElapsedMins,
-      late_reg_total_minutes: wave8LateRegTotalMins,
-      historical_late_surge_multiplier: Number(wave8State.historical_late_surge_multiplier) || 1.15,
+    const wave8Telemetry = buildWave8TelemetryBundle({
+      tournament,
+      settings,
+      currentBlind,
+      elapsedPlayMinutes,
+      loadedEntries,
+      serverNowMs,
+      tableMaxSeats,
+      fullNamesResolved,
+      bountyPortion: bountyPortionPerEntry(tournament),
     });
-    // The entries ARE the list. A copy kept in settings went stale the moment
-    // someone was seated or cancelled.
-    const wave8RawAlternates = loadedEntries
-      .filter((e) => String(e?.status || '').toLowerCase() === 'alternate')
-      .map((e) => ({
-        id: String(e.id),
-        player_name: e.player_name || 'Alternate',
-        status: 'waiting',
-        added_at: e.created_at || null,
-      }));
-    const wave8RawAlternatesQueue = evaluateAlternatesQueue(wave8RawAlternates, {
-      now_ms: serverNowMs,
-      callout_window_seconds: Number(wave8State.callout_window_seconds) || 300,
-      open_seats: Math.max(0, Number(settings.wave5_open_seats) || 0),
-    });
-    const wave8AlternatesQueue = fullNamesResolved
-      ? wave8RawAlternatesQueue
-      : {
-          ...wave8RawAlternatesQueue,
-          next_to_call: (wave8RawAlternatesQueue.next_to_call || []).map((a) => ({
-            ...a,
-            player_name: publicAlias(a.player_name),
-            phone: '',
-          })),
-          items: (wave8RawAlternatesQueue.items || []).map((a) => ({
-            ...a,
-            player_name: publicAlias(a.player_name),
-            phone: '',
-          })),
-        };
-    const wave8MysteryRaw = (wave8State.mystery_bounty_podium && typeof wave8State.mystery_bounty_podium === 'object' && !Array.isArray(wave8State.mystery_bounty_podium))
-      ? wave8State.mystery_bounty_podium
-      : computeMysteryBountyPodiumState(
-          Array.isArray(wave8State.mystery_bounty_envelopes) ? wave8State.mystery_bounty_envelopes : [],
-          wave8State.last_mystery_reveal || null
-        );
-    const wave8MysteryPodium = fullNamesResolved
-      ? wave8MysteryRaw
-      : {
-          ...wave8MysteryRaw,
-          active_reveal: wave8MysteryRaw?.active_reveal
-            ? { ...wave8MysteryRaw.active_reveal, player_name: publicAlias(wave8MysteryRaw.active_reveal.player_name) }
-            : null,
-        };
-    const wave8RawTda = evaluateTdaPenaltyAndRuling(
-      Array.isArray(wave8State.tda_penalties) ? wave8State.tda_penalties : [],
-      { table_players: tableMaxSeats }
-    );
-    const wave8TdaRulings = fullNamesResolved
-      ? wave8RawTda
-      : {
-          ...wave8RawTda,
-          active_penalties: (wave8RawTda.active_penalties || []).map((p) => ({
-            ...p,
-            player_name: publicAlias(p.player_name),
-          })),
-          repeat_offenders: (wave8RawTda.repeat_offenders || []).map((n) => publicAlias(n)),
-          rulings: (wave8RawTda.rulings || []).map((p) => ({
-            ...p,
-            player_name: publicAlias(p.player_name),
-          })),
-        };
-    const wave8MediaAll = Array.isArray(wave8State.media_updates) ? wave8State.media_updates : [];
-    const wave8MediaUpdates = (fullNamesResolved
-      ? wave8MediaAll
-      : wave8MediaAll.filter((m) => m && m.public_visible !== false)
-    ).slice(0, 50);
-    const wave8CurrencyCode = String(wave8State.currency_fx?.source_currency || settings.currency || 'USD').toUpperCase();
-    const wave8TargetCurrencyCode = String(wave8State.currency_fx?.target_currency || wave8CurrencyCode).toUpperCase();
-    const wave8CurrencyFx = formatTournamentCurrencyAndFx(
-      Number(tournament.actual_prizepool) || Number(tournament.guaranteed_pool) || Number(tournament.buyin_amount) || 0,
-      wave8CurrencyCode,
-      wave8TargetCurrencyCode,
-      { fx_rate: Number(wave8State.currency_fx?.fx_rate) || 0 }
-    );
-    const wave8Telemetry = {
-      overlay_velocity: wave8OverlayVelocity,
-      alternates_queue: wave8AlternatesQueue,
-      mystery_bounty_podium: wave8MysteryPodium,
-      tda_rulings: wave8TdaRulings,
-      media_updates: wave8MediaUpdates,
-      currency_fx: wave8CurrencyFx,
-    };
+
+    const venueBrand = venueDisplayBrand(tournament.poker_venues, tournament.venue_id);
 
     return res.status(200).json({
       success: true,
@@ -1486,8 +922,8 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         tournament: {
           id: tournament.id,
           venue_id: tournament.venue_id,
-          venue_name: venueDisplayBrand(tournament.poker_venues, tournament.venue_id).name,
-            venue_logo_url: venueDisplayBrand(tournament.poker_venues, tournament.venue_id).logo_url,
+          venue_name: venueBrand.name,
+          venue_logo_url: venueBrand.logo_url,
           name: tournament.name,
           status: tournament.status,
           current_level: currentLevel,
@@ -1496,7 +932,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           public_results: isPublicTournamentRow(tournament),
           players_remaining: tournament.players_remaining,
           average_stack: tournament.average_stack,
-          total_chips_in_play: tournament.total_chips_in_play
+          total_chips_in_play: tournament.total_chips_in_play,
         },
         clock: {
           isRunning: clockState?.isRunning || false,
@@ -1505,9 +941,9 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           handForHandState: (settings.hand_for_hand_state && typeof settings.hand_for_hand_state === 'object')
             ? settings.hand_for_hand_state
             : null,
-          timeRemaining: remainingSeconds, // in seconds
+          timeRemaining: remainingSeconds,
           remaining_ms: timeRemaining,
-          levelDuration: (currentBlind?.duration ?? currentBlind?.duration_minutes ?? 0), // in minutes
+          levelDuration: currentBlind?.duration ?? currentBlind?.duration_minutes ?? 0,
           levelStartedAt: clockState?.levelStartedAt,
           pausedAt: tournament.status === 'paused' ? (openPauseEntry?.pausedAt || clockState?.pause_started_at || clockState?.pausedAt || null) : null,
           pauseReason: isPaused ? (clockState?.pause_reason || null) : null,
@@ -1519,20 +955,19 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           finalHands: clockState?.final_hands || null,
           pauseHistory: publicPauseHistory,
           totalPausedMs,
-          // B-30: manual break countdown for the displays.
           onBreak: Boolean(clockState?.on_break),
           breakEndsAt: clockState?.on_break ? (clockState.break_ends_at || null) : null,
           breakSecondsLeft: breakSecondsLeft(clockState, serverNowMs),
-          // Late registration as this clock sees it, unscheduled breaks included (null when the event has none).
-          lateRegistration: lateRegistrationFeed({ tournament, blindStructure, currentLevelIndex: currentLevel, remainingSeconds, clockState, nowMs: serverNowMs })
+          lateRegistration: lateRegistrationFeed({
+            tournament,
+            blindStructure,
+            currentLevelIndex: currentLevel,
+            remainingSeconds,
+            clockState,
+            nowMs: serverNowMs,
+          }),
         },
         ...(clockExtras ? { extras: clockExtras } : {}),
-        // 2026-07-25 audit fix: expose the floor message stored in settings.clock_state
-        // message.js stamps expires_at on every floor announcement, and this
-        // returned it regardless. The TD's own display filters on expiry, but
-        // the PUBLIC clock GET feeds the room's TVs, the table tablets, the
-        // structure display and the public page - so "Registration Closing"
-        // stayed burned onto every screen for the rest of the night.
         currentMessage: (() => {
           const m = clockState?.current_message || settings?.current_message || null;
           if (!m) return null;
@@ -1540,52 +975,12 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           return m;
         })(),
         currentBlind: currentBlind ? {
-          level: displayLevelNumber(blindStructure, currentLevel),
-          smallBlind: currentBlind.small_blind,
-          bigBlind: currentBlind.big_blind,
-          ante: currentBlind.ante || 0,
-          smallBet: currentBlind.small_bet || null,
-          bigBet: currentBlind.big_bet || null,
-          bringIn: currentBlind.bring_in || null,
-          duration: (currentBlind.duration ?? currentBlind.duration_minutes ?? 0),
-          isBreak: currentBlind.is_break || false,
+          ...formatClockBlindRow(currentBlind, blindStructure, currentLevel),
           isDinnerBreak: Boolean(currentBlind.is_dinner_break) || /dinner/i.test(String(currentBlind.label || '')),
           isDayBreak: Boolean(currentBlind.is_day_break) || /bag\s*&\s*tag|end\s+of\s+day/i.test(String(currentBlind.label || '')),
-          colorUp: currentBlind.color_up || null,
-          label: currentBlind.label || null
         } : null,
-        nextBlind: nextBlind ? {
-          level: displayLevelNumber(blindStructure, currentLevel + 1),
-          smallBlind: nextBlind.small_blind,
-          bigBlind: nextBlind.big_blind,
-          ante: nextBlind.ante || 0,
-          smallBet: nextBlind.small_bet || null,
-          bigBet: nextBlind.big_bet || null,
-          bringIn: nextBlind.bring_in || null,
-          duration: (nextBlind.duration ?? nextBlind.duration_minutes ?? 0),
-          isBreak: nextBlind.is_break || false,
-          isDinnerBreak: Boolean(nextBlind.is_dinner_break) || /dinner/i.test(String(nextBlind.label || '')),
-          isDayBreak: Boolean(nextBlind.is_day_break) || /bag\s*&\s*tag|end\s+of\s+day/i.test(String(nextBlind.label || '')),
-          colorUp: nextBlind.color_up || null,
-          label: nextBlind.label || null
-        } : null,
-        blindStructure: blindStructure.map((b, i) => ({
-          level: displayLevelNumber(blindStructure, i),
-          smallBlind: b.small_blind,
-          bigBlind: b.big_blind,
-          ante: b.ante || 0,
-          smallBet: b.small_bet || null,
-          bigBet: b.big_bet || null,
-          bringIn: b.bring_in || null,
-          duration: (b.duration ?? b.duration_minutes ?? 0),
-          isBreak: b.is_break || false,
-          isDinnerBreak: Boolean(b.is_dinner_break) || /dinner/i.test(String(b.label || '')),
-          isDayBreak: Boolean(b.is_day_break) || /bag\s*&\s*tag|end\s+of\s+day/i.test(String(b.label || '')),
-          colorUp: b.color_up || null,
-          label: b.label || null,
-          isCurrent: i === currentLevel
-        })),
-        // Template & format runtime metadata for TV displays, kiosks, and dealer tablets
+        nextBlind: formatClockBlindRow(nextBlind, blindStructure, currentLevel + 1),
+        blindStructure: blindStructure.map((b, i) => formatClockBlindRow(b, blindStructure, i, { currentIndex: currentLevel })),
         meta: {
           game_variant: settings.game_variant || tournament.variant || 'nlh',
           flight_label: tournament.flight_label || settings.flight_label || null,
@@ -1602,26 +997,26 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           preflight,
           mixed_game: getActiveMixedGame(
             settings.game_variant || tournament.variant || 'nlh',
-            Math.max(0, (displayLevelNumber(blindStructure, currentLevel) || 1) - 1)
+            Math.max(0, currentPlayLevel - 1)
           ),
           mystery_bounty_summary: (settings.mystery_bounty?.tiers?.length || settings.mystery_bounty_envelopes?.length)
             ? summarizeMysteryBountyPool(
-              settings.mystery_bounty?.tiers?.length
-                ? settings.mystery_bounty
-                : { tiers: settings.mystery_bounty_envelopes, draws: settings.mystery_bounty_draws || [] }
-            )
+                settings.mystery_bounty?.tiers?.length
+                  ? settings.mystery_bounty
+                  : { tiers: settings.mystery_bounty_envelopes, draws: settings.mystery_bounty_draws || [] }
+              )
             : null,
           milestone_cue: getMilestoneAnnouncement({
             currentRow: currentBlind,
             nextRow: nextBlind,
             secondsRemaining: timeRemaining,
-            currentPlayLevel: displayLevelNumber(blindStructure, currentLevel) || 1,
+            currentPlayLevel,
             lateRegLevels: Number(tournament.late_registration_levels) || 0,
             flightLabel: tournament.flight_label || '',
           }),
           bag_and_tag_alert: Boolean(
-            (currentBlind?.is_day_break)
-            || (Number(settings.bag_and_tag_level) > 0 && displayLevelNumber(blindStructure, currentLevel) >= Number(settings.bag_and_tag_level))
+            currentBlind?.is_day_break
+            || (Number(settings.bag_and_tag_level) > 0 && currentPlayLevel >= Number(settings.bag_and_tag_level))
           ),
         },
         wave3_telemetry: wave3Telemetry,
@@ -1630,184 +1025,16 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         wave6_telemetry: wave6Telemetry,
         wave7_telemetry: wave7Telemetry,
         wave8_telemetry: wave8Telemetry,
-        // Present only when requested via ?include=
         chips: publicChips,
-        payouts: publicPayouts
-      }
+        payouts: publicPayouts,
+      },
     });
   } catch (error) {
     console.warn('Get clock state error:', error);
     return res.status(500).json({
       success: false,
-      error: { code: 'SERVER_ERROR', message: 'Failed To Get Clock State' }
+      error: { code: 'SERVER_ERROR', message: 'Failed To Get Clock State' },
     });
-  }
-}
-
-async function handleTagFeatureMoment(req, res, tournamentId, caller) {
-  try {
-    res.setHeader('Cache-Control', 'private, no-store');
-    const { data: tournament, error: fetchError } = await getSupabase()
-      .from('commander_tournaments')
-      .select('id, venue_id, name, status, current_level, blind_structure, settings, updated_at')
-      .eq('id', tournamentId)
-      .maybeSingle();
-
-    if (fetchError || !tournament) {
-      return res.status(404).json({
-        success: false,
-        error: { code: 'NOT_FOUND', message: 'Tournament Not Found' },
-      });
-    }
-
-    if (caller.access === 'staff') {
-      if (denyCrossVenue(res, caller.staff, tournament)) return;
-    } else if (String(caller.venueId ?? '') !== String(tournament.venue_id ?? '')) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'VENUE_MISMATCH', message: 'Device Credential Is Locked To Another Venue' },
-      });
-    }
-
-    const rawTableNum = req.body?.table_number;
-    const hasExplicitTable = rawTableNum !== undefined && rawTableNum !== null && rawTableNum !== '';
-    if (caller.access === 'device' && hasExplicitTable && denyWrongDeviceTable(res, caller, rawTableNum)) {
-      return;
-    }
-    const tableNumber = hasExplicitTable
-      ? Number(rawTableNum)
-      : (caller.tableNumber != null ? Number(caller.tableNumber) : null);
-    if (hasExplicitTable && (!Number.isInteger(tableNumber) || tableNumber <= 0)) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'table_number Must Be A Positive Integer' },
-      });
-    }
-
-    const momentType = typeof req.body?.moment_type === 'string' && req.body.moment_type.trim()
-      ? req.body.moment_type.trim().slice(0, 64)
-      : 'notable_pot';
-    const summary = typeof req.body?.summary === 'string' ? req.body.summary.trim().slice(0, 500) : '';
-    if (!summary && !req.body?.moment_type) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Feature Moment Summary Or moment_type Required' },
-      });
-    }
-    const playerName = typeof req.body?.player_name === 'string' && req.body.player_name.trim()
-      ? req.body.player_name.trim().slice(0, 120)
-      : null;
-    const structureRows = parseBlindStructure(tournament.blind_structure);
-    const resolvedLevel = req.body?.level !== undefined && req.body?.level !== null && req.body?.level !== ''
-      ? Number(req.body.level)
-      : (displayLevelNumber(structureRows, Number(tournament.current_level) || 0) || 1);
-
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    const moment = {
-      id: `fm_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
-      moment_type: momentType,
-      table_number: Number.isFinite(tableNumber) ? tableNumber : null,
-      player_name: playerName,
-      summary: summary || momentType,
-      level: Number.isFinite(resolvedLevel) ? resolvedLevel : 1,
-      created_at: nowIso,
-    };
-
-    let nextMoments = [];
-    const patched = await applyTournamentSettingsPatch(getSupabase(), {
-      tournamentId,
-      venueId: tournament.venue_id,
-      computePatch: (fresh) => {
-        const prev = Array.isArray(fresh.feature_moments) ? fresh.feature_moments : [];
-        nextMoments = [...prev, moment].slice(-100);
-        return { feature_moments: nextMoments };
-      },
-    });
-    if (patched.notFound) {
-      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-    }
-    if (patched.conflict) {
-      return res.status(409).json({
-        success: false,
-        error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' },
-      });
-    }
-    if (patched.error) {
-      console.warn('[clock.js] tag_feature_moment save failed:', patched.error.message || patched.error);
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DB_ERROR', message: 'Failed To Save Feature Moment' },
-      });
-    }
-
-    broadcastTableSync({
-      venueId: tournament.venue_id,
-      tournamentId,
-      tableNumber: moment.table_number,
-      reason: 'feature_moment_tagged',
-    });
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        moment,
-        feature_moments: nextMoments,
-      },
-    });
-  } catch (err) {
-    console.warn('[clock.js] tag_feature_moment exception:', err?.message || err);
-    return res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Failed To Tag Feature Moment' },
-    });
-  }
-}
-
-function broadcastWave6FloorEvent(rawOpts) {
-  try {
-    const envelope = buildRealtimeFloorBroadcastPayload(rawOpts);
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!supabaseUrl || !serviceKey || typeof fetch !== 'function') {
-      return Promise.resolve(envelope);
-    }
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 2000) : null;
-    if (timer && typeof timer.unref === 'function') timer.unref();
-
-    const body = JSON.stringify({
-      messages: [
-        {
-          topic: envelope.channel,
-          event: envelope.event,
-          payload: {
-            ...envelope,
-            ts: Date.now(),
-          },
-        },
-      ],
-    });
-
-    return Promise.resolve(
-      fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: serviceKey,
-          Authorization: `Bearer ${serviceKey}`,
-        },
-        body,
-        ...(controller ? { signal: controller.signal } : {}),
-      })
-    )
-      .catch(() => {})
-      .finally(() => {
-        if (timer) clearTimeout(timer);
-      })
-      .then(() => envelope);
-  } catch {
-    return Promise.resolve(null);
   }
 }
 
@@ -1914,8 +1141,8 @@ async function handleWave5TabletOrStaffAction(req, res, tournamentId, caller) {
           const activeTables = discoveredTables.length > 0
             ? discoveredTables
             : (Array.isArray(prevH4h.active_tables)
-              ? prevH4h.active_tables.map((t) => Number(t)).filter((n) => Number.isInteger(n) && n > 0)
-              : [tableNumber].filter((n) => Number.isInteger(n) && n > 0));
+                ? prevH4h.active_tables.map((t) => Number(t)).filter((n) => Number.isInteger(n) && n > 0)
+                : [tableNumber].filter((n) => Number.isInteger(n) && n > 0));
           const prevRound = Math.max(1, Number(prevH4h.round_number) || 1);
           const prevCompleted = (Array.isArray(prevH4h.completed_tables) ? prevH4h.completed_tables : [])
             .map((t) => Number(t))
@@ -1969,18 +1196,13 @@ async function handleWave5TabletOrStaffAction(req, res, tournamentId, caller) {
             all_tables_complete: activeTables.length > 0 && nextCompleted.length >= activeTables.length,
             auto_unlocked: autoUnlocked,
             ...(autoUnlocked || action === 'hand_for_hand_next_hand'
-              ? {
-                  last_unlocked_round: prevRound,
-                  last_unlocked_at: nowIso,
-                }
+              ? { last_unlocked_round: prevRound, last_unlocked_at: nowIso }
               : {}),
             updated_at: nowIso,
           };
           responseState = nextH4hState;
 
-          const patchOut = {
-            hand_for_hand_state: nextH4hState,
-          };
+          const patchOut = { hand_for_hand_state: nextH4hState };
           if (nextAnnouncement) {
             patchOut.current_message = nextAnnouncement;
             patchOut.clock_state = {
@@ -2019,521 +1241,19 @@ async function handleWave5TabletOrStaffAction(req, res, tournamentId, caller) {
       });
     }
 
-    if (action === 'floor_dispatch_ticket') {
-      const clientTicket = (req.body?.ticket && typeof req.body.ticket === 'object' && !Array.isArray(req.body.ticket))
-        ? req.body.ticket
-        : null;
-      const ticketTableNum = (clientTicket?.table_number != null && Number.isInteger(Number(clientTicket.table_number)) && Number(clientTicket.table_number) > 0)
-        ? Number(clientTicket.table_number)
-        : tableNumber;
-      if (caller.access === 'device' && clientTicket?.table_number != null && denyWrongDeviceTable(res, caller, ticketTableNum)) {
-        return;
-      }
-      const requestedBy = clientTicket?.requested_by
-        || req.body?.requested_by
-        || (caller.access === 'staff' ? (caller.staff?.name || caller.staff?.display_name || 'Floor Staff') : `Table ${ticketTableNum} Tablet`);
-      const builtTicket = buildFloorDispatchTicket({
-        tableNumber: ticketTableNum,
-        category: clientTicket?.category || req.body?.category || 'floor_call',
-        requestedBy,
-        notes: clientTicket?.notes ?? req.body?.notes ?? '',
-        rulingCode: clientTicket?.ruling_code ?? req.body?.ruling_code ?? '',
-        rulingSummary: clientTicket?.ruling_summary ?? req.body?.ruling_summary ?? '',
-        nowMs: Number(clientTicket?.created_at_ms) || nowMs,
-      });
-      const clientTicketId = typeof clientTicket?.id === 'string' && clientTicket.id.trim()
-        ? clientTicket.id.trim().slice(0, 64)
-        : null;
-      const ticket = clientTicketId ? { ...builtTicket, id: clientTicketId } : builtTicket;
-
-      let nextTickets = [];
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prev = Array.isArray(fresh.wave5_floor_dispatch) ? fresh.wave5_floor_dispatch : [];
-          nextTickets = [...prev.filter((t) => !t || String(t.id) !== String(ticket.id)), ticket].slice(-200);
-          return { wave5_floor_dispatch: nextTickets };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Save Floor Dispatch Ticket' } });
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: ticket.table_number,
-        reason: 'wave5_floor_dispatch',
-      });
-      broadcastWave6FloorEvent({
-        tournamentId,
-        eventType: 'floor_dispatch_ticket',
-        tableNumber: ticket.table_number,
-        payload: {
-          ticket_id: ticket.id,
-          category: ticket.category,
-          table_number: ticket.table_number,
-        },
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          ticket,
-          floor_dispatch_queue: summarizeFloorDispatchQueue(nextTickets, { nowMs }),
-        },
-      });
-    }
-
-    if (action === 'advance_mixed_game') {
-      let nextMixed = null;
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prev = (fresh.wave5_mixed_game && typeof fresh.wave5_mixed_game === 'object')
-            ? fresh.wave5_mixed_game
-            : {};
-          const prevHand = Math.max(1, Number(prev.current_hand_number) || 1);
-          const inc = req.body?.increment_hands !== undefined ? Number(req.body.increment_hands) : 1;
-          const nextHand = req.body?.current_hand_number !== undefined
-            ? Math.max(1, Number(req.body.current_hand_number) || 1)
-            : Math.max(1, prevHand + (Number.isFinite(inc) ? inc : 1));
-          const { custom_games: prevGames, ...prevRest } = prev;
-          const rotationKey = req.body?.rotation_key ?? prev.rotation_key ?? fresh.game_variant ?? tournament.variant ?? 'horse';
-          // A game list is kept only for a rotation the engine does not know, and
-          // only while that rotation is the one being played.
-          const games = WAVE5_MIXED_GAME_ROTATIONS[String(rotationKey).toLowerCase()]
-            ? null
-            : (Array.isArray(req.body?.custom_games) ? req.body.custom_games : (rotationKey === prev.rotation_key ? prevGames : null));
-          nextMixed = {
-            ...prevRest,
-            rotation_key: rotationKey,
-            ...(Array.isArray(games) ? { custom_games: games.slice(0, 20).map((g) => String(g).slice(0, 60)) } : {}),
-            mode: req.body?.mode ?? prev.mode ?? 'hands',
-            hands_per_game: Number(req.body?.hands_per_game ?? prev.hands_per_game ?? 8) || 8,
-            minutes_per_game: Number(req.body?.minutes_per_game ?? prev.minutes_per_game ?? 30) || 30,
-            current_hand_number: nextHand,
-            dealer_selected_game: req.body?.dealer_selected_game !== undefined
-              ? String(req.body.dealer_selected_game || '')
-              : (prev.dealer_selected_game || ''),
-            updated_at: new Date(nowMs).toISOString(),
-          };
-          return { wave5_mixed_game: nextMixed };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Advance Mixed Game Rotation' } });
-
-      const startMs = tournament.actual_start ? Date.parse(tournament.actual_start) : NaN;
-      const elapsedMins = Number.isFinite(startMs) && nowMs > startMs ? Math.round((nowMs - startMs) / 60000) : 0;
-      const rotationState = computeMixedGameRotationState({
-        rotationKey: nextMixed.rotation_key,
-        customGames: nextMixed.custom_games || null,
-        mode: nextMixed.mode,
-        handsPerGame: nextMixed.hands_per_game,
-        minutesPerGame: nextMixed.minutes_per_game,
-        currentHandNumber: nextMixed.current_hand_number,
-        elapsedMinutes: elapsedMins,
-        dealerSelectedGame: nextMixed.dealer_selected_game,
-      });
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: hasExplicitTable ? tableNumber : null,
-        reason: 'wave5_mixed_game_advanced',
-      });
-      broadcastWave6FloorEvent({
-        tournamentId,
-        eventType: 'advance_mixed_game',
-        tableNumber: hasExplicitTable ? tableNumber : 0,
-        payload: {
-          current_game: rotationState?.current_game || null,
-          next_game: rotationState?.next_game || null,
-          current_hand_number: nextMixed.current_hand_number,
-        },
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          mixed_game_config: nextMixed,
-          mixed_game_rotation: rotationState,
-        },
-      });
-    }
-
-    if (action === 'submit_break_chips') {
-      const verifier = caller.access === 'staff' ? (caller.staff?.id || 'staff') : `tablet:${tableNumber}`;
-      const submittedAt = new Date(nowMs).toISOString();
-      const rawBatch = Array.isArray(req.body?.submissions) ? req.body.submissions : null;
-      let incomingSubmissions = [];
-
-      if (rawBatch) {
-        for (const item of rawBatch.slice(0, 200)) {
-          if (!item || typeof item !== 'object') continue;
-          const itemTableRaw = item.table_number;
-          const hasItemTable = itemTableRaw !== undefined && itemTableRaw !== null && itemTableRaw !== '';
-          if (caller.access === 'device' && hasItemTable && denyWrongDeviceTable(res, caller, itemTableRaw)) {
-            return;
-          }
-          const itemTable = (hasItemTable && Number.isInteger(Number(itemTableRaw)) && Number(itemTableRaw) > 0)
-            ? Number(itemTableRaw)
-            : tableNumber;
-          incomingSubmissions.push({
-            player_id: item.player_id || null,
-            player_name: String(item.player_name || 'Player').trim().slice(0, 120),
-            table_number: itemTable,
-            chip_count: Math.max(0, Number(item.chip_count) || 0),
-            dealer_verified: true,
-            verified_by: verifier,
-            submitted_at: submittedAt,
-          });
-        }
-        if (incomingSubmissions.length === 0) {
-          return res.status(400).json({
-            success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'submissions Must Contain At Least One Valid Chip Count Entry' },
-          });
-        }
-      } else {
-        incomingSubmissions = [{
-          player_id: req.body?.player_id || null,
-          player_name: String(req.body?.player_name || 'Player').trim().slice(0, 120),
-          table_number: tableNumber,
-          chip_count: Math.max(0, Number(req.body?.chip_count) || 0),
-          dealer_verified: true,
-          verified_by: verifier,
-          submitted_at: submittedAt,
-        }];
-      }
-
-      let nextBreakChips = [];
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prev = Array.isArray(fresh.wave5_break_chips) ? fresh.wave5_break_chips : [];
-          const keyOf = (s) => (s?.player_id ? `id:${s.player_id}` : `name:${String(s?.player_name || '').toLowerCase()}|t:${Number(s?.table_number) || 0}`);
-          const byKey = new Map();
-          for (const p of prev) {
-            if (p && typeof p === 'object') byKey.set(keyOf(p), p);
-          }
-          for (const sub of incomingSubmissions) {
-            byKey.set(keyOf(sub), sub);
-          }
-          nextBreakChips = Array.from(byKey.values()).slice(-500);
-          return { wave5_break_chips: nextBreakChips };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Save Break Chip Count' } });
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: incomingSubmissions[0]?.table_number ?? tableNumber,
-        reason: 'wave5_break_chips_verified',
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          coverage: await publishTournamentCoverage(getSupabase(), tournamentId, tournament.venue_id),
-          submission: incomingSubmissions[0] || null,
-          submissions: incomingSubmissions,
-          break_chip_counts: reconcileBreakChipCounts(nextBreakChips, {
-            totalChipsInPlay: Number(tournament.total_chips_in_play) || 0,
-          }),
-        },
-      });
-    }
-
-    if (action === 'tag_team_swap') {
-      const teamId = String(req.body?.team_id || req.body?.entry_id || req.body?.team_name || '').trim().slice(0, 80);
-      if (!teamId) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'team_id Is Required For tag_team_swap' },
-        });
-      }
-      const rawMembers = Array.isArray(req.body?.members)
-        ? req.body.members
-            .filter((m) => m && typeof m === 'object' && (m.id || m.player_id || m.name || m.player_name))
-            .slice(0, 8)
-            .map((m, idx) => ({
-              id: String(m.id || m.player_id || `member_${idx + 1}`).trim().slice(0, 80),
-              name: String(m.name || m.player_name || `Teammate ${idx + 1}`).trim().slice(0, 120),
-            }))
-        : null;
-      const requestedActiveId = req.body?.active_member_id ?? req.body?.next_member_id ?? req.body?.to_member_id ?? null;
-      const actor = caller.access === 'staff' ? (caller.staff?.id || 'staff') : `tablet:${tableNumber}`;
-      const swapNotes = String(req.body?.notes || req.body?.reason || '').trim().slice(0, 200);
-      const nowIso = new Date(nowMs).toISOString();
-
-      let updatedTeam = null;
-      let evaluatedState = null;
-      let nextTagTeams = [];
-
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prevList = Array.isArray(fresh.wave5_tag_team) ? fresh.wave5_tag_team : [];
-          const existing = prevList.find((t) => t && String(t.team_id) === teamId) || null;
-          const members = (rawMembers && rawMembers.length > 0)
-            ? rawMembers
-            : (Array.isArray(existing?.members) ? existing.members : []);
-          const prevActiveId = existing?.active_member_id ?? members[0]?.id ?? null;
-          let nextActiveId = requestedActiveId != null && String(requestedActiveId).trim()
-            ? String(requestedActiveId).trim()
-            : prevActiveId;
-          if ((requestedActiveId == null || !String(requestedActiveId).trim()) && members.length >= 2) {
-            const curIdx = members.findIndex((m) => String(m.id) === String(prevActiveId));
-            nextActiveId = members[(curIdx + 1) % members.length]?.id || members[0].id;
-          }
-          const prevHistory = Array.isArray(existing?.swap_history) ? existing.swap_history : [];
-          const didSwap = Boolean(nextActiveId && (
-            (prevActiveId && String(nextActiveId) !== String(prevActiveId))
-            || req.body?.record_swap === true
-            || (existing && prevActiveId == null)
-          ));
-          const swapHistory = didSwap
-            ? [
-                ...prevHistory,
-                {
-                  swapped_at: nowIso,
-                  from_member_id: prevActiveId || null,
-                  to_member_id: nextActiveId,
-                  table_number: tableNumber,
-                  recorded_by: actor,
-                  ...(swapNotes ? { notes: swapNotes } : {}),
-                },
-              ].slice(-100)
-            : prevHistory;
-          const mandatoryMinSwaps = req.body?.mandatory_min_swaps !== undefined
-            ? Math.max(0, Number(req.body.mandatory_min_swaps) || 0)
-            : Math.max(0, Number(existing?.mandatory_min_swaps ?? 1) || 0);
-          evaluatedState = evaluateTagTeamRosterState({
-            teamId,
-            members,
-            activeMemberId: nextActiveId,
-            swapHistory,
-            mandatoryMinSwaps,
-          });
-          updatedTeam = {
-            team_id: teamId,
-            team_name: String(req.body?.team_name || existing?.team_name || teamId).trim().slice(0, 120),
-            table_number: tableNumber,
-            members,
-            active_member_id: evaluatedState.active_member_id,
-            swap_history: swapHistory,
-            mandatory_min_swaps: mandatoryMinSwaps,
-            updated_at: nowIso,
-            updated_by: actor,
-          };
-          nextTagTeams = [
-            ...prevList.filter((t) => !t || String(t.team_id) !== teamId),
-            updatedTeam,
-          ].slice(-200);
-          return { wave5_tag_team: nextTagTeams };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Save Tag-Team Swap' } });
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber,
-        reason: 'wave5_tag_team_swap',
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          team: updatedTeam,
-          roster_state: evaluatedState,
-          tag_team_rosters: nextTagTeams,
-        },
-      });
-    }
-
-    if (action === 'record_chip_race') {
-      if (!Array.isArray(req.body?.seats) || req.body.seats.length === 0) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'Non-Empty Seats Array Is Required For Chip Race Audit' },
-        });
-      }
-      const audit = computeChipRaceAudit({
-        retiringDenom: req.body?.retiring_denom ?? req.body?.retiringDenom,
-        nextDenom: req.body?.next_denom ?? req.body?.nextDenom,
-        seats: req.body?.seats,
-      });
-      const actor = caller.access === 'staff' ? (caller.staff?.id || 'staff') : `tablet:${tableNumber}`;
-      const raceRecord = {
-        id: String(req.body?.race_id || `race_${nowMs}_${Math.random().toString(36).slice(2, 7)}`).slice(0, 64),
-        table_number: tableNumber,
-        recorded_at: new Date(nowMs).toISOString(),
-        recorded_by: actor,
-        ...audit,
-      };
-      let nextRaces = [];
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prev = Array.isArray(fresh.wave6_chip_races) ? fresh.wave6_chip_races : [];
-          nextRaces = [...prev.filter((r) => !r || String(r.id) !== String(raceRecord.id)), raceRecord].slice(-200);
-          return { wave6_chip_races: nextRaces };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Chip Race Audit' } });
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber,
-        reason: 'wave6_chip_race_recorded',
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          chip_race: raceRecord,
-          chip_race_history: nextRaces,
-        },
-      });
-    }
-
-    if (action === 'record_satisfaction_pulse') {
-      const actor = caller.access === 'staff' ? (caller.staff?.id || 'staff') : `tablet:${tableNumber}`;
-      const pulseEntry = {
-        id: String(req.body?.pulse_id || `pulse_${nowMs}_${Math.random().toString(36).slice(2, 7)}`).slice(0, 64),
-        rating: req.body?.rating != null ? Number(req.body.rating) : null,
-        structure_rating: req.body?.structure_rating != null ? Number(req.body.structure_rating) : (req.body?.rating != null ? Number(req.body.rating) : 5),
-        dealers_rating: req.body?.dealers_rating != null ? Number(req.body.dealers_rating) : (req.body?.rating != null ? Number(req.body.rating) : 5),
-        room_rating: req.body?.room_rating != null ? Number(req.body.room_rating) : (req.body?.rating != null ? Number(req.body.rating) : 5),
-        comment: String(req.body?.comment || '').trim().slice(0, 300),
-        table_number: hasExplicitTable ? tableNumber : null,
-        recorded_at: new Date(nowMs).toISOString(),
-        recorded_by: actor,
-      };
-      let nextResponses = [];
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prev = Array.isArray(fresh.wave6_satisfaction_pulse) ? fresh.wave6_satisfaction_pulse : [];
-          nextResponses = [...prev.filter((r) => !r || String(r.id) !== String(pulseEntry.id)), pulseEntry].slice(-500);
-          return { wave6_satisfaction_pulse: nextResponses };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Satisfaction Pulse' } });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          pulse: pulseEntry,
-          satisfaction_pulse: summarizePlayerSatisfactionPulse({ responses: nextResponses }),
-        },
-      });
-    }
-
-    if (action === 'record_tda_penalty') {
-      const op = String(req.body?.operation || req.body?.mode || '').toLowerCase();
-      const targetPenaltyId = String(req.body?.penalty_id || req.body?.id || '').trim();
-      if (!['serve_hand', 'decrement'].includes(op) || !targetPenaltyId) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'Valid penalty_id And serve_hand/decrement Operation Required' },
-        });
-      }
-      const nowIso = new Date(nowMs).toISOString();
-      const delta = Math.max(1, Math.round(Number(req.body?.hands_served ?? 1) || 1));
-      const tablePlayers = Number(req.body?.table_players ?? tournament.settings?.table_max) || 9;
-      let foundPenalty = false;
-      let wrongTable = false;
-      let resolvedTableNum = tableNumber;
-      let evaluated = null;
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          foundPenalty = false;
-          wrongTable = false;
-          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
-            ? fresh.wave8_state
-            : {};
-          const prevList = Array.isArray(prevW8.tda_penalties) ? [...prevW8.tda_penalties] : [];
-          const target = prevList.find((p) => p && String(p.id) === targetPenaltyId) || null;
-          if (!target) {
-            return {};
-          }
-          foundPenalty = true;
-          const targetTable = Number(target.table_number) || 0;
-          if (caller.access === 'device' && targetTable !== Number(caller.tableNumber)) {
-            wrongTable = true;
-            return {};
-          }
-          resolvedTableNum = targetTable > 0 ? targetTable : tableNumber;
-          const nextPenalties = prevList.map((p) => {
-            if (!p || String(p.id) !== targetPenaltyId) return p;
-            return {
-              ...p,
-              missed_hands_served: Math.max(0, Number(p.missed_hands_served ?? p.served_missed_hands ?? 0) + delta),
-              updated_at: nowIso,
-            };
-          });
-          evaluated = evaluateTdaPenaltyAndRuling(nextPenalties, { table_players: tablePlayers });
-          return {
-            wave8_state: {
-              ...prevW8,
-              tda_penalties: nextPenalties,
-            },
-          };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Update TDA Penalty Hand Count' } });
-      if (!foundPenalty) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'TDA Penalty Not Found' } });
-      if (wrongTable) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'TABLE_MISMATCH', message: 'Penalty Does Not Belong To This Table Tablet' },
-        });
-      }
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: resolvedTableNum,
-        reason: 'wave8_tda_penalty_hand_served',
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          tda_rulings: evaluated,
-          served_penalty_id: targetPenaltyId,
-          table_number: resolvedTableNum,
-          action: 'record_tda_penalty',
-        },
-      });
-    }
-
-    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Unsupported Wave 5/6 Action' } });
+    return executeWave5TabletOrStaffSubAction({
+      sb: getSupabase(),
+      req,
+      res,
+      tournamentId,
+      tournament,
+      caller,
+      action,
+      tableNumber,
+      hasExplicitTable,
+      nowMs,
+      submissions: req.body?.submissions,
+    });
   } catch (err) {
     console.warn('[clock.js] Wave 5 tablet/staff action exception:', err?.message || err);
     return res.status(500).json({
@@ -2546,11 +1266,8 @@ async function handleWave5TabletOrStaffAction(req, res, tournamentId, caller) {
 export async function handleClockAction(req, res, tournamentId, staff) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
-    // Staff is already validated by guardWriteStaff at the handler level
-
     const { action } = req.body || {};
 
-    // Get tournament
     const { data: tournament, error: fetchError } = await getSupabase()
       .from('commander_tournaments')
       .select('*')
@@ -2560,871 +1277,53 @@ export async function handleClockAction(req, res, tournamentId, staff) {
     if (fetchError || !tournament) {
       return res.status(404).json({
         success: false,
-        error: { code: 'NOT_FOUND', message: 'Tournament Not Found' }
+        error: { code: 'NOT_FOUND', message: 'Tournament Not Found' },
       });
     }
 
-    // Venue scope: a valid session for one room must never act on another
-    // room's clock. The GET above is deliberately PUBLIC (the room's clock
-    // display is unauthenticated by design), so this guards writes only.
-    // See src/lib/commander/venueScope.js.
     if (denyCrossVenue(res, staff, tournament)) return;
 
-    // Read persisted clock state from settings
     const settings = tournament.settings || {};
     let clockState = settings.clock_state || {
       isRunning: false,
       levelStartedAt: null,
       pausedAt: null,
-      pausedDuration: 0
+      pausedDuration: 0,
     };
 
-    // Active play states. 'final_table' and 'hand_for_hand' are live running
-    // tournaments just like 'running', so every clock action (pause, resume,
-    // next/prev level, set_level, set_time, add/subtract time, break, 0:00
-    // auto-advance) must allow them and preserve pre_break_status across pauses/breaks.
     const RUNNING_STATES = ['running', 'final_table', 'hand_for_hand'];
     const ACTIVE_STATES = ['running', 'paused', 'final_table', 'hand_for_hand'];
     const isCurrentlyRunning = RUNNING_STATES.includes(tournament.status);
-    // What Resume and End Break may write. commander_tournaments_status_check has
-    // no 'hand_for_hand': that is a flag on the clock, not a status. An event
-    // paused with it stored as the status to return to could never be resumed.
     const resumeStatus = (state) => (RESUMABLE_STATUSES.includes(state.pre_break_status)
       ? state.pre_break_status
       : (state.pre_break_status && state.final_table === true ? 'final_table' : 'running'));
 
-    // Wave 3 TD floor/tablet actions that update settings (or blind_structure) directly
+    // Wave 3 TD floor/tablet settings actions (`fleet_shot_clock_activate`, `fleet_time_bank_grant`, `apply_heads_up_halve`, `table_break_ready`, `broadcast_preset_announcement`)
     if (
       action === 'fleet_shot_clock_activate'
       || action === 'fleet_time_bank_grant'
       || action === 'apply_heads_up_halve'
       || action === 'table_break_ready'
       || action === 'broadcast_preset_announcement'
+      || WAVE3_SETTINGS_CLOCK_ACTIONS.includes(action)
     ) {
-      // Per-room switches (Tournament Settings > Tournament Tools).
-      const toolForAction = {
-        fleet_shot_clock_activate: 'shot_clock_fleet',
-        fleet_time_bank_grant: 'shot_clock_fleet',
-        apply_heads_up_halve: 'final_table_rollback',
-        table_break_ready: 'restart_gate',
-        broadcast_preset_announcement: 'floor_pa_deck',
-      }[action];
-      if (!isToolOn(await fetchTournamentToolSwitches(getSupabase(), tournament.venue_id), toolForAction)) {
-        return res.status(403).json(TOOL_OFF_BODY(toolForAction));
-      }
-      const nowMs = Date.now();
-      const nowIso = new Date(nowMs).toISOString();
-      const nextSettings = { ...settings };
-      let nextBlindStructure = null;
-      let responseExtra = {};
-      let syncReason = action;
-      // Actions that only change their own settings keys go through the
-      // compare-and-set patch (never touching clock_state); the two that move
-      // the clock itself write only if the row is unchanged since it was read.
-      let computePatch = null;
-
-      if (action === 'fleet_shot_clock_activate') {
-        const requestedClock = Object.fromEntries(['seconds', 'time_bank_chips', 'time_bank_seconds']
-          .filter((field) => req.body?.[field] !== undefined)
-          .map((field) => [field, req.body[field]]));
-        const shotClockError = validateTournamentShotClockSettings({ shot_clock: requestedClock });
-        if (shotClockError) {
-          return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: shotClockError } });
-        }
-        computePatch = (fresh) => {
-          // Recheck the fresh row on every compare-and-set attempt. A fleet
-          // action cannot opt an event in or undo a director's concurrent off.
-          requireTournamentShotClock(fresh);
-          const baseShotClock = normalizeShotClockConfig({ ...tournament, settings: fresh });
-          const nextShotClock = {
-            ...baseShotClock,
-            ...requestedClock,
-            device_target: 'table_tablet',
-          };
-          responseExtra = { fleet_shot_clock: { active: true, shot_clock: nextShotClock } };
-          return {
-            fleet_shot_clock_active: true,
-            shot_clock_enabled: true,
-            shot_clock_seconds: nextShotClock.seconds,
-            shot_clock_time_banks: nextShotClock.time_bank_chips,
-            shot_clock_time_bank_seconds: nextShotClock.time_bank_seconds,
-            shot_clock: nextShotClock,
-          };
-        };
-      } else if (action === 'fleet_time_bank_grant') {
-        const grantCount = req.body?.count === undefined ? 1 : req.body.count;
-        if (!Number.isInteger(grantCount) || grantCount < 1 || grantCount > 20) {
-          return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Time Bank Grant Must Be A Whole Number From 1 To 20' } });
-        }
-        const grantReason = (typeof req.body?.reason === 'string' && req.body.reason.trim())
-          ? req.body.reason.trim().slice(0, 200)
-          : 'Director Time Bank Grant';
-        const grant = {
-          id: `tbg_${nowMs}`,
-          count: grantCount,
-          reason: grantReason,
-          granted_at: nowIso,
-          granted_by: staff.display_name || staff.name || null,
-        };
-        computePatch = (fresh) => {
-          requireTournamentShotClock(fresh);
-          const prevGrants = Array.isArray(fresh.global_time_bank_grants) ? fresh.global_time_bank_grants : [];
-          const nextGrants = [...prevGrants, grant].slice(-100);
-          responseExtra = { grant, time_bank_grants: nextGrants };
-          return { global_time_bank_grants: nextGrants };
-        };
-      } else if (action === 'apply_heads_up_halve') {
-        if (!ACTIVE_STATES.includes(tournament.status)) {
-          return res.status(400).json({
-            success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
-          });
-        }
-        const structureRows = parseBlindStructure(tournament.blind_structure);
-        const curIdx = Math.max(0, Math.min(structureRows.length - 1, Number(tournament.current_level) || 0));
-        const curRow = structureRows[curIdx];
-        if (!curRow) {
-          return res.status(400).json({
-            success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'No Active Blind Level To Halve' },
-          });
-        }
-        const origMinutes = Math.max(1, Number(curRow.duration ?? curRow.duration_minutes ?? 20));
-        const halvedMinutes = Math.max(5, Math.round(origMinutes / 2));
-        nextBlindStructure = structureRows.map((row, idx) => {
-          if (idx < curIdx || row?.is_break) return row;
-          if (idx === curIdx || req.body?.halve_remaining_levels === true) {
-            const m = Math.max(1, Number(row.duration ?? row.duration_minutes ?? origMinutes));
-            const nextM = Math.max(5, Math.round(m / 2));
-            return { ...row, duration: nextM };
-          }
-          return row;
-        });
-
-        const origDurationMs = origMinutes * 60 * 1000;
-        const newDurationMs = halvedMinutes * 60 * 1000;
-        const refMs = (!clockState.isRunning && clockState.pausedAt)
-          ? new Date(clockState.pausedAt).getTime()
-          : nowMs;
-        let currentRemainingMs = origDurationMs;
-        if (clockState.levelStartedAt) {
-          const startedMs = new Date(clockState.levelStartedAt).getTime();
-          const elapsedMs = refMs - startedMs - (clockState.pausedDuration || 0);
-          currentRemainingMs = Math.max(0, origDurationMs - elapsedMs);
-        }
-        const halvedRemainingMs = Math.min(newDurationMs, Math.max(60 * 1000, Math.round(currentRemainingMs / 2)));
-        const nextLevelStartedAt = new Date(nowMs - newDurationMs + halvedRemainingMs).toISOString();
-        const nextClockState = {
-          ...clockState,
-          isRunning: isCurrentlyRunning,
-          levelStartedAt: nextLevelStartedAt,
-          pausedAt: tournament.status === 'paused' ? nowIso : null,
-          pausedDuration: 0,
-        };
-        nextSettings.clock_state = nextClockState;
-        nextSettings.heads_up_halved_at = nowIso;
-        responseExtra = {
-          halved_duration_minutes: halvedMinutes,
-          remaining_seconds: Math.floor(halvedRemainingMs / 1000),
-          clock: nextClockState,
-        };
-      } else if (action === 'table_break_ready') {
-        const tableNum = Number(req.body?.table_number);
-        if (!Number.isInteger(tableNum) || tableNum <= 0) {
-          return res.status(400).json({
-            success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Valid Positive table_number Required' },
-          });
-        }
-        const checkEntry = {
-          dealer_seated: Boolean(req.body?.dealer_seated),
-          color_up_verified: Boolean(req.body?.color_up_verified),
-          bags_unbagged: Boolean(req.body?.bags_unbagged),
-          updated_at: nowIso,
-          updated_by: staff.display_name || staff.name || null,
-        };
-        const breakItemId = req.body?.item_id ? String(req.body.item_id).trim() : (req.body?.break_id ? String(req.body.break_id).trim() : '');
-        computePatch = (fresh) => {
-          const prevChecks = (fresh.break_readiness_checks && typeof fresh.break_readiness_checks === 'object' && !Array.isArray(fresh.break_readiness_checks))
-            ? fresh.break_readiness_checks
-            : {};
-          const nextChecks = { ...prevChecks, [String(tableNum)]: checkEntry };
-          const prevReadyBreaks = Array.isArray(fresh.wave7_ready_table_breaks) ? fresh.wave7_ready_table_breaks : [];
-          const nextReadyBreaks = prevReadyBreaks.filter((b) => {
-            if (!b || typeof b !== 'object') return false;
-            if (breakItemId && String(b.id) === breakItemId) return false;
-            if (Number(b.table_number) === tableNum) return false;
-            return true;
-          });
-          responseExtra = { table_number: tableNum, break_readiness: nextChecks, ready_table_breaks: nextReadyBreaks };
-          return {
-            break_readiness_checks: nextChecks,
-            wave7_ready_table_breaks: nextReadyBreaks,
-          };
-        };
-      } else if (action === 'broadcast_preset_announcement') {
-        const presetId = typeof req.body?.preset_id === 'string' ? req.body.preset_id.trim() : '';
-        const preset = presetId ? PRESET_FLOOR_ANNOUNCEMENTS.find((p) => p.id === presetId) : null;
-        const customMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
-        const messageText = preset ? preset.message : customMessage.slice(0, 500);
-        if (!messageText) {
-          return res.status(400).json({
-            success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Valid preset_id Or Message Text Required' },
-          });
-        }
-        const rawType = typeof req.body?.type === 'string' && /^[a-z_]{1,32}$/.test(req.body.type)
-          ? req.body.type
-          : null;
-        const durationSec = Math.min(3600, Math.max(10, Number(req.body?.duration_seconds) || 60));
-        const announcement = {
-          id: preset ? preset.id : `custom_${nowMs}`,
-          type: preset ? preset.type : (rawType || 'announcement'),
-          message: messageText,
-          text: messageText,
-          updated_at: nowIso,
-          created_at: nowIso,
-          expires_at: new Date(nowMs + durationSec * 1000).toISOString(),
-        };
-        nextSettings.current_message = announcement;
-        nextSettings.clock_state = {
-          ...clockState,
-          current_message: announcement,
-        };
-        responseExtra = { current_message: announcement };
-      }
-
-      if (computePatch) {
-        const patched = await applyTournamentSettingsPatch(getSupabase(), {
-          tournamentId,
-          venueId: tournament.venue_id,
-          computePatch,
-        });
-        if (patched.notFound) {
-          return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-        }
-        if (patched.conflict) {
-          return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'The Tournament Kept Changing. Nothing Was Saved, Please Try Again' } });
-        }
-        if (patched.error) {
-          if (patched.error.code === 'SHOT_CLOCK_DISABLED') {
-            return res.status(409).json({ success: false, error: { code: patched.error.code, message: patched.error.message } });
-          }
-          console.warn(`[clock.js] ${action} update failed:`, patched.error.message || patched.error);
-          return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Save Tournament Clock Setting' } });
-        }
-        await recordToolUse(getSupabase(), tournament.venue_id, toolForAction, staff?.role);
-        broadcastTableSync({
-          venueId: tournament.venue_id,
-          tournamentId,
-          tableNumber: action === 'table_break_ready' ? Number(req.body?.table_number) : null,
-          reason: syncReason,
-        });
-        return res.status(200).json({
-          success: true,
-          data: {
-            server_now: nowIso,
-            server_now_ms: nowMs,
-            tournament: { ...tournament, settings: patched.settings, updated_at: patched.updated_at },
-            message: `Tournament ${action} Successful`,
-            ...responseExtra,
-          },
-        });
-      }
-
-      const patchPayload = {
-        settings: nextSettings,
-        updated_at: nowIso,
-        ...(nextBlindStructure ? { blind_structure: nextBlindStructure } : {}),
-      };
-      const { data: updatedDirect, error: directErr } = await getSupabase()
-        .from('commander_tournaments')
-        .update(patchPayload)
-        .eq('id', tournamentId)
-        .eq('venue_id', tournament.venue_id)
-        // Write only the version that was read, so the clock state and settings
-        // derived from it can never overwrite a newer change.
-        .eq('updated_at', tournament.updated_at)
-        .select('*')
-        .maybeSingle();
-
-      if (directErr) {
-        console.warn(`[clock.js] ${action} update failed:`, directErr.message || directErr);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DB_ERROR', message: 'Failed To Save Tournament Clock Setting' },
-        });
-      }
-      if (!updatedDirect) {
-        return res.status(409).json({
-          success: false,
-          error: { code: 'TOURNAMENT_CHANGED', message: 'The Clock Changed While This Was Being Saved. Nothing Was Changed, Please Try Again' },
-        });
-      }
-
-      await recordToolUse(getSupabase(), tournament.venue_id, toolForAction, staff?.role);
-      broadcastTableSync({
-        venueId: tournament.venue_id,
+      return executeWave3SettingsSubAction({
+        sb: getSupabase(),
+        req,
+        res,
+        action,
         tournamentId,
-        tableNumber: action === 'table_break_ready' ? Number(req.body?.table_number) : null,
-        reason: syncReason,
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          server_now: nowIso,
-          server_now_ms: nowMs,
-          tournament: updatedDirect || { ...tournament, ...patchPayload },
-          message: `Tournament ${action} Successful`,
-          ...responseExtra,
-        },
+        tournament,
+        staff,
+        settings,
+        clockState,
+        isCurrentlyRunning,
+        ACTIVE_STATES,
       });
     }
 
-    // Wave 5 staff-gated actions: resolve_floor_dispatch, record_player_penalty, replay_offline_queue
-    if (action === 'resolve_floor_dispatch') {
-      const ticketId = String(req.body?.ticket_id || req.body?.id || '').trim();
-      if (!ticketId) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'ticket_id Is Required' },
-        });
-      }
-      const nowMs = Date.now();
-      let found = false;
-      let nextTickets = [];
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prev = Array.isArray(fresh.wave5_floor_dispatch) ? fresh.wave5_floor_dispatch : [];
-          nextTickets = prev.map((t) => {
-            if (!t || String(t.id) !== ticketId) return t;
-            found = true;
-            return {
-              ...t,
-              status: 'resolved',
-              resolved_at_ms: nowMs,
-              resolved_by: staff?.id || staff?.name || 'staff',
-              ...(req.body?.ruling_code !== undefined ? { ruling_code: String(req.body.ruling_code || '').slice(0, 40) } : {}),
-              ...(req.body?.ruling_summary !== undefined ? { ruling_summary: String(req.body.ruling_summary || '').slice(0, 300) } : {}),
-            };
-          });
-          return { wave5_floor_dispatch: nextTickets };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Resolve Floor Dispatch Ticket' } });
-      if (!found) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Floor Dispatch Ticket Not Found' } });
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: null,
-        reason: 'wave5_floor_dispatch_resolved',
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          resolved_ticket_id: ticketId,
-          floor_dispatch_queue: summarizeFloorDispatchQueue(nextTickets, { nowMs }),
-        },
-      });
-    }
-
-    if (action === 'record_player_penalty') {
-      const nowMs = Date.now();
-      const playerId = req.body?.player_id ? String(req.body.player_id) : null;
-      const playerName = String(req.body?.player_name || 'Player').trim().slice(0, 120);
-      const penaltyType = String(req.body?.penalty_type || '1_orbit').trim();
-      const tableSeats = Number(req.body?.table_seats) || Number(tournament.settings?.table_max) || 9;
-      const handsElapsed = Math.max(0, Number(req.body?.hands_elapsed) || 0);
-      const startedAtMs = Number(req.body?.started_at_ms) || nowMs;
-      const reason = String(req.body?.reason || '').trim().slice(0, 200);
-
-      let recordedPenalty = null;
-      let nextPenalties = [];
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prev = Array.isArray(fresh.wave5_penalties) ? fresh.wave5_penalties : [];
-          const priorCount = prev.filter((p) => (
-            (playerId && p?.player_id && String(p.player_id) === playerId)
-            || (!playerId && p?.player_name && String(p.player_name).toLowerCase() === playerName.toLowerCase())
-          )).length;
-          const evaluated = evaluatePlayerPenaltyState({
-            penaltyType,
-            tableSeats,
-            handsElapsed,
-            startedAtMs,
-            nowMs,
-            priorPenaltyCount: req.body?.prior_penalty_count !== undefined ? Number(req.body.prior_penalty_count) : priorCount,
-            reason,
-          });
-          recordedPenalty = {
-            id: req.body?.penalty_id || `pen_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
-            player_id: playerId,
-            player_name: playerName,
-            table_number: req.body?.table_number != null ? Number(req.body.table_number) : null,
-            seat_number: req.body?.seat_number != null ? Number(req.body.seat_number) : null,
-            table_seats: tableSeats,
-            hands_elapsed: handsElapsed,
-            started_at_ms: startedAtMs,
-            recorded_by: staff?.id || null,
-            ...evaluated,
-          };
-          nextPenalties = [...prev.filter((p) => p?.id !== recordedPenalty.id), recordedPenalty].slice(-200);
-          return { wave5_penalties: nextPenalties };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Record Player Penalty' } });
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: recordedPenalty?.table_number ?? null,
-        reason: 'wave5_player_penalty_recorded',
-      });
-      broadcastWave6FloorEvent({
-        tournamentId,
-        eventType: 'record_player_penalty',
-        tableNumber: recordedPenalty?.table_number ?? 0,
-        payload: {
-          penalty_id: recordedPenalty?.id || null,
-          penalty_type: penaltyType,
-          table_number: recordedPenalty?.table_number ?? null,
-        },
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          penalty: recordedPenalty,
-          active_penalties: nextPenalties.filter((p) => p && p.is_active),
-        },
-      });
-    }
-
-    if (action === 'advance_player_penalty_hand') {
-      const targetId = String(req.body?.penalty_id || req.body?.id || '').trim();
-      if (!targetId) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'penalty_id Is Required' },
-        });
-      }
-      const nowMs = Date.now();
-      const nowIso = new Date(nowMs).toISOString();
-      const delta = Math.max(1, Math.round(Number(req.body?.hands_delta ?? req.body?.hands_served ?? 1) || 1));
-      const defaultSeats = Number(req.body?.table_seats ?? req.body?.table_players ?? settings.table_max) || 9;
-      let foundInWave5 = false;
-      let foundInWave8 = false;
-      let updatedTableNum = null;
-      let nextWave5Penalties = [];
-      let nextWave8Tda = null;
-
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          foundInWave5 = false;
-          foundInWave8 = false;
-          updatedTableNum = null;
-          const patch = {};
-
-          const prevW5 = Array.isArray(fresh.wave5_penalties) ? fresh.wave5_penalties : [];
-          nextWave5Penalties = prevW5.map((p) => {
-            if (!p || String(p.id) !== targetId) return p;
-            foundInWave5 = true;
-            if (p.table_number != null) updatedTableNum = Number(p.table_number) || null;
-            const nextHandsElapsed = Math.max(0, (Number(p.hands_elapsed) || 0) + delta);
-            const evaluated = evaluatePlayerPenaltyState({
-              penaltyType: p.penalty_type || '1_orbit',
-              tableSeats: Number(p.table_seats) || defaultSeats,
-              handsElapsed: nextHandsElapsed,
-              startedAtMs: Number(p.started_at_ms) || nowMs,
-              nowMs,
-              priorPenaltyCount: Number(p.prior_penalty_count) || 0,
-              reason: p.reason || '',
-            });
-            return {
-              ...p,
-              hands_elapsed: nextHandsElapsed,
-              updated_at: nowIso,
-              ...evaluated,
-            };
-          });
-          if (foundInWave5) patch.wave5_penalties = nextWave5Penalties;
-
-          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
-            ? fresh.wave8_state
-            : {};
-          const prevW8List = Array.isArray(prevW8.tda_penalties) ? prevW8.tda_penalties : [];
-          const nextW8List = prevW8List.map((p) => {
-            if (!p || String(p.id) !== targetId) return p;
-            foundInWave8 = true;
-            if (p.table_number != null && updatedTableNum == null) updatedTableNum = Number(p.table_number) || null;
-            return {
-              ...p,
-              missed_hands_served: Math.max(0, Number(p.missed_hands_served ?? p.served_missed_hands ?? 0) + delta),
-              updated_at: nowIso,
-            };
-          });
-          if (foundInWave8) {
-            nextWave8Tda = evaluateTdaPenaltyAndRuling(nextW8List, { table_players: defaultSeats });
-            patch.wave8_state = { ...prevW8, tda_penalties: nextW8List };
-          }
-          return patch;
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Advance Player Penalty Hand' } });
-      if (!foundInWave5 && !foundInWave8) {
-        return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Penalty Not Found' } });
-      }
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: updatedTableNum,
-        reason: 'penalty_hand_advanced',
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          penalty_id: targetId,
-          active_penalties: nextWave5Penalties.filter((p) => p && p.is_active),
-          ...(nextWave8Tda ? { tda_rulings: nextWave8Tda } : {}),
-        },
-      });
-    }
-
-    if (action === 'approve_chip_edit_queue') {
-      const approvalId = String(req.body?.approval_id || req.body?.edit_id || req.body?.id || '').trim();
-      const targetTableNum = req.body?.table_number != null ? Number(req.body.table_number) : null;
-      if (!approvalId && !Number.isInteger(targetTableNum)) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'approval_id Or table_number Is Required' },
-        });
-      }
-      const nowIso = new Date().toISOString();
-      let approvedItem = null;
-      let remainingQueue = [];
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          approvedItem = null;
-          const prevQueue = Array.isArray(fresh.wave7_pending_chip_approvals) ? fresh.wave7_pending_chip_approvals : [];
-          remainingQueue = prevQueue.filter((item) => {
-            if (!item || typeof item !== 'object') return false;
-            const matchesId = approvalId && String(item.id) === approvalId;
-            const matchesTable = !approvalId && Number.isInteger(targetTableNum) && Number(item.table_number) === targetTableNum;
-            if (matchesId || matchesTable) {
-              if (!approvedItem) approvedItem = { ...item, approved_at: nowIso, approved_by: staff?.id || null };
-              return false;
-            }
-            return true;
-          });
-          const prevEdits = Array.isArray(fresh.wave6_manual_chip_edits) ? fresh.wave6_manual_chip_edits : [];
-          const nextEdits = approvalId
-            ? prevEdits.map((ed) => (
-                ed && String(ed.id) === approvalId
-                  ? { ...ed, supervisor_pin_verified: true, approved_at: nowIso, approved_by: staff?.id || null }
-                  : ed
-              ))
-            : prevEdits;
-          return {
-            wave7_pending_chip_approvals: remainingQueue,
-            wave6_manual_chip_edits: nextEdits,
-          };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Approve Chip Edit Queue Item' } });
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: approvedItem?.table_number ?? targetTableNum ?? null,
-        reason: 'wave7_chip_edit_approved',
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          approved: approvedItem,
-          pending_chip_approvals: remainingQueue,
-        },
-      });
-    }
-
-    if (action === 'wave5_settings_patch') {
-      const rawPatchObj = (req.body?.patch && typeof req.body.patch === 'object' && !Array.isArray(req.body.patch))
-        ? req.body.patch
-        : null;
-      const sanitizedPatch = {};
-      if (rawPatchObj) {
-        for (const [k, v] of Object.entries(rawPatchObj)) {
-          if (!WAVE5_SETTING_KEYS.includes(k)) {
-            return res.status(400).json({
-              success: false,
-              error: { code: 'VALIDATION_ERROR', message: `Setting Key "${k}" Is Not Permitted In wave5_settings_patch` },
-            });
-          }
-          sanitizedPatch[k] = v;
-        }
-      } else {
-        for (const k of WAVE5_SETTING_KEYS) {
-          if (req.body?.[k] !== undefined) sanitizedPatch[k] = req.body[k];
-        }
-      }
-      for (const [k, v] of Object.entries(sanitizedPatch)) {
-        const cleaned = cleanWave5Setting(k, v);
-        if (cleaned.error) {
-          return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: cleaned.error } });
-        }
-        sanitizedPatch[k] = cleaned.value;
-      }
-      const patchedKeys = Object.keys(sanitizedPatch);
-      if (patchedKeys.length === 0) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'At Least One Allowlisted Wave 5 Setting Key Is Required' },
-        });
-      }
-
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        patch: sanitizedPatch,
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Wave 5 Settings Patch' } });
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: null,
-        reason: 'wave5_settings_patched',
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          patched_keys: patchedKeys,
-          settings: sanitizedPatch,
-        },
-      });
-    }
-
-    // Wave 6 staff-gated actions: log_sponsor_airtime, record_bsf_forfeiture
-    if (action === 'log_sponsor_airtime') {
-      const nowMs = Date.now();
-      const slotSeconds = Math.max(5, Math.min(120, Number(req.body?.seconds_displayed ?? req.body?.slot_seconds ?? 20) || 20));
-      let airtimeEntry = null;
-      let nextAirtimeLog = [];
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prevLog = Array.isArray(fresh.wave6_sponsor_airtime) ? fresh.wave6_sponsor_airtime : [];
-          const slides = Array.isArray(req.body?.slides)
-            ? req.body.slides
-            : (Array.isArray(fresh.wave6_sponsor_slides) ? fresh.wave6_sponsor_slides : []);
-          const selected = (req.body?.slide_id || req.body?.sponsor_name)
-            ? {
-                slide_id: String(req.body.slide_id || `sponsor-${prevLog.length + 1}`).slice(0, 80),
-                sponsor_name: String(req.body.sponsor_name || 'Club Partner').trim().slice(0, 120),
-                seconds_displayed: slotSeconds,
-                impressions: Math.max(1, Math.floor(Number(req.body.impressions) || 1)),
-              }
-            : (selectBreakSponsorSlideAndLogAirtime({
-                slides,
-                isBreak: true,
-                rotationIndex: Number(req.body?.rotation_index ?? prevLog.length) || 0,
-                slotSeconds,
-              }).airtime_entry || {
-                slide_id: `sponsor-${prevLog.length + 1}`,
-                sponsor_name: 'Club Partner',
-                seconds_displayed: slotSeconds,
-                impressions: 1,
-              });
-          airtimeEntry = {
-            id: `air_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
-            ...selected,
-            logged_at: new Date(nowMs).toISOString(),
-            logged_by: staff?.id || null,
-          };
-          nextAirtimeLog = [...prevLog, airtimeEntry].slice(-500);
-          return {
-            wave6_sponsor_airtime: nextAirtimeLog,
-            wave6_sponsor_rotation_index: prevLog.length + 1,
-          };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Log Sponsor Airtime' } });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          airtime_entry: airtimeEntry,
-          sponsor_airtime_log: nextAirtimeLog,
-        },
-      });
-    }
-
-    if (action === 'record_bsf_forfeiture') {
-      const nowMs = Date.now();
-      let bagsInput = Array.isArray(req.body?.bags) && req.body.bags.length > 0 ? req.body.bags : null;
-      if (!bagsInput) {
-        const hasSingleBag = Boolean(
-          (typeof req.body?.bag_id === 'string' && req.body.bag_id.trim())
-          || (typeof req.body?.player_name === 'string' && req.body.player_name.trim())
-        );
-        if (!hasSingleBag) {
-          return res.status(400).json({
-            success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Non-Empty Bags Array Or Single-Bag Payload (bag_id / player_name) Required' },
-          });
-        }
-        bagsInput = [{
-          bag_id: String(req.body?.bag_id || `bag_${nowMs}`).trim(),
-          player_id: req.body?.player_id || null,
-          player_name: String(req.body?.player_name || 'Player').trim(),
-          flight_label: String(req.body?.flight_label || 'Day 1').trim(),
-          chip_count: Math.max(0, Number(req.body?.chip_count) || 0),
-        }];
-      }
-      const evaluation = evaluateBestStackForwardForfeiture({
-        bags: bagsInput,
-        minCashBonusDollars: req.body?.min_cash_bonus_dollars ?? req.body?.minCashBonusDollars ?? req.body?.min_cash_bonus ?? 0,
-      });
-      const forfeitureRecord = {
-        id: String(req.body?.forfeiture_id || `bsf_${nowMs}_${Math.random().toString(36).slice(2, 7)}`).slice(0, 64),
-        recorded_at: new Date(nowMs).toISOString(),
-        recorded_by: staff?.id || null,
-        ...evaluation,
-      };
-      let nextForfeitures = [];
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prev = Array.isArray(fresh.wave6_bsf_forfeitures) ? fresh.wave6_bsf_forfeitures : [];
-          nextForfeitures = [...prev.filter((r) => !r || String(r.id) !== String(forfeitureRecord.id)), forfeitureRecord].slice(-100);
-          return { wave6_bsf_forfeitures: nextForfeitures };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Record Best-Stack-Forward Forfeiture' } });
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: null,
-        reason: 'wave6_bsf_forfeiture_recorded',
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          bsf_forfeiture: forfeitureRecord,
-          bsf_forfeitures: nextForfeitures,
-        },
-      });
-    }
-
-    // Wave 7 staff-gated actions: ingest_rfid_snapshot, dispatch_lifecycle_cadence
-    if (action === 'ingest_rfid_snapshot') {
-      const nowMs = Date.now();
-      const nowIso = new Date(nowMs).toISOString();
-      const normalized = normalizeRfidFeatureTableSnapshot({
-        source: req.body?.source,
-        tableNumber: req.body?.table_number ?? req.body?.tableNumber,
-        handNumber: req.body?.hand_number ?? req.body?.handNumber,
-        potSize: req.body?.pot_size ?? req.body?.potSize,
-        totalChipsExpected: req.body?.total_chips_expected ?? req.body?.totalChipsExpected
-          ?? (await withChipsIssued(getSupabase(), [tournament]))[0].total_chips_in_play,
-        boardCards: req.body?.board_cards ?? req.body?.boardCards,
-        seats: req.body?.seats,
-      });
-      const rfidRecord = {
-        ...normalized,
-        ingested_at: nowIso,
-        ingested_by: staff?.id || null,
-      };
-      let nextBreakChips = [];
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prevBreakChips = Array.isArray(fresh.wave5_break_chips) ? fresh.wave5_break_chips : [];
-          const keyOf = (s) => (s?.player_id ? `id:${s.player_id}` : `name:${String(s?.player_name || '').toLowerCase()}|t:${Number(s?.table_number) || 0}`);
-          const byKey = new Map();
-          for (const p of prevBreakChips) {
-            if (p && typeof p === 'object') byKey.set(keyOf(p), p);
-          }
-          for (const seat of normalized.seats) {
-            const sub = {
-              player_id: null,
-              player_name: seat.player_name,
-              table_number: normalized.table_number,
-              seat_number: seat.seat_number,
-              chip_count: seat.chips,
-              dealer_verified: true,
-              rfid_synced: true,
-              verified_by: `rfid:${normalized.source}`,
-              submitted_at: nowIso,
-            };
-            byKey.set(keyOf(sub), sub);
-          }
-          nextBreakChips = Array.from(byKey.values()).slice(-500);
-          return {
-            wave7_rfid_snapshot: rfidRecord,
-            wave5_break_chips: nextBreakChips,
-          };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist RFID Feature-Table Snapshot' } });
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: normalized.table_number,
-        reason: 'wave7_rfid_snapshot_ingested',
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          rfid_snapshot: rfidRecord,
-          break_chip_counts: reconcileBreakChipCounts(nextBreakChips, {
-            totalChipsInPlay: Number(tournament.total_chips_in_play) || 0,
-          }),
-        },
-      });
-    }
-
+    // Wave 7 lifecycle cadence dispatch
     if (action === 'dispatch_lifecycle_cadence') {
-      // The automatic job's own send routine: a stage is recorded only once a
-      // player has really been reached.
       const stageId = String(req.body?.stage_id || '').trim();
       const outcome = await dispatchLifecycleStage(getSupabase(), {
         tournamentId,
@@ -3443,462 +1342,33 @@ export async function handleClockAction(req, res, tournamentId, staff) {
       return res.status(200).json({ success: true, data: { cadence: outcome.record } });
     }
 
-    // Wave 8 staff/director-gated actions persisted atomically in tournament.settings.wave8_state
-    if (action === 'mystery_bounty_reveal') {
-      const nowIso = new Date().toISOString();
-      const revealInput = req.body?.reveal && typeof req.body.reveal === 'object'
-        ? { ...req.body.reveal, revealed_at: req.body.reveal.revealed_at || nowIso }
-        : {
-            player_name: req.body?.player_name || 'Winner',
-            amount: req.body?.amount,
-            revealed_at: nowIso,
-          };
-      const revealAmount = Math.max(0, Math.round(Number(revealInput.amount) || 0));
-      let podium = null;
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+    // Wave 5-8 director settings actions (`resolve_floor_dispatch`, `record_player_penalty`, `advance_player_penalty_hand`, `approve_chip_edit_queue`, `wave5_settings_patch`, `log_sponsor_airtime`, `record_bsf_forfeiture`, `ingest_rfid_snapshot`, `mystery_bounty_reveal`, `record_tda_penalty`, `publish_media_update`, `enroll_satellite_winner`, `save_fx_currency`, `replay_offline_queue`)
+    if (
+      action === 'mystery_bounty_reveal'
+      || action === 'record_tda_penalty'
+      || action === 'publish_media_update'
+      || action === 'enroll_satellite_winner'
+      || action === 'save_fx_currency'
+      || action === 'replay_offline_queue'
+      || action === 'wave5_settings_patch'
+      || action === 'advance_player_penalty_hand'
+      || action === 'approve_chip_edit_queue'
+      || action === 'record_bsf_forfeiture'
+      || action === 'ingest_rfid_snapshot'
+      || WAVE5_TO_8_DIRECTOR_CLOCK_ACTIONS.includes(action)
+    ) {
+      return executeWave5To8DirectorSubAction({
+        sb: getSupabase(),
+        req,
+        res,
+        action,
         tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
-            ? fresh.wave8_state
-            : {};
-          const sourceEnvelopes = Array.isArray(req.body?.envelopes)
-            ? req.body.envelopes
-            : (Array.isArray(prevW8.mystery_bounty_envelopes) ? prevW8.mystery_bounty_envelopes : []);
-          const envelopes = sourceEnvelopes.map((env) => (env && typeof env === 'object' ? { ...env } : env));
-          if (revealAmount > 0) {
-            const matchIdx = envelopes.findIndex(
-              (env) => env && !env.claimed && !env.claimed_by && Math.round(Number(env.amount) || 0) === revealAmount
-            );
-            if (matchIdx >= 0) {
-              envelopes[matchIdx] = {
-                ...envelopes[matchIdx],
-                claimed: true,
-                claimed_by: String(revealInput.player_name || 'Winner'),
-                claimed_at: nowIso,
-              };
-            }
-          }
-          podium = computeMysteryBountyPodiumState(envelopes, revealInput);
-          return {
-            wave8_state: {
-              ...prevW8,
-              mystery_bounty_envelopes: envelopes,
-              last_mystery_reveal: revealInput,
-              mystery_bounty_podium: podium,
-            },
-          };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Mystery Bounty Reveal' } });
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: null,
-        reason: 'wave8_mystery_bounty_reveal',
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          mystery_bounty_podium: podium,
-        },
+        tournament,
+        staff,
+        settings,
       });
     }
 
-    if (action === 'record_tda_penalty') {
-      const nowMs = Date.now();
-      const nowIso = new Date(nowMs).toISOString();
-      const tablePlayers = Number(req.body?.table_players ?? settings.table_max) || 9;
-      let evaluated = null;
-      let nextPenalties = [];
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
-            ? fresh.wave8_state
-            : {};
-          const prevList = Array.isArray(prevW8.tda_penalties) ? [...prevW8.tda_penalties] : [];
-          const op = String(req.body?.operation || req.body?.mode || 'append').toLowerCase();
-          const targetPenaltyId = req.body?.penalty_id ? String(req.body.penalty_id) : '';
-          if ((op === 'decrement' || op === 'serve_hand') && targetPenaltyId) {
-            const delta = Math.max(1, Math.round(Number(req.body?.hands_served ?? 1) || 1));
-            nextPenalties = prevList.map((p) => {
-              if (!p || String(p.id) !== targetPenaltyId) return p;
-              return {
-                ...p,
-                missed_hands_served: Math.max(0, Number(p.missed_hands_served ?? p.served_missed_hands ?? 0) + delta),
-                updated_at: nowIso,
-              };
-            });
-          } else {
-            const entry = {
-              id: String(req.body?.id || req.body?.penalty_id || `pen_${nowMs}_${Math.random().toString(36).slice(2, 7)}`).slice(0, 64),
-              player_id: req.body?.player_id ? String(req.body.player_id) : '',
-              entry_id: req.body?.entry_id ? String(req.body.entry_id) : '',
-              player_name: String(req.body?.player_name || 'Player').trim().slice(0, 120),
-              table_number: Number(req.body?.table_number) || 0,
-              seat_number: Number(req.body?.seat_number) || 0,
-              penalty_type: String(req.body?.penalty_type || 'warning').toLowerCase(),
-              orbits: Number(req.body?.orbits) || 0,
-              missed_hands_total: Number(req.body?.missed_hands_total) || 0,
-              missed_hands_served: Number(req.body?.missed_hands_served) || 0,
-              ruling_code: String(req.body?.ruling_code || 'TDA-71').trim().slice(0, 32),
-              reason: String(req.body?.reason || 'Floor Ruling').trim().slice(0, 300),
-              recorded_at: nowIso,
-              recorded_by: staff?.id || null,
-            };
-            nextPenalties = [...prevList.filter((p) => p && String(p.id) !== entry.id), entry].slice(-200);
-          }
-          evaluated = evaluateTdaPenaltyAndRuling(nextPenalties, { table_players: tablePlayers });
-          return {
-            wave8_state: {
-              ...prevW8,
-              tda_penalties: nextPenalties,
-            },
-          };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist TDA Penalty Ruling' } });
-
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: req.body?.table_number != null ? Number(req.body.table_number) || null : null,
-        reason: 'wave8_tda_penalty_recorded',
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          tda_rulings: evaluated,
-          action: 'record_tda_penalty',
-        },
-      });
-    }
-
-    if (action === 'publish_media_update') {
-      const nowIso = new Date().toISOString();
-      const mediaEntry = buildLiveMediaUpdateEntry(req.body?.update || req.body || {}, {
-        reporter_name: req.body?.reporter_name || staff?.display_name || staff?.name || 'Media Desk',
-        now_iso: nowIso,
-      });
-      let nextMedia = [];
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
-            ? fresh.wave8_state
-            : {};
-          const prevMedia = Array.isArray(prevW8.media_updates) ? prevW8.media_updates : [];
-          nextMedia = [mediaEntry, ...prevMedia.filter((m) => m && String(m.id) !== String(mediaEntry.id))].slice(0, 50);
-          return {
-            wave8_state: {
-              ...prevW8,
-              media_updates: nextMedia,
-            },
-          };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Publish Media Update' } });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          coverage: mediaEntry.public_visible ? await publishTournamentCoverage(getSupabase(), tournamentId, tournament.venue_id) : null,
-          media_update: mediaEntry,
-          media_updates: nextMedia,
-        },
-      });
-    }
-
-    if (action === 'enroll_satellite_winner') {
-      const nowIso = new Date().toISOString();
-      const winners = Array.isArray(req.body?.winners)
-        ? req.body.winners
-        : (req.body?.winner ? [req.body.winner] : []);
-      const existingTargetEntries = Array.isArray(req.body?.existing_target_entries) ? req.body.existing_target_entries : [];
-      const bridgeResult = evaluateSatelliteSeatBridge(winners, existingTargetEntries, {
-        target_tournament_id: req.body?.target_tournament_id || '',
-        seat_value: req.body?.seat_value ?? tournament.buyin_amount ?? 1100,
-        multi_seat_policy: req.body?.multi_seat_policy || 'tournament_credit',
-      });
-      const logEntry = {
-        ...bridgeResult,
-        recorded_at: nowIso,
-        recorded_by: staff?.id || null,
-      };
-      let nextBridgeLog = [];
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
-            ? fresh.wave8_state
-            : {};
-          const prevLog = Array.isArray(prevW8.satellite_bridge_log) ? prevW8.satellite_bridge_log : [];
-          nextBridgeLog = [logEntry, ...prevLog].slice(0, 100);
-          return {
-            wave8_state: {
-              ...prevW8,
-              satellite_bridge_log: nextBridgeLog,
-            },
-          };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Satellite Bridge Enrollment' } });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          satellite_bridge: logEntry,
-          satellite_bridge_log: nextBridgeLog,
-        },
-      });
-    }
-
-    if (action === 'save_fx_currency') {
-      const nowIso = new Date().toISOString();
-      const rawFrom = String(req.body?.currency || req.body?.from_currency || settings.currency || 'USD').toUpperCase();
-      const fromCurrency = WAVE8_FX_CURRENCIES[rawFrom] ? rawFrom : 'USD';
-      const rawTo = String(req.body?.target_currency || req.body?.to_currency || fromCurrency).toUpperCase();
-      const toCurrency = WAVE8_FX_CURRENCIES[rawTo] ? rawTo : fromCurrency;
-      const sampleAmount = Number(req.body?.amount ?? tournament.buyin_amount ?? 0) || 0;
-      const fxFormatted = formatTournamentCurrencyAndFx(sampleAmount, fromCurrency, toCurrency, {
-        fx_rate: Number(req.body?.fx_rate) || 0,
-      });
-      const fxRecord = {
-        ...fxFormatted,
-        updated_at: nowIso,
-        updated_by: staff?.id || null,
-      };
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
-            ? fresh.wave8_state
-            : {};
-          return {
-            currency: fromCurrency,
-            wave8_state: {
-              ...prevW8,
-              currency_fx: fxRecord,
-            },
-          };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Save FX Currency Settings' } });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          currency_fx: fxRecord,
-        },
-      });
-    }
-
-    if (action === 'replay_offline_queue') {
-      const queue = Array.isArray(req.body?.queue) ? req.body.queue : [];
-      const reconciliation = reconcileOfflineMutationQueue(queue);
-      const nowMs = Date.now();
-      const nowIso = new Date(nowMs).toISOString();
-      const actorId = staff?.id || 'staff';
-      const defaultTableSeats = Number(tournament.settings?.table_max) || 9;
-
-      let executedCount = 0;
-      let executedActions = [];
-
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const patch = {};
-          let floorDispatch = Array.isArray(fresh.wave5_floor_dispatch) ? [...fresh.wave5_floor_dispatch] : [];
-          let mixedGame = (fresh.wave5_mixed_game && typeof fresh.wave5_mixed_game === 'object') ? { ...fresh.wave5_mixed_game } : {};
-          let breakChips = Array.isArray(fresh.wave5_break_chips) ? [...fresh.wave5_break_chips] : [];
-          let penalties = Array.isArray(fresh.wave5_penalties) ? [...fresh.wave5_penalties] : [];
-
-          let touchedDispatch = false;
-          let touchedMixed = false;
-          let touchedBreakChips = false;
-          let touchedPenalties = false;
-          executedCount = 0;
-          executedActions = [];
-
-          for (const item of reconciliation.replay_batch) {
-            if (!item || typeof item !== 'object') continue;
-            const payload = (item.payload && typeof item.payload === 'object' && !Array.isArray(item.payload))
-              ? item.payload
-              : item;
-            const queuedAction = String(item.action || payload.action || '').trim();
-
-            if (queuedAction === 'floor_dispatch_ticket') {
-              const clientTicket = (payload.ticket && typeof payload.ticket === 'object' && !Array.isArray(payload.ticket))
-                ? payload.ticket
-                : null;
-              const tblNum = Math.max(1, Number(clientTicket?.table_number ?? payload.table_number ?? 1) || 1);
-              const built = buildFloorDispatchTicket({
-                tableNumber: tblNum,
-                category: clientTicket?.category || payload.category || 'floor_call',
-                requestedBy: clientTicket?.requested_by || payload.requested_by || `Offline Replay (${actorId})`,
-                notes: clientTicket?.notes ?? payload.notes ?? '',
-                rulingCode: clientTicket?.ruling_code ?? payload.ruling_code ?? '',
-                rulingSummary: clientTicket?.ruling_summary ?? payload.ruling_summary ?? '',
-                nowMs: Number(clientTicket?.created_at_ms ?? item.client_ts) || nowMs,
-              });
-              const clientId = typeof clientTicket?.id === 'string' && clientTicket.id.trim()
-                ? clientTicket.id.trim().slice(0, 64)
-                : null;
-              const ticket = clientId ? { ...built, id: clientId } : built;
-              floorDispatch = [...floorDispatch.filter((t) => !t || String(t.id) !== String(ticket.id)), ticket].slice(-200);
-              touchedDispatch = true;
-              executedCount += 1;
-              executedActions.push('floor_dispatch_ticket');
-            } else if (queuedAction === 'advance_mixed_game') {
-              const prevHand = Math.max(1, Number(mixedGame.current_hand_number) || 1);
-              const inc = payload.increment_hands !== undefined ? Number(payload.increment_hands) : 1;
-              const nextHand = payload.current_hand_number !== undefined
-                ? Math.max(1, Number(payload.current_hand_number) || 1)
-                : Math.max(1, prevHand + (Number.isFinite(inc) ? inc : 1));
-              mixedGame = {
-                ...mixedGame,
-                rotation_key: payload.rotation_key ?? mixedGame.rotation_key ?? fresh.game_variant ?? tournament.variant ?? 'horse',
-                ...(Array.isArray(payload.custom_games) ? { custom_games: payload.custom_games } : {}),
-                mode: payload.mode ?? mixedGame.mode ?? 'hands',
-                hands_per_game: Number(payload.hands_per_game ?? mixedGame.hands_per_game ?? 8) || 8,
-                minutes_per_game: Number(payload.minutes_per_game ?? mixedGame.minutes_per_game ?? 30) || 30,
-                current_hand_number: nextHand,
-                dealer_selected_game: payload.dealer_selected_game !== undefined
-                  ? String(payload.dealer_selected_game || '')
-                  : (mixedGame.dealer_selected_game || ''),
-                updated_at: nowIso,
-              };
-              touchedMixed = true;
-              executedCount += 1;
-              executedActions.push('advance_mixed_game');
-            } else if (queuedAction === 'submit_break_chips') {
-              const keyOf = (s) => (s?.player_id ? `id:${s.player_id}` : `name:${String(s?.player_name || '').toLowerCase()}|t:${Number(s?.table_number) || 0}`);
-              const byKey = new Map();
-              for (const p of breakChips) {
-                if (p && typeof p === 'object') byKey.set(keyOf(p), p);
-              }
-              const subList = Array.isArray(payload.submissions)
-                ? payload.submissions.filter((s) => s && typeof s === 'object').slice(0, 200)
-                : [payload];
-              for (const s of subList) {
-                const entry = {
-                  player_id: s.player_id || null,
-                  player_name: String(s.player_name || 'Player').trim().slice(0, 120),
-                  table_number: Math.max(1, Number(s.table_number ?? payload.table_number ?? 1) || 1),
-                  chip_count: Math.max(0, Number(s.chip_count) || 0),
-                  dealer_verified: true,
-                  verified_by: `replay:${actorId}`,
-                  submitted_at: nowIso,
-                };
-                byKey.set(keyOf(entry), entry);
-              }
-              breakChips = Array.from(byKey.values()).slice(-500);
-              touchedBreakChips = true;
-              executedCount += 1;
-              executedActions.push('submit_break_chips');
-            } else if (queuedAction === 'record_player_penalty') {
-              const playerId = payload.player_id ? String(payload.player_id) : null;
-              const playerName = String(payload.player_name || 'Player').trim().slice(0, 120);
-              const priorCount = penalties.filter((p) => (
-                (playerId && p?.player_id && String(p.player_id) === playerId)
-                || (!playerId && p?.player_name && String(p.player_name).toLowerCase() === playerName.toLowerCase())
-              )).length;
-              const tableSeats = Number(payload.table_seats) || defaultTableSeats;
-              const handsElapsed = Math.max(0, Number(payload.hands_elapsed) || 0);
-              const startedAtMs = Number(payload.started_at_ms ?? item.client_ts) || nowMs;
-              const evaluated = evaluatePlayerPenaltyState({
-                penaltyType: String(payload.penalty_type || '1_orbit').trim(),
-                tableSeats,
-                handsElapsed,
-                startedAtMs,
-                nowMs,
-                priorPenaltyCount: payload.prior_penalty_count !== undefined ? Number(payload.prior_penalty_count) : priorCount,
-                reason: String(payload.reason || '').trim().slice(0, 200),
-              });
-              const pen = {
-                id: payload.penalty_id || `pen_${startedAtMs}_${Math.random().toString(36).slice(2, 7)}`,
-                player_id: playerId,
-                player_name: playerName,
-                table_number: payload.table_number != null ? Number(payload.table_number) : null,
-                seat_number: payload.seat_number != null ? Number(payload.seat_number) : null,
-                table_seats: tableSeats,
-                hands_elapsed: handsElapsed,
-                started_at_ms: startedAtMs,
-                recorded_by: actorId,
-                ...evaluated,
-              };
-              penalties = [...penalties.filter((p) => !p || p.id !== pen.id), pen].slice(-200);
-              touchedPenalties = true;
-              executedCount += 1;
-              executedActions.push('record_player_penalty');
-            }
-          }
-
-          if (touchedDispatch) patch.wave5_floor_dispatch = floorDispatch;
-          if (touchedMixed) patch.wave5_mixed_game = mixedGame;
-          if (touchedBreakChips) patch.wave5_break_chips = breakChips;
-          if (touchedPenalties) patch.wave5_penalties = penalties;
-
-          const prevReplays = Array.isArray(fresh.wave5_offline_replays) ? fresh.wave5_offline_replays : [];
-          const auditEntry = {
-            replayed_at: nowIso,
-            replayed_by: staff?.id || null,
-            submitted_count: queue.length,
-            accepted_count: reconciliation.replay_batch.length,
-            executed_count: executedCount,
-            executed_actions: executedActions,
-            deduplicated_count: reconciliation.deduplicated_count,
-            conflict_count: reconciliation.conflict_count,
-          };
-          patch.wave5_offline_replays = [...prevReplays, auditEntry].slice(-50);
-          return patch;
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Offline Replay Audit' } });
-
-      if (executedCount > 0) {
-        broadcastTableSync({
-          venueId: tournament.venue_id,
-          tournamentId,
-          tableNumber: null,
-          reason: 'wave5_offline_queue_replayed',
-        });
-      }
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          offline_replay: {
-            ...reconciliation,
-            executed_count: executedCount,
-            executed_actions: executedActions,
-          },
-        },
-      });
-    }
-
-    // Snapshot previous state before mutating so 30s Undo and Clock Audit Log capture exact pre-change state.
     const preActionNowMs = Date.now();
     const preActionStructure = parseBlindStructure(tournament.blind_structure);
     const preActionLevel = Number(tournament.current_level || 0);
@@ -3961,25 +1431,25 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (['completed', 'cancelled'].includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Cannot Start A Completed Or Cancelled Tournament' }
+            error: { code: 'VALIDATION_ERROR', message: 'Cannot Start A Completed Or Cancelled Tournament' },
           });
         }
         if (tournament.status === 'paused') {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Paused. Use Resume Instead.' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Paused. Use Resume Instead.' },
           });
         }
         if (isCurrentlyRunning) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Already Running' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Already Running' },
           });
         }
         updates = {
           status: 'running',
           actual_start: new Date().toISOString(),
-          current_level: 0
+          current_level: 0,
         };
         clockState = {
           isRunning: true,
@@ -4000,20 +1470,16 @@ export async function handleClockAction(req, res, tournamentId, staff) {
           estimated_resume_at: null,
           final_hands: null,
           last_pause_idempotency_key: null,
-          // Cards are in the air: a stale break flag would leave BREAK burned
-          // onto every display while the event runs.
           on_break: false,
           break_started_at: null,
           break_ends_at: null,
           break_minutes: null,
-          pre_break_status: null
+          pre_break_status: null,
         };
 
-        // --- Push Notification: Tournament Starting ---
-        fireTournamentStartNotification(tournamentId, tournament.name).catch(err =>
+        fireTournamentStartNotification(getSupabase(), tournamentId, tournament.name).catch((err) =>
           console.warn('[clock.js] Start notification failed:', err.message)
         );
-
         break;
 
       case 'pause': {
@@ -4050,13 +1516,13 @@ export async function handleClockAction(req, res, tournamentId, staff) {
               clock: clockState,
               idempotent: true,
               message: 'Tournament Pause Successful',
-            }
+            },
           });
         }
         if (!isCurrentlyRunning) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Running' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Running' },
           });
         }
         const now = new Date();
@@ -4064,7 +1530,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (pauseEta.error) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: pauseEta.error }
+            error: { code: 'VALIDATION_ERROR', message: pauseEta.error },
           });
         }
         const clientMs = parseClientPausedAtMs(req.body?.client_paused_at);
@@ -4084,7 +1550,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
             reason: pauseReason,
             durationSeconds: null,
             actor: staff.display_name || staff.name || null,
-          }
+          },
         ];
         updates = { status: 'paused' };
         clockState = {
@@ -4097,8 +1563,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
           pause_history: nextHistory,
           estimated_resume_at: pauseEta.provided ? pauseEta.iso : null,
           last_pause_idempotency_key: rawIdempotencyKey || null,
-          // Remember 'final_table' / 'hand_for_hand' vs 'running' so resume never demotes state.
-          pre_break_status: tournament.status
+          pre_break_status: tournament.status,
         };
         break;
       }
@@ -4107,14 +1572,14 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (tournament.status !== 'paused') {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Paused' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Paused' },
           });
         }
         const pauseEta = resolvePauseEtaInput(req.body, Date.now());
         if (pauseEta.error) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: pauseEta.error }
+            error: { code: 'VALIDATION_ERROR', message: pauseEta.error },
           });
         }
         const nextReason = sanitizePauseReason(req.body?.pause_reason);
@@ -4138,14 +1603,14 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (tournament.status !== 'paused') {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Paused' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Paused' },
           });
         }
         const pauseEta = resolvePauseEtaInput(req.body, Date.now());
         if (pauseEta.error) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: pauseEta.error }
+            error: { code: 'VALIDATION_ERROR', message: pauseEta.error },
           });
         }
         clockState = {
@@ -4159,7 +1624,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
         clockState = {
@@ -4173,7 +1638,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
         const now = new Date();
@@ -4239,7 +1704,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!clockState.final_hands?.active) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Final Hands Countdown Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Final Hands Countdown Is Not Active' },
           });
         }
         const now = new Date();
@@ -4249,10 +1714,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         let nextFinalHands;
         let nextReason;
         if (current < total) {
-          nextFinalHands = {
-            ...fh,
-            current: current + 1,
-          };
+          nextFinalHands = { ...fh, current: current + 1 };
           nextReason = `Final ${total} Hands Of The Night (Hand ${current + 1} Of ${total})`;
         } else {
           nextFinalHands = {
@@ -4283,13 +1745,10 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
-        clockState = {
-          ...clockState,
-          final_hands: null,
-        };
+        clockState = { ...clockState, final_hands: null };
         break;
       }
 
@@ -4297,7 +1756,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (tournament.status !== 'paused') {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Paused' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Paused' },
           });
         }
         const resumeNowMs = Date.now();
@@ -4308,8 +1767,6 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         updates = { status: resumeTo };
         clockState = {
           isRunning: true,
-          // When resuming from a final-level-completed auto-pause, start a fresh
-          // extended level timer so auto-advance does not immediately re-pause in a loop.
           levelStartedAt: wasFinalLevelAutoPaused ? resumeNowIso : clockState.levelStartedAt,
           pausedAt: null,
           pause_started_at: null,
@@ -4324,13 +1781,11 @@ export async function handleClockAction(req, res, tournamentId, staff) {
           final_hands: req.body?.keep_final_hands === true ? (clockState.final_hands || null) : null,
           last_pause_idempotency_key: null,
           ...(wasFinalLevelAutoPaused ? { extended: true } : {}),
-          // Resuming play ends any break. Without this the TD could press Play
-          // and the displays kept showing BREAK for the rest of the level.
           on_break: false,
           break_started_at: null,
           break_ends_at: null,
           break_minutes: null,
-          pre_break_status: null
+          pre_break_status: null,
         };
         break;
       }
@@ -4339,17 +1794,15 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
-        // 2026-07-25 audit fix: optional optimistic-concurrency check so multiple
-        // displays auto-advancing simultaneously cannot double-advance the level.
         const { from_level } = req.body || {};
         if (from_level !== undefined && from_level !== null &&
             Number(tournament.current_level || 0) !== Number(from_level)) {
           return res.status(409).json({
             success: false,
-            error: { code: 'LEVEL_CONFLICT', message: 'Level Already Advanced By Another Client' }
+            error: { code: 'LEVEL_CONFLICT', message: 'Level Already Advanced By Another Client' },
           });
         }
         const isSystemAutoAdvance = staff?.role === 'system' || req.body?.server_auto === true;
@@ -4367,7 +1820,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
               error: {
                 code: 'LEVEL_NOT_ELAPSED',
                 message: 'Current Blind Level Timer Has Not Elapsed On The Server Clock',
-              }
+              },
             });
           }
         }
@@ -4379,12 +1832,14 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (isCurrentlyRunning) {
           let venueRules = {};
           try {
-            const { data: vRow, error: vErr } = await getSupabase()
+            const { data: vRow, error: vRowErr } = await getSupabase()
               .from('commander_venue_settings')
               .select('desk_customization')
               .eq('venue_id', tournament.venue_id)
               .maybeSingle();
-            if (vErr) console.warn('[clock.js] Auto-pause settings lookup warning:', vErr.message || vErr);
+            if (vRowErr) {
+              console.warn('[clock.js] Venue settings read failed:', vRowErr.message);
+            }
             if (
               vRow?.desk_customization?.tc_config?.auto_pause_rules
               && typeof vRow.desk_customization.tc_config.auto_pause_rules === 'object'
@@ -4392,7 +1847,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
             ) {
               venueRules = vRow.desk_customization.tc_config.auto_pause_rules;
             }
-          } catch { /* fallback to tournament settings */ }
+          } catch { /* fallback */ }
           const tourneyRules = (
             settings.auto_pause_rules
             && typeof settings.auto_pause_rules === 'object'
@@ -4465,22 +1920,20 @@ export async function handleClockAction(req, res, tournamentId, staff) {
                   reason: 'Final Level Completed',
                   durationSeconds: null,
                   actor: staff.display_name || staff.name || 'Auto-Pause',
-                }
+                },
               ],
               pre_break_status: tournament.status,
-              extended: true
+              extended: true,
             };
             break;
           }
-          // At end of structure - extend the final level rather than hard-stopping.
-          // Reset the level timer on the same (last) level so clock keeps running.
-          updates = {}; // stay on current level
+          updates = {};
           clockState = {
             isRunning: isCurrentlyRunning,
             levelStartedAt: new Date().toISOString(),
             pausedAt: tournament.status === 'paused' ? new Date().toISOString() : null,
             pausedDuration: 0,
-            extended: true // flag that we are in extension mode
+            extended: true,
           };
           break;
         }
@@ -4524,9 +1977,6 @@ export async function handleClockAction(req, res, tournamentId, staff) {
           break;
         }
 
-        // The new level starts when the old one was due to end, not when the
-        // advance happened to arrive. A screen or the server is always a few
-        // seconds late, and those seconds used to be added to every level.
         const nextLevelStartMs = nextLevelStartTime({
           priorClockState: clockState,
           priorDurationMs: (priorLevelRow?.duration ?? priorLevelRow?.duration_minutes ?? 0) * 60 * 1000,
@@ -4538,7 +1988,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
           isRunning: isCurrentlyRunning,
           levelStartedAt: new Date(nextLevelStartMs).toISOString(),
           pausedAt: tournament.status === 'paused' ? new Date().toISOString() : null,
-          pausedDuration: 0
+          pausedDuration: 0,
         };
         break;
       }
@@ -4548,27 +1998,22 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
         const currentLevelNow = tournament.current_level || 0;
-        // At level 0 there is nowhere to go back to. This used to fall through
-        // and rebuild clockState anyway, which restarted the CURRENT level's
-        // timer: tapping "back" on Level 1 with 3 minutes left put 20:00 up on
-        // every screen and the level ran its full length a second time.
         if (currentLevelNow <= 0) {
           return res.status(400).json({
             success: false,
-            error: { code: 'AT_FIRST_LEVEL', message: 'Already On The First Level' }
+            error: { code: 'AT_FIRST_LEVEL', message: 'Already On The First Level' },
           });
         }
-        const prevLevel = currentLevelNow - 1;
-        updates = { current_level: prevLevel };
+        updates = { current_level: currentLevelNow - 1 };
         clockState = {
           isRunning: isCurrentlyRunning,
           levelStartedAt: new Date().toISOString(),
           pausedAt: tournament.status === 'paused' ? new Date().toISOString() : null,
-          pausedDuration: 0
+          pausedDuration: 0,
         };
         break;
       }
@@ -4577,7 +2022,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
         const { level, level_index } = req.body || {};
@@ -4589,18 +2034,17 @@ export async function handleClockAction(req, res, tournamentId, staff) {
           if (!Number.isInteger(parsedIdx)) {
             return res.status(400).json({
               success: false,
-              error: { code: 'VALIDATION_ERROR', message: 'Valid Level Index Required' }
+              error: { code: 'VALIDATION_ERROR', message: 'Valid Level Index Required' },
             });
           }
           targetLevel = structureRows.length > 0
             ? Math.min(maxLevel, Math.max(0, parsedIdx))
             : Math.max(0, parsedIdx);
         } else {
-          // Legacy { level } callers: keep strict bounds error behavior.
           if (typeof level !== 'number' || !Number.isInteger(level) || level < 0) {
             return res.status(400).json({
               success: false,
-              error: { code: 'VALIDATION_ERROR', message: 'Valid Level Required' }
+              error: { code: 'VALIDATION_ERROR', message: 'Valid Level Required' },
             });
           }
           if (structureRows.length > 0 && level > maxLevel) {
@@ -4608,8 +2052,8 @@ export async function handleClockAction(req, res, tournamentId, staff) {
               success: false,
               error: {
                 code: 'LEVEL_OUT_OF_RANGE',
-                message: `Level Must Be Between 0 And ${maxLevel.toLocaleString()}`
-              }
+                message: `Level Must Be Between 0 And ${maxLevel.toLocaleString()}`,
+              },
             });
           }
           targetLevel = level;
@@ -4620,7 +2064,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
           isRunning: isCurrentlyRunning,
           levelStartedAt: nowIso,
           pausedAt: tournament.status === 'paused' ? nowIso : null,
-          pausedDuration: 0
+          pausedDuration: 0,
         };
         break;
       }
@@ -4629,14 +2073,14 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
         const rawDelta = Number(req.body?.delta_seconds);
         if (!Number.isFinite(rawDelta) || !Number.isInteger(rawDelta)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Valid Delta Seconds Required' }
+            error: { code: 'VALIDATION_ERROR', message: 'Valid Delta Seconds Required' },
           });
         }
         const clampedDelta = Math.min(3600, Math.max(-3600, rawDelta));
@@ -4659,7 +2103,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
           isRunning: isCurrentlyRunning,
           levelStartedAt: new Date(levelStartedAtMs).toISOString(),
           pausedAt: tournament.status === 'paused' ? new Date(nowMs).toISOString() : null,
-          pausedDuration: 0
+          pausedDuration: 0,
         };
         break;
       }
@@ -4668,22 +2112,19 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
         const rawSeconds = Number(req.body?.seconds);
         if (!Number.isFinite(rawSeconds) || rawSeconds < 0) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Valid Seconds Required' }
+            error: { code: 'VALIDATION_ERROR', message: 'Valid Seconds Required' },
           });
         }
         const targetSecs = Math.min(7200, Math.max(0, Math.round(rawSeconds)));
         const levelMs = levelDurationMs(tournament, clockState);
         const nowMs = Date.now();
-        // levelRemaining = levelMs - (refMs - levelStartedAtMs - pausedDuration)
-        // Solving for levelStartedAtMs with pausedDuration = 0:
-        // levelStartedAtMs = refMs - levelMs + targetSecs * 1000
         const baseMs = levelMs > 0 ? levelMs : Math.max(targetSecs * 1000, 60000);
         const levelStartedAtMs = nowMs - baseMs + targetSecs * 1000;
         clockState = {
@@ -4691,7 +2132,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
           isRunning: isCurrentlyRunning,
           levelStartedAt: new Date(levelStartedAtMs).toISOString(),
           pausedAt: tournament.status === 'paused' ? new Date(nowMs).toISOString() : null,
-          pausedDuration: 0
+          pausedDuration: 0,
         };
         break;
       }
@@ -4700,19 +2141,9 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
-        // ADD time = move levelStartedAt LATER.
-        //
-        // remaining = levelDuration - (now - levelStartedAt - pausedDuration)
-        //
-        // so levelStartedAt and remaining move TOGETHER: pushing the start
-        // later shrinks elapsed and grows what is left. This was inverted
-        // until 2026-08-22 - it subtracted, and the comment asserted that an
-        // earlier start meant "less elapsed", which is backwards. The TD's
-        // "+1:00" button took a minute OFF the level on every screen in the
-        // room, and the "-1:00" button added one.
         if (!clockState.levelStartedAt) break;
         const addSecs = Math.min(3600, Math.max(1, Number(req.body?.seconds) || 60));
         const started = new Date(clockState.levelStartedAt);
@@ -4725,17 +2156,9 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
-        // REMOVE time = move levelStartedAt EARLIER (more elapsed, less left).
-        // See add_time above: these two were transposed.
-        //
-        // Clamped so the start can never be pushed past "the level is already
-        // over". Without the clamp, subtracting more than remains drives
-        // elapsed beyond the level duration; remaining is floored at 0 by the
-        // reader, but the overshoot is real and silently eats into the NEXT
-        // level the moment the clock advances.
         if (!clockState.levelStartedAt) break;
         const subSecs = Math.min(3600, Math.max(1, Number(req.body?.seconds) || 60));
         const startedMs = new Date(clockState.levelStartedAt).getTime();
@@ -4754,15 +2177,10 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
         const breakNow = new Date().toISOString();
-        // B-30 (2026-12-07): Start Break used to only pause the clock, so the
-        // displays showed a frozen level timer and nobody knew when play
-        // resumed. A manual break now runs its own countdown (minutes from
-        // the request, else the structure's break length, else 10) and the
-        // clock resumes itself when it reaches zero.
         const breakMinutes = manualBreakMinutes(req.body?.minutes ?? req.body?.break_minutes, tournament);
         const breakEndsAt = new Date(Date.now() + breakMinutes * 60000).toISOString();
         if (isCurrentlyRunning) {
@@ -4779,10 +2197,9 @@ export async function handleClockAction(req, res, tournamentId, staff) {
             break_started_at: breakNow,
             break_minutes: breakMinutes,
             break_ends_at: breakEndsAt,
-            pre_break_status: tournament.status
+            pre_break_status: tournament.status,
           };
         } else {
-          // Already paused: keep pausedAt and pre_break_status intact.
           clockState = {
             ...clockState,
             isRunning: false,
@@ -4790,7 +2207,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
             on_break: true,
             break_started_at: clockState.break_started_at || breakNow,
             break_minutes: breakMinutes,
-            break_ends_at: breakEndsAt
+            break_ends_at: breakEndsAt,
           };
         }
         break;
@@ -4800,14 +2217,13 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
         if (tournament.status === 'paused') {
           const endBreakNowMs = Date.now();
           const closedPause = closeOpenPauseHistory(clockState, endBreakNowMs);
-          const resumeTo = resumeStatus(clockState);
-          updates = { status: resumeTo };
+          updates = { status: resumeStatus(clockState) };
           clockState = {
             ...clockState,
             isRunning: true,
@@ -4822,7 +2238,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
             break_started_at: null,
             break_ends_at: null,
             break_minutes: null,
-            pre_break_status: null
+            pre_break_status: null,
           };
         } else {
           clockState = {
@@ -4831,7 +2247,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
             on_break: false,
             break_started_at: null,
             break_ends_at: null,
-            break_minutes: null
+            break_minutes: null,
           };
         }
         break;
@@ -4841,25 +2257,18 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
-        // Toggle on_break in the settings JSONB (same path all other clock state uses)
-        // This keeps on_break + isRunning in one place so floor-view.js reads it correctly
         const isCurrentlyOnBreak = clockState?.on_break || false;
-        const updatedBreakField = {
+        clockState = {
           ...clockState,
           estimated_resume_at: null,
           on_break: !isCurrentlyOnBreak,
           break_started_at: !isCurrentlyOnBreak ? new Date().toISOString() : null,
           break_ends_at: null,
-          break_minutes: null
+          break_minutes: null,
         };
-        // Merge into clockState so it persists with the main settings write below
-        clockState = updatedBreakField;
-        // If starting break, pause the clock; if ending break, resume it.
-        // The pre-break status is remembered so resuming returns to
-        // 'final_table' rather than demoting the event to 'running'.
         if (!isCurrentlyOnBreak && isCurrentlyRunning) {
           const breakToggleNow = new Date().toISOString();
           updates = { status: 'paused' };
@@ -4870,13 +2279,12 @@ export async function handleClockAction(req, res, tournamentId, staff) {
             pause_started_at: breakToggleNow,
             pause_reason: null,
             pausedDuration: clockState.pausedDuration || 0,
-            pre_break_status: tournament.status
+            pre_break_status: tournament.status,
           };
         } else if (isCurrentlyOnBreak && tournament.status === 'paused') {
           const resumeNowMs = Date.now();
           const closedPause = closeOpenPauseHistory(clockState, resumeNowMs);
-          const resumeTo = resumeStatus(clockState);
-          updates = { status: resumeTo };
+          updates = { status: resumeStatus(clockState) };
           clockState = {
             ...clockState,
             isRunning: true,
@@ -4886,7 +2294,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
             pause_history: closedPause.pause_history,
             total_paused_ms: closedPause.total_paused_ms,
             pausedDuration: (clockState.pausedDuration || 0) + (clockState.pausedAt ? resumeNowMs - new Date(clockState.pausedAt).getTime() : 0),
-            pre_break_status: null
+            pre_break_status: null,
           };
         }
         break;
@@ -4896,7 +2304,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Running' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Running' },
           });
         }
         const alreadyFinalTable = tournament.status === 'final_table' || clockState.final_table === true;
@@ -4904,12 +2312,14 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         let autoPauseFt = req.body?.auto_pause === true;
         if (!autoPauseFt && tournament.status !== 'paused' && !alreadyFinalTable) {
           try {
-            const { data: vRow, error: vErr } = await getSupabase()
+            const { data: vRow, error: vRowErr } = await getSupabase()
               .from('commander_venue_settings')
               .select('desk_customization')
               .eq('venue_id', tournament.venue_id)
               .maybeSingle();
-            if (vErr) console.warn('[clock.js] Auto-pause final-table settings lookup warning:', vErr.message || vErr);
+            if (vRowErr) {
+              console.warn('[clock.js] Venue settings read failed:', vRowErr.message);
+            }
             autoPauseFt = vRow?.desk_customization?.tc_config?.auto_pause_rules?.on_final_table === true;
           } catch { /* fallback */ }
         }
@@ -4941,9 +2351,9 @@ export async function handleClockAction(req, res, tournamentId, staff) {
                 reason: 'Final Table Redraw',
                 durationSeconds: null,
                 actor: staff.display_name || staff.name || 'Auto-Pause',
-              }
+              },
             ],
-            pre_break_status: 'final_table'
+            pre_break_status: 'final_table',
           };
         } else {
           updates = { status: 'final_table' };
@@ -4960,7 +2370,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
           });
         }
         const structureRows = parseBlindStructure(tournament.blind_structure);
@@ -4982,7 +2392,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!Number.isInteger(parsedIdx) || parsedIdx < 0 || (structureRows.length > 0 && parsedIdx > maxLevel)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Valid target_level_index Required For Final Table Rollback' }
+            error: { code: 'VALIDATION_ERROR', message: 'Valid target_level_index Required For Final Table Rollback' },
           });
         }
         const rollbackNowIso = new Date().toISOString();
@@ -4991,7 +2401,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
           isRunning: isCurrentlyRunning,
           levelStartedAt: rollbackNowIso,
           pausedAt: tournament.status === 'paused' ? rollbackNowIso : null,
-          pausedDuration: 0
+          pausedDuration: 0,
         };
         break;
       }
@@ -5000,7 +2410,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Tournament Cannot Be Ended' }
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Cannot Be Ended' },
           });
         }
         const endNowMs = Date.now();
@@ -5012,9 +2422,8 @@ export async function handleClockAction(req, res, tournamentId, staff) {
             };
         updates = {
           status: 'completed',
-          ended_at: new Date(endNowMs).toISOString()
+          ended_at: new Date(endNowMs).toISOString(),
         };
-        // Preserve compact completed archive so post-event TD Reports retain full pause audit history.
         clockState = {
           isRunning: false,
           levelStartedAt: null,
@@ -5039,13 +2448,10 @@ export async function handleClockAction(req, res, tournamentId, staff) {
       default:
         return res.status(400).json({
           success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'Invalid Action' }
+          error: { code: 'VALIDATION_ERROR', message: 'Invalid Action' },
         });
     }
 
-    // Carry forward the fields this route does not own (see CARRIED_CLOCK_FIELDS).
-    // A branch above that sets one of them explicitly still wins, because the
-    // rebuilt clockState is spread last.
     if (clockState) {
       const previous = settings.clock_state || {};
       const carried = {};
@@ -5057,8 +2463,6 @@ export async function handleClockAction(req, res, tournamentId, staff) {
       clockState = { ...carried, ...clockState };
     }
 
-    // Keep the comparison, commander_clock_write, and audit row together.
-    // An outdated clock change must fail before updating the event.
     const { data: updatedRow, error: updateError } = await getSupabase()
       .rpc('commander_record_clock_correction', {
         p_tournament_id: tournamentId,
@@ -5067,29 +2471,26 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         p_expected: {
           clock_state: settings.clock_state ?? null,
           status: tournament.status,
-          current_level: tournament.current_level ?? null
+          current_level: tournament.current_level ?? null,
         },
         p_actor_id: staff.id ?? null,
         p_actor_name: staff.display_name || staff.name || null,
-        p_action: action
+        p_action: action,
       });
 
     if (isStaleWrite(updateError)) {
       return res.status(409).json({
         success: false,
-        error: { code: 'CLOCK_CONFLICT', message: 'Clock Changed On Another Device. Review The Current Clock Before Retrying.' }
+        error: { code: 'CLOCK_CONFLICT', message: 'Clock Changed On Another Device. Review The Current Clock Before Retrying.' },
       });
     }
     if (updateError) {
-      console.warn('[clock.js] Update error:', JSON.stringify(updateError, null, 2));
       return res.status(500).json({
         success: false,
-        error: { code: 'DB_ERROR', message: 'Failed To Update Clock State' }
+        error: { code: 'DB_ERROR', message: 'Failed To Update Clock State' },
       });
     }
 
-    // Wave 2: Clock "End" completes the event. It gives its tables back and
-    // counts toward the room's leagues (B-28), like an event played to a winner.
     if (updates.status === 'completed' && tournament.status !== 'completed') {
       try {
         await releaseEventTables(getSupabase(), { tournamentId, venueId: tournament.venue_id });
@@ -5103,62 +2504,23 @@ export async function handleClockAction(req, res, tournamentId, staff) {
       }
     }
 
-    // --- Push blinds to active tables if level changed ---
     if (updates.current_level !== undefined && updates.current_level !== tournament.current_level) {
-      const blindStructure = parseBlindStructure(tournament.blind_structure);
-      const newLevel = blindStructure[updates.current_level];
-      if (newLevel) {
-        const sb = newLevel.small_blind || 0;
-        const bb = newLevel.big_blind || 0;
-        const stakesStr = `${sb}/${bb}` + (newLevel.ante ? ` (${newLevel.ante}a)` : '');
-
-        // Push the new blinds to all active tables for this tournament (Commander ecosystem)
-        // 2026-08-20 audit fix: was `.neq('status', 'closed')`. commander_tables
-        // has no 'closed' status (the CHECK allows available/in_use/reserved/
-        // maintenance) so the predicate matched every row and only looked like
-        // a guard. 'maintenance' is the real "table is out of play" state.
-        // `status.is.null` is included because status is nullable and a bare
-        // .neq skips nulls. Matches seat-draw.js and tournamentSeating.js.
-        noteWrite(await getSupabase()
-          .from('commander_tables')
-          .update({
-            stakes: stakesStr
-          })
-          .eq('tournament_id', tournamentId)
-          .or('status.is.null,status.neq.maintenance'), 'tournaments/[id]/clock:commander_tables.update');
-
-        // Push the new blinds to all active tables for this tournament (Club Arena legacy ecosystem)
-        // NOTE: 'closed' IS a real status on the legacy `tables` table
-        // (tables_status_check allows waiting/active/running/paused/closed), so
-        // this predicate is deliberate and is NOT the same bug as the one above.
-        // Do not "make it consistent" with the commander_tables filter.
-        noteWrite(await getSupabase()
-          .from('tables')
-          .update({
-            small_blind: sb,
-            big_blind: bb,
-            stakes: stakesStr
-          })
-          .eq('tournament_id', tournamentId)
-          .neq('status', 'closed'), 'tournaments/[id]/clock:tables.update');
-
-      }
+      await pushBlindsToTournamentTables({
+        sb: getSupabase(),
+        tournamentId,
+        blindStructure: parseBlindStructure(tournament.blind_structure),
+        levelIndex: updates.current_level,
+      });
     }
 
-
-
-    // The RPC returns the updated row as jsonb, so no re-fetch round trip.
     const updated = updatedRow;
 
-    // --- AUTO BREAK CHECK (runs only after level advances, post re-entry period) ---
     let autoBreakResult = null;
     if (
       (action === 'next_level' || action === 'set_level') &&
       updates.current_level !== undefined &&
       updated
     ) {
-      // checkAndExecuteAutoBreak internally checks if re-entry period is over.
-      // If it is and a table can break, it executes the break and returns receipt data.
       autoBreakResult = await checkAndExecuteAutoBreak(tournamentId, updated);
       if (autoBreakResult && autoBreakResult.executed !== false) {
         notifySeatTables({
@@ -5191,70 +2553,23 @@ export async function handleClockAction(req, res, tournamentId, staff) {
     }
     const postRemainingSeconds = Math.floor(postRemainingMs / 1000);
 
-    // Persist 30s Undo snapshot and Clock Audit Log entry on clock mutations and undo_last.
-    let savedLastClockUndo = null;
-    let savedClockAuditLog = null;
-    if (UNDOABLE_CLOCK_ACTIONS.has(action) || action === 'undo_last') {
-      const actorName = staff?.display_name || staff?.name || null;
-      const rawClientPausedAt = req.body?.client_paused_at ?? null;
-      const parsedClientMs = parseClientPausedAtMs(rawClientPausedAt);
-      const skewMs = Number.isFinite(parsedClientMs) ? Math.round(postNowMs - parsedClientMs) : null;
-      const auditReason = sanitizePauseReason(req.body?.pause_reason ?? req.body?.reason)
-        || (action === 'undo_last' ? `Undid ${settings.last_clock_undo?.action || 'clock_action'}` : null);
-      const nextUndoRecord = action === 'undo_last'
-        ? null
-        : {
-            action,
-            actor_name: actorName,
-            saved_at: postNowIso,
-            expires_at: new Date(postNowMs + CLOCK_UNDO_TTL_MS).toISOString(),
-            previous_status: tournament.status,
-            previous_level: preActionLevel,
-            previous_time_remaining: preActionRemainingSeconds,
-            previous_clock_state: previousClockStateSnapshot,
-          };
-      const auditEntry = {
-        id: crypto.randomUUID(),
-        action,
-        actor_name: actorName,
-        at: postNowIso,
-        level: postCurrentLevel,
-        remaining_seconds: postRemainingSeconds,
-        reason: auditReason,
-        client_paused_at: rawClientPausedAt !== null && rawClientPausedAt !== '' ? String(rawClientPausedAt) : null,
-        skew_ms: skewMs,
-      };
-      savedLastClockUndo = nextUndoRecord;
-      const prevAuditFallback = Array.isArray(settings.clock_audit_log) ? settings.clock_audit_log : [];
-      savedClockAuditLog = [...prevAuditFallback, auditEntry].slice(-200);
-      try {
-        const metaPatched = await applyTournamentSettingsPatch(getSupabase(), {
-          tournamentId,
-          venueId: tournament.venue_id,
-          computePatch: (fresh) => {
-            const prevAudit = Array.isArray(fresh.clock_audit_log) ? fresh.clock_audit_log : [];
-            const nextAudit = [...prevAudit, auditEntry].slice(-200);
-            savedClockAuditLog = nextAudit;
-            return {
-              last_clock_undo: nextUndoRecord,
-              clock_audit_log: nextAudit,
-            };
-          },
-        });
-        if (metaPatched?.error) {
-          console.warn('[clock.js] Undo/audit settings patch warning:', metaPatched.error.message || metaPatched.error);
-        }
-      } catch (metaErr) {
-        console.warn('[clock.js] Undo/audit settings patch skipped:', metaErr?.message || metaErr);
-      }
-      if (updated && typeof updated === 'object') {
-        updated.settings = {
-          ...(updated.settings && typeof updated.settings === 'object' ? updated.settings : settings),
-          last_clock_undo: savedLastClockUndo,
-          clock_audit_log: savedClockAuditLog,
-        };
-      }
-    }
+    const { savedLastClockUndo, savedClockAuditLog } = await persistClockUndoAndAuditLog({
+      sb: getSupabase(),
+      action,
+      tournamentId,
+      tournament,
+      staff,
+      reqBody: req.body,
+      settings,
+      preActionLevel,
+      preActionRemainingSeconds,
+      previousClockStateSnapshot,
+      postNowMs,
+      postNowIso,
+      postCurrentLevel,
+      postRemainingSeconds,
+      updated,
+    });
 
     return res.status(200).json({
       success: true,
@@ -5271,50 +2586,15 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         tournament: updated,
         clock: clockState,
         message: `Tournament ${action} Successful`,
-        // Included when a table was automatically broken - frontend uses this to print receipts
-        auto_break: autoBreakResult || undefined
-      }
+        auto_break: autoBreakResult || undefined,
+      },
     });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[clock.js] Clock action exception:', error.message, error.stack);
     return res.status(500).json({
       success: false,
-      error: { code: 'SERVER_ERROR', message: 'Internal Server Error' }
+      error: { code: 'SERVER_ERROR', message: 'Internal Server Error' },
     });
   }
-}
-
-// --- Push Notification: Mass notify all players that tournament is starting ---
-async function fireTournamentStartNotification(tournamentId, tournamentName) {
-  if (!isOneSignalConfigured()) return;
-
-  let entries;
-  try {
-    ({ rows: entries } = await readAllPages(
-      () => getSupabase()
-        .from('commander_tournament_entries')
-        .select('id, player_id')
-        .eq('tournament_id', tournamentId)
-        // Everyone still in the event. 'bagged' included: on a multi-day event the
-        // players who need "the tournament is starting, take your seat" MOST are
-        // the ones who bagged the night before.
-        .in('status', LIVE_ENTRY_STATUSES),
-      { maxRows: 50000 }
-    ));
-  } catch (entriesErr) {
-    console.error('[clock] Start notification entries lookup error:', entriesErr.message || entriesErr);
-    return;
-  }
-
-  const playerIds = (entries || []).map(e => e.player_id).filter(Boolean);
-  if (playerIds.length === 0) return;
-
-  await sendPushNotification({
-    externalUserIds: playerIds,
-    title: `${tournamentName || 'Tournament'} Starting Now`,
-    message: 'The Tournament Is Starting! Please Take Your Seat.',
-    url: `/hub/commander/tournament/${tournamentId}/my-status`,
-    data: { type: 'tournament_starting', tournament_id: tournamentId }
-  });
 }

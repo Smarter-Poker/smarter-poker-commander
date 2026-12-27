@@ -182,7 +182,20 @@ export default async function handler(req, res) {
     if (denyNonDirector(res, staff)) return;
 
     const { id: day2Id } = req.query;
-    const { flight_ids, best_stack_forward = true, duplicate_bag_bonus = 0 } = req.body || {};
+    const body = req.body || {};
+    const {
+      flight_ids,
+      duplicate_bag_min_cash,
+      duplicate_bag_bonus = 0,
+      reseed_day2_seats = false,
+    } = body;
+    const best_stack_forward = body.best_stack_forward !== undefined
+      ? Boolean(body.best_stack_forward)
+      : body.multi_bag_policy !== 'cumulative';
+    const resolvedMinCashBonus = Math.max(
+      0,
+      Number(duplicate_bag_min_cash !== undefined && duplicate_bag_min_cash !== '' ? duplicate_bag_min_cash : duplicate_bag_bonus) || 0
+    );
 
     if (!day2Id) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Day 2 Tournament ID Required' } });
@@ -242,7 +255,9 @@ export default async function handler(req, res) {
       });
     }
 
-    const strictWalkInIdentity = req.body?.merge_walkin_names !== true;
+    const strictWalkInIdentity = body.strict_walkin_identity !== undefined
+      ? Boolean(body.strict_walkin_identity)
+      : body.merge_walkin_names !== true;
     const merged = mergeFlightBags(baggedEntries, {
       bestStackForward: Boolean(best_stack_forward),
       strictWalkInIdentity,
@@ -384,6 +399,7 @@ export default async function handler(req, res) {
     const pinnedDay2PrizePool = resolvedActualPrizePool;
 
     const avgStack = merged.advancing.length > 0 ? Math.round(merged.totalChips / merged.advancing.length) : 0;
+    const minCashAwardsCount = resolvedMinCashBonus > 0 ? merged.surrendered.length : 0;
     const updatedSettings = {
       ...(day2.settings && typeof day2.settings === 'object' ? day2.settings : {}),
       combined_flights: flightSummaries,
@@ -395,7 +411,7 @@ export default async function handler(req, res) {
         member_id: s.metadata?.member_id || null,
         chips: s.chips,
         flight_label: flightLabelById[s.tournament_id] || null,
-        min_cash_bonus: Number(duplicate_bag_bonus) || 0,
+        min_cash_bonus: resolvedMinCashBonus,
       })),
       combined_at: new Date().toISOString(),
     };
@@ -416,6 +432,64 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Update Day 2 Summary' } });
     }
 
+    let reseededSeats = 0;
+    if (reseed_day2_seats === true) {
+      const { data: assignedTables, error: assignedTablesErr } = await sb
+        .from('commander_tables')
+        .select('table_number, max_seats, status')
+        .eq('venue_id', day2.venue_id)
+        .eq('tournament_id', day2Id);
+      if (assignedTablesErr) {
+        console.warn('[combine-flights] Could not load Day 2 tables for reseed:', assignedTablesErr.message);
+      }
+      const liveTables = (assignedTables || [])
+        .filter((t) => t && Number(t.table_number) > 0 && t.status !== 'maintenance')
+        .sort((a, b) => Number(a.table_number) - Number(b.table_number));
+      if (liveTables.length > 0) {
+        const { rows: day2LiveRows } = await readAllPages(
+          () => sb
+            .from('commander_tournament_entries')
+            .select('id, status, table_number, seat_number')
+            .eq('tournament_id', day2Id)
+            .in('status', ['registered', 'seated', 'active', 'bagged']),
+          { maxRows: 50000 }
+        );
+        const occupied = new Set(
+          (day2LiveRows || [])
+            .filter((r) => r?.table_number != null && r?.seat_number != null && ['seated', 'active'].includes(r.status))
+            .map((r) => `${r.table_number}:${r.seat_number}`)
+        );
+        const openChairs = [];
+        const maxSeatsCap = Math.max(...liveTables.map((t) => Math.max(2, Number(t.max_seats) || 9)), 9);
+        for (let seatNum = 1; seatNum <= maxSeatsCap; seatNum += 1) {
+          for (const tbl of liveTables) {
+            const cap = Math.max(2, Number(tbl.max_seats) || 9);
+            if (seatNum <= cap && !occupied.has(`${tbl.table_number}:${seatNum}`)) {
+              openChairs.push({ table_number: Number(tbl.table_number), seat_number: seatNum });
+            }
+          }
+        }
+        const unseatedRows = (day2LiveRows || []).filter(
+          (r) => r && (r.table_number == null || r.seat_number == null || r.status === 'registered' || r.status === 'bagged')
+        );
+        const limit = Math.min(unseatedRows.length, openChairs.length);
+        for (let idx = 0; idx < limit; idx += 1) {
+          const row = unseatedRows[idx];
+          const chair = openChairs[idx];
+          const { error: seatErr } = await sb
+            .from('commander_tournament_entries')
+            .update({
+              table_number: chair.table_number,
+              seat_number: chair.seat_number,
+              status: 'seated',
+            })
+            .eq('id', row.id)
+            .eq('tournament_id', day2Id);
+          if (!seatErr) reseededSeats += 1;
+        }
+      }
+    }
+
     await logAction({ action: 'combine_flights_into_day2', category: 'tournament' }, {
       venueId: day2.venue_id,
       staffId: staff.id,
@@ -424,10 +498,13 @@ export default async function handler(req, res) {
       targetName: day2.name,
       metadata: {
         flights_combined: flights.length,
+        bags_processed: baggedEntries.length,
         cumulative_entries: totalCumulativeEntries,
         cumulative_prizepool: resolvedActualPrizePool,
         advancing_players: merged.advancing.length,
         surrendered_bags: merged.surrendered.length,
+        min_cash_awards: minCashAwardsCount,
+        reseeded_seats: reseededSeats,
         total_chips: merged.totalChips,
         actual_prizepool: pinnedDay2PrizePool,
       },
@@ -439,13 +516,22 @@ export default async function handler(req, res) {
       data: {
         day2_id: day2Id,
         flights_combined: flights.length,
-        cumulative_entries: totalCumulativeEntries,
+        bags_processed: baggedEntries.length,
+        players_advanced: merged.advancing.length,
         advancing_count: merged.advancing.length,
         inserted_count: toInsert.length,
+        duplicate_bags_forfeited: merged.surrendered.length,
         surrendered_bags: merged.surrendered.length,
+        min_cash_awards: minCashAwardsCount,
+        min_cash_total: Math.round((minCashAwardsCount * resolvedMinCashBonus + Number.EPSILON) * 100) / 100,
+        rolled_up_entries: totalCumulativeEntries,
+        cumulative_entries: totalCumulativeEntries,
+        rolled_up_prize_pool: pinnedDay2PrizePool,
+        actual_prizepool: pinnedDay2PrizePool,
         total_chips_in_play: merged.totalChips,
         average_stack: avgStack,
-        actual_prizepool: pinnedDay2PrizePool,
+        reseed_day2_seats: Boolean(reseed_day2_seats),
+        reseeded_seats: reseededSeats,
       },
     });
   } catch (error) {

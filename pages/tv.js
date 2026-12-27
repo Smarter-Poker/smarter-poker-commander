@@ -27,11 +27,11 @@ import {
   storeDeviceCredential,
 } from '../src/lib/commander/deviceCredentialClient';
 import { detectTvBrandFromUA, tvPairChannelName, TV_PAIR_TTL_MS } from '../src/lib/commander/tvPairing';
-import { supabase } from '../src/lib/supabase';
 import { buildScreenUrl } from '../src/hooks/useDisplayHeartbeat';
 import { apiData } from '../src/lib/commander/apiShape';
 import useWakeLock from '../src/hooks/useWakeLock';
 import { TV_PAIR_POLL_MS } from '../src/lib/requestPace/publicRoomBudget.mjs';
+import { useTvBurnInShield } from '../src/lib/commander/tvBurnInShield';
 
 const loadTvBurnInShield = () => import('../src/lib/commander/tvBurnInShield');
 
@@ -142,6 +142,7 @@ export default function TvPairingPage() {
   const announcedCodeRef = useRef('');
   const pollSecretRef = useRef('');
   const pollClaimRef = useRef(null);
+  const burnInShield = useTvBurnInShield({ enabled: true });
   const [burnInOrbit, setBurnInOrbit] = useState({
     dx: -2,
     dy: -2,
@@ -431,27 +432,37 @@ export default function TvPairingPage() {
     };
   }, [status, pairCode, requestedVenueId, refreshTvBurnInShield]);
 
-  // 2b. Subscribe to Realtime claimed broadcast so /tv wakes up in <1s when staff pairs it.
+  // 2b. Subscribe to Realtime claimed broadcast post-mount so /tv wakes up in <1s without synchronous @supabase/supabase-js cold-boot weight.
   useEffect(() => {
     if (status !== 'waiting' || !pairCode || launchedRef.current) return undefined;
-    if (!supabase || typeof supabase.channel !== 'function') return undefined;
     const chName = tvPairChannelName(pairCode);
     if (!chName) return undefined;
+    let cancelled = false;
+    let activeSupabase = null;
     let channel = null;
-    try {
-      channel = supabase.channel(chName);
-      channel
-        .on('broadcast', { event: 'claimed' }, () => {
-          pollClaimRef.current?.();
-        })
-        .subscribe();
-    } catch {
-      channel = null;
-    }
+    import('../src/lib/supabase')
+      .then((mod) => {
+        const sb = mod?.supabase || null;
+        if (cancelled || launchedRef.current || !sb || typeof sb.channel !== 'function') return;
+        activeSupabase = sb;
+        try {
+          channel = sb.channel(chName);
+          channel
+            .on('broadcast', { event: 'claimed' }, () => {
+              if (!cancelled) pollClaimRef.current?.();
+            })
+            .subscribe();
+        } catch {
+          channel = null;
+        }
+      })
+      .catch(() => {});
     return () => {
-      if (channel && typeof supabase.removeChannel === 'function') {
-        try { supabase.removeChannel(channel); } catch { /* ignore */ }
+      cancelled = true;
+      if (channel && activeSupabase && typeof activeSupabase.removeChannel === 'function') {
+        try { activeSupabase.removeChannel(channel); } catch { /* ignore */ }
       }
+      channel = null;
     };
   }, [status, pairCode]);
 
@@ -481,6 +492,7 @@ export default function TvPairingPage() {
         noindex={true}
       />
       <style dangerouslySetInnerHTML={{ __html: `
+        html, body { overflow: hidden; }
         .cmd-pair-board > header,
         .cmd-pair-board > section,
         .cmd-pair-board > footer {
@@ -500,6 +512,7 @@ export default function TvPairingPage() {
       <main
         className="cmd-pair-board h-screen w-screen overflow-hidden flex flex-col justify-between select-none"
         data-tv-pairing-screen="1"
+        data-tv-burn-in-shield={burnInShield.active ? 'active' : 'off'}
         data-tv-burnin-orbit={burnInOrbit.transform}
         data-tv-after-hours-dim={afterHoursDim.isAfterHours ? 'true' : 'false'}
         style={{
@@ -508,7 +521,8 @@ export default function TvPairingPage() {
           padding: 'calc(3vh + 2px) calc(3vw + 2px)',
           opacity: afterHoursDim.opacity,
           filter: afterHoursDim.brightnessFilter,
-          '--tv-burnin-orbit': burnInOrbit.transform,
+          '--tv-burnin-orbit': burnInShield.orbitStyle.transform || burnInOrbit.transform,
+          ...burnInShield.orbitStyle,
         }}
       >
         {/* Top Bar */}
