@@ -1485,7 +1485,7 @@ export default function TournamentPublic() {
         {recap && (
           <div data-testid="public-result-totals" className="mx-4 mt-2 flex justify-center gap-4 rounded-xl border border-[#445E77] bg-[#0A1829] p-3 text-sm font-semibold text-[#F2F7FF] tabular-nums">
             <span>{recap.players} {publicLang === 'es' ? (recap.players === 1 ? 'Jugador' : 'Jugadores') : (recap.players === 1 ? 'Player' : 'Players')}</span>
-            <span>{recap.places} {publicLang === 'es' ? (recap.places === 1 ? 'Puesto premiado' : 'Puestos premiados') : (recap.places === 1 ? 'Paid Place' : 'Paid Places')}</span>
+            <span>{recap.places} {publicLang === 'es' ? (recap.places === 1 ? 'Puesto Premiado' : 'Puestos Premiados') : (recap.places === 1 ? 'Paid Place' : 'Paid Places')}</span>
           </div>
         )}
 

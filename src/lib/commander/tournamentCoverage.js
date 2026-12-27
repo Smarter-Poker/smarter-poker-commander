@@ -30,7 +30,7 @@ export function coveragePost(t, entries, media, key) {
   lines.push(money(r.buyin) + ' buy-in • ' + r.players + ' players • ' + r.entries + ' entries',
     money(r.pool) + ' prize pool' + (done ? ' • ' + r.places + ' places paid' : ''));
   if (done) {
-    lines.push(r.champion ? 'Champion: ' + r.champion + (r.isSeat ? ' - Seat' : r.amount ? ' - ' + money(r.amount) : '') : 'Final standings pending');
+    lines.push(r.champion ? 'Champion: ' + r.champion + (r.isSeat ? ' - Seat' : r.amount ? ' - ' + money(r.amount) : '') : 'Final Standings Pending');
     for (const entry of entries.filter(countsTowardPrizePool).sort((a,b) => a.finish_position - b.finish_position)) {
       const n = Number(entry.finish_position);
       if (!(n >= 2 && n <= 9 && Number(entry.payout_amount) > 0)) continue;
@@ -40,7 +40,7 @@ export function coveragePost(t, entries, media, key) {
   } else {
     const leaders = entries.filter(e => countsTowardPrizePool(e) && ['active','seated','playing'].includes(e.status) && Number(e.current_chips) > 0)
       .sort((a,b) => b.current_chips - a.current_chips).slice(0, 5);
-    if (leaders.length) lines.push('Top stacks', ...leaders.map(e =>
+    if (leaders.length) lines.push('Top Stacks', ...leaders.map(e =>
       (isEntryPrivacyOptOut(e) ? 'Anonymous Player' : recapName(e)) + ' • ' + Number(e.current_chips).toLocaleString('en-US')));
   }
   lines.push('https://commander.smarter.poker/commander/tournaments/' + t.id + '/public');
@@ -83,7 +83,7 @@ async function save(db, id, venueId, retry) {
     db.from('commander_tournament_media_updates').select('id,created_at,update_type,headline,body_markdown,is_published,share_card_meta')
       .eq('venue_id',venueId).eq('tournament_id',id).eq('is_published',true).order('created_at',{ascending:false}).limit(500),
   ]);
-  if (truncated) throw new Error('Incomplete tournament field');
+  if (truncated) throw new Error('Incomplete Tournament Field');
   const payload = coveragePost(t, rows, checked(media) || [], key);
   // Surface the finished recap among new posts even after days of live reporting.
   if (old && old.metadata?.status !== 'completed' && t.status === 'completed') payload.created_at = payload.updated_at;
@@ -91,7 +91,7 @@ async function save(db, id, venueId, retry) {
     .eq('id',id).eq('venue_id',venueId).maybeSingle());
   if (!isPublicTournamentRow(current) || current.status !== t.status) {
     if (retry) return save(db,id,venueId,false);
-    throw new Error('Tournament changed during publication');
+    throw new Error('Tournament Changed During Publication');
   }
   let write;
   if (old) {
@@ -104,7 +104,7 @@ async function save(db, id, venueId, retry) {
   }
   const {data,error} = await write.select('id').maybeSingle();
   if (retry && (error?.code === '23505' || (!error && !data))) return save(db,id,venueId,false);
-  if (error || !data) throw error || new Error('Post changed during publication');
+  if (error || !data) throw error || new Error('Post Changed During Publication');
   return { synced:true, post_id:data.id, post_kind:'results', action:old ? 'updated' : 'created' };
 }
 

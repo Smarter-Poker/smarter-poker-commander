@@ -53,7 +53,7 @@ it('updates one post through the whole event including photos, corrections and s
   for (const line of ['$120 buy-in','Champion: Alice E. - $250','2nd Anonymous Player - $150','/event/public']) {
     expect(posts[0].content).toContain(line);
   }
-  expect(posts[0].content).not.toContain('Top stacks');
+  expect(posts[0].content).not.toContain('Top Stacks');
   tables.commander_tournament_entries[0].payout_amount = 275;
   tables.commander_tournament_entries[1].payout_amount = 125;
   expect((await publish(db)).synced).toBe(true);
