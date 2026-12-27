@@ -163,7 +163,7 @@ it('decodes due, paid and reprinted tournament receipts as lookup-only cage scan
   const { buildJobHtml } = await import('../../src/lib/commander/receiptTemplates');
   const { buildTournamentPayoutDueReceipt, buildTournamentPaidReceipt } = await import('../../src/lib/commander/tournamentPayoutReceipts');
   const { readPayoutCode } = await import('../../src/lib/commander/payoutScan');
-  const { classifyHardwareScan } = await import('../../src/lib/commander/hardwareWedge');
+  const { classifyHardwareScan, createHardwareWedgeDetector } = await import('../../src/lib/commander/hardwareWedge');
   const ref = { tournamentId: 'a0000000-0000-4000-8000-000000000001', entryId: 'b0000000-0000-4000-8000-000000000002' };
   const payment = { entry_id: ref.entryId, amount: 300, paid_at: new Date().toISOString() };
   for (const receipt of [
@@ -176,6 +176,11 @@ it('decodes due, paid and reprinted tournament receipts as lookup-only cage scan
     const [paper] = buildThermalReceiptsForJob(job);
     expect(paper.qrCode).toBe(found.text);
     expect(classifyHardwareScan(found.text).kind).toBe('payout_lookup');
+    const scans = [];
+    const detector = createHardwareWedgeDetector({ onScan: scan => scans.push(scan) });
+    Array.from(found.text).forEach((key, i) => detector.handleKeyDown({ key }, 100 + i));
+    expect(detector.flushIfStructured()).toBe(true);
+    expect(scans.map(scan => scan.code)).toEqual([found.text]);
     expect(readPayoutCode(found.text.toLowerCase())).toEqual(ref);
     expect(readPayoutCode(found.text + '0')).toBeNull();
     expect(readPayoutCode(found.text.slice(0, -1))).toBeNull();

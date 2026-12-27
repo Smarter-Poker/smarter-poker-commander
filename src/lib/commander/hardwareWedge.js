@@ -42,6 +42,7 @@ const STRUCTURED_SCAN_KINDS = new Set([
   'custody_ticket',
   'seat_ready_pass',
   'receipt_verify',
+  'payout_lookup',
   'satellite_voucher',
   'bounty_envelope',
   'world_hub_profile',
