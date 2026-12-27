@@ -2018,6 +2018,10 @@
       "push_token",
       "serial_number",
       "venue_id"
+    ],
+    "commander_home_audit_log": [
+      "action",
+      "target_type"
     ]
   }
 }
