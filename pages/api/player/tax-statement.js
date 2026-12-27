@@ -342,7 +342,7 @@ export default async function handler(req, res) {
         : Promise.resolve({ data: [], error: null }),
       supabase
         .from('commander_tournament_entries')
-        .select('id, tournament_id, player_id, status, rebuy_count, addon_taken, total_invested, payout_amount, bounty_winnings, finish_position, registered_at, metadata')
+        .select('id, tournament_id, player_id, status, rebuy_count, rebuy_fees, addon_taken, total_invested, payout_amount, bounty_winnings, finish_position, registered_at, metadata')
         .eq('player_id', user.id)
         .limit(1000),
       supabase
@@ -375,7 +375,7 @@ export default async function handler(req, res) {
         memberIds.map((mid) =>
           supabase
             .from('commander_tournament_entries')
-            .select('id, tournament_id, player_id, status, rebuy_count, addon_taken, total_invested, payout_amount, bounty_winnings, finish_position, registered_at, metadata')
+            .select('id, tournament_id, player_id, status, rebuy_count, rebuy_fees, addon_taken, total_invested, payout_amount, bounty_winnings, finish_position, registered_at, metadata')
             .eq('metadata->>member_id', mid)
             .limit(500)
         )
@@ -572,7 +572,7 @@ export default async function handler(req, res) {
         const rebuys = Math.max(0, Number(entry.rebuy_count) || 0);
         const rebuyUnit = Number(tournament.rebuy_amount) || buyin;
         const addonUnit = entry.addon_taken ? (Number(tournament.addon_amount) || buyin) : 0;
-        entryCostCents = Math.round((buyin + fee + rebuys * rebuyUnit + addonUnit) * 100);
+        entryCostCents = Math.round((buyin + fee + (Number(entry.rebuy_fees) || 0) + rebuys * rebuyUnit + addonUnit) * 100);
       }
 
       const payoutUsd = (Number(entry.payout_amount) || 0) + (Number(entry.bounty_winnings) || 0);

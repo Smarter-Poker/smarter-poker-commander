@@ -29,11 +29,11 @@ export const tenderPaymentMethod = (type) => TENDER_METHODS[String(type || 'cash
  * @param tenders [{ type, amount }] of a split payment, or null for one method
  * @returns {{ settlement } | { error: { code, message } }}
  */
-export function settleBuyIn({ tournament, paymentMethod, discount = 0, voucherValue = 0, dealerBonus = 0, tenders = null }) {
+export function settleBuyIn({ tournament, paymentMethod, discount = 0, voucherValue = 0, dealerBonus = 0, reentry = false, tenders = null }) {
   const listedBuyIn = cents(tournament.buyin_amount);
   const fee = cents(tournament.buyin_fee);
   const discountCents = Math.min(cents(discount), listedBuyIn);
-  const credit = Math.min(cents(voucherValue), listedBuyIn - discountCents + fee);
+  const credit = Math.min(cents(voucherValue), listedBuyIn - discountCents + (reentry ? 0 : fee));
   const bonus = cents(dealerBonus);
   const due = listedBuyIn - discountCents + fee - credit + bonus;
 

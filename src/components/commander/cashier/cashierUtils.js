@@ -431,7 +431,7 @@ export function buildThermalReceiptHtml(tx, options = {}) {
     : [options.copyLabel || ''];
 
   const renderCopy = (copyLabel) => `<div class="receipt">
-  ${receiptLogoHtml(options.venueLogoUrl || tx?.venue_logo_url)}
+  ${receiptLogoHtml(options.venueLogoUrl || tx?.venue_logo_url, options.venueName || tx?.venue_name)}
   ${isReprint ? '<div class="reprint-banner">*** REPRINT ***</div>' : ''}
   <div class="center bold med">${venueName}</div>
   <div class="center sm">${escapeHtml(meta.title)}</div>

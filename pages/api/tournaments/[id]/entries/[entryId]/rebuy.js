@@ -6,6 +6,7 @@
  * receipt. With no chair open the player is next on the alternates list. A player whose
  * bust was never recorded gives up the old chair in the same step.
  */
+import { rebuyPrice } from '../../../../../../src/lib/commander/rebuyPrice';
 import { tellPlayerTheirSeat } from '../../../../../../src/lib/commander/playerSeatNotice';
 import { isReplayedTournamentCharge } from '../../../../../../src/lib/commander/tournamentChargeReplay';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
@@ -81,7 +82,7 @@ export default async function handler(req, res) {
       // columns - use rebuy_amount/rebuy_end_level; clock state lives in settings.
       const { data: tournament, error: tournamentErr } = await getSupabase()
         .from('commander_tournaments')
-        .select('id, venue_id, name, status, tournament_type, bounty_amount, buyin_amount, settings, day_end_chip_counts, allows_rebuys, rebuy_amount, rebuy_chips, rebuy_end_level, max_rebuys, current_level, blind_structure, starting_chips')
+        .select('id, venue_id, name, status, tournament_type, bounty_amount, buyin_amount, settings, day_end_chip_counts, allows_rebuys, buyin_fee, rebuy_amount, rebuy_chips, rebuy_end_level, max_rebuys, current_level, blind_structure, starting_chips')
         .eq('id', tournamentId)
         .maybeSingle();
       if (tournamentErr) {
@@ -214,7 +215,7 @@ export default async function handler(req, res) {
 
       // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before the charge.
       if (!isReplay && await refuseTournamentChargeIfIdExpired(getSupabase(), req, res, {
-        venueId: tournament.venue_id, entry, staff: _g, type: 'buy_in', paymentMethod, amount: tournament.rebuy_amount || 0,
+        venueId: tournament.venue_id, entry, staff: _g, type: 'buy_in', paymentMethod, amount: rebuyPrice(tournament),
         operationKey: idempotencyKey || null, route: 'tournament_rebuy',
       })) return;
 
@@ -226,7 +227,7 @@ export default async function handler(req, res) {
           p_max_rebuys: maxRebuys,
           p_level: currentLevel,
           p_venue_id: tournament.venue_id,
-          p_amount: tournament.rebuy_amount || 0,
+          p_amount: rebuyPrice(tournament),
           p_player_name: entry.player_name,
           p_processed_by: _g.id || null, // staff ID from guardWriteStaff
           p_idempotency_key: idempotencyKey,
@@ -262,7 +263,8 @@ export default async function handler(req, res) {
           rebuy_number: newRebuyCount,
           chips_added: rebuyChips,
           total_chips: newChips,
-          cost: tournament.rebuy_amount || 0, // 2026-07-25 audit fix: real column
+          cost: Number(result?.transaction?.amount ?? rebuyPrice(tournament)),
+          rebuy_fee: Number(result?.transaction?.rebuy_fee ?? tournament.buyin_fee ?? 0),
           rebuys_remaining: unlimitedRebuys ? null : Math.max(0, maxRebuys - newRebuyCount),
           replayed: result?.replayed === true,
           payment_method: result?.transaction?.payment_method || paymentMethod,

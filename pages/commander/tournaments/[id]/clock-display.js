@@ -3037,7 +3037,7 @@ export default function ClockDisplay() {
         {/* ===== MAIN CONTENT - SCREEN SWITCHER ===== */}
         {visibleScreen === SCREENS.CLOCK && (
           <TournamentClockBoard
-            pulse={digitsOnly ? { source: pulse, format: formatClock,
+            pulse={digitsOnly ? { source: pulse, format: formatClock, deadline: clockAnchorRef.current.deadline,
               duration: (currentRow?.duration || currentRow?.duration_minutes || 0) * 60,
               breakOffset: nextBreakSec == null ? null : Math.max(0, nextBreakSec - displaySeconds),
             } : null}

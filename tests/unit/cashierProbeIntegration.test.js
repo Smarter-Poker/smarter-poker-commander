@@ -131,7 +131,7 @@ describe('cashier probe through the real handlers', () => {
     // The real rebuy and add-on routes: one tagged row each, the retry replayed, both voided by the probe.
     const charges = state.db.tables.commander_cash_transactions.filter((r) => /^cashier-probe:[0-9a-f-]{36}:(rebuy|addon)$/.test(String(r.idempotency_key)));
     expect(charges.map((r) => [r.amount, r.notes.startsWith(`[MEMBER:${MEMBER}] Tournament`), Boolean(r.voided_at), r.void_reason]))
-      .toEqual([[4, true, true, 'Cashier Probe Undo'], [3, true, true, 'Cashier Probe Undo']]);
+      .toEqual([[5, true, true, 'Cashier Probe Undo'], [3, true, true, 'Cashier Probe Undo']]);
     for (const k of ['probe_adoption_check', 'adopted_by_seeding_at', 'adopted_from_status']) {
       expect(state.db.tables.commander_tournament_entries[0].metadata).not.toHaveProperty(k);
     }

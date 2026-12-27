@@ -140,7 +140,7 @@ describe('tournament rehearsal: a paid one-day event plays to a winner with ever
       await send(addon, { query: { ...q, entryId: p2.id }, body: { idempotency_key: 'rehearsal-addon-2' } });
       expect(Number(byId(p1.id).rebuy_count) || 0).toBe(1);
       expect(Boolean(byId(p2.id).addon_taken) && Boolean(byId(p3.id).addon_taken)).toBe(true);
-      expect(money(sum(cash(), (t) => t.amount))).toBe(10 * (BUYIN + FEE) + REBUY.amount + 2 * ADDON.amount);
+      expect(money(sum(cash(), (t) => t.amount))).toBe(10 * (BUYIN + FEE) + REBUY.amount + FEE + 2 * ADDON.amount);
     });
 
     const expectedPool = 10 * BUYIN + REBUY.amount + 2 * ADDON.amount;
@@ -156,7 +156,7 @@ describe('tournament rehearsal: a paid one-day event plays to a winner with ever
     await log.step('Prize pool matches buy-ins, the rebuy and the add-ons, and the cage balances', async () => {
       const rec = await reconcile('after rebuys and add-ons');
       expect(money(rec.derivation.prize_pool_collected)).toBe(expectedPool);
-      expect(money(rec.derivation.house_fees)).toBe(10 * FEE);
+      expect(money(rec.derivation.house_fees)).toBe(11 * FEE);
       expect(rec.counts).toMatchObject({ entries: 10, rebuys: 1, addons: 2 });
     });
 

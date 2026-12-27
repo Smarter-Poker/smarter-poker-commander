@@ -59,6 +59,7 @@ for f in rebuy seat addon void adopt; do
   grep -q '^\$function\$;' "$scratch/$f.sql" || { echo "$f function not found in its migration" >&2; exit 1; }
 done
 "${psql[@]}" -f "$scratch/tag.sql" -f "$scratch/desk.sql" -f "$scratch/seat.sql" -f "$scratch/rebuy.sql" -f "$scratch/addon.sql" -f "$scratch/void.sql" -f "$scratch/adopt.sql"
+"${psql[@]}" -f supabase/migrations/20261227022500_commander_rebuy_house_fee.sql
 
 # The extension refuses to run where there is no cashier sandbox, and writes nothing.
 if "${psql[@]}" -f scripts/sandbox/extend-cashier-sandbox.sql >/dev/null 2>&1; then

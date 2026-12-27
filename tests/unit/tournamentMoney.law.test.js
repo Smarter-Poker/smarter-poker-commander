@@ -31,16 +31,21 @@ function sharedSource(route) {
 describe('tournament money law', () => {
   const tm = tournamentMoney(events, entries);
 
-  it('matches what players are charged: fee once per entry, rebuys and add-ons at their own price', () => {
+  it('preserves historical rebuys and add-ons at their original price', () => {
     // t1: 2 live entries x 35 = 70 (no fee on the 2 rebuys); pool 150 + (150 + 2x100 + 50) = 550
     expect(tm.perEvent.get('t1')).toMatchObject({ entries: 2, rebuys: 2, addons: 1, fees: 70, prize_pool: 550 });
     // t2: no rebuy price set, so the rebuy RPC charges nothing: 1 x 10 fee, 50 pool
     expect(tm.perEvent.get('t2')).toMatchObject({ entries: 1, rebuys: 1, fees: 10, prize_pool: 50 });
   });
 
+  it('counts recorded rebuy fees separately from the pool and excludes cancelled fees', () => {
+    const mixed = tournamentMoney(events, [entries[0], { ...entries[1], rebuy_fees: '35.00' }, { ...entries[2], rebuy_fees: 35 }]);
+    expect(mixed).toMatchObject({ fees: 105, prize_pools: 550, rebuys: 2, addons: 1 });
+  });
+
   it('agrees with the per-event reconciliation arithmetic', () => {
     const recon = fs.readFileSync('pages/api/tournaments/[id]/reconciliation.js', 'utf8');
-    expect(recon).toMatch(/const expectedRebuys = money\(totalRebuys \* rebuyAmount\);/);
+    expect(recon).toMatch(/const expectedRebuys = money\(totalRebuys \* rebuyAmount \+ recordedRebuyFees\(live\)\);/);
     expect(recon).toMatch(/const rebuyAmount = Math\.max\(0, Number\(tournament\.rebuy_amount\) \|\| 0\);/);
   });
 

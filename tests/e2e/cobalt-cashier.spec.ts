@@ -525,7 +525,7 @@ for (const width of [1280, 390]) {
     await page.route(/\/entries\/entry-1\/rebuy/, async route => {
       sent.push(route.request().postDataJSON());
       rebuys += 1;
-      await route.fulfill({ json: { success: true, data: { entry_id: 'entry-1', player_name: 'Walk Up Wally', rebuy_number: rebuys, chips_added: 20000, cost: 40, payment_method: 'cash',
+      await route.fulfill({ json: { success: true, data: { entry_id: 'entry-1', player_name: 'Walk Up Wally', rebuy_number: rebuys, chips_added: 20000, cost: 60, rebuy_fee: 20, payment_method: 'cash',
         status: 'seated', seat_assignment: { table_number: 6, seat_number: 2 }, is_alternate: false, seat_ticket: 'TICKET', replayed: false } } });
     });
     await page.setViewportSize({ width, height: 1000 });
@@ -551,7 +551,7 @@ for (const width of [1280, 390]) {
       await expect(dialog.getByRole('button', { name: 'Card', exact: true })).toHaveCount(0);
       await dialog.getByRole('button', { name: method, exact: true }).click();
       await page.screenshot({ path: info.outputPath(`cash-or-chips-rebuy-${method}-${width}.png`) });
-      await dialog.getByRole('button', { name: 'Rebuy · $40', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Rebuy · $60', exact: true }).click();
       await expect(dialog.getByText('Rebuy Recorded For Walk Up Wally. Table 6, Seat 2')).toBeVisible();
       await expect(dialog.getByTestId('cashier-rebuy-print-state')).toHaveText('Receipt Printed');
       await expect(dialog.getByTestId('cashier-print-rebuy-btn')).toBeVisible();
@@ -613,7 +613,7 @@ for (const width of [1280, 390]) {
     // One press opens the rebuy on the player who just busted, ready to be paid.
     await page.getByTestId('cashier-just-busted').click();
     const dialog = page.locator('[data-satin-dialog="cashier-seat-and-tournament"]');
-    await expect(dialog.getByRole('button', { name: 'Rebuy · $40', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Rebuy · $60', exact: true })).toBeVisible();
     await expect(dialog).toContainText('Walk Up Wally');
     await page.screenshot({ path: info.outputPath(`cashier-just-busted-rebuy-${width}.png`) });
     // The room's three copies reached this computer with the board.
