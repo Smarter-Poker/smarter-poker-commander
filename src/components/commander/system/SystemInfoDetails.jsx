@@ -31,6 +31,10 @@ const SystemPrintFleetCard = dynamic(
   () => import('./SystemPrintFleetCard'),
   { ssr: false }
 );
+const LanRelayReplayPanel = dynamic(
+  () => import('./LanRelayReplayPanel'),
+  { ssr: false }
+);
 function safeFormatDateTime(raw, options) {
   if (!raw) return 'Unavailable';
   const d = new Date(raw);
@@ -72,7 +76,9 @@ export default function SystemInfoDetails({
   const [sloCanaryBusy, setSloCanaryBusy] = useState(false);
   const [sloCanaryResult, setSloCanaryResult] = useState(null);
   const [sloCanaryError, setSloCanaryError] = useState('');
-  const isOwner = String(staff?.role || '').toLowerCase() === 'owner';
+  const staffRoleLower = String(staff?.role || '').toLowerCase();
+  const isOwner = staffRoleLower === 'owner';
+  const isManagerOrOwner = ['owner', 'manager', 'admin'].includes(staffRoleLower);
 
   async function handleRunSloCanary() {
     if (sloCanaryBusy) return;
@@ -306,19 +312,47 @@ export default function SystemInfoDetails({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-bold text-[#F2F7FF]">
-                Read-Only Canary Latency p95: {sloCanaryResult.slo_budget?.observed_p95_ms ?? 0} / {sloCanaryResult.slo_budget?.target_p95_ms ?? 120}
+                Read-Only Canary Latency p95: {sloCanaryResult.slo_budget?.observed_p95_ms ?? 0} ms / {sloCanaryResult.slo_budget?.target_p95_ms ?? 120} ms
               </span>
-              <span className="text-[#BDD0E2]">
-                {sloCanaryResult.verdict === 'pass' ? 'SLO Budget Healthy' : 'SLO Latency Warning'}
+              <span
+                className={
+                  sloCanaryResult.verdict === 'fail'
+                    ? 'font-bold text-[#EF4444]'
+                    : sloCanaryResult.verdict === 'warn'
+                      ? 'font-semibold text-[#F2F7FF]'
+                      : 'text-[#BDD0E2]'
+                }
+              >
+                {sloCanaryResult.verdict === 'pass'
+                  ? 'SLO Budget Healthy'
+                  : sloCanaryResult.verdict === 'fail'
+                    ? 'SLO Canary Failure'
+                    : 'SLO Latency Warning'}
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
               {(Array.isArray(sloCanaryResult.probes) ? sloCanaryResult.probes : []).map((pr) => (
-                <div key={pr.id} className="p-2 rounded-lg bg-[#040D18] border border-[#1E3A5F]">
-                  <div className="font-semibold text-[#F2F7FF]">{pr.label}</div>
-                  <div className={pr.status === 'fail' ? 'text-[#EF4444]' : 'text-[#BDD0E2]'}>
+                <div key={pr.id} className="p-2 rounded-lg bg-[#040D18] border border-[#1E3A5F] space-y-0.5">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-semibold text-[#F2F7FF] truncate">{pr.label}</span>
+                    <span
+                      className={`text-[10px] font-bold uppercase ${
+                        pr.status === 'fail'
+                          ? 'text-[#EF4444]'
+                          : pr.status === 'warn'
+                            ? 'text-[#F2F7FF]'
+                            : 'text-[#BDD0E2]'
+                      }`}
+                    >
+                      {pr.status === 'fail' ? 'Fail' : pr.status === 'warn' ? 'Warn' : 'Pass'}
+                    </span>
+                  </div>
+                  <div className={pr.status === 'fail' ? 'font-bold text-[#EF4444]' : 'text-[#BDD0E2]'}>
                     {pr.latency_ms} ms
                   </div>
+                  {pr.detail && (
+                    <div className="text-[11px] text-[#BDD0E2] break-words">{pr.detail}</div>
+                  )}
                 </div>
               ))}
             </div>
@@ -386,6 +420,10 @@ export default function SystemInfoDetails({
       <GoLiveReadinessCard venueId={staff?.venue_id} />
 
       <SystemHealthOpsPanel venueId={staff?.venue_id} />
+
+      {isManagerOrOwner && (info?.venue?.id || staff?.venue_id) && (
+        <LanRelayReplayPanel venueId={info?.venue?.id || staff?.venue_id} />
+      )}
 
       <SystemPrintFleetCard />
 

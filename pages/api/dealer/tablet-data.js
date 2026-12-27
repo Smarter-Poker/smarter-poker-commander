@@ -55,6 +55,13 @@ import {
     extractEntryVerificationFields,
     hydrateTableHouseRules,
 } from '../../../src/lib/commander/tableTabletAuth';
+import {
+    DEFAULT_MEAL_ABSENCE_MINUTES,
+    DEFAULT_THIRD_MAN_LIMIT_MINUTES,
+    annotateAbsentTimers,
+    clampAbsenceMinutes,
+} from '../../../src/lib/commander/thirdManWalkingEngine';
+import { normalizeBombPotConfig } from '../../../src/lib/commander/bombPotCadence';
 
 let _supabase = null;
 function getSupabase() {
@@ -714,7 +721,9 @@ export default async function handler(req, res) {
               dealerRequestsRes,
               floorCallRes,
               serviceRes,
-              heartbeatRes
+              heartbeatRes,
+              absentTimersRes,
+              pitSettingsRes
           ] = await Promise.all([
               resolvedVenueId
                   ? getSupabase()
@@ -884,7 +893,24 @@ export default async function handler(req, res) {
                       .eq('details->>table_number', String(tableNum))
                       .order('created_at', { ascending: false }).limit(3)
                   : Promise.resolve(noRows),
-              runHeartbeatWrite()
+              runHeartbeatWrite(),
+              resolvedVenueId && !isTournamentTable
+                  ? getSupabase()
+                      .from('commander_table_absent_timers')
+                      .select('id, venue_id, table_number, seat_number, member_id, player_id, player_name, absence_rank, is_third_man_walking, allowed_minutes, started_at, due_at, status, seal_bag_id, created_at')
+                      .eq('venue_id', resolvedVenueId)
+                      .eq('table_number', tableNum)
+                      .eq('status', 'away')
+                      .order('due_at', { ascending: true })
+                      .limit(20)
+                  : Promise.resolve(noRows),
+              resolvedVenueId
+                  ? getSupabase()
+                      .from('commander_venue_settings')
+                      .select('bomb_pot_config, third_man_walking_meal_minutes, third_man_walking_limit_minutes')
+                      .eq('venue_id', resolvedVenueId)
+                      .maybeSingle()
+                  : Promise.resolve(noRows)
           ].map(p => Promise.resolve(p).catch(e => {
               // One failing side query must never take the whole tablet down.
               console.warn('[tablet-data] Sub-query failed:', e?.message || e);
@@ -1431,10 +1457,110 @@ export default async function handler(req, res) {
               venue_id: resolvedVenueId
           };
 
+          // 8b. Server-backed Absent-Seat Timers & Live Bomb-Pot / Splash-Pot Pit Alerts (Phase 4 - P4-09 & P4-10)
+          if (absentTimersRes?.error) {
+              console.warn('[tablet-data] Absent timers lookup warning:', absentTimersRes.error.message || absentTimersRes.error);
+          }
+          if (pitSettingsRes?.error) {
+              console.warn('[tablet-data] Pit settings lookup warning:', pitSettingsRes.error.message || pitSettingsRes.error);
+          }
+          const rawAbsentList = !absentTimersRes?.error && Array.isArray(absentTimersRes?.data)
+              ? absentTimersRes.data
+              : [];
+          const annotatedAbsent = annotateAbsentTimers(rawAbsentList, { nowMs });
+          const shapedAbsentTimers = annotatedAbsent.timers.map((tm) => ({
+              id: tm.id,
+              table_number: tm.table_number,
+              seat_number: tm.seat_number,
+              player_name: formatName(tm.player_name),
+              ...(view === VIEW_STAFF ? { member_id: tm.member_id || null, player_id: tm.player_id || null } : {}),
+              absence_rank: tm.absence_rank,
+              is_third_man_walking: Boolean(tm.is_third_man_walking),
+              allowed_minutes: tm.allowed_minutes,
+              started_at: tm.started_at,
+              due_at: tm.due_at,
+              status: tm.status,
+              remaining_seconds: tm.remaining_seconds,
+              overdue_seconds: tm.overdue_seconds,
+              is_overdue: Boolean(tm.is_overdue),
+              pickup_flagged: Boolean(tm.pickup_flagged),
+          }));
+
+          const pitSettingsRow = (!pitSettingsRes?.error && pitSettingsRes?.data && typeof pitSettingsRes.data === 'object')
+              ? pitSettingsRes.data
+              : null;
+          const rawBombPotObj = (pitSettingsRow?.bomb_pot_config && typeof pitSettingsRow.bomb_pot_config === 'object')
+              ? pitSettingsRow.bomb_pot_config
+              : (venueSettings?.bomb_pot_config && typeof venueSettings.bomb_pot_config === 'object'
+                  ? venueSettings.bomb_pot_config
+                  : {});
+          const normalizedBombPot = normalizeBombPotConfig(rawBombPotObj);
+          const isBombExcludedTable = normalizedBombPot.excluded_tables.includes(tableNum);
+          const rawBombTrigger = rawBombPotObj?.last_bomb_pot_trigger && typeof rawBombPotObj.last_bomb_pot_trigger === 'object'
+              ? rawBombPotObj.last_bomb_pot_trigger
+              : null;
+          const bombTriggeredAtMs = rawBombTrigger?.triggered_at ? Date.parse(String(rawBombTrigger.triggered_at)) : NaN;
+          const activeBombTrigger = (
+              !isTournamentTable
+              && !isBombExcludedTable
+              && rawBombTrigger?.triggered === true
+              && (!Number.isFinite(bombTriggeredAtMs) || nowMs - bombTriggeredAtMs <= 20 * 60 * 1000)
+          )
+              ? rawBombTrigger
+              : null;
+
+          const rawSplashDraw = rawBombPotObj?.last_splash_pot_draw && typeof rawBombPotObj.last_splash_pot_draw === 'object'
+              ? rawBombPotObj.last_splash_pot_draw
+              : null;
+          const splashTriggeredAtMs = rawSplashDraw?.triggered_at ? Date.parse(String(rawSplashDraw.triggered_at)) : NaN;
+          const activeSplashDraw = (
+              !isTournamentTable
+              && rawSplashDraw?.selected
+              && (!Number.isFinite(splashTriggeredAtMs) || nowMs - splashTriggeredAtMs <= 20 * 60 * 1000)
+          )
+              ? {
+                  ...rawSplashDraw,
+                  is_winner_table: Number(rawSplashDraw.selected?.table_number) === tableNum,
+                  selected: {
+                      ...rawSplashDraw.selected,
+                      player_name: rawSplashDraw.selected?.player_name
+                          ? formatName(rawSplashDraw.selected.player_name)
+                          : null,
+                  },
+              }
+              : null;
+
+          const livePitAlerts = {
+              has_active_alert: Boolean(activeBombTrigger || activeSplashDraw || shapedAbsentTimers.length > 0),
+              bomb_pot_config: {
+                  enabled: normalizedBombPot.enabled,
+                  cadence_mode: normalizedBombPot.cadence_mode,
+                  nth_push: normalizedBombPot.nth_push,
+                  board_count: normalizedBombPot.board_count,
+                  ante_dollars: normalizedBombPot.ante_dollars,
+                  game_variant: normalizedBombPot.game_variant,
+              },
+              last_bomb_pot_trigger: activeBombTrigger,
+              last_splash_pot_draw: activeSplashDraw,
+              absent_summary: {
+                  ...annotatedAbsent.summary,
+                  meal_minutes: clampAbsenceMinutes(
+                      pitSettingsRow?.third_man_walking_meal_minutes ?? venueSettings?.third_man_walking_meal_minutes,
+                      DEFAULT_MEAL_ABSENCE_MINUTES,
+                  ),
+                  third_man_limit_minutes: clampAbsenceMinutes(
+                      pitSettingsRow?.third_man_walking_limit_minutes ?? venueSettings?.third_man_walking_limit_minutes,
+                      DEFAULT_THIRD_MAN_LIMIT_MINUTES,
+                  ),
+              },
+          };
+
           return res.status(200).json({
 
               success: true,
               data: {
+                  absent_timers: shapedAbsentTimers,
+                  live_pit_alerts: livePitAlerts,
                   ...(isTableScopedCaller && !isPreviewRequest && tableData && !dealerRequestsRes.error ? { dealer_requests: dealerRequestsRes.data || [] } : {}),
                   ...(pairedDevice ? { pairing_label: caller.device.pairing_id.slice(-8).toUpperCase(), floor_call: floorCallRes.error ? undefined : floorCallRes.data?.[0] || null, recent_service_requests: serviceRes.error ? null : serviceRes.data || [] } : {}),
                   table: {

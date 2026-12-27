@@ -295,6 +295,33 @@ export default function TournamentResultsReport() {
     }
   };
 
+  const handleDownloadGpiPoy = async (tournament, format = 'gpi_csv') => {
+    const isCardPlayer = format === 'cardplayer_csv';
+    setExportNotice('');
+    try {
+      const res = await commanderFetch(
+        `/api/commander/exports/gpi-poy?tournament_id=${encodeURIComponent(tournament.id)}&format=${encodeURIComponent(format)}`,
+        {}
+      );
+      if (!res.ok) {
+        setExportNotice('Export Failed');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const slug = String(tournament.name || tournament.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+      a.href = url;
+      a.download = isCardPlayer ? `cardplayer-poy-${slug}.csv` : `gpi-${slug}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+    } catch {
+      setExportNotice('Export Failed. Please Try Again');
+    }
+  };
+
   const handleExportSummaryCsv = () => {
     downloadCsv({
       filename: `tournament-results-${today || 'export'}.csv`,
@@ -612,6 +639,22 @@ export default function TournamentResultsReport() {
                               className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
                             >
                               <Download className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" /> Hendon Mob CSV
+                            </SatinButton>
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handleDownloadGpiPoy(t, 'gpi_csv')}
+                              className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
+                            >
+                              <Download className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" /> Export GPI CSV
+                            </SatinButton>
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handleDownloadGpiPoy(t, 'cardplayer_csv')}
+                              className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
+                            >
+                              <Download className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" /> Export CardPlayer POY CSV
                             </SatinButton>
                             {asArray(st.entries).length > 0 && (
                               <>

@@ -13,7 +13,7 @@
  *                       and 24% Form 5754 / W-2G backup withholding amounts.
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../../src/lib/commander/auth';
+import { guardStaff, guardUser, verifyStaffSession } from '../../../../src/lib/commander/auth';
 import { CASHIER_VIEW_ROLES, SUPERVISOR_ROLES, denyUnlessRole } from '../../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -53,19 +53,6 @@ export default async function handler(req, res) {
 
     if (!applyRateLimit(req, res, req.method === 'GET' ? LIMITS.read : LIMITS.write)) return;
 
-    const staff = await guardStaff(req, res);
-    if (!staff) return;
-    if (
-      denyUnlessRole(
-        res,
-        staff,
-        req.method === 'GET' ? STAKING_READ_ROLES : STAKING_WRITE_ROLES,
-        'Tournament Staking & Form 5754 Ledger',
-      )
-    ) {
-      return;
-    }
-
     const tournamentId = typeof req.query?.id === 'string' ? req.query.id.trim() : '';
     if (!tournamentId) {
       return res.status(400).json({
@@ -75,6 +62,16 @@ export default async function handler(req, res) {
     }
 
     const sb = getSupabase();
+    let staff = null;
+
+    if (req.method === 'POST') {
+      staff = await guardStaff(req, res);
+      if (!staff) return;
+      if (denyUnlessRole(res, staff, STAKING_WRITE_ROLES, 'Tournament Staking & Form 5754 Ledger')) {
+        return;
+      }
+    }
+
     const { data: tournament, error: tErr } = await sb
       .from('commander_tournaments')
       .select('id, venue_id, name, status, buyin_amount, buyin_fee, rebuy_amount, addon_amount, current_level, late_reg_open, late_registration_levels, settings')
@@ -88,7 +85,9 @@ export default async function handler(req, res) {
         error: { code: 'NOT_FOUND', message: 'Tournament Not Found' },
       });
     }
-    if (denyCrossVenue(res, staff, tournament, 'Tournament Staking & Form 5754 Ledger')) return;
+    if (req.method === 'POST' && denyCrossVenue(res, staff, tournament, 'Tournament Staking & Form 5754 Ledger')) {
+      return;
+    }
 
     const normalizedTourney = {
       ...tournament,
@@ -98,71 +97,219 @@ export default async function handler(req, res) {
     const registrationLocked = isRegistrationLocked(normalizedTourney);
 
     if (req.method === 'GET') {
-      const [splitsRes, entriesRes] = await Promise.all([
+      const enrichSplitRow = (row, stripTin = false) => {
+        const shareBps = Math.max(0, Number(row?.share_bps) || 0);
+        const sharePct = Number((shareBps / 100).toFixed(2));
+        const payoutAmount =
+          row?.payout_share_cents !== null && row?.payout_share_cents !== undefined
+            ? Number((Number(row.payout_share_cents) / 100).toFixed(2))
+            : null;
+        if (stripTin) {
+          const { backer_tin_last4: _omitTin, ...safeRest } = row || {};
+          return {
+            ...safeRest,
+            share_pct: sharePct,
+            payout_amount: payoutAmount,
+          };
+        }
+        return {
+          ...row,
+          share_pct: sharePct,
+          payout_amount: payoutAmount,
+        };
+      };
+
+      const staffCheck = await verifyStaffSession(req);
+      const candidateStaff = !staffCheck?.error && staffCheck?.staff ? staffCheck.staff : null;
+      const hasPlayerBearerHeader =
+        typeof req.headers?.authorization === 'string'
+        && /^Bearer\s+(?!cmd_live_)\S+/i.test(req.headers.authorization.trim());
+
+      const isAuthorizedVenueStaff = Boolean(
+        candidateStaff
+        && STAKING_READ_ROLES.includes(String(candidateStaff.role || '').toLowerCase())
+        && String(candidateStaff.venue_id) === String(tournament.venue_id),
+      );
+
+      if (candidateStaff && !isAuthorizedVenueStaff && !hasPlayerBearerHeader) {
+        if (denyUnlessRole(res, candidateStaff, STAKING_READ_ROLES, 'Tournament Staking & Form 5754 Ledger')) {
+          return;
+        }
+        if (denyCrossVenue(res, candidateStaff, tournament, 'Tournament Staking & Form 5754 Ledger')) {
+          return;
+        }
+      }
+
+      if (isAuthorizedVenueStaff) {
+        const [splitsRes, entriesRes] = await Promise.all([
+          sb
+            .from('commander_tournament_staking_splits')
+            .select('id, venue_id, tournament_id, entry_id, seller_member_id, seller_player_id, seller_name, backer_member_id, backer_player_id, backer_name, backer_tin_last4, share_bps, markup, status, locked_at, payout_share_cents, withholding_cents, created_at')
+            .eq('tournament_id', tournamentId)
+            .order('created_at', { ascending: true })
+            .limit(1000),
+          sb
+            .from('commander_tournament_entries')
+            .select('id, player_id, player_name, total_invested, rebuy_count, addon_taken, payout_amount, bounty_winnings, status, metadata')
+            .eq('tournament_id', tournamentId)
+            .neq('status', 'cancelled')
+            .limit(1000),
+        ]);
+
+        if (splitsRes.error) throw splitsRes.error;
+        if (entriesRes.error) throw entriesRes.error;
+
+        const splits = (Array.isArray(splitsRes.data) ? splitsRes.data : []).map((r) => enrichSplitRow(r, false));
+        const entries = Array.isArray(entriesRes.data) ? entriesRes.data : [];
+        const entryMap = new Map(entries.map((e) => [String(e.id), e]));
+
+        const splitsByEntry = new Map();
+        for (const sp of splits) {
+          const eid = String(sp.entry_id);
+          if (!splitsByEntry.has(eid)) splitsByEntry.set(eid, []);
+          splitsByEntry.get(eid).push(sp);
+        }
+
+        const entryWorksheets = [];
+        for (const [eid, entrySplits] of splitsByEntry.entries()) {
+          const entry = entryMap.get(eid);
+          const grossDollars = (Number(entry?.payout_amount) || 0) + (Number(entry?.bounty_winnings) || 0);
+          const grossPayoutCents = Math.max(0, Math.round(grossDollars * 100));
+          const totalBuyinCents = Math.max(0, Math.round(entryTotalInvested(tournament, entry || {}) * 100));
+          const firstSplit = entrySplits[0];
+
+          const calculation = computeTournamentStakingPayoutSplit({
+            grossPayoutCents,
+            totalBuyinCents,
+            seller: {
+              member_id: firstSplit?.seller_member_id || entry?.metadata?.member_id || null,
+              player_id: firstSplit?.seller_player_id || entry?.player_id || null,
+              name: firstSplit?.seller_name || entry?.player_name || 'Seller',
+              tin_on_file: Boolean(entry?.metadata?.tin_on_file),
+            },
+            splits: entrySplits,
+          });
+
+          entryWorksheets.push({
+            entry_id: eid,
+            seller_name: firstSplit?.seller_name || entry?.player_name || 'Seller',
+            splits: entrySplits,
+            payout_worksheet: calculation,
+          });
+        }
+
+        return res.status(200).json({
+          success: true,
+          data: {
+            tournament_id: tournamentId,
+            venue_id: tournament.venue_id,
+            registration_locked: registrationLocked,
+            splits,
+            entry_worksheets: entryWorksheets,
+          },
+        });
+      }
+
+      // Player Bearer authentication path (strictly scoped to caller's seller/backer splits, zero TIN PII)
+      const user = await guardUser(req, res);
+      if (!user) return;
+
+      const [membersRes, splitsRes, entriesRes] = await Promise.all([
+        sb
+          .from('commander_members')
+          .select('id, user_id')
+          .eq('venue_id', tournament.venue_id)
+          .eq('user_id', user.id)
+          .limit(20),
         sb
           .from('commander_tournament_staking_splits')
-          .select('id, venue_id, tournament_id, entry_id, seller_member_id, seller_player_id, seller_name, backer_member_id, backer_player_id, backer_name, backer_tin_last4, share_bps, markup, status, locked_at, payout_share_cents, withholding_cents, created_at')
+          .select('id, venue_id, tournament_id, entry_id, seller_member_id, seller_player_id, seller_name, backer_member_id, backer_player_id, backer_name, share_bps, markup, status, locked_at, payout_share_cents, withholding_cents, created_at')
           .eq('tournament_id', tournamentId)
           .order('created_at', { ascending: true })
           .limit(1000),
         sb
           .from('commander_tournament_entries')
-          .select('id, player_id, player_name, total_invested, rebuy_count, addon_taken, payout_amount, bounty_winnings, status, metadata')
+          .select('id, player_id, player_name, payout_amount, bounty_winnings, status, metadata')
           .eq('tournament_id', tournamentId)
           .neq('status', 'cancelled')
           .limit(1000),
       ]);
 
+      if (membersRes.error) throw membersRes.error;
       if (splitsRes.error) throw splitsRes.error;
       if (entriesRes.error) throw entriesRes.error;
 
-      const splits = Array.isArray(splitsRes.data) ? splitsRes.data : [];
-      const entries = Array.isArray(entriesRes.data) ? entriesRes.data : [];
-      const entryMap = new Map(entries.map((e) => [String(e.id), e]));
+      const uid = String(user.id);
+      const memberIdSet = new Set(
+        (Array.isArray(membersRes.data) ? membersRes.data : [])
+          .map((m) => (m?.id ? String(m.id) : ''))
+          .filter(Boolean),
+      );
 
-      const splitsByEntry = new Map();
-      for (const sp of splits) {
-        const eid = String(sp.entry_id);
-        if (!splitsByEntry.has(eid)) splitsByEntry.set(eid, []);
-        splitsByEntry.get(eid).push(sp);
-      }
+      const matchesPlayerSeller = (row) => (
+        (row?.seller_player_id && String(row.seller_player_id) === uid)
+        || (row?.seller_member_id && memberIdSet.has(String(row.seller_member_id)))
+      );
+      const matchesPlayerBacker = (row) => (
+        (row?.backer_player_id && String(row.backer_player_id) === uid)
+        || (row?.backer_member_id && memberIdSet.has(String(row.backer_member_id)))
+      );
 
-      const entryWorksheets = [];
-      for (const [eid, entrySplits] of splitsByEntry.entries()) {
-        const entry = entryMap.get(eid);
-        const grossDollars = (Number(entry?.payout_amount) || 0) + (Number(entry?.bounty_winnings) || 0);
-        const grossPayoutCents = Math.max(0, Math.round(grossDollars * 100));
-        const totalBuyinCents = Math.max(0, Math.round(entryTotalInvested(tournament, entry || {}) * 100));
-        const firstSplit = entrySplits[0];
+      const rawAllSplits = Array.isArray(splitsRes.data) ? splitsRes.data : [];
+      const playerSplits = rawAllSplits
+        .filter((row) => matchesPlayerSeller(row) || matchesPlayerBacker(row))
+        .map((row) => enrichSplitRow(row, true));
 
-        const calculation = computeTournamentStakingPayoutSplit({
-          grossPayoutCents,
-          totalBuyinCents,
-          seller: {
-            member_id: firstSplit?.seller_member_id || entry?.metadata?.member_id || null,
-            player_id: firstSplit?.seller_player_id || entry?.player_id || null,
-            name: firstSplit?.seller_name || entry?.player_name || 'Seller',
-            tin_on_file: Boolean(entry?.metadata?.tin_on_file),
-          },
-          splits: entrySplits,
-        });
+      const allEntries = Array.isArray(entriesRes.data) ? entriesRes.data : [];
+      const involvedEntryIds = new Set(playerSplits.map((s) => String(s.entry_id)));
+      const playerEntries = allEntries.filter((ent) => {
+        if (!ent) return false;
+        if (ent.player_id && String(ent.player_id) === uid) return true;
+        const metaMid = ent.metadata && typeof ent.metadata === 'object' ? ent.metadata.member_id : null;
+        if (metaMid && memberIdSet.has(String(metaMid))) return true;
+        return involvedEntryIds.has(String(ent.id));
+      });
 
-        entryWorksheets.push({
+      const entriesSummary = playerEntries.map((ent) => {
+        const eid = String(ent.id);
+        const activeEntrySplits = rawAllSplits.filter(
+          (sp) => String(sp.entry_id) === eid && sp.status !== 'cancelled',
+        );
+        const soldBps = Math.min(
+          10000,
+          activeEntrySplits.reduce((sum, sp) => sum + (Number(sp.share_bps) || 0), 0),
+        );
+        const soldPct = Number((soldBps / 100).toFixed(2));
+        return {
           entry_id: eid,
-          seller_name: firstSplit?.seller_name || entry?.player_name || 'Seller',
-          splits: entrySplits,
-          payout_worksheet: calculation,
-        });
-      }
+          player_name: ent.player_name || 'Player',
+          status: ent.status || 'active',
+          total_sold_bps: soldBps,
+          total_sold_pct: soldPct,
+          player_retained_pct: Number(((10000 - soldBps) / 100).toFixed(2)),
+          payout_amount: Number(((Number(ent.payout_amount) || 0) + (Number(ent.bounty_winnings) || 0)).toFixed(2)),
+        };
+      });
+
+      const sellerSoldBps = Math.min(
+        10000,
+        playerSplits
+          .filter((sp) => sp.status !== 'cancelled' && matchesPlayerSeller(sp))
+          .reduce((sum, sp) => sum + (Number(sp.share_bps) || 0), 0),
+      );
+      const totalSoldPct = Number((sellerSoldBps / 100).toFixed(2));
+      const playerRetainedPct = Number(((10000 - sellerSoldBps) / 100).toFixed(2));
 
       return res.status(200).json({
         success: true,
         data: {
           tournament_id: tournamentId,
           venue_id: tournament.venue_id,
+          splits: playerSplits,
+          entries_summary: entriesSummary,
+          total_sold_pct: totalSoldPct,
+          player_retained_pct: playerRetainedPct,
           registration_locked: registrationLocked,
-          splits,
-          entry_worksheets: entryWorksheets,
         },
       });
     }

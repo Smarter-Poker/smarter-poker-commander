@@ -46,6 +46,7 @@ import useWakeLock from '../../src/hooks/useWakeLock';
 import { KioskAction, KioskIcon } from '../../src/components/commander/kiosk/KioskChrome';
 const KioskAccountPanel = dynamic(() => import('../../src/components/commander/kiosk/KioskAccountPanel'), { ssr: false });
 const KioskRewardsPanel = dynamic(() => import('../../src/components/commander/kiosk/KioskRewardsPanel'), { ssr: false });
+const KioskSelfSignup = dynamic(() => import('../../src/components/commander/kiosk/KioskSelfSignup'), { ssr: false });
 const GlobalFloorCallOverlay = dynamic(() => import('../../src/components/commander/shared/GlobalFloorCallOverlay'), { ssr: false });
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../src/engine/EventBus';
@@ -77,7 +78,6 @@ import {
   tryReconnectThermalPrinter,
 } from '../../src/lib/commander/escposPrinter';
 import { autoPrintReceipt, receiptLogoHtml } from '../../src/lib/commander/receiptTemplates';
-import KioskSelfSignup from '../../src/components/commander/kiosk/KioskSelfSignup';
 import RoomAnnouncementBanner from '../../src/components/commander/shared/RoomAnnouncementBanner';
 
 const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive screens
@@ -1655,10 +1655,16 @@ export default function MembershipKiosk() {
   const handleLangChange = (nextLang) => {
     haptic();
     const rawLower = String(nextLang || 'en').trim().toLowerCase();
-    const normalized = rawLower.startsWith('ko') ? 'ko' : normalizeKioskLocale(nextLang);
-    setKioskLocale(normalized);
-    setPlayerLocale(normalizePlayerLocale(nextLang));
-    setLang(setCommanderLang(normalized === 'es' ? 'es' : 'en'));
+    const nextKioskLocale = rawLower.startsWith('ko') ? 'ko' : normalizeKioskLocale(nextLang);
+    setKioskLocale(nextKioskLocale);
+    const normalized = normalizePlayerLocale(nextLang);
+    setPlayerLocale(normalized);
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('commander_kiosk_player_locale', normalized);
+      }
+    } catch { /* ignore */ }
+    setLang(setCommanderLang(normalized));
   };
 
   const handleApplyAamva = (rawVal, targetField) => {
@@ -1685,7 +1691,11 @@ export default function MembershipKiosk() {
   };
 
   const statusQrUrl = successMeta?.statusId && origin
-    ? `${origin}/commander/waitlist/status/${successMeta.statusId}${successMeta.statusToken ? `?k=${successMeta.statusToken}` : ''}`
+    ? `${origin}/commander/waitlist/status/${successMeta.statusId}${
+        successMeta.statusToken
+          ? `?k=${encodeURIComponent(successMeta.statusToken)}&lang=${encodeURIComponent(playerLocale)}`
+          : `?lang=${encodeURIComponent(playerLocale)}`
+      }`
     : '';
   const statusQrImg = useQrImage(statusQrUrl);
 
@@ -1909,18 +1919,34 @@ export default function MembershipKiosk() {
                 <KioskAction
                   icon="checkin"
                   title={playerLocale === 'ko' ? tPlayer('kiosk_check_in', 'ko') : isNonEnKiosk ? kioskStrings.checkInTab : t(lang, 'checkIn', 'Check In')}
-                  detail={isNonEnKiosk && playerLocale !== 'ko' ? kioskStrings.scanQrPrompt : 'Scan Your Card And Get Seated'}
+                  detail={isNonEnKiosk && playerLocale !== 'ko' ? kioskStrings.scanQrPrompt : t(playerLocale, 'checkInDetail', 'Scan Your Card And Get Seated')}
                   onClick={() => { haptic(); setScanError(''); setNoMatchPrompt(null); setMode('checkin_pick'); }}
                 />
                 <KioskAction
                   icon="waiting"
                   title={playerLocale === 'ko' ? tPlayer('kiosk_join_waitlist', 'ko') : isNonEnKiosk ? kioskStrings.joinWaitlistTab : 'Join Waiting List'}
-                  detail={isNonEnKiosk && playerLocale !== 'ko' ? kioskStrings.selectGameLabel : 'Choose Your Game'}
+                  detail={isNonEnKiosk && playerLocale !== 'ko' ? kioskStrings.selectGameLabel : t(playerLocale, 'joinWaitlistDetail', 'Choose Your Game')}
                   onClick={() => { haptic(); fetchGames(); setScanError(''); setMode('join_name'); }}
                 />
-                <KioskAction icon="balances" title={lang === 'es' ? 'Consultar Saldos' : 'Check Balances'} detail="Time, Points, Visits And Your Profile" onClick={() => { haptic(); setAccountCard(''); setMode('account_scan'); }} />
-                <KioskAction icon="member" title={isNonEnKiosk ? kioskStrings.newMemberTab : t(lang, 'newMember', 'New Member')} detail="Create Your Player Account" onClick={() => { haptic(); setMode('signup'); }} />
-                <KioskAction icon="points" title={lang === 'es' ? 'Canjear Puntos' : 'Redeem Points'} detail="Explore Your Available Rewards" className="kiosk-rewards" onClick={() => { haptic(); setMode('comps'); }} />
+                <KioskAction
+                  icon="balances"
+                  title={t(playerLocale, 'checkBalances', 'Check Balances')}
+                  detail={t(playerLocale, 'checkBalancesDetail', 'Time, Points, Visits And Your Profile')}
+                  onClick={() => { haptic(); setAccountCard(''); setMode('account_scan'); }}
+                />
+                <KioskAction
+                  icon="member"
+                  title={isNonEnKiosk && playerLocale !== 'ko' ? kioskStrings.newMemberTab : t(playerLocale, 'newMember', 'New Member')}
+                  detail={t(playerLocale, 'newMemberDetail', 'Create Your Player Account')}
+                  onClick={() => { haptic(); setMode('signup'); }}
+                />
+                <KioskAction
+                  icon="points"
+                  title={t(playerLocale, 'redeemPoints', 'Redeem Points')}
+                  detail={t(playerLocale, 'redeemPointsDetail', 'Explore Your Available Rewards')}
+                  className="kiosk-rewards"
+                  onClick={() => { haptic(); setMode('comps'); }}
+                />
               </div>
               {homeTournaments.length > 0 && (
                 <div className="mt-4 space-y-2 text-left" data-testid="kiosk-home-tournaments">
@@ -2013,7 +2039,7 @@ export default function MembershipKiosk() {
         {mode === 'signup' && (
           <section className="kiosk-flow kiosk-signup">
             <KioskIcon name="member" className="kiosk-heading-icon" />
-            <KioskSelfSignup venueId={venueId} staffHeader={staffHeader} venueName={displayVenueName} onClose={reset} />
+            <KioskSelfSignup venueId={venueId} staffHeader={staffHeader} venueName={displayVenueName} locale={playerLocale} onClose={reset} />
           </section>
         )}
         {mode === 'account' && <section className="kiosk-flow kiosk-account"><KioskAccountPanel venueId={venueId} staffHeader={staffHeader} cardToken={accountCard} tab={accountTab} setTab={setAccountTab} onOpenRewards={() => openRewardsView(accountCard)} lang={lang} onFinish={reset} onRescan={() => { setAccountCard(''); setMode('account_scan'); }} /></section>}
@@ -2026,6 +2052,7 @@ export default function MembershipKiosk() {
               rawCode={waiverPrompt.rawCode}
               requiredVersion={waiverPrompt.requiredVersion}
               bylawsText={waiverPrompt.bylawsText}
+              locale={playerLocale}
               preferredLocale={playerLocale}
               onCancel={reset}
               onSigned={() => {
@@ -2039,7 +2066,7 @@ export default function MembershipKiosk() {
         )}
 
         {/* ===== INTERACTIVE MODES ===== */}
-        {!['home', 'signup', 'comps', 'rewards', 'account', 'waiver_resign'].includes(mode) && (
+        {!['home', 'signup', 'tournaments', 'comps', 'rewards', 'account', 'waiver_resign'].includes(mode) && (
           <section className="kiosk-flow">
 
             {/* ===== CHECK-IN: 3-Option Picker ===== */}

@@ -30,6 +30,9 @@ import {
   isTournamentTableRow,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { recordDepartureRatholeLock } from '../../../src/lib/commander/ratholeSessionBridge';
+import { resolveEffectiveSeatRateAndComps } from '../../../src/lib/commander/yieldPricingEngine';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { denyIfTrainingOnlyStaff, loadAndDenyIfTrainingOnly } from '../../../src/lib/commander/trainingCertificationGate';
 import { computeShorthandedRates, extractVenueShorthandedConfig } from '../../../src/lib/commander/shorthandedRules';
 
@@ -283,7 +286,7 @@ export default async function handler(req, res) {
                   const [{ data: venueSettings, error: venueSettingsErr }, { data: remainingSessions, error: remErr }] = await Promise.all([
                       getSupabase()
                           .from('commander_venue_settings')
-                          .select('auto_comp_rate, time_billing_rate, shorthanded_max_seats, shorthanded_rate_discount_pct, shorthanded_comp_multiplier')
+                          .select('auto_comp_rate, time_billing_rate, shorthanded_max_seats, shorthanded_rate_discount_pct, shorthanded_comp_multiplier, yield_pricing_rules')
                           .eq('venue_id', session.venue_id)
                           .maybeSingle(),
                       session.table_number != null
@@ -338,7 +341,6 @@ export default async function handler(req, res) {
                           console.warn('[dealer/player-unseat] short-handed activation warning:', shUpdateErr.message || shUpdateErr);
                       }
                   }
-
                   if (session.member_id && elapsedMinutes > 0) {
                       const effectiveRate = shCfg.enabled ? departingShorthanded.effectiveCompRate : baseAutoCompRate;
                       const endedSessionForComps = { ...session, ended_at: nowIso };
@@ -356,10 +358,54 @@ export default async function handler(req, res) {
                           sessionCompEarned = await awardSessionRateComp(getSupabase(), endedSessionForComps, rateComps.session);
                       }
                       if (seatAward.amount > 0) {
+                          let activeCompMultiplier = 1;
+                          const yieldRules = Array.isArray(venueSettings?.yield_pricing_rules) ? venueSettings.yield_pricing_rules : [];
+                          if (yieldRules.length > 0) {
+                              try {
+                                  const [{ timeZone }, { data: cashTablesRows, error: cashTablesErr }] = await Promise.all([
+                                      fetchVenueBusinessContext(getSupabase(), session.venue_id),
+                                      getSupabase()
+                                          .from('commander_tables')
+                                          .select('table_number, status, mode, game_type')
+                                          .eq('venue_id', session.venue_id)
+                                          .limit(500),
+                                  ]);
+                                  if (cashTablesErr) {
+                                      console.warn('[dealer/player-unseat] yield tables warning:', cashTablesErr.message || cashTablesErr);
+                                  }
+                                  const cashTables = (Array.isArray(cashTablesRows) ? cashTablesRows : []).filter(
+                                      (t) => t && String(t.mode || 'cash').toLowerCase() !== 'tournament' && String(t.status || '').toLowerCase() !== 'maintenance',
+                                  );
+                                  const activeTables = cashTables.filter((t) => String(t.status || '').toLowerCase() === 'in_use');
+                                  const occupancyPct = cashTables.length > 0
+                                      ? Math.round((activeTables.length / cashTables.length) * 1000) / 10
+                                      : 0;
+                                  const sessionTable = cashTables.find((t) => Number(t.table_number) === Number(session.table_number)) || null;
+                                  const yieldEval = resolveEffectiveSeatRateAndComps({
+                                      baseHourlyRate: Number(session.rate_per_hour) || 0,
+                                      baseCompRate: Number.isFinite(effectiveRate) ? effectiveRate : 1,
+                                      occupancyPct,
+                                      rules: yieldRules,
+                                      timezone: timeZone || 'America/Chicago',
+                                      gameType: sessionTable?.game_type || null,
+                                  });
+                                  if (yieldEval.is_yield_active && Number(yieldEval.comp_multiplier) > 1) {
+                                      activeCompMultiplier = Number(yieldEval.comp_multiplier);
+                                  }
+                              } catch (yieldErr) {
+                                  console.warn('[dealer/player-unseat] yield comp multiplier warning:', yieldErr?.message || yieldErr);
+                              }
+                          }
                           const alreadyAwardedLegacy = await hasLegacySessionAutoComp(getSupabase(), session);
                           if (!alreadyAwardedLegacy) {
-                              compEarned = seatAward.amount;
+                              compEarned = activeCompMultiplier > 1
+                                  ? Math.round(seatAward.amount * activeCompMultiplier * 100) / 100
+                                  : seatAward.amount;
                               if (compEarned > 0) {
+                                  const baseReason = hourlyRate ? hourlyRate.reason : `Auto comp: ${elapsedMinutes} min play`;
+                                  const finalReason = activeCompMultiplier > 1
+                                      ? `${baseReason} (${activeCompMultiplier}x Yield Comps)`
+                                      : baseReason;
                                   const { data: compResult, error: compRpcErr } = await getSupabase()
                                       .rpc('commander_txn_award_comp', {
                                           p_member_id: session.member_id,
@@ -370,7 +416,7 @@ export default async function handler(req, res) {
                                           p_earned_delta: compEarned,
                                           p_redeemed_delta: 0,
                                           p_type: 'auto_hourly',
-                                          p_reason: hourlyRate ? hourlyRate.reason : `Auto comp: ${elapsedMinutes} min play`,
+                                          p_reason: finalReason,
                                           p_comp_category: 'auto_hourly',
                                           ...(hourlyRate ? { p_notes: `rate:${hourlyRate.rate.id}` } : {}),
                                           p_idempotency_key: `auto-comp:${session.id}`
@@ -412,6 +458,24 @@ export default async function handler(req, res) {
               }), 'dealer/player-unseat:commander_seats.update', { venueId: session.venue_id });
           } catch (e) {
               console.warn('Seat clear failed (non-fatal):', e.message);
+          }
+
+          // Automated 2-Hour Rathole Departure Lock when cash session ends with chips > 0 (Phase 4 - P4-08)
+          const explicitDepartCents = Number(body.departing_stack_cents);
+          const departedChipsCents = Number.isFinite(explicitDepartCents) && explicitDepartCents > 0
+              ? Math.round(explicitDepartCents)
+              : (Number(session.current_chips) > 0 ? Math.round(Number(session.current_chips) * 100) : 0);
+          if (!isTournamentSession && departedChipsCents > 0 && (session.member_id || session.player_id)) {
+              await recordDepartureRatholeLock(getSupabase(), {
+                  venueId: session.venue_id,
+                  playerId: session.player_id || null,
+                  memberId: session.member_id || null,
+                  playerName: session.player_name || 'Player',
+                  gameType: body.game_type || '',
+                  stakes: body.stakes || '',
+                  departedChipsCents,
+                  tableNumber: session.table_number,
+              });
           }
 
           broadcastTableSync({

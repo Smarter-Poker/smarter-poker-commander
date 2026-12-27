@@ -8,7 +8,7 @@
  * FIFO waitlist seat-lock protection (`bypass_public_fifo_waitlist: true`).
  */
 import { useState, useEffect, useCallback } from 'react';
-import { Users, ChevronDown, ChevronUp, ShieldCheck, UserPlus, Lock } from 'lucide-react';
+import { Users, ChevronDown, ChevronUp, ShieldCheck, UserPlus, Lock, Copy, Check, CheckCircle2 } from 'lucide-react';
 import { SatinPanel, SatinButton, SatinChip } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
@@ -18,6 +18,8 @@ export default function FeatureLineupBuilderPanel({ venueId, onNotify }) {
   const [busy, setBusy] = useState(false);
   const [lineups, setLineups] = useState([]);
   const [selectedLineupId, setSelectedLineupId] = useState('');
+  const [mintedRsvpTokens, setMintedRsvpTokens] = useState({});
+  const [copiedSeatId, setCopiedSeatId] = useState('');
 
   // Create lineup form state
   const [title, setTitle] = useState('Friday Night Streamed Feature Game');
@@ -45,6 +47,16 @@ export default function FeatureLineupBuilderPanel({ venueId, onNotify }) {
       if (res.ok && json?.success) {
         const list = asArray(apiData(json).lineups);
         setLineups(list);
+        setMintedRsvpTokens((prev) => {
+          const merged = { ...prev };
+          for (const l of list) {
+            const tokMap = asObject(l?.rsvp_tokens);
+            for (const [seatId, tok] of Object.entries(tokMap)) {
+              if (tok) merged[`${l.id}:${seatId}`] = String(tok);
+            }
+          }
+          return merged;
+        });
         setSelectedLineupId((prev) => (prev && list.some((l) => l.id === prev) ? prev : (list[0]?.id || '')));
       }
     } catch { /* silent */ }
@@ -113,6 +125,13 @@ export default function FeatureLineupBuilderPanel({ venueId, onNotify }) {
         report('error', json?.error?.message || json?.error || 'Player Commitment Rejected');
         return;
       }
+      const d = asObject(apiData(json));
+      if (d.seat_entry_id && d.rsvp_token) {
+        setMintedRsvpTokens((prev) => ({
+          ...prev,
+          [`${selectedLineupId}:${d.seat_entry_id}`]: String(d.rsvp_token),
+        }));
+      }
       setPlayerName('');
       report('success', 'Player Added With Signed RSVP Token');
       await loadLineups();
@@ -155,6 +174,54 @@ export default function FeatureLineupBuilderPanel({ venueId, onNotify }) {
       report('error', 'Network Error Updating RSVP');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleSetLineupStatus = async (lineupId, nextStatus) => {
+    if (!venueId || !lineupId || busy) return;
+    setBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/streaming/feature-lineups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'set_status',
+          lineup_id: lineupId,
+          status: nextStatus,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        report('error', json?.error?.message || json?.error || 'Could Not Update Feature Lineup Status');
+        return;
+      }
+      report('success', `Feature Lineup Status Updated To ${String(nextStatus).toUpperCase()}`);
+      await loadLineups();
+    } catch {
+      report('error', 'Network Error Updating Lineup Status');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopyVipRsvpLink = async (lineupId, seatEntryId) => {
+    const token = mintedRsvpTokens[`${lineupId}:${seatEntryId}`] || '';
+    const base = typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://commander.smarter.poker';
+    const rsvpUrl = `${base}/hub/commander/vip-rsvp?lineup_id=${encodeURIComponent(lineupId)}&seat_entry_id=${encodeURIComponent(seatEntryId)}${token ? `&token=${encodeURIComponent(token)}` : ''}`;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(rsvpUrl);
+        setCopiedSeatId(seatEntryId);
+        setTimeout(() => setCopiedSeatId(''), 2000);
+        report('success', 'Signed VIP RSVP Link Copied To Clipboard');
+      } else {
+        report('error', 'Clipboard Unavailable In This Browser');
+      }
+    } catch {
+      report('error', 'Could Not Copy VIP RSVP Link');
     }
   };
 
@@ -324,12 +391,45 @@ export default function FeatureLineupBuilderPanel({ venueId, onNotify }) {
             <SatinPanel depth="inset" className="p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-bold text-[#F2F7FF]">
-                  {activeLineup.title} · Min ${(asNumber(activeLineup.min_buyin_cents, 0) / 100).toLocaleString()} · {activeLineup.min_hours_commitment}h Commitment
+                  {activeLineup.title} · Min ${(asNumber(activeLineup.min_buyin_cents, 0) / 100).toLocaleString()} · {activeLineup.min_hours_commitment}h Commitment · Status: {String(activeLineup.status || 'curating').toUpperCase()}
                 </div>
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#102238] border border-[#0C55C0] text-[#F2F7FF]">
-                  <Lock className="w-3 h-3" />
-                  Public FIFO Waitlist Seat-Locked ({asNumber(seatLock.filled_main_seats, 0)}/{asNumber(seatLock.max_main_seats, 8)} Main · {asNumber(seatLock.standby_alternate_count, 0)} Standby)
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#102238] border border-[#0C55C0] text-[#F2F7FF]">
+                    <Lock className="w-3 h-3" />
+                    Public FIFO Waitlist Seat-Locked ({asNumber(seatLock.filled_main_seats, 0)}/{asNumber(seatLock.max_main_seats, 8)} Main · {asNumber(seatLock.standby_alternate_count, 0)} Standby)
+                  </span>
+                  {activeLineup.status !== 'completed' && activeLineup.status !== 'cancelled' && (
+                    <>
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() =>
+                          handleSetLineupStatus(
+                            activeLineup.id,
+                            activeLineup.status === 'locked' ? 'live' : 'locked',
+                          )
+                        }
+                        data-testid="lock-activate-lineup-btn"
+                        className="min-h-[44px] px-3 text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        Lock &amp; Activate Lineup
+                      </SatinButton>
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => handleSetLineupStatus(activeLineup.id, 'completed')}
+                        data-testid="complete-lineup-btn"
+                        className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Complete Lineup
+                      </SatinButton>
+                    </>
+                  )}
+                </div>
               </div>
 
               {roster.length === 0 ? (
@@ -353,6 +453,20 @@ export default function FeatureLineupBuilderPanel({ venueId, onNotify }) {
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => handleCopyVipRsvpLink(activeLineup.id, entry.seat_entry_id)}
+                          data-testid={`copy-vip-rsvp-${entry.seat_entry_id}`}
+                          className="min-h-[44px] px-2.5 text-[11px] font-semibold flex items-center gap-1"
+                        >
+                          {copiedSeatId === entry.seat_entry_id ? (
+                            <Check className="w-3 h-3" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          {copiedSeatId === entry.seat_entry_id ? 'Copied RSVP Link' : 'Copy VIP RSVP Link'}
+                        </SatinButton>
                         <SatinChip
                           selected={entry.rsvp_status === 'confirmed'}
                           onClick={() => handleRsvpUpdate(activeLineup.id, entry.seat_entry_id, 'confirmed')}

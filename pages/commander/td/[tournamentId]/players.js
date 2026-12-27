@@ -76,6 +76,10 @@ const Wave4TdOperationsPanels = dynamic(
   () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
   { ssr: false }
 );
+const TournamentStakingPanel = dynamic(
+  () => import('../../../../src/components/commander/td/TournamentStakingPanel'),
+  { ssr: false }
+);
 
 const WINDOW_CHUNK_SIZE = 80;
 const WINDOW_ACTIVATION_THRESHOLD = 100;
@@ -1613,6 +1617,12 @@ export default function TDPlayers() {
         )}
 
         <AddOnBoard tournament={floor?.tournament} entries={allPlayers} />
+
+        <TournamentStakingPanel
+          tournamentId={tournamentId}
+          entries={allPlayers}
+          onNotify={setToast}
+        />
 
         {/* Player List */}
         <div className={styles.roster}>

@@ -28,6 +28,8 @@ import {
   broadcastTableSync,
 } from '../../../../../src/lib/commander/tableTabletAuth';
 import { awardCashSessionToHybridLeagues } from '../../../../../src/lib/commander/leaguePhase7';
+import { resolveEffectiveSeatRateAndComps } from '../../../../../src/lib/commander/yieldPricingEngine';
+import { fetchVenueBusinessContext } from '../../../../../src/lib/commander/venueTimeZone';
 
 const SYNTHETIC_SESSION_ID_RE = /^(?:seat-\d+-\d+|tournament-.+)$/i;
 
@@ -149,7 +151,7 @@ export default async function handler(req, res) {
         try {
           const { data: venueSettings, error: venueSettingsErr } = await getSupabase()
             .from('commander_venue_settings')
-            .select('auto_comp_rate')
+            .select('auto_comp_rate, yield_pricing_rules')
             .eq('venue_id', session.venue_id)
             .maybeSingle();
           if (venueSettingsErr) console.error('[dealer/sessions/end] venue settings lookup failed:', venueSettingsErr.message || venueSettingsErr);
@@ -165,11 +167,55 @@ export default async function handler(req, res) {
           const seatAward = chooseSeatAward(rateComps, rate, elapsedMinutes);
           const hourlyRate = seatAward.hourlyRate;
           if (seatAward.amount > 0) {
+            let activeCompMultiplier = 1;
+            const yieldRules = Array.isArray(venueSettings?.yield_pricing_rules) ? venueSettings.yield_pricing_rules : [];
+            if (yieldRules.length > 0) {
+              try {
+                const [{ timeZone }, { data: cashTablesRows, error: cashTablesErr }] = await Promise.all([
+                  fetchVenueBusinessContext(getSupabase(), session.venue_id),
+                  getSupabase()
+                    .from('commander_tables')
+                    .select('table_number, status, mode, game_type')
+                    .eq('venue_id', session.venue_id)
+                    .limit(500),
+                ]);
+                if (cashTablesErr) {
+                  console.warn('[dealer/sessions/end] yield tables warning:', cashTablesErr.message || cashTablesErr);
+                }
+                const cashTables = (Array.isArray(cashTablesRows) ? cashTablesRows : []).filter(
+                  (t) => t && String(t.mode || 'cash').toLowerCase() !== 'tournament' && String(t.status || '').toLowerCase() !== 'maintenance',
+                );
+                const activeTables = cashTables.filter((t) => String(t.status || '').toLowerCase() === 'in_use');
+                const occupancyPct = cashTables.length > 0
+                  ? Math.round((activeTables.length / cashTables.length) * 1000) / 10
+                  : 0;
+                const sessionTable = cashTables.find((t) => Number(t.table_number) === Number(session.table_number)) || null;
+                const yieldEval = resolveEffectiveSeatRateAndComps({
+                  baseHourlyRate: Number(session.rate_per_hour) || 0,
+                  baseCompRate: Number.isFinite(rate) ? rate : 1,
+                  occupancyPct,
+                  rules: yieldRules,
+                  timezone: timeZone || 'America/Chicago',
+                  gameType: sessionTable?.game_type || null,
+                });
+                if (yieldEval.is_yield_active && Number(yieldEval.comp_multiplier) > 1) {
+                  activeCompMultiplier = Number(yieldEval.comp_multiplier);
+                }
+              } catch (yieldErr) {
+                console.warn('[dealer/sessions/end] yield comp multiplier warning:', yieldErr?.message || yieldErr);
+              }
+            }
             const alreadyAwardedLegacy = await hasLegacySessionAutoComp(getSupabase(), session);
             if (!alreadyAwardedLegacy) {
-              compEarned = seatAward.amount;
+              compEarned = activeCompMultiplier > 1
+                ? Math.round(seatAward.amount * activeCompMultiplier * 100) / 100
+                : seatAward.amount;
 
               if (compEarned > 0) {
+                const baseReason = hourlyRate ? hourlyRate.reason : `Auto comp: ${elapsedMinutes} min × $${rate}/hr`;
+                const finalReason = activeCompMultiplier > 1
+                  ? `${baseReason} (${activeCompMultiplier}x Yield Comps)`
+                  : baseReason;
                 const { data: compResult, error: compRpcErr } = await getSupabase()
                   .rpc('commander_txn_award_comp', {
                     p_member_id: session.member_id,
@@ -180,7 +226,7 @@ export default async function handler(req, res) {
                     p_earned_delta: compEarned,
                     p_redeemed_delta: 0,
                     p_type: 'auto_hourly',
-                    p_reason: hourlyRate ? hourlyRate.reason : `Auto comp: ${elapsedMinutes} min × $${rate}/hr`,
+                    p_reason: finalReason,
                     p_comp_category: 'auto_hourly',
                     ...(hourlyRate ? { p_notes: `rate:${hourlyRate.rate.id}` } : {}),
                     p_idempotency_key: `auto-comp:${id}`

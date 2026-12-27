@@ -282,7 +282,7 @@ export async function notifyClubAnnouncement(userIds, clubName, message) {
 export async function notifyJackpotBounty(userIds, clubName, tournamentName, winnerName, amount, tierLabel) {
   return sendPushNotification({
     externalUserIds: userIds,
-    title: `🎰 ${tierLabel} Bounty in ${clubName}!`,
+    title: `${tierLabel} Bounty In ${clubName}!`,
     message: `${winnerName} just pulled a ${amount.toLocaleString()} chip Mystery Bounty in ${tournamentName}!`,
     url: '/hub/club-arena',
     data: { type: 'jackpot_bounty', amount }

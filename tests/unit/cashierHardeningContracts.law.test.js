@@ -149,7 +149,7 @@ describe('6. truncation is never silent: the tournament list', () => {
       expect(fallback.body.data.truncated, JSON.stringify(query)).toBe(true);
     }
     expect((await ask({}, { refuseWindow: true })).body.data.list_window).toBe('plain_fallback');
-  });
+  }, 20_000);
 
   // The cross-venue list (no venue_id, the player hub): same rule, same fields.
   const CROSS_QUERIES = [

@@ -26,6 +26,11 @@ import { resolveAnonKey, SUPABASE_URL_FALLBACK } from '../../../src/lib/supabase
 import { readCashWaitlistContext } from '../../../src/lib/commander/cashWaitlistAdmission';
 import { GAME_IN_PLAY_MESSAGE, isNameLockRefusal, planEntryGameChange } from '../../../src/lib/commander/waitlistNameLock';
 import { floorErrorMessage } from '../../../src/lib/commander/floorErrorMessage';
+import {
+  computeWaitlistEta,
+  normalizeEtaGameType,
+  normalizeEtaStakes,
+} from '../../../src/lib/commander/waitlistEtaEngine';
 
 let _supabase = null;
 function getSupabase() {
@@ -158,11 +163,75 @@ export default async function handler(req, res) {
         // read "~60 Min". Re-estimate from the live place in line with the
         // same room pace the join used (QA 2026-12-07).
         let liveEstimate = null;
+        let etaBand = null;
         if (queuePosition) {
           try {
             const pace = await venueMinutesPerPosition(getSupabase(), data.venue_id, { gameType: data.game_type });
             liveEstimate = estimateWaitMinutes(queuePosition, pace);
           } catch { liveEstimate = null; }
+
+          // Empirical Bayesian Seat-Turnover Confidence-Interval ETA (~X-Y min, Phase 4 - P4-13)
+          if (data.venue_id) {
+            try {
+              const sinceIso = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
+              const [gamesRes, sessionsRes] = await Promise.all([
+                Promise.resolve(
+                  getSupabase()
+                    .from('commander_games')
+                    .select('id, game_type, stakes, status, current_players, max_players')
+                    .eq('venue_id', data.venue_id)
+                    .in('status', ['running', 'waiting'])
+                    .limit(200),
+                ).catch((err) => ({ data: [], error: err })),
+                Promise.resolve(
+                  getSupabase()
+                    .from('commander_table_sessions')
+                    .select('id, started_at, ended_at, duration_minutes, status')
+                    .eq('venue_id', data.venue_id)
+                    .gte('started_at', sinceIso)
+                    .limit(300),
+                ).catch((err) => ({ data: [], error: err })),
+              ]);
+              if (gamesRes?.error) {
+                console.warn('[waitlist/[id]] games ETA lookup warning:', gamesRes.error.message || gamesRes.error);
+              }
+              if (sessionsRes?.error) {
+                console.warn('[waitlist/[id]] sessions ETA lookup warning:', sessionsRes.error.message || sessionsRes.error);
+              }
+              const targetCat = normalizeEtaGameType(data.game_type);
+              const targetStakes = normalizeEtaStakes(data.stakes);
+              let activeTableCount = 0;
+              let openSeatsNow = 0;
+              for (const g of Array.isArray(gamesRes?.data) ? gamesRes.data : []) {
+                if (!g || String(g.status || '').toLowerCase() !== 'running') continue;
+                if (normalizeEtaGameType(g.game_type) !== targetCat) continue;
+                if (targetStakes && g.stakes && normalizeEtaStakes(g.stakes) !== targetStakes) continue;
+                activeTableCount += 1;
+                const maxP = Number(g.max_players) || 9;
+                const curP = Number(g.current_players) || 0;
+                openSeatsNow += Math.max(0, maxP - curP);
+              }
+              const completedSessions = (Array.isArray(sessionsRes?.data) ? sessionsRes.data : []).filter(
+                (s) => s && (Boolean(s.ended_at) || ['ended', 'completed'].includes(String(s.status || '').toLowerCase())),
+              );
+              etaBand = computeWaitlistEta({
+                queuePosition,
+                activeTableCount,
+                completedSessions,
+                gameType: data.game_type || 'NLH',
+                stakes: data.stakes || '',
+                openSeatsNow,
+              });
+            } catch {
+              etaBand = computeWaitlistEta({
+                queuePosition,
+                activeTableCount: 1,
+                completedSessions: [],
+                gameType: data.game_type || 'NLH',
+                stakes: data.stakes || '',
+              });
+            }
+          }
         }
         if (liveEstimate !== null) data.estimated_wait_minutes = liveEstimate;
 
@@ -205,7 +274,7 @@ export default async function handler(req, res) {
         if (isVenueStaff) {
           return res.status(200).json({
             success: true,
-            data: { ...data, ...nextStep, call_timeout: callTimeoutMinutes },
+            data: { ...data, ...nextStep, call_timeout: callTimeoutMinutes, eta_band: etaBand },
             queue_position: queuePosition
           });
         }
@@ -214,7 +283,7 @@ export default async function handler(req, res) {
           const { notes: _staffNotes, ...playerOwnData } = data;
           return res.status(200).json({
             success: true,
-            data: { ...playerOwnData, ...nextStep, call_timeout: callTimeoutMinutes },
+            data: { ...playerOwnData, ...nextStep, call_timeout: callTimeoutMinutes, eta_band: etaBand },
             queue_position: queuePosition
           });
         }
@@ -240,6 +309,7 @@ export default async function handler(req, res) {
             seated_at: data.seated_at,
             last_called_at: data.last_called_at || data.last_called,
             estimated_wait_minutes: data.estimated_wait_minutes,
+            eta_band: etaBand,
             call_timeout: callTimeoutMinutes,
             call_expires_at: data.call_expires_at || null,
             arrival_extension_used: Boolean(data.arrival_extension_used),

@@ -132,7 +132,7 @@ export default async function handler(req, res) {
     }
 
     if (action === 'trigger_splash_pot') {
-      const [tablesRes, sessionsRes] = await Promise.all([
+      const [tablesRes, sessionsRes, tableSeatsRes, gamesRes] = await Promise.all([
         sb
           .from('commander_tables')
           .select('id, table_number, game_type, stakes, mode, status')
@@ -146,32 +146,114 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .in('status', ['active', 'meal_break', 'paused'])
           .limit(1000),
+        Promise.resolve(
+          sb
+            .from('commander_table_seats')
+            .select('table_number, seat_number, player_name, status')
+            .eq('venue_id', venueId)
+            .eq('status', 'occupied')
+            .limit(1000),
+        ).catch((err) => ({ data: [], error: err })),
+        Promise.resolve(
+          sb
+            .from('commander_games')
+            .select('id, table_id, game_type, stakes, status')
+            .eq('venue_id', venueId)
+            .in('status', ['running', 'waiting'])
+            .limit(500),
+        ).catch((err) => ({ data: [], error: err })),
       ]);
 
       if (tablesRes.error) throw tablesRes.error;
       if (sessionsRes.error) throw sessionsRes.error;
-
-      const sessionsByTable = new Map();
-      for (const sess of Array.isArray(sessionsRes.data) ? sessionsRes.data : []) {
-        const key = Number(sess.table_number);
-        if (!sessionsByTable.has(key)) sessionsByTable.set(key, []);
-        sessionsByTable.get(key).push({
-          seat_number: Number(sess.seat_number),
-          player_name: sess.player_name || null,
-          status: 'occupied',
-        });
+      if (tableSeatsRes?.error) {
+        console.warn('[api/games/bomb-pot-cadence] commander_table_seats warning:', tableSeatsRes.error.message || tableSeatsRes.error);
+      }
+      if (gamesRes?.error) {
+        console.warn('[api/games/bomb-pot-cadence] commander_games warning:', gamesRes.error.message || gamesRes.error);
       }
 
-      const activeTables = (Array.isArray(tablesRes.data) ? tablesRes.data : [])
-        .filter((t) => String(t.mode || 'cash').toLowerCase() !== 'tournament')
-        .map((t) => ({
+      const cashTableRows = (Array.isArray(tablesRes.data) ? tablesRes.data : []).filter(
+        (t) => t && String(t.mode || 'cash').toLowerCase() !== 'tournament',
+      );
+      const tableById = new Map(cashTableRows.map((t) => [String(t.id), t]));
+      const activeGames = (!gamesRes?.error && Array.isArray(gamesRes?.data)) ? gamesRes.data : [];
+      const gameTableMap = new Map();
+      const activeGameIds = [];
+      for (const g of activeGames) {
+        if (!g?.id || !g?.table_id) continue;
+        const tbl = tableById.get(String(g.table_id));
+        if (tbl && Number.isInteger(Number(tbl.table_number))) {
+          gameTableMap.set(String(g.id), Number(tbl.table_number));
+          activeGameIds.push(g.id);
+        }
+      }
+
+      let gameSeatRows = [];
+      if (activeGameIds.length > 0) {
+        try {
+          const { data: gSeats, error: gSeatsErr } = await sb
+            .from('commander_seats')
+            .select('game_id, seat_number, player_name, status')
+            .in('game_id', activeGameIds)
+            .eq('status', 'occupied')
+            .limit(1000);
+          if (gSeatsErr) {
+            console.warn('[api/games/bomb-pot-cadence] commander_seats warning:', gSeatsErr.message || gSeatsErr);
+          } else if (Array.isArray(gSeats)) {
+            gameSeatRows = gSeats;
+          }
+        } catch (gSeatEx) {
+          console.warn('[api/games/bomb-pot-cadence] commander_seats exception:', gSeatEx?.message || gSeatEx);
+        }
+      }
+
+      // Union occupied cash seats across commander_table_sessions, commander_table_seats, AND commander_seats
+      // strictly deduplicated by (table_number, seat_number).
+      const seatUnionByTable = new Map();
+      const addSeatCandidate = (rawTableNum, rawSeatNum, rawPlayerName) => {
+        const tNum = Number(rawTableNum);
+        const sNum = Number(rawSeatNum);
+        if (!Number.isInteger(tNum) || tNum <= 0 || !Number.isInteger(sNum) || sNum <= 0) return;
+        if (!seatUnionByTable.has(tNum)) seatUnionByTable.set(tNum, new Map());
+        const tableSeatMap = seatUnionByTable.get(tNum);
+        const existing = tableSeatMap.get(sNum);
+        const cleanName = rawPlayerName ? String(rawPlayerName).trim() : null;
+        if (!existing || (!existing.player_name && cleanName)) {
+          tableSeatMap.set(sNum, {
+            seat_number: sNum,
+            player_name: cleanName || existing?.player_name || null,
+            status: 'occupied',
+          });
+        }
+      };
+
+      for (const sess of Array.isArray(sessionsRes.data) ? sessionsRes.data : []) {
+        addSeatCandidate(sess?.table_number, sess?.seat_number, sess?.player_name);
+      }
+      for (const ts of (!tableSeatsRes?.error && Array.isArray(tableSeatsRes?.data)) ? tableSeatsRes.data : []) {
+        addSeatCandidate(ts?.table_number, ts?.seat_number, ts?.player_name);
+      }
+      for (const gs of gameSeatRows) {
+        const mappedTableNum = gameTableMap.get(String(gs?.game_id));
+        if (mappedTableNum) {
+          addSeatCandidate(mappedTableNum, gs?.seat_number, gs?.player_name);
+        }
+      }
+
+      const activeTables = cashTableRows.map((t) => {
+        const tNum = Number(t.table_number);
+        const seatMap = seatUnionByTable.get(tNum);
+        return {
           id: t.id,
-          table_number: Number(t.table_number),
+          table_number: tNum,
           game_type: t.game_type,
           stakes: t.stakes,
-          seats: sessionsByTable.get(Number(t.table_number)) || [],
-        }));
+          seats: seatMap ? Array.from(seatMap.values()) : [],
+        };
+      });
 
+      const splashAmountDollars = Math.max(1, Number(body.splash_amount_dollars) || 100);
       const roundKey = String(body.round_key || `${venueId}:${Date.now()}`).trim();
       const seedSecret =
         process.env.COMMANDER_STAFF_SESSION_SECRET
@@ -183,12 +265,46 @@ export default async function handler(req, res) {
         roundKey,
       });
 
+      const triggeredAt = new Date().toISOString();
+      const persistedDraw = {
+        ...draw,
+        splash_amount_dollars: splashAmountDollars,
+        triggered_at: triggeredAt,
+      };
+      const existingRawBombCfg =
+        settingsRow?.bomb_pot_config && typeof settingsRow.bomb_pot_config === 'object'
+          ? settingsRow.bomb_pot_config
+          : currentConfig;
+      try {
+        const { error: persistErr } = await sb
+          .from('commander_venue_settings')
+          .upsert(
+            {
+              venue_id: venueId,
+              bomb_pot_config: {
+                ...existingRawBombCfg,
+                last_splash_pot_draw: persistedDraw,
+              },
+              updated_at: triggeredAt,
+              updated_by: staff.id || null,
+            },
+            { onConflict: 'venue_id' },
+          );
+        if (persistErr) {
+          console.warn('[api/games/bomb-pot-cadence] splash draw persist warning:', persistErr.message || persistErr);
+        } else {
+          clearVenueSettingsCache(venueId);
+        }
+      } catch (persistEx) {
+        console.warn('[api/games/bomb-pot-cadence] splash draw persist exception:', persistEx?.message || persistEx);
+      }
+
       return res.status(200).json({
         success: true,
         data: {
           venue_id: venueId,
-          splash_amount_dollars: Math.max(1, Number(body.splash_amount_dollars) || 100),
-          draw,
+          splash_amount_dollars: splashAmountDollars,
+          draw: persistedDraw,
         },
       });
     }

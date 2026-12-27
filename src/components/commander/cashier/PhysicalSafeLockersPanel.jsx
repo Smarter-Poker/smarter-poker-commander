@@ -1,6 +1,6 @@
 /**
  * Physical Numbered Safe-Deposit / Chip Lockers (`Box #1` - `Box #200`)
- * Dual-Key Custody & Monthly Rental Billing Panel (Phase 3 - Item #5)
+ * Dual-Key Custody & Monthly Rental Billing Panel (Phase 3 - Item #5 / P4-04)
  */
 import { useState, useEffect, useCallback } from 'react';
 import {
@@ -11,6 +11,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
+  Search,
+  Users,
 } from 'lucide-react';
 import { SatinPanel, SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -39,11 +41,19 @@ export default function PhysicalSafeLockersPanel({ venueId }) {
   // Selected locker action form
   const [activeLocker, setActiveLocker] = useState(null);
   const [memberIdInput, setMemberIdInput] = useState('');
+  const [memberSearchQuery, setMemberSearchQuery] = useState('');
+  const [memberResults, setMemberResults] = useState([]);
+  const [memberSearching, setMemberSearching] = useState(false);
+  const [selectedMemberLabel, setSelectedMemberLabel] = useState('');
+
   const [witnessStaffIdInput, setWitnessStaffIdInput] = useState('');
+  const [witnessOptions, setWitnessOptions] = useState([]);
   const [patronQrVerified, setPatronQrVerified] = useState(true);
   const [patronIdVerified, setPatronIdVerified] = useState(true);
 
-  const isManager = hasRole(getStaffData(), MANAGER_ROLES);
+  const currentStaff = getStaffData();
+  const currentStaffId = String(currentStaff?.id || '');
+  const isManager = hasRole(currentStaff, MANAGER_ROLES);
 
   const loadLockers = useCallback(async (signal = undefined) => {
     if (!venueId || String(venueId) === 'practice') return;
@@ -69,11 +79,65 @@ export default function PhysicalSafeLockersPanel({ venueId }) {
     }
   }, [venueId]);
 
+  const loadWitnessStaff = useCallback(async (signal = undefined) => {
+    if (!venueId || String(venueId) === 'practice') return;
+    try {
+      const res = await commanderFetch(
+        `/api/commander/staff?venue_id=${encodeURIComponent(venueId)}`,
+        signal ? { signal } : {}
+      );
+      const json = await readJson(res);
+      if (signal?.aborted || apiFailed(res, json)) return;
+      const payload = apiData(json);
+      const list = Array.isArray(json?.data)
+        ? json.data
+        : asArray(payload.staff).length > 0
+          ? asArray(payload.staff)
+          : asArray(json?.staff);
+      const eligible = list.filter(
+        (s) => s && s.id && s.is_active !== false && String(s.id) !== currentStaffId
+      );
+      setWitnessOptions(eligible);
+    } catch {
+      // Optional witness picker falls back to direct UUID entry
+    }
+  }, [venueId, currentStaffId]);
+
   useEffect(() => {
     const ctrl = new AbortController();
     loadLockers(ctrl.signal);
+    loadWitnessStaff(ctrl.signal);
     return () => ctrl.abort();
-  }, [loadLockers]);
+  }, [loadLockers, loadWitnessStaff]);
+
+  const handleSearchMembers = async (e) => {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    const q = memberSearchQuery.trim();
+    if (!q || !venueId || String(venueId) === 'practice' || memberSearching) return;
+    setMemberSearching(true);
+    setErrorMsg('');
+    try {
+      const res = await commanderFetch(
+        `/api/commander/members?venue_id=${encodeURIComponent(venueId)}&search=${encodeURIComponent(q)}&limit=8`
+      );
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setErrorMsg(apiError(res, json, 'Search Venue Members'));
+        return;
+      }
+      const payload = apiData(json);
+      const rows = Array.isArray(json?.data)
+        ? json.data
+        : asArray(payload.members).length > 0
+          ? asArray(payload.members)
+          : asArray(json?.members);
+      setMemberResults(rows.filter((m) => m && m.id));
+    } catch {
+      setErrorMsg('Network Error Searching Venue Members');
+    } finally {
+      setMemberSearching(false);
+    }
+  };
 
   const runAction = async (payload, okNotice) => {
     if (busyAction) return;
@@ -94,6 +158,9 @@ export default function PhysicalSafeLockersPanel({ venueId }) {
       setStatusMsg(okNotice);
       setActiveLocker(null);
       setMemberIdInput('');
+      setMemberSearchQuery('');
+      setMemberResults([]);
+      setSelectedMemberLabel('');
       setWitnessStaffIdInput('');
       setShowProvision(false);
       await loadLockers();
@@ -275,7 +342,12 @@ export default function PhysicalSafeLockersPanel({ venueId }) {
               <SatinButton
                 variant="secondary"
                 size="sm"
-                onClick={() => setActiveLocker(activeLocker?.id === l.id ? null : l)}
+                onClick={() => {
+                  const next = activeLocker?.id === l.id ? null : l;
+                  setActiveLocker(next);
+                  setMemberResults([]);
+                  setSelectedMemberLabel('');
+                }}
                 className="w-full min-h-[44px] px-3 text-xs font-semibold flex items-center justify-center gap-1.5"
               >
                 <KeyRound className="w-3.5 h-3.5" />
@@ -292,40 +364,114 @@ export default function PhysicalSafeLockersPanel({ venueId }) {
             {activeLocker.locker_number} Custody Controls ({activeLocker.status})
           </div>
           {activeLocker.status === 'available' ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                value={memberIdInput}
-                onChange={(e) => setMemberIdInput(e.target.value)}
-                placeholder="Member UUID To Assign..."
-                aria-label="Member UUID To Assign"
-                className="flex-1 min-w-[220px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#1E3A5F] text-[#F2F7FF]"
-              />
-              <SatinButton
-                variant="primary"
-                size="sm"
-                disabled={!memberIdInput.trim() || busyAction}
-                onClick={() =>
-                  runAction(
-                    { action: 'assign', locker_id: activeLocker.id, member_id: memberIdInput.trim() },
-                    `Assigned ${activeLocker.locker_number}`
-                  )
-                }
-                className="min-h-[44px] px-4 text-xs font-semibold"
-              >
-                Assign Locker
-              </SatinButton>
+            <div className="space-y-2.5">
+              <form onSubmit={handleSearchMembers} className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={memberSearchQuery}
+                  onChange={(e) => setMemberSearchQuery(e.target.value)}
+                  placeholder="Search Venue Member By Name, Card #, Or Phone..."
+                  aria-label="Search Venue Member To Assign"
+                  className="flex-1 min-w-[220px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#1E3A5F] text-[#F2F7FF]"
+                />
+                <SatinButton
+                  type="submit"
+                  variant="secondary"
+                  size="sm"
+                  disabled={!memberSearchQuery.trim() || memberSearching}
+                  className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  {memberSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                  Find Member
+                </SatinButton>
+              </form>
+
+              {memberResults.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {memberResults.map((m) => {
+                    const label = `${m.first_name || ''} ${m.last_name || ''}`.trim() || m.member_number || 'Member';
+                    const isPicked = memberIdInput === String(m.id);
+                    return (
+                      <SatinButton
+                        key={m.id}
+                        variant={isPicked ? 'primary' : 'secondary'}
+                        size="sm"
+                        onClick={() => {
+                          setMemberIdInput(String(m.id));
+                          setSelectedMemberLabel(`${label}${m.member_number ? ` (#${m.member_number})` : ''}`);
+                        }}
+                        className="min-h-[44px] px-3 text-xs font-semibold flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 shrink-0" />
+                          {label}
+                        </span>
+                        {m.member_number && <span className="font-mono text-[#BDD0E2]">#{m.member_number}</span>}
+                      </SatinButton>
+                    );
+                  })}
+                </div>
+              )}
+
+              {selectedMemberLabel && (
+                <div className="text-[#BDD0E2]">
+                  Selected Patron: <strong className="text-[#F2F7FF]">{selectedMemberLabel}</strong>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={memberIdInput}
+                  onChange={(e) => {
+                    setMemberIdInput(e.target.value);
+                    setSelectedMemberLabel('');
+                  }}
+                  placeholder="Selected Or Direct Member UUID..."
+                  aria-label="Member UUID To Assign"
+                  className="flex-1 min-w-[220px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#1E3A5F] text-[#F2F7FF] font-mono"
+                />
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  disabled={!memberIdInput.trim() || busyAction}
+                  onClick={() =>
+                    runAction(
+                      { action: 'assign', locker_id: activeLocker.id, member_id: memberIdInput.trim() },
+                      `Assigned ${activeLocker.locker_number}`
+                    )
+                  }
+                  className="min-h-[44px] px-4 text-xs font-semibold"
+                >
+                  Assign Locker
+                </SatinButton>
+              </div>
             </div>
           ) : (
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center gap-2">
+                {witnessOptions.length > 0 && (
+                  <select
+                    value={witnessOptions.some((w) => String(w.id) === witnessStaffIdInput) ? witnessStaffIdInput : ''}
+                    onChange={(e) => setWitnessStaffIdInput(e.target.value)}
+                    aria-label="Select Dual-Key Witness Staff"
+                    className="min-h-[44px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#1E3A5F] text-[#F2F7FF]"
+                  >
+                    <option value="">Pick 2nd Witness From Venue Staff...</option>
+                    {witnessOptions.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.display_name || w.name || 'Staff'} ({String(w.role || 'staff').toUpperCase()})
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <input
                   type="text"
                   value={witnessStaffIdInput}
                   onChange={(e) => setWitnessStaffIdInput(e.target.value)}
-                  placeholder="Optional 2nd Witness Staff UUID..."
+                  placeholder="Or Direct 2nd Witness Staff UUID..."
                   aria-label="Witness Staff UUID"
-                  className="flex-1 min-w-[200px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#1E3A5F] text-[#F2F7FF]"
+                  className="flex-1 min-w-[200px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#1E3A5F] text-[#F2F7FF] font-mono"
                 />
                 <SatinButton
                   variant={patronQrVerified ? 'primary' : 'secondary'}

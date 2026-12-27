@@ -211,6 +211,7 @@ export default function StaffSchedule() {
 
   const [shifts, setShifts] = useState([]);
   const [allStaff, setAllStaff] = useState([]);
+  const [pendingDealerSwaps, setPendingDealerSwaps] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -303,6 +304,14 @@ export default function StaffSchedule() {
 
       setShifts(shiftRows);
       setAllStaff(staffRows.filter((s) => s.is_active !== false));
+      commanderFetch(`/api/commander/dealers/my-portal?venue_id=${encodeURIComponent(venueId)}`, signal ? { signal } : {})
+        .then((r) => readJson(r))
+        .then((pJson) => {
+          if (signal?.aborted || !pJson?.success) return;
+          const swaps = asArray(apiData(pJson)?.shift_swaps);
+          setPendingDealerSwaps(swaps.filter((sw) => sw?.status === 'claimed_pending_approval'));
+        })
+        .catch(() => {});
     } catch (err) {
       if (err?.name === 'AbortError') return;
       console.warn('[Schedule] fetch error:', err);
@@ -607,6 +616,28 @@ export default function StaffSchedule() {
             className="max-w-7xl mx-auto px-4 py-1.5"
           >
             <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <SatinButton
+                variant="secondary"
+                type="button"
+                onClick={() => router.push('/commander/dealer-portal')}
+                data-testid="schedule-open-dealer-portal-btn"
+                className="min-h-[44px] px-3 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#1054AE] inline-flex items-center gap-1.5"
+              >
+                <Users className="w-4 h-4 text-[#F2F7FF]" />
+                <span>Dealer Portal</span>
+              </SatinButton>
+              {pendingDealerSwaps.length > 0 && (
+                <SatinButton
+                  variant="primary"
+                  type="button"
+                  onClick={() => router.push('/commander/dealer-portal')}
+                  data-testid="schedule-pending-shift-swaps-btn"
+                  className="min-h-[44px] px-3 rounded-lg border border-[#1054AE] text-xs font-bold text-white inline-flex items-center gap-1.5"
+                >
+                  <AlertCircle className="w-4 h-4" />
+                  <span>Pending Dealer Shift Swaps ({pendingDealerSwaps.length})</span>
+                </SatinButton>
+              )}
               <SatinButton variant="primary"
                 type="button"
                 onClick={() => fetchData()}

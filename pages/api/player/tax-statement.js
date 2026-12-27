@@ -384,7 +384,7 @@ export default async function handler(req, res) {
         .limit(1000),
       supabase
         .from('commander_tax_events')
-        .select('id, venue_id, player_id, event_type, event_date, gross_amount, buy_in, net_amount, withholding_amount, w2g_generated')
+        .select('id, venue_id, player_id, event_type, event_date, gross_amount, buy_in, net_amount, withholding_amount, w2g_generated, tin_status, tin_status_at, player_acknowledged, acknowledged_at')
         .eq('player_id', user.id)
         .gte('event_date', startDate)
         .lte('event_date', endDate)
@@ -643,6 +643,10 @@ export default async function handler(req, res) {
         net_amount_cents: netCents,
         withholding_amount_cents: withheldCents,
         w2g_generated: Boolean(w.w2g_generated),
+        tin_status: w.tin_status || null,
+        tin_status_at: w.tin_status_at || null,
+        player_acknowledged: Boolean(w.player_acknowledged),
+        acknowledged_at: w.acknowledged_at || null,
       };
     });
 

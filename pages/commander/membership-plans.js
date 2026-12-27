@@ -56,6 +56,10 @@ const MembershipLifecycleAdmin = dynamic(
   () => import('../../src/components/commander/members/MembershipLifecycleAdmin'),
   { ssr: false }
 );
+const GiftPassesPanel = dynamic(
+  () => import('../../src/components/commander/members/GiftPassesPanel'),
+  { ssr: false }
+);
 
 const DEFAULT_TIER_ORDER = STANDARD_MEMBERSHIP_PERIODS;
 const ACCESS_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
@@ -813,6 +817,9 @@ export default function MembershipPlansPage() {
             </div>
             <div className="mt-4">
               <FloorHostSettings venueId={venueId} />
+            </div>
+            <div className="mt-4">
+              <GiftPassesPanel venueId={venueId} plans={plans} />
             </div>
           </div>
         )}

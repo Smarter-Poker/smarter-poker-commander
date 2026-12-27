@@ -9,6 +9,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { deriveStreamOverlayKey } from '../../../src/lib/commander/streamOverlayEmbargo';
 
 let _supabase = null;
 function getSupabase() {
@@ -55,15 +56,32 @@ export default async function handler(req, res) {
     const venueId = _staff.venue_id;
 
     try {
-      // Get all tables for the verified staff venue
-      const { data: tables, error: tablesError } = await getSupabase()
-        .from('commander_tables')
-        .select('id, table_number, status, max_seats')
-        .eq('venue_id', venueId)
-        .order('table_number')
-        .limit(100);
+      // Get all tables and RFID overlay key seed for the verified staff venue
+      const [
+        { data: tables, error: tablesError },
+        { data: venueSettingsRow, error: venueSettingsErr },
+      ] = await Promise.all([
+        getSupabase()
+          .from('commander_tables')
+          .select('id, table_number, status, max_seats')
+          .eq('venue_id', venueId)
+          .order('table_number')
+          .limit(100),
+        getSupabase()
+          .from('commander_venue_settings')
+          .select('venue_id, rfid_ingest_key_hash')
+          .eq('venue_id', venueId)
+          .maybeSingle(),
+      ]);
 
       if (tablesError) throw tablesError;
+      if (venueSettingsErr) {
+        console.warn('[streaming/index] venue settings RFID key warning:', venueSettingsErr.message || venueSettingsErr);
+      }
+
+      const obsOverlayKey = venueSettingsRow?.rfid_ingest_key_hash
+        ? deriveStreamOverlayKey(venueSettingsRow.rfid_ingest_key_hash, venueId)
+        : null;
 
       const safeTables = Array.isArray(tables) ? tables : [];
       const tableIds = safeTables.map(t => t.id);
@@ -173,6 +191,7 @@ export default async function handler(req, res) {
           viewer_count: Number(stream?.viewer_count) || 0,
           game_info: game ? `${game.stakes} ${game.game_type?.toUpperCase() || 'NLH'}` : null,
           current_players: game?.current_players ?? seated_players.length,
+          obs_overlay_key: obsOverlayKey,
           seated_players
         };
       });
@@ -198,6 +217,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         data: {
+          obs_overlay_key: obsOverlayKey,
           streams: result,
           recent_broadcasts,
           summary: {

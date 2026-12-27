@@ -24,6 +24,9 @@ import { matchesTvZone } from '../../../lib/commander/tvZones';
 import { getSyncedServerNowMs } from '../../../lib/commander/tvClockSync';
 import { PA_CAPTION_EVENT, ensurePaCaptionBridge } from '../../../lib/commander/paQueueArbiter';
 import { getAnnouncementCaptionText } from '../../../lib/commander/announcementVoices';
+import { commanderFetchJSON } from '../../../lib/commander/commanderFetch';
+import { apiData } from '../../../lib/commander/apiShape';
+import { validateSponsorLogoHttpsUrl } from '../../../lib/commander/corporateCharityMode';
 import InlineStyle from '../shared/InlineStyle';
 import TvAudioUnlockBanner from './TvAudioUnlockBanner';
 
@@ -96,8 +99,12 @@ export default function TvTakeoverOverlay({
   captionLocale = 'en',
   audioBlocked = false,
   onAudioUnlocked,
+  corporateSponsorBanner: corporateSponsorBannerProp = null,
+  emergencyActive: emergencyActiveProp = false,
 }) {
   const [takeover, setTakeover] = useState(null);
+  const [emergencyFromStore, setEmergencyFromStore] = useState(null);
+  const [fetchedSponsorBanner, setFetchedSponsorBanner] = useState(null);
   const [remainingMs, setRemainingMs] = useState(0);
   const [paCaption, setPaCaption] = useState(null);
   const isSpanishCaption = String(captionLocale || 'en').trim().toLowerCase().startsWith('es');
@@ -223,6 +230,13 @@ export default function TvTakeoverOverlay({
         });
       }
 
+      if (snap.activeEmergency !== undefined) {
+        setEmergencyFromStore(snap.activeEmergency || null);
+      }
+      if (snap.corporateSponsorBanner !== undefined) {
+        setFetchedSponsorBanner(snap.corporateSponsorBanner || null);
+      }
+
       const active = snap.activeTakeover;
       lastActiveSnapRef.current = active || null;
       if (active && active.id && active.expires_at) {
@@ -283,7 +297,39 @@ export default function TvTakeoverOverlay({
     return () => unsubscribe();
   }, [venueId, maybeShowPaCalloutCaption]);
 
-  useCommanderSync(venueId, () => refreshTvTakeoverStore(venueId), {
+  const syncCorporateBanner = useCallback(async (signal) => {
+    if (!venueId) return;
+    try {
+      const json = await commanderFetchJSON(
+        `/api/commander/displays/takeover?venue_id=${encodeURIComponent(venueId)}`,
+        signal ? { signal } : {},
+      );
+      if (signal?.aborted || !json?.success) return;
+      const d = apiData(json);
+      setFetchedSponsorBanner(
+        d?.corporate_sponsor_banner && typeof d.corporate_sponsor_banner === 'object'
+          ? d.corporate_sponsor_banner
+          : null,
+      );
+      if (d?.active_emergency !== undefined || d?.emergency_notice !== undefined) {
+        setEmergencyFromStore(d.active_emergency || d.emergency_notice || null);
+      }
+    } catch {
+      /* non-fatal TV ribbon poll */
+    }
+  }, [venueId]);
+
+  useEffect(() => {
+    if (!venueId || corporateSponsorBannerProp) return undefined;
+    const ctrl = new AbortController();
+    syncCorporateBanner(ctrl.signal);
+    return () => ctrl.abort();
+  }, [venueId, corporateSponsorBannerProp, syncCorporateBanner]);
+
+  useCommanderSync(venueId, () => {
+    refreshTvTakeoverStore(venueId);
+    syncCorporateBanner();
+  }, {
     entities: ['displays', 'settings', 'announcements'],
   });
 
@@ -336,15 +382,36 @@ export default function TvTakeoverOverlay({
   }, [takeover?.id, takeover?.expires_at]);
 
   const hasActiveTakeover = Boolean(takeover && remainingMs > 0);
-  if (!hasActiveTakeover && !paCaption && !audioBlocked) return null;
+  const isTakeoverEmergency = Boolean(hasActiveTakeover && isEmergencyTakeover(takeover));
+  const isEmergency = Boolean(
+    emergencyActiveProp
+    || (emergencyFromStore && emergencyFromStore.id)
+    || isTakeoverEmergency,
+  );
+  const activeCorporateBanner = corporateSponsorBannerProp || fetchedSponsorBanner || null;
+  const verifiedSponsorLogo = activeCorporateBanner?.sponsor_logo_url
+    ? validateSponsorLogoHttpsUrl(activeCorporateBanner.sponsor_logo_url)
+    : { ok: false, url: null };
+  const safeSponsorLogoUrl = verifiedSponsorLogo.ok ? verifiedSponsorLogo.url : null;
+  const showCorporateRibbon = Boolean(
+    activeCorporateBanner
+    && !isEmergency
+    && (
+      activeCorporateBanner.sponsor_name
+      || activeCorporateBanner.organization_name
+      || activeCorporateBanner.tv_banner_headline
+      || activeCorporateBanner.event_name
+    ),
+  );
 
-  const isEmergency = hasActiveTakeover ? isEmergencyTakeover(takeover) : false;
+  if (!hasActiveTakeover && !paCaption && !audioBlocked && !showCorporateRibbon) return null;
+
   const theme = hasActiveTakeover
-    ? (isEmergency ? KIND_THEMES.emergency : (KIND_THEMES[takeover.kind] || KIND_THEMES.announcement))
+    ? (isTakeoverEmergency ? KIND_THEMES.emergency : (KIND_THEMES[takeover.kind] || KIND_THEMES.announcement))
     : KIND_THEMES.announcement;
   const Icon = theme.Icon;
   const badgeLabel = hasActiveTakeover
-    ? (isEmergency
+    ? (isTakeoverEmergency
       ? (EMERGENCY_CATEGORY_LABELS[String(takeover.category || 'general').toLowerCase()] || theme.label)
       : theme.label)
     : theme.label;
@@ -370,15 +437,15 @@ export default function TvTakeoverOverlay({
         <div
           role="alert"
           aria-live="assertive"
-          data-tv-emergency={isEmergency ? 'true' : undefined}
+          data-tv-emergency={isTakeoverEmergency ? 'true' : undefined}
           onClick={(e) => e.stopPropagation()}
-          style={isEmergency ? { zIndex: TV_TAKEOVER_EMERGENCY_Z_INDEX } : undefined}
-          className={`fixed inset-0 ${isEmergency ? 'z-[110] bg-[#040D18]' : 'z-[90] bg-[#040D18]/95 backdrop-blur-md'} flex items-center justify-center p-6 sm:p-10 font-sans select-none`}
+          style={isTakeoverEmergency ? { zIndex: TV_TAKEOVER_EMERGENCY_Z_INDEX } : undefined}
+          className={`fixed inset-0 ${isTakeoverEmergency ? 'z-[110] bg-[#040D18]' : 'z-[90] bg-[#040D18]/95 backdrop-blur-md'} flex items-center justify-center p-6 sm:p-10 font-sans select-none`}
         >
           <div
-            className={`tv-takeover-card relative w-full max-w-5xl rounded-3xl ${isEmergency ? 'bg-[#2A0A0A]' : 'bg-[#0A1829]'} overflow-hidden text-center`}
+            className={`tv-takeover-card relative w-full max-w-5xl rounded-3xl ${isTakeoverEmergency ? 'bg-[#2A0A0A]' : 'bg-[#0A1829]'} overflow-hidden text-center`}
             style={{
-              border: `${isEmergency ? 4 : 3}px solid ${theme.border}`,
+              border: `${isTakeoverEmergency ? 4 : 3}px solid ${theme.border}`,
               boxShadow: theme.glow,
             }}
           >
@@ -484,6 +551,58 @@ export default function TvTakeoverOverlay({
             >
               {paCaption.text}
             </p>
+          </div>
+        </div>
+      )}
+
+      {showCorporateRibbon && (
+        <div
+          data-testid="tv-corporate-sponsor-ribbon"
+          role="region"
+          aria-label="Event Sponsor Banner"
+          className="fixed inset-x-0 top-0 z-[80] flex justify-center px-6 pt-3 pointer-events-none font-sans select-none"
+        >
+          <div
+            className="w-full max-w-6xl rounded-2xl bg-[#040D18]/95 px-5 py-3 flex items-center justify-between gap-4"
+            style={{
+              border: '2px solid #1054AE',
+              boxShadow: '0 10px 32px rgba(4, 13, 24, 0.85)',
+            }}
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              {safeSponsorLogoUrl && (
+                <img
+                  src={safeSponsorLogoUrl}
+                  alt={activeCorporateBanner.sponsor_name || activeCorporateBanner.organization_name || 'Event Sponsor'}
+                  className="h-10 w-auto max-w-[140px] object-contain rounded bg-[#0D192E] px-2 py-1 border border-[#1E3A5F] shrink-0"
+                />
+              )}
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#1054AE] text-[11px] font-extrabold uppercase tracking-wider text-[#F2F7FF]">
+                    {activeCorporateBanner.mode === 'charity_501c3' ? '501(c)(3) Charity Night' : 'Corporate Event'}
+                  </span>
+                  {(activeCorporateBanner.sponsor_name || activeCorporateBanner.organization_name) && (
+                    <span className="text-sm sm:text-base font-extrabold text-[#F2F7FF] truncate">
+                      {[activeCorporateBanner.sponsor_name, activeCorporateBanner.organization_name]
+                        .filter(Boolean)
+                        .filter((v, idx, arr) => arr.indexOf(v) === idx)
+                        .join(' · ')}
+                    </span>
+                  )}
+                </div>
+                {(activeCorporateBanner.tv_banner_headline || activeCorporateBanner.event_name) && (
+                  <p className="text-xs sm:text-sm font-semibold text-[#BDD0E2] truncate mt-0.5">
+                    {activeCorporateBanner.tv_banner_headline || activeCorporateBanner.event_name}
+                  </p>
+                )}
+              </div>
+            </div>
+            {activeCorporateBanner.event_name && activeCorporateBanner.tv_banner_headline && (
+              <span className="hidden md:inline-flex px-3 py-1 rounded-xl bg-[#0D192E] border border-[#1E3A5F] text-xs font-bold text-[#F2F7FF] shrink-0">
+                {activeCorporateBanner.event_name}
+              </span>
+            )}
           </div>
         </div>
       )}

@@ -23,6 +23,8 @@ import { derivedOperationId, readOperationId } from '../../../../src/lib/command
 import { recordFinancialRollbackFailure } from '../../../../src/lib/commander/rollbackAudit';
 import { fetchOccupiedCashSeats } from '../../dealer/player-scan-in';
 import { isTournamentTableRow, broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
+import { resolveEffectiveSeatRateAndComps } from '../../../../src/lib/commander/yieldPricingEngine';
+import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { denyIfTrainingOnlyStaff, loadAndDenyIfTrainingOnly } from '../../../../src/lib/commander/trainingCertificationGate';
 import { computeShorthandedRates, extractVenueShorthandedConfig } from '../../../../src/lib/commander/shorthandedRules';
 
@@ -318,7 +320,7 @@ export default async function handler(req, res) {
         // the table applies, as before.
         const { data: settings, error: settingsErr } = await getSupabase()
           .from('commander_venue_settings')
-          .select('time_billing_rate, auto_comp_rate, shorthanded_max_seats, shorthanded_rate_discount_pct, shorthanded_comp_multiplier, desk_customization')
+          .select('time_billing_rate, auto_comp_rate, shorthanded_max_seats, shorthanded_rate_discount_pct, shorthanded_comp_multiplier, desk_customization, yield_pricing_rules')
           .eq('venue_id', staff.venue_id)
           .maybeSingle();
         if (settingsErr) {
@@ -347,6 +349,56 @@ export default async function handler(req, res) {
         const tableRate = timeRateFor(effectiveVenueSettings(settings), tableGame, tableStakes);
         const savedRate = Number.isFinite(tableRate) && tableRate >= 0 ? tableRate : 0;
         const sameMoney = (a, b) => Math.abs(Number(a) - Number(b)) < 0.005;
+
+        // Evaluate active Happy-Hour / Off-Peak Yield Pricing rules when configured (Phase 4 - P4-12)
+        const yieldRules = Array.isArray(settings?.yield_pricing_rules) ? settings.yield_pricing_rules : [];
+        let yieldTableEval = null;
+        let yieldBaseEval = null;
+        if (yieldRules.length > 0) {
+          try {
+            const [{ timeZone }, { data: venueTables, error: venueTablesErr }] = await Promise.all([
+              fetchVenueBusinessContext(getSupabase(), staff.venue_id),
+              getSupabase()
+                .from('commander_tables')
+                .select('id, status, mode')
+                .eq('venue_id', staff.venue_id)
+                .limit(500),
+            ]);
+            if (venueTablesErr) {
+              console.warn('[time-billing] yield tables lookup warning:', venueTablesErr.message || venueTablesErr);
+            }
+            const cashTables = (Array.isArray(venueTables) ? venueTables : []).filter(
+              (t) => t && String(t.mode || 'cash').toLowerCase() !== 'tournament' && String(t.status || '').toLowerCase() !== 'maintenance',
+            );
+            const activeCashTables = cashTables.filter((t) => String(t.status || '').toLowerCase() === 'in_use');
+            const occupancyPct = cashTables.length > 0
+              ? Math.round((activeCashTables.length / cashTables.length) * 1000) / 10
+              : 0;
+            const seatedOrderIndex = req.body?.seated_order_index !== undefined && req.body?.seated_order_index !== null
+              ? Number(req.body.seated_order_index)
+              : null;
+            yieldTableEval = resolveEffectiveSeatRateAndComps({
+              baseHourlyRate: savedRate,
+              baseCompRate: 1,
+              seatedOrderIndex,
+              occupancyPct,
+              rules: yieldRules,
+              timezone: timeZone || 'America/Chicago',
+              gameType: tableGame,
+            });
+            yieldBaseEval = resolveEffectiveSeatRateAndComps({
+              baseHourlyRate: Number.isFinite(baseRate) && baseRate >= 0 ? baseRate : savedRate,
+              baseCompRate: 1,
+              seatedOrderIndex,
+              occupancyPct,
+              rules: yieldRules,
+              timezone: timeZone || 'America/Chicago',
+              gameType: null,
+            });
+          } catch (yieldErr) {
+            console.warn('[time-billing] yield evaluation warning:', yieldErr?.message || yieldErr);
+          }
+        }
 
         // Apply member's highest seat-fee discount (Earned Venue Rewards tier or active unexpired paid plan).
         let seatFeeDiscountPct = 0;
@@ -380,13 +432,27 @@ export default async function handler(req, res) {
           baseCompRate: Number(settings?.auto_comp_rate) || 0,
         });
 
-        let finalRate = applyDiscount(savedRate);
+        const defaultMemberDiscounted = applyDiscount(savedRate);
+        let finalRate = yieldTableEval?.is_yield_active
+          ? Math.min(defaultMemberDiscounted, yieldTableEval.effective_hourly_rate)
+          : defaultMemberDiscounted;
+        if (yieldTableEval?.is_yield_active && yieldTableEval.discount_pct_applied > seatFeeDiscountPct) {
+          seatFeeDiscountPct = yieldTableEval.discount_pct_applied;
+          seatFeeDiscountSource = 'yield_pricing_rule';
+        }
         const requestedRate = Number(rate_per_hour);
+        const hasZeroYieldOrPerk = seatFeeDiscountPct >= 100 || yieldTableEval?.effective_hourly_rate === 0;
         if (rate_per_hour !== undefined && rate_per_hour !== null && rate_per_hour !== ''
-          && Number.isFinite(requestedRate) && requestedRate > 0) {
+          && Number.isFinite(requestedRate) && (requestedRate > 0 || (requestedRate === 0 && hasZeroYieldOrPerk))) {
           const baseAllowed = [baseRate, tableRate].filter((r) => Number.isFinite(r) && r > 0);
+          const yieldAllowed = [
+            yieldTableEval?.is_yield_active ? yieldTableEval.effective_hourly_rate : null,
+            yieldBaseEval?.is_yield_active ? yieldBaseEval.effective_hourly_rate : null,
+          ].filter((r) => r !== null && Number.isFinite(r) && r >= 0);
           const discountedAllowed = [
-            ...(seatFeeDiscountPct > 0 ? baseAllowed.map(applyDiscount) : []),
+            ...(seatFeeDiscountPct > 0 ? baseAllowed.map(applyDiscount).filter((r) => Number.isFinite(r) && r >= 0) : []),
+            ...yieldAllowed,
+            ...(seatFeeDiscountPct > 0 ? yieldAllowed.map(applyDiscount).filter((r) => Number.isFinite(r) && r >= 0) : []),
             ...(shorthandedCfg.enabled && shorthandedPreview.isShorthanded ? [shorthandedPreview.effectiveTimeRate] : []),
           ].filter((r) => Number.isFinite(r) && r >= 0);
           const matchesUndiscounted = baseAllowed.some((r) => sameMoney(r, requestedRate));
@@ -398,7 +464,14 @@ export default async function handler(req, res) {
               error: 'The Time Billing Rate Has Changed. Refresh And Start The Session Again',
             });
           }
-          finalRate = matchesDiscounted ? requestedRate : applyDiscount(requestedRate);
+          if (matchesDiscounted) {
+            finalRate = requestedRate;
+          } else {
+            const afterMember = applyDiscount(requestedRate);
+            finalRate = yieldTableEval?.is_yield_active
+              ? Math.min(afterMember, yieldTableEval.effective_hourly_rate)
+              : afterMember;
+          }
         }
 
         const parsedTable = table_number !== undefined && table_number !== null && table_number !== ''

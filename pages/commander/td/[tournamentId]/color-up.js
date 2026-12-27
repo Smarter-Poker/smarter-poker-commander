@@ -44,6 +44,10 @@ const TournamentProMathDrawer = dynamic(
   () => import('../../../../src/components/commander/tournaments/TournamentProMathDrawer'),
   { ssr: false }
 );
+const TdaColorUpPlannerPanel = dynamic(
+  () => import('../../../../src/components/commander/td/TdaColorUpPlannerPanel'),
+  { ssr: false }
+);
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
 function normalise(d) {
@@ -965,6 +969,12 @@ ${raceOrder.map(r => `<tr>
 
         {/* ===== RACE SETUP ===== */}
         <div className="px-4 pt-3 space-y-3">
+          {/* ===== TDA RULE 55 AUTOMATED COLOR-UP PLANNER & VAULT SWAP WORKSHEET ===== */}
+          <TdaColorUpPlannerPanel
+            tournamentId={tournamentId}
+            onNotify={setToast}
+          />
+
           {/* ===== PRE-BREAK CAGE BARREL PREP CARD ===== */}
           <div className="bg-[#0A1829] rounded-xl border border-[#1E3A5F] p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">

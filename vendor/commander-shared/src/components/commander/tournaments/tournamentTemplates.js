@@ -1,10 +1,10 @@
 /**
- * Tournament Templates — 50 Industry-Standard Live Poker Structures
+ * Tournament Templates - 50 Industry-Standard Live Poker Structures
  * Sourced from authentic WSOP, WSOP Circuit, WPT, WPT Prime, MSPT, RunGood Poker Series (RGPS),
  * and modern Club/Casino tournament standards.
  *
  * Built on Big Blind Ante (BBA, ante === big_blind), authentic TDA/tour blind escalations
- * through 21–30 levels, explicit Color-Up checkpoints, Dinner Breaks, Limit/Stud betting limits,
+ * through 21-30 levels, explicit Color-Up checkpoints, Dinner Breaks, Limit/Stud betting limits,
  * Table-Max & Redraw profiles, Payout Presets, and Multi-Day / Multi-Flight Bag & Tag transitions.
  *
  * Every template is 100% editable in Tournament Settings, BlindStructureEditor, and CreateTournamentModal.
@@ -161,7 +161,7 @@ const LADDER_100_SOFT = [
     [150000, 300000],
 ];
 
-// High Roller 500/1000 opening ladder (150K–250K starting stack)
+// High Roller 500/1000 opening ladder (150K-250K starting stack)
 const LADDER_HIGH_ROLLER = [
     [500, 1000],
     [600, 1200],
@@ -236,8 +236,8 @@ function buildTourStructure({
                 is_break: true,
                 duration: 15,
                 label: colorUpDenom
-                    ? `End Of Day 1 — Bag & Tag + Color Up ${denomTag}`
-                    : 'End Of Day 1 — Bag & Tag',
+                    ? `End Of Day 1 - Bag & Tag + Color Up ${denomTag}`
+                    : 'End Of Day 1 - Bag & Tag',
                 is_day_break: true,
                 ...(colorUpDenom ? { color_up: colorUpDenom } : {}),
             });
@@ -592,7 +592,7 @@ const MONSTER_STACK_BLINDS = buildBbaStructure([
     [3000, 6000, 30],
     [4000, 8000, 30],
     [5000, 10000, 30],
-    { is_break: true, duration: 15, label: 'End Of Day 1 — Bag & Tag + Color Up 1Ks', color_up: 1000, is_day_break: true },
+    { is_break: true, duration: 15, label: 'End Of Day 1 - Bag & Tag + Color Up 1Ks', color_up: 1000, is_day_break: true },
     [6000, 12000, 40],
     [8000, 16000, 40],
     [10000, 20000, 40],
@@ -679,7 +679,7 @@ export const TOURNAMENT_TYPES = [
     { value: 'rebuy', label: 'Rebuy', description: 'Rebuys And Optional Chip Add-On Allowed During Rebuy Period' },
     { value: 'deepstack', label: 'Deepstack', description: 'Deep 200+ BB Starting Stack With Extended Playability' },
     { value: 'bounty', label: 'Bounty', description: 'Fixed Cash Bounty Awarded Immediately For Each Elimination' },
-    { value: 'pko', label: 'Progressive KO', description: 'Bounty Grows — Half Paid In Cash On Knockout, Half Added To Your Own Head' },
+    { value: 'pko', label: 'Progressive KO', description: 'Bounty Grows - Half Paid In Cash On Knockout, Half Added To Your Own Head' },
     { value: 'mystery_bounty', label: 'Mystery Bounty', description: 'Mystery Prize Envelopes Unlock On Day 2 Or Once The Field Reaches The Money' },
     { value: 'satellite', label: 'Satellite', description: 'Win Target Seats Or Vouchers Into Larger Championship Events' },
     { value: 'survivor', label: 'Survivor', description: 'Top Percentage Of Field Splits The Pool Equally Regardless Of Stack Size' },
@@ -687,8 +687,8 @@ export const TOURNAMENT_TYPES = [
     { value: 'mixed', label: 'Mixed Game', description: 'Rotating Multi-Game Formats Such As H.O.R.S.E. Or Mixed NLH / PLO' },
     { value: 'high_roller', label: 'High Roller', description: 'Deep-Stack High-Buy-In Championship With Action Shot Clock' },
     { value: 'shootout', label: 'Shootout', description: 'Win Your Table To Advance To The Next Round Or Final Table' },
-    { value: 'turbo', label: 'Turbo', description: 'Accelerated Blind Levels (10–20 Min) For Single-Session Finishes' },
-    { value: 'hyper', label: 'Hyper-Turbo', description: 'Ultra-Fast Blind Levels (5–8 Min) For Late-Night Action' },
+    { value: 'turbo', label: 'Turbo', description: 'Accelerated Blind Levels (10-20 Min) For Single-Session Finishes' },
+    { value: 'hyper', label: 'Hyper-Turbo', description: 'Ultra-Fast Blind Levels (5-8 Min) For Late-Night Action' },
     { value: 'freeroll', label: 'Freeroll', description: 'Zero Buy-In Promotional, Loyalty, Or League Championship Event' },
 ];
 
@@ -701,7 +701,7 @@ export const COMMON_BUYINS = [0, 60, 80, 100, 150, 200, 250, 300, 400, 500, 600,
 // ═══════════════════════════════════════════════════════════════════════════
 
 const RAW_TOURNAMENT_TEMPLATES = [
-    // ── 1–12: CLUB STANDARD FLAGSHIPS (Original 12 IDs Preserved) ──────────
+    // ── 1-12: CLUB STANDARD FLAGSHIPS (Original 12 IDs Preserved) ──────────
     {
         id: 'daily-deepstack',
         name: 'Daily Deepstack',
@@ -723,7 +723,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         allows_addon: false,
         bounty_amount: 0,
         reentry_policy: 'Freezeout (1 Entry)',
-        structure_notes: 'Standard 100-base chip set. 10–15 min breaks every 3–4 levels with color-ups at 100s, 500s, and 1Ks.',
+        structure_notes: 'Standard 100-base chip set. 10-15 min breaks every 3-4 levels with color-ups at 100s, 500s, and 1Ks.',
         icon: 'Trophy',
         color: '#F2F7FF',
     },
@@ -1022,7 +1022,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         color: '#F2F7FF',
     },
 
-    // ── 13–23: WSOP & WSOP CIRCUIT AUTHENTIC TOUR STRUCTURES ───────────────
+    // ── 13-23: WSOP & WSOP CIRCUIT AUTHENTIC TOUR STRUCTURES ───────────────
     {
         id: 'wsop-main-event',
         name: 'WSOP $10K Main Event Championship',
@@ -1031,7 +1031,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         category: 'multiday',
         game_variant: 'nlh',
         game_label: "NL Hold'em",
-        description: 'Authentic WSOP World Championship Structure: 60,000 Starting Chips (300 BB), 120-Minute Levels, 20-Min Break Every Level, 75-Min Dinner After L3, And Multi-Flight Days 1A–1D.',
+        description: 'Authentic WSOP World Championship Structure: 60,000 Starting Chips (300 BB), 120-Minute Levels, 20-Min Break Every Level, 75-Min Dinner After L3, And Multi-Flight Days 1A-1D.',
         tournament_type: 'freezeout',
         ante_type: 'big_blind_ante',
         buyin_amount: 9300,
@@ -1119,7 +1119,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         category: 'bounty',
         game_variant: 'nlh',
         game_label: "NL Hold'em",
-        description: 'Blockbuster Multi-Flight Mystery Bounty: 40,000 Chips (200 BB), 30-Min Day 1 Flights (1A–1D), 40-Min Day 2, 75-Min Dinner After L12, And Mystery Envelopes Unlocking On Day 2.',
+        description: 'Blockbuster Multi-Flight Mystery Bounty: 40,000 Chips (200 BB), 30-Min Day 1 Flights (1A-1D), 40-Min Day 2, 75-Min Dinner After L12, And Mystery Envelopes Unlocking On Day 2.',
         tournament_type: 'mystery_bounty',
         ante_type: 'big_blind_ante',
         buyin_amount: 880,
@@ -1329,7 +1329,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         category: 'multiday',
         game_variant: 'nlh',
         game_label: "NL Hold'em",
-        description: 'Official WSOP Circuit Main Event Blueprint: 40,000 Chips (200 BB), Multi-Flight Days 1A–1C, 40-Min Day 1 Levels, 60-Min Dinner After L9, Bag & Tag L15, And 60-Min Day 2.',
+        description: 'Official WSOP Circuit Main Event Blueprint: 40,000 Chips (200 BB), Multi-Flight Days 1A-1C, 40-Min Day 1 Levels, 60-Min Dinner After L9, Bag & Tag L15, And 60-Min Day 2.',
         tournament_type: 'reentry',
         ante_type: 'big_blind_ante',
         buyin_amount: 1515,
@@ -1498,7 +1498,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         color: '#F2F7FF',
     },
 
-    // ── 24–29: WPT & WPT PRIME AUTHENTIC TOUR STRUCTURES ───────────────────
+    // ── 24-29: WPT & WPT PRIME AUTHENTIC TOUR STRUCTURES ───────────────────
     {
         id: 'wpt-main-tour-championship',
         name: 'WPT Main Tour Championship',
@@ -1507,7 +1507,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         category: 'multiday',
         game_variant: 'nlh',
         game_label: "NL Hold'em",
-        description: 'World Poker Tour Main Tour Blueprint: 50,000 Starting Chips (250 BB), Multi-Flight Days 1A–1C, 60-Min Day 1 Levels, 90-Min Day 2 Levels, 60-Min Dinner Break, And Action Clock.',
+        description: 'World Poker Tour Main Tour Blueprint: 50,000 Starting Chips (250 BB), Multi-Flight Days 1A-1C, 60-Min Day 1 Levels, 90-Min Day 2 Levels, 60-Min Dinner Break, And Action Clock.',
         tournament_type: 'reentry',
         ante_type: 'big_blind_ante',
         buyin_amount: 3200,
@@ -1552,7 +1552,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         category: 'multiday',
         game_variant: 'nlh',
         game_label: "NL Hold'em",
-        description: 'Official WPT Prime Multi-Flight Structure: 40,000 Chips (200 BB), Days 1A–1C Play 40-Min Levels Down To 12.5% ITM, 60-Min Dinner Break After L9, And 60-Min Day 2 Levels.',
+        description: 'Official WPT Prime Multi-Flight Structure: 40,000 Chips (200 BB), Days 1A-1C Play 40-Min Levels Down To 12.5% ITM, 60-Min Dinner Break After L9, And 60-Min Day 2 Levels.',
         tournament_type: 'reentry',
         ante_type: 'big_blind_ante',
         buyin_amount: 970,
@@ -1598,7 +1598,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         category: 'bounty',
         game_variant: 'nlh',
         game_label: "NL Hold'em",
-        description: 'WPT Prime Multi-Flight Mystery Bounty: 30,000 Chips (150 BB), $200 Bounty Pool Per Entry, 30-Min Day 1 Flights (1A–1C), 40-Min Day 2 With Envelopes Active From Hand One.',
+        description: 'WPT Prime Multi-Flight Mystery Bounty: 30,000 Chips (150 BB), $200 Bounty Pool Per Entry, 30-Min Day 1 Flights (1A-1C), 40-Min Day 2 With Envelopes Active From Hand One.',
         tournament_type: 'mystery_bounty',
         ante_type: 'big_blind_ante',
         buyin_amount: 500,
@@ -1644,7 +1644,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         category: 'satellite',
         game_variant: 'nlh',
         game_label: "NL Hold'em",
-        description: 'Wynn / WPT Landmark Milestone Format: 15,000 Starting Chips, 20-Minute Levels — Reach The 150,000 Chip Target Milestone To Win Your Seat Instantly And Cash Out Your Stack.',
+        description: 'Wynn / WPT Landmark Milestone Format: 15,000 Starting Chips, 20-Minute Levels - Reach The 150,000 Chip Target Milestone To Win Your Seat Instantly And Cash Out Your Stack.',
         tournament_type: 'satellite',
         ante_type: 'big_blind_ante',
         buyin_amount: 220,
@@ -1710,7 +1710,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         category: 'satellite',
         game_variant: 'nlh',
         game_label: "NL Hold'em",
-        description: 'Classic Casino Survivor Structure: 20,000 Starting Chips (200 BB), 15-Minute Levels — Outlast 90% Of The Field And Every Survivor Splits The Prize Pool Equally.',
+        description: 'Classic Casino Survivor Structure: 20,000 Starting Chips (200 BB), 15-Minute Levels - Outlast 90% Of The Field And Every Survivor Splits The Prize Pool Equally.',
         tournament_type: 'survivor',
         ante_type: 'big_blind_ante',
         buyin_amount: 250,
@@ -1736,7 +1736,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         color: '#F2F7FF',
     },
 
-    // ── 30–33: MSPT (MID-STATES POKER TOUR) AUTHENTIC STRUCTURES ───────────
+    // ── 30-33: MSPT (MID-STATES POKER TOUR) AUTHENTIC STRUCTURES ───────────
     {
         id: 'mspt-main-event',
         name: 'MSPT $1,110 Main Event',
@@ -1745,7 +1745,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         category: 'multiday',
         game_variant: 'nlh',
         game_label: "NL Hold'em",
-        description: 'Authentic Mid-States Poker Tour Flagship: 30,000 Starting Chips (150 BB), Multi-Flight Days 1A–1C, 40-Min Levels Throughout, 15-Min Breaks Every 3 Levels, 45-Min Dinner After L9, And Bag & Tag At 11% ITM.',
+        description: 'Authentic Mid-States Poker Tour Flagship: 30,000 Starting Chips (150 BB), Multi-Flight Days 1A-1C, 40-Min Levels Throughout, 15-Min Breaks Every 3 Levels, 45-Min Dinner After L9, And Bag & Tag At 11% ITM.',
         tournament_type: 'reentry',
         ante_type: 'big_blind_ante',
         buyin_amount: 970,
@@ -1790,7 +1790,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         category: 'multiday',
         game_variant: 'nlh',
         game_label: "NL Hold'em",
-        description: 'MSPT Regional Multi-Flight Event: 30,000 Starting Chips (150 BB), Days 1A–1C With 30-Min Levels, 15-Min Breaks Every 4 Levels, 45-Min Dinner After L12, And 40-Min Day 2 Levels.',
+        description: 'MSPT Regional Multi-Flight Event: 30,000 Starting Chips (150 BB), Days 1A-1C With 30-Min Levels, 15-Min Breaks Every 4 Levels, 45-Min Dinner After L12, And 40-Min Day 2 Levels.',
         tournament_type: 'reentry',
         ante_type: 'big_blind_ante',
         buyin_amount: 340,
@@ -1896,7 +1896,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         color: '#F2F7FF',
     },
 
-    // ── 34–37: RUNGOOD POKER SERIES (RGPS) AUTHENTIC STRUCTURES ────────────
+    // ── 34-37: RUNGOOD POKER SERIES (RGPS) AUTHENTIC STRUCTURES ────────────
     {
         id: 'rungood-main-event',
         name: 'RunGood Main Event',
@@ -1905,7 +1905,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         category: 'multiday',
         game_variant: 'nlh',
         game_label: "NL Hold'em",
-        description: 'Official RGPS Mid-Major Main Event: 30,000 Starting Stack (300 BB Soft Open), Multi-Flight Days 1A–1D, 30-Min Day 1 Levels To 12.5% ITM, 45-Min Dinner After L9, And 40-Min Day 2.',
+        description: 'Official RGPS Mid-Major Main Event: 30,000 Starting Stack (300 BB Soft Open), Multi-Flight Days 1A-1D, 30-Min Day 1 Levels To 12.5% ITM, 45-Min Dinner After L9, And 40-Min Day 2.',
         tournament_type: 'reentry',
         ante_type: 'big_blind_ante',
         buyin_amount: 700,
@@ -1950,7 +1950,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         category: 'multiday',
         game_variant: 'nlh',
         game_label: "NL Hold'em",
-        description: 'RGPS Series Opener Multi-Flight Ring Event: 25,000 Starting Chips (250 BB), Days 1A–1C With 25-Min Levels, 10-Min Breaks Every 4 Levels, 45-Min Dinner After L12, And 30-Min Day 2.',
+        description: 'RGPS Series Opener Multi-Flight Ring Event: 25,000 Starting Chips (250 BB), Days 1A-1C With 25-Min Levels, 10-Min Breaks Every 4 Levels, 45-Min Dinner After L12, And 30-Min Day 2.',
         tournament_type: 'deepstack',
         ante_type: 'big_blind_ante',
         buyin_amount: 250,
@@ -2058,7 +2058,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         color: '#F2F7FF',
     },
 
-    // ── 38–48: EVERY POKER GAME, MIXED FORMAT & SPECIALTY STRUCTURES ───────
+    // ── 38-48: EVERY POKER GAME, MIXED FORMAT & SPECIALTY STRUCTURES ───────
     {
         id: 'wsop-plo-championship',
         name: 'WSOP Pot-Limit Omaha Championship',
@@ -2213,7 +2213,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
             colorUps: { 8: 100, 12: 500, 16: 1000, 20: 5000 },
         }),
         late_registration_levels: 9,
-        estimated_duration: '1–2 Days (30m Levels)',
+        estimated_duration: '1-2 Days (30m Levels)',
         allows_rebuys: false,
         allows_addon: false,
         bounty_amount: 0,
@@ -2291,7 +2291,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
             colorUps: { 8: 100, 12: 500, 16: 1000, 20: 5000 },
         }),
         late_registration_levels: 8,
-        estimated_duration: '1–2 Days (30m Levels)',
+        estimated_duration: '1-2 Days (30m Levels)',
         allows_rebuys: false,
         allows_addon: false,
         bounty_amount: 0,
@@ -2329,7 +2329,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         allows_addon: false,
         bounty_amount: 0,
         reentry_policy: 'Unlimited Re-Entry Thru L8',
-        structure_notes: '36-card deck (2s–5s removed). Flush beats Full House; A-6-7-8-9 is the wheel straight. Standard button-ante / BBA escalation.',
+        structure_notes: '36-card deck (2s-5s removed). Flush beats Full House; A-6-7-8-9 is the wheel straight. Standard button-ante / BBA escalation.',
         icon: 'Flame',
         color: '#F2F7FF',
     },
@@ -2482,7 +2482,7 @@ const RAW_TOURNAMENT_TEMPLATES = [
         icon: 'Zap',
         color: '#F2F7FF',
     },
-    // ── 49–50: EXTRA INDUSTRY ESSENTIALS (Rebuy + Add-On Deep & Single-Table Shootout) ─
+    // ── 49-50: EXTRA INDUSTRY ESSENTIALS (Rebuy + Add-On Deep & Single-Table Shootout) ─
     {
         id: 'club-deepstack-rebuy-addon',
         name: 'Deepstack Rebuy + Double Add-On',

@@ -119,7 +119,12 @@ export default function TdaColorUpPlannerPanel({ tournamentId, onNotify }) {
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={pairIdx}
-              onChange={(e) => setPairIdx(Number(e.target.value))}
+              onChange={(e) => {
+                setPairIdx(Number(e.target.value));
+                setWorksheet(null);
+                setLoggedAt(null);
+                setErrorMsg('');
+              }}
               aria-label="Select Color-Up Denomination Pair"
               className="min-h-[44px] px-3 rounded-lg bg-[#040D18] border border-[#1E3A5F] text-xs font-semibold text-[#F2F7FF] flex-1"
             >
@@ -180,19 +185,49 @@ export default function TdaColorUpPlannerPanel({ tournamentId, onNotify }) {
                 </div>
               </SatinPanel>
 
-              {tables.map((tbl) => (
-                <SatinPanel key={tbl.table_number} depth="inset" className="p-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between text-xs font-bold text-[#F2F7FF]">
-                    <span>Table {tbl.table_number}</span>
-                    <span>
-                      Pull {tbl.vault_replacement_chips_needed} × T{tbl.replacement_denom} From Vault
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-[#9FB3C8]">
-                    Whole Exchange: {tbl.whole_replacement_chips} · Race Chips: {tbl.race_chips_awarded} · Collected: {tbl.retiring_chips_collected} × T{tbl.retiring_denom}
-                  </div>
-                </SatinPanel>
-              ))}
+              {tables.map((tbl) => {
+                const tableSeats = asArray(tbl.seats);
+                return (
+                  <SatinPanel key={tbl.table_number} depth="inset" className="p-2.5 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-bold text-[#F2F7FF]">
+                      <span>Table {tbl.table_number}</span>
+                      <span>
+                        Pull {tbl.vault_replacement_chips_needed} × T{tbl.replacement_denom} From Vault
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#9FB3C8]">
+                      Whole Exchange: {tbl.whole_replacement_chips} · Race Chips: {tbl.race_chips_awarded} · Collected: {tbl.retiring_chips_collected} × T{tbl.retiring_denom}
+                    </div>
+                    {tableSeats.length > 0 && (
+                      <div className="space-y-1 pt-1 border-t border-[#1E3A5F]/60">
+                        {tableSeats.map((seat) => {
+                          const cards = asArray(seat.race_cards);
+                          const wonOddChip = asNumber(seat.odd_chip_won, 0) > 0;
+                          const elimProtected = asNumber(seat.elimination_protected_chip, 0) > 0;
+                          return (
+                            <div
+                              key={`t${tbl.table_number}-s${seat.seat_number}`}
+                              data-testid={`rule55-seat-t${tbl.table_number}-s${seat.seat_number}`}
+                              className="px-2 py-1.5 rounded bg-[#040D18] border border-[#1E3A5F] flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                            >
+                              <span className="font-semibold text-[#F2F7FF]">
+                                Seat {seat.seat_number} · {seat.player_name || `Seat ${seat.seat_number}`}
+                              </span>
+                              <span className="text-[#BDD0E2]">
+                                {cards.length > 0
+                                  ? `Cards: ${cards.join(', ')}${seat.highest_card ? ` (High: ${seat.highest_card})` : ''}`
+                                  : 'No Odd Chips'}
+                                {wonOddChip ? ' · +1 Odd Race Chip Won' : ''}
+                                {elimProtected ? ' · +1 Elimination-Protected Chip' : ''}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </SatinPanel>
+                );
+              })}
 
               {loggedAt && (
                 <div className="text-[11px] text-[#BDD0E2]">

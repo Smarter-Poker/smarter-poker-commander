@@ -163,6 +163,8 @@ const ALLOWED_FIELDS = [
   'charity_max_buyin',
   'rathole_hours',
   'rathole_lock_minutes',
+  'third_man_walking_meal_minutes',
+  'third_man_walking_limit_minutes',
   'audit_anchor_email',
   'nvr_camera_map',
 ];
@@ -178,6 +180,9 @@ const NUMERIC_BOUNDS = {
   max_waitlist_size: { min: 5, max: 500, integer: true },
   call_timeout_minutes: { min: 1, max: 60, integer: true },
   default_wait_time_per_player: { min: 1, max: 120, integer: true },
+  rathole_lock_minutes: { min: 0, max: 1440, integer: true },
+  third_man_walking_meal_minutes: { min: 3, max: 180, integer: true },
+  third_man_walking_limit_minutes: { min: 3, max: 180, integer: true },
 };
 
 const EXTENDED_CONFIG_KEYS = [

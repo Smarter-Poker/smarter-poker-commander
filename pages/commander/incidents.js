@@ -43,8 +43,14 @@ const SurveillanceBookmarksPanel = dynamic(
 const INCIDENT_TYPES = [
   { value: 'dispute', label: 'Player Dispute' },
   { value: 'rules_violation', label: 'Rules Violation' },
+  { value: 'violation', label: 'House Rule Violation' },
   { value: 'behavior', label: 'Behavior Issue' },
   { value: 'safety', label: 'Safety Concern' },
+  { value: 'security', label: 'Security Alert' },
+  { value: 'theft', label: 'Theft / Missing Chips' },
+  { value: 'medical', label: 'Medical Emergency' },
+  { value: 'collusion', label: 'Collusion Warning' },
+  { value: 'cheating', label: 'Cheating / Marking Cards' },
   { value: 'equipment', label: 'Equipment Issue' },
   { value: 'other', label: 'Other' },
 ];
@@ -99,7 +105,7 @@ function formatElapsed(createdAt, nowDate) {
 
 function IncidentCard({ incident, now, onClick }) {
   const sev = SEVERITY_LEVELS.find((s) => s.value === incident.severity) || SEVERITY_LEVELS[1];
-  const typeInfo = INCIDENT_TYPES.find((t) => t.value === incident.incident_type) || INCIDENT_TYPES[5];
+  const typeInfo = INCIDENT_TYPES.find((t) => t.value === incident.incident_type) || INCIDENT_TYPES[INCIDENT_TYPES.length - 1];
   const elapsed = formatElapsed(incident.created_at, now);
 
   return (

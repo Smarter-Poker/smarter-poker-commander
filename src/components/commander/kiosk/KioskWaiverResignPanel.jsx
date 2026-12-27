@@ -1,16 +1,19 @@
 /**
- * Kiosk Bylaws & Waiver Re-Sign Gate Panel (Phase 2 — Item #3)
+ * Kiosk Bylaws & Waiver Re-Sign Gate Panel (Phase 2 - Item #3 / Phase 4 P4-13)
  *
  * Prompts a patron checking in or joining the waitlist at `/commander/kiosk`
  * to review `club_bylaws_text` and sign whenever the venue's
  * `required_waiver_version` exceeds `member.signed_waiver_version`.
- * Built exclusively with `SatinPanel` and `SatinButton` (zero raw `<button>`).
+ * Built exclusively with `SatinPanel` and `SatinButton` (zero raw HTML button elements).
+ *
+ * Rule 0: Zero em-dashes or en-dashes anywhere.
  */
 import { useState } from 'react';
 import { FileCheck2, AlertTriangle, Loader2 } from 'lucide-react';
 import { SatinPanel, SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
+import { t } from '../../../lib/commander/i18n';
 import {
   normalizePlayerLocale,
   tPlayer,
@@ -23,6 +26,7 @@ export default function KioskWaiverResignPanel({
   rawCode = '',
   requiredVersion = 'v1',
   bylawsText = '',
+  locale = undefined,
   preferredLocale = 'en',
   onSigned,
   onCancel,
@@ -30,7 +34,7 @@ export default function KioskWaiverResignPanel({
   const [accepted, setAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const normalizedLocale = normalizePlayerLocale(preferredLocale);
+  const normalizedLocale = normalizePlayerLocale(locale || preferredLocale || 'en');
 
   const fullName = member?.name || `${member?.first_name || ''} ${member?.last_name || ''}`.trim() || 'Member';
 
@@ -86,8 +90,9 @@ export default function KioskWaiverResignPanel({
               : tPlayer('waiver_title', normalizedLocale)}
           </h2>
           <p className="text-xs text-[#BDD0E2]">
-            Welcome, <strong className="text-[#F2F7FF]">{fullName}</strong>. Please Review And Sign Waiver Version{' '}
-            <strong className="text-[#F2F7FF] font-mono">{requiredVersion}</strong> To Continue.
+            {t(normalizedLocale, 'welcome', 'Welcome')}, <strong className="text-[#F2F7FF]">{fullName}</strong>.{' '}
+            {tPlayer('waiver_version_label', normalizedLocale)}:{' '}
+            <strong className="text-[#F2F7FF] font-mono">{requiredVersion}</strong>
           </p>
         </div>
       </div>
@@ -110,7 +115,9 @@ export default function KioskWaiverResignPanel({
           className="mt-0.5 w-5 h-5 accent-[#0C55C0]"
         />
         <span className="text-xs font-semibold text-[#F2F7FF]">
-          I Have Read And Agree To The Club Bylaws &amp; Member Waiver ({requiredVersion}).
+          {normalizedLocale === 'en'
+            ? `I Have Read And Agree To The Club Bylaws & Member Waiver (${requiredVersion}).`
+            : `${tPlayer('waiver_accept', normalizedLocale)} (${requiredVersion})`}
         </span>
       </label>
 
@@ -129,7 +136,7 @@ export default function KioskWaiverResignPanel({
           onClick={onCancel}
           className="flex-1 min-h-[48px] text-sm font-semibold"
         >
-          Cancel
+          {t(normalizedLocale, 'cancel', 'Cancel')}
         </SatinButton>
         <SatinButton
           variant="primary"
@@ -141,7 +148,7 @@ export default function KioskWaiverResignPanel({
         >
           {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileCheck2 className="w-4 h-4" />}
           {submitting
-            ? 'Signing...'
+            ? t(normalizedLocale, 'calculating', 'Signing...')
             : (normalizedLocale === 'en' ? 'Accept & Continue' : tPlayer('waiver_accept', normalizedLocale))}
         </SatinButton>
       </div>

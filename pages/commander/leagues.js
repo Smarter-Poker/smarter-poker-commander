@@ -9,11 +9,12 @@
  * legacy /commander/leagues?tab=freerolls links redirect transparently.
  */
 import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Trophy, Plus, Users, Calendar, DollarSign, Loader2, ChevronDown, ChevronUp,
-  RefreshCw, Edit2, Download, X, Copy, Award, Shield, Layers, Settings2, ArrowUp, ArrowDown,
+  RefreshCw, Edit2, Download, X, Copy, Award, Shield, Layers, Settings2, ArrowUp, ArrowDown, Globe,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -27,8 +28,18 @@ import { formatDateKey } from '../../src/lib/commander/businessDate';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import LeagueTemplatesSection from '../../src/components/commander/leagues/LeagueTemplatesSection';
-import LeagueBuilderForm from '../../src/components/commander/leagues/LeagueBuilderForm';
-import LeagueSeasonConsole from '../../src/components/commander/leagues/LeagueSeasonConsole';
+const LeagueBuilderForm = dynamic(
+  () => import('../../src/components/commander/leagues/LeagueBuilderForm'),
+  { ssr: false }
+);
+const LeagueSeasonConsole = dynamic(
+  () => import('../../src/components/commander/leagues/LeagueSeasonConsole'),
+  { ssr: false }
+);
+const CrossRoomRegionalRankingsPanel = dynamic(
+  () => import('../../src/components/commander/leagues/CrossRoomRegionalRankingsPanel'),
+  { ssr: false }
+);
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import {
   buildLeagueTemplates,
@@ -155,6 +166,7 @@ export default function LeaguesManagementPage() {
   const templateLaunchRef = useRef(false);
   const closeLeagueRef = useRef(false);
   const [leagueForm, setLeagueForm] = useState(() => createBlankLeagueForm());
+  const [activeLeagueViewTab, setActiveLeagueViewTab] = useState('room');
 
   // Direct Member QR Scan on Leagues -> Instant Season Standings Spotlight
   useEffect(() => {
@@ -712,6 +724,13 @@ export default function LeaguesManagementPage() {
             title="Leagues"
             summary="Run Season-Long Poker Leagues, Point Formulas, Drop-Week Rules, And Championship Finals."
             steps={LEAGUE_TOUR_STEPS}
+          />
+
+          {/* Cross-Room Regional Rankings Tab & Leaderboard Panel */}
+          <CrossRoomRegionalRankingsPanel
+            route="/api/commander/public/league-rankings"
+            activeTab={activeLeagueViewTab}
+            onTabChange={setActiveLeagueViewTab}
           />
 
           {/* Toast: a fixed layer above the Satin dialog scrim (z-index 99999), so

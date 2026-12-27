@@ -32,7 +32,6 @@ import { buildScreenUrl } from '../../../src/hooks/useDisplayHeartbeat';
 import { tableDisplayName } from '../../../src/lib/commander/tableLabel';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { takeoverMsLeft } from '../../../src/lib/commander/takeoverExpiry';
-import TvFleetCards, { TvFloorPlan } from '../../../src/components/commander/displays/TvFleetCards';
 import LiveTvHome from '../../../src/components/commander/displays/LiveTvHome';
 import { fleetStatus } from '../../../src/lib/commander/tvFleetStatus';
 import { SendToTvControl, modeLabel } from '../../../src/components/commander/displays/TvDeviceControls';
@@ -56,9 +55,24 @@ import { BILINGUAL_TV_OPTIONS, normalizeBilingualTvMode } from '../../../src/lib
 import { COMMANDER_HEALTH_PATH, extractVerifiedHealthVersion } from '../../../src/lib/commander/versionSkew';
 import { parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
-import TvWallGridOverview from '../../../src/components/commander/displays/TvWallGridOverview';
-import TvDeviceCard from '../../../src/components/commander/displays/TvDeviceCard';
 import TvReadinessBanner from '../../../src/components/commander/displays/TvReadinessBanner';
+
+const TvFleetCards = dynamic(
+  () => import('../../../src/components/commander/displays/TvFleetCards'),
+  { ssr: false }
+);
+const TvFloorPlan = dynamic(
+  () => import('../../../src/components/commander/displays/TvFleetCards').then((m) => m.TvFloorPlan),
+  { ssr: false }
+);
+const TvWallGridOverview = dynamic(
+  () => import('../../../src/components/commander/displays/TvWallGridOverview'),
+  { ssr: false }
+);
+const TvDeviceCard = dynamic(
+  () => import('../../../src/components/commander/displays/TvDeviceCard'),
+  { ssr: false }
+);
 
 const WaitlistThemeSwatchPreview = dynamic(
   () => import('../../../src/components/commander/displays/WaitlistThemeSwatchPreview'),

@@ -248,13 +248,18 @@ export const ROLE_ROUTE_ACCESS = {
  * @returns {boolean}
  */
 export function canRoleAccessRoute(role, href) {
+  const cleanHref = String(href || '').split('?')[0];
+  // 31 U.S.C. 5318(g)(2) No-Tipping-Off law: FinCEN SAR Vault is strictly owner/manager only (never admin or frontline roles).
+  if (cleanHref === '/commander/sar-vault' || cleanHref.startsWith('/commander/sar-vault/')) {
+    return role === 'owner' || role === 'manager';
+  }
   const routes = ROLE_ROUTE_ACCESS[role];
   if (!routes) return false;
   if (routes.includes('*')) return true;
   // The cage pays tournament prizes from the TD Results screen (2026-12-07
   // QA, B-29). Only that screen: the rest of /commander/td (eliminate, seat,
   // chips) must stay closed to the cashier.
-  if (role === 'cashier' && /^\/commander\/td\/[^/]+\/results\/?$/.test(String(href).split('?')[0])) return true;
+  if (role === 'cashier' && /^\/commander\/td\/[^/]+\/results\/?$/.test(cleanHref)) return true;
   return routes.some(r => href === r || href.startsWith(r + '/'));
 }
 

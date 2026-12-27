@@ -1253,6 +1253,15 @@ export default function DealerRotation() {
                 <Undo2 className="w-4 h-4" /> Undo Last Push
               </SatinButton>
             )}
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => router.push('/commander/dealer-portal')}
+              data-testid="rotation-open-portal-btn"
+              className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Users className="w-4 h-4" /> Dealer Portal
+            </SatinButton>
             <Link
               href="/commander/dealers"
               className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#0A1829] border border-[#2A4560] text-[#BDD0E2] hover:text-white hover:border-[#1054AE] min-h-[44px] inline-flex items-center gap-1.5"

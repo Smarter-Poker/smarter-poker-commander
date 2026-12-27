@@ -13,7 +13,6 @@
  * 
  * Designed for tablet mounted at dealer position
  */
-import DealerStrings from '../../../src/components/commander/dealers/DealerStrings';
 import { addonReceiptNotice } from '../../../src/lib/commander/roomPrinter';
 import { isToolOn } from '../../../src/lib/commander/tournamentToolSwitches';
 import { tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
@@ -24,16 +23,13 @@ import { saveCashChipCount } from '../../../src/lib/commander/saveCashChipCount'
 import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
 import { tabletTournamentTitle } from '../../../src/lib/commander/tabletTournamentTitle';
 import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
-const TabletFeederPanel = dynamic(() => import('../../../src/components/commander/tablets/TabletFeederPanel'), { ssr: false });
-const CashChipCountEditor = dynamic(() => import('../../../src/components/commander/tablets/CashChipCountEditor'), { ssr: false });
-const MysteryKnockoutPicker = dynamic(() => import('../../../src/components/commander/tablets/MysteryKnockoutPicker'), { ssr: false });
 import TabletClockDial, { useTabletClockFeedback } from '../../../src/components/commander/tablets/TabletClockDial';
 import TabletFeedbackControls from '../../../src/components/commander/tablets/TabletFeedbackControls';
 import { TabletActionIcon } from '../../../src/components/commander/tablets/TabletActionIcon';
 import { tabletControlFeedback, tabletFeedback } from '../../../src/lib/commander/tabletFeedback';
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import useTabletCountdown from '../../../src/hooks/useTabletCountdown';
-import { CallClock, CashAlerts, DealerTournamentStatusBanner, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
+import { CashAlerts, DealerTournamentStatusBanner, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle } from '../../../src/components/commander/shared/ClubArenaTable';
@@ -41,6 +37,12 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import CashOrChips from '../../../src/components/commander/shared/CashOrChips';
 import { tournamentChargeBody } from '../../../src/lib/commander/tournamentChargeKey';
 import dynamic from 'next/dynamic';
+const DealerStrings = dynamic(() => import('../../../src/components/commander/dealers/DealerStrings'), { ssr: false });
+const MysteryKnockoutPicker = dynamic(() => import('../../../src/components/commander/tablets/MysteryKnockoutPicker'), { ssr: false });
+const CallClock = dynamic(() => import('../../../src/components/commander/tablets/DealerTools').then((m) => m.CallClock), { ssr: false });
+const TabletFeederPanel = dynamic(() => import('../../../src/components/commander/tablets/TabletFeederPanel'), { ssr: false });
+const TabletLivePitAlertsBanner = dynamic(() => import('../../../src/components/commander/tablets/TabletLivePitAlertsBanner'), { ssr: false });
+const CashChipCountEditor = dynamic(() => import('../../../src/components/commander/tablets/CashChipCountEditor'), { ssr: false });
 const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -347,6 +349,8 @@ export default function DealerTablet() {
   const [activeDirectives, setActiveDirectives] = useState([]);
   const [ackedDirectiveIds, setAckedDirectiveIds] = useState({});
   const [ackingDirectiveId, setAckingDirectiveId] = useState(null);
+  const [serverAbsentTimers, setServerAbsentTimers] = useState([]);
+  const [livePitAlerts, setLivePitAlerts] = useState(null);
 
   // Wave 4: Batch Verify Roster, Break Chip Count, Move Orders, Seat Holds, Runner Tickets, Bounty Picker, Sync & Kiosk
   const [batchVerifyOpen, setBatchVerifyOpen] = useState(false);
@@ -946,6 +950,8 @@ export default function DealerTablet() {
       }
       setOutgoingMoveOrders(asArray(d.outgoing_move_orders));
       setFeederStatus(d.feeder_status && typeof d.feeder_status === 'object' ? d.feeder_status : null);
+      setServerAbsentTimers(asArray(d.absent_timers));
+      setLivePitAlerts(d.live_pit_alerts && typeof d.live_pit_alerts === 'object' ? d.live_pit_alerts : null);
       setIncomingHolds(asArray(d.incoming_holds));
       setRunnerRequests(asArray(d.runner_requests));
       setHighHandTicker(d.high_hand_ticker || d.high_hand || null);
@@ -4018,6 +4024,17 @@ export default function DealerTablet() {
 
         {/* Feeder Line: Feeder Of T#, the shared order, who is next, and Move Now when a main seat opens */}
         {!tournamentMode && feederStatus && <TabletFeederPanel status={feederStatus} />}
+        {!tournamentMode && (serverAbsentTimers.length > 0 || livePitAlerts?.has_active_alert || hasStaffSess) && (
+          <TabletLivePitAlertsBanner
+            venueId={effectiveVenueId}
+            tableNumber={tableNumber}
+            players={seatedPlayers}
+            absentTimers={serverAbsentTimers}
+            livePitAlerts={livePitAlerts}
+            canManage={hasStaffSess}
+            onRefresh={() => fetchTable()}
+          />
+        )}
 
         {/* Outgoing Move Orders Banner */}
         {visibleMoveOrders.length > 0 && (
