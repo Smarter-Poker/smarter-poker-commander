@@ -89,6 +89,8 @@ export const MEMBER_REFERENCE_INVENTORY = Object.freeze([
   { table: 'commander_dinner_preorders', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Tournament Dinner Pre-Orders', on_collision: 'move', in_merge_function: false },
   { table: 'commander_financial_holds', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Cashier Financial Holds', on_collision: 'move', in_merge_function: false },
   { table: 'commander_tax_events', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Statutory Tax Events (W-2G)', on_collision: 'move', in_merge_function: false },
+  { table: 'commander_must_move_queue', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Must-Move Balancing Queue', on_collision: 'drop_merged', in_merge_function: false },
+  { table: 'commander_table_transfer_requests', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Table Transfer Queue', on_collision: 'drop_merged', in_merge_function: false },
 
   // Cage and money
   { table: 'commander_cash_transactions', column: 'notes', kind: 'note_tag', venue_column: 'venue_id', label: 'Cage Transactions', on_collision: 'move', in_merge_function: true },

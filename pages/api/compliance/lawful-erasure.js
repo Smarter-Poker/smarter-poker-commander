@@ -573,6 +573,24 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .eq('member_id', member.id),
       },
+      {
+        code: 'MUST_MOVE_QUEUE_ERASURE_FAILED',
+        message: 'Could Not Redact Must-Move Queue Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_must_move_queue')
+          .update({ player_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'TABLE_TRANSFER_ERASURE_FAILED',
+        message: 'Could Not Redact Table Transfer Request Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_table_transfer_requests')
+          .update({ player_name: 'REDACTED ERASURE', notes: null })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
     ];
     for (const step of secondaryRedactions) {
       const stepRes = await step.run();
