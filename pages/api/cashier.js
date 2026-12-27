@@ -245,11 +245,8 @@ async function handleGet(req, res, staff) {
         if (splitRes.error) throw splitRes.error;
         row = splitRes.data;
       }
-      await checkAndRecordCashierFraudAlerts(getSupabase(), {
-      venueId: existing.venue_id, actorStaff, actionKind: 'void', amount: existing.amount, transactionId: transaction_id,
-    });
 
-    return res.status(200).json({ success: true, data: { recorded: Boolean(row), transaction: row || null } });
+      return res.status(200).json({ success: true, data: { recorded: Boolean(row), transaction: row || null } });
     }
 
     const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 100, 1), 500);
@@ -317,11 +314,7 @@ async function handleGet(req, res, staff) {
         || String(a.id).localeCompare(String(b.id));
       const memberRows = [...byId.values()].sort(newestFirst);
       if (!includeNameMatches) {
-        await checkAndRecordCashierFraudAlerts(getSupabase(), {
-      venueId: existing.venue_id, actorStaff, actionKind: 'void', amount: existing.amount, transactionId: transaction_id,
-    });
-
-    return res.status(200).json({ success: true, data: memberRows.slice(0, limit).map(normalizeRow) });
+        return res.status(200).json({ success: true, data: memberRows.slice(0, limit).map(normalizeRow) });
       }
 
       // One read per name (the record's own, plus an older client's if it
@@ -352,11 +345,8 @@ async function handleGet(req, res, staff) {
         ...memberRows.map((row) => ({ ...normalizeRow(row), matched_by: 'member' })),
         ...nameRows.map((row) => ({ ...normalizeRow(row), matched_by: 'name' })),
       ].sort(newestFirst).slice(0, limit);
-      await checkAndRecordCashierFraudAlerts(getSupabase(), {
-      venueId: existing.venue_id, actorStaff, actionKind: 'void', amount: existing.amount, transactionId: transaction_id,
-    });
 
-    return res.status(200).json({
+      return res.status(200).json({
         success: true,
         data: merged,
         member_matched_count: merged.filter((row) => row.matched_by === 'member').length,
@@ -452,10 +442,6 @@ async function handleGet(req, res, staff) {
     if (dayKey && dayKey === todayKey) {
       try { summary.cash_at_tables = (await readTableCash(getSupabase(), venue_id)).total; } catch (err) { console.error('[cashier] table cash not read:', err?.message || err); }
     }
-
-    await checkAndRecordCashierFraudAlerts(getSupabase(), {
-      venueId: existing.venue_id, actorStaff, actionKind: 'void', amount: existing.amount, transactionId: transaction_id,
-    });
 
     return res.status(200).json({
       success: true,
@@ -1155,11 +1141,7 @@ export async function handlePatch(req, res, staff, operation) {
         req,
       });
 
-      await checkAndRecordCashierFraudAlerts(getSupabase(), {
-      venueId: existing.venue_id, actorStaff, actionKind: 'void', amount: existing.amount, transactionId: transaction_id,
-    });
-
-    return res.status(200).json({
+      return res.status(200).json({
         success: true,
         data: { business_date: todayKey, opening_bank: nextBank },
       });

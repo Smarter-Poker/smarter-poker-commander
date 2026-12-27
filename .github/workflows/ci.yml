@@ -166,6 +166,8 @@ jobs:
       # vendor/ and scripts/. A hit is a ReferenceError waiting for a user.
       - name: Undefined identifiers (blocking)
         run: npm run lint:undef
+      - name: TypeScript typecheck (blocking)
+        run: npm run typecheck
       # `next lint` (advisory) was DELETED 2026-09-04: it had no ESLint config,
       # prompted interactively, and could not fail. Law 3.1: fix it or delete
       # it, never leave it advisory. The step above now also carries ESLint's

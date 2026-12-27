@@ -151,7 +151,7 @@ export async function enforceCashierPreWriteGuards(supabase, req, res, {
         const nowIso = new Date().toISOString();
         let q = supabase
           .from('commander_rathole_locks')
-          .select('id, venue_id, member_id, player_id, game_type, stakes, cashout_amount, min_return_buyin, expires_at')
+          .select('id, venue_id, member_id, player_id, game_type, stakes, departing_stack_cents, consumed_at, expires_at')
           .eq('venue_id', safeVenueId)
           .gt('expires_at', nowIso);
         if (typeof q?.order === 'function') q = q.order('expires_at', { ascending: false });
@@ -159,7 +159,7 @@ export async function enforceCashierPreWriteGuards(supabase, req, res, {
         const lockRes = await q;
         const rows = !lockRes?.error && Array.isArray(lockRes?.data) ? lockRes.data : [];
         const matchedLocks = rows.filter((row) => {
-          if (!row) return false;
+          if (!row || row.consumed_at) return false;
           const samePerson =
             (memberId && row.member_id && String(row.member_id) === String(memberId))
             || (playerId && row.player_id && String(row.player_id) === String(playerId));
@@ -171,9 +171,9 @@ export async function enforceCashierPreWriteGuards(supabase, req, res, {
           );
         });
         if (matchedLocks.length > 0) {
-          matchedLocks.sort((a, b) => Number(b.min_return_buyin) - Number(a.min_return_buyin));
+          matchedLocks.sort((a, b) => Number(b.departing_stack_cents || 0) - Number(a.departing_stack_cents || 0));
           const activeLock = matchedLocks[0];
-          const minBuyin = Number(activeLock.min_return_buyin) || 0;
+          const minBuyin = (Number(activeLock.departing_stack_cents) || 0) / 100;
           if (Number(amount) < minBuyin) {
             if (hasDualCustodyPinOrOverride(req)) {
               const refused = await refuseWithoutDualCustody(supabase, res, {
@@ -353,10 +353,11 @@ export async function recordCashierPostWriteSideEffects(supabase, req, {
             venue_id: safeVenueId,
             member_id: memberId || null,
             player_id: playerId || null,
+            player_name: String(body.player_name || 'Player').trim() || 'Player',
+            table_number: tableNumber ? Number(tableNumber) : null,
             game_type: ctx.gameType,
             stakes: ctx.stakes,
-            cashout_amount: Number(amount),
-            min_return_buyin: Number(amount),
+            departing_stack_cents: Math.round(Number(amount) * 100),
             expires_at: expiresAt,
           });
           if (rhInsErr) { /* non-fatal in legacy mocks */ }

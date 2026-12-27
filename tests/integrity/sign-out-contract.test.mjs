@@ -135,7 +135,10 @@ test('cross-origin API calls use the /api/commander prefix', () => {
     'use /api/commander/my-commander-accounts');
   assert.match(picker, /commanderFetch\('\/api\/commander\/my-commander-accounts'\)/);
 
-  const VERSION_SKEW = stripComments(read('src/lib/commander/versionSkew.js'));
+  const skewShim = stripComments(read('src/lib/commander/versionSkew.js'));
+  const VERSION_SKEW = skewShim.includes('@smarter-poker/commander-shared/lib/commander/versionSkew')
+    ? `${skewShim}\n${stripComments(read('vendor/commander-shared/src/lib/commander/versionSkew.js'))}`
+    : skewShim;
   assert.doesNotMatch(VERSION_SKEW, /fetch\(\s*['"`]\/api\/health['"`]/,
     'versionSkew.js must never fetch bare /api/health — on smarter.poker/commander/* it hits World Hub /api/health and triggers a 60s reload loop');
   assert.match(VERSION_SKEW, /COMMANDER_HEALTH_PATH/,
