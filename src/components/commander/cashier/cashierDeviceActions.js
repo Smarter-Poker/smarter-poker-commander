@@ -4,6 +4,7 @@
  * (which most cages never touch) stays out of the page's first load.
  */
 
+export { looksLikeTicket, ticketSummary } from '../../../lib/commander/ticketScan';
 import { cashierReceiptReference } from '../../../lib/commander/cashierReceiptDetails';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';

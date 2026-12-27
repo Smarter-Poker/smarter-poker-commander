@@ -50,7 +50,6 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import useCashierIdExpiredStop from '../../src/components/commander/cashier/useCashierIdExpiredStop';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
-import { looksLikeTicket, ticketSummary } from '../../src/lib/commander/ticketScan';
 import { dismissCashierMessage, normalizeScanMode, pushCashierMessage, unpromptedScanFlow } from '../../src/lib/commander/cashierFlow';
 import { expectedDrawerCashFromSummary } from '../../src/lib/commander/expectedDrawerCash';
 import { pairedStationName } from '../../src/lib/commander/cashier/stationName';
@@ -311,6 +310,7 @@ export default function Cashier() {
     const signal = (outcome) => { try { devices?.signalCashierScan?.(outcome); } catch { /* feedback only */ } };
     try {
       devices = await loadCashierDeviceActions();
+      const { looksLikeTicket, ticketSummary } = devices;
       const code = devices.extractQrCodeValue(qrData);
       if (!code) {
         announceScanFeedback(null, '');
