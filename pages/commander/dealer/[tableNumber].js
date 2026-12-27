@@ -167,6 +167,10 @@ const ChipRaceWizardDialog = dynamic(
   () => import('../../../src/components/commander/tablets/TabletWave5Drawer').then((m) => m.ChipRaceWizardDialog),
   { ssr: false }
 );
+const DealerSecondaryModals = dynamic(
+  () => import('../../../src/components/commander/tablets/DealerSecondaryModals'),
+  { ssr: false }
+);
 import { computeCutoffCountdownAlert } from '../../../src/lib/commander/freerollBilingual';
 import {
   TIER_COLORS,
@@ -5800,268 +5804,135 @@ export default function DealerTablet() {
           />
         )}
 
-        {/* WAVE 4: BAG-AND-TAG PHOTO PROOF & DUAL-PIN SIGN-OFF DIALOG */}
-        {tournamentMode && bagPhotoProofOpen && (
-          <SatinDialog
-            id="dealer-bag-photo-proof"
-            open={bagPhotoProofOpen}
-            onDismiss={() => !bagProofSubmitting && setBagPhotoProofOpen(false)}
-            label="Bag-And-Tag Photo Proof And Dual-PIN Sign-Off"
-            sheetClassName="w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 bg-[#0A1829] border border-[#445E77] rounded-2xl space-y-4"
-          >
-            <form
-              className="space-y-3.5"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (isPreview || !tournamentMode?.tournament_id || bagProofSubmitting) return;
-                if (!bagProofDealerBadge.trim()) {
-                  setToast({ type: 'error', text: 'Dealer Badge Or Staff Code Is Required.' });
-                  return;
-                }
-                const cleanStaffPin = bagProofDealerPin.trim();
-                if (!/^\d{4,8}$/.test(cleanStaffPin) || cleanStaffPin === '0000') {
-                  setToast({ type: 'error', text: 'Valid Active Venue Dealer Or Staff PIN Is Required.' });
-                  return;
-                }
-                if (!/^\d{4}$/.test(bagProofPlayerPin.trim())) {
-                  setToast({ type: 'error', text: 'Player 4-Digit Confirmation PIN Is Required.' });
-                  return;
-                }
-                const activeSeats = displayPlayers
-                  .filter((pl) => pl && pl.status !== 'eliminated' && (pl.entry_id || pl.id));
-                const resolvedEntryId = bagProofEntryId.trim()
-                  || (activeSeats.length === 1 ? String(activeSeats[0].entry_id || activeSeats[0].id) : '');
-                if (!resolvedEntryId) {
-                  setToast({ type: 'error', text: 'Select A Specific Seated Player To Record Bag Photo Proof.' });
-                  return;
-                }
-                const cleanedPhotoRef = bagProofPhotoRef.trim();
-                const isDataUrl = cleanedPhotoRef.startsWith('data:image/');
-                setBagProofSubmitting(true);
-                try {
-                  const res = await createDealerFetch()(
-                    `/api/commander/tournaments/${encodeURIComponent(tournamentMode.tournament_id)}/bag-and-tag`,
-                    {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        action: 'bag_photo_proof',
-                        entry_id: resolvedEntryId,
-                        table_number: Number(tableNumber),
-                        bag_seal_number: bagProofSeal.trim() || undefined,
-                        verified_chips: bagProofChips ? Number(bagProofChips) : undefined,
-                        bag_photo_ref: cleanedPhotoRef || undefined,
-                        photo_proof_ref: cleanedPhotoRef || undefined,
-                        ...(isDataUrl ? { bag_photo_data_url: cleanedPhotoRef } : {}),
-                        dealer_verified_by: bagProofDealerBadge.trim(),
-                        dealer_badge: bagProofDealerBadge.trim(),
-                        dealer_pin: cleanStaffPin,
-                        staff_pin: cleanStaffPin,
-                        player_confirmed: true,
-                        player_pin_confirm: true,
-                      }),
-                    }
-                  );
-                  const json = await readJson(res);
-                  if (res.ok && json?.success !== false) {
-                    broadcastChange('tournaments');
-                    broadcastChange('tables');
-                    setBagPhotoProofOpen(false);
-                    setBagProofDealerPin('');
-                    setBagProofPlayerPin('');
-                    setToast({
-                      type: 'success',
-                      text: `Bag-And-Tag Photo Proof & Staff PIN Verified For Table ${tableNumber}.`,
-                    });
-                    fetchTable();
-                  } else {
-                    setToast({ type: 'error', text: apiMessage(json, 'Could Not Record Bag-And-Tag Sign-Off.') });
+        {/* LAZY SECONDARY DEALER MODALS (Bag Photo Proof, Remove All, Move Seat, High Hand, Undo Bust, Chip Entry) */}
+        {(bagPhotoProofOpen || confirmRemoveAll || cashMoveSeatFor || highHandModal || movePlayerFor || restoreConfirm || chipEntryPlayer) && (
+          <DealerSecondaryModals
+            isPreview={isPreview}
+            tableNumber={tableNumber}
+            tournamentMode={tournamentMode}
+            displayPlayers={displayPlayers}
+            seatedPlayers={seatedPlayers}
+            maxSeats={maxSeats}
+            bagPhotoProofOpen={bagPhotoProofOpen}
+            setBagPhotoProofOpen={setBagPhotoProofOpen}
+            bagProofSubmitting={bagProofSubmitting}
+            bagProofDealerBadge={bagProofDealerBadge}
+            setBagProofDealerBadge={setBagProofDealerBadge}
+            bagProofDealerPin={bagProofDealerPin}
+            setBagProofDealerPin={setBagProofDealerPin}
+            bagProofPlayerPin={bagProofPlayerPin}
+            setBagProofPlayerPin={setBagProofPlayerPin}
+            bagProofEntryId={bagProofEntryId}
+            setBagProofEntryId={setBagProofEntryId}
+            bagProofSeal={bagProofSeal}
+            setBagProofSeal={setBagProofSeal}
+            bagProofChips={bagProofChips}
+            setBagProofChips={setBagProofChips}
+            bagProofPhotoRef={bagProofPhotoRef}
+            setBagProofPhotoRef={setBagProofPhotoRef}
+            readCompactDealerBagPhotoProof={readCompactDealerBagPhotoProof}
+            onSubmitBagPhotoProof={async (e) => {
+              e.preventDefault();
+              if (isPreview || !tournamentMode?.tournament_id || bagProofSubmitting) return;
+              if (!bagProofDealerBadge.trim()) {
+                setToast({ type: 'error', text: 'Dealer Badge Or Staff Code Is Required.' });
+                return;
+              }
+              const cleanStaffPin = bagProofDealerPin.trim();
+              if (!/^\d{4,8}$/.test(cleanStaffPin) || cleanStaffPin === '0000') {
+                setToast({ type: 'error', text: 'Valid Active Venue Dealer Or Staff PIN Is Required.' });
+                return;
+              }
+              if (!/^\d{4}$/.test(bagProofPlayerPin.trim())) {
+                setToast({ type: 'error', text: 'Player 4-Digit Confirmation PIN Is Required.' });
+                return;
+              }
+              const activeSeats = displayPlayers
+                .filter((pl) => pl && pl.status !== 'eliminated' && (pl.entry_id || pl.id));
+              const resolvedEntryId = bagProofEntryId.trim()
+                || (activeSeats.length === 1 ? String(activeSeats[0].entry_id || activeSeats[0].id) : '');
+              if (!resolvedEntryId) {
+                setToast({ type: 'error', text: 'Select A Specific Seated Player To Record Bag Photo Proof.' });
+                return;
+              }
+              const cleanedPhotoRef = bagProofPhotoRef.trim();
+              const isDataUrl = cleanedPhotoRef.startsWith('data:image/');
+              setBagProofSubmitting(true);
+              try {
+                const res = await createDealerFetch()(
+                  `/api/commander/tournaments/${encodeURIComponent(tournamentMode.tournament_id)}/bag-and-tag`,
+                  {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      action: 'bag_photo_proof',
+                      entry_id: resolvedEntryId,
+                      table_number: Number(tableNumber),
+                      bag_seal_number: bagProofSeal.trim() || undefined,
+                      verified_chips: bagProofChips ? Number(bagProofChips) : undefined,
+                      bag_photo_ref: cleanedPhotoRef || undefined,
+                      photo_proof_ref: cleanedPhotoRef || undefined,
+                      ...(isDataUrl ? { bag_photo_data_url: cleanedPhotoRef } : {}),
+                      dealer_verified_by: bagProofDealerBadge.trim(),
+                      dealer_badge: bagProofDealerBadge.trim(),
+                      dealer_pin: cleanStaffPin,
+                      staff_pin: cleanStaffPin,
+                      player_confirmed: true,
+                      player_pin_confirm: true,
+                    }),
                   }
-                } catch {
-                  setToast({ type: 'error', text: 'Network Error Recording Bag-And-Tag Proof.' });
-                } finally {
-                  setBagProofSubmitting(false);
+                );
+                const json = await readJson(res);
+                if (res.ok && json?.success !== false) {
+                  broadcastChange('tournaments');
+                  broadcastChange('tables');
+                  setBagPhotoProofOpen(false);
+                  setBagProofDealerPin('');
+                  setBagProofPlayerPin('');
+                  setToast({
+                    type: 'success',
+                    text: `Bag-And-Tag Photo Proof & Staff PIN Verified For Table ${tableNumber}.`,
+                  });
+                  fetchTable();
+                } else {
+                  setToast({ type: 'error', text: apiMessage(json, 'Could Not Record Bag-And-Tag Sign-Off.') });
                 }
-              }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-extrabold text-[#F2F7FF]">
-                    Bag-And-Tag Photo Proof &amp; Dual-PIN · Table {tableNumber}
-                  </h2>
-                  <p className="text-xs text-[#A9BDD1]">
-                    Attach Seal Photo Reference, Verify Chip Count, And Confirm With Dealer Badge + Player 4-Digit PIN.
-                  </p>
-                </div>
-                <SatinButton
-                  variant="ghost"
-                  size="sm"
-                  type="button"
-                  aria-label="Close Bag Photo Proof"
-                  onClick={() => setBagPhotoProofOpen(false)}
-                  style={{ minHeight: 40, minWidth: 40 }}
-                >
-                  <X className="w-5 h-5" aria-hidden="true" />
-                </SatinButton>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Seated Player</label>
-                <select
-                  value={bagProofEntryId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setBagProofEntryId(nextId);
-                    const found = displayPlayers.find((pl) => String(pl?.entry_id || pl?.id) === nextId);
-                    if (found?.current_chips) setBagProofChips(String(found.current_chips));
-                  }}
-                  className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm font-bold text-[#F2F7FF]"
-                >
-                  <option value="">Select Seated Player...</option>
-                  {displayPlayers
-                    .filter((pl) => pl && pl.status !== 'eliminated' && (pl.entry_id || pl.id))
-                    .map((pl) => (
-                      <option key={pl.entry_id || pl.id} value={String(pl.entry_id || pl.id)}>
-                        S{pl.seat_number} · {pl.player_name || 'Player'} ({Number(pl.current_chips || 0).toLocaleString()} Chips)
-                      </option>
-                    ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Bag Seal / Tag #</label>
-                  <input
-                    type="text"
-                    value={bagProofSeal}
-                    onChange={(e) => setBagProofSeal(e.target.value)}
-                    placeholder="SEAL-104"
-                    className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-[#F2F7FF]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Verified Bagged Chips</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={bagProofChips}
-                    onChange={(e) => setBagProofChips(e.target.value)}
-                    placeholder="145000"
-                    className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm font-mono text-[#F2F7FF]"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-[#A9BDD1]">
-                  Compact Bag Photo Reference (Tablet Camera Or Seal Ref)
-                </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const proof = await readCompactDealerBagPhotoProof(file, tableNumber);
-                    setBagProofPhotoRef(proof);
-                  }}
-                  className="block w-full text-xs text-[#A9BDD1]"
-                />
-                <input
-                  type="text"
-                  value={bagProofPhotoRef}
-                  onChange={(e) => setBagProofPhotoRef(e.target.value)}
-                  placeholder={`BAGPHOTO-T${tableNumber}-SEAL`}
-                  className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-xs font-mono text-[#F2F7FF]"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Dealer Badge / Staff Code</label>
-                  <input
-                    type="text"
-                    value={bagProofDealerBadge}
-                    onChange={(e) => setBagProofDealerBadge(e.target.value)}
-                    placeholder="DLR-204"
-                    className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-[#F2F7FF]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Dealer / Staff PIN</label>
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    maxLength={8}
-                    value={bagProofDealerPin}
-                    onChange={(e) => setBagProofDealerPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                    placeholder="Staff PIN"
-                    className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm font-mono text-[#F2F7FF]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Player 4-Digit Confirmation</label>
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    maxLength={4}
-                    value={bagProofPlayerPin}
-                    onChange={(e) => setBagProofPlayerPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                    placeholder="4 Digits"
-                    className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm font-mono text-[#F2F7FF]"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 pt-2">
-                <SatinButton
-                  variant="secondary"
-                  size="md"
-                  type="button"
-                  disabled={bagProofSubmitting}
-                  onClick={() => setBagPhotoProofOpen(false)}
-                  style={{ minHeight: 44 }}
-                >
-                  Cancel
-                </SatinButton>
-                <SatinButton
-                  variant="primary"
-                  size="md"
-                  type="submit"
-                  disabled={bagProofSubmitting}
-                  data-testid="dealer-bag-photo-submit-btn"
-                  style={{ minHeight: 44 }}
-                >
-                  {bagProofSubmitting ? 'Recording...' : 'Confirm Bag & Sign-Off'}
-                </SatinButton>
-              </div>
-            </form>
-          </SatinDialog>
-        )}
-
-        {/* ===== REMOVE ALL CONFIRMATION ===== */}
-        {confirmRemoveAll && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setConfirmRemoveAll(false)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6 text-center" onClick={e => e.stopPropagation()}>
-              <div className="w-16 h-16 rounded-full bg-[#EF4444]/10 flex items-center justify-center mx-auto mb-4">
-                <UserX className="w-8 h-8 text-[#EF4444]" />
-              </div>
-              <h3 className="text-xl font-bold text-white mb-2">Remove All Players?</h3>
-              <p className="text-sm text-[#BDD0E2] mb-6">
-                This Will End Sessions For All {seatedPlayers.length} Player{seatedPlayers.length !== 1 ? 's' : ''} At Table {tableNumber}. Their Time Will Stop Counting Down.
-              </p>
-              <div className="flex gap-3">
-                <SatinButton variant="secondary" onClick={() => setConfirmRemoveAll(false)}
-                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-semibold active:bg-[#1B3753]">Cancel</SatinButton>
-                <button onClick={removeAllPlayers} disabled={removingAll}
-                  data-tone="danger" className="cmd-device-key flex-1 py-3 rounded-xl text-white font-semibold disabled:opacity-50 flex items-center justify-center gap-2">
-                  {removingAll ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserX className="w-4 h-4" />}
-                  {removingAll ? 'Removing...' : 'Remove All'}
-                </button>
-              </div>
-            </div>
-          </div>
+              } catch {
+                setToast({ type: 'error', text: 'Network Error Recording Bag-And-Tag Proof.' });
+              } finally {
+                setBagProofSubmitting(false);
+              }
+            }}
+            confirmRemoveAll={confirmRemoveAll}
+            setConfirmRemoveAll={setConfirmRemoveAll}
+            removeAllPlayers={removeAllPlayers}
+            removingAll={removingAll}
+            cashMoveSeatFor={cashMoveSeatFor}
+            setCashMoveSeatFor={setCashMoveSeatFor}
+            handleCashSessionAction={handleCashSessionAction}
+            cashActionBusy={cashActionBusy}
+            highHandModal={highHandModal}
+            setHighHandModal={setHighHandModal}
+            hhPlayerName={hhPlayerName}
+            setHhPlayerName={setHhPlayerName}
+            hhDescription={hhDescription}
+            setHhDescription={setHhDescription}
+            submitHighHandAlert={submitHighHandAlert}
+            hhSubmitting={hhSubmitting}
+            movePlayerFor={movePlayerFor}
+            setMovePlayerFor={setMovePlayerFor}
+            movePlayerToSeat={movePlayerToSeat}
+            tdBusy={tdBusy}
+            restoreConfirm={restoreConfirm}
+            setRestoreConfirm={setRestoreConfirm}
+            restoreEntry={restoreEntry}
+            chipEntryPlayer={chipEntryPlayer}
+            setChipEntryPlayer={setChipEntryPlayer}
+            chipEntryValue={chipEntryValue}
+            setChipEntryValue={setChipEntryValue}
+            savingChips={savingChips}
+            updatePlayerChips={updatePlayerChips}
+          />
         )}
 
         {/* QR SCANNER MODAL */}
@@ -6359,69 +6230,6 @@ export default function DealerTablet() {
           );
         })()}
 
-        {/* CASH MOVE SEAT MODAL */}
-        {cashMoveSeatFor && (() => {
-          const takenSeats = new Set(seatedPlayers.map(p => p.seat_number));
-          const openSeats = Array.from({ length: maxSeats }, (_, i) => i + 1).filter(s => !takenSeats.has(s));
-          return (
-            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center" onClick={() => setCashMoveSeatFor(null)}>
-              <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-4" onClick={e => e.stopPropagation()}>
-                <h3 className="text-lg font-bold text-white">Move {cashMoveSeatFor.player_name} (S{cashMoveSeatFor.seat_number})</h3>
-                {openSeats.length === 0 ? (
-                  <p className="text-sm text-[#BDD0E2]">No Open Seats At Table {tableNumber}.</p>
-                ) : (
-                  <div className="grid grid-cols-5 gap-2">
-                    {openSeats.map(s => (
-                      <SatinButton variant="primary" key={s} onClick={() => handleCashSessionAction(cashMoveSeatFor, 'move', { target_seat: s })}
-                        disabled={cashActionBusy !== ''}
-                        className="px-1.5 py-3 rounded-xl text-white font-bold text-sm active:bg-[#0A4AA8] disabled:opacity-50">
-                        S{s}
-                      </SatinButton>
-                    ))}
-                  </div>
-                )}
-                <SatinButton variant="secondary" onClick={() => setCashMoveSeatFor(null)} className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-semibold">Cancel</SatinButton>
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* HIGH HAND ALERT MODAL */}
-        {highHandModal && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setHighHandModal(false)}>
-            <div className="bg-[#0A1829] border-2 border-[#1054AE]/40 rounded-2xl w-full max-w-sm p-5 space-y-4" onClick={e => e.stopPropagation()}>
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                  <Trophy className="w-5 h-5 text-[#F2F7FF]" /> High Hand Alert
-                </h3>
-                <SatinButton variant="secondary" onClick={() => setHighHandModal(false)} aria-label="Close" style={{ minWidth: 44, minHeight: 44 }} className="p-1.5 rounded-lg text-[#BDD0E2]">
-                  <X className="w-4 h-4" />
-                </SatinButton>
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-[#BDD0E2] block mb-1">Player Name *</label>
-                <input type="text" value={hhPlayerName} onChange={e => setHhPlayerName(e.target.value)}
-                  placeholder="Seated Player Name"
-                  className="w-full px-3 py-3 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-sm focus:outline-none focus:border-[#1054AE]" />
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-[#BDD0E2] block mb-1">Hand Description *</label>
-                <input type="text" value={hhDescription} onChange={e => setHhDescription(e.target.value)}
-                  placeholder="Aces Full Of Kings, Quad Jacks..."
-                  className="w-full px-3 py-3 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-sm focus:outline-none focus:border-[#1054AE]" />
-              </div>
-              <div className="flex gap-2.5">
-                <SatinButton variant="secondary" onClick={() => setHighHandModal(false)} className="flex-1 py-3 rounded-xl text-[#BDD0E2] text-sm font-semibold">Cancel</SatinButton>
-                <SatinButton variant="primary" onClick={submitHighHandAlert} disabled={hhSubmitting || !hhPlayerName.trim() || !hhDescription.trim()}
-                  className="flex-1 py-3 rounded-xl text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5">
-                  {hhSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  Submit Alert
-                </SatinButton>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* TOURNAMENT ACTION MODAL - the full Tournament Director action set */}
         {tournamentActionPlayer && (() => {
           const p = tournamentActionPlayer;
@@ -6649,50 +6457,6 @@ export default function DealerTablet() {
           );
         })()}
 
-        {/* MOVE PLAYER - seat picker built from the floor-view table list */}
-        {tournamentMode && movePlayerFor && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setMovePlayerFor(null)}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-3 max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-              <h3 className="text-lg font-bold text-white">Move {movePlayerFor.player_name}</h3>
-              <p className="text-sm text-[#BDD0E2]">Pick An Open Seat</p>
-              {(tournamentMode.tables || []).length === 0 && (
-                <p className="text-sm text-[#93A9C0]">No Tables Are Reporting Yet. Refresh And Try Again.</p>
-              )}
-              {(tournamentMode.tables || []).map(t => {
-                const taken = new Set((t.players || []).map(pl => pl.seat_number));
-                const tableMax = t.max_seats || 9;
-                const openSeats = Array.from({ length: tableMax }, (_, i) => i + 1)
-                  .filter(s => !taken.has(s))
-                  .filter(s => !(String(t.table_number) === String(tableNumber) && s === movePlayerFor.seat_number));
-                return (
-                  <div key={t.table_number} className="bg-[#040D18] rounded-xl p-3">
-                    <div className="flex items-center justify-between mb-2">
-                      <p className="text-sm font-bold text-white">Table {t.table_number}</p>
-                      <p className="text-xs text-[#BDD0E2]">{Number(t.player_count || 0).toLocaleString()} / {Number(tableMax).toLocaleString()} Seated</p>
-                    </div>
-                    {openSeats.length === 0 ? (
-                      <p className="text-xs text-[#93A9C0]">No Open Seats</p>
-                    ) : (
-                      <div className="grid grid-cols-5 gap-2">
-                        {openSeats.map(s => (
-                          <SatinButton variant="primary" key={s} onClick={() => movePlayerToSeat(movePlayerFor, t.table_number, s)} disabled={tdBusy !== ''}
-                            className="px-1.5 py-2.5 rounded-lg text-[#F2F7FF] text-sm font-semibold active:bg-[#0C55C0] disabled:opacity-50">
-                            S{s}
-                          </SatinButton>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-              <SatinButton variant="secondary" onClick={() => setMovePlayerFor(null)}
-                className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
-                Cancel
-              </SatinButton>
-            </div>
-          </div>
-        )}
-
         {/* TOURNAMENT NOTICE - auto-break, promoted alternate, restore result */}
         {tdNotice && (
           <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setTdNotice(null)}>
@@ -6764,63 +6528,6 @@ export default function DealerTablet() {
                 <SatinButton variant="primary" onClick={() => setTdNotice(null)}
                   className="flex-1 py-3 rounded-xl text-white text-sm font-semibold active:bg-[#0A4AA8]">
                   Got It
-                </SatinButton>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* UNDO BUST CONFIRMATION - 409 PAYOUT_RECORDED, confirm then force */}
-        {restoreConfirm && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setRestoreConfirm(null)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6 text-center" onClick={e => e.stopPropagation()}>
-              <div className="w-14 h-14 rounded-full bg-[#1054AE]/10 flex items-center justify-center mx-auto mb-3">
-                <AlertTriangle className="w-7 h-7 text-[#F2F7FF]" />
-              </div>
-              <h3 className="text-lg font-bold text-white mb-2">Payout Already Recorded</h3>
-              <p className="text-sm text-[#BDD0E2] mb-5">{restoreConfirm.message}</p>
-              <div className="flex gap-3">
-                <SatinButton variant="secondary" onClick={() => setRestoreConfirm(null)}
-                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-semibold active:bg-[#1B3753]">Cancel</SatinButton>
-                <button onClick={() => restoreEntry(restoreConfirm.entry_id, restoreConfirm.player_name, true)} disabled={tdBusy !== ''}
-                  data-tone="danger" className="cmd-device-key flex-1 py-3 rounded-xl text-white font-semibold disabled:opacity-50 flex items-center justify-center gap-2">
-                  {tdBusy === 'restore' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Undo Anyway
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* CHIP ENTRY MODAL - Tournament mode */}
-        {chipEntryPlayer && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setChipEntryPlayer(null)}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-4" onClick={e => e.stopPropagation()}>
-              <h3 className="text-lg font-bold text-white">
-                S{chipEntryPlayer.seat_number}, {chipEntryPlayer.player_name}
-              </h3>
-              <p className="text-sm text-[#BDD0E2]">
-                Current: <span className="font-mono font-bold text-white">
-                  {Number(chipEntryPlayer.current_chips) > 0 ? Number(chipEntryPlayer.current_chips).toLocaleString() : 'Not Set'}
-                </span>
-              </p>
-              <input
-                type="number"
-                inputMode="numeric"
-                min={0} max={2000000000} step={1} disabled={savingChips}
-                value={chipEntryValue}
-                onChange={e => setChipEntryValue(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter' && chipEntryValue) updatePlayerChips(); }}
-                placeholder="Enter Chip Count"
-                autoFocus
-                className="w-full px-4 py-4 bg-[#040D18] border-2 border-[#445E77] rounded-xl text-2xl font-mono font-bold text-white text-center focus:border-[#1054AE] focus:outline-none"
-              />
-              <div className="flex gap-3">
-                <SatinButton variant="secondary" onClick={() => { setChipEntryPlayer(null); setChipEntryValue(''); }}
-                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
-                <SatinButton variant="primary" onClick={updatePlayerChips} disabled={isPreview || savingChips || !chipEntryValue}
-                  className="flex-1 py-3 rounded-xl text-white font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2">
-                  {savingChips ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                  {savingChips ? 'Saving...' : 'Save Chips'}
                 </SatinButton>
               </div>
             </div>

@@ -74,10 +74,10 @@ describe('wiring', () => {
     expect(TRANSLATED_ATTRS).toEqual(['placeholder', 'title', 'aria-label', 'alt']);
     expect(lib).toMatch(/data-no-translate/);
   });
-  it('the Spanish words are a lazy chunk that English devices never load', () => {
+  it('the Spanish words are route-scoped lazy chunks that English devices never load', () => {
     const bridge = read('src/components/commander/shared/StaffLanguageBridge.jsx');
-    expect(bridge).toMatch(/import\('\.\.\/\.\.\/\.\.\/lib\/commander\/i18n\/staff-es\.json'\)/);
-    expect(bridge).not.toMatch(/^import .*staff-es\.json/m);
+    expect(bridge).toMatch(/import\('\.\.\/\.\.\/\.\.\/lib\/commander\/i18n\/chunks\/staff-es-common\.json'\)/);
+    expect(bridge).not.toMatch(/staff-es\.json/);
     expect(read('pages/_app.js')).toMatch(/shouldMountStaffLanguage\(router\.pathname\) && <StaffLanguageBridge \/>/);
   });
   it('player screens and room TVs keep their own language switch', async () => {
