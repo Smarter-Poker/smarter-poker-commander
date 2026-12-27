@@ -3,8 +3,8 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-27",
-  "tableCount": 186,
-  "rpcCount": 168,
+  "tableCount": 191,
+  "rpcCount": 170,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -3597,6 +3597,82 @@
       "row_counts": "Json",
       "snapshot_payload": "Json",
       "venue_id": "number"
+    },
+    "commander_chip_inventory_ledger": {
+      "actor_staff_id": "string | null",
+      "balance_after": "number | null",
+      "created_at": "string",
+      "delta_count": "number",
+      "denomination_cents": "number",
+      "dual_custody_staff_id": "string | null",
+      "event_type": "string",
+      "id": "string",
+      "location_ref": "string",
+      "location_type": "string",
+      "notes": "string | null",
+      "venue_id": "number"
+    },
+    "commander_duress_alerts": {
+      "acknowledged_at": "string | null",
+      "acknowledged_by": "string | null",
+      "created_at": "string",
+      "id": "string",
+      "ip_address": "string | null",
+      "resolution_notes": "string | null",
+      "staff_id": "string | null",
+      "staff_name": "string | null",
+      "station_id": "string | null",
+      "surface": "string",
+      "surveillance_bookmark_id": "string | null",
+      "venue_id": "number"
+    },
+    "commander_financial_holds": {
+      "amount_cents": "number",
+      "created_at": "string",
+      "created_by_staff_id": "string | null",
+      "dual_custody_staff_id": "string | null",
+      "hold_type": "string",
+      "id": "string",
+      "member_id": "string | null",
+      "player_id": "string | null",
+      "reason": "string",
+      "resolution_notes": "string | null",
+      "resolved_at": "string | null",
+      "resolved_by_staff_id": "string | null",
+      "source_ref": "string | null",
+      "status": "string",
+      "venue_id": "number"
+    },
+    "commander_rathole_locks": {
+      "consumed_at": "string | null",
+      "created_at": "string",
+      "departed_at": "string",
+      "departing_stack_cents": "number",
+      "expires_at": "string",
+      "game_type": "string",
+      "id": "string",
+      "member_id": "string | null",
+      "override_by_staff_id": "string | null",
+      "override_reason": "string | null",
+      "player_id": "string | null",
+      "player_name": "string",
+      "stakes": "string",
+      "table_number": "number | null",
+      "venue_id": "number"
+    },
+    "commander_stream_hand_buffer": {
+      "action_summary": "Json",
+      "board_cards": "Json",
+      "created_at": "string",
+      "delay_minutes": "number",
+      "hand_completed_at": "string",
+      "hand_number": "number",
+      "hole_cards": "Json",
+      "id": "string",
+      "pot_amount": "number",
+      "release_not_before": "string",
+      "table_id": "string",
+      "venue_id": "number"
     }
   },
   "rpcs": {
@@ -5124,6 +5200,19 @@
     },
     "commander_verify_room_integrity": {
       "params": [
+        "p_venue_id"
+      ]
+    },
+    "commander_check_chip_float_redemption": {
+      "params": [
+        "p_denominations",
+        "p_venue_id"
+      ]
+    },
+    "commander_read_released_stream_hands": {
+      "params": [
+        "p_limit",
+        "p_table_id",
         "p_venue_id"
       ]
     }
