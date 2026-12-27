@@ -28,7 +28,11 @@ test('LAW-RC10: TypeScript ignoreBuildErrors stays false, typecheck script exist
   );
 
   const pkg = JSON.parse(read('package.json'));
-  assert.equal(pkg.scripts.typecheck, 'tsc --noEmit', 'package.json must expose blocking typecheck script');
+  assert.match(
+    pkg.scripts.typecheck || '',
+    /^tsc --noEmit(\s*&&\s*tsc -p tsconfig\.strict\.json --noEmit)?$/,
+    'package.json must expose blocking typecheck script'
+  );
 
   const ciYml = read('.github/workflows/ci.yml');
   assert.match(ciYml, /npm run typecheck/, 'ci.yml verify job must execute npm run typecheck');

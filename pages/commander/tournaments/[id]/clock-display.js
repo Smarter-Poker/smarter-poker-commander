@@ -7,7 +7,6 @@ import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../../../
 import TournamentClockBoard, { ClockDisplayHeader, clockAccessibleTheme, clockBackdropStyle, clockLogoPosition, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
 import clockStyles from '../../../../styles/TournamentClockBoard.module.css';
 import { CLOCK_HIGH_CONTRAST } from '../../../../src/lib/commander/clockAccessibility';
-import CompactClock from '../../../../src/components/commander/displays/CompactClock';
 import compactStyles from '../../../../styles/ClockCompact.module.css';
 import { compactAnteText, compactBlindsText, compactNextText } from '../../../../src/lib/commander/compactClock';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
@@ -29,6 +28,11 @@ import FloorStatusStrip from '../../../../src/components/commander/displays/Floo
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
+const CompactClock = dynamic(() => import('../../../../src/components/commander/displays/CompactClock'), { ssr: false });
+const ClockMomentLayer = dynamic(() => import('../../../../src/components/commander/displays/ClockMomentLayer'), { ssr: false });
+const TvAudioUnlockBanner = dynamic(() => import('../../../../src/components/commander/displays/TvAudioUnlockBanner'), { ssr: false });
+const DisplayAccessibilityBar = dynamic(() => import('../../../../src/components/commander/displays/DisplayAccessibilityBar'), { ssr: false });
+const DisplayPreviewBackButton = dynamic(() => import('../../../../src/components/commander/displays/DisplayPreviewBackButton'), { ssr: false });
 // Three physical pixels/module survive the clock stage compositor at short Fire TV viewports.
 const ClockQr = dynamic(() => import('../../../../src/components/commander/displays/WaitlistQr'), { ssr: false });
 import { useRouter } from 'next/router';
@@ -52,7 +56,6 @@ import { clockMomentSettings, clockMomentSnapshot, createClockMomentLedger, step
 import { clockPortraitView, resolveTvClockScreen, tvClockIsPortrait, tvClockView } from '../../../../src/lib/commander/clockTvView';
 import { clockBlindsText, clockBreakBlinds, clockShowsNextRoundLine } from '../../../../src/lib/commander/clockBreakBlinds';
 import { countdownDeadline, countdownTick, pairedClockTournament, clockVoiceRequested } from '../../../../src/lib/commander/clockCountdown';
-import ClockMomentLayer from '../../../../src/components/commander/displays/ClockMomentLayer';
 import { resolveTvOrientation } from '../../../../src/lib/commander/displayPrefs';
 import { useClockTileFeeds } from '../../../../src/lib/commander/useClockTileFeeds';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
@@ -66,7 +69,6 @@ import { precacheVoicePack } from '../../../../src/lib/commander/offlineAudioCac
 import { isAudioAutoplayBlocked, onAudioAutoplayBlockedChange } from '../../../../src/lib/commander/paAudioEnhancer';
 import { playDynamicBlindAnnouncement } from '../../../../src/lib/commander/blindSpeechStitcher';
 import { findDueScheduledAnnouncements } from '../../../../src/lib/commander/paScheduler';
-import TvAudioUnlockBanner from '../../../../src/components/commander/displays/TvAudioUnlockBanner';
 import { getGameVariantLabel } from '../../../../src/components/commander/tournaments/tournamentTemplates';
 import {
   getActiveMixedGame,
@@ -104,8 +106,6 @@ import { confirmedClock } from '../../../../src/lib/commander/clockScreenStatus'
 import { updateServerClockOffset } from '../../../../src/lib/commander/tvClockSync';
 import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../../src/lib/commander/tvOfflineCache';
 import { announceBlindLevelChange } from '../../../../src/lib/commander/offlineBlindAudio';
-import DisplayAccessibilityBar from '../../../../src/components/commander/displays/DisplayAccessibilityBar';
-import DisplayPreviewBackButton from '../../../../src/components/commander/displays/DisplayPreviewBackButton';
 import TvDisplayShell from '../../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../../src/lib/commander/tvScreen';
 import { isFullscreenActive, requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';

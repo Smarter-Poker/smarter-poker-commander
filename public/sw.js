@@ -29,12 +29,24 @@ function isTvDisplayShellPath(pathname) {
   return /^\/commander\/tournaments\/[^/]+\/(clock-display|seating-display|structure-display)$/.test(pathname);
 }
 
-function storeTvDisplayShell(origin, pathname, response) {
-  if (!response || !response.ok || response.type !== 'basic') return;
-  const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-  if (!contentType.includes('text/html')) return;
+function isZeroPiiStaticShellPath(pathname) {
+  if (!pathname || typeof pathname !== 'string') return false;
+  if (pathname === '/commander/floor') return true;
+  return /^\/commander\/(dealer|tablet)\/[^/]+$/.test(pathname);
+}
+
+function isResponseSafeForStaticCache(response) {
+  if (!response || !response.ok || response.type !== 'basic') return false;
+  if (response.headers.get('set-cookie')) return false;
   const cacheControl = String(response.headers.get('cache-control') || '').toLowerCase();
-  if (cacheControl.includes('private')) return;
+  if (cacheControl.includes('private') || cacheControl.includes('no-store')) return false;
+  return true;
+}
+
+function storeTvDisplayShell(origin, pathname, response) {
+  if (!isResponseSafeForStaticCache(response)) return;
+  const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('text/html') || contentType.includes('application/json')) return;
   const copy = response.clone();
   const shellRequest = new Request(`${origin}${pathname}`);
   caches
@@ -79,7 +91,7 @@ const OFFLINE_HTML = `<!DOCTYPE html>
       border-radius: 999px;
       background: #132A42;
       border: 1px solid #2A4560;
-      color: #86DAFF;
+      color: #F2F7FF;
       font-size: 12px;
       font-weight: 700;
       letter-spacing: 0.06em;
@@ -250,9 +262,8 @@ self.addEventListener('fetch', (event) => {
         if (cached) return cached;
         return fetch(request)
           .then((response) => {
-            const cacheControl = String(response?.headers?.get('cache-control') || '').toLowerCase();
-            const isNoStore = cacheControl.includes('no-store') || cacheControl.includes('private');
-            if (response && response.ok && response.type === 'basic' && !isNoStore) {
+            const contentType = String(response?.headers?.get('content-type') || '').toLowerCase();
+            if (isResponseSafeForStaticCache(response) && !contentType.includes('application/json')) {
               const copy = response.clone();
               caches
                 .open(targetCache)
@@ -276,7 +287,8 @@ self.addEventListener('fetch', (event) => {
   //   offline fallback so authenticated HTML is NEVER cached across staff shifts.
   if (request.mode === 'navigate') {
     const isTvNav = isTvDisplayShellPath(url.pathname) && url.searchParams.get('manage') !== '1';
-    if (isTvNav) {
+    const isZeroPiiShellNav = isZeroPiiStaticShellPath(url.pathname);
+    if (isTvNav || isZeroPiiShellNav) {
       const shellKey = new Request(`${url.origin}${url.pathname}`);
       event.respondWith(
         fetch(request)

@@ -1309,6 +1309,253 @@ export async function autoReconnectDirectSerialScanner({
   }
 }
 
+const HID_USAGE_MAP = Object.freeze({
+  0x04: ['a', 'A'], 0x05: ['b', 'B'], 0x06: ['c', 'C'], 0x07: ['d', 'D'],
+  0x08: ['e', 'E'], 0x09: ['f', 'F'], 0x0a: ['g', 'G'], 0x0b: ['h', 'H'],
+  0x0c: ['i', 'I'], 0x0d: ['j', 'J'], 0x0e: ['k', 'K'], 0x0f: ['l', 'L'],
+  0x10: ['m', 'M'], 0x11: ['n', 'N'], 0x12: ['o', 'O'], 0x13: ['p', 'P'],
+  0x14: ['q', 'Q'], 0x15: ['r', 'R'], 0x16: ['s', 'S'], 0x17: ['t', 'T'],
+  0x18: ['u', 'U'], 0x19: ['v', 'V'], 0x1a: ['w', 'W'], 0x1b: ['x', 'X'],
+  0x1c: ['y', 'Y'], 0x1d: ['z', 'Z'],
+  0x1e: ['1', '!'], 0x1f: ['2', '@'], 0x20: ['3', '#'], 0x21: ['4', '$'],
+  0x22: ['5', '%'], 0x23: ['6', '^'], 0x24: ['7', '&'], 0x25: ['8', '*'],
+  0x26: ['9', '('], 0x27: ['0', ')'],
+  0x2d: ['-', '_'], 0x2e: ['=', '+'], 0x2f: ['[', '{'], 0x30: [']', '}'],
+  0x31: ['\\', '|'], 0x33: [';', ':'], 0x34: ["'", '"'], 0x36: [',', '<'],
+  0x37: ['.', '>'], 0x38: ['/', '?'], 0x2c: [' ', ' '],
+});
+
+/**
+ * Decodes a WebHID `inputreport` byte payload (`DataView`, `Uint8Array`, or `ArrayBuffer`)
+ * into `{ text, terminated }` supporting both raw ASCII POS scanner reports and
+ * 8-byte USB HID boot-keyboard usage reports.
+ */
+export function decodeHidScannerBytes(dataSource) {
+  if (!dataSource) return { text: '', terminated: false };
+  let bytes;
+  if (dataSource instanceof DataView) {
+    bytes = new Uint8Array(dataSource.buffer, dataSource.byteOffset, dataSource.byteLength);
+  } else if (dataSource instanceof Uint8Array) {
+    bytes = dataSource;
+  } else if (dataSource instanceof ArrayBuffer) {
+    bytes = new Uint8Array(dataSource);
+  } else if (ArrayBuffer.isView(dataSource)) {
+    bytes = new Uint8Array(dataSource.buffer, dataSource.byteOffset, dataSource.byteLength);
+  } else {
+    return { text: '', terminated: false };
+  }
+  if (bytes.length === 0) return { text: '', terminated: false };
+
+  // Detect 8-byte HID boot-keyboard report `[modifier, 0x00, key0..key5]`
+  const isBootKeyboardReport =
+    bytes.length === 8
+    && bytes[1] === 0x00
+    && (bytes[0] & ~0xff) === 0
+    && bytes.subarray(2).every((b) => b === 0 || b === 0x28 || Boolean(HID_USAGE_MAP[b]));
+  if (isBootKeyboardReport) {
+    const shifted = Boolean(bytes[0] & 0x22);
+    let out = '';
+    let terminated = false;
+    for (let i = 2; i < 8; i += 1) {
+      const usage = bytes[i];
+      if (usage === 0) continue;
+      if (usage === 0x28) {
+        terminated = true;
+        break;
+      }
+      const pair = HID_USAGE_MAP[usage];
+      if (pair) out += shifted ? pair[1] : pair[0];
+    }
+    return { text: out, terminated };
+  }
+
+  // Raw ASCII / POS HID Barcode & NFC Reader report
+  let text = '';
+  let terminated = false;
+  for (let i = 0; i < bytes.length; i += 1) {
+    const b = bytes[i];
+    if (b === 0x00) continue;
+    if (b === 0x0d || b === 0x0a) {
+      terminated = true;
+      continue;
+    }
+    if (b >= 0x20 && b <= 0x7e) {
+      text += String.fromCharCode(b);
+    }
+  }
+  return { text, terminated };
+}
+
+/**
+ * Direct Zero-Focus-Loss WebSerial / WebHID Hardware Scanner Stream (P3-13).
+ *
+ * Connects directly to a USB/Bluetooth Serial (`mode: 'serial'`) or USB/POS HID
+ * (`mode: 'hid'`) barcode/QR/NFC scanner so scans fire `onScan(payload)` without
+ * requiring or stealing DOM input focus.
+ */
+export async function connectDirectHardwareScanner({
+  mode = 'serial',
+  onScan,
+  onStatus,
+  onError,
+  baudRate = 9600,
+  filters,
+  navigatorObj,
+  scannerId = '',
+} = {}) {
+  const nav = navigatorObj || (typeof navigator !== 'undefined' ? navigator : null);
+  const normalizedMode = String(mode || 'serial').trim().toLowerCase();
+
+  const deliverDirectScan = (rawLine, source, resolvedScannerId) => {
+    const cleaned = String(rawLine || '').replace(/[\r\n]+/g, '').trim();
+    if (!cleaned) return;
+    const classified = classifyHardwareScan(cleaned);
+    const base = classified && classified.kind !== 'unknown'
+      ? classified
+      : { kind: 'raw_scan', raw: cleaned, code: cleaned, lookupQuery: cleaned };
+    const payload = {
+      ...base,
+      code: base.code || base.raw || cleaned,
+      source,
+      scannerId: resolvedScannerId,
+      stats: { charCount: cleaned.length, avgInterKeyMs: 0, durationMs: 0, endedWithEnter: true },
+    };
+    if (typeof onScan === 'function') {
+      onScan(payload);
+    } else if (typeof document !== 'undefined' && typeof CustomEvent === 'function') {
+      document.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: payload, cancelable: true, bubbles: true }));
+    }
+  };
+
+  if (normalizedMode === 'hid') {
+    if (!nav?.hid || typeof nav.hid.requestDevice !== 'function') {
+      throw new Error('Direct WebHID Scanner Mode Requires A Browser With WebHID Support');
+    }
+    const selected = await nav.hid.requestDevice({ filters: Array.isArray(filters) ? filters : [] });
+    const device = Array.isArray(selected) ? selected[0] : selected;
+    if (!device) {
+      throw new Error('No WebHID Scanner Device Selected');
+    }
+    if (!device.opened && typeof device.open === 'function') {
+      await device.open();
+    }
+    const resolvedId = String(scannerId || device.productName || 'hid-scanner-1');
+    if (typeof onStatus === 'function') onStatus('connected');
+
+    let hidBuffer = '';
+    let flushTimer = null;
+    const clearHidTimer = () => {
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+    };
+    const flushHidBuffer = () => {
+      clearHidTimer();
+      const pending = hidBuffer.trim();
+      hidBuffer = '';
+      if (pending) {
+        deliverDirectScan(pending, 'direct_hid', resolvedId);
+      }
+    };
+
+    const handleInputReport = (event) => {
+      try {
+        const { text, terminated } = decodeHidScannerBytes(event?.data);
+        if (text) hidBuffer += text;
+        if (terminated) {
+          flushHidBuffer();
+        } else if (hidBuffer.length >= DEFAULT_MIN_SCAN_LENGTH) {
+          clearHidTimer();
+          flushTimer = setTimeout(flushHidBuffer, 60);
+        }
+      } catch (err) {
+        if (typeof onError === 'function') onError(err);
+      }
+    };
+
+    device.addEventListener('inputreport', handleInputReport);
+
+    let disconnected = false;
+    const disconnect = async () => {
+      if (disconnected) return;
+      disconnected = true;
+      clearHidTimer();
+      hidBuffer = '';
+      try { device.removeEventListener('inputreport', handleInputReport); } catch { /* ignore */ }
+      try {
+        if (device.opened !== false && typeof device.close === 'function') {
+          await device.close();
+        }
+      } catch { /* ignore */ }
+      if (typeof onStatus === 'function') onStatus('disconnected');
+    };
+
+    return { mode: 'hid', scannerId: resolvedId, device, disconnect };
+  }
+
+  if (!nav?.serial || typeof nav.serial.requestPort !== 'function') {
+    throw new Error('Direct WebSerial Scanner Mode Requires A Browser With WebSerial Support');
+  }
+  const port = await nav.serial.requestPort(Array.isArray(filters) ? { filters } : undefined);
+  if (!port) {
+    throw new Error('No WebSerial Scanner Port Selected');
+  }
+  if (!port.readable && typeof port.open === 'function') {
+    await port.open({ baudRate });
+  }
+  const resolvedId = String(scannerId || 'serial-scanner-1');
+  if (typeof onStatus === 'function') onStatus('connected');
+
+  let closed = false;
+  let serialBuffer = '';
+  const textDecoder = new TextDecoder('utf-8');
+  const reader = port.readable && typeof port.readable.getReader === 'function'
+    ? port.readable.getReader()
+    : null;
+
+  const pumpPromise = (async () => {
+    if (!reader) return;
+    try {
+      while (!closed) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value == null) continue;
+        const chunkText = typeof value === 'string'
+          ? value
+          : textDecoder.decode(value, { stream: true });
+        if (!chunkText) continue;
+        serialBuffer += chunkText;
+        const lines = serialBuffer.split(/[\r\n]+/);
+        serialBuffer = lines.pop() || '';
+        for (const line of lines) {
+          if (line.trim()) deliverDirectScan(line, 'direct_serial', resolvedId);
+        }
+      }
+      const tail = serialBuffer + textDecoder.decode();
+      serialBuffer = '';
+      if (!closed && tail.trim()) {
+        deliverDirectScan(tail, 'direct_serial', resolvedId);
+      }
+    } catch (err) {
+      if (!closed && typeof onError === 'function') onError(err);
+    }
+  })();
+
+  const disconnect = async () => {
+    if (closed) return;
+    closed = true;
+    serialBuffer = '';
+    try { await reader?.cancel?.(); } catch { /* ignore */ }
+    try { reader?.releaseLock?.(); } catch { /* ignore */ }
+    try { await pumpPromise; } catch { /* ignore */ }
+    try { await port.close?.(); } catch { /* ignore */ }
+    if (typeof onStatus === 'function') onStatus('disconnected');
+  };
+
+  return { mode: 'serial', scannerId: resolvedId, port, disconnect };
+}
+
 export default {
   HARDWARE_SCAN_EVENT,
   SCANNER_HEALTH_EVENT,
@@ -1352,4 +1599,6 @@ export default {
   getActiveDirectSerialScanners,
   connectDirectSerialScanner,
   autoReconnectDirectSerialScanner,
+  decodeHidScannerBytes,
+  connectDirectHardwareScanner,
 };

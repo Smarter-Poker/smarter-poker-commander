@@ -48,6 +48,15 @@ const KioskAccountPanel = dynamic(() => import('../../src/components/commander/k
 const KioskRewardsPanel = dynamic(() => import('../../src/components/commander/kiosk/KioskRewardsPanel'), { ssr: false });
 const KioskSelfSignup = dynamic(() => import('../../src/components/commander/kiosk/KioskSelfSignup'), { ssr: false });
 const GlobalFloorCallOverlay = dynamic(() => import('../../src/components/commander/shared/GlobalFloorCallOverlay'), { ssr: false });
+const RoomAnnouncementBanner = dynamic(() => import('../../src/components/commander/shared/RoomAnnouncementBanner'), { ssr: false });
+const KioskNumericKeypad = dynamic(
+  () => import('../../src/components/commander/kiosk/KioskSecondaryOverlays').then((m) => m.KioskNumericKeypad),
+  { ssr: false }
+);
+const KioskIdQuickFillDrawer = dynamic(
+  () => import('../../src/components/commander/kiosk/KioskSecondaryOverlays').then((m) => m.KioskIdQuickFillDrawer),
+  { ssr: false }
+);
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -78,7 +87,6 @@ import {
   tryReconnectThermalPrinter,
 } from '../../src/lib/commander/escposPrinter';
 import { autoPrintReceipt, receiptLogoHtml } from '../../src/lib/commander/receiptTemplates';
-import RoomAnnouncementBanner from '../../src/components/commander/shared/RoomAnnouncementBanner';
 
 const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive screens
 const SUCCESS_RESET_MS = 12 * 1000; // 12s auto-reset on success screen
@@ -348,30 +356,6 @@ function parseAamva(raw) {
 
   if (!fullName) return null;
   return { firstName: cleanFirst, lastName: cleanLast, fullName, dob };
-}
-
-function NumericKeypad({ value, onChange, maxDigits = 10 }) {
-  const append = (digit) => {
-    const digits = String(value || '').replace(/\D/g, '');
-    if (digits.length >= maxDigits) return;
-    onChange(liveFormatPhone(digits + digit));
-  };
-  const backspace = () => {
-    const digits = String(value || '').replace(/\D/g, '').slice(0, -1);
-    onChange(liveFormatPhone(digits));
-  };
-
-  return (
-    <div className="kiosk-telephone-keypad grid grid-cols-3 gap-2">
-      {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Backspace', '0'].map(key => (
-        <SatinButton key={key} type="button" variant="secondary" aria-label={key}
-          onClick={key === 'Backspace' ? backspace : () => append(key)}
-          className={`companion-face kiosk-phone-key phone-key-${key.toLowerCase()}`}>
-          {key === 'Backspace' ? <Delete aria-hidden="true" /> : key}
-        </SatinButton>
-      ))}
-    </div>
-  );
 }
 
 function CardGuide({ venue, logo }) {
@@ -2334,54 +2318,16 @@ export default function MembershipKiosk() {
                     {t(lang, 'scanDriversLicense', "Scan Driver's License / ID")}
                   </SatinButton>
                 ) : (
-                  <div className="rounded-xl bg-[#0A1829] border border-[#1054AE]/60 p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
-                        {t(lang, 'idQuickFillTitle', 'ID Barcode Quick-Fill')}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
-                        aria-label="Close ID Quick-Fill"
-                        className="text-[#9FB3C8] p-1"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                    <p className="text-xs text-[#BDD0E2]">{t(lang, 'idQuickFillHint', 'Scan Back Of ID With USB Scanner Or Paste Barcode')}</p>
-                    <img className="kiosk-barcode-example" src="/images/commander/kiosk/barcode-exception.webp" alt="Scanning The Barcode On The Back Of An ID" />
-                    <textarea
-                      rows={2}
-                      value={idRawInput}
-                      onChange={e => setIdRawInput(e.target.value)}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter' && !e.shiftKey && (idRawInput.includes('DCS') || idRawInput.includes('DAC') || idRawInput.includes('DAA'))) {
-                          e.preventDefault();
-                          handleApplyAamva(idRawInput, 'checkin');
-                        }
-                      }}
-                      placeholder="Scan Or Paste PDF417 ID Barcode..."
-                      autoFocus
-                      className="w-full bg-[#040D18] border border-[#445E77] rounded-lg px-3 py-2 text-white text-xs font-mono placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
-                    />
-                    <div className="flex gap-2">
-                      <SatinButton variant="primary"
-                        type="button"
-                        onClick={() => handleApplyAamva(idRawInput, 'checkin')}
-                        disabled={!idRawInput.trim()}
-                        className="flex-1 py-2 rounded-lg text-white text-xs font-bold disabled:opacity-50"
-                      >
-                        {t(lang, 'applyId', 'Apply ID')}
-                      </SatinButton>
-                      <SatinButton variant="secondary"
-                        type="button"
-                        onClick={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
-                        className="px-4 py-2 rounded-lg text-[#BDD0E2] text-xs font-semibold"
-                      >
-                        {t(lang, 'cancel', 'Cancel')}
-                      </SatinButton>
-                    </div>
-                  </div>
+                  <KioskIdQuickFillDrawer
+                    titleText={t(lang, 'idQuickFillTitle', 'ID Barcode Quick-Fill')}
+                    hintText={t(lang, 'idQuickFillHint', 'Scan Back Of ID With USB Scanner Or Paste Barcode')}
+                    applyLabel={t(lang, 'applyId', 'Apply ID')}
+                    cancelLabel={t(lang, 'cancel', 'Cancel')}
+                    idRawInput={idRawInput}
+                    setIdRawInput={setIdRawInput}
+                    onApply={() => handleApplyAamva(idRawInput, 'checkin')}
+                    onClose={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
+                  />
                 )}
 
                 <input
@@ -2465,7 +2411,7 @@ export default function MembershipKiosk() {
                   className="w-full bg-[#132A42] border-2 border-[#1054AE]/50 rounded-xl px-5 py-4 text-white text-2xl font-mono text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
                 />
 
-                <NumericKeypad value={checkinPhone} onChange={setCheckinPhone} />
+                <KioskNumericKeypad value={checkinPhone} onChange={setCheckinPhone} />
 
                 <SatinButton variant="primary"
                   type="button"
@@ -2644,54 +2590,16 @@ export default function MembershipKiosk() {
 
                 {/* Driver's License / ID Quick-Fill (AAMVA) Panel */}
                 {idQuickFillOpen && (
-                  <div className="rounded-xl bg-[#0A1829] border border-[#1054AE]/60 p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
-                        {t(lang, 'idQuickFillTitle', 'ID Barcode Quick-Fill')}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
-                        aria-label="Close ID Quick-Fill"
-                        className="text-[#9FB3C8] p-1"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                    <p className="text-xs text-[#BDD0E2]">{t(lang, 'idQuickFillHint', 'Scan Back Of ID With USB Scanner Or Paste Barcode')}</p>
-                    <img className="kiosk-barcode-example" src="/images/commander/kiosk/barcode-exception.webp" alt="Scanning The Barcode On The Back Of An ID" />
-                    <textarea
-                      rows={2}
-                      value={idRawInput}
-                      onChange={e => setIdRawInput(e.target.value)}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter' && !e.shiftKey && (idRawInput.includes('DCS') || idRawInput.includes('DAC') || idRawInput.includes('DAA'))) {
-                          e.preventDefault();
-                          handleApplyAamva(idRawInput, 'join');
-                        }
-                      }}
-                      placeholder="Scan Or Paste PDF417 ID Barcode..."
-                      autoFocus
-                      className="w-full bg-[#040D18] border border-[#445E77] rounded-lg px-3 py-2 text-white text-xs font-mono placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
-                    />
-                    <div className="flex gap-2">
-                      <SatinButton variant="primary"
-                        type="button"
-                        onClick={() => handleApplyAamva(idRawInput, 'join')}
-                        disabled={!idRawInput.trim()}
-                        className="flex-1 py-2 rounded-lg text-white text-xs font-bold disabled:opacity-50"
-                      >
-                        {t(lang, 'applyId', 'Apply ID')}
-                      </SatinButton>
-                      <SatinButton variant="secondary"
-                        type="button"
-                        onClick={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
-                        className="px-4 py-2 rounded-lg text-[#BDD0E2] text-xs font-semibold"
-                      >
-                        {t(lang, 'cancel', 'Cancel')}
-                      </SatinButton>
-                    </div>
-                  </div>
+                  <KioskIdQuickFillDrawer
+                    titleText={t(lang, 'idQuickFillTitle', 'ID Barcode Quick-Fill')}
+                    hintText={t(lang, 'idQuickFillHint', 'Scan Back Of ID With USB Scanner Or Paste Barcode')}
+                    applyLabel={t(lang, 'applyId', 'Apply ID')}
+                    cancelLabel={t(lang, 'cancel', 'Cancel')}
+                    idRawInput={idRawInput}
+                    setIdRawInput={setIdRawInput}
+                    onApply={() => handleApplyAamva(idRawInput, 'join')}
+                    onClose={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
+                  />
                 )}
 
                 <div className="flex items-center gap-3">

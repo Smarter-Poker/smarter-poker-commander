@@ -27,13 +27,25 @@ import {
   storeDeviceCredential,
 } from '../src/lib/commander/deviceCredentialClient';
 import { detectTvBrandFromUA, tvPairChannelName, TV_PAIR_TTL_MS } from '../src/lib/commander/tvPairing';
-import { supabase } from '../src/lib/supabase';
 import { buildScreenUrl } from '../src/hooks/useDisplayHeartbeat';
 import { apiData } from '../src/lib/commander/apiShape';
 import useWakeLock from '../src/hooks/useWakeLock';
 import { TV_PAIR_POLL_MS } from '../src/lib/requestPace/publicRoomBudget.mjs';
 
 const loadTvBurnInShield = () => import('../src/lib/commander/tvBurnInShield');
+let tvSupabasePromise = null;
+function loadTvSupabase() {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if (!tvSupabasePromise) {
+    tvSupabasePromise = import('../src/lib/supabase')
+      .then((m) => m?.supabase || m?.default || null)
+      .catch(() => {
+        tvSupabasePromise = null;
+        return null;
+      });
+  }
+  return tvSupabasePromise;
+}
 
 const PAIRED_TV_STORAGE_KEY = 'commander_paired_tv_v1';
 const PENDING_CODE_STORAGE_KEY = 'commander_pending_pair_code_v1';
@@ -434,23 +446,29 @@ export default function TvPairingPage() {
   // 2b. Subscribe to Realtime claimed broadcast so /tv wakes up in <1s when staff pairs it.
   useEffect(() => {
     if (status !== 'waiting' || !pairCode || launchedRef.current) return undefined;
-    if (!supabase || typeof supabase.channel !== 'function') return undefined;
     const chName = tvPairChannelName(pairCode);
     if (!chName) return undefined;
+    let activeClient = null;
     let channel = null;
-    try {
-      channel = supabase.channel(chName);
-      channel
-        .on('broadcast', { event: 'claimed' }, () => {
-          pollClaimRef.current?.();
-        })
-        .subscribe();
-    } catch {
-      channel = null;
-    }
+    let disposed = false;
+    loadTvSupabase().then((sb) => {
+      if (disposed || !sb || typeof sb.channel !== 'function') return;
+      activeClient = sb;
+      try {
+        channel = sb.channel(chName);
+        channel
+          .on('broadcast', { event: 'claimed' }, () => {
+            pollClaimRef.current?.();
+          })
+          .subscribe();
+      } catch {
+        channel = null;
+      }
+    });
     return () => {
-      if (channel && typeof supabase.removeChannel === 'function') {
-        try { supabase.removeChannel(channel); } catch { /* ignore */ }
+      disposed = true;
+      if (channel && activeClient && typeof activeClient.removeChannel === 'function') {
+        try { activeClient.removeChannel(channel); } catch { /* ignore */ }
       }
     };
   }, [status, pairCode]);
