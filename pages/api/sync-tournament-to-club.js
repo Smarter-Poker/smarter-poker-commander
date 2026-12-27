@@ -15,9 +15,13 @@ import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
-import { readAllPages } from '../../src/lib/commander/pagedRead';
-import { prizePoolCounts, tournamentEntryTotal } from '../../src/lib/commander/prizePoolCounts';
-import { buildPayoutTable, collectedPrizePool, effectivePrizePool } from './tournaments/[id]/payout';
+import { createHash } from 'node:crypto';
+import { publishTournamentCoverage } from '../../src/lib/commander/tournamentCoverage';
+import { denyNonDirector } from '../../src/lib/commander/tournamentRoles';
+import { isPublicTournamentRow, isPublicVenueRow } from '../../src/lib/commander/publicVisibility';
+import { validateAndSanitizeMediaPostInput } from '../../src/lib/commander/tournamentMediaFeed';
+
+export const config = { api: { bodyParser: { sizeLimit: '4mb' } } };
 
 let _supabase = null;
 function getSupabase() {
@@ -29,63 +33,82 @@ function getSupabase() {
     return _supabase;
 }
 
-// 2026-12-10 (CMD-I): standings and summary come from the results screen
-// (they may include projected payouts and satellite seats, which the
-// database rows do not carry), so they are accepted, bounded.
-const MAX_STANDINGS = 100;
-const MAX_AMOUNT = 100000000;
+const fail = (res, code, error) => res.status(code).json({ success: false, error });
+const digest = value => createHash('sha256').update(value).digest('hex');
 
-export function isEntryPrivacyOptOut(entry) {
-    if (!entry || typeof entry !== 'object') return false;
-    const meta = entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
-    const prof = entry.profiles && typeof entry.profiles === 'object' ? entry.profiles : {};
-    return Boolean(
-        entry.privacy_opt_out
-        || entry.anonymous_results
-        || meta.privacy_opt_out
-        || meta.anonymous_results
-        || prof.privacy_opt_out
-        || prof.anonymous_results
-    );
+async function addUpdate(db, tournament, staff, body, res) {
+    const { id: tournamentId, venue_id: venue } = tournament;
+    const { upload, text = '', request_id: nonce } = body;
+    if (typeof nonce !== 'string' || !/^[a-f0-9-]{36}$/i.test(nonce)
+        || typeof text !== 'string' || text.length > 2000) {
+        return fail(res, 400, 'Invalid Tournament Update');
+    }
+    const parsed = validateAndSanitizeMediaPostInput({
+        headline: upload ? 'Tournament Photo' : 'Tournament Update',
+        body_markdown: text,
+    });
+    if (!parsed.ok || (!parsed.record.body_markdown && !upload)) {
+        return fail(res, 400, 'Write An Update Or Add A Photo');
+    }
+    // Stable per staff submission. A retry after a lost reply cannot insert a second update.
+    const hash = digest(JSON.stringify([venue, tournamentId, staff.id, nonce]));
+    const id = [hash.slice(0,8), hash.slice(8,12), '5'+hash.slice(13,16), '8'+hash.slice(17,20), hash.slice(20,32)].join('-');
+    const table = 'commander_tournament_media_updates';
+    const readUpdate = () => db.from(table).select('body_markdown,share_card_meta')
+        .eq('id', id).eq('venue_id', venue).eq('tournament_id', tournamentId).maybeSingle();
+    const prior = await readUpdate();
+    if (prior.error) throw prior.error;
+    const share_card_meta = {};
+    if (upload) {
+        if (typeof upload !== 'string' || upload.length > 4000000 || !/^data:image\/(jpeg|png|webp);base64,/.test(upload)) {
+            return fail(res, 400, 'Choose A JPG, PNG Or WebP Image Up To 2.8 MB');
+        }
+        const sharp = (await import('sharp')).default;
+        let bytes;
+        try {
+            const file = sharp(Buffer.from(upload.split(',')[1], 'base64'), { limitInputPixels: 25000000 });
+            const meta = await file.metadata();
+            if (!['jpeg', 'png', 'webp'].includes(meta.format)) return fail(res, 400, 'Invalid Image Format');
+            bytes = await file.rotate().resize(1500, 1500, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 88 }).toBuffer();
+        } catch {
+            return fail(res, 400, 'Choose A Valid JPG, PNG Or WebP Image');
+        }
+        const key = 'tournaments/' + venue + '/' + tournamentId + '/' + digest(bytes) + '.webp';
+        const bucket = db.storage.from('social-media');
+        if (!prior.data) {
+            const { error } = await bucket.upload(key, bytes, { contentType: 'image/webp', upsert: false });
+            if (error && error.error !== 'Duplicate' && error.code !== 'Duplicate') throw error;
+        }
+        share_card_meta.photo_url = bucket.getPublicUrl(key).data.publicUrl;
+    }
+
+    const result = prior.data ? { data: null } : await db.from(table).upsert({
+        ...parsed.record, id, venue_id: venue, tournament_id: tournamentId, share_card_meta,
+    }, { onConflict: 'id', ignoreDuplicates: true }).select('id').maybeSingle();
+    if (result.error) throw result.error;
+    if (!result.data) {
+        const existing = prior.data ? prior : await readUpdate();
+        if (existing.error) throw existing.error;
+        if (!existing.data || existing.data.body_markdown !== parsed.record.body_markdown ||
+            existing.data.share_card_meta?.photo_url !== share_card_meta.photo_url) {
+            return fail(res, 409, 'This Update Has Already Been Submitted With Different Content');
+        }
+    }
+    return syncCoverage(db, tournament, res, id);
 }
 
-export function boundStandings(raw) {
-    if (!Array.isArray(raw)) return [];
-    return raw.slice(0, MAX_STANDINGS).map((r) => {
-        const position = Number.parseInt(r?.position, 10);
-        const amount = Number(r?.amount);
-        const optedOut = isEntryPrivacyOptOut(r);
-        const cleanName = optedOut
-            ? 'Anonymous Player'
-            : (String(r?.player_name || 'Player').replace(/[\r\n]+/g, ' ').trim().slice(0, 60) || 'Player');
-        return {
-            position: Number.isInteger(position) && position > 0 && position <= 100000 ? position : 0,
-            player_name: cleanName,
-            amount: Number.isFinite(amount) && amount >= 0 && amount <= MAX_AMOUNT ? amount : 0,
-            is_seat: Boolean(r?.is_seat),
-        };
-    }).filter((r) => r.position > 0);
-}
-export function boundSummary(raw) {
-    const out = {};
-    if (!raw || typeof raw !== 'object') return out;
-    const entries = Number.parseInt(raw.total_entries, 10);
-    if (Number.isInteger(entries) && entries >= 0 && entries <= 1000000) out.total_entries = entries;
-    const pool = Number(raw.prize_pool);
-    if (Number.isFinite(pool) && pool >= 0 && pool <= MAX_AMOUNT) out.prize_pool = pool;
-    return out;
-}
-
-function ordinalLabel(n) {
-    const num = Number(n);
-    if (!Number.isFinite(num) || num <= 0) return '';
-    const rem100 = num % 100;
-    if (rem100 >= 11 && rem100 <= 13) return `${num}th`;
-    const rem10 = num % 10;
-    if (rem10 === 1) return `${num}st`;
-    if (rem10 === 2) return `${num}nd`;
-    if (rem10 === 3) return `${num}rd`;
-    return `${num}th`;
+async function syncCoverage(db, tournament, res, updateId) {
+    try {
+        const result = await publishTournamentCoverage(db, tournament.id, tournament.venue_id);
+        return res.status(result.synced ? 201 : 200).json({ success: true, ...result, update_id: updateId });
+    } catch (error) {
+        if (!updateId) throw error;
+        console.warn('Club Page publication failed after saving tournament update', error.message);
+        return res.status(200).json({
+            success: true, synced: false, update_id: updateId,
+            reason: 'Update Saved. Retry Publishing To The Club Page.',
+        });
+    }
 }
 
 function formatDateInZone(iso, timeZone) {
@@ -101,51 +124,6 @@ function formatDateInZone(iso, timeZone) {
         ...(timeZone ? { timeZone } : {})
     });
     return { dateStr, timeStr };
-}
-
-function formatResultsPost(tournament, standings = [], summary = {}, timeZone) {
-    const { dateStr } = formatDateInZone(tournament.actual_start || tournament.scheduled_start || tournament.ended_at, timeZone);
-    const totalEntries = Number(summary.total_entries ?? tournament.current_entries ?? 0);
-    const prizePool = Number(summary.prize_pool ?? tournament.actual_prizepool ?? 0);
-
-    const lines = [
-        `OFFICIAL RESULTS: ${tournament.name || 'Tournament'}`,
-        `Date: ${dateStr}`,
-    ];
-    if (totalEntries > 0) {
-        lines.push(`Entries: ${totalEntries.toLocaleString()}`);
-    }
-    if (prizePool > 0) {
-        lines.push(`Prize Pool: $${Math.round(prizePool).toLocaleString()}`);
-    }
-
-    const sorted = (Array.isArray(standings) ? standings : [])
-        .filter(r => r && Number(r.position) > 0)
-        .sort((a, b) => Number(a.position) - Number(b.position));
-
-    const champion = sorted.find(r => Number(r.position) === 1);
-    if (champion) {
-        const amt = Number(champion.amount) || 0;
-        const prizeText = champion.is_seat
-            ? `Seat ($${Math.round(amt).toLocaleString()} Value)`
-            : amt > 0 ? `$${Math.round(amt).toLocaleString()}` : '';
-        lines.push(`Champion: ${champion.player_name || 'Player'}${prizeText ? ` - ${prizeText}` : ''}`);
-    }
-
-    const topRows = sorted.filter(r => Number(r.amount) > 0 || Number(r.position) <= 9).slice(0, 10);
-    if (topRows.length > 0) {
-        lines.push('');
-        lines.push('Final Standings:');
-        for (const r of topRows) {
-            const amt = Number(r.amount) || 0;
-            const prizeText = r.is_seat
-                ? ` - Seat ($${Math.round(amt).toLocaleString()})`
-                : amt > 0 ? ` - $${Math.round(amt).toLocaleString()}` : '';
-            lines.push(`${ordinalLabel(r.position)} ${r.player_name || 'Player'}${prizeText}`);
-        }
-    }
-
-    return lines.join('\n');
 }
 
 function formatTournamentPost(tournament, timeZone) {
@@ -248,7 +226,7 @@ export default async function handler(req, res) {
       }
       const { data: tournament, error: tournamentErr } = await getSupabase()
           .from('commander_tournaments')
-          .select('id, venue_id, name, tournament_type, buyin_amount, buyin_fee, rebuy_amount, addon_amount, starting_chips, scheduled_start, actual_start, ended_at, guaranteed_pool, actual_prizepool, bounty_amount, status, current_entries, paying_places, payout_structure, settings')
+          .select('id, venue_id, name, tournament_type, buyin_amount, buyin_fee, rebuy_amount, addon_amount, starting_chips, scheduled_start, actual_start, ended_at, guaranteed_pool, actual_prizepool, bounty_amount, status, current_entries, broadcast_to_smarter, settings, poker_venues(id,is_active,is_suppressed,canonical_venue_id)')
           .eq('id', tournamentId)
           .maybeSingle();
       if (tournamentErr) {
@@ -260,6 +238,18 @@ export default async function handler(req, res) {
       }
 
       try {
+          if (!isPublicTournamentRow(tournament)) return fail(res, 403, 'This Tournament Is Not Public');
+          if (mode === 'update') {
+              if (denyNonDirector(res, staff)) return;
+              if (!isPublicVenueRow(tournament.poker_venues) || tournament.status === 'cancelled') {
+                  return fail(res, 403, 'This Tournament Is Not Public');
+              }
+              return await addUpdate(getSupabase(), tournament, staff, req.body, res);
+          }
+          if (mode === 'results' || tournament.status === 'completed') {
+              return await syncCoverage(getSupabase(), tournament, res);
+          }
+
           // 1. Find the Club Page for this venue
           const { data: pages, error: pagesErr } = await getSupabase()
               .from('social_pages')
@@ -280,62 +270,8 @@ export default async function handler(req, res) {
 
           const clubPage = pages[0];
           const venueTz = await fetchVenueTimeZone(getSupabase(), venue_id);
-          const isResultsMode = mode === 'results' || tournament.status === 'completed';
-
-          let finalStandings = [];
-          let derivedSummary = {};
-          if (isResultsMode && tournament.id) {
-              const { rows: allEntryRows } = await readAllPages(
-                  () => getSupabase()
-                      .from('commander_tournament_entries')
-                      .select('id, player_id, player_name, status, finish_position, payout_amount, rebuy_count, addon_taken, metadata, profiles(display_name)')
-                      .eq('tournament_id', tournament.id)
-                      .neq('status', 'cancelled'),
-                  { maxRows: 5000 }
-              );
-              const entries = Array.isArray(allEntryRows) ? allEntryRows : [];
-              const counts = prizePoolCounts(entries);
-              const collected = collectedPrizePool(tournament, counts);
-              const effectivePool = effectivePrizePool(tournament, collected);
-              const totalEntries = counts.entries > 0 ? tournamentEntryTotal(counts) : (Number(tournament.current_entries) || 0);
-              const payoutTable = buildPayoutTable(tournament, effectivePool, totalEntries);
-              const slotByPos = new Map((payoutTable.rows || []).map((r) => [Number(r.position), r]));
-
-              derivedSummary = boundSummary({
-                  total_entries: totalEntries,
-                  prize_pool: effectivePool,
-              });
-
-              const placedRows = entries
-                  .filter((e) => Number(e?.finish_position) > 0)
-                  .sort((a, b) => Number(a.finish_position) - Number(b.finish_position))
-                  .slice(0, MAX_STANDINGS);
-
-              finalStandings = boundStandings(placedRows.map((e) => {
-                  const pos = Number(e.finish_position);
-                  const slot = slotByPos.get(pos);
-                  const recordedAmt = Number(e.payout_amount);
-                  const amt = Number.isFinite(recordedAmt) && recordedAmt > 0
-                      ? recordedAmt
-                      : (Number(slot?.amount) || 0);
-                  const isSeat = Boolean(e?.metadata?.satellite_seat_awarded || slot?.is_seat);
-                  const optedOut = isEntryPrivacyOptOut(e);
-                  return {
-                      position: pos,
-                      player_name: optedOut
-                          ? 'Anonymous Player'
-                          : (e.profiles?.display_name || e.player_name || 'Player'),
-                      amount: amt,
-                      is_seat: isSeat,
-                      privacy_opt_out: optedOut,
-                  };
-              }));
-          }
-
-          // 2. Check if a tournament post already exists for this tournament
-          //    Uses content_type 'event' (matches DB constraint) + metadata.tournament_id
+          const postKind = 'schedule';
           let existingPost = null;
-          const postKind = isResultsMode ? 'results' : 'schedule';
 
           if (tournament.id) {
               let existingQuery = getSupabase()
@@ -350,15 +286,11 @@ export default async function handler(req, res) {
               if (postsErr) throw postsErr;
 
               if (posts && posts.length > 0) {
-                  existingPost = isResultsMode
-                      ? (posts.find(p => p.metadata?.post_kind === 'results') || null)
-                      : (posts.find(p => p.metadata?.post_kind !== 'results') || posts[0]);
+                  existingPost = posts.find(p => p.metadata?.post_kind === 'schedule') || null;
               }
           }
 
-          const postContent = isResultsMode
-              ? formatResultsPost(tournament, finalStandings, derivedSummary, venueTz)
-              : formatTournamentPost(tournament, venueTz);
+          const postContent = formatTournamentPost(tournament, venueTz);
           const postMetadata = {
               tournament_id: tournament.id || null,
               post_kind: postKind,
@@ -369,11 +301,10 @@ export default async function handler(req, res) {
               starting_chips: tournament.starting_chips,
               scheduled_start: tournament.scheduled_start,
               guaranteed_pool: tournament.guaranteed_pool,
-              actual_prizepool: derivedSummary?.prize_pool ?? tournament.actual_prizepool ?? null,
+              actual_prizepool: tournament.actual_prizepool ?? null,
               bounty_amount: tournament.bounty_amount || null,
               is_pko: tournament.tournament_type === 'pko',
               status: tournament.status || 'scheduled',
-              champion: isResultsMode ? (finalStandings.find(r => Number(r.position) === 1)?.player_name || null) : undefined,
               auto_synced: true,
               synced_at: new Date().toISOString(),
           };

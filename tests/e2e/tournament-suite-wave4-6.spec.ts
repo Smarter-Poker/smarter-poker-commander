@@ -305,6 +305,40 @@ async function installWave4To6ApiMocks(page: Page, opts: MockClockOptions = {}) 
 }
 
 test.describe('Tournament Suite Wave 4-6 Interactive Hub & OBS Stream Overlays', () => {
+  test('Completed results QR shows recorded awards and refreshes photos without another chip change', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.clock.install();
+    await installWave4To6ApiMocks(page);
+    const api = '**/api/commander/tournaments/demo';
+    const tournament = {
+      id: 'demo', name: 'Afternoon Deepstack', venue_id: DEMO_VENUE_ID, status: 'completed',
+      buyin_amount: 100, buyin_fee: 20, current_entries: 101, starting_chips: 15000,
+      payout_structure: [{ position: 1, amount: 3500 }],
+    };
+    const entries = [{ id: 'winner', player_name: 'Amanda J.', status: 'eliminated', finish_position: 1, payout_amount: 2790 }];
+    await page.route(api, route => route.fulfill({ json: { success: true, data: { tournament } } }));
+    await page.route(api + '/entries', route => route.fulfill({ json: { success: true, data: { entries } } }));
+    let photo = false;
+    await page.route(api + '/media-feed', route => route.fulfill({ json: { success: true, data: {
+      tournament_id: tournament.id,
+      recap: { players: 101, entries: 160, pool: 16000, places: 16, champion: 'Amanda J.', amount: 2790 },
+      updates: photo ? [{ id: 'photo', headline: 'Winner Photo', body_markdown: 'Congratulations!', share_card_meta: { photo_url: '/favicon.ico' } }] : [],
+    } } }));
+    await page.goto('/commander/tournaments/demo/public', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('public-result-totals')).toContainText('101 Players');
+    await expect(page.getByTestId('public-result-totals')).toContainText('16 Paid Places');
+    for (const label of ['Amanda J.', '$2,790', '160', '$16,000', '$120']) {
+      await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
+    }
+    await expect(page.getByText('$3,500', { exact: true })).toHaveCount(0);
+    const feed = page.getByTestId('public-live-media-feed');
+    await expect(feed.getByText('Congratulations!')).toHaveCount(0);
+    photo = true;
+    await page.clock.runFor(36000);
+    await expect(feed).toContainText('Congratulations!');
+    await expect(feed.getByAltText('Winner Photo')).toHaveAttribute('src', '/favicon.ico');
+  });
+
   test('Public Hub renders QR deep-link, Find My Seat, Seat Availability Meter, .ics subscribe, Satisfaction Pulse & EN/ES toggle', async ({ page }) => {
     await installWave4To6ApiMocks(page, { onBreak: false });
 

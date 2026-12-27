@@ -370,11 +370,16 @@ describe('Wave T.2 — Social Feed Auto-Publishing & Fill-This-Table Broadcast',
     expect(inserted.length).toBe(1);
   });
 
-  it('wires publishVenueSocialEvent into game launch, high hand payout, tournament payout/clock, and fill-table', () => {
+  it('publishes game, high hand, fill-table and official tournament updates to the social feed', () => {
     expect(read('pages/api/games/launch-interest.js')).toContain('publishVenueSocialEvent');
     expect(read('pages/api/high-hands/[id].js')).toContain('publishVenueSocialEvent');
-    expect(read('pages/api/tournaments/[id]/payout.js')).toContain('publishVenueSocialEvent');
-    expect(read('pages/api/tournaments/[id]/clock.js')).toContain('publishVenueSocialEvent');
+    for (const path of ['[id]/payout', '[id]/clock', '[id]/eliminate', '[id]']) {
+      expect(read('pages/api/tournaments/' + path + '.js')).toContain('await publishTournamentCoverage(');
+    }
+    const coverage = read('src/lib/commander/tournamentCoverage.js');
+    expect(coverage).toContain("from('social_page_posts')");
+    expect(coverage).toContain('publication_key: key');
+    expect(coverage).toContain('readAutomationPause(db, venueId)');
     const fillTable = read('pages/api/broadcasts/fill-table.js');
     expect(fillTable).toContain('publishVenueSocialEvent');
     expect(fillTable).toContain('sendWebPushToVenue');

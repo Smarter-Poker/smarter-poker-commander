@@ -392,6 +392,56 @@ describe('Item #6 - Empirical Waitlist Seat-Turnover & Confidence-Interval ETA E
 });
 
 describe('Item #7 - Live Tournament Media Blog, PII Redaction, 15m RFID Embargo & Winner Social Cards', () => {
+  it('honors anonymous results and erasure in public standings, photos and winner cards', async () => {
+    const { default: entriesHandler } = await import('../../pages/api/tournaments/[id]/entries.js');
+    const winner = harness.db.tables.commander_tournament_entries[0];
+    harness.db.tables.commander_tournaments[0].status = 'completed';
+    winner.metadata = { anonymous_results: true };
+    winner.profiles = { display_name: winner.player_name, avatar_url: 'private-avatar' };
+    const request = { method: 'GET', query: { id: TEST_TOURNEY_ID } };
+    const list = await call(entriesHandler, request);
+    expect(list.statusCode).toBe(200);
+    const rows = list.body.data.entries;
+    expect(rows.find(e => e.id === 'ent-1')).toMatchObject({ alias: 'Anonymous Player', player_name: 'Anonymous Player', avatar_url: null });
+    expect(rows.find(e => e.id === 'ent-tomb').player_name).toBe('Anonymous Player');
+    const feed = await call(mediaFeedHandler, request);
+    expect(feed.body.data.recap.champion).toBe('Anonymous Player');
+    expect(feed.body.data.winner_share_card.player_name).toBe('Anonymous Player');
+    expect(JSON.stringify(feed.body.data)).not.toContain('Minh');
+  });
+
+  it('withholds a private, suppressed or test event from a signed-out QR reader', async () => {
+    const read = () => call(mediaFeedHandler, { method: 'GET', query: { id: TEST_TOURNEY_ID } });
+    const event = harness.db.tables.commander_tournaments[0];
+    event.broadcast_to_smarter = false;
+    expect((await read()).statusCode).toBe(404);
+    event.broadcast_to_smarter = true;
+    event.settings.is_test_data = true;
+    expect((await read()).statusCode).toBe(404);
+    event.settings.is_test_data = false;
+    harness.db.tables.poker_venues[0].is_suppressed = true;
+    expect((await read()).statusCode).toBe(404);
+  });
+
+  it('returns recorded prizes, rebuy totals and only event-owned photos to QR readers', async () => {
+    const event = harness.db.tables.commander_tournaments[0];
+    event.status = 'completed';
+    harness.db.tables.commander_tournament_entries[0].rebuy_count = 2;
+    const base = (process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co').replace(/\/$/, '');
+    const url = base + '/storage/v1/object/public/social-media/tournaments/' + VENUE_A + '/' + event.id + '/' + 'a'.repeat(64) + '.webp';
+    const photos = [url, url.replace('/' + event.id + '/', '/another-event/'), 'https://example.com/tracking.webp'];
+    harness.db.tables.commander_tournament_media_updates.push(...photos.map((photo_url, i) => ({
+      id: 'photo-' + i, tournament_id: event.id, venue_id: VENUE_A, is_published: true,
+      headline: 'Final table', share_card_meta: { photo_url, private_info: 'not-public' },
+    })));
+    const response = await call(mediaFeedHandler, { method: 'GET', query: { id: TEST_TOURNEY_ID } });
+    expect(response.statusCode).toBe(200);
+    const data = response.body.data;
+    expect(data.recap).toMatchObject({ buyin: 565, entries: 5, players: 3, places: 3, champion: 'Minh N.', amount: 35000 });
+    expect(data.updates.map(update => update.share_card_meta.photo_url).filter(Boolean)).toEqual([url]);
+    expect(JSON.stringify(data)).not.toMatch(/not-public|512-555-0199|Minh Nguyen|Erased Patron/);
+  });
+
   it('redacts phone/email PII, withholds <15m rfid_feature_hand posts while publishing standard updates, and builds deterministic SVG winner cards', async () => {
     expect(DEFAULT_RFID_EMBARGO_MINUTES).toBe(15);
     expect(redactMediaPiiText('Call winner at 512-555-0199 or email champ@poker.com — huge pot!')).toBe(
@@ -437,7 +487,8 @@ describe('Item #7 - Live Tournament Media Blog, PII Redaction, 15m RFID Embargo 
     expect(feedGet.body.data.updates[0].body_markdown).toContain('[REDACTED-EMAIL]');
 
     const topLeader = feedGet.body.data.chip_leaders[0];
-    expect(topLeader.player_name).toBe('Minh Nguyen');
+    expect(topLeader.player_name).toBe('Minh N.');
+    expect(feedGet.body.data.winner_share_card).toBeNull();
     expect(topLeader.player_phone).toBeUndefined();
 
     // 3. Aged (>16m old) RFID post clears embargo automatically

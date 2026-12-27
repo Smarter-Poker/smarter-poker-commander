@@ -8,7 +8,7 @@ import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/recei
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets.
  */
 import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
@@ -43,7 +43,7 @@ import {
     buildThermalReceiptsForJob,
     autoPrintReceipt,
 } from '../../../../src/lib/commander/receiptTemplates';
-import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog, SatinPanel } from '../../../../src/components/commander/shared/Satin';
 import { buildAccountingGlJournalCsv } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { computePostEventStructureAutoTune } from '../../../../src/lib/commander/tournamentAnalytics';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
@@ -553,43 +553,46 @@ export default function TDResults() {
         }
     };
 
-    // P1-23: Publish Official Results To Club Page
-    const publishToClubPage = async () => {
-        if (!tournament || publishing) return;
+    const publishToClubPage = async (update) => {
+        if (!tournament?.id || tournament.id !== tournamentId || publishing) return false;
         setPublishing(true);
         try {
-            const res = await commanderFetch('/api/commander/sync-tournament-to-club', {
-                method: 'POST',
+            const enabling = tournament.broadcast_to_smarter === false;
+            const url = enabling
+                ? '/api/commander/tournaments/' + tournamentId
+                : '/api/commander/sync-tournament-to-club';
+            const res = await commanderFetch(url, {
+                method: enabling ? 'PUT' : 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    venue_id: tournament.venue_id,
-                    mode: 'results',
-                    tournament,
-                    standings: standings.map(r => ({
-                        position: r.position,
-                        player_name: r.player_name,
-                        amount: Number(r.amount) || 0,
-                        is_seat: Boolean(r.is_seat)
-                    })),
-                    summary: {
-                        total_entries: payoutData?.total_entries ?? liveEntries.length,
-                        prize_pool: payoutData?.prize_pool ?? 0
-                    }
-                })
+                body: JSON.stringify(enabling
+                    ? { venue_id: tournament.venue_id, broadcast_to_smarter: true }
+                    : {
+                        venue_id: tournament.venue_id, tournament: { id: tournamentId },
+                        mode: update ? 'update' : 'results', ...update,
+                    }),
             });
             const json = await readJson(res);
-            if (!res.ok || !json?.success) {
+            if (apiFailed(res, json) || !json?.success) {
                 setToast({ type: 'error', text: extractError(json, 'Failed To Publish Results To Club Page.') });
-                return;
+                return false;
             }
-            if (json.synced === false) {
-                setToast({ type: 'error', text: json.reason || 'No Club Page Is Linked To This Venue Yet.' });
-                return;
+            if (enabling) {
+                if (apiData(json).tournament?.broadcast_to_smarter !== true) throw Error('Public Coverage Not Confirmed');
+                await fetchAll();
+                setToast({ type: 'success', text: 'Public Coverage Enabled' });
+                return true;
             }
-            setToast({ type: 'success', text: 'Official Results Published To Your Club Page.' });
+            if (json.synced !== true) {
+                const reason = json.reason || 'No Club Page Is Linked To This Venue Yet.';
+                setToast({ type: 'error', text: json.update_id ? 'Saved On The Public Tournament Page. ' + reason : reason });
+                return false;
+            }
+            setToast({ type: 'success', text: update ? 'Tournament Update Published' : 'Official Results Published To Your Club Page.' });
+            return true;
         } catch (err) {
             console.warn('Publish to club error:', err);
-            setToast({ type: 'error', text: 'Failed To Publish Results To Club Page.' });
+            setToast({ type: 'error', text: 'Publication Not Confirmed. Retry The Same Update.' });
+            return false;
         } finally {
             setPublishing(false);
         }
@@ -1012,6 +1015,11 @@ export default function TDResults() {
 
                 <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
 
+                    {!isCashier && tournament?.id === tournamentId && tournament?.id && tournament.status !== 'cancelled' &&
+                        tournament.settings?.test_batch == null && !tournament.settings?.is_test_data && (
+                            <CoverageEditor key={tournament.id} tournament={tournament} busy={publishing} publish={publishToClubPage} />
+                        )}
+
                     {tournament && (
                         <TdLeagueContextStrip
                             tournament={tournament}
@@ -1092,8 +1100,8 @@ export default function TDResults() {
                         >
                             <Share2 className="w-4 h-4 text-[#F2F7FF]" /> Branded Winner Social Card
                         </SatinButton>
-                        {!isCashier && <SatinButton variant="primary"
-                            onClick={publishToClubPage}
+                        {!isCashier && isCompleted && tournament?.broadcast_to_smarter !== false && <SatinButton variant="primary"
+                            onClick={() => publishToClubPage()}
                             disabled={publishing || !tournament}
                             className="col-span-2 min-h-[44px] px-4 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#0C55C0]/30 disabled:opacity-50"
                         >
@@ -1649,5 +1657,90 @@ function InfoRow({ label, value }) {
             <span className="text-sm text-[#BDD0E2]">{label}</span>
             <span className="text-sm font-medium text-white">{value}</span>
         </div>
+    );
+}
+
+function CoverageEditor({ tournament, busy, publish }) {
+    const [text, setText] = useState('');
+    const [photo, setPhoto] = useState('');
+    const [processing, setProcessing] = useState(false);
+    const [message, setMessage] = useState('');
+    const request = useRef(null);
+    const picker = useRef(null);
+
+    async function choosePhoto(file) {
+        if (!file) return;
+        setMessage('');
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 20000000) {
+            setMessage('Choose A JPG, PNG Or WebP Up To 20 MB');
+            return;
+        }
+        setProcessing(true);
+        const url = URL.createObjectURL(file);
+        try {
+            const image = new Image();
+            image.src = url;
+            await image.decode();
+            const scale = Math.min(1, 1500 / Math.max(image.naturalWidth, image.naturalHeight));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+            canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+            canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+            setPhoto(canvas.toDataURL('image/jpeg', 0.88));
+        } catch {
+            setMessage('Choose A Valid JPG, PNG Or WebP Image');
+        } finally {
+            URL.revokeObjectURL(url);
+            setProcessing(false);
+        }
+    }
+
+    async function submit() {
+        if (processing || busy || (!text.trim() && !photo)) return;
+        if (request.current?.text !== text || request.current?.upload !== photo) {
+            request.current = { text, upload: photo, request_id: window.crypto.randomUUID() };
+        }
+        if (await publish(request.current)) {
+            request.current = null;
+            setPhoto('');
+            setText('');
+            setMessage('');
+        }
+    }
+
+    return (
+        <SatinPanel as="section" className="p-4 space-y-3 no-print">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-bold">Live Tournament Updates</h2>
+                {tournament.broadcast_to_smarter !== false &&
+                    <a className="underline text-sm" href={'/commander/tournaments/' + tournament.id + '/public'} target="_blank" rel="noopener noreferrer">
+                        View Public Page
+                    </a>}
+            </div>
+            {tournament.broadcast_to_smarter === false ? (
+                <SatinButton variant="primary" disabled={busy} onClick={() => publish()}>Enable Public Coverage</SatinButton>
+            ) : (
+                <>
+                    <label className="block text-sm">
+                        Share Text Or A Photo On The Public Tournament And Club Pages
+                        <textarea rows={2} maxLength={2000} value={text} disabled={processing || busy}
+                            onChange={event => setText(event.target.value)}
+                            className="block w-full p-3 mt-2 rounded-lg text-base text-white bg-[#040D18]" />
+                    </label>
+                    {photo && <img src={photo} alt="Tournament Photo Preview" className="max-h-48 max-w-full rounded-lg" />}
+                    <input ref={picker} hidden type="file" accept="image/jpeg,image/png,image/webp"
+                        onChange={event => { choosePhoto(event.target.files?.[0]); event.target.value = ''; }} />
+                    <div className="flex flex-wrap gap-3">
+                        <SatinButton disabled={processing || busy} onClick={() => photo ? setPhoto('') : picker.current?.click()}>
+                            {photo ? 'Remove Photo' : 'Add Photo'}
+                        </SatinButton>
+                        <SatinButton variant="primary" disabled={processing || busy || (!text.trim() && !photo)} onClick={submit}>
+                            Publish Update
+                        </SatinButton>
+                    </div>
+                    {message && <p role="alert">{message}</p>}
+                </>
+            )}
+        </SatinPanel>
     );
 }

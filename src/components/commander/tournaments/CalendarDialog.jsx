@@ -190,7 +190,7 @@ export default function CalendarDialog({kind,event,day,events,club,venue,zone,ur
           <label>Late Reg Levels<input name="late" type="number" required min="0" max={preset.blind_structure.filter(l => !l.is_break).length} defaultValue={preset.late_registration_levels} /></label>
         </div>
         {art}
-        <label><input type="checkbox" name="visible" disabled={!club} defaultChecked={!!club} /> Show On Club Page{!club && ' (Page Link Required)'}</label>
+        <label><input type="checkbox" name="visible" defaultChecked /> {club ? 'Show On Club Page' : 'Publish Tournament Summary'}</label>
       </>}
       <SatinButton type="submit" variant="primary" disabled={pending}>{adding ? 'Create Event' : 'Save Changes'}</SatinButton>
       {adding && <SatinButton disabled={pending} onClick={advanced}>Use Advanced Setup Instead</SatinButton>}

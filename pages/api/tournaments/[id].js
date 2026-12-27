@@ -20,6 +20,8 @@ import { structureRejection, normalizeStructure } from '../../../src/lib/command
 // rule tightened on create would simply not apply on update.
 import { validateTournamentPayload } from '../../../src/lib/commander/tournamentPayload';
 import { hasTournamentShotClockSettings, tournamentShotClockSettingsPatch, tournamentShotClockTransitionError } from '../../../src/lib/commander/tournamentShotClock';
+import { publishTournamentCoverage } from '../../../src/lib/commander/tournamentCoverage';
+import { isEntrantRedacted } from '../../../src/lib/commander/tournamentMediaFeed';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
 import { validateSettingsPatch, applyTournamentSettingsPatch } from '../../../src/lib/commander/tournamentSettingsPatch';
 import { fetchTournamentToolSwitches } from '../../../src/lib/commander/tournamentToolSwitches';
@@ -107,6 +109,7 @@ async function getTournament(req, res, id) {
           id,
           player_id,
           player_name,
+          metadata, notes,
           status,
           current_chips,
           rebuy_count,
@@ -148,8 +151,8 @@ async function getTournament(req, res, id) {
       const prof = e.profiles || {};
       return {
         id: e.id,
-        alias: publicAlias(prof.display_name || e.player_name),
-        avatar_url: prof.avatar_url || null,
+        alias: isEntrantRedacted(e) ? 'Anonymous Player' : publicAlias(prof.display_name || e.player_name),
+        avatar_url: isEntrantRedacted(e) ? null : prof.avatar_url || null,
         status: e.status,
         current_chips: e.current_chips,
         rebuy_count: e.rebuy_count,
@@ -503,7 +506,10 @@ async function updateTournament(req, res, id, staff) {
       }
     }
 
-    const responseBody = { success: true, data: { tournament, ...(refund ? { refund } : {}) } };
+    const coverage = tournament?.status === 'completed' && (existing.status !== 'completed' || updates.actual_prizepool !== undefined)
+      ? await publishTournamentCoverage(getSupabase(), id, existing.venue_id)
+      : null;
+    const responseBody = { success: true, data: { tournament, ...(coverage ? { coverage } : {}), ...(refund ? { refund } : {}) } };
     return res.status(200).json(responseBody);
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

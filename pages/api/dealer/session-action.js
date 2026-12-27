@@ -5,6 +5,7 @@
  * Actions: pause, resume, meal_break, missed_blinds, move, add_time
  * Body: { table_number, seat_number, action, target_seat? }
  */
+import { publishTournamentCoverage } from '../../../src/lib/commander/tournamentCoverage';
 import { randomUUID } from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { assertCashTimeAllowed, tablePolicyErrorResponse } from '../../../src/lib/commander/tableVenuePolicy';
@@ -226,6 +227,7 @@ export default async function handler(req, res) {
                   success: true,
                   data: {
                       action: 'tournament_chip_update',
+                      coverage: await publishTournamentCoverage(getSupabase(), tournament_id, tourney.venue_id),
                       player_name: entry.player_name,
                       entry_id: entry.id,
                       previous_chips: previousChips,
