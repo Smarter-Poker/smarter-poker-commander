@@ -195,7 +195,7 @@ export default async function handler(req, res) {
         .limit(1000),
       sb
         .from('commander_table_seats')
-        .select('id, venue_id, status')
+        .select('venue_id, table_number, seat_number, status')
         .in('venue_id', targetVenueIds)
         .eq('status', 'occupied')
         .limit(1000),

@@ -1036,10 +1036,11 @@ describe('P3-24: Unified Online-To-Live Club Arena <-> Club Commander Loyalty & 
 describe('P3-25: Multi-Property Corporate Command Wallboard', () => {
   it('strictly scopes regional director to authorized commander_staff venues, denies unauthorized venue_ids, and aggregates group totals', async () => {
     const { default: wallboardHandler } = await import('../../pages/api/reports/corporate-wallboard.js');
+    const { businessDateKey } = await import('../../src/lib/commander/businessDate.js');
 
     const directorUserId = 'aaaa1111-1111-4111-8111-111111111111';
     const recentIso = new Date(Date.now() - 3600 * 1000).toISOString();
-    const todayDate = new Date().toISOString().slice(0, 10);
+    const todayDate = businessDateKey(new Date());
 
     mockState.staff = {
       id: 'staff-dir-101',
@@ -1062,10 +1063,30 @@ describe('P3-25: Multi-Property Corporate Command Wallboard', () => {
       { id: 303, name: 'Competitor Club', city: 'Houston', state: 'TX' },
     ];
     mockState.tables.commander_tables = [
-      { id: 't-101-1', venue_id: 101, status: 'in_use', occupied_seats: 8 },
-      { id: 't-101-2', venue_id: 101, status: 'available', occupied_seats: 0 },
-      { id: 't-202-1', venue_id: 202, status: 'in_use', occupied_seats: 9 },
-      { id: 't-303-1', venue_id: 303, status: 'in_use', occupied_seats: 9 },
+      { id: 't-101-1', venue_id: 101, status: 'in_use', max_seats: 9, mode: 'cash' },
+      { id: 't-101-2', venue_id: 101, status: 'available', max_seats: 9, mode: 'cash' },
+      { id: 't-202-1', venue_id: 202, status: 'in_use', max_seats: 9, mode: 'cash' },
+      { id: 't-303-1', venue_id: 303, status: 'in_use', max_seats: 9, mode: 'cash' },
+    ];
+    mockState.tables.commander_table_seats = [
+      ...Array.from({ length: 8 }, (_, idx) => ({
+        venue_id: 101,
+        table_number: 1,
+        seat_number: idx + 1,
+        status: 'occupied',
+      })),
+      ...Array.from({ length: 9 }, (_, idx) => ({
+        venue_id: 202,
+        table_number: 1,
+        seat_number: idx + 1,
+        status: 'occupied',
+      })),
+      ...Array.from({ length: 9 }, (_, idx) => ({
+        venue_id: 303,
+        table_number: 1,
+        seat_number: idx + 1,
+        status: 'occupied',
+      })),
     ];
     mockState.tables.commander_waitlist = [
       { id: 'w-1', venue_id: 101, status: 'waiting' },
@@ -1138,8 +1159,8 @@ describe('P3-25: Multi-Property Corporate Command Wallboard', () => {
     expect(pageSrc).toContain('CommanderLayout');
     expect(pageSrc).toContain('useCommanderSync');
     expect(pageSrc).toContain('/api/commander/reports/corporate-wallboard');
-    expect(pageSrc).toContain('#0B1120');
-    expect(pageSrc).toContain('#111827');
-    expect(pageSrc).toContain('#1E293B');
+    expect(pageSrc).toContain('#040D18');
+    expect(pageSrc).toContain('#0A1829');
+    expect(pageSrc).toContain('#445E77');
   });
 });
