@@ -80,6 +80,10 @@ const TournamentStakingPanel = dynamic(
   () => import('../../../../src/components/commander/td/TournamentStakingPanel'),
   { ssr: false }
 );
+const CombineFlightsModal = dynamic(
+  () => import('../../../../src/components/commander/tournaments/CombineFlightsModal'),
+  { ssr: false }
+);
 
 const WINDOW_CHUNK_SIZE = 80;
 const WINDOW_ACTIVATION_THRESHOLD = 100;
@@ -201,6 +205,7 @@ export default function TDPlayers() {
   const [freedChair, setFreedChair] = useState(null);
   const [claimingMilestoneId, setClaimingMilestoneId] = useState(null);
   const [bustBridgeState, setBustBridgeState] = useState(null);
+  const [combineFlightsOpen, setCombineFlightsOpen] = useState(false);
   const [tdOutboxCount, setTdOutboxCount] = useState(0);
   const [flushingOutbox, setFlushingOutbox] = useState(false);
   const [windowOffset, setWindowOffset] = useState(0);
@@ -1449,15 +1454,28 @@ export default function TDPlayers() {
                 : 'Scan Any Player QR To Open Action Sheet Or Scan BOUNTY- Envelope To Reveal'}
             </span>
           </div>
-          {(koEliminatedEntry || qrBanner) && (
-            <button
+          <div className="flex items-center gap-2">
+            <SatinButton
+              variant="secondary"
+              size="sm"
               type="button"
-              onClick={() => { setKoEliminatedEntry(null); setQrBanner(null); }}
-              className="text-[#BDD0E2] hover:text-white underline"
+              data-testid="td-players-combine-flights-btn"
+              onClick={() => setCombineFlightsOpen(true)}
+              className="min-h-[44px] px-3 text-xs font-bold flex items-center gap-1.5"
             >
-              Clear
-            </button>
-          )}
+              <Package className="w-3.5 h-3.5" />
+              Combine Day 1 Flights
+            </SatinButton>
+            {(koEliminatedEntry || qrBanner) && (
+              <button
+                type="button"
+                onClick={() => { setKoEliminatedEntry(null); setQrBanner(null); }}
+                className="text-[#BDD0E2] hover:text-white underline"
+              >
+                Clear
+              </button>
+            )}
+          </div>
         </div>
         {qrBanner && (
           <div
@@ -2085,6 +2103,19 @@ export default function TDPlayers() {
           onQuickReentry={confirmReentry}
           onToast={setToast}
         />
+
+        {combineFlightsOpen && (
+          <CombineFlightsModal
+            open={combineFlightsOpen}
+            onClose={() => setCombineFlightsOpen(false)}
+            tournamentId={tournamentId}
+            tournament={floor?.tournament || null}
+            venueId={resolvedTdVenueId}
+            write={safety.write}
+            onToast={setToast}
+            onCombined={() => fetchFloor()}
+          />
+        )}
 
       </div>
 
