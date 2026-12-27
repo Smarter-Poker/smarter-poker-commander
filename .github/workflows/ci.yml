@@ -33,7 +33,7 @@ jobs:
   #             skipped job is red here, so nothing can merge around it.
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     outputs:
       driftlog: ${{ steps.drift.outputs.log }}
     steps:

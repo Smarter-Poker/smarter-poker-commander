@@ -32,6 +32,11 @@ test('LAW-RC10: TypeScript ignoreBuildErrors stays false, typecheck script exist
 
   const ciYml = read('.github/workflows/ci.yml');
   assert.match(ciYml, /npm run typecheck/, 'ci.yml verify job must execute npm run typecheck');
+  const verifyTimeoutMatch = ciYml.match(/\n  verify:\n(?:    [^\n]+\n)*?    timeout-minutes:\s*(\d+)/);
+  assert.ok(
+    verifyTimeoutMatch && Number(verifyTimeoutMatch[1]) >= 25,
+    'ci.yml verify job must keep timeout-minutes >= 25 so typecheck + 919 Vitest suites + Next build + ZAP scan cannot time out during teardown'
+  );
 
   const localOverrides = JSON.parse(read('scripts/ci/vendor-local-overrides.json'));
   assert.ok(
