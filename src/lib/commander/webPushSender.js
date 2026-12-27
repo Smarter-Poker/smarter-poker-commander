@@ -16,6 +16,7 @@
 import crypto from 'crypto';
 import { isBrowserPushEndpoint } from './pushEndpoint';
 import { patchDeskKeyIfUnchanged } from './deskCustomizationWrite';
+import { shouldPrunePushError, pruneDeadPushSubscription } from './webPushPruner';
 
 const DEFAULT_VAPID_SUBJECT = 'mailto:support@smarter.poker';
 const DEFAULT_TTL_SECONDS = 3600;
@@ -243,7 +244,7 @@ export async function sendWebPushNotification(subscription, payload, options = {
     body,
   });
 
-  if (res.status === 404 || res.status === 410) {
+  if (shouldPrunePushError({ status: res.status })) {
     return { ok: false, sent: 0, expired: true, status: res.status };
   }
   if (!res.ok) {
@@ -301,18 +302,8 @@ export async function pruneExpiredVenueSettingsSubs(supabase, venueId, expiredHa
 }
 
 export async function pruneExpiredTableSubs(supabase, expiredIds) {
-  if (!supabase || expiredIds.length === 0) return;
-  try {
-    const { error } = await supabase
-      .from('commander_push_subscriptions')
-      .update({ is_active: false, updated_at: new Date().toISOString() })
-      .in('id', expiredIds);
-    if (error) {
-      console.warn('[webPushSender] Failed to deactivate expired push rows:', error.message || error);
-    }
-  } catch (err) {
-    console.warn('[webPushSender] Prune table subs warning:', err?.message || err);
-  }
+  if (!supabase || !Array.isArray(expiredIds) || expiredIds.length === 0) return;
+  await pruneDeadPushSubscription(supabase, expiredIds);
 }
 
 /**

@@ -25,7 +25,9 @@
  * still in the tournament and their stack still counts toward total chips,
  * average stack and the chip counts board. Only the seat goes away.
  */
+import crypto from 'node:crypto';
 import { notifySeatTables } from '../../../../src/lib/commander/seatTableSync';
+import { mintDay2BagSealToken } from '../../../../src/lib/commander/physicalPresenceCrypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff, verifyPin } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -60,6 +62,20 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+function resolveBagSealSecret() {
+  const raw = String(
+    process.env.COMMANDER_PIN_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || ''
+  ).trim();
+  if (!raw) return '';
+  return raw.length >= 16 ? raw : crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
+}
+
+function isMissingBagSealColumnError(err) {
+  if (!err) return false;
+  const text = `${err.code || ''} ${err.message || ''}`;
+  return /42703|PGRST204|column .* does not exist|could not find the .* column|unknown column/i.test(text);
 }
 
 /**
@@ -832,8 +848,34 @@ export default async function handler(req, res) {
       bag_proofs: perEntryBagProofs,
     } = req.body || {};
 
+    const bagSealSecret = resolveBagSealSecret();
+
     const bagOutcomes = await runInBatches(toBag, 10, async (e) => {
       const chips = Number(e.current_chips) || 0;
+      const bagSerial =
+        e.bag_serial_number ||
+        e.metadata?.bag_serial_number ||
+        `BAG-D${currentDay}-${String(e.id).slice(0, 8).toUpperCase()}`;
+
+      let mintedSeal = null;
+      if (chips > 0 && bagSealSecret) {
+        try {
+          mintedSeal = mintDay2BagSealToken({
+            tournamentId,
+            entryId: String(e.id),
+            chipCount: chips,
+            bagSerial,
+            dayNumber: currentDay,
+            secret: bagSealSecret,
+          });
+        } catch (sealErr) {
+          console.warn('[bag-and-tag] bag seal mint skipped:', sealErr?.message || sealErr);
+        }
+      }
+      const effectiveBagSerial = mintedSeal?.bagSerial || bagSerial;
+      const bagSealQrToken = mintedSeal?.token || null;
+      const bagSealHmac = mintedSeal?.hmac || null;
+
       const entryProofOverride = (perEntryBagProofs && typeof perEntryBagProofs === 'object' && perEntryBagProofs[e.id])
         ? perEntryBagProofs[e.id]
         : null;
@@ -858,23 +900,32 @@ export default async function handler(req, res) {
           }
         : null;
 
-      const { data: saved, error: uErr } = await getSupabase()
+      const baseEntryUpdate = {
+        status: 'bagged',
+        // Nobody holds a chair overnight. Every occupancy check in the app
+        // reads table_number/seat_number, so leaving these set would keep
+        // the seat blocked for the whole break between days.
+        table_number: null,
+        seat_number: null,
+        metadata: {
+          ...(e.metadata || {}),
+          bagged_at: baggedAt,
+          bagged_day: currentDay,
+          bagged_chips: chips,
+          bagged_from: { table: e.table_number, seat: e.seat_number },
+          bag_serial_number: effectiveBagSerial,
+          ...(bagSealHmac ? { bag_seal_hmac: bagSealHmac } : {}),
+          ...(bagSealQrToken ? { bag_seal_qr_token: bagSealQrToken } : {}),
+          ...(bagPhotoProof ? { bag_photo_proof: bagPhotoProof } : {}),
+        },
+      };
+
+      let { data: saved, error: uErr } = await getSupabase()
         .from('commander_tournament_entries')
         .update({
-          status: 'bagged',
-          // Nobody holds a chair overnight. Every occupancy check in the app
-          // reads table_number/seat_number, so leaving these set would keep
-          // the seat blocked for the whole break between days.
-          table_number: null,
-          seat_number: null,
-          metadata: {
-            ...(e.metadata || {}),
-            bagged_at: baggedAt,
-            bagged_day: currentDay,
-            bagged_chips: chips,
-            bagged_from: { table: e.table_number, seat: e.seat_number },
-            ...(bagPhotoProof ? { bag_photo_proof: bagPhotoProof } : {}),
-          }
+          ...baseEntryUpdate,
+          bag_serial_number: effectiveBagSerial,
+          bag_seal_hmac: bagSealHmac,
         })
         .eq('id', e.id)
         .eq('tournament_id', tournamentId)
@@ -886,6 +937,17 @@ export default async function handler(req, res) {
         .in('status', LIVE_SEAT_STATUSES)
         .select('id')
         .maybeSingle();
+
+      if (uErr && isMissingBagSealColumnError(uErr)) {
+        ({ data: saved, error: uErr } = await getSupabase()
+          .from('commander_tournament_entries')
+          .update(baseEntryUpdate)
+          .eq('id', e.id)
+          .eq('tournament_id', tournamentId)
+          .in('status', LIVE_SEAT_STATUSES)
+          .select('id')
+          .maybeSingle());
+      }
 
       if (uErr) {
         // This write NULLs the seat, so it sits outside both partial unique
@@ -917,6 +979,8 @@ export default async function handler(req, res) {
           table_number: e.table_number ?? null,
           seat_number: e.seat_number ?? null,
           bagged_at: baggedAt,
+          bag_serial_number: effectiveBagSerial,
+          bag_seal_qr_token: bagSealQrToken,
           ...(bagPhotoProof ? { bag_photo_proof: bagPhotoProof } : {}),
         },
         baggedEntry: {
@@ -925,6 +989,8 @@ export default async function handler(req, res) {
           table_number: e.table_number,
           seat_number: e.seat_number,
           chips,
+          bag_serial_number: effectiveBagSerial,
+          bag_seal_qr_token: bagSealQrToken,
           ...(bagPhotoProof ? { bag_photo_proof: bagPhotoProof } : {}),
         }
       };
@@ -1088,6 +1154,8 @@ export default async function handler(req, res) {
       table_number: b.table_number,
       seat_number: b.seat_number,
       chips: b.chips,
+      bag_serial_number: b.bag_serial_number || null,
+      bag_seal_qr_token: b.bag_seal_qr_token || null,
       resume_time: tournament.resume_time || null,
       timestamp: baggedAt
     }));

@@ -19741,5 +19741,13 @@
   "Valid Members": "Miembros Válidos",
   "Duplicate Phones": "Teléfonos Duplicados",
   "And Enter Your Printer Private LAN IP Address On Port": "E Ingrese La Dirección IP Privada LAN De Su Impresora En El Puerto",
-  ") And Enter Your Printer Private LAN IP Address On Port": ") E Ingrese La Dirección IP Privada LAN De Su Impresora En El Puerto"
+  ") And Enter Your Printer Private LAN IP Address On Port": ") E Ingrese La Dirección IP Privada LAN De Su Impresora En El Puerto",
+  "Regulator Inspection Binder": "Carpeta De Inspección Regulatoria",
+  "Close-Day Seals, Jurisdiction Rules, Responsible Gaming, Tax/AML Totals & Prize Conservation (JSON)": "Sellos De Cierre Diario, Reglas Jurisdiccionales, Juego Responsable, Totales Fiscales/AML Y Conservación De Premios (JSON)",
+  "Close-Day Seals, Jurisdiction Rules, Responsible Gaming, Tax/AML Totals & Prize Conservation (JSON": "Sellos De Cierre Diario, Reglas Jurisdiccionales, Juego Responsable, Totales Fiscales/AML Y Conservación De Premios (JSON",
+  "Download Binder": "Descargar Carpeta",
+  "Download Regulator Inspection Binder": "Descargar Carpeta De Inspección Regulatoria",
+  "Regulator Inspection Binder Downloaded": "Carpeta De Inspección Regulatoria Descargada",
+  "Failed To Download Regulator Inspection Binder": "No Se Pudo Descargar La Carpeta De Inspección Regulatoria",
+  "Network Error Downloading Regulator Inspection Binder": "Error De Red Al Descargar La Carpeta De Inspección Regulatoria"
 }

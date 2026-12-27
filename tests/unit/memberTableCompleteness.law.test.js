@@ -35,6 +35,8 @@ const MERGE_EXEMPT_TABLES = new Set([
   'commander_dinner_preorders',
   'commander_financial_holds',
   'commander_tax_events',
+  'commander_must_move_queue',
+  'commander_table_transfer_requests',
 ]);
 
 // Non-PII operational, financial, or statutory compliance tables intentionally

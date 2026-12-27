@@ -73,6 +73,10 @@ const FloorPitIntegrityPanel = dynamic(
   () => import('../../src/components/commander/floor/FloorPitIntegrityPanel'),
   { ssr: false }
 );
+const MustMoveChainPanel = dynamic(
+  () => import('../../src/components/commander/floor/MustMoveChainPanel'),
+  { ssr: false }
+);
 
 const STATUS_CONFIG = {
   in_use: { color: '#F2F7FF', glow: '0 0 12px rgba(16, 84, 174,0.45)', label: 'Active' },
@@ -529,6 +533,7 @@ export default function FloorMap() {
   const [floorQrArmed, setFloorQrArmed] = useState(false);
   const [pendingFloorScan, setPendingFloorScan] = useState(null);
   const [conciergeOpen, setConciergeOpen] = useState(false);
+  const [mustMoveOpen, setMustMoveOpen] = useState(false);
 
   // Lazy-arm FloorQrSpotlightBar only on the first hardware scan so /commander/floor pays 0 chunk overhead on idle load
   useEffect(() => {
@@ -1311,6 +1316,19 @@ export default function FloorMap() {
                 type="button"
                 variant="secondary"
                 size="sm"
+                aria-expanded={mustMoveOpen}
+                onClick={() => setMustMoveOpen((prev) => !prev)}
+                data-testid="floor-toggle-must-move-chain"
+                style={{ ...btnStyle, width: 'auto', padding: '0 10px' }}
+              >
+                {mustMoveOpen ? 'Hide Must-Move Chain' : 'Open Must-Move Chain'}
+              </SatinButton>
+            )}
+            {venueId && !editMode && (
+              <SatinButton
+                type="button"
+                variant="secondary"
+                size="sm"
                 aria-expanded={conciergeOpen}
                 onClick={() => setConciergeOpen((prev) => !prev)}
                 data-testid="floor-toggle-concierge-queue"
@@ -1507,6 +1525,18 @@ export default function FloorMap() {
             }}
             onError={(msg) => setToast({ type: 'error', text: msg })}
           />
+        )}
+
+        {/* Lazy-Loaded Must-Move Chain Panel (collapsed by default so 0 duplicate player_name nodes mount on page load) */}
+        {venueId && !editMode && mustMoveOpen && (
+          <div style={{ maxWidth: 1200, margin: '8px auto 0', padding: '0 16px', width: '100%' }}>
+            <MustMoveChainPanel
+              venueId={venueId}
+              tables={tables}
+              onClose={() => setMustMoveOpen(false)}
+              onNotify={(msg) => setToast({ type: msg?.type || 'success', text: msg?.text || String(msg || '') })}
+            />
+          </div>
         )}
 
         {/* Lazy-Loaded Live Seat-Plaque Concierge Queue (mounted on demand to preserve 4x-CPU tablet latency) */}

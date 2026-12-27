@@ -33,6 +33,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { normalizeMemberId, memberTagOf } from '../../../src/lib/commander/cashMemberTag';
 
 import { TITLE31_MTL_THRESHOLD, TITLE31_CTR_THRESHOLD, evaluateTitle31DailyCash } from '../../../src/lib/commander/complianceGuard';
+import { fetchRolling24hPatronCash } from '../../../src/lib/commander/rolling24hTitle31';
 
 const MTL_THRESHOLD = TITLE31_MTL_THRESHOLD;
 const CTR_THRESHOLD = TITLE31_CTR_THRESHOLD;
@@ -235,7 +236,19 @@ export default async function handler(req, res) {
     };
 
     if (!memberRequested) {
-      return res.status(200).json({ success: true, data: { ...base, players } });
+      const wantsRolling24h = req.query?.player_name !== undefined || req.query?.include_rolling_24h === '1';
+      if (!wantsRolling24h) {
+        return res.status(200).json({ success: true, data: { ...base, players } });
+      }
+      const queryPatron = readOptionalPlayerName(req.query?.player_name);
+      if (!queryPatron.ok) {
+        return res.status(400).json({ success: false, error: 'Invalid Player Name' });
+      }
+      const rolling_24h = await fetchRolling24hPatronCash(getSupabase(), {
+        venueId: venue_id,
+        playerName: queryPatron.name || null,
+      });
+      return res.status(200).json({ success: true, data: { ...base, players, rolling_24h } });
     }
 
     const { data: memberRecord, error: memberErr } = await getSupabase()
@@ -278,6 +291,12 @@ export default async function handler(req, res) {
       data.combined = aggregateAsOnePlayer([...memberRows, ...nameRows], memberId, memberName,
         nameRows.length ? 'member+name' : 'member');
     }
+
+    data.rolling_24h = await fetchRolling24hPatronCash(getSupabase(), {
+      venueId: venue_id,
+      memberId,
+      playerName: memberName,
+    });
 
     return res.status(200).json({ success: true, data });
   } catch (err) {

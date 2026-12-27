@@ -165,3 +165,74 @@ Every pre-launch security, financial-integrity, Responsible Gaming, multi-tenant
 - **Authoritative Source Fix**:
   - Unified `/hub/commander/notifications` across `/api/commander/notifications/my` and `/api/notifications/feed`; built unshadowed `pages/api/commander-brag-card.js` + `BragCardModal.jsx` verifying Supabase `player_id === user.id` before minting `v1.` HMAC-SHA256 tokens via `bragCardContract.js`; wired 1-tap `/api/bankroll/import-commander-session` (`category: 'poker_cash'`) sync, masked `tin_last4` W-2G Tax Center badges, calibrated P50-P80 wait-time ranges, and tournament dinner pre-orders.
 - **Permanent Hardening Guard**: World Hub `__tests__/world-hub-commander-phase2-ecosystem.law.test.mjs` (`LAW-RC17`).
+
+
+---
+
+## Phase-3 Forensic Root-Cause Analysis & Permanent Dominance Hardening (`RC-18` - `RC-25`)
+
+### RC-18: Unscheduled Ephemeral Log Growth (`34 MB` / `113k` Rows), `149` Unindexed Foreign Keys & Missing Pre-Friday Sandbox Canary (`P3-01`, `P3-02`, `P3-05`)
+- **Why & How It Broke**:
+  1. `/api/internal/telemetry-retention` and `/api/internal/credential-expiry-watch` existed on Commander without corresponding Open Claw `X-Probe-Ticket` relay endpoints in World Hub or daily entries in `scripts/openclaw-cron-dispatcher.py`, while `commander_prune_ephemeral_telemetry` omitted `commander_system_log` (`113,065` rows / `34 MB`) and `commander_floor_operation_receipts`.
+  2. PostgreSQL does not auto-create B-tree indexes on referencing foreign-key columns (unlike primary/unique keys), leaving `149` single-column foreign keys (`146` distinct table-column pairs) across `commander_*` tables exposed to sequential parent-delete/update lock amplification under peak Friday concurrency.
+  3. Operators lacked an automated weekly pre-Friday non-destructive lifecycle canary verifying waitlist hazard math, jurisdiction presets, payout conservation, AES-256-GCM W-2G TIN encryption, rolling-24h Title 31 RPC execution, and Close-Day SHA-256 root hashing before weekend peak volume.
+- **Authoritative Source Fix**:
+  - Installed live migrations `20261227182640_commander_phase3_fk_indexes_and_tables.sql` (`remaining_unindexed_fks = 0`) and `20261227182729_commander_phase3_telemetry_webhook_and_title31_rpcs.sql` (`commander_prune_ephemeral_telemetry` extended to `commander_system_log` >30d, `commander_floor_operation_receipts` >30d, and `commander_webhook_claims` >7d); built `pages/api/internal/sandbox-lifecycle-canary.js`; and wired World Hub relays `commander-telemetry-retention.js`, `commander-credential-expiry-watch.js`, and `commander-sandbox-canary.js` into `openclaw-cron-dispatcher.py`.
+- **Permanent Hardening Guard**: `tests/integrity/phase3-dominance-hardening-laws.test.mjs` (`LAW-RC18`) + World Hub `__tests__/world-hub-commander-phase3-dominance.law.test.mjs` (`LAW-RC25`).
+
+### RC-19: Cross-Device `30s` Polling Lag From Zero `pg_publication_tables` Row Streaming & Residual `vendor/commander-shared` Divergence (`P3-03`, `P3-08`)
+- **Why & How It Broke**:
+  1. Production `supabase_realtime` (`pg_publication_tables`) intentionally excludes `commander_*` tables to prevent row-level PII leakage over WebSockets. Because `useCommanderSync` relied exclusively on `postgres_changes` for cross-device invalidation (using `BroadcastChannel` only across same-browser tabs), separate devices (Front Desk to Wall TVs, Dealer Tablet to Brush iPad) never incremented `lastEventAt` and fell back to `30s` HTTP polling.
+  2. Five files remained in `scripts/ci/vendor-upstream-divergence.json` (`club-buttons/*`, `CommanderLayout.jsx`, `supabaseServerClient.js`) and `useClubBranding.js` remained a forked override in `scripts/ci/vendor-local-overrides.json`.
+- **Authoritative Source Fix**:
+  - Shipped `venueRealtimePulse.js` (`commander-venue-pulse:<venueId>`, strict PII-stripping `normalizePulsePayload`, and `emitServerVenuePulse` REST broadcast) upstream in `Smarter-Poker/commander-shared#237` (`3ad3138f`) & `#239` (`42dbf8cb`), wired `.on('broadcast', { event: 'entity_pulse' })` and follower-to-leader outbound pulse relay in `useCommanderSync.js` + `realtimeTabMultiplexer.js`, upstreamed `useClubBranding.js` (`vendor-local-overrides.json` `13 -> 12`), and synced all 5 upstream files so `vendor-upstream-divergence.json` reached **`0` allowed divergences**.
+- **Permanent Hardening Guard**: `tests/integrity/phase3-dominance-hardening-laws.test.mjs` (`LAW-RC19`).
+
+### RC-20: `1.43 MB` Monolithic Spanish Client Dictionary, Heavy Secondary Overlays, Non-Strict Financial TypeScript & `10m` Single-File TV Soak Bottleneck (`P3-06`, `P3-07`, `P3-09`, `P3-10`)
+- **Why & How It Broke**:
+  1. `StaffLanguageBridge.jsx` dynamically imported the entire `1.43 MB` (`19,748`-key) `staff-es.json` monolith onto every Spanish tablet regardless of whether the device only rendered dealer, cashier, or TD screens.
+  2. Secondary below-the-fold modals and drawers on `/tv`, `/commander/kiosk`, `/commander/dealer/[tableNumber]`, `/commander/td/[tournamentId]/clock`, and `/commander/tournaments/[id]/clock-display` loaded eagerly in the initial route chunk.
+  3. Root `tsconfig.json` kept `strict: false` for legacy JS gradual migration, allowing nullable/implicit-any financial contracts unless checked by a dedicated strict config, while `tests/e2e/tv-soak.spec.ts` packed all 8 24-hour TV screen simulations into a single Playwright file assigned to one CI shard (`~10.0m`).
+- **Authoritative Source Fix**:
+  - Built `scripts/split-staff-spanish-chunks.mjs` partitioning `staff-es.json` into 5 route-scoped chunks (`common` `107 KB`, `dealer` `268 KB`, `cashier` `200 KB`, `td` `211 KB`, `reports` `877 KB`) loaded by route prefix in `StaffLanguageBridge.jsx`; extracted heavy secondary drawers/modals via `next/dynamic(..., { ssr: false })`; enforced `tsconfig.strict.json` (`strict: true`, `strictNullChecks: true`, `noImplicitAny: true`) inside `npm run typecheck` with `strictFinancialContracts.ts`; and sharded `tv-soak` across 4 balanced 2-screen specs (`tv-soak.spec.ts`, `tv-soak-b.spec.ts`, `tv-soak-c.spec.ts`, `tv-soak-d.spec.ts`).
+- **Permanent Hardening Guard**: `tests/integrity/phase3-dominance-hardening-laws.test.mjs` (`LAW-RC20`).
+
+### RC-21: Wi-Fi Router Reboot White-Screens, Unpruned `404`/`410` Web-Push Subscriptions, Manual `:18100` Print-Bridge Boot, Focus-Loss Wedge Scans & 16-Hour Rail Tablet Drain (`P3-11`, `P3-12`, `P3-13`, `P3-29`)
+- **Why & How It Broke**:
+  1. During venue Wi-Fi router reboots, reloading `/commander/floor` or `/commander/dealer/[tableNumber]` failed before IndexedDB outbox recovery could mount, while expired browser Web Push endpoints (`404`/`410`) accumulated without auto-pruning.
+  2. Operators had to manually start `commander-lan-print-bridge.mjs` after cage reboots and type printer IPs manually; keyboard-wedge USB scanners lost characters if staff clicked an unrelated input; and empty overnight rail tablets ran full brightness/timer ticks on 5W USB hubs.
+- **Authoritative Source Fix**:
+  - Hardened `public/sw.js` with zero-PII static shell caching (`isZeroPiiStaticShellPath` + `isResponseSafeForStaticCache` blocking `Set-Cookie`, `no-store`, `/api/*`, and JSON) + `webPushPruner.js` wired into `webPushSender.js`; added `--install-service` (`LaunchAgent` / Windows Task Scheduler) and `:9100` `GET /printers/discover` to `commander-lan-print-bridge.mjs`; added `connectDirectHardwareScanner` (WebSerial + WebHID) in `hardwareWedge.js`; and wired `tabletPowerGovernor.js` into `pages/commander/tablet/[tableNumber].js`.
+- **Permanent Hardening Guard**: `tests/integrity/phase3-dominance-hardening-laws.test.mjs` (`LAW-RC21`).
+
+### RC-22: Non-Durable Twilio `MessageSid` Replay Window, Binary Seat-Call Replies, Unsigned Day-2 Chip Bags & Static Table QR Spoofing (`P3-14`, `P3-26`, `P3-27`, `P3-28`)
+- **Why & How It Broke**:
+  1. Twilio retries inbound SMS webhooks whenever an upstream carrier or serverless cold start exceeds 15s; without an atomic PostgreSQL claim keyed by `MessageSid`, a retry could double-mutate a patron's waitlist state, and players paged for a seat lacked a conversational `2 = Push Back 2 Spots` option.
+  2. Multi-day flight bag slips lacked a cryptographic HMAC seal binding `tournament_id + entry_id + chip_count + bag_serial`, and static table QR stickers allowed off-premise patrons with old photos to spoof at-seat transfer/service calls.
+- **Authoritative Source Fix**:
+  - Installed `commander_webhook_claims` + `commander_claim_webhook_event` / `commander_complete_webhook_event` and wired `twilio_inbound:<MessageSid>` atomic deduplication + conversational `1` (10m hold), `2` (+2 push-back), `9` (release) replies + `emitServerVenuePulse` into `pages/api/webhooks/twilio/inbound.js`; wired `BAG1` HMAC-SHA256 tokens (`physicalPresenceCrypto.js`) across `bag-and-tag.js` and `resume-day.js` (`409 BAG_SEAL_TAMPER_DETECTED`); and shipped rotating 5-minute `TBLPRES1` Table-Presence HMAC QR minting (`pages/api/tables/[id]/presence-token.js` + `TablePresenceQrBadge.jsx`) verified on `pages/api/waitlist/table-transfer.js`.
+- **Permanent Hardening Guard**: `tests/integrity/phase3-dominance-hardening-laws.test.mjs` (`LAW-RC22`).
+
+### RC-23: Unstructured Multi-Table Must-Move Chains, Soft Bubble Hand-for-Hand Unlocks, Missing PKO 50/50 Odd-Chip Math, Chrome-Cluttered Stream Views & Unweighted Dealer Strings (`P3-15`, `P3-16`, `P3-17`, `P3-18`, `P3-19`)
+- **Why & How It Broke**:
+  1. Multi-table feeder games lacked a strict monotonic `must_move_order` queue ledger, and tournament bubble Hand-for-Hand play lacked an atomic server barrier holding faster tables until every active table finished its hand and burned the 2-minute TDA clock deduction.
+  2. `eliminate.js` supported fixed/mystery knockouts without first-class 50/50 Progressive Knockout (PKO) head-bounty progression and TDA Rule 62 odd-chip rounding; OBS/vMix producers and booth commentators needed zero-chrome transparent `1920x1080` GFX and delay-locked `T - 15m` booth consoles bound strictly to `commander_stream_hand_buffer`; and dealer rotation strings did not weight high-action VIP/PLO tables against dead-spread/tournament downs.
+- **Authoritative Source Fix**:
+  - Shipped `commander_must_move_queue` + `pages/api/floor/must-move-queue.js` + collapsed `MustMoveChainPanel.jsx`; `handForHandBarrier.js` + `pages/api/tournaments/[id]/hand-for-hand.js` + `HandForHandBarrierCard.jsx`; `pkoBountyEngine.js` wired into `pages/api/tournaments/[id]/eliminate.js`; delay-locked `pages/commander/streaming/[tableId]/obs-gfx.js` and `commentator.js` reading exclusively `/api/commander/public/stream-table`; and `dealerStringEquity.js` + `pages/api/dealers/push-string.js`.
+- **Permanent Hardening Guard**: `tests/integrity/phase3-dominance-hardening-laws.test.mjs` (`LAW-RC23`).
+
+### RC-24: Single-Business-Day Title 31 Window Missing Midnight-Spanning Rolling-24h Cash Structuring, Fragmented Chargeback Evidence, Manual Regulator Binders & Single-Venue Executive Silos (`P3-20`, `P3-21`, `P3-25`, `P3-30`)
+- **Why & How It Broke**:
+  1. Aggregating cash-in and cash-out solely within a single venue business-day key allowed patrons transacting `$6,000` at `03:30` before Close-Day and `$6,000` at `05:30` after Close-Day (`$12,000` within 2 hours) to cross `$10,000` within a rolling 24-hour window without triggering an `$8,000+` pre-threshold alert or `>$10,000` rolling-24h ID/TIN verification stop.
+  2. Defending patron payment disputes/chargebacks or answering state gaming / charity poker inspections required manually stitching AAMVA ID proofs, e-signature digests, dual-custody logs, NVR `T - 30s` camera links, Close-Day SHA-256 roots, and prize-pool conservation checks, while multi-club directors had to switch venues one by one.
+- **Authoritative Source Fix**:
+  - Installed `commander_rolling_24h_cash_aggregation` and wired `rolling24hTitle31.js` into `pages/api/cashier/title31.js` and `pages/api/cashier.js` (`$8,000+` alert, `>$10,000` `422 TITLE31_ROLLING_24H_VERIFICATION_REQUIRED` stop); built HMAC-signed `pages/api/cashier/dispute-evidence-packet.js` (`surveillanceBookmark.js`, zero raw ID/TIN leakage) and `pages/api/compliance/regulator-audit-binder.js` + `pages/commander/exports.js` card (zero raw TIN/SAR narrative leakage); and built multi-tenant authorized `pages/api/reports/corporate-wallboard.js` + `pages/commander/corporate-wallboard.js`.
+- **Permanent Hardening Guard**: `tests/integrity/phase3-dominance-hardening-laws.test.mjs` (`LAW-RC24`).
+
+### RC-25: Missing At-Seat Mobile Transfer/Runner Tracker, Unindexed Live Club Microsites & Disconnected Online-To-Live VIP Loyalty Progression (`P3-22`, `P3-23`, `P3-24`)
+- **Why & How It Broke**:
+  1. Seated players on World Hub (`/hub/commander/venues/[id]`, `/hub/commander/services`) could not scan a rotating `TBLPRES1` table-presence QR to queue a table/stakes transfer or track live `Queued -> Dispatched -> Delivered` runner progress.
+  2. `next.config.js`'s legacy `/clubs/:slug*` catch-all redirect prevented public SSR SEO-indexed live club microsites at `smarter.poker/clubs/[slug]` with Schema.org `LocalBusiness` + `Event` JSON-LD, and online Club Arena play vs. live Club Commander table hours were not unified into a ring-fenced VIP loyalty tier flywheel.
+- **Authoritative Source Fix**:
+  - Shipped `InSeatServiceAndTransferPanel.jsx` + `inSeatPresenceClient.js` wired into World Hub venue & services pages; narrowed `next.config.js` legacy redirect to `/clubs/:slug/:subpath+` and built SSR `pages/clubs/[slug].js` (`s-maxage=30`, `\u003c`-escaped `LocalBusiness` + `Event` JSON-LD, live snapshot + P50-P80 waits); and shipped `/api/loyalty/arena-flywheel` + World Hub `rewards/index.js` flywheel card enforcing `real_money_ring_fenced: true`.
+- **Permanent Hardening Guard**: World Hub `__tests__/world-hub-commander-phase3-dominance.law.test.mjs` (`LAW-RC25`) + Commander `tests/integrity/phase3-dominance-hardening-laws.test.mjs` (`LAW-RC24`).
