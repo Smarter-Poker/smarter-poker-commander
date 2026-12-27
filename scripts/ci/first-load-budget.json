@@ -10,6 +10,11 @@
     "/commander/tablet/[tableNumber]": 140.4,
     "/commander/waitlist/status/[id]": 121,
     "/commander/analytics": 156.4,
-    "/commander/settings": 157.2
+    "/commander/settings": 157.2,
+    "/commander/dealer/[tableNumber]": 165.0,
+    "/commander/td/[tournamentId]/clock": 175.0,
+    "/commander/tournaments/[id]/clock-display": 145.0,
+    "/commander/kiosk": 165.0,
+    "/tv": 145.0
   }
 }

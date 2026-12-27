@@ -134,51 +134,21 @@ const TabletKioskEnhancementsModal = dynamic(
     () => import('../../src/components/commander/tablets/TabletKioskEnhancementsModal'),
     { ssr: false }
 );
+const TableTabletHelpModal = dynamic(
+    () => import('../../src/components/commander/tablets/TableTabletHelpModal'),
+    { ssr: false }
+);
 
-const STATUS_BADGE = {
-    in_use: { bg: '#1054AE', label: 'Active' },
-    available: { bg: '#1054AE', label: 'Open' },
-    reserved: { bg: '#1054AE', label: 'Reserved' },
-    maintenance: { bg: '#6B7280', label: 'Maint.' } };
-
-// Full game type name mapping - never show abbreviations to dealers
-const GAME_TYPE_MAP = {
-    nlh: 'No Limit Hold\'em', nolimit: 'No Limit Hold\'em',
-    plo: 'Pot Limit Omaha', potlimitomaha: 'Pot Limit Omaha',
-    plh: 'Pot Limit Hold\'em',
-    lh: 'Limit Hold\'em', limit: 'Limit Hold\'em',
-    lo: 'Limit Omaha',
-    mix: 'Mixed Games', mixed: 'Mixed Games',
-    plo5: 'PLO 5-Card', plo6: 'PLO 6-Card',
-    stud: 'Seven Card Stud', razz: 'Razz',
-    horse: 'H.O.R.S.E.' };
-function getFullGameName(type) {
-    if (!type) return 'Cash Game';
-    return GAME_TYPE_MAP[type.toLowerCase()] || type.toUpperCase();
-}
-// 2026-08-19: surface the server's real message instead of "Network error".
-// Every handler below used to `throw` on !res.ok BEFORE reading the response
-// body, so a 400 ("Insufficient time balance"), a 401 (staff session expired)
-// or a 409 (ambiguous venue) all reached the dealer as a generic "Network
-// error" - the actionable detail the API had already sent was discarded one
-// line too early. This reads the body regardless of status and normalises the
-// two error shapes the Commander APIs use (`error: 'text'` and
-// `error: { code, message }`).
-async function parseApiResponse(res) {
-    let json = null;
-    try { json = await res.json(); } catch (e) { /* empty or non-JSON body */ }
-    if (!res.ok) {
-        const fallback = res.status === 401 ? 'Session Expired - Sign In Again'
-            : res.status === 403 ? 'Not Permitted For This Venue'
-            : `Request Failed (${res.status})`;
-        const msg = apiError(json, fallback);
-        return { ...(json || {}), success: false, error: msg, httpStatus: res.status };
-    }
-    if (json && json.success === false) {
-        return { ...json, error: apiError(json, 'Request Failed'), httpStatus: res.status };
-    }
-    return { ...(json || {}), httpStatus: res.status };
-}
+import {
+    STATUS_BADGE,
+    GAME_TYPE_MAP,
+    getFullGameName,
+    parseApiResponse,
+    formatTime,
+    buildTableTabletUrl,
+    partitionTablesByFleetRole,
+} from '../../src/lib/commander/tableTabletFleetHelpers';
+export { buildTableTabletUrl, partitionTablesByFleetRole };
 
 export function formatOrdinal(n) {
     const num = Number(n);
@@ -354,8 +324,6 @@ export function reconcileFleetWrite(pending, { freshDisplays = null, freshDirect
     return { confirmed: false };
 }
 
-// Resolve against the latest snapshot. A removed table must never remain
-// actionable or silently switch to a different table reusing the same number.
 const resolveTabletSelection = (tables, selection, venueId) => {
     if (!selection) return null;
     return tables.find(t => t
@@ -366,33 +334,21 @@ const resolveTabletSelection = (tables, selection, venueId) => {
 };
 
 function isTournamentTable(table) {
-    // Match the server's isTournamentTableRow even during a mode transition.
     return Boolean(table && (table.mode === 'tournament'
         || table.table_purpose === 'tournament' || table.tournament_id));
 }
 function formatStakes(stakes) {
     if (!stakes) return '';
-    // Already has $ → return as is
     if (stakes.includes('$')) return stakes;
-    // Format: "1/2" → "$1/$2"
     const parts = stakes.split('/');
     return parts.map(p => `$${p.trim()}`).join('/');
 }
 
-function formatTime(seconds) {
-    if (!seconds || seconds <= 0) return '0:00';
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = seconds % 60;
-    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-    return `${m}:${String(s).padStart(2, '0')}`;
-}
-
 export function getTimerColor(seconds) {
     if (seconds <= 0) return '#EF4444';
-    if (seconds <= 300) return '#EF4444';   // < 5 min - red
-    if (seconds <= 900) return '#FCA5A5';   // < 15 min - low-time warning (SMARTERDESIGN alert frost)
-    return '#1054AE';                       // normal cobalt
+    if (seconds <= 300) return '#EF4444';
+    if (seconds <= 900) return '#FCA5A5';
+    return '#1054AE';
 }
 
 // ── Haptic feedback for tablet buttons ──
@@ -4378,94 +4334,35 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                 )}
                 {/* Offline Queue & Conflict Drawer */}
                 {offlineQueueDrawerOpen && (
-                    <div
-                        role="region"
-                        aria-label="Offline Queue Log"
-                        data-testid="offline-queue-drawer"
-                        style={{
-                            position: 'fixed',
-                            bottom: 58,
-                            left: 12,
-                            zIndex: 2147482800,
-                            width: 320,
-                            maxWidth: 'calc(100vw - 24px)',
-                            padding: 12,
-                            borderRadius: 12,
-                            background: '#0A1829',
-                            border: '2px solid #1054AE',
-                            color: '#F2F7FF',
-                            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.65)',
+                    <TableTabletHelpModal
+                        open={offlineQueueDrawerOpen}
+                        items={offlineQueueItems}
+                        retrying={retryingOfflineQueue}
+                        formatItemStatus={(it) => (it.lastError ? `Error: ${it.lastError}` : 'Waiting For Connection')}
+                        onClose={() => setOfflineQueueDrawerOpen(false)}
+                        onRetryAll={async () => {
+                            if (retryingOfflineQueue || !venueId) return;
+                            setRetryingOfflineQueue(true);
+                            try {
+                                for (const item of offlineQueueItems) {
+                                    if (item?.id) await retryPendingAction(venueId, item.id).catch(() => {});
+                                }
+                                const remaining = listPendingActions(venueId);
+                                const safeList = Array.isArray(remaining) ? remaining : [];
+                                setOfflineQueueItems(safeList);
+                                setOfflineQueueCount(safeList.length);
+                            } finally {
+                                setRetryingOfflineQueue(false);
+                            }
                         }}
-                    >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 6 }}>
-                            <span style={{ fontSize: 12, fontWeight: 800 }}>Offline Queue &amp; Sync Log ({offlineQueueItems.length})</span>
-                            <div style={{ display: 'flex', gap: 6 }}>
-                                {offlineQueueItems.length > 0 && (
-                                    <SatinButton
-                                        variant="primary"
-                                        size="sm"
-                                        disabled={retryingOfflineQueue}
-                                        data-testid="offline-queue-retry-now-btn"
-                                        onClick={async () => {
-                                            if (retryingOfflineQueue || !venueId) return;
-                                            setRetryingOfflineQueue(true);
-                                            try {
-                                                for (const item of offlineQueueItems) {
-                                                    if (item?.id) await retryPendingAction(venueId, item.id).catch(() => {});
-                                                }
-                                                const remaining = listPendingActions(venueId);
-                                                const safeList = Array.isArray(remaining) ? remaining : [];
-                                                setOfflineQueueItems(safeList);
-                                                setOfflineQueueCount(safeList.length);
-                                            } finally {
-                                                setRetryingOfflineQueue(false);
-                                            }
-                                        }}
-                                        className="min-h-[44px] sm:min-h-[30px]"
-                                        style={{ fontSize: 11 }}
-                                    >
-                                        {retryingOfflineQueue ? 'Retrying...' : 'Retry Now'}
-                                    </SatinButton>
-                                )}
-                                <SatinButton variant="ghost" size="sm" onClick={() => setOfflineQueueDrawerOpen(false)} className="min-h-[44px] sm:min-h-[30px]" style={{ fontSize: 11 }}>
-                                    Close
-                                </SatinButton>
-                            </div>
-                        </div>
-                        {offlineQueueItems.length === 0 ? (
-                            <div style={{ fontSize: 11, color: '#BDD0E2' }}>All Offline Actions Synced.</div>
-                        ) : (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 180, overflowY: 'auto' }}>
-                                {offlineQueueItems.map((it, idx) => (
-                                    <div key={it.id || idx} style={{ padding: '6px 8px', borderRadius: 8, background: '#061220', border: '1px solid #2A4560', fontSize: 11, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                                        <div style={{ minWidth: 0 }}>
-                                            <div style={{ fontWeight: 700, color: '#F2F7FF' }}>{it.label || it.type || 'Queued Action'}</div>
-                                            <div style={{ color: it.lastError ? '#FCA5A5' : '#BDD0E2' }}>
-                                                {it.lastError ? `Error: ${it.lastError}` : 'Waiting For Connection'}
-                                            </div>
-                                        </div>
-                                        {it.id && (
-                                            <SatinButton
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() => {
-                                                    removePendingAction(venueId, it.id);
-                                                    const remaining = listPendingActions(venueId);
-                                                    const safeList = Array.isArray(remaining) ? remaining : [];
-                                                    setOfflineQueueItems(safeList);
-                                                    setOfflineQueueCount(safeList.length);
-                                                }}
-                                                className="min-h-[44px] sm:min-h-[28px]"
-                                                style={{ fontSize: 11, flexShrink: 0 }}
-                                            >
-                                                Discard
-                                            </SatinButton>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
+                        onDiscardItem={(itemId) => {
+                            removePendingAction(venueId, itemId);
+                            const remaining = listPendingActions(venueId);
+                            const safeList = Array.isArray(remaining) ? remaining : [];
+                            setOfflineQueueItems(safeList);
+                            setOfflineQueueCount(safeList.length);
+                        }}
+                    />
                 )}
                 {/* Outgoing Dealer Next Table / Break Flash */}
                 {outgoingNextFlash && (

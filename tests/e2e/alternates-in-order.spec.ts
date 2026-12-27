@@ -3,9 +3,21 @@ import { expect, test, type BrowserContext } from '@playwright/test';
 // Owner ruling 2026-12-23: the Director sees the alternates in order on every
 // Director page, clicks one, picks the chair, and that player is seated.
 const event = { id: 'td-alternates', name: 'Noon Rehearsal', prize_pool: 900, status: 'running', venue_id: 990001 };
-const person = (n: number, name: string, more: Record<string, unknown> = {}) => ({
+type AlternateEntryFixture = {
+  entry_id: string;
+  user_id: string | null;
+  player_name: string;
+  status: string;
+  table_number: number | null;
+  seat_number: number | null;
+  current_chips: number;
+  registered_at: string;
+  seat_paid?: boolean;
+};
+
+const person = (n: number, name: string, more: Partial<AlternateEntryFixture> = {}): AlternateEntryFixture => ({
   entry_id: `aabbee1${n}-2222-4444-8888-333333333333`, user_id: null, player_name: name, status: 'active',
-  table_number: null as number | null, seat_number: null as number | null, current_chips: 20000,
+  table_number: null, seat_number: null, current_chips: 20000,
   registered_at: new Date(Date.now() - (60 - n) * 60000).toISOString(), ...more,
 });
 
