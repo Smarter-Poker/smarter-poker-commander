@@ -44,6 +44,8 @@ import {
 import { SatinButton } from '../shared/Satin';
 import { useConfirmAction } from '../shared/ConfirmModal';
 import { buildFloorplan, buildPreflight } from '../../../lib/commander/tdClockPanels';
+import { canPublishTournamentMedia } from '../../../lib/commander/tournamentRoles';
+import { getStaffData } from '../../../lib/commander/clientAuth';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
 import {
@@ -296,6 +298,16 @@ function Wave8ClockEnterpriseSuite({
     const trimmedHeadline = mediaHeadline.trim();
     if (!trimmedHeadline) {
       onToast?.({ type: 'error', text: 'Enter A Headline Before Publishing A Media Update.' });
+      return;
+    }
+    if (['all_in', 'double_up', 'knockout', 'mystery_pull'].includes(mediaCategory)) {
+      postClockAction('media', {
+        action: 'tag_feature_moment', moment_type: mediaCategory,
+        summary: [trimmedHeadline, mediaBody.trim()].filter(Boolean).join(' · '),
+      }, 'Feature Moment Published', () => {
+        setMediaHeadline('');
+        setMediaBody('');
+      });
       return;
     }
     const normalized = buildLiveMediaUpdateEntry(
@@ -643,7 +655,7 @@ function Wave8ClockEnterpriseSuite({
           </div>
 
           {/* 7a. Live Media & Blog Reporting Console */}
-          <div
+          {canPublishTournamentMedia(getStaffData()) && <div
             className="rounded-lg p-3 space-y-2"
             style={{ background: '#0A1829', border: '1px solid #445E77' }}
             data-testid="wave8-media-console"
@@ -664,6 +676,12 @@ function Wave8ClockEnterpriseSuite({
                 <option value="bustout">Bustout</option>
                 <option value="level_note">Level Note</option>
                 <option value="winner">Winner</option>
+                <optgroup label="Feature Moments">
+                  <option value="all_in">All-In</option>
+                  <option value="double_up">Double-Up</option>
+                  <option value="knockout">Knockout</option>
+                  <option value="mystery_pull">Mystery Pull</option>
+                </optgroup>
               </select>
             </div>
             <input
@@ -687,7 +705,7 @@ function Wave8ClockEnterpriseSuite({
             <SatinButton size="sm" variant="primary" disabled={busyAction === 'media' || !isOnline} onClick={handlePublishMedia} className="w-full">
               <Send className="w-3 h-3" /> {busyAction === 'media' ? 'Publishing...' : 'Publish Live Media Update'}
             </SatinButton>
-          </div>
+          </div>}
 
           {/* 7b. Mystery Bounty Podium Reveal */}
           <div

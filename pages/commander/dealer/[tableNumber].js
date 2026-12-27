@@ -46,7 +46,7 @@ const CashChipCountEditor = dynamic(() => import('../../../src/components/comman
 const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { Plus, Users, AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare, Delete, Printer } from 'lucide-react';
+import { Plus, Users, AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Wifi, WifiOff, MessageSquare, Delete, Printer } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { startNfcScan, isWebNfcSupported } from '../../../src/lib/commander/nfcReader';
 import {
@@ -396,9 +396,6 @@ export default function DealerTablet() {
   const [raceOffFromDenom, setRaceOffFromDenom] = useState(25);
   const [raceOffToDenom, setRaceOffToDenom] = useState(100);
   const [raceOffInputs, setRaceOffInputs] = useState({});
-  const [momentDrawerOpen, setMomentDrawerOpen] = useState(false);
-  const [momentSeatNum, setMomentSeatNum] = useState('');
-  const [taggingMomentKey, setTaggingMomentKey] = useState('');
   const [bagPhotoProofOpen, setBagPhotoProofOpen] = useState(false);
   const [bagProofEntryId, setBagProofEntryId] = useState('');
   const [bagProofSeal, setBagProofSeal] = useState('');
@@ -818,7 +815,6 @@ export default function DealerTablet() {
     setBatchVerifyOpen(false);
     setChipCountModalOpen(false);
     setColorUpRaceOffOpen(false);
-    setMomentDrawerOpen(false);
     setBagPhotoProofOpen(false);
     setAuditDrawerOpen(false);
     setAuditStaffSession(null);
@@ -4396,18 +4392,6 @@ export default function DealerTablet() {
                 </SatinButton>
                 )}
                 <SatinButton
-                  variant={momentDrawerOpen ? 'primary' : 'secondary'}
-                  size="sm"
-                  pressed={momentDrawerOpen}
-                  disabled={isPreview}
-                  onClick={() => setMomentDrawerOpen((v) => !v)}
-                  data-testid="dealer-tag-moment-toggle"
-                  style={{ minHeight: 44 }}
-                  className="px-3 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
-                >
-                  <Radio className="w-3.5 h-3.5" aria-hidden="true" /> Tag Moment
-                </SatinButton>
-                <SatinButton
                   variant="secondary"
                   size="sm"
                   disabled={isPreview}
@@ -4481,92 +4465,6 @@ export default function DealerTablet() {
               </div>
               {nextText && !isBreak && (
                 <p className="text-[10px] text-[#BDD0E2] mt-1.5 text-center">{nextText}</p>
-              )}
-              {momentDrawerOpen && (
-                <div
-                  data-testid="dealer-feature-moment-strip"
-                  className="mt-2 rounded-xl px-3 py-2 bg-[#0D192E] border border-[#1054AE] flex items-center justify-between gap-2 flex-wrap"
-                >
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#F2F7FF]">
-                      1-Tap Feature Moment
-                    </span>
-                    <select
-                      aria-label="Feature Moment Seat Selector"
-                      value={momentSeatNum}
-                      onChange={(e) => setMomentSeatNum(e.target.value)}
-                      className="min-h-[36px] px-2.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-bold text-[#F2F7FF]"
-                    >
-                      <option value="">Table {tableNumber}</option>
-                      {displayPlayers
-                        .filter((pl) => pl && pl.status !== 'eliminated')
-                        .map((pl) => (
-                          <option key={pl.seat_number} value={String(pl.seat_number)}>
-                            S{pl.seat_number} · {pl.player_name || `Seat ${pl.seat_number}`}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {[
-                      { key: 'all_in', label: 'All-In' },
-                      { key: 'double_up', label: 'Double-Up' },
-                      { key: 'knockout', label: 'Knockout' },
-                      { key: 'mystery_pull', label: 'Mystery Pull' },
-                    ].map((m) => (
-                      <SatinButton
-                        key={m.key}
-                        variant="primary"
-                        size="sm"
-                        disabled={isPreview || Boolean(taggingMomentKey)}
-                        data-testid={`dealer-tag-moment-${m.key}`}
-                        onClick={async () => {
-                          if (isPreview || !tournamentMode?.tournament_id || taggingMomentKey) return;
-                          const matched = momentSeatNum
-                            ? displayPlayers.find((pl) => String(pl?.seat_number) === String(momentSeatNum))
-                            : null;
-                          setTaggingMomentKey(m.key);
-                          try {
-                            const res = await createDealerFetch()(
-                              `/api/commander/tournaments/${encodeURIComponent(tournamentMode.tournament_id)}/clock`,
-                              {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                  action: 'tag_feature_moment',
-                                  moment_type: m.key,
-                                  label: m.label,
-                                  summary: `${m.label} At Table ${tableNumber}${matched?.player_name ? ` (${matched.player_name})` : ''}`,
-                                  table_number: Number(tableNumber),
-                                  seat_number: matched?.seat_number ?? (momentSeatNum ? Number(momentSeatNum) : null),
-                                  player_name: matched?.player_name || null,
-                                }),
-                              }
-                            );
-                            const json = await readJson(res);
-                            if (res.ok && json?.success !== false) {
-                              broadcastChange('tournaments');
-                              setToast({
-                                type: 'success',
-                                text: `Tagged ${m.label} On Table ${tableNumber}${matched?.player_name ? ` (${matched.player_name})` : ''}`,
-                              });
-                            } else {
-                              setToast({ type: 'error', text: apiMessage(json, 'Could Not Tag Feature Moment.') });
-                            }
-                          } catch {
-                            setToast({ type: 'error', text: 'Network Error Tagging Feature Moment.' });
-                          } finally {
-                            setTaggingMomentKey('');
-                          }
-                        }}
-                        style={{ minHeight: 38 }}
-                        className="px-3 py-1 text-[11px] font-extrabold"
-                      >
-                        {taggingMomentKey === m.key ? 'Tagging...' : m.label}
-                      </SatinButton>
-                    ))}
-                  </div>
-                </div>
               )}
               {(isBreak || ['break', 'paused'].includes(String(tournamentMode.status || '').toLowerCase()) || tournamentMode.clock?.clock_state?.status === 'paused') && (() => {
                 const allBreakReady = Boolean(breakReadiness.dealer_seated && breakReadiness.color_up_verified && breakReadiness.bags_unbagged);

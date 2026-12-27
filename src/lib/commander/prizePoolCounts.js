@@ -29,7 +29,7 @@ export function prizePoolCounts(entries) {
   };
 }
 
-// Rebuys add entries to the field without another seat or another original buy-in fee.
+// Rebuys add entries to the field without another seat. The house fee is accounted for separately.
 export function tournamentEntryTotal(counts) {
   return (Number(counts.entries) || 0) + (Number(counts.rebuys) || 0);
 }

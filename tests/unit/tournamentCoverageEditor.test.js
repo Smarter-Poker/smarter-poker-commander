@@ -9,6 +9,10 @@ vi.mock('../../src/lib/commander/tournamentCoverage', () => ({ publishTournament
 const { publishTournamentCoverage } = await import('../../src/lib/commander/tournamentCoverage');
 const { default: handler } = await import('../../pages/api/sync-tournament-to-club');
 
+const { default: mediaFeed } = await import('../../pages/api/tournaments/[id]/media-feed');
+const { default: clock } = await import('../../pages/api/tournaments/[id]/clock');
+const { canPublishTournamentMedia } = await import('../../src/lib/commander/tournamentRoles');
+const dealer = staffRow('coverage-dealer', 12, 'dealer', { permissions: { all: true } });
 const eventId = '66666666-6666-4666-8666-666666666666';
 const floor = staffRow('floor', 12, 'floor');
 const cage = staffRow('cage', 12, 'cashier');
@@ -28,7 +32,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     publishTournamentCoverage.mockResolvedValue({ synced: true });
     const db = harness.reset({
-        commander_staff: [floor, cage, elsewhere],
+        commander_staff: [floor, cage, elsewhere, dealer],
         commander_tournaments: [{
             id: eventId, status: 'scheduled', venue_id: 12, broadcast_to_smarter: true,
             poker_venues: { id: 12, is_active: true },
@@ -45,6 +49,44 @@ beforeEach(() => {
 });
 
 describe('Director coverage editor', () => {
+    const write = (endpoint, headers, body) => call(endpoint, {
+        method: 'POST', headers, query: { id: eventId }, body,
+    });
+    it('blocks every hand-reporting path for dealers and devices even with broad overrides', async () => {
+        const paired = { 'x-device-credential': 'paired-table' };
+        const desk = await staffHeader(floor);
+        const forged = { text: 'Action', author_name: 'Manager', role: 'manager', headline: 'Top pair', summary: 'Top pair' };
+        for (const headers of [await staffHeader(dealer), paired, { ...paired, ...desk }]) {
+            for (const [endpoint, body] of [
+                [clock, { action: 'tag_feature_moment' }],
+                [clock, { action: 'publish_media_update' }],
+                [mediaFeed, { update_type: 'hand_update' }],
+                [handler, { mode: 'update', venue_id: 12, tournament: { id: eventId } }],
+            ]) {
+                expect([401, 403]).toContain((await write(endpoint, headers, { ...forged, ...body })).statusCode);
+            }
+        }
+        expect(canPublishTournamentMedia({ role: 'manager', is_api_key: true })).toBe(false);
+        expect(rows()).toHaveLength(0);
+        expect(event().settings).toBeUndefined();
+        expect(publishTournamentCoverage).not.toHaveBeenCalled();
+    });
+
+    it('accepts dealer chip counts and keeps editorial writes scoped to the signed director venue', async () => {
+        Object.assign(event(), { status: 'running', settings: {}, current_level: 0, blind_structure: [] });
+        const note = { action: 'tag_feature_moment', summary: 'Double up', table_number: 2 };
+        expect((await write(clock, await staffHeader(elsewhere), note)).statusCode).toBe(403);
+        const chips = await write(clock, await staffHeader(dealer), {
+            action: 'submit_break_chips', table_number: 2, player_name: 'Player', chip_count: 5000,
+            update: { headline: 'Sneaky' }, feature_moments: [{ summary: 'Untrusted' }],
+        });
+        expect(chips.statusCode).toBe(200);
+        expect(event().settings.wave5_break_chips).toMatchObject([{ chip_count: 5000, verified_by: dealer.id }]);
+        expect(event().settings.feature_moments).toBeUndefined();
+        expect((await write(clock, await staffHeader(floor), note)).statusCode).toBe(200);
+        expect(event().settings.feature_moments).toMatchObject([{ summary: 'Double up', table_number: 2 }]);
+    });
+
     it('rejects cashiers, cross-venue staff, nonpublic and QA events before writes', async () => {
         for (const staff of [cage, elsewhere]) expect((await send({ text: 'News' }, staff)).statusCode).toBe(403);
         for (const changes of [

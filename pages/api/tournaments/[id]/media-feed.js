@@ -12,7 +12,7 @@ import { recapName, tournamentRecap } from '../../../../src/lib/commander/tourna
 import { countsTowardPrizePool } from '../../../../src/lib/commander/prizePoolCounts';
 import { publishTournamentCoverage } from '../../../../src/lib/commander/tournamentCoverage';
 import { guardStaff } from '../../../../src/lib/commander/auth';
-import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { denyTournamentMediaWrite } from '../../../../src/lib/commander/tournamentRoles';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -114,7 +114,7 @@ export default async function handler(req, res) {
       }));
       const chipLeaders = rankPublicChipLeaders(entries, { limit: 25 });
       const recap = tournament.status === 'completed' ? tournamentRecap(tournament, entries) : null;
-      const winnerEntry = recap && entries.find((e) => Number(e.finish_position) === 1);
+      const winnerEntry = recap?.champion && entries.find((e) => Number(e.finish_position) === 1);
       const shareCard = winnerEntry
         ? buildTournamentWinnerShareCard({
             tournament,
@@ -154,7 +154,7 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
-    if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Publish Tournament Media Update')) return;
+    if (denyTournamentMediaWrite(req, res, staff)) return;
 
     const { data: tournament, error: tourneyErr } = await sb
       .from('commander_tournaments')

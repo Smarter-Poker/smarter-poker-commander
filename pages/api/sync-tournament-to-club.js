@@ -17,7 +17,7 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { createHash } from 'node:crypto';
 import { publishTournamentCoverage } from '../../src/lib/commander/tournamentCoverage';
-import { denyNonDirector } from '../../src/lib/commander/tournamentRoles';
+import { denyTournamentMediaWrite } from '../../src/lib/commander/tournamentRoles';
 import { isPublicTournamentRow, isPublicVenueRow } from '../../src/lib/commander/publicVisibility';
 import { clockSnapshot } from '../../src/lib/commander/tournamentStory';
 import { validateAndSanitizeMediaPostInput } from '../../src/lib/commander/tournamentMediaFeed';
@@ -247,13 +247,14 @@ export default async function handler(req, res) {
       try {
           if (!isPublicTournamentRow(tournament)) return fail(res, 403, 'This Tournament Is Not Public');
           if (mode === 'update') {
-              if (denyNonDirector(res, staff)) return;
+              if (denyTournamentMediaWrite(req, res, staff)) return;
               if (!isPublicVenueRow(tournament.poker_venues) || tournament.status === 'cancelled') {
                   return fail(res, 403, 'This Tournament Is Not Public');
               }
               return await addUpdate(getSupabase(), tournament, staff, req.body, res);
           }
           if (mode === 'results' || tournament.status === 'completed') {
+              if (denyTournamentMediaWrite(req, res, staff)) return;
               return await syncCoverage(getSupabase(), tournament, res);
           }
 

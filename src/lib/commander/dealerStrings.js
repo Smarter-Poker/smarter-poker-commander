@@ -10,7 +10,7 @@ export function dealerStrings(tables, boundaries = []) {
     const next = Number(rows[i + 1]?.table_number);
     current.push(number);
     if (t.is_break_table || t.features?.dealer_break_table === true ||
-        ends.some(end => number <= end && (!next || end < next)) || (ends.length && current.length === 6)) {
+        ends.some(end => number <= end && (!next || end < next)) || current.length === 6) {
       groups.push(current);
       current = [];
     }
