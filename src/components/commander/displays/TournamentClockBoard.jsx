@@ -193,6 +193,44 @@ function BreakTime({ pulse, fallback }) {
     : pulse.format(seconds + pulse.breakOffset);
 }
 
+// Paint the large changing seconds once. Move the pre-rendered numerals on
+// the compositor, keeping the accessible timer text and deadline authoritative.
+function SecondsReel({ deadline, tens }) {
+  const strip = useRef(null);
+  useIsomorphicLayoutEffect(() => {
+    const node = strip.current;
+    if (!node?.animate) return;
+    const count = tens ? 6 : 10;
+    const period = tens ? 10000 : 1000;
+    const cycle = period * count;
+    // At the deadline the digit is zero. Immediately before that it is
+    // one for units, zero for tens. The page rounds seconds upward.
+    const remaining = Math.max(0, deadline - Date.now());
+    const offset = (cycle - (remaining % cycle) + (tens ? 9000 : 0)) % cycle;
+    const animation = node.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-100%)' }], {
+      duration: cycle, iterations: Infinity, easing: 'steps(' + count + ', end)',
+    });
+    animation.currentTime = offset;
+    return () => animation.cancel();
+  }, [deadline, tens]);
+  return <span className={styles.digitWindow}><span ref={strip} className={tens ? styles.sixDigits : styles.tenDigits} /></span>;
+}
+
+function LevelSweep({ deadline, duration, fraction }) {
+  const bar = useRef(null);
+  useIsomorphicLayoutEffect(() => {
+    const node = bar.current;
+    if (!node?.animate || !Number.isFinite(deadline) || !(duration > 0) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return;
+    const start = Math.max(0, 1 - remaining / (duration * 1000));
+    const animation = node.animate([{ transform: 'scaleX(' + start + ')' }, { transform: 'scaleX(1)' }],
+      { duration: remaining, easing: 'linear', fill: 'forwards' });
+    return () => animation.cancel();
+  }, [deadline, duration]);
+  return <span ref={bar} style={{ transform: 'scaleX(' + fraction + ')' }} />;
+}
+
 function ClockDigits({ pulse, countdown, progress, onTimerClick, registration, breakActive, breakInline, nextBreak, tr }) {
   const seconds = useClockSeconds(pulse);
   if (seconds != null) {
@@ -204,9 +242,14 @@ function ClockDigits({ pulse, countdown, progress, onTimerClick, registration, b
   // Allocate room for the wide tabular digits and colons in longer times.
   const timerWidth = [...timerText].reduce((width, char) => width + (char === ':' ? 0.35 : 0.62), 0);
   const longTimer = timerText.length >= 5;
+  const reels = seconds > 0 && Number.isFinite(pulse?.deadline) && /^\d+:\d\d$/.test(timerText)
+    && typeof Element !== 'undefined' && typeof Element.prototype.animate === 'function';
   return <>
     <div className={styles.timerWindow} style={longTimer ? { fontSize: `${87.5 / timerText.length}cqw` } : undefined}>
-      <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={longTimer ? { '--countdown-fit': `${100 / timerWidth}cqw` } : undefined} onClick={onTimerClick}>{countdown}</div>
+      <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={longTimer ? { '--countdown-fit': `${100 / timerWidth}cqw` } : undefined} onClick={onTimerClick}>{reels ? <>
+        {timerText.slice(0, -2)}<span className={styles.spokenSeconds}>{timerText.slice(-2)}</span>
+        <span aria-hidden="true" className={styles.seconds}><SecondsReel deadline={pulse.deadline} tens /><SecondsReel deadline={pulse.deadline} tens={false} /></span>
+      </> : countdown}</div>
     </div>
     {(registration || breakActive || breakInline) && <div className={styles.registration} style={breakInline ? { fontSize: '1.52cqw' } : undefined}>
       {breakActive ? tr('Play Resumes In') + ' ' + countdown : <>
@@ -215,7 +258,7 @@ function ClockDigits({ pulse, countdown, progress, onTimerClick, registration, b
       </>}
     </div>}
     <div className={styles.progress} role="progressbar" aria-label="Level Progress" aria-valuenow={levelProgress}>
-      <span style={{ transform: `scaleX(${levelProgress / 100})` }} />
+      <LevelSweep deadline={pulse?.deadline} duration={pulse?.duration} fraction={levelProgress / 100} />
     </div>
   </>;
 }

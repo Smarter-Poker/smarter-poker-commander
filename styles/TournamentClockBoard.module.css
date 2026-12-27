@@ -237,3 +237,11 @@
   contain: layout paint;
   isolation: isolate;
 }
+
+/* The two short strips have a fixed line height, independent of the stage scale. */
+.spokenSeconds { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+.seconds { display:inline-flex; vertical-align:top; }
+.digitWindow { display:block; width:calc(1ch - .04em); height:.98em; overflow:hidden; contain:strict; }
+.tenDigits, .sixDigits { display:block; line-height:.98em; white-space:pre; will-change:transform; }
+.tenDigits::before { content:"0\A 9\A 8\A 7\A 6\A 5\A 4\A 3\A 2\A 1"; }
+.sixDigits::before { content:"0\A 5\A 4\A 3\A 2\A 1"; }

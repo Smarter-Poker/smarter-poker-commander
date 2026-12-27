@@ -893,3 +893,29 @@ for (const dpr of [1, 2]) {
     await context.close();
   });
 }
+
+test('final table keeps short payouts and leader tracks moving across a countdown rollover', async ({ page, context, baseURL }) => {
+  const payload = await installTournamentClockRoom(context, baseURL, { payouts: 3, leaders: 3, remainingSeconds: 61, defaultTheme: true });
+  payload.stats.players_remaining = 3;
+  await page.goto(`/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`);
+  const timer = page.getByRole('timer', { name: 'Tournament Countdown' });
+  for (const label of ['Payout List', 'Chip Leader List']) {
+    await expect(page.getByLabel(label, { exact: true })).toHaveAttribute('data-scrolling', 'true');
+  }
+  await expect.poll(() => timer.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(2);
+  const sample = await timer.evaluate(async el => {
+    const tracks = [...document.querySelectorAll('[data-clock-ticker]')].map(v => v.firstElementChild!.getAnimations()[0]);
+    const start = performance.now();
+    const times = new Set<string>();
+    let stalled = false;
+    do {
+      const before = tracks.map(a => a.currentTime);
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      times.add(el.textContent!);
+      if (tracks.some((a, i) => a.playState !== 'running' || Number(a.currentTime) < Number(before[i]))) stalled = true;
+    } while (performance.now() - start < 2300);
+    return { stalled, ticks: times.size };
+  });
+  expect(sample.stalled).toBe(false);
+  expect(sample.ticks).toBeGreaterThan(1);
+});

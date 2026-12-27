@@ -20,9 +20,9 @@ export default function ContinuousClockTicker({ axis, count, manual = false, vie
       const size = parseFloat(getComputedStyle(unit.current)[dimension]);
       const visible = parseFloat(getComputedStyle(viewport.current)[dimension]);
       const distance = size;
-      const enabled = Boolean(size && visible && (axis === 'x' || size - visible > .5) && current.current.count
+      const enabled = Boolean(size && visible && (axis === 'x' || current.current.count > 1 || size - visible > .5) && current.current.count
         && !current.current.manual && !media.matches);
-      const copies = enabled && axis === 'x' ? Math.max(1, Math.ceil(visible / size)) : 1;
+      const copies = enabled ? Math.max(1, Math.ceil(visible / size)) : 1;
       setRepeat(previous => previous === copies ? previous : copies);
       setScrolling(previous => previous === enabled ? previous : enabled);
       motion.update(distance * copies, enabled);

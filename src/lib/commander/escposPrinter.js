@@ -12,9 +12,10 @@
  *  - Auto-Print enabled by default as the Club Commander receipt standard
  */
 
+import { JAQK_INK } from './jaqkReceiptInk';
 import { solidReceiptLogo } from './receiptInk';
 import { capitalizeReceiptLine, capitalizeReceiptText } from './receiptText';
-import { configuredReceiptLogo, DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
+import { receiptArtwork, configuredReceiptLogo, DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
 import { normalizeReceiptCopyCount, POS_PRINT_SETTINGS_KEY } from './receiptCopyPolicy';
 import {
   normalizeVenuePosPrintSettings,
@@ -2221,7 +2222,7 @@ function normalizeReceipt(receipt) {
     ? rawFooter.filter((fl) => fl.toLowerCase() !== copyNorm)
     : rawFooter;
   return {
-    venueLogoUrl: String(r.venueLogoUrl ?? r.venue_logo_url ?? '').trim(),
+    venueLogoUrl: String(receiptArtwork(r.venueLogoUrl || r.venue_logo_url, r.venueName || r.venue_name, r.venue_id) || '').trim(),
     venueName: capitalizeReceiptText(r.venueName ?? r.venue_name ?? '').trim(),
     subtitle: capitalizeReceiptText(r.subtitle ?? '').trim(),
     title: capitalizeReceiptText(r.title ?? '').trim(),
@@ -4973,7 +4974,7 @@ async function loadReceiptLogo(url, rowBytes, density = 'normal') {
 async function loadBrandedReceiptLogo(url, rowBytes, density) {
   const source = configuredReceiptLogo(url);
   const rows = await loadReceiptLogo(source, rowBytes, density);
-  if (rows.some((row) => row.some(Boolean)) || source === DEFAULT_RECEIPT_LOGO_URL) return rows;
+  if (source === JAQK_INK || rows.some((row) => row.some(Boolean)) || source === DEFAULT_RECEIPT_LOGO_URL) return rows;
   return loadReceiptLogo(DEFAULT_RECEIPT_LOGO_URL, rowBytes, density);
 }
 
