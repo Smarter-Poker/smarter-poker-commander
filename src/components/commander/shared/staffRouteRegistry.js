@@ -41,6 +41,7 @@ export const HEADLESS_STAFF_ROUTES = {
   '/commander/sar-vault': 'Confidential FinCEN SAR Form 111 30-Day Case Vault & OFAC Screening Console Inside CommanderLayout With No Page Image Header',
   '/commander/switchover': '1-Click Competitor Full-Room Switchover & Self-Exclusion Migration Wizard Inside CommanderLayout With No Page Image Header',
   '/commander/corporate-events': 'Turnkey Corporate & 501(c)(3) Charity Event Mode And Sponsor TV Takeover Console Inside CommanderLayout With No Page Image Header',
+  '/commander/corporate-wallboard': 'Multi-Property Regional Director Command Wallboard Inside CommanderLayout With No Page Image Header',
 };
 
 /** Routes the signed-in staff census deliberately does not visit, with why. */
@@ -84,6 +85,8 @@ export const EXCLUDED_ROUTES = {
   '/commander/displays/service-queue': 'Room Bar, Kitchen And Runner F&B Service Queue KDS Display, Not A Staff Page',
   '/commander/displays/stream-overlay': 'Broadcast Stream Overlay On Chroma',
   '/commander/displays/stream-overlay/[tableId]': 'Zero-Install 1920x1080 OBS And vMix Transparent RFID Table Broadcast Overlay',
+  '/commander/streaming/[tableId]/obs-gfx': 'Zero-Chrome 60fps Transparent 1920x1080 OBS And vMix Broadcast GFX Scene Locked To Delayed Stream Buffer',
+  '/commander/streaming/[tableId]/commentator': 'Delay-Locked Broadcast Commentator Booth Console Reading Only Released Stream Hand Buffer',
   '/commander/displays/tables': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/waitlist': 'Room TV Wall Display, Not A Staff Page',
   '/commander/tournaments/[id]/clock-display': 'Tournament Clock TV Display',
@@ -125,7 +128,7 @@ export const SATIN_DIALOG_IDS = {
   'dealer-tablet-revoked': 'pages/commander/dealer/[tableNumber].js',
   'dealer-shot-clock': 'pages/commander/dealer/[tableNumber].js',
   'dealer-color-up-raceoff': 'pages/commander/dealer/[tableNumber].js',
-  'dealer-bag-photo-proof': 'pages/commander/dealer/[tableNumber].js',
+  'dealer-bag-photo-proof': 'src/components/commander/tablets/DealerSecondaryModals.jsx',
   'wave6-chip-race-wizard': 'src/components/commander/tablets/TabletWave5Drawer.jsx',
   'fullscreen-bag-photo-proof': 'src/components/commander/tablets/TabletWave5Drawer.jsx',
   'tournament-template-diff': 'pages/commander/tournament-settings.js',
@@ -282,7 +285,8 @@ export const SATIN_DIALOG_IDS = {
  * shrink: migrate a file to SatinDialog, then lower or delete its entry.
  */
 export const LEGACY_POPUPS = [
-  { id: 'page-dealer-table-number', file: 'pages/commander/dealer/[tableNumber].js', count: 11 },
+  { id: 'page-dealer-table-number', file: 'pages/commander/dealer/[tableNumber].js', count: 5 },
+  { id: 'tablets-dealer-secondary-modals', file: 'src/components/commander/tablets/DealerSecondaryModals.jsx', count: 6 },
   { id: 'page-dealers', file: 'pages/commander/dealers.js', count: 2 },
   { id: 'page-displays-announcements', file: 'pages/commander/displays/announcements.js', count: 1 },
   { id: 'page-floor-calls', file: 'pages/commander/floor-calls.js', count: 2 },

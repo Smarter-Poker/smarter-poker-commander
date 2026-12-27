@@ -55,6 +55,8 @@ const HEADERLESS = new Set([
   '/commander/switchover',
   '/commander/reports/loss-prevention',
   '/commander/freerolls/public/[id]',
+  '/commander/streaming/[tableId]/obs-gfx',
+  '/commander/streaming/[tableId]/commentator',
   '/commander/displays/announcements', '/commander/displays/cashier-customer',
   '/commander/displays/combined',
   '/commander/displays/dealers', '/commander/displays/embed', '/commander/displays/league-embed',

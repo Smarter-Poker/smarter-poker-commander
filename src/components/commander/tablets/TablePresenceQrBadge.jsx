@@ -105,7 +105,7 @@ export default function TablePresenceQrBadge({
 
       {open && (
         <div
-          role="dialog"
+          role="region"
           aria-label="At-Seat Presence QR"
           data-testid="tablet-at-seat-qr-popover"
           onClick={(e) => e.stopPropagation()}

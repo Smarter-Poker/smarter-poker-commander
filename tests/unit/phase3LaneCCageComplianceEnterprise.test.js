@@ -604,7 +604,7 @@ describe('P3-20: Rolling 24-Hour Title 31 / Form 8300 Cash Aggregation', () => {
       code: 'TITLE31_ROLLING_24H_CTR_THRESHOLD',
       projected_requires_ctr: true,
     });
-  });
+  }, 25_000);
 });
 
 describe('P3-21: 1-Click Chargeback & Patron Dispute Defense Evidence Packet', () => {

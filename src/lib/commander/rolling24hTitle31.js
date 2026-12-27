@@ -9,13 +9,13 @@
  *
  * Rule 0: Zero em-dashes, zero en-dashes, zero emojis.
  */
-import { isIdExpired, venueTodayKey } from './memberIdExpiry';
-import { memberTagOf, normalizeMemberId } from './cashMemberTag';
+import { isIdExpired, venueTodayKey } from './memberIdExpiry.js';
+import { memberTagOf, normalizeMemberId } from './cashMemberTag.js';
 import {
   TITLE31_CASH_IN_TYPES,
   TITLE31_CASH_OUT_TYPES,
   title31EffectiveType,
-} from './complianceGuard';
+} from './complianceGuard.js';
 
 export const PRE_THRESHOLD_CENTS = 800_000;
 export const CTR_STOP_CENTS = 1_000_000;
