@@ -39,6 +39,7 @@ import useDisplayHeartbeat from '../../../../src/hooks/useDisplayHeartbeat';
 import { useSponsorAirtime } from '../../../../src/lib/commander/useSponsorAirtime';
 import { clockRehearsal } from '../../../../src/lib/commander/clockRehearsal';
 import useWakeLock from '../../../../src/hooks/useWakeLock';
+import { createClockPulse, clockBoundary } from '../../../../src/lib/commander/clockPulse';
 import useClientNow from '../../../../src/hooks/useClientNow';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { isHardwareWedgeBurstActive } from '../../../../src/lib/commander/hardwareWedgeState';
@@ -438,7 +439,14 @@ export default function ClockDisplay() {
     catch { /* The in-memory snapshot still works with storage disabled. */ }
   }, [id, previewParam]);
   const [loadError, setLoadError] = useState(null);
-  const [seconds, setSeconds] = useState(null);
+  const [pulse] = useState(createClockPulse);
+  const [pageSeconds, setPageSeconds] = useState(null);
+  const seconds = pulse.read() ?? pageSeconds;
+  const setSeconds = useCallback(value => {
+    pulse.publish(value);
+    setPageSeconds(value);
+  }, [pulse]);
+  const isolateTicks = useRef(false);
   const [showControls, setShowControls] = useState(false);
   const [displayPrefs, setDisplayPrefs] = useState(() => loadDisplayPrefs('clock-display'));
   const handleDisplayPrefsChange = useCallback((next) => {
@@ -535,7 +543,9 @@ export default function ClockDisplay() {
   const [editableStacks, setEditableStacks] = useState([]);
   const [chopMode, setChopMode] = useState('icm');
   const [payoutPage, setPayoutPage] = useState(0);
-  const [nowMs] = useClientNow({ asNumber: true, intervalMs: 1000 });
+  // Keep the wall-time interval only when the server-aligned tick is idle.
+  const running = !ended && !loadError && data?.clock?.clock_state?.status === 'running';
+  const [nowMs, setNowMs] = useClientNow({ asNumber: true, intervalMs: running ? 0 : 1000 });
 
   const timerRef = useRef(null);
   const handTimerRef = useRef(null);
@@ -1558,11 +1568,13 @@ export default function ClockDisplay() {
           const prevSec = prevTickSecRef.current;
           const lvlKey = currentLevelKeyRef.current;
           const cfg = deviceConfigRef.current;
-          const inQuiet = isWithinTvQuietHours(cfg?.config?.audio_profile?.quiet_hours, new Date(), cfg?.time_zone);
+          const warning = prevSec != null && ((prevSec > 60 && computed <= 60) ||
+            (prevSec > 30 && computed <= 30) || (prevSec > 10 && computed <= 10));
+          const inQuiet = warning && isWithinTvQuietHours(cfg?.config?.audio_profile?.quiet_hours, new Date(), cfg?.time_zone);
           if (computed > 65 && warned60Ref.current === lvlKey) warned60Ref.current = null;
           if (computed > 35 && warned30Ref.current === lvlKey) warned30Ref.current = null;
           if (computed > 15 && warned10Ref.current === lvlKey) warned10Ref.current = null;
-          if (!mutedRef.current && !inQuiet && prevSec !== null) {
+          if (warning && !mutedRef.current && !inQuiet && prevSec !== null) {
             if (prevSec > 60 && computed <= 60 && computed > 30 && warned60Ref.current !== lvlKey) {
               warned60Ref.current = lvlKey;
               playTone({ freq: 784, duration: 0.14, gain: 0.14, force: true });
@@ -1608,7 +1620,11 @@ export default function ClockDisplay() {
             }
           }
           prevTickSecRef.current = computed;
-          setSeconds(prev => (prev !== computed ? computed : prev));
+          pulse.publish(computed);
+          if (!isolateTicks.current || clockBoundary(prevSec, computed)) {
+            setPageSeconds(computed);
+            setNowMs(Date.now());
+          }
         }
         const delay = anchor ? Math.max(5, countdownTick(anchor.deadline, Date.now()).delay) : 1000;
         timerRef.current = setTimeout(scheduleNext, delay);
@@ -2032,7 +2048,7 @@ export default function ClockDisplay() {
   const clockState = asObject(clock.clock_state);
 
   // Active staff floor announcement banner (from message.js)
-  const effectiveNowMs = nowMs ? nowMs + serverOffsetMs : nowMs;
+  const effectiveNowMs = nowMs ? (running ? Date.now() : nowMs) + serverOffsetMs : nowMs;
   const currentMessage = data.currentMessage || clockState.current_message || null;
   const messageActive = Boolean(
     currentMessage &&
@@ -2244,6 +2260,16 @@ export default function ClockDisplay() {
   const screenOpts = portraitBoard
     ? { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...clockPortraitView(displayOpts, screenPick?.screen.id || 'main') }
     : screenPick ? { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...clockScreenView(displayOpts, screenPick.screen.id) } : displayOpts;
+  // Timed custom tiles, message expiry and rotating screens still need a page
+  // tick. The ordinary playing and scheduled break boards need only digits.
+  const timedTiles = ['time_to_color_up', 'elapsed_time', 'current_time', 'starts_in', 'late_registration'];
+  const layout = screenOpts.layout;
+  const timeDependent = timedTiles.some(key => layout?.grid?.cells?.[key] ||
+    Object.values(layout?.zones || {}).some(items => Array.isArray(items) && items.includes(key)));
+  const digitsOnly = running && visibleScreen === SCREENS.CLOCK && !multiScreen && !timeDependent &&
+    !(messageActive && currentMessage?.expires_at) && !mysteryRevealActive && manualBreakSeconds == null &&
+    !isClockPausedNow && Number.isFinite(clockAnchorRef.current?.deadline);
+  isolateTicks.current = digitsOnly;
   const momentSettings = clockMomentSettings(displayOpts);
   // On a break the blinds panel shows the level after it instead of "0 / 0".
   const breakBlinds = clockBreakBlinds({
@@ -3011,6 +3037,10 @@ export default function ClockDisplay() {
         {/* ===== MAIN CONTENT - SCREEN SWITCHER ===== */}
         {visibleScreen === SCREENS.CLOCK && (
           <TournamentClockBoard
+            pulse={digitsOnly ? { source: pulse, format: formatClock,
+              duration: (currentRow?.duration || currentRow?.duration_minutes || 0) * 60,
+              breakOffset: nextBreakSec == null ? null : Math.max(0, nextBreakSec - displaySeconds),
+            } : null}
             countdown={formatClock(displaySeconds)} level={currentLevel}
             status={(isBreak || currentRow?.is_break)
               ? (manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : breakBannerStatus)

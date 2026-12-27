@@ -633,6 +633,26 @@ test('clock conveyors retain motion across polls and fill short leader lists by 
       return !!animation && !animation.pending && animation.startTime !== null;
     })).toBe(true);
   }
+  // Both tracks must move repeatedly BETWEEN changes of the big digits.
+  // Sample real composited transforms, independent of the animation metadata.
+  const samples = await page.evaluate(async () => {
+    const timer = document.querySelector('[aria-label="Tournament Countdown"]')!;
+    const x = document.querySelector('[aria-label="Chip Leader List"]')!.firstElementChild!;
+    const y = document.querySelector('[aria-label="Payout List"]')!.firstElementChild!;
+    const moved = new Map<string, Set<number>[]>();
+    const start = performance.now();
+    do {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const key = timer.textContent!;
+      if (!moved.has(key)) moved.set(key, [new Set(), new Set()]);
+      const [xs, ys] = moved.get(key)!;
+      xs.add(new DOMMatrix(getComputedStyle(x).transform).m41);
+      ys.add(new DOMMatrix(getComputedStyle(y).transform).m42);
+    } while (performance.now() - start < 2400);
+    return Array.from(moved.values(), ([xs,ys]) => Math.min(xs.size,ys.size));
+  });
+  expect(samples.length).toBeGreaterThan(1);
+  expect(Math.max(...samples)).toBeGreaterThan(5);
   const initialAnimation = await leaders.evaluateHandle(el => el.firstElementChild!.getAnimations()[0]);
   const initial = await leaders.evaluate(el => {
     const track = el.firstElementChild as HTMLElement;

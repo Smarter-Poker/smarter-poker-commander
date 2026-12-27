@@ -3,6 +3,7 @@
  * Clock Builder Phase 1: the board draws a saved layout, and a missing,
  * malformed or failing layout always leaves the approved default board up.
  */
+import { createClockPulse, clockBoundary } from '../../src/lib/commander/clockPulse';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,6 +26,28 @@ describe('the board never blanks a TV', () => {
   const render = extra => act(() => root.render(React.createElement(TournamentClockBoard, { ...props, ...extra })));
   const tiles = () => [...host.querySelectorAll('[data-clock-tile]')].map(el => el.getAttribute('data-clock-tile'));
   const custom = { version: 1, zones: zones({ left: ['starting_stack', 'total_entries'], right: ['buy_in'], bottom: ['chip_leaders'] }) };
+
+  it('ticks both clocks without touching the prize rows, leaders or QR', () => {
+    const source = createClockPulse();
+    const prize = vi.fn(() => 2500), leader = vi.fn(() => 'Leader');
+    const qr = vi.fn(() => null);
+    source.publish(900);
+    render({ pulse: { source, format: seconds => String(seconds), duration: 900, breakOffset: 2700 },
+      payouts: [{place: 1, get amount() { return prize(); }}],
+      leaders: [{get name() { return leader(); }, chips: 33000}], qr: React.createElement(qr) });
+    for (const spy of [prize, leader, qr]) { expect(spy).toHaveBeenCalled(); spy.mockClear(); }
+    for (const tick of [899, 898, 892]) {
+      act(() => source.publish(tick));
+      expect(host.querySelector('[role="timer"]').textContent).toBe(String(tick));
+      expect(host.textContent).toContain(String(tick + 2700));
+      for (const spy of [prize, leader, qr]) expect(spy).not.toHaveBeenCalled();
+    }
+    render({ countdown: 'Paused' });
+    act(() => source.publish(891));
+    expect(host.querySelector('[role="timer"]').textContent).toBe('Paused');
+    expect(clockBoundary(892,891)).toBe(false);
+    for (const [a,b] of [[301,299],[121,120],[1,0],[0,900]]) expect(clockBoundary(a,b)).toBe(true);
+  });
 
   it('draws a custom layout in order and hides a tile whose value is absent', () => {
     render({ layout: custom, facts: { startingStack: 15000 } });
