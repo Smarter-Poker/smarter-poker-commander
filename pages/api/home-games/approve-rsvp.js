@@ -18,6 +18,8 @@ import { noteHomeGameAddressViews } from '../../../src/lib/commander/homeGameAdd
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+import { atRsvpRevision, homeAdmissionClosed } from '../../../src/lib/home-games/rsvpBoundary';
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -105,7 +107,7 @@ export default async function handler(req, res) {
 
     const { data: rsvp, error: rsvpErr } = await supabase
       .from('commander_home_rsvps')
-      .select('id, game_id, user_id, response, is_confirmed, message, seat_number, bringing_guests')
+      .select('id, game_id, user_id, response, is_confirmed, message, seat_number, bringing_guests, updated_at')
       .eq('id', rsvpId)
       .maybeSingle();
 
@@ -129,7 +131,7 @@ export default async function handler(req, res) {
 
     const { data: game, error: gameErr } = await supabase
       .from('commander_home_games')
-      .select('id, group_id, host_id, title, scheduled_date, start_time, address, address_visible_to, location_notes, notes_for_attendees, neighborhood, approximate_lat, approximate_lng, max_players')
+      .select('id, group_id, host_id, title, scheduled_date, start_time, address, address_visible_to, location_notes, notes_for_attendees, neighborhood, approximate_lat, approximate_lng, max_players, status, cancelled_at, rsvps_closed, rsvp_closes_at, timezone, commander_home_groups(is_active, timezone, state)')
       .eq('id', rsvp.game_id)
       .maybeSingle();
 
@@ -189,6 +191,10 @@ export default async function handler(req, res) {
     }
 
     const isApproving = action === 'approve';
+    if (isApproving && homeAdmissionClosed(game)) {
+      timer.flush();
+      return res.status(409).json({ success: false, error: { code: 'RSVPS_CLOSED', message: 'Registration Is Closed' } });
+    }
 
     // CMD-H 2026-12-10: refuse an approval past the game's seat cap, counted
     // as the database trigger fn_hg_enforce_rsvp_capacity counts it (every
@@ -228,14 +234,16 @@ export default async function handler(req, res) {
       updated_at: nowIso,
     };
 
-    const { data: updatedRsvp, error: updErr } = await supabase
-      .from('commander_home_rsvps')
-      .update(nextPatch)
-      .eq('id', rsvp.id)
+    const write = supabase.from('commander_home_rsvps').update(nextPatch).eq('id', rsvp.id);
+    const { data: updatedRsvp, error: updErr } = await atRsvpRevision(write, rsvp)
       .select('id, game_id, user_id, response, is_confirmed, seat_number, updated_at')
       .maybeSingle();
 
-    if (updErr || !updatedRsvp) {
+    if (!updErr && !updatedRsvp) {
+      timer.flush();
+      return res.status(409).json({ success: false, error: { code: 'STALE_RSVP', message: 'Reply Changed. Reload Before Saving.' } });
+    }
+    if (updErr) {
       console.error('[home-games/approve-rsvp] Update error:', updErr?.message || updErr);
       timer.flush();
       if (respondToHomeGamesDbError(res, updErr)) return;

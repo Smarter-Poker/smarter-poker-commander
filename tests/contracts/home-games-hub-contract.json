@@ -63,10 +63,12 @@
           "schedule_summary": "Thursdays",
           "tables_count": 1,
           "schedules_tournaments": false
-        }
+        },
+        "timezone": "America/Chicago"
       },
       "response": [
-        "group.id"
+        "group.id",
+        "group.timezone"
       ],
       "response_optional": [
         "group.social_page"
@@ -78,7 +80,6 @@
       "hub_path": "/api/commander/home-games/groups/:id",
       "handler": "pages/api/home-games/groups/[id].js",
       "callers": [
-        "src/components/social/ClubPageDashboard.jsx",
         "pages/hub/commander/home-games/[id].js",
         "pages/hub/commander/home-games/[id]/manage.js",
         "pages/hub/commander/home-games/[id]/roster.js",
@@ -91,7 +92,13 @@
         "group.owner_id",
         "group.name",
         "group.contact_phone",
-        "group.website_url"
+        "group.website_url",
+        "group.timezone",
+        "group.updated_at",
+        "settings_history"
+      ],
+      "payload_sources": [
+        "src/components/home-games/manage/SettingsTab.jsx"
       ]
     },
     {
@@ -100,7 +107,6 @@
       "hub_path": "/api/commander/home-games/groups/:id",
       "handler": "pages/api/home-games/groups/[id].js",
       "callers": [
-        "src/components/social/ClubPageDashboard.jsx",
         "src/components/home-games/manage/SettingsTab.jsx"
       ],
       "query": {},
@@ -112,10 +118,17 @@
         "stakes": "1/2",
         "max_players": 8,
         "requires_approval": true,
-        "visibility": "private"
+        "visibility": "private",
+        "timezone": "America/Chicago",
+        "default_game_type": "nlhe",
+        "typical_buyin_min": 100,
+        "typical_buyin_max": 300,
+        "expected_updated_at": "2026-12-01T00:00:00Z"
       },
       "response": [
-        "group.id"
+        "group.id",
+        "group.timezone",
+        "group.updated_at"
       ],
       "response_absent": [
         "error"
@@ -347,7 +360,8 @@
         "special_rules": "No Rabbit Hunting"
       },
       "response": [
-        "event.id"
+        "event.id",
+        "host_seat_confirmed"
       ]
     },
     {

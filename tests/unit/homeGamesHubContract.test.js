@@ -31,9 +31,8 @@ import { resetCmdh } from './helpers/cmdhHarness';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
-vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {}, auth: {}, ai: {} } }));
+vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {}, auth: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
-vi.mock('../../src/lib/grokClient', () => ({ getAIClient: () => null }));
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const CONTRACT_PATH = join(ROOT, 'tests/contracts/home-games-hub-contract.json');
@@ -73,7 +72,7 @@ function seed() {
     commander_home_groups: [{
       id: GROUP, owner_id: HOST, name: 'Contract Check Game', slug: 'contract-check-game', description: 'Thursday Cash',
       is_private: true, is_active: true, requires_approval: true, invite_code: INVITE, club_code: 'CC1234',
-      city: 'Chicago', state: 'IL', default_game_type: 'nlhe', default_stakes: '1/2', max_players: 9, member_count: 3,
+      city: 'Chicago', state: 'IL', timezone: 'America/Chicago', updated_at: '2026-12-01T00:00:00Z', default_game_type: 'nlhe', default_stakes: '1/2', max_players: 9, member_count: 3,
       contact_phone: '+13125550100', website_url: 'https://example.invalid', settings: {}, created_at: '2026-12-01T00:00:00Z',
     }],
     commander_home_members: [
@@ -93,8 +92,6 @@ function seed() {
       { id: RSVP_PLAYER, game_id: PAST_GAME, user_id: PLAYER, response: 'yes', is_confirmed: true, bringing_guests: 0, attended: true, profiles: profile(PLAYER, 'Player') },
     ],
     commander_home_reviews: [],
-    commander_player_preferences: [],
-    commander_player_sessions: [],
     profiles: [profile(HOST, 'Host'), profile(PLAYER, 'Player'), profile(PENDING, 'Pending'), profile(NEWCOMER, 'Newcomer')],
     social_pages: [],
   }, {
@@ -150,12 +147,7 @@ const CASES = {
   'event-review-submit': { token: 'tok-player', params: { id: PAST_GAME } },
   'join-by-code': { token: 'tok-new', params: { code: INVITE } },
   'group-post-create': { token: 'tok-player', params: { id: GROUP } },
-  'home-game-matchmaker': {
-    token: 'tok-player',
-    before: (db) => {
-      db.rpcHandlers.check_rate_limit_strict = () => ({ data: true, error: null });
-    },
-  },
+  'home-game-matchmaker': { token: 'tok-player' },
 };
 
 /** Read a dotted path; `a[].b` means "b on every element of array a" (at least one element). */
@@ -364,7 +356,10 @@ export function scanHubCalls(source, prefix) {
   while ((m = re.exec(source))) {
     const open = source.indexOf('(', m.index);
     const text = callText(source, open);
-    const path = callPath(text);
+    // The Hub routes invite codes through a signed, rate-limited relay
+    // outside its wide Commander rewrite. Validate the upstream call using
+    // the same mapping as __tests__/home-games-hub-contract.test.mjs.
+    const path = callPath(text).replace(/^\/api\/commander-home-join\//, '/api/commander/home-games/join/');
     if (!path.startsWith(prefix)) continue;
     const method = (/\bmethod\s*:\s*['"`]([A-Z]+)['"`]/.exec(text) || [])[1] || 'GET';
     const stringified = /JSON\.stringify\(\s*\{/.exec(text);
@@ -452,6 +447,18 @@ describe('the contract covers every Commander Home Games route', () => {
     expect(classifyCall({ path: '/api/commander/home-games/events/:param', method: 'PATCH' }, 'x').kind).toBe('missing');
   });
 
+  it('recognizes both join relay callers and still rejects an unsupported method', () => {
+    const calls = scanHubCalls([
+      "fetch('/api/commander-home-join/'+encodeURIComponent(code), {method:'POST'})",
+      "fetch(`/api/commander-home-join/${encodeURIComponent(code)}`, { method: 'POST' })",
+      "fetch('/api/commander-home-join/ABC123', {method:'DELETE'})",
+    ].join('\n'), contract.hub_prefix);
+    expect(calls.map(c => classifyCall(c, 'caller').kind)).toEqual(['commander', 'commander', 'missing']);
+    for (const call of calls.slice(0, 2)) {
+      expect(classifyCall(call, 'caller').routes.map(route => route.id)).toEqual(['join-by-code']);
+    }
+  });
+
   const hubDir = [process.env.WORLD_HUB_DIR, join(ROOT, '../smarter-poker-world-hub'), join(ROOT, '../../smarter-poker-world-hub')]
     .find((d) => d && existsSync(join(d, 'pages/hub/commander/home-games')));
   it.skipIf(!hubDir)('uses the same contract as the World Hub checkout', () => {
@@ -460,24 +467,13 @@ describe('the contract covers every Commander Home Games route', () => {
   });
 
   it.skipIf(!hubDir)('no World Hub call site reaches a Commander Home Games route or method missing from the contract', () => {
-    const LOCAL_RELAY_PREFIXES = [
-      ['/api/commander-home-join/', '/api/commander/home-games/join/'],
-    ];
-    const prefixes = [...contract.hub_prefixes, ...LOCAL_RELAY_PREFIXES.map(([p]) => p.replace(/\/$/, ''))];
     const problems = [];
     const seen = new Set();
     for (const root of contract.hub_source_roots) {
       for (const p of walk(join(hubDir, root))) {
-        const file = relative(hubDir, p).split('\\').join('/');
+        const file = relative(hubDir, p);
         if (file.startsWith('pages/api/')) continue; // the Hub's own forwarding routes, not call sites
-        for (const rawCall of prefixes.flatMap((prefix) => scanHubCalls(readFileSync(p, 'utf8'), prefix))) {
-          let normalizedPath = rawCall.path;
-          for (const [aliasPrefix, canonicalPrefix] of LOCAL_RELAY_PREFIXES) {
-            if (normalizedPath.startsWith(aliasPrefix)) {
-              normalizedPath = canonicalPrefix + normalizedPath.slice(aliasPrefix.length);
-            }
-          }
-          const c = { ...rawCall, path: normalizedPath };
+        for (const c of contract.hub_prefixes.flatMap((prefix) => scanHubCalls(readFileSync(p, 'utf8'), prefix))) {
           const k = classifyCall(c, file);
           if (k.kind === 'missing') problems.push(`${file}:${c.line} ${c.method} ${c.path}`);
           for (const r of k.routes || []) seen.add(`${typeof r === 'string' ? r : r.id}|${file}`);

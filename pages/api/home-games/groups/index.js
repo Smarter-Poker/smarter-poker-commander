@@ -5,6 +5,7 @@
  * POST /api/commander/home-games/groups - Create group
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { venueTimeZone } from '../../../../src/lib/commander/businessDate';
 import { homeGroupInputError, validHomeCover } from '../../../../src/lib/commander/homeGameInput';
 import { getUser, guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -227,6 +228,7 @@ async function createGroup(req, res) {
         requires_approval: requires_approval !== false,
         city,
         state,
+        timezone: venueTimeZone({ state, timezone: req.body.timezone }),
         zip_code,
         latitude,
         longitude,

@@ -1331,6 +1331,32 @@ describe('H-34 & M-24: Home Games Address Shield, Waitlist Promotion & Private G
       { id: RSVP_WAIT_UUID, game_id: GAME_UUID, user_id: USER_3, response: 'waitlist', is_confirmed: false, waitlist_position: 1, created_at: '2026-12-25T11:00:00Z' },
     ];
 
+    // The live trigger owns promotion in the same transaction. Simulate
+    // that boundary so a second application write is detected, including
+    // when another player is waiting behind the promoted player.
+    const from = harness.db.client.from;
+    harness.db.client.from = name => {
+      const builder = from(name);
+      if (name !== 'commander_home_rsvps') return builder;
+      const update = builder.update;
+      builder.update = patch => {
+        const target = harness.db.tables.commander_home_rsvps[0];
+        const vacated = target.response === 'yes' && target.is_confirmed === true;
+        const write = update(patch);
+        const single = write.maybeSingle;
+        write.maybeSingle = async () => {
+          const result = await single();
+          if (vacated && result.data && patch.response === 'no') {
+            const candidate = harness.db.tables.commander_home_rsvps.find(row => row.response === 'waitlist');
+            Object.assign(candidate, { response: 'yes', is_confirmed: false });
+          }
+          return result;
+        };
+        return write;
+      };
+      return builder;
+    };
+
     const unconfCancel = await call(recurringHomeGamesHandler, {
       method: 'POST',
       headers: { authorization: makeBearerToken(USER_2) },
@@ -1351,6 +1377,10 @@ describe('H-34 & M-24: Home Games Address Shield, Waitlist Promotion & Private G
       body: { action: 'cancel_and_promote', game_id: GAME_UUID, rsvp_id: RSVP_UNCONF_UUID },
     });
     expect(confCancel.statusCode).toBe(200);
+    expect(confCancel.body.data.promotion_managed_by_database).toBe(true);
+    expect(JSON.stringify(confCancel.body)).not.toContain(RSVP_WAIT_UUID);
+    const changes = harness.db.writes.filter(row => row.table === 'commander_home_rsvps');
+    expect(changes.map(row => row.payload.response)).toEqual(['no', 'no']);
     const promotedRow = harness.db.tables.commander_home_rsvps.find((r) => r.id === RSVP_WAIT_UUID);
     expect(promotedRow.response).toBe('yes');
     expect(promotedRow.is_confirmed).toBe(false);
