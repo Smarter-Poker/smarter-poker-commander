@@ -40,7 +40,7 @@ import {
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
-import { publishVenueSocialEvent } from '../../../../src/lib/commander/socialAutoPost';
+import { publishTournamentCoverage } from '../../../../src/lib/commander/tournamentCoverage';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -1812,6 +1812,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           current_level: currentLevel,
           current_entries: tournament.current_entries,
           total_entries: fieldEntries,
+          public_results: isPublicTournamentRow(tournament),
           players_remaining: tournament.players_remaining,
           average_stack: tournament.average_stack,
           total_chips_in_play: tournament.total_chips_in_play
@@ -2561,6 +2562,7 @@ async function handleWave5TabletOrStaffAction(req, res, tournamentId, caller) {
       return res.status(200).json({
         success: true,
         data: {
+          coverage: await publishTournamentCoverage(getSupabase(), tournamentId, tournament.venue_id),
           submission: incomingSubmissions[0] || null,
           submissions: incomingSubmissions,
           break_chip_counts: reconcileBreakChipCounts(nextBreakChips, {
@@ -3931,6 +3933,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
       return res.status(200).json({
         success: true,
         data: {
+          coverage: mediaEntry.public_visible ? await publishTournamentCoverage(getSupabase(), tournamentId, tournament.venue_id) : null,
           media_update: mediaEntry,
           media_updates: nextMedia,
         },
@@ -5486,24 +5489,9 @@ export async function handleClockAction(req, res, tournamentId, staff) {
       }
     }
 
-    // Non-blocking social feed milestone auto-publish on final_table / end
-    if ((action === 'final_table' || action === 'end') && updated?.venue_id) {
-      try {
-        await publishVenueSocialEvent(getSupabase(), {
-          venueId: updated.venue_id,
-          eventType: 'tournament_milestone',
-          data: {
-            tournament_id: tournamentId,
-            tournament_name: updated.name || tournament.name || 'Tournament',
-            milestone: action === 'end' ? 'completed' : 'final_table',
-            prize_pool: Number(updated.actual_prizepool || tournament.actual_prizepool || tournament.guaranteed_pool || 0),
-            players_remaining: Number(updated.players_remaining || tournament.players_remaining || 0),
-          },
-        });
-      } catch (spErr) {
-        console.warn('[clock.js] social auto-post warning:', spErr?.message || spErr);
-      }
-    }
+    const coverage = ['start', 'final_table', 'end'].includes(action)
+      ? await publishTournamentCoverage(getSupabase(), tournamentId, tournament.venue_id)
+      : null;
 
     const postNowMs = Date.now();
     const postNowIso = new Date(postNowMs).toISOString();
@@ -5589,6 +5577,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
 
     return res.status(200).json({
       success: true,
+      ...(coverage ? { coverage } : {}),
       data: {
         server_now: postNowIso,
         server_now_ms: postNowMs,

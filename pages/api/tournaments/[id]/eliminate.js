@@ -27,6 +27,7 @@ import { prizePoolCounts, tournamentEntryTotal } from '../../../../src/lib/comma
 import { recordedDealRow, dealSavedForFirst } from '../../../../src/lib/commander/recordedDeal';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { enqueueRecordedBustPayout } from '../../../../src/lib/commander/tournamentPayoutReceipt.server';
+import { publishTournamentCoverage } from '../../../../src/lib/commander/tournamentCoverage';
 import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor, recordPayoutsLocked, awardTournamentPoints } from './payout';
 import { adjustKnockoutCount, applyKnockoutBounty, hasBounties } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -811,6 +812,8 @@ export default async function handler(req, res) {
                 ended_at: new Date().toISOString()
               })
               .eq('id', tournamentId), 'tournaments/[id]/eliminate:commander_tournaments.update');
+
+            await publishTournamentCoverage(getSupabase(), tournamentId, tournament.venue_id);
 
             // 2026-12-07 QA sweep: season points were only written by the
             // payout-screen save and by payout.js's single-pay route, so an

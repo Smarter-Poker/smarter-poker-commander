@@ -372,3 +372,27 @@ test('table seat markers have distinct positions at desktop and mobile widths', 
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
 });
+
+test('director enables public coverage and publishes a labeled photo from Results', async ({page,context,baseURL}) => {
+  await room(context,baseURL);
+  let visible = false;
+  let publication;
+  await page.route('**/api/commander/tournaments/td-fixture', route => {
+    if (route.request().method() === 'PUT') visible = route.request().postDataJSON().broadcast_to_smarter;
+    return route.fulfill({json:{success:true,data:{tournament:{...event,status:'completed',broadcast_to_smarter:visible}}}});
+  });
+  await page.route('**/api/commander/sync-tournament-to-club', route => {
+    publication = route.request().postDataJSON();
+    return route.fulfill({json:{success:true,synced:true}});
+  });
+  await page.goto(base + '/results');
+  await page.getByRole('button',{name:'Enable Public Coverage'}).click();
+  const field = page.getByLabel('Share Text Or A Photo On The Public Tournament And Club Pages');
+  await field.fill('Test event');
+  const photo = await page.getByRole('heading',{name:'Live Tournament Updates'}).screenshot();
+  await page.locator('input[type=file][accept*="image/jpeg"]').setInputFiles({name:'photo.png',mimeType:'image/png',buffer:photo});
+  await expect(page.getByAltText('Tournament Photo Preview')).toBeVisible();
+  await page.getByRole('button',{name:'Publish Update',exact:true}).click();
+  await expect(field).toHaveValue('');
+  expect(publication).toMatchObject({mode:'update',venue_id:event.venue_id,tournament:{id:event.id},text:'Test event',upload:expect.stringMatching(/^data:image\/jpeg;base64,/),request_id:expect.any(String)});
+});

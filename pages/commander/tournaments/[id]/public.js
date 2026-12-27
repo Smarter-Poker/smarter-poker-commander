@@ -16,11 +16,12 @@
  * No staff login required for viewing.
  */
 import { isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { Users, DollarSign, Trophy, Loader2, ChevronDown, ChevronUp, Share2, CheckCircle2, Copy, Search, Clock } from 'lucide-react';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
+import { countsTowardPrizePool } from '../../../../src/lib/commander/prizePoolCounts';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { busEmit, eventBus, EventType } from '../../../../src/engine/EventBus';
 import useTrainingBus from '../../../../src/hooks/useTrainingBus';
@@ -283,16 +284,35 @@ export default function TournamentPublic() {
     if (typeof window !== 'undefined') setPageUrl(window.location.href);
   }, [id]);
 
+  const requestSequence = useRef(0);
   const fetchData = useCallback(async (signal) => {
     if (!id) return;
+    const sequence = ++requestSequence.current;
+    // Staff can post without changing a stack, even after the final hand.
+    // Reuse the existing live refresh without blocking on media.
+    fetch('/api/commander/tournaments/' + encodeURIComponent(String(id)) + '/media-feed', {
+      signal, credentials: 'omit', cache: 'no-store',
+    }).then(async (response) => {
+      const payload = response.ok ? await response.json() : null;
+      if (signal?.aborted || sequence !== requestSequence.current) return;
+      if (response.status === 404) setLiveMediaCoverage(null);
+      if (payload?.success && String(apiData(payload).tournament_id) === String(id)) {
+        setLiveMediaCoverage(asObject(apiData(payload)));
+      }
+    }).catch((error) => {
+      if (error.name !== 'AbortError') console.warn('Tournament media unavailable', error);
+    });
+
     try {
-      const fo = signal ? { signal } : {};
+      // A public QR must show the same privacy-safe view on a staff device.
+      const fo = { signal, credentials: 'omit', cache: 'no-store' };
       const reqStartMs = Date.now();
       const [tRes, cRes, eRes] = await Promise.all([
-        commanderFetch(`/api/commander/tournaments/${id}`, fo).then(r => r.json()).catch(() => ({ success: false })),
-        commanderFetch(`/api/commander/tournaments/${id}/clock?include=payouts`, fo).then(r => r.json()).catch(() => ({})),
-        commanderFetch(`/api/commander/tournaments/${id}/entries`, fo).then(r => r.json()).catch(() => ({ entries: [] })),
+        fetch(`/api/commander/tournaments/${id}`, fo).then(r => r.json()).catch(() => ({ success: false })),
+        fetch(`/api/commander/tournaments/${id}/clock?include=payouts`, fo).then(r => r.json()).catch(() => ({})),
+        fetch(`/api/commander/tournaments/${id}/entries`, fo).then(r => r.json()).catch(() => ({ entries: [] })),
       ]);
+      if (signal?.aborted || sequence !== requestSequence.current) return;
       const reqEndMs = Date.now();
 
       const tPayload = apiData(tRes);
@@ -309,6 +329,7 @@ export default function TournamentPublic() {
         const msg = typeof tRes?.error === 'string'
           ? tRes.error
           : (tRes?.error?.message || 'Tournament Not Found');
+        if (tRes?.error?.code === 'NOT_FOUND' || msg === 'Tournament Not Found') setTournament(null);
         setLoadError(msg);
       }
 
@@ -424,7 +445,7 @@ export default function TournamentPublic() {
         setLoadError('Connection Error Loading Tournament.');
       }
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal?.aborted && sequence === requestSequence.current) setLoading(false);
     }
   }, [id]);
 
@@ -432,10 +453,10 @@ export default function TournamentPublic() {
     if (!router.isReady || !id) return;
     const controller = new AbortController();
     fetchData(controller.signal);
-    return () => { controller.abort(); };
+    return () => { controller.abort(); requestSequence.current += 1; };
   }, [id, fetchData, router.isReady]);
 
-  useTournamentRealtime(id, () => fetchData(), { poll: true });
+  useTournamentRealtime(id, () => fetchData(), { poll: true, slowMs: 30000 });
 
   useEffect(() => {
     const unsub = eventBus.on(EventType.DATA_MUTATED, (e) => {
@@ -477,27 +498,6 @@ export default function TournamentPublic() {
     return () => ctrl.abort();
   }, [tournament?.venue_id]);
 
-  // Phase 3 Item #7: Live Tournament Media Blog, PII-Redacted Chip Leaders & Winner Share Card
-  useEffect(() => {
-    if (!id) {
-      setLiveMediaCoverage(null);
-      return undefined;
-    }
-    const ctrl = new AbortController();
-    fetch(`/api/commander/tournaments/${encodeURIComponent(String(id))}/media-feed`, {
-      signal: ctrl.signal,
-      credentials: 'omit',
-      cache: 'no-store',
-    })
-      .then((r) => (r && r.ok ? r.json().catch(() => null) : null))
-      .then((json) => {
-        if (ctrl.signal.aborted || !json?.success) return;
-        setLiveMediaCoverage(asObject(apiData(json)));
-      })
-      .catch(() => {});
-    return () => ctrl.abort();
-  }, [id, playbackRefresh]);
-
   // Single-Event Public Player Summary (computed locally without calling staff-only endpoints)
   const loadPlayerCareerStats = useCallback((entry) => {
     if (!entry) return;
@@ -526,7 +526,7 @@ export default function TournamentPublic() {
   const handleShare = async () => {
     const url = pageUrl || (typeof window !== 'undefined' ? window.location.href : '');
     const title = tournament ? `${tournament.name} - Tournament Results` : 'Tournament';
-    const text = tournament ? `Check Out ${tournament.name}, $${tournament.buyin_amount ?? 0} Buy-In Tournament` : '';
+    const text = tournament ? `Check Out ${tournament.name}, $${grossBuyin} Buy-In Tournament` : '';
 
     if (navigator.share) {
       try {
@@ -559,12 +559,10 @@ export default function TournamentPublic() {
     try {
       const t = tournament;
       const url = pageUrl || (typeof window !== 'undefined' ? window.location.href : '');
-      const localPrizePool = computePublicPrizePool(t, entries, publicPayouts);
-      const remainingCount = countRemainingPlayers(entries, t);
 
       const content = t.status === 'completed'
-        ? `Tournament Results: ${t.name} | $${t.buyin_amount ?? 0} Buy-In | ${displayedEntries(t, entries, publicPayouts)} Entries | $${localPrizePool.toLocaleString()} Prize Pool | ${url}`
-        : `Playing In: ${t.name} | $${t.buyin_amount ?? 0} Buy-In | ${remainingCount} Players Remaining | ${url}`;
+        ? `Tournament Results: ${t.name} | $${grossBuyin} Buy-In | ${allEntries} Entries | $${prizePool.toLocaleString()} Prize Pool | ${url}`
+        : `Playing In: ${t.name} | $${grossBuyin} Buy-In | ${remainingCount} Players Remaining | ${url}`;
 
       const res = await commanderFetch(`/api/commander/tournaments/${id}/story`, {
         method: 'POST',
@@ -662,7 +660,7 @@ export default function TournamentPublic() {
     );
   }
 
-  if (!tournament) {
+  if (!tournament || String(tournament.id) !== String(id)) {
     return (
       <div className="min-h-screen bg-[#040D18] flex items-center justify-center p-6">
         <LoadError
@@ -679,13 +677,24 @@ export default function TournamentPublic() {
   const activeEntries = entries.filter((e) => LIVE_PUBLIC_STATUSES.includes(e?.status));
   const remainingCount = countRemainingPlayers(entries, t);
   const blindStructure = parseBlinds(t.blind_structure);
-  const officialPlaces = asArray(publicPayouts?.places);
+  const isCompleted = t.status === 'completed';
+  const coverage = liveMediaCoverage?.tournament_id === t.id ? liveMediaCoverage : null;
+  const recap = isCompleted ? coverage?.recap : null;
+  const finalStandings = entries
+    .filter(e => countsTowardPrizePool(e) && Number(e.finish_position) > 0)
+    .sort((a, b) => a.finish_position - b.finish_position);
+  const champion = finalStandings.find(e => Number(e.finish_position) === 1);
+  const awards = finalStandings.filter(e => Number(e.payout_amount) > 0);
+  // A recorded deal or denomination rounding can differ from a projected ladder.
+  const officialPlaces = isCompleted && awards.length && !publicPayouts?.is_satellite
+    ? awards.map(e => ({ position: e.finish_position, amount: e.payout_amount }))
+    : asArray(publicPayouts?.places);
   const payoutStructure = officialPlaces.length > 0
     ? officialPlaces
     : (asArray(t.payout_structure).length > 0 ? asArray(t.payout_structure) : asArray(t.custom_payouts));
-  const allEntries = displayedEntries(t, entries, publicPayouts);
-  const prizePool = computePublicPrizePool(t, entries, publicPayouts);
-  const isCompleted = t.status === 'completed';
+  const grossBuyin = recap?.buyin ?? (Number(t.buyin_amount || 0) + Number(t.buyin_fee || 0));
+  const allEntries = recap?.entries ?? displayedEntries(t, entries, publicPayouts);
+  const prizePool = recap?.pool ?? computePublicPrizePool(t, entries, publicPayouts);
   const isLive = ['running', 'break', 'paused', 'hand_for_hand', 'final_table'].includes(t.status);
 
   const tSettings = asObject(t.settings);
@@ -700,10 +709,6 @@ export default function TournamentPublic() {
     blindStructure,
     lateRegLevels: Number(t.late_registration_levels) || 0,
   });
-
-  const finalStandings = [...entries]
-    .filter(e => e.finish_position)
-    .sort((a, b) => a.finish_position - b.finish_position);
 
   // Live players for chip counts & "Find My Seat / Stack" search
   const livePlayersSorted = [...activeEntries]
@@ -1191,13 +1196,14 @@ export default function TournamentPublic() {
 
   // Wave 8: Alternates Queue badge, Live Media Updates Feed, Digital Wallet Pass & Shareable Finisher Card
   const wave8AlternatesWaiting = Math.max(0, Number(wave8Telemetry?.alternates_queue?.waiting_count) || 0);
-  const dbMediaUpdates = asArray(liveMediaCoverage?.updates).map((row) => ({
+  const dbMediaUpdates = asArray(coverage?.updates).map((row) => ({
     id: row.id || `media_${row.created_at || ''}`,
     category: row.update_type || 'hand_update',
     reporter_name: row.author_name || 'Tournament Media',
     level: 0,
     headline: row.headline || 'Live Media Update',
     body: row.body_markdown || '',
+    photoUrl: row.share_card_meta?.photo_url,
     public_visible: true,
   }));
   const wave8MediaUpdates = [
@@ -1206,14 +1212,14 @@ export default function TournamentPublic() {
       .map((item) => buildLiveMediaUpdateEntry(item))
       .filter((item) => item.public_visible !== false),
   ];
-  const brandedWinnerShareCard = liveMediaCoverage?.winner_share_card
-    || (finalStandings[0] || topTenStacks[0]
+  const brandedWinnerShareCard = coverage?.winner_share_card
+    || (champion || (!isCompleted && topTenStacks[0])
       ? buildTournamentWinnerShareCard({
           tournament: t,
           venue: { name: t.venue_name || 'Club Commander' },
-          entry: finalStandings[0] || topTenStacks[0],
-          finishPosition: Number(finalStandings[0]?.finish_position) || 1,
-          payoutAmount: Number(finalStandings[0]?.payout_amount) || 0,
+          entry: champion || topTenStacks[0],
+          finishPosition: Number(champion?.finish_position) || 1,
+          payoutAmount: Number(champion?.payout_amount) || 0,
           totalEntries: allEntries || 1,
         })
       : null);
@@ -1297,7 +1303,7 @@ export default function TournamentPublic() {
   };
 
   const pageTitle = t.name ? `${t.name} - ${isCompleted ? 'Results' : isLive ? 'Live' : 'Tournament'}` : 'Tournament';
-  const pageDesc = `${t.name || 'Tournament'} - $${t.buyin_amount ?? 0} Buy-In | ${allEntries} Entries | $${prizePool.toLocaleString()} Prize Pool`;
+  const pageDesc = `${t.name || 'Tournament'} - $${grossBuyin} Buy-In | ${allEntries} Entries | $${prizePool.toLocaleString()} Prize Pool`;
 
   return (
     <>
@@ -1438,13 +1444,13 @@ export default function TournamentPublic() {
         )}
 
         {/* COMPLETED: Winner banner */}
-        {isCompleted && finalStandings.length > 0 && (
+        {isCompleted && (recap?.champion || champion) && (
           <div className="mx-4 mt-4 bg-gradient-to-r from-[#1054AE]/20 to-[#1054AE]/5 border border-[#1054AE]/30 rounded-2xl p-5 text-center">
             <Trophy className="w-10 h-10 text-[#F2F7FF] mx-auto mb-2" />
             <p className="text-xs text-[#F2F7FF] uppercase tracking-wider mb-1">Champion</p>
-            <p className="text-2xl font-bold text-white">{getName(finalStandings[0]) || 'TBD'}</p>
-            {finalStandings[0]?.payout_amount > 0 && (
-              <p className="text-lg font-semibold text-[#F2F7FF] mt-1">${Number(finalStandings[0].payout_amount).toLocaleString()}</p>
+            <p className="text-2xl font-bold text-white">{recap?.champion || getName(champion)}</p>
+            {recap?.isSeat ? <p className="text-lg font-semibold text-[#F2F7FF] mt-1">Seat</p> : (recap?.amount ?? champion?.payout_amount) > 0 && (
+              <p className="text-lg font-semibold text-[#F2F7FF] mt-1">${Number(recap?.amount ?? champion?.payout_amount).toLocaleString()}</p>
             )}
           </div>
         )}
@@ -1454,7 +1460,7 @@ export default function TournamentPublic() {
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
             <DollarSign className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
             <p className="text-lg font-bold text-white">
-              {formatTournamentCurrency(t.buyin_amount ?? 0, publicCurrency)}{t.buyin_fee ? `+${formatTournamentCurrency(t.buyin_fee, publicCurrency)}` : ''}
+              {formatTournamentCurrency(grossBuyin, publicCurrency)}
             </p>
             <p className="text-xs text-[#BDD0E2]">Buy-In</p>
           </div>
@@ -1475,6 +1481,175 @@ export default function TournamentPublic() {
             <p className="text-xs text-[#BDD0E2]">{tr('Prize Pool')}</p>
           </div>
         </div>
+
+        {recap && (
+          <div data-testid="public-result-totals" className="mx-4 mt-2 flex justify-center gap-4 rounded-xl border border-[#445E77] bg-[#0A1829] p-3 text-sm font-semibold text-[#F2F7FF] tabular-nums">
+            <span>{recap.players} {publicLang === 'es' ? (recap.players === 1 ? 'Jugador' : 'Jugadores') : (recap.players === 1 ? 'Player' : 'Players')}</span>
+            <span>{recap.places} {publicLang === 'es' ? (recap.places === 1 ? 'Puesto premiado' : 'Puestos premiados') : (recap.places === 1 ? 'Paid Place' : 'Paid Places')}</span>
+          </div>
+        )}
+
+        <div className="px-4 mt-3">
+          {/* 1. Live Media Updates Feed */}
+          <div
+            data-testid="public-live-media-feed"
+            className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Live Media Updates Feed</h2>
+                <p className="text-xs text-[#9FB3C8]">Official Live Reporter Chip Counts, Notable Hands &amp; Bustouts</p>
+              </div>
+              <div className="flex items-center gap-2">
+                {Number(liveMediaCoverage?.rfid_embargo_minutes) > 0 && (
+                  <span
+                    data-testid="public-rfid-embargo-badge"
+                    className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#1054AE] text-[10px] font-bold text-[#F2F7FF]"
+                  >
+                    RFID {liveMediaCoverage.rfid_embargo_minutes}m Delay Protected
+                  </span>
+                )}
+                <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[11px] font-bold text-[#F2F7FF] tabular-nums">
+                  {wave8MediaUpdates.length} {wave8MediaUpdates.length === 1 ? 'Update' : 'Updates'}
+                </span>
+              </div>
+            </div>
+            {wave8MediaUpdates.length === 0 ? (
+              <p className="text-xs text-[#9FB3C8]">
+                Live Reporter Chip Counts, Notable Hands &amp; Bustouts Appear Here Automatically.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {wave8MediaUpdates.slice(0, 10).map((item) => {
+                  const catLabel = String(item.category || 'chip_count').replace(/_/g, ' ');
+                  const isBust = item.category === 'bustout';
+                  return (
+                    <div
+                      key={item.id}
+                      className={`rounded-xl bg-[#0D192E] border p-3 space-y-1 ${
+                        isBust ? 'border-[#EF4444]' : 'border-[#1E3A5F]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider text-[#FFFFFF] ${
+                            isBust ? 'bg-[#EF4444]' : 'bg-[#0C55C0]'
+                          }`}
+                        >
+                          {catLabel}
+                        </span>
+                        <span className="text-[11px] font-semibold text-[#9FB3C8]">
+                          {item.reporter_name}{item.level > 0 ? ` · Level ${item.level}` : ''}
+                        </span>
+                      </div>
+                      <p className="text-xs sm:text-sm font-extrabold text-[#FFFFFF]">{item.headline}</p>
+                      {item.photoUrl && (
+                        <a href={item.photoUrl} target="_blank" rel="noopener noreferrer" className="block">
+                          <img src={item.photoUrl} alt={item.headline} loading="lazy"
+                            className="w-full rounded-lg max-h-80 object-contain" />
+                        </a>
+                      )}
+                      {item.body && (
+                        <p className="text-sm text-[#BDD0E2] leading-relaxed whitespace-pre-wrap break-words">{item.body}</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Live Top Chip Counts Wall (Top 10 Active Stacks) */}
+        {!isCompleted && topTenStacks.length > 0 && (
+          <div className="px-4 mt-3">
+            <div className="bg-[#0A1829] border border-[#2A4560] rounded-xl overflow-hidden">
+              <div className="cmd-device-band px-4 py-3 border-b border-[#2A4560] flex items-center justify-between bg-[#132A42]/50">
+                <div className="flex items-center gap-2">
+                  <Trophy className="w-4 h-4 text-[#F2F7FF]" />
+                  <h2 className="text-sm font-bold text-[#F2F7FF]">Live Top Chip Counts</h2>
+                </div>
+                <span className="text-xs text-[#F2F7FF] font-semibold">
+                  Top {topTenStacks.length} Stacks
+                </span>
+              </div>
+              <div className="divide-y divide-[#2A4560]">
+                {topTenStacks.map((e, idx) => {
+                  const chips = Number(e.current_chips) || 0;
+                  const stackBB = currentBigBlind > 0 && chips > 0 ? Math.round(chips / currentBigBlind) : null;
+                  return (
+                    <div key={e.id || idx} className="px-4 py-2.5 flex items-center gap-3">
+                      <span
+                        className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${
+                          idx === 0
+                            ? 'bg-[#1054AE]/20 text-[#F2F7FF]'
+                            : idx < 3
+                              ? 'bg-[#0C55C0]/30 text-[#F2F7FF]'
+                              : 'bg-[#132A42] text-[#BDD0E2]'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-semibold text-[#F2F7FF] truncate">{getName(e)}</p>
+                        {(e.table_number || e.status === 'bagged') && (
+                          <p className="text-xs text-[#9FB3C8]">
+                            {e.status === 'bagged'
+                              ? 'Bagged'
+                              : `Table ${e.table_number}${e.seat_number ? ` · Seat ${e.seat_number}` : ''}`}
+                          </p>
+                        )}
+                      </div>
+                      <div className="text-right flex-shrink-0">
+                        <p className="text-sm font-bold text-[#F2F7FF] tabular-nums">
+                          {chips.toLocaleString()}
+                        </p>
+                        {stackBB != null && (
+                          <p className="text-xs font-semibold text-[#F2F7FF] tabular-nums">
+                            {stackBB} BB
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* COMPLETED: Final Standings */}
+        {isCompleted && finalStandings.length > 0 && (
+          <div className="px-4 mt-4">
+            <SatinButton variant="secondary" type="button" onClick={() => setShowResults(!showResults)}
+              className="w-full flex items-center justify-between px-4 py-3 border border-[#445E77] rounded-xl">
+              <span className="text-sm font-semibold text-white">Final Standings ({finalStandings.length} {finalStandings.length === 1 ? 'Place' : 'Places'})</span>
+              {showResults ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
+            </SatinButton>
+            {showResults && (
+              <div className="mt-1 space-y-1 max-h-[60vh] overflow-y-auto">
+                {finalStandings.map((e, i) => (
+                  <div key={e.id || i} className={`flex items-center gap-3 px-4 py-2.5 rounded-lg border ${
+                    i === 0 ? 'bg-[#1054AE]/10 border-[#1054AE]/30' :
+                    i === 1 ? 'bg-[#BDD0E2]/10 border-[#BDD0E2]/20' :
+                    i === 2 ? 'bg-[#1054AE]/10 border-[#1054AE]/25' :
+                    'bg-[#0A1829] border-[#445E77]'
+                  }`}>
+                    <span className={`w-8 text-center text-sm font-bold ${
+                      i === 0 ? 'text-[#F2F7FF]' : i === 1 ? 'text-[#BDD0E2]' : i === 2 ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'
+                    }`}>
+                      {ordinal(e.finish_position)}
+                    </span>
+                    <span className="flex-1 text-sm font-medium text-white">{getName(e)}</span>
+                    {e.payout_amount > 0 && (
+                      <span className="text-sm font-bold text-[#F2F7FF]">${Number(e.payout_amount).toLocaleString()}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Live Status Strip: Tournament Stage Badge + Average Stack In Big Blinds */}
         {!isCompleted && (
@@ -2287,69 +2462,6 @@ export default function TournamentPublic() {
 
         {/* Wave 8: Live Media Updates Feed, Digital Wallet Pass & Shareable Finisher Card */}
         <div className="px-4 mt-3 space-y-3">
-          {/* 1. Live Media Updates Feed */}
-          <div
-            data-testid="public-live-media-feed"
-            className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-2.5"
-          >
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div>
-                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Live Media Updates Feed</h2>
-                <p className="text-xs text-[#9FB3C8]">Official Live Reporter Chip Counts, Notable Hands &amp; Bustouts</p>
-              </div>
-              <div className="flex items-center gap-2">
-                {Number(liveMediaCoverage?.rfid_embargo_minutes) > 0 && (
-                  <span
-                    data-testid="public-rfid-embargo-badge"
-                    className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#1054AE] text-[10px] font-bold text-[#F2F7FF]"
-                  >
-                    RFID {liveMediaCoverage.rfid_embargo_minutes}m Delay Protected
-                  </span>
-                )}
-                <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[11px] font-bold text-[#F2F7FF] tabular-nums">
-                  {wave8MediaUpdates.length} {wave8MediaUpdates.length === 1 ? 'Update' : 'Updates'}
-                </span>
-              </div>
-            </div>
-            {wave8MediaUpdates.length === 0 ? (
-              <p className="text-xs text-[#9FB3C8]">
-                Live Reporter Chip Counts, Notable Hands &amp; Bustouts Appear Here Automatically.
-              </p>
-            ) : (
-              <div className="space-y-2 max-h-64 overflow-y-auto">
-                {wave8MediaUpdates.slice(0, 10).map((item) => {
-                  const catLabel = String(item.category || 'chip_count').replace(/_/g, ' ');
-                  const isBust = item.category === 'bustout';
-                  return (
-                    <div
-                      key={item.id}
-                      className={`rounded-xl bg-[#0D192E] border p-3 space-y-1 ${
-                        isBust ? 'border-[#EF4444]' : 'border-[#1E3A5F]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider text-[#FFFFFF] ${
-                            isBust ? 'bg-[#EF4444]' : 'bg-[#0C55C0]'
-                          }`}
-                        >
-                          {catLabel}
-                        </span>
-                        <span className="text-[11px] font-semibold text-[#9FB3C8]">
-                          {item.reporter_name}{item.level > 0 ? ` · Level ${item.level}` : ''}
-                        </span>
-                      </div>
-                      <p className="text-xs sm:text-sm font-extrabold text-[#FFFFFF]">{item.headline}</p>
-                      {item.body && (
-                        <p className="text-xs text-[#BDD0E2] leading-relaxed">{item.body}</p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
           {/* 2. Digital Seat & Day-2 Wallet Pass */}
           <div
             data-testid="public-wallet-pass-card"
@@ -2515,64 +2627,6 @@ export default function TournamentPublic() {
           </div>
         </div>
 
-        {/* Live Top Chip Counts Wall (Top 10 Active Stacks) */}
-        {!isCompleted && topTenStacks.length > 0 && (
-          <div className="px-4 mt-3">
-            <div className="bg-[#0A1829] border border-[#2A4560] rounded-xl overflow-hidden">
-              <div className="cmd-device-band px-4 py-3 border-b border-[#2A4560] flex items-center justify-between bg-[#132A42]/50">
-                <div className="flex items-center gap-2">
-                  <Trophy className="w-4 h-4 text-[#F2F7FF]" />
-                  <h2 className="text-sm font-bold text-[#F2F7FF]">Live Top Chip Counts</h2>
-                </div>
-                <span className="text-xs text-[#F2F7FF] font-semibold">
-                  Top {topTenStacks.length} Stacks
-                </span>
-              </div>
-              <div className="divide-y divide-[#2A4560]">
-                {topTenStacks.map((e, idx) => {
-                  const chips = Number(e.current_chips) || 0;
-                  const stackBB = currentBigBlind > 0 && chips > 0 ? Math.round(chips / currentBigBlind) : null;
-                  return (
-                    <div key={e.id || idx} className="px-4 py-2.5 flex items-center gap-3">
-                      <span
-                        className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${
-                          idx === 0
-                            ? 'bg-[#1054AE]/20 text-[#F2F7FF]'
-                            : idx < 3
-                              ? 'bg-[#0C55C0]/30 text-[#F2F7FF]'
-                              : 'bg-[#132A42] text-[#BDD0E2]'
-                        }`}
-                      >
-                        {idx + 1}
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-[#F2F7FF] truncate">{getName(e)}</p>
-                        {(e.table_number || e.status === 'bagged') && (
-                          <p className="text-xs text-[#9FB3C8]">
-                            {e.status === 'bagged'
-                              ? 'Bagged'
-                              : `Table ${e.table_number}${e.seat_number ? ` · Seat ${e.seat_number}` : ''}`}
-                          </p>
-                        )}
-                      </div>
-                      <div className="text-right flex-shrink-0">
-                        <p className="text-sm font-bold text-[#F2F7FF] tabular-nums">
-                          {chips.toLocaleString()}
-                        </p>
-                        {stackBB != null && (
-                          <p className="text-xs font-semibold text-[#F2F7FF] tabular-nums">
-                            {stackBB} BB
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Chip Count Playback (2026-12-08): every recorded stack change, replayable. */}
         <div className="px-4 mt-3">
           <ChipPlaybackChart tournamentId={id} refreshKey={playbackRefresh} />
@@ -2613,39 +2667,6 @@ export default function TournamentPublic() {
             </div>
           )}
         </div>
-
-        {/* COMPLETED: Final Standings */}
-        {isCompleted && finalStandings.length > 0 && (
-          <div className="px-4 mt-4">
-            <SatinButton variant="secondary" type="button" onClick={() => setShowResults(!showResults)}
-              className="w-full flex items-center justify-between px-4 py-3 border border-[#445E77] rounded-xl">
-              <span className="text-sm font-semibold text-white">Final Standings ({finalStandings.length} {finalStandings.length === 1 ? 'Place' : 'Places'})</span>
-              {showResults ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
-            </SatinButton>
-            {showResults && (
-              <div className="mt-1 space-y-1">
-                {finalStandings.map((e, i) => (
-                  <div key={e.id || i} className={`flex items-center gap-3 px-4 py-2.5 rounded-lg border ${
-                    i === 0 ? 'bg-[#1054AE]/10 border-[#1054AE]/30' :
-                    i === 1 ? 'bg-[#BDD0E2]/10 border-[#BDD0E2]/20' :
-                    i === 2 ? 'bg-[#1054AE]/10 border-[#1054AE]/25' :
-                    'bg-[#0A1829] border-[#445E77]'
-                  }`}>
-                    <span className={`w-8 text-center text-sm font-bold ${
-                      i === 0 ? 'text-[#F2F7FF]' : i === 1 ? 'text-[#BDD0E2]' : i === 2 ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'
-                    }`}>
-                      {ordinal(e.finish_position)}
-                    </span>
-                    <span className="flex-1 text-sm font-medium text-white">{getName(e)}</span>
-                    {e.payout_amount > 0 && (
-                      <span className="text-sm font-bold text-[#F2F7FF]">${Number(e.payout_amount).toLocaleString()}</span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
 
         {/* Blind Structure (collapsible) */}
         {blindStructure.length > 0 && (

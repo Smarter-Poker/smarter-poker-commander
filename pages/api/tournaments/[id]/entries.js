@@ -33,6 +33,7 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveMemberTournamentDiscount } from '../../../../src/lib/commander/tournamentDiscount';
 import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { isEntrantRedacted } from '../../../../src/lib/commander/tournamentMediaFeed';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 import { isLiveEntryIdentityConflict } from '../../../../src/lib/commander/liveEntryIdentity';
@@ -188,12 +189,14 @@ async function listEntries(req, res, tournamentId) {
       entries = entries.map(e => {
         const prof = e.profiles || {};
         const alias = publicAlias(e.player_name || prof.display_name);
+        const anonymous = isEntrantRedacted(e);
+        const publicName = anonymous ? 'Anonymous Player' : alias;
         return {
           id: e.id,
           tournament_id: e.tournament_id,
-          alias,
-          player_name: alias,
-          avatar_url: prof.avatar_url || null,
+          alias: publicName,
+          player_name: publicName,
+          avatar_url: anonymous ? null : prof.avatar_url || null,
           status: e.status,
           table_number: e.table_number ?? null,
           seat_number: e.seat_number ?? null,

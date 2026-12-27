@@ -556,7 +556,9 @@ describe('Wave 2B Pre-Launch Root-Cause Regression Laws (Floor Tablets & Tournam
 
     const tourneyByIdSrc = readSrc('pages/api/tournaments/[id].js');
     const entriesSrc = readSrc('pages/api/tournaments/[id]/entries.js');
-    expect(tourneyByIdSrc).toContain('alias: publicAlias(prof.display_name || e.player_name)');
+    expect(tourneyByIdSrc).toContain("alias: isEntrantRedacted(e) ? 'Anonymous Player' : publicAlias(prof.display_name || e.player_name)");
+    expect(tourneyByIdSrc).toContain("avatar_url: isEntrantRedacted(e) ? null : prof.avatar_url || null");
+    expect(entriesSrc).toContain("const publicName = anonymous ? 'Anonymous Player' : alias");
     expect(entriesSrc).toContain('const alias = publicAlias(e.player_name || prof.display_name)');
   });
 

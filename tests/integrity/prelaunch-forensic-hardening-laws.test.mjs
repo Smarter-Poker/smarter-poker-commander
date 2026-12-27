@@ -186,7 +186,9 @@ test('LAW-RC04: Authoritative tournament chips, eliminations, unpaid entry comps
 
   assert.match(read('pages/api/tournaments/[id]/clock.js'), /LEVEL_NOT_ELAPSED|serverAdvanceDue/);
   assert.match(read('pages/api/tournaments/[id]/mystery-bounty.js'), /BOUNTY1\.|manual_override/);
-  assert.match(read('pages/api/sync-tournament-to-club.js'), /privacy_opt_out/);
+  assert.match(read('pages/api/sync-tournament-to-club.js'), /await publishTournamentCoverage\(/);
+  assert.match(read('src/lib/commander/tournamentCoverage.js'), /isEntryPrivacyOptOut\(/);
+  assert.match(read('src/lib/commander/entryPrivacy.js'), /privacy_opt_out/);
 });
 
 test('LAW-RC05: Dual custody enforces two distinct human staff identities (with bounded Solo-Owner exception) and cage 2FA runs on effective actorStaff', () => {

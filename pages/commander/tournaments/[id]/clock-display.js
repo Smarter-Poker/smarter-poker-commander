@@ -2321,7 +2321,7 @@ export default function ClockDisplay() {
               {completed ? tr('Tournament Complete') : tr('Tournament Cancelled')}
             </h1>
             {completed && totalEntries > 0 && <div>{totalEntries} {tr('Entries')}</div>}
-            {completed && showQr && !previewParam && publicPageUrl && (
+            {completed && showQr && !previewParam && publicPageUrl && t.public_results !== false && (
               <a className={clockStyles.resultLink} href={publicPageUrl} style={{ color: '#fff', display: 'grid', gap: '1vmin', justifyItems: 'center' }}>
                 <ClockQr target={publicPageUrl} minModulePixels={3} label="Tournament Results QR Code" />
                 {tr('View Tournament Results')}
