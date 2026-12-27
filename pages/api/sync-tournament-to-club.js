@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import { publishTournamentCoverage } from '../../src/lib/commander/tournamentCoverage';
 import { denyNonDirector } from '../../src/lib/commander/tournamentRoles';
 import { isPublicTournamentRow, isPublicVenueRow } from '../../src/lib/commander/publicVisibility';
+import { clockSnapshot } from '../../src/lib/commander/tournamentStory';
 import { validateAndSanitizeMediaPostInput } from '../../src/lib/commander/tournamentMediaFeed';
 
 export const config = { api: { bodyParser: { sizeLimit: '4mb' } } };
@@ -38,27 +39,31 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 
 async function addUpdate(db, tournament, staff, body, res) {
     const { id: tournamentId, venue_id: venue } = tournament;
-    const { upload, text = '', request_id: nonce } = body;
+    const { upload, text = '', headline = '', byline = '', request_id: nonce } = body;
     if (typeof nonce !== 'string' || !/^[a-f0-9-]{36}$/i.test(nonce)
-        || typeof text !== 'string' || text.length > 2000) {
+        || typeof headline !== 'string' || headline.length > 180
+        || typeof byline !== 'string' || byline.length > 80
+        || typeof text !== 'string' || text.length > (headline.trim() ? 4000 : 2000)) {
         return fail(res, 400, 'Invalid Tournament Update');
     }
     const parsed = validateAndSanitizeMediaPostInput({
-        headline: upload ? 'Tournament Photo' : 'Tournament Update',
+        headline: headline.trim() || (upload ? 'Tournament Photo' : 'Tournament Update'),
+        author_name: byline,
         body_markdown: text,
     });
-    if (!parsed.ok || (!parsed.record.body_markdown && !upload)) {
+    if (!parsed.ok) return fail(res, 400, parsed.error);
+    if (!parsed.record.body_markdown && !upload) {
         return fail(res, 400, 'Write An Update Or Add A Photo');
     }
     // Stable per staff submission. A retry after a lost reply cannot insert a second update.
     const hash = digest(JSON.stringify([venue, tournamentId, staff.id, nonce]));
     const id = [hash.slice(0,8), hash.slice(8,12), '5'+hash.slice(13,16), '8'+hash.slice(17,20), hash.slice(20,32)].join('-');
     const table = 'commander_tournament_media_updates';
-    const readUpdate = () => db.from(table).select('body_markdown,share_card_meta')
+    const readUpdate = () => db.from(table).select('headline,author_name,body_markdown,share_card_meta')
         .eq('id', id).eq('venue_id', venue).eq('tournament_id', tournamentId).maybeSingle();
     const prior = await readUpdate();
     if (prior.error) throw prior.error;
-    const share_card_meta = {};
+    const share_card_meta = clockSnapshot(tournament);
     if (upload) {
         if (typeof upload !== 'string' || upload.length > 4000000 || !/^data:image\/(jpeg|png|webp);base64,/.test(upload)) {
             return fail(res, 400, 'Choose A JPG, PNG Or WebP Image Up To 2.8 MB');
@@ -89,7 +94,9 @@ async function addUpdate(db, tournament, staff, body, res) {
     if (!result.data) {
         const existing = prior.data ? prior : await readUpdate();
         if (existing.error) throw existing.error;
-        if (!existing.data || existing.data.body_markdown !== parsed.record.body_markdown ||
+        if (!existing.data || existing.data.headline !== parsed.record.headline ||
+            existing.data.author_name !== parsed.record.author_name ||
+            existing.data.body_markdown !== parsed.record.body_markdown ||
             existing.data.share_card_meta?.photo_url !== share_card_meta.photo_url) {
             return fail(res, 409, 'This Update Has Already Been Submitted With Different Content');
         }
@@ -226,7 +233,7 @@ export default async function handler(req, res) {
       }
       const { data: tournament, error: tournamentErr } = await getSupabase()
           .from('commander_tournaments')
-          .select('id, venue_id, name, tournament_type, buyin_amount, buyin_fee, rebuy_amount, addon_amount, starting_chips, scheduled_start, actual_start, ended_at, guaranteed_pool, actual_prizepool, bounty_amount, status, current_entries, broadcast_to_smarter, settings, poker_venues(id,is_active,is_suppressed,canonical_venue_id)')
+          .select('id, venue_id, name, tournament_type, buyin_amount, buyin_fee, rebuy_amount, addon_amount, starting_chips, scheduled_start, actual_start, ended_at, guaranteed_pool, actual_prizepool, bounty_amount, status, current_level, blind_structure, current_entries, broadcast_to_smarter, settings, poker_venues(id,is_active,is_suppressed,canonical_venue_id)')
           .eq('id', tournamentId)
           .maybeSingle();
       if (tournamentErr) {

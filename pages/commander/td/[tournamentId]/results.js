@@ -409,7 +409,9 @@ export default function TDResults() {
     const mysteryMoney = amount => formatTournamentCurrency(amount, tournament?.settings?.currency, {
         decimals: Number.isInteger(amount) ? 0 : 2
     });
-    const winner = standings.find(r => r.position === 1) || null;
+    const winner = tournament?.status === 'completed'
+        ? standings.find(r => Number(r.position) === 1 && !r.projected) || null
+        : null;
     const totalPaid = standings.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
     const isCompleted = tournament?.status === 'completed';
     const hasProjected = standings.some(r => r.projected);
@@ -902,6 +904,7 @@ export default function TDResults() {
     };
 
     const downloadWinnerSocialCard = () => {
+        if (!winner) return;
         setExportOpen(false);
         const escXml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         const venueBrand = (() => {
@@ -909,7 +912,7 @@ export default function TDResults() {
         })();
         const eventTitle = tournament?.name || 'Championship Event';
         const championName = winner?.player_name || 'Tournament Champion';
-        const championPrize = winner?.amount ? formatMoney(winner.amount) : formatMoney(payoutData?.prize_pool || tournament?.prize_pool || 0);
+        const championPrize = formatMoney(winner.amount || 0);
         const totalEntriesNum = Number(payoutData?.total_entries ?? liveEntries.length) || 0;
         const totalPoolStr = formatMoney(payoutData?.prize_pool ?? tournament?.prize_pool ?? 0);
         const dateLabel = new Date(tournament?.completed_at || tournament?.scheduled_start || Date.now()).toLocaleDateString('en-US', {
@@ -1072,7 +1075,7 @@ export default function TDResults() {
                     <div className="bg-gradient-to-br from-[#0A1829] to-[#132A42] border border-[#5A7590] rounded-xl p-5 text-center">
                         <Trophy className="w-8 h-8 text-[#F2F7FF] mx-auto mb-2" />
                         <p className="text-xs uppercase tracking-wider text-[#BDD0E2]">
-                            {isCompleted ? 'Champion' : 'Current Chip Leader Or Winner'}
+                            Champion
                         </p>
                         <p className="text-2xl font-bold text-white mt-1 break-words">
                             {winner ? winner.player_name : 'Not Decided Yet'}
@@ -1148,7 +1151,7 @@ export default function TDResults() {
                         <SatinButton variant="secondary"
                             type="button"
                             onClick={downloadWinnerSocialCard}
-                            disabled={busy}
+                            disabled={busy || !winner}
                             className="min-h-[44px] px-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
                         >
                             <Share2 className="w-4 h-4 text-[#F2F7FF]" /> Branded Winner Social Card
@@ -1343,6 +1346,7 @@ export default function TDResults() {
                     <div className="no-print">
                         <TdMediaFeedComposerPanel
                             tournamentId={tournamentId}
+                            totalEntries={payoutData?.total_entries}
                             tournament={tournament}
                             venueName={tournament?.venue_name || 'Poker Room'}
                             entries={liveEntries}
@@ -1365,6 +1369,7 @@ export default function TDResults() {
                     <div className="no-print">
                         <Wave5TdOperationsPanels
                             mode="results"
+                            payoutData={payoutData}
                             tournamentId={tournamentId}
                             tournament={tournament}
                             entries={liveEntries}
@@ -1592,7 +1597,7 @@ export default function TDResults() {
                                 title="1-Click Branded Winner Social Card"
                                 subtitle="Downloads High-Res Branded Winner Graphic With Event, Entries & Prize Pool"
                                 onClick={downloadWinnerSocialCard}
-                                disabled={busy}
+                                disabled={busy || !winner}
                             />
                             <ExportOption
                                 icon={Printer}
@@ -1739,6 +1744,8 @@ function InfoRow({ label, value }) {
 }
 
 function CoverageEditor({ tournament, busy, publish }) {
+    const [headline, setHeadline] = useState('');
+    const [byline, setByline] = useState('');
     const [text, setText] = useState('');
     const [photo, setPhoto] = useState('');
     const [processing, setProcessing] = useState(false);
@@ -1775,13 +1782,20 @@ function CoverageEditor({ tournament, busy, publish }) {
 
     async function submit() {
         if (processing || busy || (!text.trim() && !photo)) return;
-        if (request.current?.text !== text || request.current?.upload !== photo) {
-            request.current = { text, upload: photo, request_id: window.crypto.randomUUID() };
+        if (!headline.trim() && text.length > 2000) {
+            setMessage('Add A Story Headline For Longer Updates');
+            return;
+        }
+        if (request.current?.text !== text || request.current?.upload !== photo ||
+            request.current.headline !== headline || request.current.byline !== byline) {
+            request.current = { headline, byline, text, upload: photo, request_id: window.crypto.randomUUID() };
         }
         if (await publish(request.current)) {
             request.current = null;
             setPhoto('');
             setText('');
+            setHeadline('');
+            setByline('');
             setMessage('');
         }
     }
@@ -1799,9 +1813,23 @@ function CoverageEditor({ tournament, busy, publish }) {
                 <SatinButton variant="primary" disabled={busy} onClick={() => publish()}>Enable Public Coverage</SatinButton>
             ) : (
                 <>
+                    <div className="grid gap-3 md:grid-cols-3">
+                        <label className="text-sm md:col-span-2">
+                            Story Headline (Optional)
+                            <input type="text" maxLength={180} value={headline} disabled={processing || busy}
+                                onChange={event => setHeadline(event.target.value)}
+                                className="block w-full p-3 mt-2 rounded-lg text-base text-white bg-[#040D18]" />
+                        </label>
+                        <label className="text-sm">
+                            Public Byline (Optional)
+                            <input type="text" maxLength={80} value={byline} disabled={processing || busy}
+                                onChange={event => setByline(event.target.value)}
+                                className="block w-full p-3 mt-2 rounded-lg text-base text-white bg-[#040D18]" />
+                        </label>
+                    </div>
                     <label className="block text-sm">
                         Share Text Or A Photo On The Public Tournament And Club Pages
-                        <textarea rows={2} maxLength={2000} value={text} disabled={processing || busy}
+                        <textarea rows={headline.trim() ? 10 : 3} maxLength={4000} value={text} disabled={processing || busy}
                             onChange={event => setText(event.target.value)}
                             className="block w-full p-3 mt-2 rounded-lg text-base text-white bg-[#040D18]" />
                     </label>

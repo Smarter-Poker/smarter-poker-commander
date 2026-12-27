@@ -322,7 +322,13 @@ test.describe('Tournament Suite Wave 4-6 Interactive Hub & OBS Stream Overlays',
     await page.route(api + '/media-feed', route => route.fulfill({ json: { success: true, data: {
       tournament_id: tournament.id,
       recap: { players: 101, entries: 160, pool: 16000, places: 16, champion: 'Amanda J.', amount: 2790 },
-      updates: photo ? [{ id: 'photo', headline: 'Winner Photo', body_markdown: 'Congratulations!', share_card_meta: { photo_url: '/favicon.ico' } }] : [],
+      updates: photo ? [
+        ...Array.from({ length: 12 }, (_, n) => ({ id: 'old-' + n, headline: 'Story ' + n,
+          created_at: new Date(Date.UTC(2026, 0, 1, n)).toISOString() })),
+        { id: 'photo', headline: 'Winner Photo', author_name: 'Floor Desk', created_at: '2026-01-02T00:00:00Z',
+          body_markdown: 'Congratulations!\n\nFinal hand.', share_card_meta: {
+            photo_url: '/favicon.ico', report: { level: 4, sb: 500, bb: 1000, ante: 1000 } } },
+      ] : [],
     } } }));
     await page.goto('/commander/tournaments/demo/public', { waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('public-result-totals')).toContainText('101 Players');
@@ -337,6 +343,22 @@ test.describe('Tournament Suite Wave 4-6 Interactive Hub & OBS Stream Overlays',
     await page.clock.runFor(36000);
     await expect(feed).toContainText('Congratulations!');
     await expect(feed.getByAltText('Winner Photo')).toHaveAttribute('src', '/favicon.ico');
+    const lead = feed.locator('article').first();
+    for (const label of ['Winner Photo', 'Level 4', 'By Floor Desk', 'Blinds 500 / 1,000', 'Ante 1,000']) {
+      await expect(lead).toContainText(label);
+    }
+    await expect(lead.locator('time')).toHaveAttribute('datetime', '2026-01-02T00:00:00Z');
+    await expect(lead.locator('p')).toHaveCount(2);
+    await expect(feed.locator('article').last()).toContainText('Story 0');
+    await expect(feed.locator('article')).toHaveCount(13);
+    await page.locator('a[href="#standings"]').click();
+    await expect(page.locator('#standings')).toBeInViewport();
+    const finisherCard = page.getByTestId('public-finisher-card');
+    await expect(finisherCard).toBeVisible();
+    await expect(finisherCard).toContainText('CHAMPION');
+    await expect(finisherCard).toContainText('VER-');
+    await expect(page.getByTestId('public-finisher-copy-btn')).toBeVisible();
+
   });
 
   test('Public Hub renders QR deep-link, Find My Seat, Seat Availability Meter, .ics subscribe, Satisfaction Pulse & EN/ES toggle', async ({ page }) => {
@@ -406,11 +428,8 @@ test.describe('Tournament Suite Wave 4-6 Interactive Hub & OBS Stream Overlays',
     await expect(walletCard).toContainText('CMD-');
     await expect(page.getByTestId('public-wallet-pass-download-btn')).toBeVisible();
 
-    const finisherCard = page.getByTestId('public-finisher-card');
-    await expect(finisherCard).toBeVisible();
-    await expect(finisherCard).toContainText('CHAMPION');
-    await expect(finisherCard).toContainText('VER-');
-    await expect(page.getByTestId('public-finisher-copy-btn')).toBeVisible();
+    await expect(page.getByTestId('public-finisher-card')).toHaveCount(0);
+    await expect(page.getByTestId('public-branded-winner-social-card')).toHaveCount(0);
   });
 
   test('OBS Stream Overlay renders ?widget=mixed-game and ?widget=pots-leaderboard', async ({ page }) => {
