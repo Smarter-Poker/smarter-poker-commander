@@ -35,6 +35,30 @@ const EVENT_POLL_MS = 60000;
 const PAYOUTS_SHOWN = 9;
 const PAGE_CSS = 'html, body { background: radial-gradient(ellipse at 50% -10%, #0b2a55 0%, #03070d 58%) fixed, #03070d !important; }';
 
+const DINNER_BREAK_PRESET_ITEMS = Object.freeze([
+  Object.freeze({ id: 'chicken_plate', name: 'Grilled Chicken Plate', price_cents: 1400 }),
+  Object.freeze({ id: 'club_burger', name: 'Club Burger & Fries', price_cents: 1300 }),
+  Object.freeze({ id: 'caesar_wrap', name: 'Caesar Salad Wrap', price_cents: 1100 }),
+  Object.freeze({ id: 'snack_pack', name: 'Protein Box & Water', price_cents: 800 }),
+]);
+
+function readStoredPlayerJwt() {
+  if (typeof window === 'undefined' || !window.localStorage) return '';
+  try {
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && /^sb-.*-auth-token$/i.test(key)) {
+        const parsed = JSON.parse(window.localStorage.getItem(key) || 'null');
+        const token = parsed?.access_token || parsed?.currentSession?.access_token || '';
+        if (typeof token === 'string' && token.length > 40) return token;
+      }
+    }
+  } catch {
+    /* storage blocked */
+  }
+  return '';
+}
+
 const PHONE_ES_OVERRIDES = Object.freeze({
   'blinds': 'Ciegas',
   'ante': 'Ante',
@@ -90,6 +114,14 @@ export default function TournamentClockPhone() {
   const [resumeBanner, setResumeBanner] = useState(null);
   const [registerFailed, setRegisterFailed] = useState(false);
   const [colorUpDetails, setColorUpDetails] = useState(null);
+  const [dinnerOpen, setDinnerOpen] = useState(false);
+  const [dinnerItemId, setDinnerItemId] = useState(DINNER_BREAK_PRESET_ITEMS[0].id);
+  const [dinnerTable, setDinnerTable] = useState('');
+  const [dinnerSeat, setDinnerSeat] = useState('');
+  const [dinnerPayMethod, setDinnerPayMethod] = useState('comps');
+  const [dinnerBusy, setDinnerBusy] = useState(false);
+  const [dinnerReceipt, setDinnerReceipt] = useState(null);
+  const [dinnerError, setDinnerError] = useState('');
   const eventRef = useRef(null);
   const tilesRef = useRef(null);
   const eventAtRef = useRef(0);
@@ -302,6 +334,45 @@ export default function TournamentClockPhone() {
   const payouts = view?.payouts || [];
   const shownPayouts = allPayouts ? payouts : payouts.slice(0, PAYOUTS_SHOWN);
   const placesPaid = payouts.length;
+
+  const submitDinnerPreorder = useCallback(async () => {
+    if (!id || dinnerBusy) return;
+    const chosen = DINNER_BREAK_PRESET_ITEMS.find((x) => x.id === dinnerItemId) || DINNER_BREAK_PRESET_ITEMS[0];
+    const token = readStoredPlayerJwt();
+    if (!token) {
+      setDinnerError('Sign In On Smarter.Poker To Reserve A Staggered Dinner-Break Pickup Wave.');
+      return;
+    }
+    setDinnerBusy(true);
+    setDinnerError('');
+    try {
+      const res = await fetch(`/api/commander/tournaments/${encodeURIComponent(id)}/dinner-preorders`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          items: [{ name: chosen.name, quantity: 1, price_cents: chosen.price_cents }],
+          amount_cents: chosen.price_cents,
+          payment_method: dinnerPayMethod,
+          ...(dinnerTable ? { table_number: Number(dinnerTable) } : {}),
+          ...(dinnerSeat ? { seat_number: Number(dinnerSeat) } : {}),
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setDinnerError(json?.error?.message || json?.error || 'Could Not Submit Dinner Pre-Order');
+        return;
+      }
+      const order = apiData(json)?.order || json.data?.order || null;
+      setDinnerReceipt(order);
+    } catch {
+      setDinnerError('Network Error Submitting Dinner Pre-Order');
+    } finally {
+      setDinnerBusy(false);
+    }
+  }, [id, dinnerBusy, dinnerItemId, dinnerPayMethod, dinnerTable, dinnerSeat]);
 
   return (
     <>
@@ -516,6 +587,143 @@ export default function TournamentClockPhone() {
                 )}
               </section>
             ))}
+
+            <section
+              className={styles.frame}
+              aria-label="Dinner Break Pre-Order"
+              data-testid="phone-dinner-preorder-card"
+              style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: 10 }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 13, fontWeight: 800, color: '#F2F7FF' }}>
+                    Dinner Break Pre-Order
+                  </h2>
+                  <span style={{ fontSize: 11, color: '#BDD0E2' }}>
+                    Reserve Staggered Pickup Wave (Waves 1–3) To Skip Break Lines
+                  </span>
+                </div>
+                <SatinButton
+                  variant={dinnerOpen ? 'secondary' : 'primary'}
+                  size="sm"
+                  data-testid="phone-toggle-dinner-preorder"
+                  onClick={() => setDinnerOpen((prev) => !prev)}
+                  className="min-h-[44px]"
+                  style={{ padding: '6px 12px', fontSize: 12, fontWeight: 800 }}
+                >
+                  {dinnerOpen ? 'Hide Menu' : 'Order Meal'}
+                </SatinButton>
+              </div>
+
+              {dinnerReceipt && (
+                <div
+                  role="status"
+                  data-testid="phone-dinner-preorder-receipt"
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: 'rgba(16, 84, 174, 0.2)',
+                    border: '1px solid #1054AE',
+                    fontSize: 12,
+                    color: '#F2F7FF',
+                    fontWeight: 700,
+                  }}
+                >
+                  Pickup Wave {dinnerReceipt.pickup_wave} Reserved · Status: {String(dinnerReceipt.status || 'ordered').toUpperCase()}
+                </div>
+              )}
+
+              {dinnerOpen && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
+                    {DINNER_BREAK_PRESET_ITEMS.map((item) => (
+                      <SatinButton
+                        key={item.id}
+                        variant={dinnerItemId === item.id ? 'primary' : 'secondary'}
+                        size="sm"
+                        onClick={() => setDinnerItemId(item.id)}
+                        className="min-h-[44px]"
+                        style={{ padding: '8px', fontSize: 11, fontWeight: 700, justifyContent: 'space-between' }}
+                      >
+                        <span>{item.name}</span>
+                        <span>${(item.price_cents / 100).toFixed(0)}</span>
+                      </SatinButton>
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.3fr', gap: 6 }}>
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Table #"
+                      aria-label="Table Number"
+                      value={dinnerTable}
+                      onChange={(e) => setDinnerTable(e.target.value)}
+                      style={{
+                        background: '#0A1829',
+                        border: '1px solid #445E77',
+                        borderRadius: 8,
+                        padding: '8px 10px',
+                        color: '#F2F7FF',
+                        fontSize: 12,
+                      }}
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      max="10"
+                      placeholder="Seat #"
+                      aria-label="Seat Number"
+                      value={dinnerSeat}
+                      onChange={(e) => setDinnerSeat(e.target.value)}
+                      style={{
+                        background: '#0A1829',
+                        border: '1px solid #445E77',
+                        borderRadius: 8,
+                        padding: '8px 10px',
+                        color: '#F2F7FF',
+                        fontSize: 12,
+                      }}
+                    />
+                    <select
+                      aria-label="Dinner Payment Method"
+                      value={dinnerPayMethod}
+                      onChange={(e) => setDinnerPayMethod(e.target.value)}
+                      style={{
+                        background: '#0A1829',
+                        border: '1px solid #445E77',
+                        borderRadius: 8,
+                        padding: '8px 10px',
+                        color: '#F2F7FF',
+                        fontSize: 12,
+                      }}
+                    >
+                      <option value="comps">Pay With Comps</option>
+                      <option value="cash_at_counter">Cash At Counter</option>
+                      <option value="prepaid">Prepaid</option>
+                    </select>
+                  </div>
+
+                  {dinnerError && (
+                    <p role="alert" style={{ margin: 0, fontSize: 12, color: '#FCA5A5', fontWeight: 600 }}>
+                      {dinnerError}
+                    </p>
+                  )}
+
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
+                    disabled={dinnerBusy}
+                    data-testid="phone-submit-dinner-preorder"
+                    onClick={submitDinnerPreorder}
+                    className="min-h-[44px]"
+                    style={{ width: '100%', justifyContent: 'center', fontSize: 12, fontWeight: 800 }}
+                  >
+                    {dinnerBusy ? 'Reserving Pickup Wave...' : 'Reserve Staggered Pickup Wave'}
+                  </SatinButton>
+                </div>
+              )}
+            </section>
 
             <footer className={styles.footer}>Powered By Smarter.Poker</footer>
           </>

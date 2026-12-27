@@ -26,7 +26,7 @@ import { tabletTournamentTitle } from '../../../src/lib/commander/tabletTourname
 import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
 const TabletFeederPanel = dynamic(() => import('../../../src/components/commander/tablets/TabletFeederPanel'), { ssr: false });
 const CashChipCountEditor = dynamic(() => import('../../../src/components/commander/tablets/CashChipCountEditor'), { ssr: false });
-import MysteryKnockoutPicker, { isMysteryBounty } from '../../../src/components/commander/tablets/MysteryKnockoutPicker';
+const MysteryKnockoutPicker = dynamic(() => import('../../../src/components/commander/tablets/MysteryKnockoutPicker'), { ssr: false });
 import TabletClockDial, { useTabletClockFeedback } from '../../../src/components/commander/tablets/TabletClockDial';
 import TabletFeedbackControls from '../../../src/components/commander/tablets/TabletFeedbackControls';
 import { TabletActionIcon } from '../../../src/components/commander/tablets/TabletActionIcon';
@@ -67,7 +67,7 @@ import {
   computeAdaptiveScanDelayMs,
   formatCameraError,
 } from '../../../src/lib/commander/cameraErrors';
-import { supabase } from '../../../src/lib/supabase';
+const loadSupabase = () => import('../../../src/lib/supabase').then((m) => m.supabase || m.default || null);
 import {
   extractLocalDeviceId,
   matchesDeviceRevokePayload,
@@ -166,8 +166,33 @@ const ChipRaceWizardDialog = dynamic(
   { ssr: false }
 );
 import { computeCutoffCountdownAlert } from '../../../src/lib/commander/freerollBilingual';
-
-const TIER_COLORS = { standard: '#BDD0E2', gold: '#1054AE', platinum: '#A9BDD1', vip: '#1054AE' };
+import {
+  TIER_COLORS,
+  TABLE_HOUSE_RULE_CHIPS,
+  isMysteryBounty,
+  formatCountdown,
+  readJson,
+  apiMessage,
+  isTournamentSeatPending as checkDealerTournamentSeatPending,
+  extractGlobalTimeBankBonus as computeDealerGlobalTimeBankBonus,
+  normalizeDealerWave5Penalties,
+  isDealerPenaltyActiveRecord,
+  matchDealerPenaltyToSeat,
+  resolveDealerTagTeamRoster,
+  readCompactDealerBagPhotoProof,
+  computeIsNextToBreakTable,
+  resolveDealerSeatBountyValue,
+  findActiveRunnerForSeatedPlayer,
+  computeExpiredDealerSeatTimers,
+} from '../../../src/lib/commander/dealerTabletHelpers';
+import {
+  DEALER_THUMB_TARGET_MIN_PX,
+  DEALER_TOUCH_DEBOUNCE_MS,
+  createDealerTouchGuard,
+  getSpotlightContrastVars,
+  readStoredSpotlightContrast,
+  writeStoredSpotlightContrast,
+} from '../../../src/lib/commander/dealerErgonomics';
 
 const SEAT_TIMER_PRESETS = [
   { kind: 'tmw', label: 'Away / TMW (15m)', shortLabel: 'TMW', durationSec: 900 },
@@ -175,219 +200,13 @@ const SEAT_TIMER_PRESETS = [
   { kind: 'meal_60', label: 'Meal Lock (60m)', shortLabel: 'Meal 60m', durationSec: 3600 },
 ];
 
-const TABLE_HOUSE_RULE_CHIPS = [
-  { key: 'straddle', label: 'Straddle' },
-  { key: 'bomb_pots', label: 'Bomb Pots' },
-  { key: 'run_it_twice', label: 'Run It Twice' },
-  { key: 'kill_pot', label: 'Kill Pot' },
-  { key: 'no_chop', label: 'No Chop' },
-];
-
-function formatCountdown(seconds) {
-  if (seconds === null || seconds === undefined) return '--:--';
-  if (seconds <= 0) return '0:00';
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = seconds % 60;
-  if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  return `${m}:${s.toString().padStart(2, '0')}`;
-}
-
-// Commander APIs answer with either { error: 'text' } or { error: { code, message } }.
-// Reading the body regardless of status keeps the server's real message (rebuy
-// period closed, seat occupied, add-on already taken) instead of a generic
-// "network error" the dealer cannot act on.
-async function readJson(res) {
-  try { return await res.json(); } catch (e) { return null; }
-}
-function apiMessage(json, fallback) {
-  const e = json && json.error;
-  if (!e) return (json && json.message) || fallback;
-  if (typeof e === 'string') return e;
-  return e.message || fallback;
-}
-
 function isTournamentSeatPending(player) {
   if (!player) return false;
   return Boolean(player.pending_verification === true || player.verified === false);
 }
 
 function extractGlobalTimeBankBonus(settings) {
-  const s = settings && typeof settings === 'object' ? settings : {};
-  const raw = s.global_time_bank_grants ?? s.shot_clock?.global_time_bank_grants;
-  if (raw == null) return 0;
-  if (typeof raw === 'number') return Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
-  if (Array.isArray(raw)) {
-    return raw.reduce((sum, item) => {
-      if (typeof item === 'number') return sum + (Number.isFinite(item) ? Math.max(0, Math.round(item)) : 0);
-      const amt = Number(item?.amount ?? item?.chips ?? item?.count ?? 1);
-      return sum + (Number.isFinite(amt) ? Math.max(0, Math.round(amt)) : 0);
-    }, 0);
-  }
-  if (typeof raw === 'object') {
-    if (Array.isArray(raw.grants)) {
-      return extractGlobalTimeBankBonus({ global_time_bank_grants: raw.grants });
-    }
-    const total = Number(raw.total ?? raw.amount ?? raw.chips ?? raw.count ?? 0);
-    return Number.isFinite(total) ? Math.max(0, Math.round(total)) : 0;
-  }
-  return 0;
-}
-
-function normalizeDealerWave5Penalties(raw) {
-  if (Array.isArray(raw)) return raw.filter((item) => item && typeof item === 'object');
-  if (raw && typeof raw === 'object') {
-    if (Array.isArray(raw.active_penalties)) return raw.active_penalties.filter((item) => item && typeof item === 'object');
-    if (Array.isArray(raw.penalties)) return raw.penalties.filter((item) => item && typeof item === 'object');
-    return Object.values(raw).filter((item) => item && typeof item === 'object');
-  }
-  return [];
-}
-
-function isDealerPenaltyActiveRecord(pen) {
-  if (!pen || typeof pen !== 'object') return false;
-  if (pen.active === false || pen.is_active === false) return false;
-  const st = String(pen.status || '').trim().toLowerCase();
-  if (['cleared', 'expired', 'resolved', 'completed', 'cancelled', 'canceled'].includes(st)) return false;
-  return true;
-}
-
-function matchDealerPenaltyToSeat(seatNum, player, penalties, tableNum) {
-  const targetSeat = Number(seatNum);
-  const playerIds = [player?.player_id, player?.entry_id, player?.id]
-    .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
-    .map((v) => String(v).trim());
-  const playerName = String(player?.player_name || player?.name || '').trim().toLowerCase();
-
-  for (const pen of penalties) {
-    if (!isDealerPenaltyActiveRecord(pen)) continue;
-    const penTable = Number(pen.table_number);
-    if (Number.isInteger(penTable) && penTable > 0 && Number.isInteger(tableNum) && tableNum > 0 && penTable !== tableNum) {
-      continue;
-    }
-    const penSeat = Number(pen.seat_number);
-    if (Number.isInteger(penSeat) && penSeat > 0 && Number.isInteger(targetSeat) && targetSeat > 0 && penSeat === targetSeat) {
-      return pen;
-    }
-    const penIds = [pen.player_id, pen.entry_id]
-      .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
-      .map((v) => String(v).trim());
-    if (penIds.length > 0 && playerIds.some((idVal) => penIds.includes(idVal))) {
-      return pen;
-    }
-    const penName = String(pen.player_name || pen.name || '').trim().toLowerCase();
-    if (penName && playerName && penName === playerName) {
-      return pen;
-    }
-  }
-  return null;
-}
-
-function resolveDealerTagTeamRoster(wave5Telemetry, settings, tableNum) {
-  const tNum = Number(tableNum) || 0;
-  const teamKey = `table-${tNum || 1}`;
-  const sources = [
-    wave5Telemetry?.tag_team_rosters,
-    settings?.wave5_tag_team?.rosters,
-    settings?.wave5_tag_team,
-    settings?.tag_team?.rosters,
-    settings?.tag_team,
-    settings?.wave5?.tag_team,
-  ];
-  for (const src of sources) {
-    if (!src) continue;
-    if (Array.isArray(src)) {
-      const match = src.find(
-        (r) => r && typeof r === 'object' && (
-          String(r.team_id || '') === teamKey
-          || (tNum > 0 && Number(r.table_number) === tNum)
-        )
-      ) || src.find((r) => r && typeof r === 'object' && Array.isArray(r.members) && r.members.length >= 2);
-      if (match) return match;
-    } else if (typeof src === 'object') {
-      if (src[teamKey] && typeof src[teamKey] === 'object') return src[teamKey];
-      if (tNum > 0 && src[String(tNum)] && typeof src[String(tNum)] === 'object') return src[String(tNum)];
-      if (Array.isArray(src.teams)) {
-        const match = src.teams.find(
-          (r) => r && typeof r === 'object' && (
-            String(r.team_id || '') === teamKey
-            || (tNum > 0 && Number(r.table_number) === tNum)
-          )
-        ) || src.teams[0];
-        if (match) return match;
-      }
-      if (Array.isArray(src.members) || src.active_member_id || Array.isArray(src.swap_history)) {
-        return src;
-      }
-    }
-  }
-  return null;
-}
-
-async function readCompactDealerBagPhotoProof(file, tableNum) {
-  const cleanName = String(file?.name || 'bag.jpg').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 36);
-  const sizeBytes = Number(file?.size) || 0;
-  const modMs = Number(file?.lastModified) || 0;
-  const fallbackFingerprint = async () => {
-    try {
-      if (typeof file?.arrayBuffer === 'function' && typeof crypto !== 'undefined' && crypto.subtle?.digest) {
-        const buf = await file.arrayBuffer();
-        const hashBuf = await crypto.subtle.digest('SHA-256', buf);
-        const hex = Array.from(new Uint8Array(hashBuf)).slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
-        return `BAGPROOF-T${tableNum || '0'}-${hex}-${sizeBytes}B-${cleanName}`;
-      }
-    } catch { /* fall through to metadata fingerprint */ }
-    return `BAGPROOF-T${tableNum || '0'}-${sizeBytes}B-${modMs}-${cleanName}`;
-  };
-
-  if (typeof FileReader === 'undefined') {
-    return fallbackFingerprint();
-  }
-
-  const rawDataUrl = await new Promise((resolve) => {
-    try {
-      const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-      reader.onerror = () => resolve('');
-      reader.readAsDataURL(file);
-    } catch {
-      resolve('');
-    }
-  });
-
-  if (rawDataUrl && rawDataUrl.startsWith('data:image/') && typeof document !== 'undefined' && typeof Image !== 'undefined') {
-    const thumb = await new Promise((resolve) => {
-      try {
-        const img = new Image();
-        img.onload = () => {
-          try {
-            const maxDim = 320;
-            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-            const canvas = document.createElement('canvas');
-            canvas.width = Math.max(1, Math.round((img.width || maxDim) * scale));
-            canvas.height = Math.max(1, Math.round((img.height || maxDim) * scale));
-            const ctx = canvas.getContext('2d');
-            if (!ctx) { resolve(''); return; }
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const compact = canvas.toDataURL('image/jpeg', 0.65);
-            resolve(compact && compact.length <= 48000 ? compact : '');
-          } catch {
-            resolve('');
-          }
-        };
-        img.onerror = () => resolve('');
-        img.src = rawDataUrl;
-      } catch {
-        resolve('');
-      }
-    });
-    if (thumb) return thumb;
-  }
-
-  if (rawDataUrl && rawDataUrl.length <= 48000) {
-    return rawDataUrl;
-  }
-  return fallbackFingerprint();
+  return computeDealerGlobalTimeBankBonus(settings);
 }
 
 export default function DealerTablet() {
@@ -418,6 +237,17 @@ export default function DealerTablet() {
     return OPEN_REQUESTS[status] ? status : 'idle';
   };
   const [highHandModal, setHighHandModal] = useState(false);
+  const [spotlightContrast, setSpotlightContrast] = useState(false);
+  const dealerTouchGuardRef = useRef(null);
+  if (!dealerTouchGuardRef.current) {
+    dealerTouchGuardRef.current = createDealerTouchGuard(DEALER_TOUCH_DEBOUNCE_MS);
+  }
+  useEffect(() => {
+    setSpotlightContrast(readStoredSpotlightContrast());
+  }, []);
+  const toggleSpotlightContrast = useCallback(() => {
+    setSpotlightContrast((prev) => writeStoredSpotlightContrast(!prev));
+  }, []);
   const [hhPlayerName, setHhPlayerName] = useState('');
   const [hhDescription, setHhDescription] = useState('');
   const [hhSubmitting, setHhSubmitting] = useState(false);
@@ -1544,37 +1374,46 @@ export default function DealerTablet() {
   // Instant <1s cage-to-tablet & cross-table Realtime Broadcast subscription
   useEffect(() => {
     if (!effectiveVenueId || !tableNumber) return undefined;
-    const unsub = subscribeTableSync(supabase, effectiveVenueId, tableNumber, (payload) => {
-        const evt = String(payload?.event_type || payload?.reason || '');
-        if (evt === 'device_revoked') {
-          if (isPreview) return;
-          const localDeviceId = extractLocalDeviceId(getDeviceCredential(effectiveVenueId, tableNumber));
-          if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
-          wipeLocalDealerStateRef.current?.({
-            reason: payload?.reason || 'Tablet Unpaired - Scan Or Enter Manager PIN',
-            reassignedToTable: payload?.reassigned_to_table ?? null,
-            triggerRevokedGuard: true,
-          });
-          return;
-        }
-        if (evt === 'fleet_power_mode') {
-          if (isPreview) return;
-          if (!matchesFleetPowerPayload(payload, tableNumber)) return;
-          const nextMode = String(payload?.mode || '').toLowerCase();
-          if (nextMode === 'dim' || nextMode === 'wake') {
-            setPowerModeCommand({ mode: nextMode, ts: Date.now() });
+    let cancelled = false;
+    let unsub = null;
+    loadSupabase()
+      .then((supabase) => {
+        if (cancelled || !supabase) return;
+        unsub = subscribeTableSync(supabase, effectiveVenueId, tableNumber, (payload) => {
+          const evt = String(payload?.event_type || payload?.reason || '');
+          if (evt === 'device_revoked') {
+            if (isPreview) return;
+            const localDeviceId = extractLocalDeviceId(getDeviceCredential(effectiveVenueId, tableNumber));
+            if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
+            wipeLocalDealerStateRef.current?.({
+              reason: payload?.reason || 'Tablet Unpaired - Scan Or Enter Manager PIN',
+              reassignedToTable: payload?.reassigned_to_table ?? null,
+              triggerRevokedGuard: true,
+            });
+            return;
           }
-          return;
-        }
-        fetchTable();
-        fetchTabletSync();
-      },
-      {
-        onStatusChange: (nextStatus) => setSyncStatus(nextStatus),
-      }
-    );
+          if (evt === 'fleet_power_mode') {
+            if (isPreview) return;
+            if (!matchesFleetPowerPayload(payload, tableNumber)) return;
+            const nextMode = String(payload?.mode || '').toLowerCase();
+            if (nextMode === 'dim' || nextMode === 'wake') {
+              setPowerModeCommand({ mode: nextMode, ts: Date.now() });
+            }
+            return;
+          }
+          fetchTable();
+          fetchTabletSync();
+        },
+        {
+          onStatusChange: (nextStatus) => {
+            if (!cancelled) setSyncStatus(nextStatus);
+          },
+        });
+      })
+      .catch(() => {});
     return () => {
-      unsub();
+      cancelled = true;
+      if (typeof unsub === 'function') unsub();
     };
   }, [effectiveVenueId, tableNumber, isPreview, fetchTable, fetchTabletSync]);
 
@@ -1766,6 +1605,7 @@ export default function DealerTablet() {
   const [cameraFacingMode, setCameraFacingMode] = useState(() => getPreferredTabletCameraFacing('user'));
 
   const openScanner = (seatNum, { tournamentScan = false } = {}) => {
+    if (!dealerTouchGuardRef.current.allow(`seat:${seatNum ?? 'scan'}`)) return;
     setTournamentPlayerScanMode(Boolean(tournamentScan));
     setDealerScanMode(false);
     cameraFailedRef.current = false; setCameraFailed(false); scanLoadingRef.current = false;
@@ -2608,6 +2448,7 @@ export default function DealerTablet() {
 
   const removePlayer = async (player) => {
     if (isPreview || !player) return;
+    if (typeof dealerTouchGuardRef !== 'undefined' && dealerTouchGuardRef.current && !dealerTouchGuardRef.current.allow(`unseat:${player.seat_number ?? player.session_id ?? 'player'}`)) return;
     if (!(player.is_untimed_seat ? player.occupancy_id : player.session_id)) {
       setToast({ type: 'error', text: 'Player Changed. Reopen The Player Menu And Try Again.' });
       return;
@@ -2976,6 +2817,7 @@ export default function DealerTablet() {
   // Cash Game: Remove ALL players from this table (supports both timed sessions and untimed seats)
   const removeAllPlayers = async () => {
     if (isPreview) return;
+    if (typeof dealerTouchGuardRef !== 'undefined' && dealerTouchGuardRef.current && !dealerTouchGuardRef.current.allow('unseat:all')) return;
     setRemovingAll(true);
     try {
       const dFetch = createDealerFetch();
@@ -3262,6 +3104,7 @@ export default function DealerTablet() {
 
   const sendQuickFloorCall = async (reason) => {
     if (isPreview || requestLocks.current.has(reason)) return;
+    if (!dealerTouchGuardRef.current.allow(`floor-call:${reason}`)) return;
     requestLocks.current.add(reason);
     const label = DEALER_REQUESTS[reason];
     if (reason !== 'floor_assistance') setQuickCallBusy(reason);
@@ -3293,9 +3136,11 @@ export default function DealerTablet() {
         broadcastChange('floor_calls');
         setToast({ type: 'success', text: `${label} · ${OPEN_REQUESTS[receipt.status] || receipt.status}` });
       } else {
+        dealerTouchGuardRef.current.reset(`floor-call:${reason}`);
         setToast({ type: 'error', text: wr.error || `${label} Request Failed` });
       }
     } catch {
+      dealerTouchGuardRef.current.reset(`floor-call:${reason}`);
       setToast({ type: 'error', text: 'Network Error - Try Again' });
     } finally {
       requestLocks.current.delete(reason);
@@ -3306,6 +3151,7 @@ export default function DealerTablet() {
 
   const sendFoodDrinkRequest = async () => {
     if (isPreview) return;
+    if (!dealerTouchGuardRef.current.allow('floor-call:food')) return;
     setQuickCallBusy('food');
     try {
       const vid = resolveVenueId();
@@ -3323,9 +3169,11 @@ export default function DealerTablet() {
       if (res.ok && json?.success !== false) {
         setToast({ type: 'success', text: `Food / Drink Runner Called To Table ${tableNumber}` });
       } else {
+        dealerTouchGuardRef.current.reset('floor-call:food');
         setToast({ type: 'error', text: apiMessage(json, 'Service Request Failed') });
       }
     } catch {
+      dealerTouchGuardRef.current.reset('floor-call:food');
       setToast({ type: 'error', text: 'Network Error - Try Again' });
     } finally {
       setQuickCallBusy('');
@@ -3973,36 +3821,9 @@ export default function DealerTablet() {
   if (loading) return <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>;
 
   const parsedCurrentTableNum = parseInt(tableNumber, 10);
-  const isNextToBreakTable = (() => {
-    if (!tournamentMode || !Number.isFinite(parsedCurrentTableNum)) return false;
-    if (Number(tournamentMode.next_to_break_table) === parsedCurrentTableNum) return true;
-    if (Number(tabletOps?.next_to_break_table) === parsedCurrentTableNum) return true;
-    const bOrder = asArray(tournamentMode.breaking_order);
-    if (bOrder.length > 0) {
-      const first = bOrder[0];
-      const firstNum = typeof first === 'object' ? Number(first?.table_number ?? first?.number) : Number(first);
-      if (firstNum === parsedCurrentTableNum) return true;
-    }
-    const tList = asArray(tournamentMode.tables);
-    if (tList.length > 1) {
-      const order = computeTableBreakingOrder(tList);
-      if (order[0]?.table_number === parsedCurrentTableNum) return true;
-    }
-    return false;
-  })();
+  const isNextToBreakTable = computeIsNextToBreakTable(tournamentMode, tabletOps, parsedCurrentTableNum);
   const tournamentCurrency = tournamentMode?.currency || tournamentMode?.settings?.currency || 'USD';
-  const isPkoOrBountyTournament = Boolean(
-    tournamentMode && (
-      Number(tournamentMode.bounty_amount || 0) > 0
-      || ['bounty', 'pko', 'progressive_knockout'].includes(String(tournamentMode.tournament_type || '').toLowerCase())
-    )
-  );
-  const resolveSeatBountyValue = (player) => {
-    if (!tournamentMode || !player || isMysteryBounty(tournamentMode)) return 0;
-    const explicit = Number(player.bounty_value || 0);
-    if (explicit > 0) return explicit;
-    return isPkoOrBountyTournament ? Number(tournamentMode.bounty_amount || 0) : 0;
-  };
+  const resolveSeatBountyValue = (player) => resolveDealerSeatBountyValue(tournamentMode, player);
 
   const maxSeats = table?.max_seats || 9;
   const { dealerPos, seatPositions } = computeSeatPositions(maxSeats);
@@ -4022,27 +3843,11 @@ export default function DealerTablet() {
       .filter((h) => h && Number(h.seat_number) > 0)
       .map((h) => [Number(h.seat_number), h])
   );
-  const activeRunnerForPlayer = (player) => {
-    if (!player) return null;
-    const eid = String(player.entry_id || player.id || '');
-    return runnerRequests.find((r) => {
-      const st = String(r?.status || '').toLowerCase();
-      if (st === 'completed' || st === 'cancelled' || st === 'resolved') return false;
-      if (eid && r?.entry_id && String(r.entry_id) === eid) return true;
-      return Number(r?.seat_number) > 0 && Number(r.seat_number) === Number(player.seat_number);
-    }) || null;
-  };
+  const activeRunnerForPlayer = (player) => findActiveRunnerForSeatedPlayer(runnerRequests, player);
   const copy = getTabletCopy(tabletLang);
   const hasStaffSess = Boolean(typeof window !== 'undefined' && getStaffSession());
   const seatTimers = timersForSeated(storedSeatTimers, seatedPlayers);
-  const expiredSeatTimers = Object.entries(seatTimers)
-    .map(([seatKey, info]) => {
-      const remSec = timerNowMs && info?.expiresAt
-        ? Math.max(0, Math.ceil((info.expiresAt - timerNowMs) / 1000))
-        : (info?.durationSec ?? 0);
-      return { seatNum: parseInt(seatKey, 10), info, remSec };
-    })
-    .filter((item) => Number.isFinite(item.seatNum) && timerNowMs !== null && item.remSec <= 0);
+  const expiredSeatTimers = computeExpiredDealerSeatTimers(seatTimers, timerNowMs);
 
   return (
     <>
@@ -4060,8 +3865,17 @@ export default function DealerTablet() {
         @keyframes pulse-warn { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
         .time-warn { animation: pulse-warn 1.5s ease-in-out infinite; }
         @keyframes ping-flash { 0%, 100% { border-color: #1054AE; box-shadow: 0 0 0 0 rgba(16,84,174,0.35); } 50% { border-color: #1054AE; box-shadow: 0 0 42px 8px rgba(16,84,174,0.75); } }
+        [data-dealer-spotlight="true"] { background-color: #000000 !important; color: #FFFFFF !important; }
+        [data-dealer-spotlight="true"] [data-page-bar], [data-dealer-spotlight="true"] .cmd-device-band { background-color: #000000 !important; border-color: #F2F7FF !important; }
+        [data-dealer-spotlight="true"] button:focus-visible { outline: 3px solid #FFFFFF !important; outline-offset: 2px; }
       `} />
-      <div className="tt-premium min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col relative" data-tablet-theme={tabletTheme(tabletOps?.table_theme)} onClickCapture={tabletControlFeedback} style={kioskRootStyle}>
+      <div
+        className="tt-premium min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col relative"
+        data-tablet-theme={tabletTheme(tabletOps?.table_theme)}
+        data-dealer-spotlight={spotlightContrast ? 'true' : 'false'}
+        onClickCapture={tabletControlFeedback}
+        style={{ ...kioskRootStyle, ...getSpotlightContrastVars(spotlightContrast) }}
+      >
         <TabletStatusStrip
           syncStatus={syncStatus}
           isOnline={isOnline}
@@ -5129,7 +4943,7 @@ export default function DealerTablet() {
               const seatTimerExpired = Boolean(activeSeatTimer && timerNowMs !== null && seatTimerRem <= 0);
               return (
                 <div key={pos.seat} className="tt-dealer-seat absolute flex flex-col items-center" data-seat={pos.seat} data-empty={isEmpty}
-                  {...playerPress(`seat:${pos.seat}`, () => { tabletFeedback('tap'); if (tournamentMode) setTournamentActionPlayer(player); else setCashActionPlayer(player); }, isEmpty)}
+                  {...playerPress(`seat:${pos.seat}`, () => { if (!dealerTouchGuardRef.current.allow(`seat-occupant:${pos.seat}`)) return; tabletFeedback('tap'); if (tournamentMode) setTournamentActionPlayer(player); else setCashActionPlayer(player); }, isEmpty)}
                   role={player ? 'button' : undefined} tabIndex={player ? 0 : undefined} aria-haspopup={player ? 'dialog' : undefined}
                   aria-label={player ? `Seat ${pos.seat}: ${player.player_name}. Hold For Player Actions` : undefined}
                   onKeyDown={(event) => { if (player && event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) { event.preventDefault(); if (tournamentMode) setTournamentActionPlayer(player); else setCashActionPlayer(player); } }}
@@ -5474,8 +5288,9 @@ export default function DealerTablet() {
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <SatinButton variant="primary" disabled={isPreview} onClick={async () => {
+            <SatinButton variant="primary" disabled={isPreview} style={{ minHeight: DEALER_THUMB_TARGET_MIN_PX }} onClick={async () => {
               if (isPreview) return;
+              if (!dealerTouchGuardRef.current.allow('hand-count:increment')) return;
               setHandCount(h => h + 1);
               try {
                 const res = await createDealerFetch()('/api/commander/dealer/hand-count', {
@@ -5485,36 +5300,53 @@ export default function DealerTablet() {
                 });
                 const json = await readJson(res);
                 if (!res.ok || json?.success === false) {
+                  dealerTouchGuardRef.current.reset('hand-count:increment');
                   setHandCount(h => Math.max(0, h - 1));
                   setToast({ type: 'error', text: apiMessage(json, 'Action Failed: Hand Count. Please Try Again.') });
                   return;
                 }
                 if (typeof json?.hands_dealt === 'number') setHandCount(json.hands_dealt);
               } catch (err) {
+                dealerTouchGuardRef.current.reset('hand-count:increment');
                 console.warn('Hand count error:', err);
                 setHandCount(h => Math.max(0, h - 1));
                 setToast({ type: 'error', text: 'Action Failed: Hand Count. Please Try Again.' });
               }
             }} className="py-4 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]"><Hash className="w-5 h-5" /> Hand +1</SatinButton>
-            <button data-tablet-action="floor" onClick={requestFloor} disabled={isPreview || floorRequested}
+            <button data-tablet-action="floor" onClick={requestFloor} disabled={isPreview || floorRequested} style={{ minHeight: DEALER_THUMB_TARGET_MIN_PX }}
               data-tone={floorRequested ? 'primary' : 'danger'} className={`cmd-device-key py-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${floorRequested ? 'animate-pulse' : ''}`}>
               <TabletActionIcon action="floor" state={requestIconState('floor_assistance')} /> {floorRequested ? 'Called' : 'Floor!'}
             </button>
           </div>
 
           {/* Table Captain Dealer Quick-Action Tray */}
-          <div className="grid grid-cols-3 gap-2">
-            <SatinButton data-tablet-action="chips" variant="secondary" onClick={() => sendQuickFloorCall('chip_fill')} disabled={quickCallBusy !== ''}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <SatinButton data-tablet-action="chips" variant="secondary" style={{ minHeight: DEALER_THUMB_TARGET_MIN_PX }} onClick={() => sendQuickFloorCall('chip_fill')} disabled={quickCallBusy !== ''}
               className="px-1.5 py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <TabletActionIcon action="chips" state={requestIconState('chip_fill')} /> Chip Runner
             </SatinButton>
-            <SatinButton data-tablet-action="food" variant="secondary" onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
+            <SatinButton data-tablet-action="food" variant="secondary" style={{ minHeight: DEALER_THUMB_TARGET_MIN_PX }} onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
               className="px-1.5 py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <TabletActionIcon action="food" state={quickCallBusy === 'food' ? 'busy' : 'idle'} /> Food / Drink
             </SatinButton>
-            <SatinButton data-tablet-action="high-hand" variant="primary" onClick={() => { setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
+            <SatinButton data-tablet-action="high-hand" variant="primary" style={{ minHeight: DEALER_THUMB_TARGET_MIN_PX }} onClick={() => { if (!dealerTouchGuardRef.current.allow('high-hand:open')) return; setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
               className="px-1.5 py-3 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
               <TabletActionIcon action="high-hand" state={hhSubmitting ? 'busy' : highHandModal ? 'active' : 'idle'} /> High Hand
+            </SatinButton>
+            <SatinButton
+              type="button"
+              variant={spotlightContrast ? 'primary' : 'secondary'}
+              data-testid="dealer-spotlight-contrast-toggle"
+              aria-pressed={spotlightContrast}
+              style={{ minHeight: DEALER_THUMB_TARGET_MIN_PX }}
+              onClick={toggleSpotlightContrast}
+              className={`px-2 py-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 ${
+                spotlightContrast
+                  ? 'border-[#F2F7FF] text-[#FFFFFF]'
+                  : 'border-[#445E77] text-[#F2F7FF]'
+              }`}
+            >
+              Spotlight Contrast
             </SatinButton>
           </div>
 
@@ -5583,8 +5415,9 @@ export default function DealerTablet() {
           )}
 
           <div className="flex gap-2">
-            <SatinButton variant="secondary" disabled={isPreview} onClick={async () => {
+            <SatinButton variant="secondary" disabled={isPreview} style={{ minHeight: DEALER_THUMB_TARGET_MIN_PX }} onClick={async () => {
               if (isPreview) return;
+              if (!dealerTouchGuardRef.current.allow('hand-count:reset')) return;
               try {
                 const res = await createDealerFetch()('/api/commander/dealer/hand-count', {
                   method: 'POST',
@@ -5593,19 +5426,20 @@ export default function DealerTablet() {
                 });
                 const json = await readJson(res);
                 if (!res.ok || json?.success === false) {
+                  dealerTouchGuardRef.current.reset('hand-count:reset');
                   setToast({ type: 'error', text: apiMessage(json, 'Action Failed: Hand Reset. Please Try Again.') });
                   return;
                 }
                 setHandCount(0);
-              } catch (err) { console.warn('Hand reset error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Reset. Please Try Again.' }); }
+              } catch (err) { dealerTouchGuardRef.current.reset('hand-count:reset'); console.warn('Hand reset error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Reset. Please Try Again.' }); }
             }} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium flex items-center justify-center gap-1 active:bg-[#1B3753]"><RotateCcw className="w-3.5 h-3.5" /> Reset</SatinButton>
             {!tournamentMode && displayPlayers.some((player) => player.has_time_clock === true) && (
-            <SatinButton data-tablet-action="time-collect" variant="secondary" onClick={() => sendQuickFloorCall('time_collection')} disabled={quickCallBusy !== ''}
+            <SatinButton data-tablet-action="time-collect" variant="secondary" style={{ minHeight: DEALER_THUMB_TARGET_MIN_PX }} onClick={() => sendQuickFloorCall('time_collection')} disabled={quickCallBusy !== ''}
               className="flex-1 py-2.5 rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#1B3753] disabled:opacity-50">
               <TabletActionIcon action="time-collect" state={requestIconState('time_collection')} /> Time Collect
             </SatinButton>
             )}
-            <SatinButton variant="secondary" onClick={handleExitDealer} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">Exit</SatinButton>
+            <SatinButton variant="secondary" style={{ minHeight: DEALER_THUMB_TARGET_MIN_PX }} onClick={handleExitDealer} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">Exit</SatinButton>
           </div>
         </div>
 

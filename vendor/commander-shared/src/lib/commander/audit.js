@@ -46,6 +46,7 @@ export async function logAudit({
   targetType,
   targetId,
   targetName,
+  status = 'success',
   changes,
   metadata = {},
   req
@@ -57,6 +58,12 @@ export async function logAudit({
     const userAgent = req?.headers?.['user-agent'];
     const requestId = req?.headers?.['x-request-id'];
 
+    const normalizedTargetName = targetName ? String(targetName).trim().slice(0, 200) : null;
+    const rawStatus = String(status || '').trim().toLowerCase();
+    const normalizedStatus = ['success', 'failure', 'warning'].includes(rawStatus)
+      ? rawStatus
+      : 'success';
+
     const { data, error } = await getSupabase().rpc('log_audit_event', {
       p_venue_id: venueId ? parseInt(venueId) : null,
       p_user_id: userId || null,
@@ -66,13 +73,15 @@ export async function logAudit({
       p_action_category: actionCategory,
       p_target_type: targetType || null,
       p_target_id: targetId?.toString() || null,
+      p_target_name: normalizedTargetName || null,
       p_changes: changes || null,
       p_metadata: {
         ...metadata,
         ip_address: ipAddress,
         user_agent: userAgent,
         request_id: requestId
-      }
+      },
+      p_status: normalizedStatus
     });
 
     if (error) {

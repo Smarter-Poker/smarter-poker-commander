@@ -102,8 +102,8 @@ async function audit(page: Page): Promise<{ small: Finding[]; contrast: Finding[
   const hide = await page.addStyleTag({ content: HIDE_TEXT });
   await page.waitForTimeout(100);
   const shot = (await page.screenshot()).toString('base64');
-  await hide.evaluate(node => node.remove());
-  await freeze.evaluate(node => node.remove());
+  await hide.evaluate(node => { node.parentNode?.removeChild(node); });
+  await freeze.evaluate(node => { node.parentNode?.removeChild(node); });
   await motion.evaluate(animations => animations.forEach(animation => animation.play()));
   await motion.dispose();
   return page.evaluate(async ({ items, shot }) => {

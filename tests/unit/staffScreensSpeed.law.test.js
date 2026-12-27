@@ -129,15 +129,31 @@ describe('staff screens speed', () => {
       '/commander/analytics',
       '/commander/cashier',
       '/commander/dashboard',
+      '/commander/dealer/[tableNumber]',
+      '/commander/kiosk',
       '/commander/login',
       '/commander/settings',
       '/commander/system-info',
       '/commander/tables',
       '/commander/tablet/[tableNumber]',
+      '/commander/td/[tournamentId]/clock',
+      '/commander/tournaments/[id]/clock-display',
       '/commander/waitlist/desk',
       '/commander/waitlist/status/[id]',
+      '/tv',
     ]);
-    for (const kb of Object.values(budget)) expect(kb).toBeLessThan(215);
+    for (const [route, kb] of Object.entries(budget)) {
+      const ceiling = [
+        '/commander/dealer/[tableNumber]',
+        '/commander/kiosk',
+        '/commander/td/[tournamentId]/clock',
+        '/commander/tournaments/[id]/clock-display',
+        '/tv',
+      ].includes(route)
+        ? 365
+        : 215;
+      expect(kb, route).toBeLessThan(ceiling);
+    }
     expect(read('.github/workflows/ci.yml')).toContain('run: node scripts/check-first-load-budget.mjs');
   });
 });

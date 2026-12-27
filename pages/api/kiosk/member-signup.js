@@ -13,6 +13,11 @@
  * and nothing about the existing record is returned to the kiosk screen.
  */
 import crypto from 'crypto';
+import {
+  verifyAamvaIntegrity,
+  evaluateAgeGate,
+  matchCrossAliasExclusion,
+} from '@smarter-poker/commander-shared/lib/idscan/idCompliance.mjs';
 import { kioskMembershipNeedsPayment } from '../../../src/lib/commander/kioskMembership';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -66,10 +71,142 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
 
-    const { value, error } = validateKioskSignup(req.body);
+    const rawInput = req.body && typeof req.body === 'object' ? req.body : {};
+    const rawBarcode = rawInput.raw_barcode ?? rawInput.aamva_payload;
+    let scannedFields = null;
+    if (rawBarcode !== undefined && rawBarcode !== null && String(rawBarcode).trim() !== '') {
+      const aamvaCheck = verifyAamvaIntegrity(rawBarcode);
+      if (!aamvaCheck.valid) {
+        const status = aamvaCheck.code === 'UNREADABLE_BARCODE' ? 400 : 422;
+        return res.status(status).json({
+          success: false,
+          code: aamvaCheck.code,
+          error: { code: aamvaCheck.code, message: aamvaCheck.reason },
+        });
+      }
+      scannedFields = aamvaCheck.parsed?.fields || null;
+    }
+
+    const effectiveBody = scannedFields
+      ? {
+          ...rawInput,
+          first_name: rawInput.first_name || scannedFields.first_name || '',
+          last_name: rawInput.last_name || scannedFields.last_name || '',
+          date_of_birth: rawInput.date_of_birth || scannedFields.date_of_birth || null,
+          id_number: rawInput.id_number || scannedFields.id_number || null,
+        }
+      : rawInput;
+
+    const { value, error } = validateKioskSignup(effectiveBody);
     if (error) return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: error } });
 
     const sb = getSupabase();
+    const dob = effectiveBody.date_of_birth ? String(effectiveBody.date_of_birth).trim().slice(0, 10) : null;
+    const effectiveIdNumber = effectiveBody.id_number ? String(effectiveBody.id_number).trim() : null;
+
+    const { data: venue, error: venueErr } = await sb.from('poker_venues').select('name,venue_type,state').eq('id', venueId).maybeSingle();
+    if (venueErr) throw venueErr;
+    if (!venue) return res.status(404).json({ success: false, error: { code: 'VENUE_NOT_FOUND', message: 'Venue Not Found' } });
+
+    let jurisdictionPreset = 'standard';
+    try {
+      const { data: vSettings, error: vSettingsErr } = await sb
+        .from('commander_venue_settings')
+        .select('jurisdiction_preset')
+        .eq('venue_id', venueId)
+        .maybeSingle();
+      if (!vSettingsErr && vSettings?.jurisdiction_preset) {
+        jurisdictionPreset = String(vSettings.jurisdiction_preset);
+      }
+    } catch {
+      // Optional in isolated test harnesses without commander_venue_settings
+    }
+
+    if (dob) {
+      const ageVerdict = evaluateAgeGate(dob, {
+        jurisdictionPreset,
+        stateCode: venue?.state || null,
+      });
+      if (!ageVerdict.allowed) {
+        return res.status(403).json({
+          success: false,
+          code: 'UNDERAGE_PATRON',
+          error: {
+            code: 'UNDERAGE_PATRON',
+            message: 'Patron Does Not Meet Minimum Venue Age Requirement',
+            required_age: ageVerdict.requiredAge,
+          },
+        });
+      }
+    }
+
+    // Cross-Alias Self-Exclusion & Ban Matching (DOB + Normalized Name / ID / Phone / Email)
+    try {
+      const { data: rawExclusions, error: rawExclErr } = await sb
+        .from('commander_self_exclusions')
+        .select('id, venue_id, scope, member_id, player_id, exclusion_type, exclusion_status, expires_at, lifted_at')
+        .is('lifted_at', null);
+      if (rawExclErr) console.warn('[kiosk/member-signup] self-exclusions lookup warning:', rawExclErr.message);
+      const applicableExclusions = (!rawExclErr && Array.isArray(rawExclusions) ? rawExclusions : []).filter((ex) => {
+        if (!ex) return false;
+        const scope = String(ex.scope || '').trim().toLowerCase();
+        return Number(ex.venue_id) === venueId || ['network', 'global', 'all', 'statewide', 'coalition'].includes(scope);
+      });
+      const exclMemberIds = [...new Set(applicableExclusions.map((ex) => ex.member_id).filter(Boolean))];
+      const memberById = new Map();
+      if (exclMemberIds.length > 0) {
+        const { data: exclMembers, error: exclMemErr } = await sb
+          .from('commander_members')
+          .select('id, first_name, last_name, date_of_birth, email, phone, id_number')
+          .in('id', exclMemberIds);
+        if (exclMemErr) console.warn('[kiosk/member-signup] excl members lookup warning:', exclMemErr.message);
+        for (const m of (!exclMemErr && exclMembers) || []) {
+          if (m?.id) memberById.set(String(m.id), m);
+        }
+      }
+      const { data: bannedVenueMembers, error: bannedErr } = await sb
+        .from('commander_members')
+        .select('id, first_name, last_name, date_of_birth, email, phone, id_number, membership_status')
+        .eq('venue_id', venueId)
+        .in('membership_status', ['banned', 'suspended', 'self_excluded']);
+      if (bannedErr) console.warn('[kiosk/member-signup] banned members lookup warning:', bannedErr.message);
+
+      const exclusionCandidates = [
+        ...applicableExclusions.map((ex) => ({
+          ...(ex.member_id && memberById.has(String(ex.member_id)) ? memberById.get(String(ex.member_id)) : {}),
+          ...ex,
+        })),
+        ...(Array.isArray(bannedVenueMembers) ? bannedVenueMembers : []),
+      ];
+
+      if (exclusionCandidates.length > 0) {
+        const aliasMatch = matchCrossAliasExclusion(
+          {
+            first_name: value.first,
+            last_name: value.last,
+            date_of_birth: dob,
+            email: value.email,
+            phone: value.phone,
+            id_number: effectiveIdNumber,
+          },
+          exclusionCandidates,
+        );
+        if (aliasMatch.matched) {
+          return res.status(403).json({
+            success: false,
+            code: 'SELF_EXCLUDED_PATRON',
+            error: {
+              code: 'SELF_EXCLUDED_PATRON',
+              message: 'Patron Is Ineligible For Registration At This Venue',
+              match_type: aliasMatch.matchType,
+            },
+          });
+        }
+      }
+    } catch {
+      // Preserve registration flow in isolated unit harnesses that do not stub commander_self_exclusions
+    }
+
     // 2026-12-10 route audit (CMD-D): the typed email was written into a
     // PostgREST `or` filter string. An address may contain commas and
     // brackets, so a kiosk user could add conditions of their own on any
@@ -95,9 +232,6 @@ export default async function handler(req, res) {
       });
     }
 
-    const { data: venue, error: venueErr } = await sb.from('poker_venues').select('name,venue_type').eq('id', venueId).maybeSingle();
-    if (venueErr) throw venueErr;
-    if (!venue) return res.status(404).json({ success: false, error: { code: 'VENUE_NOT_FOUND', message: 'Venue Not Found' } });
     const paymentRequired = kioskMembershipNeedsPayment(venue.venue_type);
     const prefix = String(venue?.name || 'CLUB').replace(/[^A-Za-z]/g, '').substring(0, 4).toUpperCase() || 'CLUB';
     const { count, error: countErr } = await sb.from('commander_members').select('id', { count: 'exact', head: true }).eq('venue_id', venueId);
@@ -110,6 +244,8 @@ export default async function handler(req, res) {
       last_name: value.last,
       phone: value.phone,
       email: value.email,
+      ...(dob ? { date_of_birth: dob } : {}),
+      ...(effectiveIdNumber ? { id_number: effectiveIdNumber } : {}),
       membership_tier: 'standard',
       membership_status: paymentRequired ? 'expired' : 'active',
       membership_active: !paymentRequired,

@@ -222,7 +222,7 @@ type PendingWindow = Window & {
 async function beginPending(page: Page, assetUrl: string) {
   await page.evaluate(async ({ modulePath, assetUrl }) => {
     const { renderDeskArtwork } = await import(modulePath);
-    const target = window as PendingWindow;
+    const target = window as unknown as PendingWindow;
     target.__deskAbort = new AbortController();
     target.__deskPending = renderDeskArtwork({ assetUrl, venueName: 'Pending Fixture Room', signal: target.__deskAbort.signal })
       .then(() => ({ resolved: true }), (error: Error) => ({ resolved: false, name: error.name, message: error.message }));
@@ -233,8 +233,8 @@ test('an aborted in-flight render rejects without a completed image', async ({ p
   desk.setMode('held');
   await beginPending(page, desk.localAsset);
   await expect.poll(() => desk.requests.length).toBe(1);
-  await page.evaluate(() => (window as PendingWindow).__deskAbort.abort());
-  expect(await page.evaluate(() => (window as PendingWindow).__deskPending)).toMatchObject({ resolved: false, name: 'AbortError' });
+  await page.evaluate(() => (window as unknown as PendingWindow).__deskAbort.abort());
+  expect(await page.evaluate(() => (window as unknown as PendingWindow).__deskPending)).toMatchObject({ resolved: false, name: 'AbortError' });
 });
 
 test('the real renderer deadline terminates an unanswered request', async ({ page, desk }) => {
@@ -243,7 +243,7 @@ test('the real renderer deadline terminates an unanswered request', async ({ pag
   await beginPending(page, desk.localAsset);
   await expect.poll(() => desk.requests.length).toBe(1);
   await page.clock.fastForward(8001);
-  const result = await page.evaluate(() => (window as PendingWindow).__deskPending);
+  const result = await page.evaluate(() => (window as unknown as PendingWindow).__deskPending);
   expect(result.resolved).toBe(false);
   expect(result.message).toMatch(/^Desk artwork rendering timed out$/i);
 });

@@ -176,7 +176,7 @@ export default async function handler(req, res) {
     const startKey = addDaysToKey(endKey, -(days - 1));
     const startIso = businessDayRange(startKey, timeZone, rolloverHour).start;
 
-    const [waitlistRes, historyRes, tablesRes, gamesRes, seatsRes] = await timer.time('db', () =>
+    const [waitlistRes, historyRes, tablesRes, gamesRes, seatsRes, rollupRpcRes] = await timer.time('db', () =>
       Promise.all([
         readAllPages(
           () => supabase
@@ -217,6 +217,14 @@ export default async function handler(req, res) {
             .in('status', ['occupied', 'seated', 'active']),
           { orderColumns: [['table_number', true], ['seat_number', true]], maxRows: 50000 }
         ).then(({ rows }) => ({ data: rows, error: null }), (error) => ({ data: null, error })),
+        typeof supabase.rpc === 'function'
+          ? Promise.resolve(
+              supabase.rpc('commander_analytics_venue_rollup', {
+                p_venue_id: Number(venueId),
+                p_days: days,
+              })
+            ).catch((error) => ({ data: null, error }))
+          : Promise.resolve({ data: null, error: null }),
       ])
     );
 
@@ -234,6 +242,7 @@ export default async function handler(req, res) {
     }
     if (historyRes.error) console.warn('[analytics/room-intelligence] History query warning:', historyRes.error.message);
     if (seatsRes.error) console.warn('[analytics/room-intelligence] Seats query warning:', seatsRes.error.message);
+    if (rollupRpcRes?.error) console.warn('[analytics/room-intelligence] Rollup RPC warning:', rollupRpcRes.error.message);
 
     const intelligence = computeRoomIntelligence({
       waitlistRows: waitlistRes.data || [],
@@ -243,6 +252,7 @@ export default async function handler(req, res) {
       seats: seatsRes.data || [],
       days,
     });
+    const venueRollup = rollupRpcRes?.data && typeof rollupRpcRes.data === 'object' ? rollupRpcRes.data : null;
 
     timer.flush();
     return res.status(200).json({
@@ -251,6 +261,7 @@ export default async function handler(req, res) {
         venue_id: venueId,
         date_range: { start: startKey, end: endKey, time_zone: timeZone },
         ...intelligence,
+        ...(venueRollup ? { venue_rollup: venueRollup } : {}),
       },
     });
   } catch (err) {

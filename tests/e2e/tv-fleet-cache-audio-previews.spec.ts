@@ -77,7 +77,22 @@ test('Waitlist TV recovers from cold-boot API outage via sanitized localStorage 
 
 test('Display Hub toggles Primary Audio TV and opt-in lazy Live Wall Previews cleanly', async ({ page, context, baseURL }) => {
   await installTvRoom(context, baseURL);
-  const devices = [
+  const devices: Array<{
+    device_id: string;
+    device_name: string;
+    device_type: string;
+    display_mode: string;
+    rotation_screens: string[];
+    rotation_interval: number;
+    is_online: boolean;
+    last_heartbeat: string;
+    config: {
+      audio_chimes: boolean;
+      primary_audio?: boolean;
+      primary_audio_only?: boolean;
+      telemetry: { app_version: string; viewport: string; stage_scale: number };
+    };
+  }> = [
     {
       device_id: 'tv-main',
       device_name: 'Main Wall Left',

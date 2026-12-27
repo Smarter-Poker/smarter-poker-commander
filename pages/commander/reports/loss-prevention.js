@@ -24,7 +24,9 @@ import {
   Clock,
   Loader2,
   Building2,
+  Video,
   Lock,
+  ExternalLink,
   ArrowRight,
   FileText,
 } from 'lucide-react';
@@ -66,6 +68,10 @@ export default function LossPreventionReportPage() {
 
   const [days, setDays] = useState(7);
   const [report, setReport] = useState(null);
+  const [collusionGraph, setCollusionGraph] = useState(null);
+  const [duressAlerts, setDuressAlerts] = useState([]);
+  const [financialHolds, setFinancialHolds] = useState([]);
+  const [acknowledgingAlertId, setAcknowledgingAlertId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [downloadingPayroll, setDownloadingPayroll] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -95,8 +101,24 @@ export default function LossPreventionReportPage() {
         format: 'json',
         ...(venueId ? { venue_id: String(venueId) } : {}),
       });
-      const res = await commanderFetch(`/api/commander/reports/loss-prevention?${qs.toString()}`, signal ? { signal } : {});
-      const json = await readJson(res);
+      const fetchOpts = signal ? { signal } : {};
+      const venueParam = venueId ? { venue_id: String(venueId) } : {};
+      const collusionQs = new URLSearchParams({ days: String(windowDays), ...venueParam });
+      const venueOnlyQs = new URLSearchParams(venueParam);
+      const holdsQs = new URLSearchParams({ status: 'active', ...venueParam });
+
+      const [res, collusionRes, duressRes, holdsRes] = await Promise.all([
+        commanderFetch(`/api/commander/reports/loss-prevention?${qs.toString()}`, fetchOpts),
+        commanderFetch(`/api/commander/reports/collusion-graph?${collusionQs.toString()}`, fetchOpts).catch(() => null),
+        commanderFetch(`/api/commander/cashier/duress-alerts?${venueOnlyQs.toString()}`, fetchOpts).catch(() => null),
+        commanderFetch(`/api/commander/cashier/financial-holds?${holdsQs.toString()}`, fetchOpts).catch(() => null),
+      ]);
+      const [json, collusionJson, duressJson, holdsJson] = await Promise.all([
+        readJson(res),
+        collusionRes ? readJson(collusionRes) : Promise.resolve(null),
+        duressRes ? readJson(duressRes) : Promise.resolve(null),
+        holdsRes ? readJson(holdsRes) : Promise.resolve(null),
+      ]);
       if (signal?.aborted) return;
       if (apiFailed(res, json)) {
         setReport(null);
@@ -104,6 +126,15 @@ export default function LossPreventionReportPage() {
         return;
       }
       setReport(asObject(apiData(json)));
+      if (collusionRes && !apiFailed(collusionRes, collusionJson)) {
+        setCollusionGraph(asObject(apiData(collusionJson)));
+      }
+      if (duressRes && !apiFailed(duressRes, duressJson)) {
+        setDuressAlerts(asArray(apiData(duressJson).alerts));
+      }
+      if (holdsRes && !apiFailed(holdsRes, holdsJson)) {
+        setFinancialHolds(asArray(apiData(holdsJson).holds));
+      }
       setLoadError('');
     } catch (err) {
       if (err?.name === 'AbortError' || signal?.aborted) return;
@@ -205,6 +236,32 @@ export default function LossPreventionReportPage() {
   const compFlags = asArray(lp.staff_comp_flags);
   const timeFlags = asArray(lp.high_manual_time_adjustments);
   const flaggedDrawers = asArray(drawers.flagged_drawers);
+  const flaggedPairs = asArray(collusionGraph?.flagged_pairs);
+  const openDuressAlerts = duressAlerts.filter((a) => !a.acknowledged_at);
+
+  const handleAcknowledgeDuressAlert = async (alertId) => {
+    if (!alertId || acknowledgingAlertId) return;
+    setAcknowledgingAlertId(alertId);
+    try {
+      const res = await commanderFetch('/api/commander/cashier/duress-alerts', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: alertId,
+          ...(venueId ? { venue_id: venueId } : {}),
+          resolution_notes: 'Reviewed And Acknowledged On Loss-Prevention Radar',
+        }),
+      });
+      const json = await readJson(res);
+      if (!apiFailed(res, json)) {
+        await fetchRadar(days);
+      }
+    } catch {
+      // Keep radar stable on transient network failure
+    } finally {
+      setAcknowledgingAlertId(null);
+    }
+  };
 
   return (
     <CommanderLayout title="Loss Prevention & Title 31 | Commander" backHref="/commander/reports">
@@ -525,7 +582,184 @@ export default function LossPreventionReportPage() {
                   </SatinPanel>
                 </div>
 
-                {/* 5. Direct Regulatory E-Filing Exports (FinCEN CTR XML 2.0, IRS FIRE Pub. 1220, Form 5754) */}
+                {/* 5. Silent Duress Alerts & Active Cashier Financial Holds Overview */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4" data-testid="loss-prevention-duress-holds-grid">
+                  <SatinPanel depth="raised" className="p-4 space-y-3">
+                    <div>
+                      <h2 className="text-base font-bold text-[#F2F7FF] flex items-center gap-2">
+                        <ShieldAlert className="w-4 h-4 text-[#EF4444]" />
+                        Silent Cage &amp; Front-Desk Duress Alerts ({openDuressAlerts.length} Open)
+                      </h2>
+                      <p className="text-xs text-[#BDD0E2]">
+                        Panic PIN Authentications Triggering Covert Surveillance Bookmarks And Owner Notifications.
+                      </p>
+                    </div>
+                    {duressAlerts.length === 0 ? (
+                      <SatinPanel depth="inset" className="p-4 text-xs text-[#BDD0E2]">
+                        Zero Silent Duress Alerts Triggered For This Venue.
+                      </SatinPanel>
+                    ) : (
+                      <div className="space-y-2">
+                        {duressAlerts.slice(0, 6).map((alert) => {
+                          const isOpen = !alert.acknowledged_at;
+                          const clipUrl = typeof alert.nvr_clip_url === 'string' && alert.nvr_clip_url.startsWith('https://')
+                            ? alert.nvr_clip_url
+                            : '';
+                          return (
+                            <SatinPanel key={alert.id} depth="row" className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="space-y-0.5">
+                                <div className="font-bold text-[#F2F7FF]">
+                                  {alert.staff_name || 'Staff Member'} · {String(alert.surface || alert.trigger_surface || 'Station').toUpperCase()}
+                                  {alert.station_id ? ` (${alert.station_id})` : ''}
+                                </div>
+                                <div className="text-[#BDD0E2]">
+                                  {alert.created_at ? new Date(alert.created_at).toLocaleString('en-US') : 'Recorded'}
+                                  {isOpen ? ' · Unacknowledged Critical Alert' : ' · Acknowledged'}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {clipUrl && (
+                                  <a
+                                    href={clipUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#102238] border border-[#0C55C0] text-[#F2F7FF] font-semibold"
+                                  >
+                                    <Video className="w-3.5 h-3.5" />
+                                    NVR T - 30s
+                                  </a>
+                                )}
+                                {isOpen && (
+                                  <SatinButton
+                                    variant="primary"
+                                    size="sm"
+                                    disabled={acknowledgingAlertId === alert.id}
+                                    onClick={() => handleAcknowledgeDuressAlert(alert.id)}
+                                    className="min-h-[44px] px-3 text-xs font-bold"
+                                  >
+                                    {acknowledgingAlertId === alert.id ? 'Saving...' : 'Acknowledge'}
+                                  </SatinButton>
+                                )}
+                              </div>
+                            </SatinPanel>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </SatinPanel>
+
+                  <SatinPanel depth="raised" className="p-4 space-y-3">
+                    <div>
+                      <h2 className="text-base font-bold text-[#F2F7FF] flex items-center gap-2">
+                        <Lock className="w-4 h-4 text-[#0C55C0]" />
+                        Active Cashier Financial Holds ({financialHolds.length})
+                      </h2>
+                      <p className="text-xs text-[#BDD0E2]">
+                        Delinquent Markers, NSF / Returned ACH, And Chargeback Holds Blocking Waitlist, Tournament, And Comp Access.
+                      </p>
+                    </div>
+                    {financialHolds.length === 0 ? (
+                      <SatinPanel depth="inset" className="p-4 text-xs text-[#BDD0E2]">
+                        Zero Active Cashier Financial Holds Blocking Patron Access.
+                      </SatinPanel>
+                    ) : (
+                      <div className="space-y-2">
+                        {financialHolds.slice(0, 8).map((hold) => (
+                          <SatinPanel key={hold.id} depth="row" className="p-3 flex items-center justify-between gap-2 text-xs">
+                            <div>
+                              <div className="font-bold text-[#F2F7FF]">
+                                {String(hold.hold_type || 'financial_hold').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
+                              </div>
+                              <div className="text-[#BDD0E2]">{hold.reason || 'Active Cage Hold'}</div>
+                            </div>
+                            <div className="font-bold text-[#EF4444]">
+                              {fmtUsd(asNumber(hold.amount_cents, 0) / 100)}
+                            </div>
+                          </SatinPanel>
+                        ))}
+                      </div>
+                    )}
+                  </SatinPanel>
+                </div>
+
+                {/* 6. Co-Seating Collusion / Bum-Hunt Graph & ONVIF / NVR T - 30s Surveillance Links */}
+                <SatinPanel depth="raised" className="p-4 space-y-3" data-testid="loss-prevention-collusion-graph">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-bold text-[#F2F7FF] flex items-center gap-2">
+                        <Video className="w-4 h-4 text-[#0C55C0]" />
+                        Co-Seating Collusion &amp; Bum-Hunt Pair Graph ({flaggedPairs.length})
+                      </h2>
+                      <p className="text-xs text-[#BDD0E2]">
+                        Flags Patron Pairs With 4+ Shared Sessions And &gt;= 65% Jaccard Overlap Or Synchronized Departures Within 5 Minutes, Linked To ONVIF / NVR T - 30s Video Clips.
+                      </p>
+                    </div>
+                    <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[#102238] border border-[#1E3A5F] text-[#BDD0E2]">
+                      {collusionGraph?.nvr_configured ? 'NVR Camera Map Active' : 'NVR Camera Map Optional In Settings'}
+                    </span>
+                  </div>
+
+                  {flaggedPairs.length === 0 ? (
+                    <SatinPanel depth="inset" className="p-4 text-xs text-[#BDD0E2]">
+                      Zero Statistically Abnormal Co-Seating Or Bum-Hunt Pair Overlaps Detected Over The Past {days} Days.
+                    </SatinPanel>
+                  ) : (
+                    <div className="space-y-2">
+                      {flaggedPairs.map((pair) => {
+                        const clipUrl = typeof pair.nvr_clip_url === 'string' && pair.nvr_clip_url.startsWith('https://')
+                          ? pair.nvr_clip_url
+                          : '';
+                        const playerAName = pair.player_a?.name || pair.player_a_name || 'Patron A';
+                        const playerBName = pair.player_b?.name || pair.player_b_name || 'Patron B';
+                        const pairKey = pair.pair_key || `${playerAName}::${playerBName}`;
+                        return (
+                          <SatinPanel
+                            key={pairKey}
+                            depth="row"
+                            className="p-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="space-y-0.5">
+                              <div className="font-bold text-[#F2F7FF]">
+                                {playerAName} &amp; {playerBName}
+                                {pair.latest_table_number ? ` · Table ${pair.latest_table_number}` : ''}
+                              </div>
+                              <div className="text-[#BDD0E2]">
+                                Shared Sessions: <strong className="text-[#F2F7FF]">{pair.shared_sessions}</strong>
+                                {' · '}Jaccard Overlap: <strong className="text-[#F2F7FF]">{Math.round(asNumber(pair.jaccard_overlap, 0) * 100)}%</strong>
+                                {' · '}Sync Departures (&lt;= 5m): <strong className="text-[#F2F7FF]">{asNumber(pair.synchronized_departures, 0)}</strong>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`px-2.5 py-1 rounded-full font-bold uppercase ${
+                                  pair.risk_level === 'critical' || pair.risk_level === 'high'
+                                    ? 'bg-[#EF4444]/20 text-[#FCA5A5]'
+                                    : 'bg-[#102238] text-[#F2F7FF]'
+                                }`}
+                              >
+                                {pair.risk_level === 'critical' ? 'Critical Risk' : 'High Risk'}
+                              </span>
+                              {clipUrl && (
+                                <a
+                                  href={clipUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  data-testid="collusion-nvr-clip-link"
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#102238] border border-[#0C55C0] text-[#F2F7FF] font-semibold"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                  Open NVR Clip (T - 30s)
+                                </a>
+                              )}
+                            </div>
+                          </SatinPanel>
+                        );
+                      })}
+                    </div>
+                  )}
+                </SatinPanel>
+
+                {/* 7. Direct Regulatory E-Filing Exports (FinCEN CTR XML 2.0, IRS FIRE Pub. 1220, Form 5754) */}
                 <SatinPanel depth="raised" className="p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -575,7 +809,7 @@ export default function LossPreventionReportPage() {
                   </div>
                 </SatinPanel>
 
-                {/* 6. Confidential FinCEN SAR (Form 111) Vault Link Tile - STRICTLY Owner / Manager / Admin Only */}
+                {/* 8. Confidential FinCEN SAR (Form 111) Vault Link Tile - STRICTLY Owner / Manager / Admin Only */}
                 {['owner', 'manager', 'admin'].includes(staffRole) && (
                   <SatinPanel
                     depth="raised"
@@ -603,7 +837,7 @@ export default function LossPreventionReportPage() {
                   </SatinPanel>
                 )}
 
-                {/* 7. Cage Counterfeit Bill Serial-Prefix & Sister-Club Flash Radar */}
+                {/* 9. Cage Counterfeit Bill Serial-Prefix & Sister-Club Flash Radar */}
                 {(report?.venue_id || venueId) && (
                   <CounterfeitSerialRadarBanner
                     venueId={report?.venue_id || venueId}
@@ -611,7 +845,7 @@ export default function LossPreventionReportPage() {
                   />
                 )}
 
-                {/* 8. Physical Numbered Safe-Deposit & Chip Lockers Dual-Key Custody */}
+                {/* 10. Physical Numbered Safe-Deposit & Chip Lockers Dual-Key Custody */}
                 {(report?.venue_id || venueId) && (
                   <PhysicalSafeLockersPanel venueId={report?.venue_id || venueId} />
                 )}

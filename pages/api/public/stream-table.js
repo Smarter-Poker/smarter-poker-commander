@@ -104,6 +104,34 @@ export function shouldSuppressStreamLiveSeats(stream) {
   return true;
 }
 
+function sanitizeReleasedRfidHands(rows = []) {
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((r) => r && typeof r === 'object')
+    .slice(0, 5)
+    .map((r) => {
+      const rawHole = Array.isArray(r.hole_cards) ? r.hole_cards : [];
+      const holeCards = rawHole.map((seat) => {
+        if (!seat || typeof seat !== 'object') return seat;
+        const { email: _e, phone: _p, member_id: _m, player_id: _pid, ...rest } = seat;
+        return {
+          ...rest,
+          ...(seat.player_name ? { player_name: redactBroadcastName(seat.player_name, 'Player') } : {}),
+        };
+      });
+      return {
+        hand_number: Number(r.hand_number) || 0,
+        hole_cards: holeCards,
+        board_cards: Array.isArray(r.board_cards) ? r.board_cards : [],
+        pot_amount: Number(r.pot_amount) || 0,
+        action_summary: Array.isArray(r.action_summary) ? r.action_summary.slice(0, 50) : [],
+        delay_minutes: Math.max(15, Number(r.delay_minutes) || 15),
+        hand_completed_at: r.hand_completed_at || null,
+        release_not_before: r.release_not_before || null,
+      };
+    });
+}
+
 export function sanitizePublicStreamTablePayload({
   venue,
   table,
@@ -113,6 +141,7 @@ export function sanitizePublicStreamTablePayload({
   dealerName = '',
   clubLogoUrl = null,
   houseRules = [],
+  releasedRfidHands = [],
 } = {}) {
   const maxSeats = Math.max(2, Math.min(12, Math.floor(Number(table?.max_seats) || 9)));
   const delayMinutes = resolveEffectiveStreamDelayMinutes(stream);
@@ -138,6 +167,8 @@ export function sanitizePublicStreamTablePayload({
     logo_url: clubLogoUrl || (venue?.logo_url ? String(venue.logo_url) : null),
   };
 
+  const safeReleasedHands = sanitizeReleasedRfidHands(releasedRfidHands);
+
   return {
     venue: safeVenue,
     table: {
@@ -156,7 +187,9 @@ export function sanitizePublicStreamTablePayload({
       delay_minutes: delayMinutes,
       roster_suppressed_for_delay: suppressLiveSeats,
       overlay_config: sanitizeOverlayConfig(stream?.overlay_config),
+      released_rfid_hands: safeReleasedHands,
     },
+    released_rfid_hands: safeReleasedHands,
   };
 }
 
@@ -329,6 +362,21 @@ export default async function handler(req, res) {
     const rawRulesByTable = settingsRes.data?.desk_customization?.tc_config?.table_house_rules || {};
     const houseRules = rawRulesByTable[String(table.table_number)] || rawRulesByTable[table.table_number] || [];
 
+    // P2-11: Query time-lock released RFID hands EXCLUSIVELY via server-enforced RPC
+    let releasedRfidHands = [];
+    if (typeof supabase.rpc === 'function' && Number.isInteger(Number(venueId)) && Number(venueId) > 0) {
+      try {
+        const rpcRes = await supabase.rpc('commander_read_released_stream_hands', {
+          p_venue_id: Number(venueId),
+          p_table_id: table.id,
+          p_limit: 5,
+        });
+        if (!rpcRes?.error && Array.isArray(rpcRes?.data)) {
+          releasedRfidHands = rpcRes.data;
+        }
+      } catch { /* non-fatal in isolated legacy mocks */ }
+    }
+
     const payload = sanitizePublicStreamTablePayload({
       venue: venueRecord,
       table,
@@ -338,6 +386,7 @@ export default async function handler(req, res) {
       dealerName: activeDealer?.dealer_name || '',
       clubLogoUrl: settingsRes.data?.club_logo_url || null,
       houseRules,
+      releasedRfidHands,
     });
 
     res.setHeader('Cache-Control', 'public, s-maxage=5, stale-while-revalidate=15');

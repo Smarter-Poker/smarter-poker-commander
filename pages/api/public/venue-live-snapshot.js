@@ -40,6 +40,16 @@ function safeNonNegativeInt(val, fallback = 0) {
   return Math.floor(n);
 }
 
+function hasAuthenticatedCallerHeaders(req) {
+  const h = req?.headers || {};
+  return Boolean(
+    h['x-staff-session']
+    || h['x-device-credential']
+    || h.authorization
+    || h.Authorization
+  );
+}
+
 /**
  * Pure telemetry builder for World Hub Poker Near Me live directory cards.
  * Guaranteed zero PII — returns only compact room counts, game summaries,
@@ -150,8 +160,10 @@ export function buildVenueLiveSnapshot({
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
+    res.setHeader('X-RateLimit-Policy', `${LIMITS.read.max};w=${Math.round((LIMITS.read.windowMs || 60000) / 1000)}`);
 
     if (req.method !== 'GET') {
       res.setHeader('Allow', ['GET']);
@@ -261,7 +273,11 @@ export default async function handler(req, res) {
       tournaments: publicTournaments,
     });
 
-    res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+    if (hasAuthenticatedCallerHeaders(req)) {
+      res.setHeader('Cache-Control', 'private, no-store');
+    } else {
+      res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+    }
     return res.status(200).json({
       success: true,
       data: snapshot,

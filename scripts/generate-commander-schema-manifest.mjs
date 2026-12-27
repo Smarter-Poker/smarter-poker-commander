@@ -235,15 +235,50 @@ export function collectReferencedRpcs(rootDir = ROOT) {
   return referenced;
 }
 
+export function parseServiceRoleMigrationRpcs(migrationsDir = join(ROOT, 'supabase', 'migrations')) {
+  if (!migrationsDir || !existsSync(migrationsDir)) return {};
+  const found = {};
+  for (const file of readdirSync(migrationsDir).sort()) {
+    if (!file.endsWith('.sql')) continue;
+    const sql = readFileSync(join(migrationsDir, file), 'utf8').replace(/--[^\n]*/g, '');
+    if (!/\bGRANT\s+EXECUTE\s+ON\s+FUNCTION\b[\s\S]*?\bservice_role\b/i.test(sql)) continue;
+    const granted = new Set();
+    for (const gm of sql.matchAll(/\bGRANT\s+EXECUTE\s+ON\s+FUNCTION\s+([^;]+?)\s+TO\s+([^;]+);/gi)) {
+      if (!/\bservice_role\b/i.test(gm[2])) continue;
+      for (const fn of gm[1].matchAll(/(?:public\.)?"?([a-z_][a-z0-9_]*)"?\s*\(/gi)) {
+        granted.add(fn[1].toLowerCase());
+      }
+    }
+    if (granted.size === 0) continue;
+    for (const fm of sql.matchAll(/\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+public\."?([a-z_][a-z0-9_]*)"?\s*\(([\s\S]*?)\)\s*RETURNS\b/gi)) {
+      const fnName = fm[1].toLowerCase();
+      if (!granted.has(fnName)) continue;
+      const rawArgs = fm[2].trim();
+      const params = new Set(found[fnName]?.params || []);
+      if (rawArgs) {
+        for (const chunk of rawArgs.split(',')) {
+          const cleaned = chunk.trim().replace(/^(?:IN|OUT|INOUT|VARIADIC)\s+/i, '');
+          const pm = cleaned.match(/^"?([a-z_][a-z0-9_]*)"?\s+[a-z_]/i);
+          if (pm) params.add(pm[1]);
+        }
+      }
+      found[fnName] = { params: [...params].sort() };
+    }
+  }
+  return found;
+}
+
 export function buildSchemaManifest({
   schemaTs,
   referencedTables,
   referencedRpcs,
   existingManifest = null,
+  migrationsDir = join(ROOT, 'supabase', 'migrations'),
   generatedAt = new Date().toISOString().slice(0, 10),
 }) {
   const allTables = parsePublicTables(schemaTs);
-  const allFunctions = parsePublicFunctions(schemaTs);
+  const serviceRoleRpcs = parseServiceRoleMigrationRpcs(migrationsDir);
+  const allFunctions = { ...serviceRoleRpcs, ...parsePublicFunctions(schemaTs) };
 
   // Names already listed keep their place so a regeneration shows only what
   // really changed; new names follow in alphabetical order.

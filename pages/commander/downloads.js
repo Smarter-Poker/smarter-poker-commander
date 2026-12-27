@@ -17,6 +17,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import {
   PLATFORMS, RELEASES_PAGE_URL, platformFromUserAgent, isMobileUserAgent,
 } from '../../src/lib/commander/desktopRelease';
+import { probeLanPrintBridge } from '../../src/lib/commander/lanPrintClient';
 import { readJson } from '../../src/lib/commander/apiShape';
 import styles from '../../styles/CommanderDownloads.module.css';
 
@@ -80,6 +81,7 @@ export default function DownloadsPage() {
   const [stale, setStale] = useState(false);
   const [desktopRuntime, setDesktopRuntime] = useState(null);
   const [localBridge, setLocalBridge] = useState(null);
+  const [lanDaemonBridge, setLanDaemonBridge] = useState(null);
   const [copyFeedback, setCopyFeedback] = useState(null);
   const copiedId = copyFeedback?.copied ? copyFeedback.id : '';
 
@@ -111,6 +113,13 @@ export default function DownloadsPage() {
           if (info.version) {
             setDesktopRuntime((prev) => (prev && !prev.version ? { version: info.version } : prev));
           }
+        }
+      })
+      .catch(() => {});
+    probeLanPrintBridge()
+      .then((info) => {
+        if (!cancelled && info?.available) {
+          setLanDaemonBridge(info);
         }
       })
       .catch(() => {});
@@ -525,6 +534,57 @@ export default function DownloadsPage() {
           </section>
 
           {!onMobile && tabletCard}
+
+          <section
+            className={styles.well}
+            aria-label="Universal LAN Ethernet Print Bridge"
+            data-testid="downloads-lan-print-bridge-card"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className={styles.sectionTitle}>LAN Ethernet (:9100) Print &amp; Cash-Drawer Bridge</h2>
+              {lanDaemonBridge?.available && (
+                <span className={`${styles.chip} ${styles.chipLive}`} data-testid="lan-daemon-active-badge">
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                  Bridge Active{lanDaemonBridge.version ? ` (v${lanDaemonBridge.version})` : ''}
+                </span>
+              )}
+            </div>
+            <p className={styles.stationDesc}>
+              Zero-Dependency Node 20+ Companion Daemon (<code className={styles.mono}>localhost:18100</code>) For Direct Ethernet TCP <code className={styles.mono}>:9100</code> ESC/POS Thermal Printing And RJ11 Cash-Drawer Solenoid Kick Pulses From Chrome, Safari, Or Edge.
+            </p>
+            <a
+              href="/downloads/commander-lan-print-bridge.mjs"
+              download="commander-lan-print-bridge.mjs"
+              data-testid="download-lan-print-bridge-mjs"
+              className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-[#0C55C0] text-white font-bold text-sm flex items-center justify-center gap-2"
+            >
+              <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+              Download LAN Print Bridge Script
+            </a>
+            <details className={styles.fold}>
+              <summary>Quick Setup &amp; Pairing Instructions</summary>
+              <div className={styles.foldBody}>
+                <p className="text-[#BDD0E2] text-xs">
+                  1. Save <code className={styles.mono}>commander-lan-print-bridge.mjs</code> On The Cage Or Print-Station Computer And Run With Node 20+.
+                </p>
+                <div className={styles.altRow}>
+                  <code className={styles.mono}>node commander-lan-print-bridge.mjs</code>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => copyText('lan-bridge-cmd', 'node commander-lan-print-bridge.mjs')}
+                    className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1 shrink-0"
+                  >
+                    {copiedId === 'lan-bridge-cmd' ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedId === 'lan-bridge-cmd' ? 'Copied' : 'Copy Command'}
+                  </SatinButton>
+                </div>
+                <p className="text-[#BDD0E2] text-xs">
+                  2. Copy The Generated Pairing Token From <code className={styles.mono}>~/.commander-lan-bridge-token</code> Into Print Station (<code className={styles.mono}>X-Bridge-Token</code>) And Enter Your Printer Private LAN IP Address On Port <code className={styles.mono}>:9100</code>.
+                </p>
+              </div>
+            </details>
+          </section>
           </div>
         </div>
       </main>
