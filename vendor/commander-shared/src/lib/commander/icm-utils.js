@@ -12,7 +12,7 @@
  * remaining prize pool.
  */
 
-const EXACT_MAX = 18;
+export const EXACT_MAX = 18;
 
 /** Round an array of dollar values to cents so the sum matches `target` to the penny. */
 function reconcileToTotal(values, target) {

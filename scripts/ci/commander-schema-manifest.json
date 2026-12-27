@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
-  "generatedAt": "2026-12-26",
+  "generatedAt": "2026-12-27",
   "tableCount": 183,
   "rpcCount": 164,
   "tables": {
@@ -1393,7 +1393,8 @@
       "payment_hold": "boolean",
       "payment_hold_reason": "string | null",
       "signed_waiver_at": "string | null",
-      "signed_waiver_version": "string | null"
+      "signed_waiver_version": "string | null",
+      "preferred_locale": "string"
     },
     "commander_membership_gift_passes": {
       "id": "string",
@@ -2026,7 +2027,12 @@
       "qr_code": "string | null",
       "role": "string",
       "user_id": "string | null",
-      "venue_id": "number | null"
+      "venue_id": "number | null",
+      "dual_rate_floor_cents": "number | null",
+      "duress_pin_hash": "string | null",
+      "hourly_rate_cents": "number | null",
+      "training_certified_at": "string | null",
+      "training_only": "boolean"
     },
     "commander_staff_shifts": {
       "created_at": "string | null",
@@ -2225,7 +2231,14 @@
       "w2g_generated": "boolean | null",
       "withholding_amount": "number | null",
       "withholding_rate": "number | null",
-      "withholding_required": "boolean | null"
+      "withholding_required": "boolean | null",
+      "dual_custody_staff_id": "string | null",
+      "member_id": "string | null",
+      "signature_sha256": "string | null",
+      "signed_at": "string | null",
+      "tin_ciphertext_v1": "string | null",
+      "tin_hmac_sha256": "string | null",
+      "tin_last4": "string | null"
     },
     "commander_time_clock": {
       "break_minutes": "number",
@@ -2584,7 +2597,21 @@
       "rfid_ingest_key_hash": "string | null",
       "rfid_last_heartbeat_at": "string | null",
       "texas_compliance_mode": "boolean",
-      "webpush_first_failover_seconds": "number"
+      "webpush_first_failover_seconds": "number",
+      "audit_anchor_email": "string | null",
+      "bomb_pot_config": "Json",
+      "corporate_event_mode": "Json",
+      "default_player_locale": "string",
+      "jurisdiction_preset": "string",
+      "lan_print_bridge_secret_hash": "string | null",
+      "rathole_hours": "number",
+      "rathole_lock_minutes": "number",
+      "shorthanded_comp_multiplier": "number",
+      "shorthanded_max_seats": "number",
+      "shorthanded_rate_discount_pct": "number",
+      "third_man_walking_limit_minutes": "number",
+      "third_man_walking_meal_minutes": "number",
+      "yield_pricing_rules": "Json"
     },
     "commander_waitlist": {
       "accept_split": "boolean | null",
