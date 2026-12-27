@@ -191,6 +191,7 @@ export default function ExportsHub() {
   const [exportingAccounting, setExportingAccounting] = useState(null);
   const [downloadingSnapshot, setDownloadingSnapshot] = useState(false);
   const [downloadingLeagueAudit, setDownloadingLeagueAudit] = useState(null);
+  const [downloadingRegulatorBinder, setDownloadingRegulatorBinder] = useState(false);
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('Poker Room');
   const [staffRole, setStaffRole] = useState('');
@@ -682,6 +683,36 @@ export default function ExportsHub() {
     }
   };
 
+  const handleDownloadRegulatorBinder = async () => {
+    if (!venueId || downloadingRegulatorBinder) return;
+    setDownloadingRegulatorBinder(true);
+    try {
+      const res = await commanderFetch(
+        `/api/commander/compliance/regulator-audit-binder?venue_id=${encodeURIComponent(venueId)}`
+      );
+      const jsonPayload = await readJson(res);
+      if (!res.ok || apiFailed(res, jsonPayload)) {
+        setMessage({
+          type: 'error',
+          text: extractErrorMsg(jsonPayload, 'Failed To Download Regulator Inspection Binder'),
+        });
+        return;
+      }
+      const dateSlug = businessToday || businessDateKey(new Date(), venueTimeZone);
+      const filename = `regulator_inspection_binder_${venueId}_${dateSlug}_${Date.now()}.json`;
+      triggerTextDownload(
+        filename,
+        JSON.stringify(apiData(jsonPayload), null, 2),
+        'application/json;charset=utf-8;'
+      );
+      setMessage({ type: 'success', text: 'Regulator Inspection Binder Downloaded' });
+    } catch {
+      setMessage({ type: 'error', text: 'Network Error Downloading Regulator Inspection Binder' });
+    } finally {
+      setDownloadingRegulatorBinder(false);
+    }
+  };
+
   const handleDownloadRoomSnapshot = async () => {
     if (!venueId || downloadingSnapshot) return;
     setDownloadingSnapshot(true);
@@ -1114,6 +1145,28 @@ export default function ExportsHub() {
                     >
                       {downloadingLeagueAudit === 'json' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                       JSON
+                    </SatinButton>
+                  </div>
+                </div>
+                <div className={styles.row} data-testid="regulator-audit-binder-card">
+                  <ExportArt art="reports-tax-compliance" small />
+                  <div className="min-w-0">
+                    <p className={styles.rowName}>Regulator Inspection Binder</p>
+                    <p className={styles.rowMeta}>
+                      Close-Day Seals, Jurisdiction Rules, Responsible Gaming, Tax/AML Totals &amp; Prize Conservation (JSON)
+                    </p>
+                  </div>
+                  <div className={styles.rowActions}>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      onClick={handleDownloadRegulatorBinder}
+                      disabled={downloadingRegulatorBinder}
+                      aria-label="Download Regulator Inspection Binder"
+                      className="min-h-[44px] px-4 text-sm font-semibold flex items-center gap-1.5"
+                    >
+                      {downloadingRegulatorBinder ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                      Download Binder
                     </SatinButton>
                   </div>
                 </div>
