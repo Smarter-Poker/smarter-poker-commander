@@ -22,6 +22,7 @@ export default function StaffFlightSimulatorPanel({
   onNotify = null,
 }) {
   const [activeDrillStaff, setActiveDrillStaff] = useState(null);
+  const [rosterOpen, setRosterOpen] = useState(false);
   const [progressData, setProgressData] = useState(null);
   const [loadingProgress, setLoadingProgress] = useState(false);
   const [selectedScenarioCode, setSelectedScenarioCode] = useState('');
@@ -185,22 +186,37 @@ export default function StaffFlightSimulatorPanel({
             </div>
           </div>
 
-          {selfStaffRecord?.id && /^[0-9a-f-]{36}$/i.test(String(selfStaffRecord.id)) && (
-            <SatinButton
-              type="button"
-              variant="secondary"
-              size="sm"
-              data-testid="launch-my-flight-simulator-btn"
-              onClick={() => setActiveDrillStaff(selfStaffRecord)}
-              className="px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <Play className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Launch Flight-Simulator</span>
-            </SatinButton>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {Array.isArray(staffList) && staffList.filter((s) => s && s.is_active !== false).length > 0 && (
+              <SatinButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                aria-expanded={rosterOpen}
+                data-testid="toggle-flight-simulator-roster"
+                onClick={() => setRosterOpen((prev) => !prev)}
+                className="min-h-[44px] px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <span>{rosterOpen ? 'Hide Certification Roster' : 'Certification Roster'}</span>
+              </SatinButton>
+            )}
+            {selfStaffRecord?.id && /^[0-9a-f-]{36}$/i.test(String(selfStaffRecord.id)) && (
+              <SatinButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="launch-my-flight-simulator-btn"
+                onClick={() => setActiveDrillStaff(selfStaffRecord)}
+                className="min-h-[44px] px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Launch Flight-Simulator</span>
+              </SatinButton>
+            )}
+          </div>
         </div>
 
-        {Array.isArray(staffList) && staffList.filter((s) => s.is_active !== false).length > 0 && (
+        {rosterOpen && Array.isArray(staffList) && staffList.filter((s) => s.is_active !== false).length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
             {staffList
               .filter((s) => s && s.is_active !== false)

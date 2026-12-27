@@ -1788,7 +1788,7 @@ export default function MembershipKiosk() {
         data-testid="kiosk-live-announcer"
         className="sr-only"
       >
-        {scanError || (mode === 'success' ? (isNonEnKiosk ? kioskStrings.checkedInSuccess : successMsg) : `${kioskStrings.resetLanguageLabel}: ${kioskLocale.toUpperCase()}`)}
+        {isNonEnKiosk ? kioskLocale.toUpperCase() : ''}
       </div>
       {kioskLocked && unlockPrompt && (
         <div role="dialog" aria-modal="true" aria-label="Unlock Kiosk" className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4">

@@ -3136,9 +3136,11 @@ export default function DealerTablet() {
         broadcastChange('floor_calls');
         setToast({ type: 'success', text: `${label} · ${OPEN_REQUESTS[receipt.status] || receipt.status}` });
       } else {
+        dealerTouchGuardRef.current.reset(`floor-call:${reason}`);
         setToast({ type: 'error', text: wr.error || `${label} Request Failed` });
       }
     } catch {
+      dealerTouchGuardRef.current.reset(`floor-call:${reason}`);
       setToast({ type: 'error', text: 'Network Error - Try Again' });
     } finally {
       requestLocks.current.delete(reason);
@@ -3167,9 +3169,11 @@ export default function DealerTablet() {
       if (res.ok && json?.success !== false) {
         setToast({ type: 'success', text: `Food / Drink Runner Called To Table ${tableNumber}` });
       } else {
+        dealerTouchGuardRef.current.reset('floor-call:food');
         setToast({ type: 'error', text: apiMessage(json, 'Service Request Failed') });
       }
     } catch {
+      dealerTouchGuardRef.current.reset('floor-call:food');
       setToast({ type: 'error', text: 'Network Error - Try Again' });
     } finally {
       setQuickCallBusy('');
@@ -5296,12 +5300,14 @@ export default function DealerTablet() {
                 });
                 const json = await readJson(res);
                 if (!res.ok || json?.success === false) {
+                  dealerTouchGuardRef.current.reset('hand-count:increment');
                   setHandCount(h => Math.max(0, h - 1));
                   setToast({ type: 'error', text: apiMessage(json, 'Action Failed: Hand Count. Please Try Again.') });
                   return;
                 }
                 if (typeof json?.hands_dealt === 'number') setHandCount(json.hands_dealt);
               } catch (err) {
+                dealerTouchGuardRef.current.reset('hand-count:increment');
                 console.warn('Hand count error:', err);
                 setHandCount(h => Math.max(0, h - 1));
                 setToast({ type: 'error', text: 'Action Failed: Hand Count. Please Try Again.' });
@@ -5420,11 +5426,12 @@ export default function DealerTablet() {
                 });
                 const json = await readJson(res);
                 if (!res.ok || json?.success === false) {
+                  dealerTouchGuardRef.current.reset('hand-count:reset');
                   setToast({ type: 'error', text: apiMessage(json, 'Action Failed: Hand Reset. Please Try Again.') });
                   return;
                 }
                 setHandCount(0);
-              } catch (err) { console.warn('Hand reset error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Reset. Please Try Again.' }); }
+              } catch (err) { dealerTouchGuardRef.current.reset('hand-count:reset'); console.warn('Hand reset error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Reset. Please Try Again.' }); }
             }} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium flex items-center justify-center gap-1 active:bg-[#1B3753]"><RotateCcw className="w-3.5 h-3.5" /> Reset</SatinButton>
             {!tournamentMode && displayPlayers.some((player) => player.has_time_clock === true) && (
             <SatinButton data-tablet-action="time-collect" variant="secondary" style={{ minHeight: DEALER_THUMB_TARGET_MIN_PX }} onClick={() => sendQuickFloorCall('time_collection')} disabled={quickCallBusy !== ''}
