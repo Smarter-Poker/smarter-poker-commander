@@ -439,6 +439,9 @@ describe('Phase 4 Lane B - Floor Pit Integrity, Tablets, Dealers, Yield & 5-Loca
       expect(compSrc, kioskComp).toContain('locale');
       expect(compSrc, kioskComp).not.toMatch(/<button\b/);
     }
+    expect(readSrc('src/components/commander/kiosk/KioskSelfSignup.jsx')).toContain(
+      "safeLocale === 'en' ? 'Mobile Phone' : t(safeLocale, 'mobilePhone', 'Mobile Phone')",
+    );
 
     // Empirical Bayesian ~X-Y min ETA band
     const eta = computeWaitlistEta({

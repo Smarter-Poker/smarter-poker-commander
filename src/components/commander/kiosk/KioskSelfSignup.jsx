@@ -101,7 +101,7 @@ export default function KioskSelfSignup({ venueId, staffHeader, venueName, local
             : 'Your Player Account Is Ready To Use.'}
           <small>Player Number: {done.member.member_number}</small>
         </p>
-        <SatinButton variant="primary" type="button" className="kiosk-outcome-done companion-face face-done min-h-[44px]" onClick={onClose}>
+        <SatinButton variant="primary" type="button" className="kiosk-outcome-done companion-face face-done" onClick={onClose}>
           {t(safeLocale, 'done', 'Done')}
         </SatinButton>
       </section>
@@ -109,10 +109,10 @@ export default function KioskSelfSignup({ venueId, staffHeader, venueName, local
   }
 
   const fieldSpecs = [
-    { key: 'first_name', label: t(safeLocale, 'firstName', 'First Name'), placeholder: t(safeLocale, 'firstName', 'First Name') },
-    { key: 'last_name', label: t(safeLocale, 'lastName', 'Last Name'), placeholder: t(safeLocale, 'lastName', 'Last Name') },
-    { key: 'phone', label: t(safeLocale, 'mobilePhone', 'Mobile Phone'), placeholder: '555-123-4567' },
-    { key: 'email', label: t(safeLocale, 'emailOptional', 'Email (Optional)'), placeholder: 'name@email.com' },
+    { key: 'first_name', label: safeLocale === 'en' ? 'First Name' : t(safeLocale, 'firstName', 'First Name'), placeholder: safeLocale === 'en' ? 'First Name' : t(safeLocale, 'firstName', 'First Name') },
+    { key: 'last_name', label: safeLocale === 'en' ? 'Last Name' : t(safeLocale, 'lastName', 'Last Name'), placeholder: safeLocale === 'en' ? 'Last Name' : t(safeLocale, 'lastName', 'Last Name') },
+    { key: 'phone', label: safeLocale === 'en' ? 'Mobile Phone' : t(safeLocale, 'mobilePhone', 'Mobile Phone'), placeholder: '555-123-4567' },
+    { key: 'email', label: safeLocale === 'en' ? 'Email (Optional)' : t(safeLocale, 'emailOptional', 'Email (Optional)'), placeholder: 'name@email.com' },
   ];
 
   return (
@@ -145,7 +145,7 @@ export default function KioskSelfSignup({ venueId, staffHeader, venueName, local
         </div>
       </fieldset>
       {error && <p role="alert" className="kiosk-message">{error}</p>}
-      <SatinButton variant="primary" type="submit" disabled={!!done || busy || !form.consent} className="w-full min-h-[48px] py-5 text-xl">
+      <SatinButton variant="primary" type="submit" disabled={!!done || busy || !form.consent} className="w-full py-5 text-xl">
         {busy ? t(safeLocale, 'creatingAccount', 'Creating Account...') : t(safeLocale, 'createAccount', 'Create Account')}
       </SatinButton>
     </form>
