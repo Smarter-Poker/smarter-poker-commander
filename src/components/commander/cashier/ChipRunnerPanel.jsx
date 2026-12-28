@@ -12,10 +12,10 @@ import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/ap
 import { SatinButton } from '../shared/Satin';
 
 const STATUS_BADGES = {
-  requested: 'bg-amber-500/20 text-amber-200 border-amber-400/40',
-  picked_up: 'bg-sky-500/20 text-sky-200 border-sky-400/40',
-  cage_filled: 'bg-indigo-500/20 text-indigo-200 border-indigo-400/40',
-  delivered: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40',
+  requested: 'bg-[#132A42] text-[#F2F7FF] border-[#445E77]',
+  picked_up: 'bg-[#1054AE]/25 text-[#F2F7FF] border-[#1054AE]',
+  cage_filled: 'bg-[#1054AE]/40 text-[#F2F7FF] border-[#445E77]',
+  delivered: 'bg-[#0F2236] text-[#F2F7FF] border-[#445E77]',
   cancelled: 'bg-red-500/20 text-red-200 border-red-400/40',
 };
 
@@ -116,13 +116,13 @@ export default function ChipRunnerPanel({ venueId }) {
   }
 
   return (
-    <div className="rounded-xl border border-white/10 bg-[#0F172A]/80 p-4 space-y-4 text-sm text-[#E2E8F0]">
+    <div className="rounded-xl border border-[#445E77] bg-[#0A1829] p-4 space-y-4 text-sm text-[#F2F7FF]">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <Coins className="w-4 h-4 text-amber-300" />
+          <Coins className="w-4 h-4 text-[#F2F7FF]" />
           <h3 className="font-bold text-white">Chip-Runner Custody Pipeline</h3>
         </div>
-        <SatinButton variant="secondary" onClick={loadTickets} disabled={loading}>
+        <SatinButton variant="secondary" onClick={loadTickets} disabled={loading} className="px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5">
           {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
           Refresh
         </SatinButton>
@@ -136,7 +136,7 @@ export default function ChipRunnerPanel({ venueId }) {
           value={tableNumber}
           onChange={(e) => setTableNumber(e.target.value)}
           required
-          className="rounded bg-[#1E293B] border border-white/15 px-3 py-2 text-white"
+          className="rounded bg-[#132A42] border border-[#445E77] px-3 py-2 text-white"
         />
         <input
           type="number"
@@ -146,7 +146,7 @@ export default function ChipRunnerPanel({ venueId }) {
           value={seatNumber}
           onChange={(e) => setSeatNumber(e.target.value)}
           required
-          className="rounded bg-[#1E293B] border border-white/15 px-3 py-2 text-white"
+          className="rounded bg-[#132A42] border border-[#445E77] px-3 py-2 text-white"
         />
         <input
           type="number"
@@ -156,9 +156,9 @@ export default function ChipRunnerPanel({ venueId }) {
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           required
-          className="rounded bg-[#1E293B] border border-white/15 px-3 py-2 text-white"
+          className="rounded bg-[#132A42] border border-[#445E77] px-3 py-2 text-white"
         />
-        <SatinButton type="submit" variant="primary">
+        <SatinButton type="submit" variant="primary" className="px-3 py-2 text-xs font-semibold">
           Request Runner
         </SatinButton>
       </form>
@@ -169,14 +169,14 @@ export default function ChipRunnerPanel({ venueId }) {
           placeholder="Runner PIN (For Pickup)"
           value={runnerPin}
           onChange={(e) => setRunnerPin(e.target.value)}
-          className="rounded bg-[#1E293B] border border-white/15 px-3 py-1.5 text-xs text-white"
+          className="rounded bg-[#132A42] border border-[#445E77] px-3 py-1.5 text-xs text-white"
         />
         <input
           type="text"
           placeholder="Cage Cash Tx ID (For Fill)"
           value={cashTxId}
           onChange={(e) => setCashTxId(e.target.value)}
-          className="rounded bg-[#1E293B] border border-white/15 px-3 py-1.5 text-xs text-white"
+          className="rounded bg-[#132A42] border border-[#445E77] px-3 py-1.5 text-xs text-white"
         />
       </div>
 
@@ -192,7 +192,7 @@ export default function ChipRunnerPanel({ venueId }) {
           <div key={t.id} className="rounded-lg border border-white/10 bg-white/5 p-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="font-semibold text-white">
-                Table {t.table_number} / Seat {t.seat_number} — ${Number(t.amount || 0).toLocaleString()}
+                Table {t.table_number} / Seat {t.seat_number} - ${Number(t.amount || 0).toLocaleString()}
               </div>
               <span className={`inline-block mt-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase ${STATUS_BADGES[t.status] || 'bg-white/10 text-white'}`}>
                 {String(t.status || '').replace(/_/g, ' ')}
@@ -205,6 +205,7 @@ export default function ChipRunnerPanel({ venueId }) {
                     variant="secondary"
                     disabled={busyId === t.id}
                     onClick={() => advanceTicket(t.id, 'picked_up', { runner_pin: runnerPin })}
+                    className="px-3 py-1.5 text-xs font-semibold"
                   >
                     Mark Picked Up
                   </SatinButton>
@@ -212,6 +213,7 @@ export default function ChipRunnerPanel({ venueId }) {
                     variant="secondary"
                     disabled={busyId === t.id}
                     onClick={() => advanceTicket(t.id, 'cancelled', { cancel_reason: 'Cancelled By Staff' })}
+                    className="px-3 py-1.5 text-xs font-semibold flex items-center gap-1"
                   >
                     <XCircle className="w-3.5 h-3.5" /> Cancel
                   </SatinButton>
@@ -222,6 +224,7 @@ export default function ChipRunnerPanel({ venueId }) {
                   variant="primary"
                   disabled={busyId === t.id}
                   onClick={() => advanceTicket(t.id, 'cage_filled', { cash_transaction_id: cashTxId })}
+                  className="px-3 py-1.5 text-xs font-semibold"
                 >
                   Record Cage Fill
                 </SatinButton>
@@ -231,6 +234,7 @@ export default function ChipRunnerPanel({ venueId }) {
                   variant="primary"
                   disabled={busyId === t.id}
                   onClick={() => advanceTicket(t.id, 'delivered')}
+                  className="px-3 py-1.5 text-xs font-semibold flex items-center gap-1"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" /> Confirm Delivered
                 </SatinButton>

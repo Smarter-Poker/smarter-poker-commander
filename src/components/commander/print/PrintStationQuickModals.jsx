@@ -4,7 +4,7 @@
  * and IRS Form W-2G Tax Receipt quick-printing from `/commander/print-station`.
  */
 import { Loader2, X } from 'lucide-react';
-import { SatinButton } from '../shared/Satin';
+import { SatinButton, SatinDialog } from '../shared/Satin';
 
 export default function PrintStationQuickModals({
   quickModal,
@@ -22,12 +22,14 @@ export default function PrintStationQuickModals({
 }) {
   if (quickModal === 'cash_seat') {
     return (
-      <div role="dialog" aria-modal="true" className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setQuickModal(null)}>
-        <form
-          onSubmit={handlePrintCashSeat}
-          onClick={(e) => e.stopPropagation()}
-          className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md p-5 space-y-3"
-        >
+      <SatinDialog
+        id="print-station-cash-seat"
+        open={true}
+        onDismiss={() => setQuickModal(null)}
+        label="Print Cash Game Seat Slip"
+        sheetClassName="w-full max-w-md p-5 space-y-3"
+      >
+        <form onSubmit={handlePrintCashSeat} className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-white">Print Cash Game Seat Slip</h2>
             <button type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="text-[#BDD0E2] min-w-[44px] min-h-[44px] flex items-center justify-center">
@@ -100,17 +102,20 @@ export default function PrintStationQuickModals({
             Print 80mm Cash Seat Receipt
           </SatinButton>
         </form>
-      </div>
+      </SatinDialog>
     );
   }
 
   if (quickModal === 'member_card') {
     return (
-      <div role="dialog" aria-modal="true" className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setQuickModal(null)}>
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md p-5 space-y-3 max-h-[85vh] flex flex-col"
-        >
+      <SatinDialog
+        id="print-station-member-card"
+        open={true}
+        onDismiss={() => setQuickModal(null)}
+        label="Print Member Club Card With QR"
+        sheetClassName="w-full max-w-md p-5 space-y-3 max-h-[85vh] flex flex-col"
+      >
+        <div className="space-y-3 flex flex-col flex-1 min-h-0">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-white">Print Member Club Card With QR</h2>
             <button type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="text-[#BDD0E2] min-w-[44px] min-h-[44px] flex items-center justify-center">
@@ -148,17 +153,20 @@ export default function PrintStationQuickModals({
             )}
           </div>
         </div>
-      </div>
+      </SatinDialog>
     );
   }
 
   if (quickModal === 'w2g') {
     return (
-      <div role="dialog" aria-modal="true" className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setQuickModal(null)}>
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md p-5 space-y-3 max-h-[85vh] flex flex-col"
-        >
+      <SatinDialog
+        id="print-station-w2g"
+        open={true}
+        onDismiss={() => setQuickModal(null)}
+        label="Print IRS Form W-2G Tax Receipt"
+        sheetClassName="w-full max-w-md p-5 space-y-3 max-h-[85vh] flex flex-col"
+      >
+        <div className="space-y-3 flex flex-col flex-1 min-h-0">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-white">Print IRS Form W-2G Tax Receipt</h2>
             <button type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="text-[#BDD0E2] min-w-[44px] min-h-[44px] flex items-center justify-center">
@@ -191,7 +199,7 @@ export default function PrintStationQuickModals({
             )}
           </div>
         </div>
-      </div>
+      </SatinDialog>
     );
   }
 

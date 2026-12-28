@@ -19,6 +19,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { logAudit } from '../../../src/lib/commander/audit';
 
 let _supabase = null;
 function getSupabase() {
@@ -104,12 +105,12 @@ export default async function handler(req, res) {
           .select('id, membership_status, membership_active')
           .eq('venue_id', venueId)
           .eq('membership_active', true)
-          .limit(5000),
+          .limit(1000),
       ),
       safeQueryRows(() =>
         sb
           .from('commander_table_sessions')
-          .select('id, table_number, seat_number, member_id, player_name, status, started_at, time_remaining_minutes')
+          .select('id, table_number, seat_number, member_id, player_name, status, started_at, time_allocated_minutes, duration_minutes')
           .eq('venue_id', venueId)
           .in('status', ['active', 'paused', 'meal_break'])
           .limit(500),
@@ -126,31 +127,37 @@ export default async function handler(req, res) {
       safeQueryRows(() =>
         sb
           .from('commander_tournaments')
-          .select('id, name, status, buyin_amount, current_level, players_remaining, entries_count, starts_at')
+          .select('id, name, status, buyin_amount, current_level, players_remaining, current_entries, scheduled_start')
           .eq('venue_id', venueId)
-          .in('status', ['registering', 'running', 'paused', 'break'])
+          .in('status', ['registration', 'running', 'paused', 'final_table'])
           .limit(100),
       ),
       safeQueryRows(() =>
         sb
-          .from('commander_escrow_accounts')
-          .select('id, member_id, player_name, account_type, balance_cents, status')
+          .from('commander_unclaimed_prize_escrow')
+          .select('id, member_id, player_name, amount_dollars, status')
           .eq('venue_id', venueId)
-          .eq('status', 'open')
+          .eq('status', 'escrowed')
           .limit(500),
       ),
       safeQueryRows(() =>
         sb
           .from('commander_player_boxes')
-          .select('id, box_number, member_id, player_name, balance_cents, status')
+          .select('id, box_number, member_id, holder_name, deposit_balance_cents, status')
           .eq('venue_id', venueId)
           .eq('status', 'open')
           .limit(500),
       ),
     ]);
 
-    const totalEscrowCents = escrowLiabilities.reduce((sum, r) => sum + (Number(r.balance_cents) || 0), 0);
-    const totalBoxCents = playerBoxes.reduce((sum, r) => sum + (Number(r.balance_cents) || 0), 0);
+    const totalEscrowCents = escrowLiabilities.reduce(
+      (sum, r) => sum + Math.round((Number(r.amount_dollars) || 0) * 100),
+      0,
+    );
+    const totalBoxCents = playerBoxes.reduce(
+      (sum, r) => sum + (Number(r.deposit_balance_cents) || 0),
+      0,
+    );
 
     const snapshotPayload = {
       schema: 'commander.room_dr_snapshot.v1',
@@ -180,19 +187,27 @@ export default async function handler(req, res) {
 
     const manifestSha256 = computeRoomSnapshotManifestSha256(snapshotPayload);
 
-    // Best-effort archive record in `commander_room_snapshots`
+    // Best-effort audit log of DR snapshot generation
     try {
-      await sb.from('commander_room_snapshots').insert({
-        id: snapshotPayload.snapshot_id,
-        venue_id: venueId,
-        generated_at: generatedAt,
-        generated_by_staff_id: staff.id || null,
-        manifest_sha256: manifestSha256,
-        counts: snapshotPayload.counts,
-        combined_liability_cents: snapshotPayload.liabilities.combined_total_cents,
+      await logAudit({
+        venueId,
+        staffId: staff.id || null,
+        actorType: 'staff',
+        action: 'room_dr_snapshot_generated',
+        actionCategory: 'compliance',
+        targetType: 'venue',
+        targetId: String(venueId),
+        metadata: {
+          snapshot_id: snapshotPayload.snapshot_id,
+          generated_at: generatedAt,
+          manifest_sha256: manifestSha256,
+          counts: snapshotPayload.counts,
+          combined_liability_cents: snapshotPayload.liabilities.combined_total_cents,
+        },
+        req,
       });
     } catch {
-      // Archival table is optional in older test harnesses; signed bundle is still returned
+      // Audit logging is non-fatal; signed bundle is still returned
     }
 
     return res.status(200).json({

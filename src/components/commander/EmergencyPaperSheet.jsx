@@ -33,7 +33,7 @@ export default function EmergencyPaperSheet({
     loadEmergencySnapshot(venueId).then((cached) => {
       if (active && cached?.snapshot) {
         setBundle(asObject(cached.snapshot));
-        setStatusMsg(`Loaded offline cached snapshot from ${cached.cached_at}`);
+        setStatusMsg(`Loaded Offline Cached Snapshot From ${cached.cached_at}`);
       }
     });
     return () => { active = false; };
@@ -51,16 +51,16 @@ export default function EmergencyPaperSheet({
       });
       const json = await response.json();
       if (!response.ok || json?.success === false) {
-        throw new Error('Snapshot request failed');
+        throw new Error('Snapshot Request Failed');
       }
       const nextBundle = apiData(json);
       setBundle(nextBundle);
       if (venueId) {
         await saveEmergencySnapshot(venueId, nextBundle);
       }
-      setStatusMsg('Live DR snapshot captured and cached locally for offline print.');
+      setStatusMsg('Live DR Snapshot Captured And Cached Locally For Offline Print.');
     } catch {
-      setStatusMsg('Live snapshot unavailable; showing cached offline floor sheet if present.');
+      setStatusMsg('Live Snapshot Unavailable; Showing Cached Offline Floor Sheet If Present.');
     } finally {
       setLoading(false);
     }
@@ -99,7 +99,7 @@ export default function EmergencyPaperSheet({
         <div>
           <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>Emergency Paper Floor Sheet (DR Snapshot)</h2>
           <div style={{ fontSize: '12px', color: '#4b5563' }}>
-            Generated: {snapshot.generated_at || 'Not captured yet'}
+            Generated: {snapshot.generated_at || 'Not Captured Yet'}
             {integrity.manifest_sha256 ? ` | SHA-256: ${String(integrity.manifest_sha256).slice(0, 16)}...` : ''}
           </div>
         </div>

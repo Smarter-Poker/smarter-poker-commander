@@ -19,7 +19,9 @@ import {
 
 const ROOT = join(__dirname, '..', '..');
 
-export const POKER_VENUES_COLUMNS = POKER_VENUES_COLUMN_SET;
+// Live columns the shared contract does not name yet. commander-shared is
+// changed upstream first (CLAUDE.md 3.5); drop an entry once it lands there.
+export const POKER_VENUES_COLUMNS = new Set([...POKER_VENUES_COLUMN_SET, 'is_sandbox']);
 
 function stripComments(src) {
   return src

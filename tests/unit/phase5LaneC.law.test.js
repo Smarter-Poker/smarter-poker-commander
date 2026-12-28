@@ -599,7 +599,7 @@ describe('LAW-RC52 (P5-19): Outbound partner webhooks SSRF guard, HMAC signing, 
     harness.reset({
       commander_staff: [OWNER, FLOOR],
       commander_partner_webhooks: [],
-      commander_partner_webhook_deliveries: [],
+      commander_webhook_deliveries: [],
     });
 
     // Floor forbidden
@@ -616,7 +616,7 @@ describe('LAW-RC52 (P5-19): Outbound partner webhooks SSRF guard, HMAC signing, 
     const ssrfRes = await call(adminWebhooksHandler, {
       method: 'POST',
       headers: ownerHdrs,
-      body: { venue_id: VENUE, name: 'Bad', target_url: 'https://169.254.169.254/meta' },
+      body: { venue_id: VENUE, name: 'Bad', endpoint_url: 'https://169.254.169.254/meta' },
     });
     expect(ssrfRes.statusCode).toBe(400);
 
@@ -624,24 +624,25 @@ describe('LAW-RC52 (P5-19): Outbound partner webhooks SSRF guard, HMAC signing, 
     const createRes = await call(adminWebhooksHandler, {
       method: 'POST',
       headers: ownerHdrs,
-      body: { venue_id: VENUE, name: 'Partner Feed', target_url: 'https://hooks.partner.example.com/events' },
+      body: { venue_id: VENUE, name: 'Partner Feed', endpoint_url: 'https://hooks.partner.example.com/events' },
     });
     expect(createRes.statusCode).toBe(201);
     expect(createRes.body.data.signing_secret).toMatch(/^whsec_/);
     const createdId = createRes.body.data.webhook.id;
 
-    // GET never leaks secret_ciphertext or signing_secret
+    // GET never leaks signing_secret_encrypted or signing_secret
     const listRes = await call(adminWebhooksHandler, {
       method: 'GET',
       headers: ownerHdrs,
       query: { venue_id: String(VENUE) },
     });
     expect(listRes.statusCode).toBe(200);
+    expect(listRes.body.data.webhooks[0].signing_secret_encrypted).toBeUndefined();
     expect(listRes.body.data.webhooks[0].secret_ciphertext).toBeUndefined();
     expect(listRes.body.data.webhooks[0].signing_secret).toBeUndefined();
 
     // Seed dead-letter delivery & replay it
-    await harness.client().from('commander_partner_webhook_deliveries').insert({
+    await harness.client().from('commander_webhook_deliveries').insert({
       id: 'dl-1',
       venue_id: VENUE,
       webhook_id: createdId,
@@ -671,9 +672,8 @@ describe('LAW-RC53 (P5-20): One-click room DR snapshot and offline emergency pap
       commander_table_sessions: [{ id: 's1', venue_id: VENUE, table_number: 3, seat_number: 5, player_name: 'Pat', status: 'active' }],
       commander_waitlist: [{ id: 'w1', venue_id: VENUE, player_name: 'Kim', game_type: 'nlh', stakes: '1/3', position: 1, status: 'waiting' }],
       commander_tournaments: [{ id: 't1', venue_id: VENUE, name: 'Nightly Turbo', status: 'running', current_level: 2 }],
-      commander_escrow_accounts: [{ id: 'e1', venue_id: VENUE, player_name: 'Pat', balance_cents: 50000, status: 'open' }],
-      commander_player_boxes: [{ id: 'b1', venue_id: VENUE, box_number: '12', player_name: 'Kim', balance_cents: 25000, status: 'open' }],
-      commander_room_snapshots: [],
+      commander_unclaimed_prize_escrow: [{ id: 'e1', venue_id: VENUE, player_name: 'Pat', amount_dollars: 500, status: 'escrowed' }],
+      commander_player_boxes: [{ id: 'b1', venue_id: VENUE, box_number: '12', holder_name: 'Kim', deposit_balance_cents: 25000, status: 'open' }],
     });
 
     // Floor blocked

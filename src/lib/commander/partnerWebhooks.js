@@ -108,20 +108,20 @@ export function validateWebhookUrl(rawUrl) {
   try {
     parsed = new URL(input);
   } catch {
-    return { valid: false, code: 'INVALID_URL', error: 'Malformed webhook URL' };
+    return { valid: false, code: 'INVALID_URL', error: 'Malformed Webhook URL' };
   }
 
   if (parsed.protocol !== 'https:') {
-    return { valid: false, code: 'HTTPS_REQUIRED', error: 'Webhook URL must use https://' };
+    return { valid: false, code: 'HTTPS_REQUIRED', error: 'Webhook URL Must Use https://' };
   }
 
   if (parsed.username || parsed.password) {
-    return { valid: false, code: 'CREDENTIALS_IN_URL', error: 'Webhook URL must not embed credentials' };
+    return { valid: false, code: 'CREDENTIALS_IN_URL', error: 'Webhook URL Must Not Embed Credentials' };
   }
 
   const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
   if (!hostname) {
-    return { valid: false, code: 'INVALID_HOST', error: 'Webhook URL hostname is missing' };
+    return { valid: false, code: 'INVALID_HOST', error: 'Webhook URL Hostname Is Missing' };
   }
 
   if (
@@ -132,27 +132,27 @@ export function validateWebhookUrl(rawUrl) {
     || hostname.endsWith('.localdomain')
     || hostname === '0.0.0.0'
   ) {
-    return { valid: false, code: 'SSRF_BLOCKED_HOST', error: 'Local and internal hostnames are forbidden' };
+    return { valid: false, code: 'SSRF_BLOCKED_HOST', error: 'Local And Internal Hostnames Are Forbidden' };
   }
 
   // Reject pure-integer or hex/octal obfuscated IPv4 hostnames (e.g., 2130706433, 0x7f000001)
   if (/^(0x[0-9a-f]+|\d+)$/i.test(hostname)) {
-    return { valid: false, code: 'SSRF_BLOCKED_IP', error: 'Numeric IP obfuscation is forbidden' };
+    return { valid: false, code: 'SSRF_BLOCKED_IP', error: 'Numeric IP Obfuscation Is Forbidden' };
   }
 
   const bareHost = hostname.replace(/^\[|\]$/g, '');
   const ipVersion = net.isIP(bareHost);
   if (ipVersion === 4) {
     if (isPrivateOrReservedIpv4(bareHost)) {
-      return { valid: false, code: 'SSRF_BLOCKED_PRIVATE_IPV4', error: 'Private, loopback, or link-local IPv4 addresses are forbidden' };
+      return { valid: false, code: 'SSRF_BLOCKED_PRIVATE_IPV4', error: 'Private, Loopback, Or Link-Local IPv4 Addresses Are Forbidden' };
     }
   } else if (ipVersion === 6) {
     if (isPrivateOrReservedIpv6(bareHost)) {
-      return { valid: false, code: 'SSRF_BLOCKED_PRIVATE_IPV6', error: 'Private, loopback, ULA, or link-local IPv6 addresses are forbidden' };
+      return { valid: false, code: 'SSRF_BLOCKED_PRIVATE_IPV6', error: 'Private, Loopback, ULA, Or Link-Local IPv6 Addresses Are Forbidden' };
     }
   } else if (!hostname.includes('.')) {
     // Reject single-label intranet hostnames (e.g., https://redis/hook)
-    return { valid: false, code: 'SSRF_BLOCKED_HOST', error: 'Webhook URL must use a public fully qualified domain name' };
+    return { valid: false, code: 'SSRF_BLOCKED_HOST', error: 'Webhook URL Must Use A Public Fully Qualified Domain Name' };
   }
 
   return { valid: true, normalizedUrl: parsed.toString() };
@@ -164,11 +164,11 @@ export function validateWebhookUrl(rawUrl) {
 export function signWebhookPayload(secret, timestampSec, bodyString) {
   const key = String(secret || '');
   if (!key) {
-    throw new PartnerWebhookError('SIGNING_SECRET_REQUIRED', 'Webhook signing secret is required');
+    throw new PartnerWebhookError('SIGNING_SECRET_REQUIRED', 'Webhook Signing Secret Is Required');
   }
   const ts = Math.floor(Number(timestampSec));
   if (!Number.isFinite(ts) || ts <= 0) {
-    throw new PartnerWebhookError('INVALID_TIMESTAMP', 'Valid Unix timestamp in seconds is required');
+    throw new PartnerWebhookError('INVALID_TIMESTAMP', 'Valid Unix Timestamp In Seconds Is Required');
   }
   const payload = typeof bodyString === 'string' ? bodyString : JSON.stringify(bodyString ?? {});
   const digest = crypto
@@ -284,7 +284,7 @@ export function encryptWebhookSecret(plaintextSecret, binding, env = process.env
   }
   const secret = String(plaintextSecret || '');
   if (!secret) {
-    throw new PartnerWebhookError('SIGNING_SECRET_REQUIRED', 'Plaintext secret is required');
+    throw new PartnerWebhookError('SIGNING_SECRET_REQUIRED', 'Plaintext Secret Is Required');
   }
   const subkey = deriveWebhookSubkey(rawKey);
   const iv = crypto.randomBytes(12);
@@ -310,17 +310,17 @@ export function decryptWebhookSecret(ciphertext, binding, env = process.env) {
   }
   const raw = String(ciphertext || '');
   if (!raw.startsWith('v1:')) {
-    throw new PartnerWebhookError('SECRET_UNREADABLE', 'Unsupported webhook secret ciphertext format');
+    throw new PartnerWebhookError('SECRET_UNREADABLE', 'Unsupported Webhook Secret Ciphertext Format');
   }
   const parts = raw.slice(3).split('.');
   if (parts.length !== 3) {
-    throw new PartnerWebhookError('SECRET_UNREADABLE', 'Malformed webhook secret ciphertext');
+    throw new PartnerWebhookError('SECRET_UNREADABLE', 'Malformed Webhook Secret Ciphertext');
   }
   const iv = Buffer.from(parts[0], 'base64url');
   const body = Buffer.from(parts[1], 'base64url');
   const tag = Buffer.from(parts[2], 'base64url');
   if (iv.length !== 12 || tag.length !== 16) {
-    throw new PartnerWebhookError('SECRET_UNREADABLE', 'Invalid webhook secret envelope');
+    throw new PartnerWebhookError('SECRET_UNREADABLE', 'Invalid Webhook Secret Envelope');
   }
 
   const aad = buildWebhookAad(binding);
@@ -335,7 +335,7 @@ export function decryptWebhookSecret(ciphertext, binding, env = process.env) {
       // Try next key in rotation ring
     }
   }
-  throw new PartnerWebhookError('SECRET_UNREADABLE', 'Webhook secret could not be decrypted');
+  throw new PartnerWebhookError('SECRET_UNREADABLE', 'Webhook Secret Could Not Be Decrypted');
 }
 
 /**
@@ -345,6 +345,7 @@ export function sanitizeWebhookRow(row) {
   if (!row || typeof row !== 'object') return null;
   const {
     secret_ciphertext: _ct,
+    signing_secret_encrypted: _sse,
     signing_secret: _ss,
     secret: _s,
     ...safe

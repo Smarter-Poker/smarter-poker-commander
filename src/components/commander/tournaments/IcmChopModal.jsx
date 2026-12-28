@@ -161,10 +161,10 @@ export function IcmChopModal({
       id="tournaments-icm-chop-modal"
       open={Boolean(open)}
       onClose={onClose}
-      title={`ICM Chop Calculator — ${tournamentName}`}
+      title={`ICM Chop Calculator - ${tournamentName}`}
       maxWidth="max-w-3xl"
     >
-      <div className="space-y-4 text-sm text-[#E2E8F0]">
+      <div className="space-y-4 text-sm text-[#F2F7FF]">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="rounded-lg border border-white/10 bg-white/5 p-3">
             <div className="text-xs text-[#9FB3C8]">Entered Chips</div>
@@ -173,7 +173,7 @@ export function IcmChopModal({
           <div className="rounded-lg border border-white/10 bg-white/5 p-3">
             <div className="text-xs text-[#9FB3C8]">Expected Chips In Play</div>
             <div className="text-lg font-bold text-white">
-              {expectedTotalChips > 0 ? Math.round(expectedTotalChips).toLocaleString() : '—'}
+              {expectedTotalChips > 0 ? Math.round(expectedTotalChips).toLocaleString() : '-'}
             </div>
           </div>
           <div className="rounded-lg border border-white/10 bg-white/5 p-3">
@@ -187,15 +187,15 @@ export function IcmChopModal({
               step="1"
               value={saveForFirst}
               onChange={(e) => setSaveForFirst(e.target.value)}
-              className="w-full rounded bg-[#0F172A] border border-white/15 px-2.5 py-1.5 text-white font-semibold"
+              className="w-full rounded bg-[#0A1829] border border-[#445E77] px-2.5 py-1.5 text-white font-semibold"
             />
           </div>
         </div>
 
         {chipCheck.requiresTdOverride ? (
-          <div className="rounded-lg border border-amber-400/40 bg-amber-500/10 p-3 space-y-2">
-            <div className="flex items-start gap-2 text-amber-200">
-              <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+          <div className="rounded-lg border border-[#EF4444]/50 bg-[#EF4444]/15 p-3 space-y-2">
+            <div className="flex items-start gap-2 text-[#F2F7FF]">
+              <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-[#EF4444]" />
               <span>{chipCheck.message}</span>
             </div>
             {canCommit && (
@@ -204,12 +204,12 @@ export function IcmChopModal({
                 placeholder="TD Override Reason (e.g. Color-Up Chip Race Variance)"
                 value={tdOverrideReason}
                 onChange={(e) => setTdOverrideReason(e.target.value)}
-                className="w-full rounded bg-[#0F172A] border border-amber-400/40 px-3 py-1.5 text-white text-xs"
+                className="w-full rounded bg-[#0A1829] border border-[#EF4444]/50 px-3 py-1.5 text-white text-xs"
               />
             )}
           </div>
         ) : (
-          <div className="rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 flex items-center gap-2 text-emerald-200 text-xs">
+          <div className="rounded-lg border border-[#445E77] bg-[#132A42] px-3 py-2 flex items-center gap-2 text-[#F2F7FF] text-xs">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{chipCheck.message}</span>
           </div>
@@ -242,25 +242,25 @@ export function IcmChopModal({
                         type="number"
                         min="0"
                         step="100"
-                        aria-label={`Chips for ${p.playerName}`}
+                        aria-label={`Chips For ${p.playerName}`}
                         value={stacksByKey[p.entryId] ?? ''}
                         onChange={(e) => setStacksByKey((prev) => ({ ...prev, [p.entryId]: e.target.value }))}
-                        className="w-32 rounded bg-[#0F172A] border border-white/15 px-2.5 py-1.5 text-white font-mono"
+                        className="w-32 rounded bg-[#0A1829] border border-[#445E77] px-2.5 py-1.5 text-white font-mono"
                       />
                     </td>
-                    <td className="py-2 px-3 text-right font-bold text-emerald-300">
-                      {icmRow ? formatUsd(icmRow.payout) : '—'}
+                    <td className="py-2 px-3 text-right font-bold text-[#F2F7FF]">
+                      {icmRow ? formatUsd(icmRow.payout) : '-'}
                     </td>
-                    <td className="py-2 px-3 text-right font-semibold text-sky-300">
-                      {ccRow ? formatUsd(ccRow.payout) : '—'}
+                    <td className="py-2 px-3 text-right font-semibold text-[#BDD0E2]">
+                      {ccRow ? formatUsd(ccRow.payout) : '-'}
                     </td>
                     <td className="py-2 px-3 text-center">
                       {activeRow?.w2gRequired ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[11px] font-bold text-amber-200">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#EF4444]/20 border border-[#EF4444]/50 px-2 py-0.5 text-[11px] font-bold text-[#F2F7FF]">
                           <ShieldAlert className="w-3 h-3" /> W-2G
                         </span>
                       ) : (
-                        <span className="text-xs text-[#64748B]">—</span>
+                        <span className="text-xs text-[#9FB3C8]">-</span>
                       )}
                     </td>
                   </tr>
@@ -271,13 +271,13 @@ export function IcmChopModal({
         </div>
 
         {calculation.calcError && (
-          <div className="text-xs text-amber-300">{calculation.calcError}</div>
+          <div className="text-xs text-[#EF4444]">{calculation.calcError}</div>
         )}
         {errorMsg && (
           <div className="rounded border border-red-400/40 bg-red-500/15 px-3 py-2 text-xs text-red-200">{errorMsg}</div>
         )}
         {successMsg && (
-          <div className="rounded border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs text-emerald-200">{successMsg}</div>
+          <div className="rounded border border-[#445E77] bg-[#132A42] px-3 py-2 text-xs text-[#F2F7FF]">{successMsg}</div>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
@@ -285,14 +285,14 @@ export function IcmChopModal({
             <button
               type="button"
               onClick={() => setDealMethod('icm')}
-              className={`px-3 py-1.5 rounded text-xs font-semibold border ${dealMethod === 'icm' ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200' : 'bg-white/5 border-white/10 text-[#9FB3C8]'}`}
+              className={`px-3 py-1.5 rounded text-xs font-semibold border ${dealMethod === 'icm' ? 'bg-[#1054AE] border-[#1054AE] text-[#F2F7FF]' : 'bg-white/5 border-white/10 text-[#9FB3C8]'}`}
             >
               Use ICM Split
             </button>
             <button
               type="button"
               onClick={() => setDealMethod('chip_chop')}
-              className={`px-3 py-1.5 rounded text-xs font-semibold border ${dealMethod === 'chip_chop' ? 'bg-sky-500/20 border-sky-400 text-sky-200' : 'bg-white/5 border-white/10 text-[#9FB3C8]'}`}
+              className={`px-3 py-1.5 rounded text-xs font-semibold border ${dealMethod === 'chip_chop' ? 'bg-[#1054AE] border-[#1054AE] text-[#F2F7FF]' : 'bg-white/5 border-white/10 text-[#9FB3C8]'}`}
             >
               Use Chip Chop
             </button>

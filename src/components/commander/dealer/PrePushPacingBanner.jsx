@@ -32,8 +32,8 @@ export default function PrePushPacingBanner({
 
   const isOverdue = pacing.isOverdue;
   const bgStyle = isOverdue
-    ? { background: '#7f1d1d', borderColor: '#ef4444', color: '#fef2f2' }
-    : { background: '#78350f', borderColor: '#f59e0b', color: '#fffbeb' };
+    ? { background: '#132A42', borderColor: '#EF4444', color: '#F2F7FF' }
+    : { background: '#132A42', borderColor: '#1054AE', color: '#F2F7FF' };
 
   return (
     <div

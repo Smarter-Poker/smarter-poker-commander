@@ -672,7 +672,7 @@ export default function TDPayouts() {
                             players={entries.filter((e) => ['active', 'seated', 'registered'].includes(String(e.status || '').toLowerCase()))}
                             remainingPrizes={asArray(calcData?.calculated_payouts).map((p) => Number(p?.amount) || 0)}
                             expectedTotalChips={Number(calcData?.total_chips_in_play || 0)}
-                            onCommitted={() => { fetchData?.(); }}
+                            onCommitted={() => { fetchPayouts?.(); }}
                             className="min-h-[44px] px-3 py-2 rounded-xl text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 active:scale-95"
                         />
                         <SatinButton variant="secondary" onClick={() => setShowDealCalc(true)}

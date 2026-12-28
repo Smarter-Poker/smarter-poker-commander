@@ -120,13 +120,13 @@ export default function FrontMoneyPanel({ venueId, selectedMemberId = '' }) {
   }
 
   return (
-    <div className="rounded-xl border border-white/10 bg-[#0F172A]/80 p-4 space-y-4 text-sm text-[#E2E8F0]">
+    <div className="rounded-xl border border-[#445E77] bg-[#0A1829] p-4 space-y-4 text-sm text-[#F2F7FF]">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <Landmark className="w-4 h-4 text-emerald-300" />
+          <Landmark className="w-4 h-4 text-[#F2F7FF]" />
           <h3 className="font-bold text-white">Front-Money &amp; Multi-Currency FX Cage</h3>
         </div>
-        <SatinButton variant="secondary" onClick={loadData} disabled={loading}>
+        <SatinButton variant="secondary" onClick={loadData} disabled={loading} className="px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5">
           {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
           Refresh
         </SatinButton>
@@ -139,12 +139,12 @@ export default function FrontMoneyPanel({ venueId, selectedMemberId = '' }) {
           value={memberId}
           onChange={(e) => setMemberId(e.target.value)}
           required
-          className="rounded bg-[#1E293B] border border-white/15 px-3 py-2 text-white"
+          className="rounded bg-[#132A42] border border-[#445E77] px-3 py-2 text-white"
         />
         <select
           value={entryType}
           onChange={(e) => setEntryType(e.target.value)}
-          className="rounded bg-[#1E293B] border border-white/15 px-3 py-2 text-white"
+          className="rounded bg-[#132A42] border border-[#445E77] px-3 py-2 text-white"
         >
           {ENTRY_TYPES.map((t) => (
             <option key={t.value} value={t.value}>{t.label}</option>
@@ -157,7 +157,7 @@ export default function FrontMoneyPanel({ venueId, selectedMemberId = '' }) {
               setCurrency(e.target.value);
               if (e.target.value === 'USD') setFxRate('1');
             }}
-            className="rounded bg-[#1E293B] border border-white/15 px-2.5 py-2 text-white"
+            className="rounded bg-[#132A42] border border-[#445E77] px-2.5 py-2 text-white"
           >
             {SUPPORTED_FX_CURRENCIES.map((c) => (
               <option key={c} value={c}>{c}</option>
@@ -171,7 +171,7 @@ export default function FrontMoneyPanel({ venueId, selectedMemberId = '' }) {
             value={nativeAmount}
             onChange={(e) => setNativeAmount(e.target.value)}
             required
-            className="flex-1 rounded bg-[#1E293B] border border-white/15 px-3 py-2 text-white"
+            className="flex-1 rounded bg-[#132A42] border border-[#445E77] px-3 py-2 text-white"
           />
         </div>
         {currency !== 'USD' && (
@@ -182,7 +182,7 @@ export default function FrontMoneyPanel({ venueId, selectedMemberId = '' }) {
             value={fxRate}
             onChange={(e) => setFxRate(e.target.value)}
             required
-            className="rounded bg-[#1E293B] border border-white/15 px-3 py-2 text-white"
+            className="rounded bg-[#132A42] border border-[#445E77] px-3 py-2 text-white"
           />
         )}
         <input
@@ -190,9 +190,9 @@ export default function FrontMoneyPanel({ venueId, selectedMemberId = '' }) {
           placeholder="Wire / Reference # (Optional)"
           value={referenceCode}
           onChange={(e) => setReferenceCode(e.target.value)}
-          className="rounded bg-[#1E293B] border border-white/15 px-3 py-2 text-white"
+          className="rounded bg-[#132A42] border border-[#445E77] px-3 py-2 text-white"
         />
-        <SatinButton type="submit" variant="primary" disabled={submitting}>
+        <SatinButton type="submit" variant="primary" disabled={submitting} className="px-3 py-2 text-xs font-semibold flex items-center justify-center gap-1.5">
           {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
           Post Ledger Entry
         </SatinButton>
@@ -204,7 +204,7 @@ export default function FrontMoneyPanel({ venueId, selectedMemberId = '' }) {
             USD Equivalent: <strong className="text-white">${previewUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
           </span>
           {previewUsd >= TITLE31_CTR_THRESHOLD_USD && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/40 px-2.5 py-0.5 text-amber-200 font-semibold">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#EF4444]/20 border border-[#EF4444]/50 px-2.5 py-0.5 text-[#F2F7FF] font-semibold">
               <ShieldAlert className="w-3.5 h-3.5" /> Dual Custody &amp; Title 31 Review Required
             </span>
           )}
@@ -221,7 +221,7 @@ export default function FrontMoneyPanel({ venueId, selectedMemberId = '' }) {
           {accounts.map((acc) => (
             <div key={acc.id} className="flex items-center justify-between text-xs border-b border-white/5 pb-1.5">
               <span className="font-mono text-white">{acc.member_id}</span>
-              <span className="font-bold text-emerald-300">${Number(acc.balance_usd || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+              <span className="font-bold text-[#F2F7FF]">${Number(acc.balance_usd || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
             </div>
           ))}
         </div>
@@ -233,7 +233,7 @@ export default function FrontMoneyPanel({ venueId, selectedMemberId = '' }) {
                 <span className="font-semibold text-white">{String(row.entry_type || '').replace(/_/g, ' ')}</span>
                 {' '}({row.currency} {Number(row.native_amount || 0).toLocaleString()})
               </span>
-              <span className="font-mono text-sky-300">${Number(row.amount_usd || 0).toFixed(2)}</span>
+              <span className="font-mono text-[#BDD0E2]">${Number(row.amount_usd || 0).toFixed(2)}</span>
             </div>
           ))}
         </div>

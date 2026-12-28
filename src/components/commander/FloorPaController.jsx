@@ -73,11 +73,11 @@ export default function FloorPaController({
     <section
       data-testid="floor-pa-controller"
       style={{
-        background: '#111827',
-        border: '1px solid #374151',
+        background: '#0A1829',
+        border: '1px solid #445E77',
         borderRadius: '10px',
         padding: '16px',
-        color: '#f9fafb',
+        color: '#F2F7FF',
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
@@ -87,7 +87,7 @@ export default function FloorPaController({
             type="button"
             data-testid="pa-lang-toggle"
             onClick={() => setLang((prev) => (prev === 'en' ? 'es' : 'en'))}
-            style={{ padding: '6px 10px', borderRadius: '6px', background: '#1f2937', color: '#f9fafb', border: '1px solid #4b5563', cursor: 'pointer' }}
+            style={{ padding: '6px 10px', borderRadius: '6px', background: '#132A42', color: '#F2F7FF', border: '1px solid #445E77', cursor: 'pointer' }}
           >
             Language: {lang.toUpperCase()}
           </button>
@@ -98,9 +98,9 @@ export default function FloorPaController({
             style={{
               padding: '6px 10px',
               borderRadius: '6px',
-              background: muted ? '#7f1d1d' : '#065f46',
-              color: '#ffffff',
-              border: 'none',
+              background: muted ? '#0F2236' : '#1054AE',
+              color: '#F2F7FF',
+              border: muted ? '1px solid #EF4444' : 'none',
               cursor: 'pointer',
               fontWeight: 600,
             }}
@@ -110,7 +110,7 @@ export default function FloorPaController({
         </div>
       </div>
 
-      <div style={{ fontSize: '12px', color: quietNow ? '#fbbf24' : '#9ca3af', marginBottom: '12px' }}>
+      <div style={{ fontSize: '12px', color: quietNow ? '#EF4444' : '#9FB3C8', marginBottom: '12px' }}>
         Quiet Hours: {quietHours.start} - {quietHours.end} {quietNow ? '(Quiet Hours Active - Suppressed)' : '(Open Window)'}
       </div>
 
@@ -118,10 +118,10 @@ export default function FloorPaController({
         <input
           type="text"
           aria-label="Player Name"
-          placeholder="Player name"
+          placeholder="Player Name"
           value={playerName}
           onChange={(e) => setPlayerName(e.target.value)}
-          style={{ padding: '6px 10px', borderRadius: '6px', background: '#1f2937', color: '#f9fafb', border: '1px solid #4b5563' }}
+          style={{ padding: '6px 10px', borderRadius: '6px', background: '#132A42', color: '#F2F7FF', border: '1px solid #445E77' }}
         />
         <input
           type="text"
@@ -129,13 +129,13 @@ export default function FloorPaController({
           placeholder="Table #"
           value={tableNumber}
           onChange={(e) => setTableNumber(e.target.value)}
-          style={{ width: '80px', padding: '6px 10px', borderRadius: '6px', background: '#1f2937', color: '#f9fafb', border: '1px solid #4b5563' }}
+          style={{ width: '80px', padding: '6px 10px', borderRadius: '6px', background: '#132A42', color: '#F2F7FF', border: '1px solid #445E77' }}
         />
         <button
           type="button"
           data-testid="pa-announce-seat"
           onClick={triggerWaitlistCall}
-          style={{ padding: '6px 12px', borderRadius: '6px', background: '#2563eb', color: '#ffffff', border: 'none', cursor: 'pointer', fontWeight: 600 }}
+          style={{ padding: '6px 12px', borderRadius: '6px', background: '#1054AE', color: '#F2F7FF', border: 'none', cursor: 'pointer', fontWeight: 600 }}
         >
           Call Seat
         </button>
@@ -143,14 +143,14 @@ export default function FloorPaController({
           type="button"
           data-testid="pa-announce-level"
           onClick={triggerLevelUpCall}
-          style={{ padding: '6px 12px', borderRadius: '6px', background: '#4f46e5', color: '#ffffff', border: 'none', cursor: 'pointer', fontWeight: 600 }}
+          style={{ padding: '6px 12px', borderRadius: '6px', background: '#1054AE', color: '#F2F7FF', border: 'none', cursor: 'pointer', fontWeight: 600 }}
         >
           Announce Level Up
         </button>
       </div>
 
       {lastResult && (
-        <div data-testid="pa-last-result" style={{ fontSize: '12px', color: '#d1d5db', background: '#1f2937', padding: '8px', borderRadius: '6px' }}>
+        <div data-testid="pa-last-result" style={{ fontSize: '12px', color: '#BDD0E2', background: '#132A42', padding: '8px', borderRadius: '6px' }}>
           <strong>{lastResult.spoken ? 'Spoken' : `Suppressed (${lastResult.reason})`}:</strong> {lastResult.text}
         </div>
       )}

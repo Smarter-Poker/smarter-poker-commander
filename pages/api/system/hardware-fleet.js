@@ -104,11 +104,11 @@ export default async function handler(req, res) {
 
     if (req.method === 'POST') {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
-      const deviceId = String(body.device_id || '').trim().slice(0, 128);
-      if (!deviceId) {
+      const deviceKey = String(body.device_key ?? body.device_id ?? '').trim().slice(0, 128);
+      if (!deviceKey) {
         return res.status(400).json({
           success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'device_id Is Required' },
+          error: { code: 'VALIDATION_ERROR', message: 'device_key Is Required' },
         });
       }
 
@@ -120,22 +120,22 @@ export default async function handler(req, res) {
 
       const row = {
         venue_id: venueId,
-        device_id: deviceId,
-        device_label: String(body.device_label || deviceId).trim().slice(0, 120),
-        device_role: String(body.device_role || 'tablet').trim().slice(0, 40),
+        device_key: deviceKey,
+        label: String(body.label ?? body.device_label ?? deviceKey).trim().slice(0, 120),
+        device_type: String(body.device_type ?? body.device_role ?? 'tablet').trim().slice(0, 40),
         battery_pct: evaluation.battery_pct,
         is_charging: evaluation.is_charging,
         printer_status: evaluation.printer_status,
         scanner_connected: body.scanner_connected === true,
         app_version: String(body.app_version || 'unknown').trim().slice(0, 64),
         alert_active: evaluation.alert_active,
-        alert_reasons: evaluation.alert_reasons,
+        alert_reason: evaluation.alert_reasons.length > 0 ? evaluation.alert_reasons.join(',') : null,
         last_seen_at: new Date().toISOString(),
       };
 
       const { data: upserted, error: upsertErr } = await sb
         .from('commander_hardware_telemetry')
-        .upsert(row, { onConflict: 'venue_id,device_id' })
+        .upsert(row, { onConflict: 'venue_id,device_key' })
         .select('*')
         .maybeSingle();
 
@@ -159,7 +159,7 @@ export default async function handler(req, res) {
     // GET: fleet health summary + active alerts
     const { data: devicesRaw, error: listErr } = await sb
       .from('commander_hardware_telemetry')
-      .select('id, venue_id, device_id, device_label, device_role, battery_pct, is_charging, printer_status, scanner_connected, app_version, alert_active, alert_reasons, last_seen_at')
+      .select('id, venue_id, device_key, label, device_type, battery_pct, is_charging, printer_status, scanner_connected, app_version, alert_active, alert_reason, last_seen_at')
       .eq('venue_id', venueId)
       .order('last_seen_at', { ascending: false })
       .limit(200);
@@ -173,12 +173,16 @@ export default async function handler(req, res) {
 
     const devices = (Array.isArray(devicesRaw) ? devicesRaw : []).map((d) => {
       const evaluated = evaluateHardwareAlert(d);
+      const parsedReasons = typeof d.alert_reason === 'string' && d.alert_reason.trim()
+        ? d.alert_reason.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
       return {
         ...d,
+        device_id: d.device_key,
+        device_label: d.label,
+        device_role: d.device_type,
         alert_active: d.alert_active === true || evaluated.alert_active,
-        alert_reasons: Array.isArray(d.alert_reasons) && d.alert_reasons.length > 0
-          ? d.alert_reasons
-          : evaluated.alert_reasons,
+        alert_reasons: parsedReasons.length > 0 ? parsedReasons : evaluated.alert_reasons,
       };
     });
 

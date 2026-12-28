@@ -29,7 +29,7 @@ export function summarizeEscrowLiability(rows = []) {
   for (const row of list) {
     if (!row || typeof row !== 'object') continue;
     const status = String(row.status || '').toLowerCase();
-    const amount = round2(row.amount ?? row.prize_amount ?? 0);
+    const amount = round2(row.amount_dollars ?? row.amount ?? row.prize_amount ?? 0);
     if (row.entry_id) {
       byEntryId.set(String(row.entry_id), row);
     }

@@ -94,7 +94,7 @@ export default async function handler(req, res) {
         success: false,
         error: {
           code: 'FORBIDDEN_BUCKET_SWEEP',
-          message: 'Private member ID bucket must be purged only via id-retention-purge',
+          message: 'Private Member ID Bucket Must Be Purged Only Via Id-Retention-Purge',
         },
       });
     }
@@ -112,8 +112,8 @@ export default async function handler(req, res) {
     // 1. Collect all active media URL references for this venue
     const [venueRes, settingsRes, promosRes] = await Promise.all([
       sb.from('poker_venues').select('id, logo_url, cover_photo_url').eq('id', venueId).maybeSingle(),
-      sb.from('commander_venue_settings').select('venue_id, logo_url, promo_image_url, desk_customization').eq('venue_id', venueId).maybeSingle(),
-      sb.from('commander_promotions').select('id, image_url, banner_url').eq('venue_id', venueId).limit(500),
+      sb.from('commander_venue_settings').select('venue_id, club_logo_url, desk_customization').eq('venue_id', venueId).maybeSingle(),
+      sb.from('commander_promotions').select('id, image_url').eq('venue_id', venueId).limit(500),
     ]);
 
     const referenced = new Set();

@@ -207,8 +207,8 @@ export function validateChipsInPlay({ enteredStacks = [], expectedTotalChips = 0
     diffPct,
     requiresTdOverride: !ok,
     message: ok
-      ? `Chips Reconciled (${enteredTotal.toLocaleString()} vs ${expectedTotal.toLocaleString()} Expected, ${diffPct}% Variance).`
-      : `Chip Count Discrepancy: Entered ${enteredTotal.toLocaleString()} vs Expected ${expectedTotal.toLocaleString()} (${diff > 0 ? '+' : ''}${diff.toLocaleString()}, ${diffPct}% Exceeds ${tol}% Tolerance). TD Override Reason Required.`,
+      ? `Chips Reconciled (${enteredTotal.toLocaleString()} Vs ${expectedTotal.toLocaleString()} Expected, ${diffPct}% Variance).`
+      : `Chip Count Discrepancy: Entered ${enteredTotal.toLocaleString()} Vs Expected ${expectedTotal.toLocaleString()} (${diff > 0 ? '+' : ''}${diff.toLocaleString()}, ${diffPct}% Exceeds ${tol}% Tolerance). TD Override Reason Required.`,
   };
 }
 

@@ -124,7 +124,7 @@ export function buildTournamentClockAnnouncement({
 
   if (eventType === 'break_end') {
     if (safeLang === 'es') {
-      return `${namePrefix}El descanso ha terminado. Por favor tomen sus asientos. Repartidores, pueden continuar.`;
+      return `${namePrefix}El Descanso Ha Terminado. Por Favor Tomen Sus Asientos. Repartidores, Pueden Continuar.`;
     }
     return `${namePrefix}Break is over. Players please take your seats. Dealers, you may pitch the cards.`;
   }
@@ -136,15 +136,15 @@ export function buildTournamentClockAnnouncement({
 
   if (safeLang === 'es') {
     const blindsPart = sb != null && bb != null
-      ? ` Las ciegas ahora son ${sb} y ${bb}${an ? ` con ante de ${an}` : ''}.`
+      ? ` Las Ciegas Ahora Son ${sb} Y ${bb}${an ? ` con ante de ${an}` : ''}.`
       : '';
-    return `${namePrefix}Nivel ${lvl} ha comenzado.${blindsPart}`;
+    return `${namePrefix}Nivel ${lvl} Ha Comenzado.${blindsPart}`;
   }
 
   const blindsPart = sb != null && bb != null
-    ? ` Blinds are now ${sb} and ${bb}${an ? ` with a ${an} ante` : ''}.`
+    ? ` Blinds Are Now ${sb} And ${bb}${an ? ` with a ${an} ante` : ''}.`
     : '';
-  return `${namePrefix}Level ${lvl} has begun.${blindsPart}`;
+  return `${namePrefix}Level ${lvl} Has Begun.${blindsPart}`;
 }
 
 /**

@@ -29,6 +29,15 @@ function getSupabase() {
   return _supabase;
 }
 
+function isoDayBound(dateKey, endOfDay = false) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateKey || ''));
+  if (!m) return new Date().toISOString();
+  const [, y, mo, d] = m.map(Number);
+  return endOfDay
+    ? new Date(Date.UTC(y, mo - 1, d, 23, 59, 59, 999)).toISOString()
+    : new Date(Date.UTC(y, mo - 1, d, 0, 0, 0, 0)).toISOString();
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   try {
@@ -79,8 +88,8 @@ export default async function handler(req, res) {
           .from('commander_dealer_rotations')
           .select('id, venue_id, dealer_id, dealer_name, started_at, ended_at')
           .eq('venue_id', venueId)
-          .gte('started_at', `${periodStart}T00:00:00.000Z`)
-          .lte('started_at', `${periodEnd}T23:59:59.999Z`),
+          .gte('started_at', isoDayBound(periodStart, false))
+          .lte('started_at', isoDayBound(periodEnd, true)),
         { maxRows: 50000 },
       ),
       supabase
@@ -90,7 +99,7 @@ export default async function handler(req, res) {
         .maybeSingle(),
       supabase
         .from('commander_venue_settings')
-        .select('venue_id, ein')
+        .select('venue_id, desk_customization')
         .eq('venue_id', venueId)
         .maybeSingle(),
     ]);
@@ -102,7 +111,7 @@ export default async function handler(req, res) {
       venue: {
         id: venueId,
         name: venueRes?.data?.name || 'Poker Room',
-        ein: settingsRes?.data?.ein || null,
+        ein: settingsRes?.data?.desk_customization?.ein || null,
       },
       periodStart,
       periodEnd,

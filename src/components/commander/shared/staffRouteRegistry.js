@@ -43,6 +43,7 @@ export const HEADLESS_STAFF_ROUTES = {
   '/commander/corporate-events': 'Turnkey Corporate & 501(c)(3) Charity Event Mode And Sponsor TV Takeover Console Inside CommanderLayout With No Page Image Header',
   '/commander/corporate-wallboard': 'Multi-Property Regional Director Command Wallboard Inside CommanderLayout With No Page Image Header',
   '/commander/kds': 'Kitchen, Bar & Chip-Runner Bump-Screen KDS Inside CommanderLayout With No Page Image Header',
+  '/commander/training-simulator': 'Full-Floor In-Memory Training And Shift Simulator With Persistent Training Mode Banner And No Page Image Header',
 };
 
 /** Routes the signed-in staff census deliberately does not visit, with why. */
@@ -284,6 +285,9 @@ export const SATIN_DIALOG_IDS = {
   'td-control-push-alert': 'pages/commander/td/[tournamentId]/index.js',
   'td-control-final-table': 'pages/commander/td/[tournamentId]/index.js',
   'tournaments-icm-chop-modal': 'src/components/commander/tournaments/IcmChopModal.jsx',
+  'print-station-cash-seat': 'src/components/commander/print/PrintStationQuickModals.jsx',
+  'print-station-member-card': 'src/components/commander/print/PrintStationQuickModals.jsx',
+  'print-station-w2g': 'src/components/commander/print/PrintStationQuickModals.jsx',
 };
 
 /**
@@ -301,7 +305,6 @@ export const LEGACY_POPUPS = [
   { id: 'page-notifications', file: 'pages/commander/notifications.js', count: 2 },
   { id: 'page-player-table-number', file: 'pages/commander/player/[tableNumber].js', count: 3 },
   { id: 'page-poker-room', file: 'pages/commander/poker-room.js', count: 1 },
-  { id: 'page-print-station', file: 'pages/commander/print-station.js', count: 3 },
   { id: 'page-register', file: 'pages/commander/register.js', count: 1 },
   { id: 'page-table-assignments', file: 'pages/commander/table-assignments.js', count: 1 },
   { id: 'page-tablet-table-number', file: 'pages/commander/tablet/[tableNumber].js', count: 1 },

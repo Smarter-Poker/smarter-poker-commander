@@ -78,7 +78,7 @@ export default async function handler(req, res) {
 
       let query = supabase
         .from('commander_chip_runner_tickets')
-        .select('id, venue_id, table_number, seat_number, member_id, amount, status, idempotency_key, requested_by, runner_staff_id, picked_up_at, cage_staff_id, cash_transaction_id, cage_filled_at, delivered_by, delivered_at, cancelled_by, cancel_reason, cancelled_at, created_at, updated_at')
+        .select('id, venue_id, table_number, seat_number, member_id, player_name, amount_dollars, currency, status, idempotency_key, requested_by, runner_staff_id, picked_up_at, cage_staff_id, cash_transaction_id, cage_filled_at, delivered_confirmed_by, delivered_at, cancelled_by, cancel_reason, cancelled_at, created_at, updated_at')
         .eq('venue_id', venueId)
         .order('created_at', { ascending: false })
         .limit(100);
@@ -119,8 +119,9 @@ export default async function handler(req, res) {
 
       const tableNumber = Number(body.table_number);
       const seatNumber = Number(body.seat_number);
-      const amount = Math.round(Number(body.amount) * 100) / 100;
+      const amount = Math.round(Number(body.amount_dollars ?? body.amount) * 100) / 100;
       const memberId = body.member_id ? String(body.member_id).trim() : null;
+      const playerName = String(body.player_name || '').trim().slice(0, 120) || 'Table Player';
       const idempotencyKey = String(req.headers['x-idempotency-key'] || body.idempotency_key || '').trim();
 
       if (!Number.isInteger(tableNumber) || tableNumber <= 0) {
@@ -144,17 +145,24 @@ export default async function handler(req, res) {
       if (!idempotencyKey || idempotencyKey.length < 8) {
         return res.status(400).json({
           success: false,
-          error: { code: 'IDEMPOTENCY_KEY_REQUIRED', message: 'Idempotency Key (x-idempotency-key Or idempotency_key) Is Required' },
+          error: { code: 'IDEMPOTENCY_KEY_REQUIRED', message: 'Idempotency Key (X-Idempotency-Key Or idempotency_key) Is Required' },
         });
       }
 
       // Replay check on idempotency key
-      const { data: existing } = await supabase
+      const { data: existing, error: existingErr } = await supabase
         .from('commander_chip_runner_tickets')
         .select('*')
         .eq('venue_id', venueId)
         .eq('idempotency_key', idempotencyKey)
         .maybeSingle();
+
+      if (existingErr) {
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Could Not Verify Chip Runner Ticket Idempotency' },
+        });
+      }
 
       if (existing) {
         return res.status(200).json({
@@ -172,7 +180,8 @@ export default async function handler(req, res) {
           table_number: tableNumber,
           seat_number: seatNumber,
           member_id: memberId,
-          amount,
+          player_name: playerName,
+          amount_dollars: amount,
           status: 'requested',
           idempotency_key: idempotencyKey,
           requested_by: staff.id ? String(staff.id) : null,
@@ -190,14 +199,17 @@ export default async function handler(req, res) {
       }
 
       try {
-        await logAction({
-          venue_id: venueId,
-          staff_id: staff.id || null,
-          action: 'chip_runner_requested',
-          entity_type: 'chip_runner_ticket',
-          entity_id: String(created.id),
-          details: { table_number: tableNumber, seat_number: seatNumber, amount, member_id: memberId },
-        });
+        await logAction(
+          { action: 'chip_runner_requested', category: 'cashier' },
+          {
+            venueId,
+            staffId: staff.id || null,
+            actorType: 'staff',
+            targetType: 'chip_runner_ticket',
+            targetId: String(created.id),
+            metadata: { table_number: tableNumber, seat_number: seatNumber, amount_dollars: amount, member_id: memberId },
+          },
+        );
       } catch {
         // non-fatal
       }
@@ -292,7 +304,7 @@ export default async function handler(req, res) {
       patch.cash_transaction_id = cashTxId;
       patch.cage_filled_at = nowIso;
     } else if (nextStatus === 'delivered') {
-      patch.delivered_by = staff.id ? String(staff.id) : null;
+      patch.delivered_confirmed_by = staff.id ? String(staff.id) : null;
       patch.delivered_at = nowIso;
     } else if (nextStatus === 'cancelled') {
       const cancelReason = String(body.cancel_reason || '').trim();
@@ -324,19 +336,22 @@ export default async function handler(req, res) {
     }
 
     try {
-      await logAction({
-        venue_id: ticket.venue_id,
-        staff_id: staff.id || null,
-        action: `chip_runner_${nextStatus}`,
-        entity_type: 'chip_runner_ticket',
-        entity_id: String(ticketId),
-        details: {
-          from_status: ticket.status,
-          to_status: nextStatus,
-          cash_transaction_id: patch.cash_transaction_id || null,
-          cancel_reason: patch.cancel_reason || null,
+      await logAction(
+        { action: `chip_runner_${nextStatus}`, category: 'cashier' },
+        {
+          venueId: ticket.venue_id,
+          staffId: staff.id || null,
+          actorType: 'staff',
+          targetType: 'chip_runner_ticket',
+          targetId: String(ticketId),
+          metadata: {
+            from_status: ticket.status,
+            to_status: nextStatus,
+            cash_transaction_id: patch.cash_transaction_id || null,
+            cancel_reason: patch.cancel_reason || null,
+          },
         },
-      });
+      );
     } catch {
       // non-fatal
     }

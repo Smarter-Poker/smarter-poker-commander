@@ -11,12 +11,13 @@ describe('A18: dialogs are dialogs and Escape closes them', () => {
   for (const [name, src] of [['dealer', dealer], ['player', player], ['print station', print]]) {
     it(`${name}: every overlay is a modal dialog`, () => {
       const overlays = src.split('\n').filter((l) => l.includes('className="fixed inset-0'));
-      expect(overlays.length).toBeGreaterThan(0);
+      const usesSatinDialog = src.includes('<SatinDialog');
+      expect(overlays.length > 0 || usesSatinDialog).toBe(true);
       for (const l of overlays) {
         if (l.includes('items-end sm:items-center')) continue; // inner panel carries the role
         expect(l).toMatch(/role="dialog" aria-modal="true"/);
       }
-      expect(src).toMatch(/useEscapeToClose\(/);
+      if (overlays.length > 0) expect(src).toMatch(/useEscapeToClose\(/);
     });
   }
   it('dealer seat buttons are labelled', () => {

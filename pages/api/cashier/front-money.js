@@ -95,14 +95,20 @@ export default async function handler(req, res) {
 
       let ledgerQuery = supabase
         .from('commander_front_money_ledger')
-        .select('id, account_id, venue_id, member_id, entry_type, currency, native_amount, fx_rate, amount_usd, balance_after_usd, counts_toward_title31, reference_code, idempotency_key, processed_by, dual_custody_staff_id, created_at')
+        .select('id, account_id, venue_id, member_id, entry_type, source_currency, source_amount, fx_rate_to_usd, usd_amount, balance_after_usd, counts_toward_title31, reference_number, idempotency_key, processed_by, approved_by, created_at')
         .eq('venue_id', venueId)
         .order('created_at', { ascending: false })
         .limit(100);
       if (accountId) ledgerQuery = ledgerQuery.eq('account_id', accountId);
       else if (memberId) ledgerQuery = ledgerQuery.eq('member_id', memberId);
 
-      const { data: ledger } = await ledgerQuery;
+      const { data: ledger, error: ledReadErr } = await ledgerQuery;
+      if (ledReadErr) {
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Could Not Load Front-Money Ledger' },
+        });
+      }
       const ledgerRows = Array.isArray(ledger) ? ledger : [];
       const title31Summary = aggregateTitle31Usd(ledgerRows);
 
@@ -156,12 +162,19 @@ export default async function handler(req, res) {
     }
 
     // Check idempotent replay first
-    const { data: existingEntry } = await supabase
+    const { data: existingEntry, error: existingErr } = await supabase
       .from('commander_front_money_ledger')
       .select('*')
       .eq('venue_id', venueId)
       .eq('idempotency_key', idempotencyKey)
       .maybeSingle();
+
+    if (existingErr) {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Could Not Verify Front-Money Idempotency' },
+      });
+    }
 
     if (existingEntry) {
       return res.status(200).json({
@@ -171,8 +184,8 @@ export default async function handler(req, res) {
       });
     }
 
-    const currency = String(body.currency || 'USD').trim().toUpperCase();
-    const nativeAmount = Number(body.native_amount ?? body.amount);
+    const currency = String(body.source_currency ?? body.currency ?? 'USD').trim().toUpperCase();
+    const nativeAmount = Number(body.source_amount ?? body.native_amount ?? body.amount);
     if (!Number.isFinite(nativeAmount) || nativeAmount <= 0) {
       return res.status(400).json({
         success: false,
@@ -180,7 +193,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const fxCheck = validateFxRate(currency, body.fx_rate);
+    const fxCheck = validateFxRate(currency, body.fx_rate_to_usd ?? body.fx_rate);
     if (!fxCheck.ok) {
       return res.status(400).json({
         success: false,
@@ -312,16 +325,18 @@ export default async function handler(req, res) {
         venue_id: venueId,
         member_id: memberId,
         entry_type: entryType,
-        currency: fxCheck.currency,
-        native_amount: round2(nativeAmount),
-        fx_rate: fxCheck.rate,
-        amount_usd: amountUsd,
+        source_currency: fxCheck.currency,
+        source_amount: round2(nativeAmount),
+        fx_rate_to_usd: fxCheck.rate,
+        usd_amount: amountUsd,
         balance_after_usd: nextBalance,
         counts_toward_title31: countsTowardTitle31,
-        reference_code: body.reference_code ? String(body.reference_code).trim().slice(0, 120) : null,
+        reference_number: (body.reference_number ?? body.reference_code)
+          ? String(body.reference_number ?? body.reference_code).trim().slice(0, 120)
+          : null,
         idempotency_key: idempotencyKey,
         processed_by: staff.id ? String(staff.id) : null,
-        dual_custody_staff_id: dualCustodyStaffId,
+        approved_by: dualCustodyStaffId,
         created_at: nowIso,
       })
       .select('*')
@@ -335,23 +350,26 @@ export default async function handler(req, res) {
     }
 
     try {
-      await logAction({
-        venue_id: venueId,
-        staff_id: staff.id || null,
-        action: `front_money_${entryType}`,
-        entity_type: 'front_money_account',
-        entity_id: String(account.id),
-        details: {
-          member_id: memberId,
-          currency: fxCheck.currency,
-          native_amount: round2(nativeAmount),
-          fx_rate: fxCheck.rate,
-          amount_usd: amountUsd,
-          balance_after_usd: nextBalance,
-          counts_toward_title31: countsTowardTitle31,
-          dual_custody_staff_id: dualCustodyStaffId,
+      await logAction(
+        { action: `front_money_${entryType}`, category: 'cashier' },
+        {
+          venueId,
+          staffId: staff.id || null,
+          actorType: 'staff',
+          targetType: 'front_money_account',
+          targetId: String(account.id),
+          metadata: {
+            member_id: memberId,
+            source_currency: fxCheck.currency,
+            source_amount: round2(nativeAmount),
+            fx_rate_to_usd: fxCheck.rate,
+            usd_amount: amountUsd,
+            balance_after_usd: nextBalance,
+            counts_toward_title31: countsTowardTitle31,
+            approved_by: dualCustodyStaffId,
+          },
         },
-      });
+      );
     } catch {
       // non-fatal
     }

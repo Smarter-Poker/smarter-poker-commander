@@ -12,29 +12,29 @@ import { SatinButton } from './shared/Satin';
 const STATUS_STYLE = {
   ok: {
     label: 'Healthy',
-    badgeClass: 'bg-[#0F2C1E] text-[#6EE7B7] border-[#1F5E3F]',
+    badgeClass: 'bg-[#0F2236] text-[#F2F7FF] border-[#445E77]',
     Icon: CheckCircle2,
   },
   failed: {
     label: 'Failed',
-    badgeClass: 'bg-[#36111A] text-[#FF8FA3] border-[#7A1D31]',
+    badgeClass: 'bg-[#132A42] text-[#EF4444] border-[#EF4444]',
     Icon: AlertTriangle,
   },
   stale: {
     label: 'Stale',
-    badgeClass: 'bg-[#10253F] text-[#93C5FD] border-[#2C5282]',
+    badgeClass: 'bg-[#132A42] text-[#F2F7FF] border-[#1054AE]',
     Icon: Clock,
   },
   never_run: {
     label: 'No Record',
-    badgeClass: 'bg-[#122031] text-[#BDD0E2] border-[#334E68]',
+    badgeClass: 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]',
     Icon: Clock,
   },
 };
 
 function formatAge(ageMinutes) {
   if (ageMinutes === null || ageMinutes === undefined) return 'Never';
-  if (ageMinutes < 1) return 'Just now';
+  if (ageMinutes < 1) return 'Just Now';
   if (ageMinutes < 60) return `${ageMinutes}m ago`;
   const hrs = Math.floor(ageMinutes / 60);
   const mins = ageMinutes % 60;
@@ -82,17 +82,17 @@ export default function ProbeHealthStrip() {
 
   return (
     <section
-      aria-label="Automated Probe and Cron Health"
+      aria-label="Automated Probe And Cron Health"
       data-testid="probe-health-strip"
       className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div className="flex items-center gap-2.5">
-          <Activity className="w-5 h-5 text-[#60A5FA]" aria-hidden="true" />
+          <Activity className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
           <div>
             <h2 className="text-base font-bold text-[#F2F7FF]">Automated Probe &amp; Cron Health</h2>
             <p className="text-xs text-[#BDD0E2]">
-              Read-only heartbeat from <code className="text-[#F2F7FF]">cron_execution_log</code> for all 9 Commander probes and scheduled jobs.
+              Read-Only Heartbeat From <code className="text-[#F2F7FF]">cron_execution_log</code> For All 9 Commander Probes And Scheduled Jobs.
             </p>
           </div>
         </div>
@@ -120,13 +120,13 @@ export default function ProbeHealthStrip() {
 
       {loading ? (
         <div className="py-6 text-center text-sm text-[#BDD0E2]" data-probe-health-loading="1">
-          Loading automated probe status…
+          Loading Automated Probe Status…
         </div>
       ) : loadError ? (
         <div
           role="alert"
           data-probe-health-error="1"
-          className="rounded-lg border border-[#7A1D31] bg-[#36111A] px-4 py-3 text-sm text-[#FF8FA3]"
+          className="rounded-lg border border-[#EF4444] bg-[#132A42] px-4 py-3 text-sm text-[#EF4444]"
         >
           {loadError}
         </div>
@@ -150,13 +150,13 @@ export default function ProbeHealthStrip() {
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-xs text-[#BDD0E2]">
-                  <span>Last run: {formatAge(probe.age_minutes)}</span>
+                  <span>Last Run: {formatAge(probe.age_minutes)}</span>
                   {typeof probe.duration_ms === 'number' && (
                     <span>{probe.duration_ms} ms</span>
                   )}
                 </div>
                 {probe.error && (
-                  <p className="text-[11px] text-[#FF8FA3] truncate" title={probe.error}>
+                  <p className="text-[11px] text-[#EF4444] truncate" title={probe.error}>
                     {probe.error}
                   </p>
                 )}

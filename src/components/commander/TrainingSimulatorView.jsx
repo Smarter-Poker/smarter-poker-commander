@@ -35,7 +35,7 @@ export default function TrainingSimulatorView() {
   const activeTourneyPlayers = sim.tournament.players.filter((p) => p.status === 'active');
 
   return (
-    <div style={{ minHeight: '100vh', background: '#0f172a', color: '#f8fafc', fontFamily: 'system-ui, sans-serif' }}>
+    <div style={{ minHeight: '100vh', background: '#040D18', color: '#F2F7FF', fontFamily: 'system-ui, sans-serif' }}>
       <div
         role="status"
         data-testid="training-mode-banner"
@@ -43,14 +43,14 @@ export default function TrainingSimulatorView() {
           position: 'sticky',
           top: 0,
           zIndex: 50,
-          background: '#f59e0b',
-          color: '#111827',
+          background: '#EF4444',
+          color: '#040D18',
           textAlign: 'center',
           padding: '10px 16px',
           fontWeight: 900,
           letterSpacing: '0.06em',
           fontSize: '15px',
-          borderBottom: '2px solid #b45309',
+          borderBottom: '2px solid #991B1B',
         }}
       >
         {TRAINING_BANNER_TEXT}
@@ -60,7 +60,7 @@ export default function TrainingSimulatorView() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
           <div>
             <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800 }}>Full-Floor Training Simulator</h1>
-            <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: '13px' }}>
+            <p style={{ margin: '4px 0 0', color: '#9FB3C8', fontSize: '13px' }}>
               100% in-memory sandbox for Brush, Floor, and Tournament Director drills. Zero database writes.
             </p>
           </div>
@@ -71,8 +71,8 @@ export default function TrainingSimulatorView() {
             style={{
               padding: '10px 16px',
               borderRadius: '8px',
-              background: '#dc2626',
-              color: '#ffffff',
+              background: '#EF4444',
+              color: '#040D18',
               border: 'none',
               fontWeight: 700,
               cursor: 'pointer',
@@ -84,16 +84,16 @@ export default function TrainingSimulatorView() {
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
           {/* Brush / Waitlist Panel */}
-          <section style={{ background: '#1e293b', borderRadius: '10px', padding: '16px', border: '1px solid #334155' }}>
+          <section style={{ background: '#0A1829', borderRadius: '10px', padding: '16px', border: '1px solid #445E77' }}>
             <h2 style={{ marginTop: 0, fontSize: '16px' }}>Brush & Waitlist Seating ({sim.waitlist.length})</h2>
             <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
               <input
                 type="text"
                 aria-label="Add Waitlist Player"
-                placeholder="Player name"
+                placeholder="Player Name"
                 value={newPlayerName}
                 onChange={(e) => setNewPlayerName(e.target.value)}
-                style={{ flex: 1, padding: '6px 10px', borderRadius: '6px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569' }}
+                style={{ flex: 1, padding: '6px 10px', borderRadius: '6px', background: '#132A42', color: '#F2F7FF', border: '1px solid #445E77' }}
               />
               <button
                 type="button"
@@ -103,19 +103,19 @@ export default function TrainingSimulatorView() {
                   setSim((prev) => addWaitlistPlayer(prev, { playerName: newPlayerName, gameType: 'NLH', stakes: '1/3' }));
                   setNewPlayerName('');
                 }}
-                style={{ padding: '6px 12px', borderRadius: '6px', background: '#2563eb', color: '#ffffff', border: 'none', cursor: 'pointer' }}
+                style={{ padding: '6px 12px', borderRadius: '6px', background: '#1054AE', color: '#F2F7FF', border: 'none', cursor: 'pointer' }}
               >
                 Add
               </button>
             </div>
             <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {sim.waitlist.map((entry) => (
-                <li key={entry.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#0f172a', padding: '8px', borderRadius: '6px' }}>
+                <li key={entry.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#132A42', padding: '8px', borderRadius: '6px' }}>
                   <span>{entry.player_name} ({entry.stakes} {entry.game_type})</span>
                   <button
                     type="button"
                     onClick={() => setSim((prev) => seatWaitlistPlayer(prev, { entryId: entry.id, tableNumber: selectedTable }))}
-                    style={{ padding: '4px 8px', borderRadius: '6px', background: '#059669', color: '#ffffff', border: 'none', cursor: 'pointer', fontSize: '12px' }}
+                    style={{ padding: '4px 8px', borderRadius: '6px', background: '#1054AE', color: '#F2F7FF', border: 'none', cursor: 'pointer', fontSize: '12px' }}
                   >
                     Seat T{selectedTable}
                   </button>
@@ -125,7 +125,7 @@ export default function TrainingSimulatorView() {
           </section>
 
           {/* Floor Table Balancing Panel */}
-          <section style={{ background: '#1e293b', borderRadius: '10px', padding: '16px', border: '1px solid #334155' }}>
+          <section style={{ background: '#0A1829', borderRadius: '10px', padding: '16px', border: '1px solid #445E77' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
               <h2 style={{ margin: 0, fontSize: '16px' }}>Floor Table Balancing</h2>
               <div style={{ display: 'flex', gap: '6px' }}>
@@ -133,14 +133,14 @@ export default function TrainingSimulatorView() {
                   type="button"
                   data-testid="sim-balance-tables"
                   onClick={() => setSim((prev) => balanceTables(prev))}
-                  style={{ padding: '6px 10px', borderRadius: '6px', background: '#d97706', color: '#ffffff', border: 'none', cursor: 'pointer', fontSize: '12px', fontWeight: 700 }}
+                  style={{ padding: '6px 10px', borderRadius: '6px', background: '#1054AE', color: '#F2F7FF', border: 'none', cursor: 'pointer', fontSize: '12px', fontWeight: 700 }}
                 >
                   Auto-Balance
                 </button>
                 <button
                   type="button"
                   onClick={() => setSim((prev) => openCashTable(prev, { tableNumber: prev.tables.length + 1, gameType: 'NLH', stakes: '1/3' }))}
-                  style={{ padding: '6px 10px', borderRadius: '6px', background: '#334155', color: '#ffffff', border: 'none', cursor: 'pointer', fontSize: '12px' }}
+                  style={{ padding: '6px 10px', borderRadius: '6px', background: '#132A42', color: '#F2F7FF', border: '1px solid #445E77', cursor: 'pointer', fontSize: '12px' }}
                 >
                   + Table
                 </button>
@@ -152,24 +152,24 @@ export default function TrainingSimulatorView() {
                   key={t.table_number}
                   onClick={() => setSelectedTable(t.table_number)}
                   style={{
-                    background: '#0f172a',
+                    background: '#132A42',
                     padding: '10px',
                     borderRadius: '6px',
-                    border: selectedTable === t.table_number ? '1px solid #f59e0b' : '1px solid #334155',
+                    border: selectedTable === t.table_number ? '1px solid #1054AE' : '1px solid #445E77',
                     cursor: 'pointer',
                   }}
                 >
-                  <strong>Table {t.table_number}</strong> - {t.stakes} {t.game_type} ({t.players.length}/{t.max_seats} seated)
+                  <strong>Table {t.table_number}</strong> - {t.stakes} {t.game_type} ({t.players.length}/{t.max_seats} Seated)
                 </div>
               ))}
             </div>
           </section>
 
           {/* TD Tournament Clock & Eliminations Panel */}
-          <section style={{ background: '#1e293b', borderRadius: '10px', padding: '16px', border: '1px solid #334155' }}>
+          <section style={{ background: '#0A1829', borderRadius: '10px', padding: '16px', border: '1px solid #445E77' }}>
             <h2 style={{ marginTop: 0, fontSize: '16px' }}>TD Tournament Clock</h2>
-            <div style={{ background: '#0f172a', padding: '12px', borderRadius: '8px', marginBottom: '10px' }}>
-              <div style={{ fontSize: '13px', color: '#94a3b8' }}>{sim.tournament.name}</div>
+            <div style={{ background: '#132A42', padding: '12px', borderRadius: '8px', marginBottom: '10px' }}>
+              <div style={{ fontSize: '13px', color: '#9FB3C8' }}>{sim.tournament.name}</div>
               <div style={{ fontSize: '28px', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
                 {formatClock(sim.tournament.remaining_sec)}
               </div>
@@ -181,21 +181,21 @@ export default function TrainingSimulatorView() {
               <button
                 type="button"
                 onClick={() => setSim((prev) => toggleTournamentPause(prev))}
-                style={{ padding: '6px 10px', borderRadius: '6px', background: '#475569', color: '#ffffff', border: 'none', cursor: 'pointer', fontSize: '12px' }}
+                style={{ padding: '6px 10px', borderRadius: '6px', background: '#132A42', color: '#F2F7FF', border: '1px solid #445E77', cursor: 'pointer', fontSize: '12px' }}
               >
                 {sim.tournament.paused ? 'Resume' : 'Pause'}
               </button>
               <button
                 type="button"
                 onClick={() => setSim((prev) => tickTournamentClock(prev, 300))}
-                style={{ padding: '6px 10px', borderRadius: '6px', background: '#2563eb', color: '#ffffff', border: 'none', cursor: 'pointer', fontSize: '12px' }}
+                style={{ padding: '6px 10px', borderRadius: '6px', background: '#1054AE', color: '#F2F7FF', border: 'none', cursor: 'pointer', fontSize: '12px' }}
               >
                 Tick +5m
               </button>
               <button
                 type="button"
                 onClick={() => setSim((prev) => advanceTournamentLevel(prev))}
-                style={{ padding: '6px 10px', borderRadius: '6px', background: '#7c3aed', color: '#ffffff', border: 'none', cursor: 'pointer', fontSize: '12px' }}
+                style={{ padding: '6px 10px', borderRadius: '6px', background: '#1054AE', color: '#F2F7FF', border: 'none', cursor: 'pointer', fontSize: '12px' }}
               >
                 Next Level
               </button>
@@ -207,7 +207,7 @@ export default function TrainingSimulatorView() {
                   <button
                     type="button"
                     onClick={() => setSim((prev) => eliminateTournamentPlayer(prev, { playerId: p.id }))}
-                    style={{ padding: '3px 8px', borderRadius: '4px', background: '#991b1b', color: '#ffffff', border: 'none', cursor: 'pointer', fontSize: '11px' }}
+                    style={{ padding: '3px 8px', borderRadius: '4px', background: '#EF4444', color: '#040D18', border: 'none', cursor: 'pointer', fontSize: '11px' }}
                   >
                     Eliminate
                   </button>
@@ -217,9 +217,9 @@ export default function TrainingSimulatorView() {
           </section>
         </div>
 
-        <section style={{ marginTop: '16px', background: '#1e293b', borderRadius: '10px', padding: '14px', border: '1px solid #334155' }}>
+        <section style={{ marginTop: '16px', background: '#0A1829', borderRadius: '10px', padding: '14px', border: '1px solid #445E77' }}>
           <h3 style={{ marginTop: 0, fontSize: '14px' }}>Simulator Activity Log (In-Memory Only)</h3>
-          <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '12px', color: '#cbd5e1' }}>
+          <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '12px', color: '#BDD0E2' }}>
             {sim.actionLog.slice(0, 10).map((line, idx) => (
               <li key={`${idx}-${line}`}>{line}</li>
             ))}

@@ -43,10 +43,7 @@ import { playSuccess } from '../../src/lib/commander/soundEngine';
 import { floorAttentionRows, floorFeeds } from '../../src/lib/commander/floorAttention';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 const FloorDataStatus = dynamic(() => import('../../src/components/commander/shared/FloorDataStatus'), { ssr: false });
-const TableTabletsActiveGrids = dynamic(
-    () => import('../../src/components/commander/tablets/TableTabletsActiveGrids'),
-    { ssr: false }
-);
+import TableTabletsActiveGrids from '../../src/components/commander/tablets/TableTabletsActiveGrids';
 import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
 import { alternatesWaitingNotice } from '../../src/lib/commander/alternatesNotice';
 import { tournamentChargeBody } from '../../src/lib/commander/tournamentChargeKey';

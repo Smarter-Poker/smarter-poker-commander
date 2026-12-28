@@ -101,7 +101,7 @@ export function aggregateTitle31Usd(entries = []) {
   for (const row of Array.isArray(entries) ? entries : []) {
     if (!row || typeof row !== 'object') continue;
     if (row.counts_toward_title31 === false) continue;
-    const usd = Number(row.usd_equivalent ?? row.amount_usd ?? 0);
+    const usd = Number(row.usd_equivalent ?? row.usd_amount ?? row.amount_usd ?? 0);
     if (!Number.isFinite(usd) || usd <= 0) continue;
     totalUsd = Math.round((totalUsd + usd) * 100) / 100;
     countedEntries += 1;

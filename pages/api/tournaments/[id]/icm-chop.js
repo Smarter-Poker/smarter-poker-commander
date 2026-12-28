@@ -67,8 +67,8 @@ function resolvePaidPlaces(tournament, bodyPaidPlaces, bodyPrizes) {
   if (Array.isArray(tournament?.payout_structure) && tournament.payout_structure.length > 0) {
     return tournament.payout_structure.length;
   }
-  if (Number.isInteger(Number(tournament?.places_paid)) && Number(tournament.places_paid) > 0) {
-    return Number(tournament.places_paid);
+  if (Number.isInteger(Number(tournament?.paying_places)) && Number(tournament.paying_places) > 0) {
+    return Number(tournament.paying_places);
   }
   if (Array.isArray(bodyPrizes) && bodyPrizes.length > 0) {
     return bodyPrizes.length;
@@ -106,7 +106,7 @@ export default async function handler(req, res) {
     if (mode !== 'preview' && mode !== 'commit') {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Mode Must Be preview Or commit' },
+        error: { code: 'VALIDATION_ERROR', message: 'Mode Must Be Preview Or Commit' },
       });
     }
 
@@ -117,7 +117,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const { data: tournament, error: tErr } = await supabase
       .from('commander_tournaments')
-      .select('id, venue_id, name, status, buyin_amount, buyin_fee, starting_chips, rebuy_chips, addon_chips, actual_prizepool, guaranteed_pool, payout_structure, players_remaining, places_paid')
+      .select('id, venue_id, name, status, buyin_amount, buyin_fee, starting_chips, rebuy_chips, addon_chips, actual_prizepool, guaranteed_pool, payout_structure, players_remaining, paying_places')
       .eq('id', tournamentId)
       .maybeSingle();
 
@@ -321,7 +321,7 @@ export default async function handler(req, res) {
       const dbEntry = entryById.get(String(p.entryId));
       if (!dbEntry) continue;
       const existingMeta = dbEntry.metadata && typeof dbEntry.metadata === 'object' ? dbEntry.metadata : {};
-      await supabase
+      const { error: entryUpdErr } = await supabase
         .from('commander_tournament_entries')
         .update({
           current_chips: p.chips,
@@ -341,26 +341,32 @@ export default async function handler(req, res) {
         })
         .eq('id', dbEntry.id)
         .eq('tournament_id', tournamentId);
+      if (entryUpdErr) {
+        console.warn('[icm-chop] entry payout update failed:', entryUpdErr.message || entryUpdErr);
+      }
     }
 
     try {
-      await logAction({
-        venue_id: tournament.venue_id,
-        staff_id: staff.id || null,
-        action: 'tournament_icm_chop_committed',
-        entity_type: 'tournament',
-        entity_id: tournamentId,
-        details: {
-          agreement_id: agreement?.id || null,
-          agreement_hash: agreementHash,
-          deal_method: dealMethod,
-          remaining_players: selected.players.length,
-          distributable_pool: selected.distributablePool,
-          save_for_first: selected.saveForFirst,
-          chip_validation: chipValidation,
-          td_override_reason: tdOverrideReason || null,
+      await logAction(
+        { action: 'tournament_icm_chop_committed', category: 'tournament' },
+        {
+          venueId: tournament.venue_id,
+          staffId: staff.id || null,
+          actorType: 'staff',
+          targetType: 'tournament',
+          targetId: tournamentId,
+          metadata: {
+            agreement_id: agreement?.id || null,
+            agreement_hash: agreementHash,
+            deal_method: dealMethod,
+            remaining_players: selected.players.length,
+            distributable_pool: selected.distributablePool,
+            save_for_first: selected.saveForFirst,
+            chip_validation: chipValidation,
+            td_override_reason: tdOverrideReason || null,
+          },
         },
-      });
+      );
     } catch {
       // Non-fatal audit write failure
     }

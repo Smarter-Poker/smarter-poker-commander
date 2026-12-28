@@ -78,7 +78,7 @@ export default async function handler(req, res) {
       const [escrowRes, entriesRes] = await Promise.all([
         supabase
           .from('commander_unclaimed_prize_escrow')
-          .select('id, venue_id, tournament_id, entry_id, player_id, player_name, finish_position, amount, status, reason, escrowed_by, escrowed_at, claimed_by, claimed_at, payout_transaction_id, created_at')
+          .select('id, venue_id, tournament_id, entry_id, member_id, player_name, finish_position, amount_dollars, status, notes, escrowed_by, escrowed_at, claimed_by, claimed_at, payout_transaction_id, created_at')
           .eq('tournament_id', tournamentId)
           .eq('venue_id', tournament.venue_id)
           .order('created_at', { ascending: false }),
@@ -134,7 +134,7 @@ export default async function handler(req, res) {
 
       const { data: existing, error: readErr } = await supabase
         .from('commander_unclaimed_prize_escrow')
-        .select('id, venue_id, tournament_id, entry_id, amount, status')
+        .select('id, venue_id, tournament_id, entry_id, amount_dollars, status')
         .eq('id', escrowId)
         .eq('tournament_id', tournamentId)
         .eq('venue_id', tournament.venue_id)
@@ -176,7 +176,7 @@ export default async function handler(req, res) {
       }
 
       if (existing.entry_id) {
-        await supabase
+        const { error: entryUpdErr } = await supabase
           .from('commander_tournament_entries')
           .update({
             payout_status: 'paid',
@@ -185,22 +185,28 @@ export default async function handler(req, res) {
           })
           .eq('id', existing.entry_id)
           .eq('tournament_id', tournamentId);
+        if (entryUpdErr) {
+          console.warn('[unclaimed-escrow] entry paid status update failed:', entryUpdErr.message || entryUpdErr);
+        }
       }
 
       try {
-        await logAction({
-          venue_id: tournament.venue_id,
-          staff_id: staff.id || null,
-          action: 'unclaimed_prize_escrow_claimed',
-          entity_type: 'tournament',
-          entity_id: tournamentId,
-          details: {
-            escrow_id: escrowId,
-            entry_id: existing.entry_id,
-            amount: existing.amount,
-            payout_transaction_id: payoutTxId,
+        await logAction(
+          { action: 'unclaimed_prize_escrow_claimed', category: 'tournament' },
+          {
+            venueId: tournament.venue_id,
+            staffId: staff.id || null,
+            actorType: 'staff',
+            targetType: 'tournament',
+            targetId: tournamentId,
+            metadata: {
+              escrow_id: escrowId,
+              entry_id: existing.entry_id,
+              amount_dollars: existing.amount_dollars,
+              payout_transaction_id: payoutTxId,
+            },
           },
-        });
+        );
       } catch {
         // non-fatal
       }
@@ -211,7 +217,7 @@ export default async function handler(req, res) {
     if (action !== 'escrow') {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: "Action Must Be 'escrow' Or 'claim'" },
+        error: { code: 'VALIDATION_ERROR', message: "Action Must Be 'Escrow' Or 'Claim'" },
       });
     }
 
@@ -229,7 +235,7 @@ export default async function handler(req, res) {
         .gt('payout_amount', 0),
       supabase
         .from('commander_unclaimed_prize_escrow')
-        .select('id, entry_id, status, amount')
+        .select('id, entry_id, status, amount_dollars')
         .eq('tournament_id', tournamentId)
         .eq('venue_id', tournament.venue_id),
     ]);
@@ -270,12 +276,12 @@ export default async function handler(req, res) {
       venue_id: tournament.venue_id,
       tournament_id: tournamentId,
       entry_id: e.id,
-      player_id: e.player_id || null,
+      member_id: e.player_id || null,
       player_name: e.player_name || 'Unknown Player',
       finish_position: e.finish_position ?? e.payout_position ?? null,
-      amount: Math.round(Number(e.payout_amount) * 100) / 100,
+      amount_dollars: Math.round(Number(e.payout_amount) * 100) / 100,
       status: 'escrowed',
-      reason,
+      notes: reason,
       escrowed_by: staff.id ? String(staff.id) : null,
       escrowed_at: nowIso,
     }));
@@ -292,20 +298,25 @@ export default async function handler(req, res) {
       });
     }
 
+    const totalEscrowedAmount = Math.round(rowsToInsert.reduce((s, r) => s + r.amount_dollars, 0) * 100) / 100;
+
     try {
-      await logAction({
-        venue_id: tournament.venue_id,
-        staff_id: staff.id || null,
-        action: 'unclaimed_prize_escrowed',
-        entity_type: 'tournament',
-        entity_id: tournamentId,
-        details: {
-          count: rowsToInsert.length,
-          total_amount: rowsToInsert.reduce((s, r) => s + r.amount, 0),
-          entry_ids: rowsToInsert.map((r) => r.entry_id),
-          reason,
+      await logAction(
+        { action: 'unclaimed_prize_escrowed', category: 'tournament' },
+        {
+          venueId: tournament.venue_id,
+          staffId: staff.id || null,
+          actorType: 'staff',
+          targetType: 'tournament',
+          targetId: tournamentId,
+          metadata: {
+            count: rowsToInsert.length,
+            total_amount: totalEscrowedAmount,
+            entry_ids: rowsToInsert.map((r) => r.entry_id),
+            notes: reason,
+          },
         },
-      });
+      );
     } catch {
       // non-fatal
     }
@@ -315,7 +326,7 @@ export default async function handler(req, res) {
       data: {
         escrowed: Array.isArray(inserted) ? inserted : rowsToInsert,
         count: rowsToInsert.length,
-        total_amount: Math.round(rowsToInsert.reduce((s, r) => s + r.amount, 0) * 100) / 100,
+        total_amount: totalEscrowedAmount,
       },
     });
   } catch (err) {

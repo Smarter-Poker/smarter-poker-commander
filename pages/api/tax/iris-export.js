@@ -145,12 +145,12 @@ export default async function handler(req, res) {
       ),
       supabase
         .from('poker_venues')
-        .select('id, name, address, city, state, zip_code')
+        .select('id, name, address, city, state, zip')
         .eq('id', venueId)
         .maybeSingle(),
       supabase
         .from('commander_venue_settings')
-        .select('venue_id, ein, tcc')
+        .select('venue_id, desk_customization')
         .eq('venue_id', venueId)
         .maybeSingle(),
     ]);
@@ -196,16 +196,19 @@ export default async function handler(req, res) {
 
     const venue = venueRes?.data || {};
     const settings = settingsRes?.data || {};
+    const taxMeta = settings.desk_customization && typeof settings.desk_customization === 'object'
+      ? settings.desk_customization
+      : {};
     const payer = {
       name: venue.name || 'Poker Room',
-      ein: settings.ein || body.payer_ein || '',
+      ein: taxMeta.ein || body.payer_ein || '',
       address: venue.address || '',
       city: venue.city || '',
       state: venue.state || '',
-      zip: venue.zip_code || '',
+      zip: venue.zip || '',
     };
     const transmitter = {
-      tcc: settings.tcc || body.tcc || 'DG000',
+      tcc: taxMeta.tcc || body.tcc || 'DG000',
       submissionId: `IRIS-${formType.replace(/[^A-Z0-9]/g, '')}-${venueId}-${taxYear}-${Date.now()}`,
     };
 

@@ -44,6 +44,7 @@ const CashOrChips = dynamic(() => import('../../../src/components/commander/shar
 const RoomAnnouncementBanner = dynamic(() => import('../../../src/components/commander/shared/RoomAnnouncementBanner'), { ssr: false });
 const DealerStrings = dynamic(() => import('../../../src/components/commander/dealers/DealerStrings'), { ssr: false });
 const MysteryKnockoutPicker = dynamic(() => import('../../../src/components/commander/tablets/MysteryKnockoutPicker'), { ssr: false });
+const IcmChopButton = dynamic(() => import('../../../src/components/commander/tournaments/IcmChopModal').then((m) => m.IcmChopButton), { ssr: false });
 const CallClock = dynamic(() => import('../../../src/components/commander/tablets/DealerTools').then((m) => m.CallClock), { ssr: false });
 const TabletFeederPanel = dynamic(() => import('../../../src/components/commander/tablets/TabletFeederPanel'), { ssr: false });
 const TabletLivePitAlertsBanner = dynamic(() => import('../../../src/components/commander/tablets/TabletLivePitAlertsBanner'), { ssr: false });
@@ -4465,6 +4466,23 @@ export default function DealerTablet() {
                 <TournamentClockButton key={requestScope + activeTournamentId} tournamentId={activeTournamentId}
                   paused={tournamentMode.clock?.clock_state?.status === 'paused' || tournamentMode.status === 'paused'}
                   running={tournamentMode.clock?.clock_state?.status === 'running'} seconds={levelRemaining} />
+                <IcmChopButton
+                  surface="table-tablet"
+                  tournamentId={activeTournamentId}
+                  tournamentName={tournamentMode.tournament?.name || 'Tournament'}
+                  status={tournamentMode.status || tournamentMode.tournament?.status}
+                  remainingPlayers={Number(tournamentMode.tournament?.players_remaining ?? displayPlayers.filter((pl) => pl && pl.status !== 'eliminated').length)}
+                  paidPlaces={Number(tournamentMode.tournament?.paid_places ?? tournamentMode.tournament?.payout_structure?.length ?? 0)}
+                  remainingPrizes={Array.isArray(tournamentMode.tournament?.payout_structure) ? tournamentMode.tournament.payout_structure.map((p) => Number(p?.amount ?? p) || 0).filter((v) => v > 0) : []}
+                  expectedTotalChips={Number(tournamentMode.tournament?.total_chips_in_play ?? tournamentMode.tournament?.total_chips ?? 0)}
+                  buyinAmount={Number(tournamentMode.tournament?.buyin_amount ?? 0)}
+                  players={displayPlayers.filter((pl) => pl && pl.status !== 'eliminated').map((pl) => ({
+                    entry_id: pl.entry_id || pl.id,
+                    member_id: pl.member_id || null,
+                    player_name: pl.player_name || pl.name || 'Player',
+                    current_chips: Number(pl.current_chips ?? pl.chips ?? 0),
+                  }))}
+                />
                 {isToolOn(tabletToolSwitches, 'color_up_raceoff') && (
                 <SatinButton
                   variant="secondary"

@@ -82,7 +82,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const { data, error } = await sb
         .from('commander_partner_webhooks')
-        .select('id, venue_id, name, target_url, events, is_active, created_at, updated_at, last_delivery_at, consecutive_failures')
+        .select('id, venue_id, name, endpoint_url, subscribed_events, is_active, created_at, updated_at, last_success_at, last_failure_at, consecutive_failures')
         .eq('venue_id', venueId)
         .order('created_at', { ascending: false })
         .limit(100);
@@ -104,7 +104,7 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      const urlCheck = validateWebhookUrl(body.target_url);
+      const urlCheck = validateWebhookUrl(body.endpoint_url ?? body.target_url);
       if (!urlCheck.valid) {
         return res.status(400).json({
           success: false,
@@ -114,9 +114,9 @@ export default async function handler(req, res) {
 
       const webhookId = randomUUID();
       const plaintextSecret = generateWebhookSigningSecret();
-      let secretCiphertext;
+      let signingSecretEncrypted;
       try {
-        secretCiphertext = encryptWebhookSecret(plaintextSecret, { venueId, webhookId });
+        signingSecretEncrypted = encryptWebhookSecret(plaintextSecret, { venueId, webhookId });
       } catch (cryptoErr) {
         if (cryptoErr instanceof PartnerWebhookError && cryptoErr.code === 'WEBHOOK_KEY_MISSING') {
           return res.status(503).json({
@@ -131,18 +131,18 @@ export default async function handler(req, res) {
         id: webhookId,
         venue_id: venueId,
         name: String(body.name || 'Partner Webhook').trim().slice(0, 100) || 'Partner Webhook',
-        target_url: urlCheck.normalizedUrl,
-        events: sanitizeEvents(body.events),
-        secret_ciphertext: secretCiphertext,
+        endpoint_url: urlCheck.normalizedUrl,
+        subscribed_events: sanitizeEvents(body.subscribed_events ?? body.events),
+        signing_secret_encrypted: signingSecretEncrypted,
         is_active: body.is_active !== false,
         consecutive_failures: 0,
-        created_by_staff_id: staff.id || null,
+        created_by: staff.id || null,
       };
 
       const { data, error } = await sb
         .from('commander_partner_webhooks')
         .insert(insertRow)
-        .select('id, venue_id, name, target_url, events, is_active, created_at, updated_at, consecutive_failures')
+        .select('id, venue_id, name, endpoint_url, subscribed_events, is_active, created_at, updated_at, last_success_at, consecutive_failures')
         .maybeSingle();
 
       if (error) {
@@ -167,26 +167,28 @@ export default async function handler(req, res) {
       if (!id) {
         return res.status(400).json({
           success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'Webhook id Is Required' },
+          error: { code: 'VALIDATION_ERROR', message: 'Webhook Id Is Required' },
         });
       }
 
       const updates = { updated_at: new Date().toISOString() };
-      if (body.target_url !== undefined) {
-        const urlCheck = validateWebhookUrl(body.target_url);
+      const rawUrl = body.endpoint_url !== undefined ? body.endpoint_url : body.target_url;
+      if (rawUrl !== undefined) {
+        const urlCheck = validateWebhookUrl(rawUrl);
         if (!urlCheck.valid) {
           return res.status(400).json({
             success: false,
             error: { code: urlCheck.code, message: urlCheck.error },
           });
         }
-        updates.target_url = urlCheck.normalizedUrl;
+        updates.endpoint_url = urlCheck.normalizedUrl;
       }
       if (body.name !== undefined) {
         updates.name = String(body.name || 'Partner Webhook').trim().slice(0, 100);
       }
-      if (body.events !== undefined) {
-        updates.events = sanitizeEvents(body.events);
+      const rawEvents = body.subscribed_events !== undefined ? body.subscribed_events : body.events;
+      if (rawEvents !== undefined) {
+        updates.subscribed_events = sanitizeEvents(rawEvents);
       }
       if (typeof body.is_active === 'boolean') {
         updates.is_active = body.is_active;
@@ -197,7 +199,7 @@ export default async function handler(req, res) {
         .update(updates)
         .eq('venue_id', venueId)
         .eq('id', id)
-        .select('id, venue_id, name, target_url, events, is_active, created_at, updated_at, consecutive_failures')
+        .select('id, venue_id, name, endpoint_url, subscribed_events, is_active, created_at, updated_at, last_success_at, consecutive_failures')
         .maybeSingle();
 
       if (error) {
@@ -224,7 +226,7 @@ export default async function handler(req, res) {
     if (!id) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Webhook id Is Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Webhook Id Is Required' },
       });
     }
 

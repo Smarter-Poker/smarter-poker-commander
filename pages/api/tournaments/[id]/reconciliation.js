@@ -363,7 +363,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   try {
     const { data: escData, error: escErr } = await getSupabase()
       .from('commander_unclaimed_prize_escrow')
-      .select('id, entry_id, amount, status')
+      .select('id, entry_id, amount_dollars, status')
       .eq('tournament_id', tournamentId)
       .eq('venue_id', tournament.venue_id);
     if (!escErr && Array.isArray(escData)) unclaimedEscrowRows = escData;

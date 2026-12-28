@@ -95,7 +95,7 @@ export function createTrainingSimulatorState(seed = {}) {
     tables,
     waitlist,
     tournament,
-    actionLog: ['Training simulator initialized (in-memory only, zero DB writes).'],
+    actionLog: ['Training Simulator Initialized (In-Memory Only, Zero DB Writes).'],
   };
 }
 
@@ -211,7 +211,7 @@ export function balanceTables(state) {
       let openSeat = 1;
       while (occupied.has(openSeat) && openSeat <= smallest.max_seats) openSeat += 1;
       smallest.players.push({ ...moved, seat: openSeat });
-      moves.push(`Moved ${moved.name} from Table ${largest.table_number} to Table ${smallest.table_number} Seat ${openSeat}`);
+      moves.push(`Moved ${moved.name} From Table ${largest.table_number} To Table ${smallest.table_number} Seat ${openSeat}`);
     }
   }
 

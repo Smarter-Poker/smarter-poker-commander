@@ -58,7 +58,7 @@ export const STANDARD_COMMANDER_TOKENS = Object.freeze({
 export function parseHexColor(hex) {
   const clean = String(hex || '').trim().replace(/^#/, '');
   if (!/^[0-9a-fA-F]{6}$/.test(clean)) {
-    throw new RangeError(`Expected 6-digit hex color, got "${hex}"`);
+    throw new RangeError(`Expected 6-Digit Hex Color, Got "${hex}"`);
   }
   return [
     parseInt(clean.slice(0, 2), 16),

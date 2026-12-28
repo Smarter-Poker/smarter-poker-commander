@@ -59,16 +59,16 @@ export default async function handler(req, res) {
     if (!webhookId) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Webhook id Is Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Webhook Id Is Required' },
       });
     }
 
     const sb = getSupabase();
 
-    // Verify webhook belongs to this venue and its target URL still passes SSRF guard
+    // Verify webhook belongs to this venue and its endpoint URL still passes SSRF guard
     const { data: webhook, error: hookErr } = await sb
       .from('commander_partner_webhooks')
-      .select('id, venue_id, target_url, is_active')
+      .select('id, venue_id, endpoint_url, is_active')
       .eq('venue_id', venueId)
       .eq('id', webhookId)
       .maybeSingle();
@@ -86,7 +86,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const urlCheck = validateWebhookUrl(webhook.target_url);
+    const urlCheck = validateWebhookUrl(webhook.endpoint_url);
     if (!urlCheck.valid) {
       return res.status(400).json({
         success: false,
@@ -96,7 +96,7 @@ export default async function handler(req, res) {
 
     const deliveryId = body.delivery_id ? String(body.delivery_id).trim() : null;
     let query = sb
-      .from('commander_partner_webhook_deliveries')
+      .from('commander_webhook_deliveries')
       .select('id, webhook_id, venue_id, event_type, status, attempt_count')
       .eq('venue_id', venueId)
       .eq('webhook_id', webhookId)
@@ -122,13 +122,12 @@ export default async function handler(req, res) {
 
     for (const item of list) {
       const { error: updErr } = await sb
-        .from('commander_partner_webhook_deliveries')
+        .from('commander_webhook_deliveries')
         .update({
-          status: 'queued_replay',
+          status: 'pending',
           attempt_count: 0,
           next_retry_at: nowIso,
-          replayed_by_staff_id: staff.id || null,
-          replayed_at: nowIso,
+          last_error: null,
         })
         .eq('venue_id', venueId)
         .eq('id', item.id);

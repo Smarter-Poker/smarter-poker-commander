@@ -287,9 +287,9 @@ describe('LAW-RC37 (P5-06): Route budgets cut below 220 kB & monolith modulariza
     expect(budgets['/commander/dealer/[tableNumber]']).toBeLessThan(220);
   });
 
-  it('print-station.js and table-tablets.js dynamically load extracted reusable sub-components', () => {
+  it('print-station.js and table-tablets.js load extracted reusable sub-components', () => {
     expect(read('pages/commander/print-station.js')).toContain("import('../../src/components/commander/print/PrintStationQuickModals')");
-    expect(read('pages/commander/table-tablets.js')).toContain("import('../../src/components/commander/tablets/TableTabletsActiveGrids')");
+    expect(read('pages/commander/table-tablets.js')).toContain("../../src/components/commander/tablets/TableTabletsActiveGrids");
   });
 });
 

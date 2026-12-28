@@ -10,6 +10,7 @@ import { useToolShown } from '../../../../src/hooks/useToolShown';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
+const IcmChopButton = dynamic(() => import('../../../../src/components/commander/tournaments/IcmChopModal').then((m) => m.IcmChopButton), { ssr: false });
 const TdClockSecondaryModals = dynamic(
   () => import('../../../../src/components/commander/tournaments/TdClockSecondaryModals'),
   { ssr: false }
@@ -1770,7 +1771,19 @@ export default function TDClock() {
             status={tournament.name}
             className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
           >
-            <div className="flex gap-2 ml-auto">
+            <div className="flex gap-2 ml-auto items-center">
+              <IcmChopButton
+                surface="tournament-director"
+                tournamentId={tournamentId}
+                tournamentName={tournament.name || 'Tournament'}
+                status={tournament.status}
+                remainingPlayers={Number(stats.players_remaining ?? stats.remaining ?? 0)}
+                paidPlaces={Number(tournament.paid_places ?? (Array.isArray(tournament.payout_structure) ? tournament.payout_structure.length : 0))}
+                remainingPrizes={Array.isArray(tournament.payout_structure) ? tournament.payout_structure.map((p) => Number(p?.amount ?? p) || 0).filter((v) => v > 0) : []}
+                expectedTotalChips={Number(totalChipsInPlay || 0)}
+                buyinAmount={Number(tournament.buyin_amount ?? 0)}
+                players={[]}
+              />
               <button onClick={toggleFullscreen} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Fullscreen">
                 <Maximize className="w-5 h-5 text-[#BDD0E2]" />
               </button>

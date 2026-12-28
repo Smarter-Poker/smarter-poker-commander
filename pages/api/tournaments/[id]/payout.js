@@ -2417,12 +2417,12 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
     if (!dealOnly && !explicitClear && tournament?.status === 'completed' && results.length > 0) {
       let escrowRows = [];
       try {
-        const { data: escData } = await getSupabase()
+        const { data: escData, error: escErr } = await getSupabase()
           .from('commander_unclaimed_prize_escrow')
-          .select('id, entry_id, amount, status')
+          .select('id, entry_id, amount_dollars, status')
           .eq('tournament_id', tournamentId)
           .eq('venue_id', tournament.venue_id);
-        if (Array.isArray(escData)) escrowRows = escData;
+        if (!escErr && Array.isArray(escData)) escrowRows = escData;
       } catch {
         // non-fatal
       }

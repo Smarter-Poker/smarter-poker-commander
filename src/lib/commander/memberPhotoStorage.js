@@ -52,7 +52,7 @@ export function assertPrivateMemberBucket(bucket) {
   if (!normalized || FORBIDDEN_PUBLIC_BUCKETS.includes(normalized) || normalized !== PRIVATE_MEMBER_PHOTO_BUCKET) {
     throw new MemberPhotoStorageError(
       'FORBIDDEN_PUBLIC_BUCKET',
-      `Member photos must use private bucket "${PRIVATE_MEMBER_PHOTO_BUCKET}", never "${normalized || 'empty'}"`,
+      `Member Photos Must Use Private Bucket "${PRIVATE_MEMBER_PHOTO_BUCKET}", Never "${normalized || 'empty'}"`,
     );
   }
   return PRIVATE_MEMBER_PHOTO_BUCKET;
@@ -86,23 +86,23 @@ export function buildPrivateMemberPhotoPath({
 } = {}) {
   const venue = Number(venueId);
   if (!Number.isInteger(venue) || venue <= 0) {
-    throw new MemberPhotoStorageError('INVALID_VENUE_ID', 'Valid positive venueId is required');
+    throw new MemberPhotoStorageError('INVALID_VENUE_ID', 'Valid Positive venueId Is Required');
   }
   const safeMember = String(memberId ?? '').trim();
   if (!SAFE_SEGMENT_RE.test(safeMember)) {
-    throw new MemberPhotoStorageError('INVALID_MEMBER_ID', 'Invalid memberId path segment');
+    throw new MemberPhotoStorageError('INVALID_MEMBER_ID', 'Invalid memberId Path Segment');
   }
   const safeCategory = String(category || '').trim().toLowerCase();
   if (!ALLOWED_MEMBER_PHOTO_CATEGORIES.includes(safeCategory)) {
-    throw new MemberPhotoStorageError('INVALID_PHOTO_CATEGORY', 'Unsupported member photo category');
+    throw new MemberPhotoStorageError('INVALID_PHOTO_CATEGORY', 'Unsupported Member Photo Category');
   }
   const safeExt = String(ext || '').trim().toLowerCase();
   if (!Object.values(ALLOWED_MEMBER_PHOTO_MIMES).includes(safeExt)) {
-    throw new MemberPhotoStorageError('INVALID_PHOTO_EXT', 'Unsupported member photo extension');
+    throw new MemberPhotoStorageError('INVALID_PHOTO_EXT', 'Unsupported Member Photo Extension');
   }
   const safeId = fileId ? String(fileId).trim() : randomUUID();
   if (!SAFE_SEGMENT_RE.test(safeId)) {
-    throw new MemberPhotoStorageError('INVALID_FILE_ID', 'Invalid file identifier');
+    throw new MemberPhotoStorageError('INVALID_FILE_ID', 'Invalid File Identifier');
   }
   return `${venue}/${safeMember}/${safeCategory}-${safeId}.${safeExt}`;
 }
@@ -141,13 +141,13 @@ export async function uploadPrivateMemberPhoto(
   const mime = String(contentType || '').trim().toLowerCase();
   const ext = ALLOWED_MEMBER_PHOTO_MIMES[mime];
   if (!ext) {
-    throw new MemberPhotoStorageError('UNSUPPORTED_MIME', 'Only JPEG, PNG, and WebP member photos are allowed');
+    throw new MemberPhotoStorageError('UNSUPPORTED_MIME', 'Only JPEG, PNG, And WebP Member Photos Are Allowed');
   }
   if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > MAX_MEMBER_PHOTO_BYTES) {
-    throw new MemberPhotoStorageError('INVALID_PHOTO_SIZE', 'Member photo must be between 1 byte and 5 MB');
+    throw new MemberPhotoStorageError('INVALID_PHOTO_SIZE', 'Member Photo Must Be Between 1 Byte And 5 MB');
   }
   if (!photoBytesMatchMime(buffer, mime)) {
-    throw new MemberPhotoStorageError('MAGIC_BYTES_MISMATCH', 'Photo bytes do not match declared MIME type');
+    throw new MemberPhotoStorageError('MAGIC_BYTES_MISMATCH', 'Photo Bytes Do Not Match Declared MIME Type');
   }
 
   const storagePath = buildPrivateMemberPhotoPath({ venueId, memberId, category, ext });
@@ -157,7 +157,7 @@ export async function uploadPrivateMemberPhoto(
     cacheControl: '0',
   });
   if (error) {
-    throw new MemberPhotoStorageError('UPLOAD_FAILED', 'Could not store member photo in private bucket');
+    throw new MemberPhotoStorageError('UPLOAD_FAILED', 'Could Not Store Member Photo In Private Bucket');
   }
   return {
     bucket: targetBucket,
@@ -182,13 +182,13 @@ export async function createShortLivedMemberPhotoUrl(
 ) {
   const targetBucket = assertPrivateMemberBucket(bucket);
   if (!isPrivateMemberPhotoPathForVenue(storagePath, venueId)) {
-    throw new MemberPhotoStorageError('CROSS_VENUE_OR_INVALID_PATH', 'Storage path is outside the authorized venue scope');
+    throw new MemberPhotoStorageError('CROSS_VENUE_OR_INVALID_PATH', 'Storage Path Is Outside The Authorized Venue Scope');
   }
   const ttl = Number(ttlSeconds);
   if (!Number.isFinite(ttl) || ttl <= 0 || ttl > MAX_SIGNED_URL_TTL_SECONDS) {
     throw new MemberPhotoStorageError(
       'INVALID_SIGNED_URL_TTL',
-      `Signed URL TTL must be between 1 and ${MAX_SIGNED_URL_TTL_SECONDS} seconds`,
+      `Signed URL TTL Must Be Between 1 And ${MAX_SIGNED_URL_TTL_SECONDS} Seconds`,
     );
   }
   const safeTtl = Math.floor(ttl);
@@ -196,7 +196,7 @@ export async function createShortLivedMemberPhotoUrl(
     .from(targetBucket)
     .createSignedUrl(storagePath, safeTtl);
   if (error || !data?.signedUrl) {
-    throw new MemberPhotoStorageError('SIGNED_URL_FAILED', 'Could not mint short-lived signed URL');
+    throw new MemberPhotoStorageError('SIGNED_URL_FAILED', 'Could Not Mint Short-Lived Signed URL');
   }
   return {
     bucket: targetBucket,
