@@ -20,6 +20,7 @@ import {
 } from '../../../../src/lib/commander/selfExclusionGuard';
 import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../../src/lib/commander/venueSettings';
 import { nextWaitlistPosition, normalizeStakes } from '../../../../src/lib/commander/waitlistPosition';
+import { emitServerVenuePulse } from '../../../../src/lib/commander/venueRealtimePulse';
 import {
   normalizePlayerLocale,
   formatLocalizedWaitlistSms,
@@ -164,16 +165,29 @@ export function parseInboundSmsCommand(bodyText) {
   if (token === 'HELP' || token === 'INFO') {
     return withClub({ action: 'help', keyword: token });
   }
-  if (token === '1' || token === 'YES' || token === 'CONFIRM') {
+  if (token === '1' || token === 'YES' || token === 'CONFIRM' || token === 'HOLD') {
     return withClub({ action: 'confirm' });
   }
-  if (token === '2' || token === 'PASS' || token === 'DELAY') {
+  if (
+    token === '2' ||
+    token === 'PASS' ||
+    token === 'DELAY' ||
+    token === 'PUSH BACK' ||
+    token === 'PUSHBACK' ||
+    token === 'LATER'
+  ) {
     return withClub({ action: 'pass' });
   }
   if (token === 'STATUS' || token === 'POS' || token === 'POSITION') {
     return withClub({ action: 'status' });
   }
-  if (token === 'LEAVE' || token === 'CANCEL') {
+  if (
+    token === '9' ||
+    token === 'LEAVE' ||
+    token === 'CANCEL' ||
+    token === 'RELEASE' ||
+    token === 'DROP'
+  ) {
     return withClub({ action: 'leave' });
   }
 
@@ -202,6 +216,16 @@ export function parseInboundSmsCommand(bodyText) {
   }
 
   return withClub({ action: 'help' });
+}
+
+/**
+ * Conversational SMS action parser alias (P3-14):
+ *  - '1' / 'HOLD' / 'CONFIRM' / 'YES' -> 'confirm' (10-minute seat hold)
+ *  - '2' / 'PUSH BACK' / 'LATER' / 'PASS' -> 'pass' (push back 2 spots)
+ *  - '9' / 'RELEASE' / 'CANCEL' / 'DROP' / 'LEAVE' -> 'leave' (release waitlist spot)
+ */
+export function parseInboundSmsAction(bodyText) {
+  return parseInboundSmsCommand(bodyText);
 }
 
 /**
@@ -462,13 +486,40 @@ export default async function handler(req, res) {
     req = buildPhoneScopedRateLimitReq(req, fromPhone);
     if (!applyRateLimit(req, res, LIMITS.write)) return;
 
+    // P3-26: Durable MessageSid Replay Deduplication (guards Twilio 15s timeout retries from double-mutating)
+    const messageSid = String(params.MessageSid || params.SmsSid || '').trim();
+    if (messageSid) {
+      let dedupClient = null;
+      try {
+        dedupClient = getSupabase();
+      } catch {
+        dedupClient = null;
+      }
+      if (dedupClient && typeof dedupClient.rpc === 'function') {
+        try {
+          const { data: claimData, error: claimErr } = await dedupClient.rpc('commander_claim_webhook_event', {
+            p_event_key: `twilio_inbound:${messageSid}`,
+            p_provider: 'twilio_sms',
+            p_lease_seconds: 300,
+          });
+          if (!claimErr && claimData && claimData.claimed === false) {
+            res.setHeader('X-Webhook-Dedup', 'duplicate');
+            res.setHeader('Content-Type', 'text/xml');
+            return res.status(200).send('<?xml version="1.0" encoding="UTF-8"?><Response></Response>');
+          }
+        } catch (dedupErr) {
+          console.warn('[twilio-inbound] webhook claim warning:', dedupErr?.message || dedupErr);
+        }
+      }
+    }
+
     const last10 = normalizePhoneLast10(fromPhone);
     const cmd = parseInboundSmsCommand(bodyText);
 
     if (cmd.action === 'help') {
       return sendTwiml(
         res,
-        'Club Commander Waitlist SMS: Reply 1 To Confirm Seat, 2 To Pass, STATUS For Queue Position, LEAVE To Cancel Waitlist, JOIN <ClubCode> <Stakes Game> To Join, Or STOP To Opt Out Of All SMS.'
+        'Club Commander Waitlist SMS: Reply 1 To Confirm Seat, 2 To Push Back 2 Spots, 9 Or LEAVE To Cancel Waitlist, STATUS For Queue Position, JOIN <ClubCode> <Stakes Game> To Join, Or STOP To Opt Out Of All SMS.'
       );
     }
 
@@ -480,6 +531,29 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
+
+    const completeAndSendTwiml = async (message) => {
+      if (messageSid && typeof supabase?.rpc === 'function') {
+        try {
+          const { error: completeErr } = await supabase.rpc('commander_complete_webhook_event', {
+            p_event_key: `twilio_inbound:${messageSid}`,
+          });
+          if (completeErr) {
+            console.warn('[webhooks/twilio/inbound] complete claim warning:', completeErr.message || completeErr);
+          }
+        } catch {
+          // Best-effort completion marker; lease record already prevents duplicate claim
+        }
+      }
+      return sendTwiml(res, message);
+    };
+
+    const fireWaitlistPulse = (targetVenueId) => {
+      if (targetVenueId == null) return;
+      Promise.resolve(
+        emitServerVenuePulse({ venueId: targetVenueId, entity: 'waitlist' })
+      ).catch(() => {});
+    };
 
     // M-03: Deterministically resolve venue_id from explicit club prefix / JOIN candidateClubCode or inbound Twilio `To` phone.
     let clubCodeMatched = false;
@@ -619,11 +693,12 @@ export default async function handler(req, res) {
         const { error: cancelWaitlistErr } = await cancelQ;
         if (cancelWaitlistErr) {
           console.warn('[twilio-inbound] Opt-out waitlist cancel warning:', cancelWaitlistErr.message);
+        } else {
+          fireWaitlistPulse(resolvedVenueId ?? matchedEntries[0]?.venue_id);
         }
       }
 
-      return sendTwiml(
-        res,
+      return completeAndSendTwiml(
         'You Have Been Opted Out Of Club Commander Waitlist SMS Alerts And Any Active Waitlist Spot Was Cancelled. Reply START To Re-Subscribe.'
       );
     }
@@ -653,8 +728,7 @@ export default async function handler(req, res) {
         console.warn('[twilio-inbound] Opt-in table warning:', optInEx?.message || optInEx);
       }
 
-      return sendTwiml(
-        res,
+      return completeAndSendTwiml(
         'Club Commander Waitlist SMS Alerts Re-Enabled! Reply JOIN <ClubCode> <Stakes Game> Or Check In At The Desk.'
       );
     }
@@ -703,11 +777,10 @@ export default async function handler(req, res) {
       primaryEntry = fullEntry || primarySummary;
     }
 
-    // ── CONFIRM (1 / YES / CONFIRM) ──────────────────────────────────────────
+    // ── CONFIRM (1 / YES / CONFIRM / HOLD) ───────────────────────────────────
     if (cmd.action === 'confirm') {
       if (!primaryEntry) {
-        return sendTwiml(
-          res,
+        return completeAndSendTwiml(
           'No Active Waitlist Entry Was Found For Your Number. Reply JOIN <Game> Or Visit The Front Desk.'
         );
       }
@@ -717,10 +790,14 @@ export default async function handler(req, res) {
       const nextNotes = existingNotes.includes(tag)
         ? existingNotes
         : (existingNotes ? `${existingNotes} ${tag}` : tag);
+      const holdExpiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
 
       const { error: updateErr } = await supabase
         .from('commander_waitlist')
-        .update({ notes: nextNotes })
+        .update({
+          notes: nextNotes,
+          hold_expires_at: holdExpiresAt,
+        })
         .eq('id', primaryEntry.id)
         .eq('venue_id', primaryEntry.venue_id);
 
@@ -729,31 +806,34 @@ export default async function handler(req, res) {
         return res.status(500).json({ error: 'Webhook Handler Failed' });
       }
 
+      fireWaitlistPulse(primaryEntry.venue_id);
+
       const label = formatGameLabel(primaryEntry.game_type, primaryEntry.stakes);
-      return sendTwiml(
-        res,
-        `Seat Confirmed For ${label}! Please Report To The Poker Room Desk.`
+      return completeAndSendTwiml(
+        `Seat Confirmed For ${label}! Your Seat Is Held For 10 Minutes. Please Report To The Poker Room Desk.`
       );
     }
 
-    // ── PASS (2 / PASS / DELAY) ──────────────────────────────────────────────
+    // ── PASS / PUSH BACK 2 SPOTS (2 / PUSH BACK / LATER / PASS / DELAY) ─────
     if (cmd.action === 'pass') {
       if (!primaryEntry) {
-        return sendTwiml(
-          res,
+        return completeAndSendTwiml(
           'No Active Waitlist Entry Was Found For Your Number. Reply JOIN <Game> Or Visit The Front Desk.'
         );
       }
 
+      const currentPosition = Math.max(1, Number(primaryEntry.position) || 1);
+      const nextPosition = currentPosition + 2;
       const nextPassCount = (Number(primaryEntry.pass_count) || 0) + 1;
-      const nowIso = new Date().toISOString();
 
       const { error: passErr } = await supabase
         .from('commander_waitlist')
         .update({
-          created_at: nowIso,
+          position: nextPosition,
           pass_count: nextPassCount,
           status: 'waiting',
+          last_called_at: null,
+          call_expires_at: null,
         })
         .eq('id', primaryEntry.id)
         .eq('venue_id', primaryEntry.venue_id);
@@ -763,18 +843,18 @@ export default async function handler(req, res) {
         return res.status(500).json({ error: 'Webhook Handler Failed' });
       }
 
+      fireWaitlistPulse(primaryEntry.venue_id);
+
       const label = formatGameLabel(primaryEntry.game_type, primaryEntry.stakes);
-      return sendTwiml(
-        res,
-        `Passed On ${label} (Pass #${nextPassCount}). You Have Been Moved Down The Waitlist.`
+      return completeAndSendTwiml(
+        `Pushed Back 2 Spots On ${label} To Position #${nextPosition} (Pass #${nextPassCount}). You Have Been Moved Down The Waitlist.`
       );
     }
 
-    // ── LEAVE (LEAVE / CANCEL) ───────────────────────────────────────────────
+    // ── LEAVE / RELEASE (9 / RELEASE / LEAVE / CANCEL / DROP) ────────────────
     if (cmd.action === 'leave') {
       if (matchedEntries.length === 0 || !primaryEntry) {
-        return sendTwiml(
-          res,
+        return completeAndSendTwiml(
           'You Have No Active Waitlist Entries To Cancel.'
         );
       }
@@ -784,7 +864,11 @@ export default async function handler(req, res) {
       const ids = scopedEntries.map((row) => row.id);
       const { error: cancelErr } = await supabase
         .from('commander_waitlist')
-        .update({ status: 'removed' })
+        .update({
+          status: 'removed',
+          hold_expires_at: null,
+          call_expires_at: null,
+        })
         .eq('venue_id', targetVenueId)
         .in('id', ids)
         .in('status', ['waiting', 'called']);
@@ -794,9 +878,10 @@ export default async function handler(req, res) {
         return res.status(500).json({ error: 'Webhook Handler Failed' });
       }
 
+      fireWaitlistPulse(targetVenueId);
+
       const label = formatGameLabel(primaryEntry.game_type, primaryEntry.stakes);
-      return sendTwiml(
-        res,
+      return completeAndSendTwiml(
         appendLocalizedReply(
           `You Have Been Removed From The ${label} Waitlist. Reply JOIN <Game> Anytime To Rejoin.`,
           'sms_waitlist_left',
@@ -840,10 +925,9 @@ export default async function handler(req, res) {
       const label = formatGameLabel(primaryEntry.game_type, primaryEntry.stakes);
       const stateLabel = primaryEntry.status === 'called' ? 'Seat Called' : 'Waiting';
 
-      return sendTwiml(
-        res,
+      return completeAndSendTwiml(
         appendLocalizedReply(
-          `${label} Waitlist Status: Position #${pos} Of ${total} (${stateLabel}). Reply 1 To Confirm, 2 To Pass, Or LEAVE To Cancel.`,
+          `${label} Waitlist Status: Position #${pos} Of ${total} (${stateLabel}). Reply 1 To Confirm, 2 To Push Back, Or 9 To Cancel.`,
           primaryEntry.status === 'called' ? 'sms_seat_called' : 'sms_waitlist_status',
           { gameLabel: label, position: pos },
           primaryEntry.venue_id,
@@ -1002,8 +1086,9 @@ export default async function handler(req, res) {
         return sendTwiml(res, 'We Could Not Add You To The Waitlist Right Now. Please See The Front Desk.');
       }
 
-      return sendTwiml(
-        res,
+      fireWaitlistPulse(matchedGame.venue_id);
+
+      return completeAndSendTwiml(
         appendLocalizedReply(
           `Joined The ${gameLabel} Waitlist! Reply STATUS For Your Position Or LEAVE To Cancel.`,
           'sms_waitlist_joined',

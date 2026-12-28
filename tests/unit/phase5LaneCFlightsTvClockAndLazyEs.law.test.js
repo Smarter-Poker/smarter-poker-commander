@@ -332,7 +332,7 @@ describe('P5-14: On-Demand Spanish Dictionary Cache Pre-Warm & Async Supabase St
     const bridgeSrc = readSrc('src/components/commander/shared/StaffLanguageBridge.jsx');
     // Must use dynamic import() only — zero static import of staff-es.json
     expect(bridgeSrc).not.toMatch(/^\s*import\s+.*staff-es\.json/m);
-    expect(bridgeSrc).toContain("import('../../../lib/commander/i18n/staff-es.json')");
+    expect(bridgeSrc).toMatch(/import\(['"]\.\.\/\.\.\/\.\.\/lib\/commander\/i18n\/(?:staff-es|chunks\/staff-es-common)\.json['"]\)/);
 
     expect(getCachedStaffSpanishDict()).toBeNull();
 

@@ -90,7 +90,7 @@ describe('P2-05 Zero-Error TypeScript Build Gate', () => {
     expect(nextConfig).not.toMatch(/ignoreBuildErrors\s*:\s*true/);
 
     const pkg = JSON.parse(readRepoFile('package.json'));
-    expect(pkg.scripts?.typecheck).toBe('tsc --noEmit');
+    expect(pkg.scripts?.typecheck).toContain('tsc --noEmit');
   });
 
   it('eliminates non-existent submitOnPadEnter import from pin-entry.tsx while keeping keyboard Enter handling', () => {

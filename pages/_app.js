@@ -116,6 +116,7 @@ const STAFF_LANGUAGE_EXCLUDED_ROUTES = new Set([
   '/commander/tournaments/[id]/clock-display',
   '/commander/tournaments/[id]/seating-display',
   '/commander/tournaments/[id]/structure-display',
+  '/commander/streaming/[tableId]/obs-gfx',
 ]);
 export function shouldMountStaffLanguage(pathname) {
   if (!pathname || !pathname.startsWith('/commander/')) return false;
@@ -144,6 +145,7 @@ const COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT = new Set([
   '/commander/onboarding',
   '/commander/register',
   '/commander/waitlist/desk',
+  '/commander/streaming/[tableId]/commentator',
 ]);
 
 // Public player screens, table tablets, and TV displays. Staff controls stay on
@@ -178,6 +180,7 @@ const PUBLIC_SCREEN_ROUTES = new Set([
   '/commander/tournaments/[id]/clock-display',
   '/commander/tournaments/[id]/seating-display',
   '/commander/tournaments/[id]/structure-display',
+  '/commander/streaming/[tableId]/obs-gfx',
 ]);
 export function isPublicScreenRoute(pathname) {
   if (!pathname) return false;
@@ -198,6 +201,7 @@ const DISPLAY_AND_TV_ROUTES = new Set([
   '/commander/tournaments/[id]/clock-display',
   '/commander/tournaments/[id]/seating-display',
   '/commander/tournaments/[id]/structure-display',
+  '/commander/streaming/[tableId]/obs-gfx',
 ]);
 export function isDisplayOrTvRoute(pathname) {
   if (!pathname) return false;
@@ -209,6 +213,7 @@ const OUTPUT_ONLY_ROUTES = new Set([
   '/commander/displays/embed',
   '/commander/displays/league-embed',
   '/commander/displays/stream-overlay',
+  '/commander/streaming/[tableId]/obs-gfx',
 ]);
 export function isOutputOnlyScreen(pathname, query = {}) {
   if (OUTPUT_ONLY_ROUTES.has(pathname)) return true;

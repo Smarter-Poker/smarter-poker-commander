@@ -57,6 +57,7 @@ import { openCageDownRow } from '../../src/lib/commander/cashier/cageDownGuards.
 import { readTableCash } from '../../src/lib/commander/cashierFloor';
 import { broadcastTableSync } from '../../src/lib/commander/tableTabletAuth';
 import { gateCashierRowOnExpiredId } from '../../src/lib/commander/expiredIdStop';
+import { evaluateCashierRolling24hGate } from '../../src/lib/commander/rolling24hTitle31';
 import {
   classifyCashTxType,
   gateCashierOfacPayout,
@@ -666,6 +667,13 @@ export async function handlePost(req, res, staff, operation) {
       type, cageDown, venueId: venue_id, linkedMemberId, reqBody: req.body, parsedAmount, actorStaff,
     })) return;
 
+    const rolling24hGate = await evaluateCashierRolling24hGate(getSupabase(), {
+      venueId: venue_id, memberId: idStopMemberId, patronLabel: player_name, type, notes: baseRow.notes,
+      paymentMethod: normalizedMethod, amountDollars: baseRow.amount, reqBody: req.body,
+      recordedKey: idempotencyKey, afterTheFact: cageDown,
+    });
+    if (rolling24hGate.refuse) return res.status(rolling24hGate.refuse.status).json(rolling24hGate.refuse.body);
+
     if (membershipSale) {
       const { member_id, plan_id, operation_id, promo_code, apply_credit } = req.body || {};
       const promoCode = normalizePromoCode(promo_code);
@@ -894,6 +902,7 @@ export async function handlePost(req, res, staff, operation) {
         ...(redemption ? { comp_balance_after: redemption.newBalance } : {}),
       },
       player_totals: playerTotals,
+      ...(rolling24hGate.alert ? { rolling_24h_alert: rolling24hGate.alert } : {}),
       ...(cageDownRgFlag ? { rg_flag: cageDownRgFlag } : {}),
       ...(cageDownIdFlag ? { id_flag: cageDownIdFlag } : {}),
     });

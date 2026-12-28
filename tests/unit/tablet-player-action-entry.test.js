@@ -105,6 +105,7 @@ const pageImports = {
     '../../../src/lib/commander/tabletDeviceHooks': await import('../../src/lib/commander/tabletDeviceHooks'),
     '../../../src/components/commander/tablets/TabletWave3Overlays': await import('../../src/components/commander/tablets/TabletWave3Overlays'),
     '../../../src/lib/commander/offlineQueue': await import('../../src/lib/commander/offlineQueue'),
+    '../../../src/lib/commander/tabletPowerGovernor': await import('../../src/lib/commander/tabletPowerGovernor'),
     '../../../src/lib/supabase': await import('../../src/lib/supabase'),
     '../../../src/engine/EventBus': await import('../../src/engine/EventBus'),
 };

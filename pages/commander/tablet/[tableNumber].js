@@ -164,6 +164,11 @@ const SeatedPlayerFreerollMeter = dynamic(
     () => import('../../../src/components/commander/freerolls/SeatedPlayerFreerollMeter'),
     { ssr: false }
 );
+const TablePresenceQrBadge = dynamic(
+    () => import('../../../src/components/commander/tablets/TablePresenceQrBadge'),
+    { ssr: false }
+);
+import { computeTabletPowerProfile } from '../../../src/lib/commander/tabletPowerGovernor';
 
 let tabletOfflineModPromise = null;
 function loadTabletOfflineQueue() {
@@ -419,6 +424,26 @@ export default function TabletDisplay() {
     const [error, setError] = useState(null);
     const [loadError, setLoadError] = useState(null);
     const [now, setNow] = useClientNow({ asNumber: true });
+    const [lastInteractionMs, setLastInteractionMs] = useState(0);
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        setLastInteractionMs(Date.now());
+        const markInteraction = () => setLastInteractionMs(Date.now());
+        window.addEventListener('pointerdown', markInteraction, { capture: true, passive: true });
+        window.addEventListener('touchstart', markInteraction, { capture: true, passive: true });
+        window.addEventListener('keydown', markInteraction, { capture: true });
+        return () => {
+            window.removeEventListener('pointerdown', markInteraction, { capture: true });
+            window.removeEventListener('touchstart', markInteraction, { capture: true });
+            window.removeEventListener('keydown', markInteraction, { capture: true });
+        };
+    }, []);
+    const powerProfile = computeTabletPowerProfile({
+        seatedCount: asArray(data?.players).length,
+        tableStatus: data?.table?.status || '',
+        lastInteractionMs,
+        nowMs: now || 0,
+    });
     const lastFetchAt = useRef(0);
     const dataSequence = useRef(0);
     const credentialEpoch = useRef(0);
@@ -1123,12 +1148,12 @@ export default function TabletDisplay() {
         const poll = setInterval(() => {
             if (typeof document !== 'undefined' && document.hidden) return;
             fetchData(ctrl.signal);
-        }, POLL_INTERVAL);
+        }, powerProfile.pollIntervalMs || POLL_INTERVAL);
         return () => {
             ctrl.abort();
             clearInterval(poll);
         };
-    }, [router.isReady, tableNumber, fetchData, preview]);
+    }, [router.isReady, tableNumber, fetchData, preview, powerProfile.pollIntervalMs]);
 
     // Pair this tablet silently when the browser already holds a staff session
     // for this room (opened from Table Tablets, or a signed-in floor device).
@@ -1145,14 +1170,15 @@ export default function TabletDisplay() {
         return () => { cancelled = true; };
     }, [router.isReady, tableNumber, venueId, fetchData, preview, rawPairCode]);
 
-    // 1-second local clock for drift-free countdowns
+    // 1-second local clock for drift-free countdowns (throttled when idle governor enters eco_idle / deep_sleep)
     useEffect(() => {
+        const tickMs = powerProfile.throttleTimers ? 15000 : 1000;
         const tick = setInterval(() => {
             if (typeof document !== 'undefined' && document.hidden) return;
             setNow(Date.now());
-        }, 1000);
+        }, tickMs);
         return () => clearInterval(tick);
-    }, [setNow]);
+    }, [setNow, powerProfile.throttleTimers]);
 
     const acknowledgeDirective = useCallback(async (directive) => {
         if (preview || !directive?.id || ackingDirectiveId === directive.id) return;
@@ -2109,7 +2135,7 @@ export default function TabletDisplay() {
                 <meta name="robots" content="noindex, nofollow" />
             </Head>
 
-            <div className="tt-premium" data-tablet-theme={currentTabletTheme} style={screenStyle} onClickCapture={tabletControlFeedback}>
+            <div className="tt-premium" data-tablet-theme={currentTabletTheme} data-tablet-power-mode={powerProfile.mode} style={screenStyle} onClickCapture={tabletControlFeedback}>
                 <div ref={toolsBarRef} style={{ position: 'relative', zIndex: 30 }}>
                     <TabletStatusStrip
                         syncStatus={syncStatus}
@@ -2244,6 +2270,13 @@ export default function TabletDisplay() {
                 {/* Right: Unified Sit Player + QR Table Concierge + Print Seat Slip + Service + Audit + PIN Dealer Switch */}
                 <div className="cmd-tablet-action-tools" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <TabletFeedbackControls />
+                    <TablePresenceQrBadge
+                        tableId={table?.id || null}
+                        tableNumber={tableNum}
+                        venueId={venueId}
+                        preview={preview}
+                        fetchFn={buildGuardedFetch()}
+                    />
                     {hasStaffOrDeviceAccess && (
                         <>
                             <SatinButton variant="primary"
@@ -2844,7 +2877,8 @@ export default function TabletDisplay() {
                 }}>
                     <div style={{
                         display: 'inline-flex', flexShrink: 0, willChange: 'transform',
-                        animation: 'ticker-marquee 40s linear infinite'
+                        animation: 'ticker-marquee 40s linear infinite',
+                        animationPlayState: powerProfile.pauseAnimations ? 'paused' : 'running',
                     }}>
                         {marqueeTrack.map((item, i) => (
                             <span key={i} style={{
@@ -3137,6 +3171,23 @@ export default function TabletDisplay() {
 
                 )}
             </div>
+
+            {!preview && powerProfile.dimOpacity > 0 && (
+                <div
+                    aria-hidden="true"
+                    data-testid="tablet-power-eco-overlay"
+                    data-power-mode={powerProfile.mode}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: '#040D18',
+                        opacity: powerProfile.dimOpacity,
+                        pointerEvents: 'none',
+                        transition: 'opacity 0.6s ease',
+                        zIndex: 49,
+                    }}
+                />
+            )}
 
             {venueId && (
                 <GlobalFloorCallOverlay

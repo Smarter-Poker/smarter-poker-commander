@@ -3,16 +3,18 @@
  * Club Commander Universal Localhost LAN Ethernet (:9100) Print & RJ11 Cash-Drawer Bridge
  *
  * Clean, zero-dependency Node 20+ companion daemon for cage PCs, Mac Minis, and
- * dedicated print stations. Binds strictly to 127.0.0.1:18100 (never 0.0.0.0).
+ * dedicated print stations. Binds strictly to 127.0.0.1:18100 (loopback only).
  *
  * Security Guarantees:
  *   1. Loopback-only bind (127.0.0.1:18100) so LAN peers cannot invoke HTTP routes.
  *   2. Strict CORS Origin allowlist + Private Network Access headers.
  *   3. Timing-safe X-Bridge-Token shared pairing token required on all mutating
- *      endpoints (/print, /print-raw, /kick-drawer) to block cross-site / SSRF abuse.
+ *      and LAN-discovery endpoints (/print, /print-raw, /kick-drawer, /printers/discover).
  *   4. Strict RFC1918 private IPv4 target validation on TCP port 9100 only
  *      (blocks loopback, link-local 169.254.x.x cloud metadata, public IPs, DNS
  *      hostnames, and non-9100 ports).
+ *   5. Zero-touch OS background service installer (--install-service [--dry-run])
+ *      for macOS LaunchAgents and Windows Task Scheduler.
  */
 import http from 'node:http';
 import net from 'node:net';
@@ -20,14 +22,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 export const BRIDGE_HOST = '127.0.0.1';
 export const DEFAULT_BRIDGE_PORT = 18100;
 export const PRINTER_TCP_PORT = 9100;
 export const SOCKET_TIMEOUT_MS = 4000;
+export const DEFAULT_DISCOVERY_TIMEOUT_MS = 350;
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
-export const BRIDGE_VERSION = '2.0.0';
+export const BRIDGE_VERSION = '2.1.0';
+export const MACOS_LAUNCH_AGENT_LABEL = 'poker.smarter.commander-print-bridge';
+export const WINDOWS_TASK_NAME = 'SmarterPokerCommanderPrintBridge';
 
 // Standard ESC/POS RJ11 solenoid kick pulses: ESC p m t1 t2 (25 * 2ms = 50ms on, 250 * 2ms = 500ms off)
 export const DRAWER_KICK_PIN0 = Buffer.from([0x1b, 0x70, 0x00, 0x19, 0xfa]);
@@ -44,7 +50,7 @@ const ALLOWED_ORIGIN_SET = new Set(ALLOWED_ORIGINS);
 
 /**
  * Validates that an IP string is a literal RFC1918 private LAN IPv4 host address
- * (10.x.x.x, 172.16-31.x.x, 192.168.x.1-254) — never loopback, link-local,
+ * (10.x.x.x, 172.16-31.x.x, 192.168.x.1-254) - never loopback, link-local,
  * broadcast, unspecified, public IP, or DNS hostname.
  */
 export function isValidPrivateLanIpv4(value) {
@@ -151,6 +157,327 @@ export function resolveOrCreateBridgeToken({ env = process.env, argv = process.a
   } catch {
     return { token: generated, source: 'ephemeral' };
   }
+}
+
+function escapeXml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * Generates zero-touch OS startup service manifest (macOS LaunchAgent plist,
+ * Windows Task Scheduler XML + schtasks command, or Linux systemd user unit).
+ */
+export function generateServiceManifest({
+  platform = process.platform,
+  nodePath = process.execPath,
+  scriptPath = process.argv[1] ? path.resolve(process.argv[1]) : '/usr/local/bin/commander-lan-print-bridge.mjs',
+  homeDir = os.homedir(),
+  bridgePort = DEFAULT_BRIDGE_PORT,
+} = {}) {
+  const safePort = Number.isInteger(Number(bridgePort)) ? Number(bridgePort) : DEFAULT_BRIDGE_PORT;
+
+  if (platform === 'darwin') {
+    const targetPath = path.join(homeDir, 'Library', 'LaunchAgents', `${MACOS_LAUNCH_AGENT_LABEL}.plist`);
+    const logPath = path.join(homeDir, 'Library', 'Logs', 'commander-print-bridge.log');
+    const manifest = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+      '<plist version="1.0">',
+      '<dict>',
+      '  <key>Label</key>',
+      `  <string>${escapeXml(MACOS_LAUNCH_AGENT_LABEL)}</string>`,
+      '  <key>ProgramArguments</key>',
+      '  <array>',
+      `    <string>${escapeXml(nodePath)}</string>`,
+      `    <string>${escapeXml(scriptPath)}</string>`,
+      '  </array>',
+      '  <key>EnvironmentVariables</key>',
+      '  <dict>',
+      '    <key>COMMANDER_BRIDGE_HOST</key>',
+      `    <string>${BRIDGE_HOST}</string>`,
+      '    <key>COMMANDER_BRIDGE_PORT</key>',
+      `    <string>${safePort}</string>`,
+      '  </dict>',
+      '  <key>RunAtLoad</key>',
+      '  <true/>',
+      '  <key>KeepAlive</key>',
+      '  <true/>',
+      '  <key>StandardOutPath</key>',
+      `  <string>${escapeXml(logPath)}</string>`,
+      '  <key>StandardErrorPath</key>',
+      `  <string>${escapeXml(logPath)}</string>`,
+      '</dict>',
+      '</plist>',
+      '',
+    ].join('\n');
+
+    return {
+      platform: 'darwin',
+      serviceName: MACOS_LAUNCH_AGENT_LABEL,
+      targetPath,
+      command: `launchctl load -w "${targetPath}"`,
+      manifest,
+    };
+  }
+
+  if (platform === 'win32') {
+    const targetPath = path.win32.join(homeDir, '.commander-print-bridge-task.xml');
+    const manifest = [
+      '<?xml version="1.0" encoding="UTF-16"?>',
+      '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+      '  <Triggers>',
+      '    <LogonTrigger>',
+      '      <Enabled>true</Enabled>',
+      '    </LogonTrigger>',
+      '  </Triggers>',
+      '  <Settings>',
+      '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>',
+      '    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>',
+      '    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>',
+      '    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>',
+      '    <RestartOnFailure>',
+      '      <Interval>PT1M</Interval>',
+      '      <Count>999</Count>',
+      '    </RestartOnFailure>',
+      '  </Settings>',
+      '  <Actions Context="Author">',
+      '    <Exec>',
+      `      <Command>${escapeXml(nodePath)}</Command>`,
+      `      <Arguments>"${escapeXml(scriptPath)}"</Arguments>`,
+      '    </Exec>',
+      '  </Actions>',
+      '</Task>',
+      '',
+    ].join('\r\n');
+    const command = `schtasks /Create /TN "${WINDOWS_TASK_NAME}" /XML "${targetPath}" /F`;
+    return {
+      platform: 'win32',
+      serviceName: WINDOWS_TASK_NAME,
+      targetPath,
+      command,
+      manifest,
+    };
+  }
+
+  const targetPath = path.join(homeDir, '.config', 'systemd', 'user', 'commander-print-bridge.service');
+  const manifest = [
+    '[Unit]',
+    'Description=Club Commander Localhost LAN Print Bridge',
+    'After=network.target',
+    '',
+    '[Service]',
+    'SyslogIdentifier=commander-print-bridge',
+    `Environment=COMMANDER_BRIDGE_HOST=${BRIDGE_HOST}`,
+    `Environment=COMMANDER_BRIDGE_PORT=${safePort}`,
+    `ExecStart="${nodePath}" "${scriptPath}"`,
+    'Restart=always',
+    'RestartSec=3',
+    '',
+    '[Install]',
+    'WantedBy=default.target',
+    '',
+  ].join('\n');
+
+  return {
+    platform,
+    serviceName: 'commander-print-bridge.service',
+    targetPath,
+    command: 'systemctl --user enable --now commander-print-bridge.service',
+    manifest,
+  };
+}
+
+/**
+ * Installs (or returns on `--dry-run`) the OS background login service for
+ * `commander-lan-print-bridge.mjs` (`--install-service`).
+ */
+export function installBridgeOsService({
+  platform = process.platform,
+  dryRun = false,
+  nodePath = process.execPath,
+  scriptPath = process.argv[1] ? path.resolve(process.argv[1]) : '/usr/local/bin/commander-lan-print-bridge.mjs',
+  homeDir = os.homedir(),
+  bridgePort = DEFAULT_BRIDGE_PORT,
+  fsImpl = fs,
+  execFileSyncImpl = execFileSync,
+} = {}) {
+  const spec = generateServiceManifest({ platform, nodePath, scriptPath, homeDir, bridgePort });
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      installed: false,
+      ...spec,
+    };
+  }
+
+  fsImpl.mkdirSync(path.dirname(spec.targetPath), { recursive: true });
+  const encoding = spec.platform === 'win32' ? 'utf16le' : 'utf8';
+  fsImpl.writeFileSync(spec.targetPath, spec.manifest, { encoding });
+
+  if (spec.platform === 'darwin') {
+    try {
+      execFileSyncImpl('launchctl', ['unload', spec.targetPath], { stdio: 'ignore' });
+    } catch {
+      // Ignore if not previously loaded
+    }
+    execFileSyncImpl('launchctl', ['load', '-w', spec.targetPath], { stdio: 'ignore' });
+  } else if (spec.platform === 'win32') {
+    execFileSyncImpl('schtasks', ['/Create', '/TN', WINDOWS_TASK_NAME, '/XML', spec.targetPath, '/F'], {
+      stdio: 'ignore',
+    });
+  } else {
+    execFileSyncImpl('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' });
+    execFileSyncImpl('systemctl', ['--user', 'enable', '--now', 'commander-print-bridge.service'], {
+      stdio: 'ignore',
+    });
+  }
+
+  return {
+    ok: true,
+    dryRun: false,
+    installed: true,
+    ...spec,
+  };
+}
+
+/**
+ * Resolves and validates a `/24` RFC1918 subnet prefix (`a.b.c`) from explicit input
+ * or the host's active private LAN IPv4 interface.
+ */
+export function resolvePrivateSubnetPrefix(subnetPrefix, interfacesImpl = os.networkInterfaces) {
+  const raw = String(subnetPrefix || '').trim();
+  if (raw) {
+    const cleaned = raw.replace(/\/24$/, '').trim();
+    const parts = cleaned.split('.');
+    const threeOctets = parts.length === 4 ? parts.slice(0, 3).join('.') : cleaned;
+    if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(threeOctets)) {
+      return null;
+    }
+    if (!isValidPrivateLanIpv4(`${threeOctets}.1`)) {
+      return null;
+    }
+    return threeOctets;
+  }
+
+  const nets = typeof interfacesImpl === 'function' ? interfacesImpl() || {} : {};
+  for (const entries of Object.values(nets)) {
+    if (!Array.isArray(entries)) continue;
+    for (const addr of entries) {
+      if (!addr || addr.internal) continue;
+      const family = String(addr.family || '');
+      if (family !== 'IPv4' && family !== '4') continue;
+      if (isValidPrivateLanIpv4(addr.address)) {
+        return addr.address.split('.').slice(0, 3).join('.');
+      }
+    }
+  }
+  return null;
+}
+
+function defaultProbeTcpPort(host, port, timeoutMs) {
+  return new Promise((resolve) => {
+    const startedAt = Date.now();
+    let settled = false;
+    const socket = net.createConnection({ host, port });
+
+    const done = (reachable) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { socket.destroy(); } catch { /* ignore */ }
+      resolve(
+        reachable
+          ? { reachable: true, latencyMs: Math.max(1, Date.now() - startedAt) }
+          : { reachable: false, latencyMs: null }
+      );
+    };
+
+    const timer = setTimeout(() => done(false), timeoutMs);
+    if (typeof socket.setTimeout === 'function') {
+      socket.setTimeout(timeoutMs, () => done(false));
+    }
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+  });
+}
+
+/**
+ * Auto-discovers Star / Epson raw TCP `:9100` thermal printers across an RFC1918 `/24` LAN subnet.
+ */
+export async function discoverLanThermalPrinters({
+  subnetPrefix = '',
+  port = PRINTER_TCP_PORT,
+  timeoutMs = DEFAULT_DISCOVERY_TIMEOUT_MS,
+  hostStart = 1,
+  hostEnd = 254,
+  concurrency = 32,
+  probeImpl = defaultProbeTcpPort,
+  interfacesImpl = os.networkInterfaces,
+} = {}) {
+  if (Number(port) !== PRINTER_TCP_PORT) {
+    const err = new Error('LAN Thermal Printer Discovery Only Supports TCP Port 9100');
+    err.code = 'INVALID_PRINTER_PORT';
+    err.status = 400;
+    throw err;
+  }
+
+  const resolvedPrefix = resolvePrivateSubnetPrefix(subnetPrefix, interfacesImpl);
+  if (!resolvedPrefix) {
+    const err = new Error('Valid RFC1918 Private LAN /24 Subnet Prefix Required For Discovery');
+    err.code = 'INVALID_SUBNET_PREFIX';
+    err.status = 400;
+    throw err;
+  }
+
+  const safeTimeout = Math.min(Math.max(50, Number(timeoutMs) || DEFAULT_DISCOVERY_TIMEOUT_MS), 2000);
+  const start = Math.max(1, Math.min(254, Number(hostStart) || 1));
+  const end = Math.max(start, Math.min(254, Number(hostEnd) || 254));
+  const batchSize = Math.max(1, Math.min(64, Number(concurrency) || 32));
+
+  const candidates = [];
+  for (let hostOctet = start; hostOctet <= end; hostOctet += 1) {
+    const ip = `${resolvedPrefix}.${hostOctet}`;
+    if (isValidPrivateLanIpv4(ip)) {
+      candidates.push(ip);
+    }
+  }
+
+  const discovered = [];
+  for (let idx = 0; idx < candidates.length; idx += batchSize) {
+    const slice = candidates.slice(idx, idx + batchSize);
+    const batchResults = await Promise.all(
+      slice.map(async (printerIp) => {
+        const res = await probeImpl(printerIp, PRINTER_TCP_PORT, safeTimeout);
+        if (res && (res === true || res.reachable === true)) {
+          return {
+            printerIp,
+            port: PRINTER_TCP_PORT,
+            latencyMs: typeof res.latencyMs === 'number' ? res.latencyMs : 1,
+            protocol: 'raw_tcp_9100',
+          };
+        }
+        return null;
+      })
+    );
+    for (const item of batchResults) {
+      if (item) discovered.push(item);
+    }
+  }
+
+  return {
+    ok: true,
+    subnetPrefix: resolvedPrefix,
+    port: PRINTER_TCP_PORT,
+    timeoutMs: safeTimeout,
+    scannedCount: candidates.length,
+    printers: discovered,
+  };
 }
 
 /**
@@ -314,12 +641,13 @@ function sendJson(res, status, body) {
 }
 
 /**
- * Create an HTTP bridge server instance (testable with injectable `writeTcpImpl` & `bridgeToken`).
+ * Create an HTTP bridge server instance (testable with injectable `writeTcpImpl`, `discoverImpl` & `bridgeToken`).
  */
 export function createLanPrintBridgeServer({
   bridgeToken,
   timeoutMs = SOCKET_TIMEOUT_MS,
   writeTcpImpl = writeRawTcp9100,
+  discoverImpl = discoverLanThermalPrinters,
 } = {}) {
   if (typeof bridgeToken !== 'string' || bridgeToken.trim().length < 12) {
     throw new Error('Bridge Token Must Be At Least 12 Characters');
@@ -360,11 +688,46 @@ export function createLanPrintBridgeServer({
         tokenRequired: true,
         paired,
         capabilities: {
-          lanDiscovery: false,
+          lanDiscovery: true,
           rawTcp9100: true,
           cashDrawerKick: true,
         },
       });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/printers/discover') {
+      const presentedToken = Array.isArray(req.headers?.['x-bridge-token'])
+        ? req.headers['x-bridge-token'][0]
+        : req.headers?.['x-bridge-token'];
+
+      if (!verifyBridgeToken(presentedToken, expectedToken)) {
+        sendJson(res, 401, {
+          ok: false,
+          code: 'BRIDGE_TOKEN_REQUIRED',
+          error: 'Valid X-Bridge-Token Pairing Header Is Required',
+        });
+        return;
+      }
+
+      const subnetPrefix = urlObj.searchParams.get('subnet') || urlObj.searchParams.get('subnet_prefix') || '';
+      const rawTimeout = urlObj.searchParams.get('timeout_ms');
+      const discoveryTimeout = rawTimeout ? Number(rawTimeout) : DEFAULT_DISCOVERY_TIMEOUT_MS;
+
+      try {
+        const result = await discoverImpl({
+          subnetPrefix,
+          port: PRINTER_TCP_PORT,
+          timeoutMs: discoveryTimeout,
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, err.status || 400, {
+          ok: false,
+          code: err.code || 'DISCOVERY_FAILED',
+          error: err.message || 'Could Not Discover LAN Thermal Printers',
+        });
+      }
       return;
     }
 
@@ -505,6 +868,20 @@ export function createLanPrintBridgeServer({
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.includes('--install-service')) {
+    const dryRun = process.argv.includes('--dry-run');
+    const res = installBridgeOsService({
+      dryRun,
+      scriptPath: path.resolve(process.argv[1]),
+    });
+    if (dryRun) {
+      process.stdout.write(res.manifest);
+    } else {
+      console.log(`Installed ${res.serviceName} At ${res.targetPath}`);
+    }
+    process.exit(0);
+  }
+
   const requestedHost = String(process.env.COMMANDER_BRIDGE_HOST || BRIDGE_HOST).trim();
   if (requestedHost !== BRIDGE_HOST) {
     console.error(`[commander-lan-print-bridge] Refusing non-loopback bind host "${requestedHost}". Must be 127.0.0.1.`);
