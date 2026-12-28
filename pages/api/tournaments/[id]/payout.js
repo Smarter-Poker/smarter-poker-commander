@@ -6,6 +6,7 @@ import { recordedRebuyFees } from '../../../../src/lib/commander/tournamentMoney
  * PUT /api/commander/tournaments/:id/payout - Save bulk final payouts (override mode)
  */
 import crypto from 'crypto';
+import { evaluateCloseoutEscrowGate } from '../../../../src/lib/commander/unclaimedPrizeEscrow';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -2411,6 +2412,34 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
       Number(tournament?.buyin_amount) || 0
     );
 
+    // P5-02: Evaluate Unclaimed Prize Escrow Closeout Gate on completed tournaments
+    let unclaimedEscrowGate = null;
+    if (!dealOnly && !explicitClear && tournament?.status === 'completed' && results.length > 0) {
+      let escrowRows = [];
+      try {
+        const { data: escData } = await getSupabase()
+          .from('commander_unclaimed_prize_escrow')
+          .select('id, entry_id, amount, status')
+          .eq('tournament_id', tournamentId)
+          .eq('venue_id', tournament.venue_id);
+        if (Array.isArray(escData)) escrowRows = escData;
+      } catch {
+        // non-fatal
+      }
+      unclaimedEscrowGate = evaluateCloseoutEscrowGate({ entries: results, escrowRows });
+      if (req.body?.enforce_escrow_closeout === true && !unclaimedEscrowGate.canComplete) {
+        return res.status(409).json({
+          success: false,
+          code: 'UNESCROWED_UNPAID_PAYOUTS',
+          error: {
+            code: 'UNESCROWED_UNPAID_PAYOUTS',
+            message: `${unclaimedEscrowGate.unescrowedCount} Unpaid Winning Payout(s) Totaling $${unclaimedEscrowGate.unescrowedTotal.toLocaleString()} Must Be Paid Or Transferred To Unclaimed Prize Escrow Before Closeout`,
+          },
+          data: { unclaimed_escrow_gate: unclaimedEscrowGate },
+        });
+      }
+    }
+
     return res.status(200).json({
       success: true,
       data: {
@@ -2423,6 +2452,7 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
         payouts: results,
         deal_only: dealOnly,
         ...(coverage ? { coverage } : {}),
+        ...(unclaimedEscrowGate ? { unclaimed_escrow_gate: unclaimedEscrowGate } : {}),
         denomination: appliedDenomination,
         rounding_remainder: roundingRemainder,
         rounding_adjustments: roundingAdjustments,
