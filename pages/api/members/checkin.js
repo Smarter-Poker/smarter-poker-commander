@@ -29,6 +29,7 @@ import {
 import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
 import { isManagerRole } from '../../../src/lib/commander/roleGuard';
 import { checkSameOwnerChainSecurityWatchlist } from '../../../src/lib/commander/chainSecurityWatchlist';
+import { checkCorporateGroupBolo } from '../../../src/lib/commander/corporateBoloGuard';
 import {
   isFloorRequestId,
   invalidRequestId,
@@ -256,6 +257,31 @@ export default async function handler(req, res) {
           code: 'CHAIN_SECURITY_BAN_OVERRIDE_REQUIRED',
           error: 'Member Is Banned At A Same-Owner Sibling Club. Manager Override Approval Is Required.',
           chain_security_alert: chainWatch,
+        });
+      }
+
+      // Corporate Group Sister-Property BOLO / Trespass ID-Scan Alert (P4-24)
+      const corporateBolo = await checkCorporateGroupBolo(getSupabase(), {
+        venueId: currentMember.venue_id,
+        memberId: currentMember.id,
+        userId: currentMember.user_id || null,
+        playerName: displayName,
+        staff: _authResult,
+      });
+      const managerBoloOverride = Boolean(req.body?.manager_bolo_override && isManagerRole(_authResult));
+      if (corporateBolo.matched && !managerBoloOverride) {
+        await emitBlockedScanSecurityAlert(getSupabase(), {
+          venueId: currentMember.venue_id,
+          code: 'CORPORATE_BOLO_ALERT',
+          memberName: displayName,
+          memberId: currentMember.id,
+          doorLabel,
+        });
+        return res.status(403).json({
+          success: false,
+          code: 'CORPORATE_BOLO_ALERT',
+          error: 'Active Security BOLO Or Trespass Notice On File',
+          bolo: corporateBolo.primary_bolo,
         });
       }
 
