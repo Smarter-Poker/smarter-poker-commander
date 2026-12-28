@@ -10,12 +10,23 @@
  * `compMultiplierApplied = 1`) the instant seat `shorthandedMaxSeats + 1` scans in.
  */
 
+/** @param {unknown} val */
 function roundCurrency(val) {
   const n = Number(val);
   if (!Number.isFinite(n) || n <= 0) return 0;
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+/**
+ * @param {{
+ *   occupiedSeats?: number,
+ *   shorthandedMaxSeats?: number,
+ *   rateDiscountPct?: number,
+ *   compMultiplier?: number,
+ *   baseTimeRate?: number,
+ *   baseCompRate?: number
+ * }} [params]
+ */
 export function computeShorthandedRates({
   occupiedSeats,
   shorthandedMaxSeats = 5,
@@ -63,6 +74,7 @@ export function computeShorthandedRates({
 /**
  * Extract venue short-handed settings from a `commander_venue_settings` row
  * with safe schema defaults (`maxSeats = 5`, `rateDiscountPct = 50`, `compMultiplier = 2.0`).
+ * @param {any} settingsRow
  */
 export function extractVenueShorthandedConfig(settingsRow) {
   if (!settingsRow || typeof settingsRow !== 'object') {

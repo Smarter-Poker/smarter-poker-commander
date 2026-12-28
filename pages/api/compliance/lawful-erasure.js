@@ -591,6 +591,15 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .eq('member_id', member.id),
       },
+      {
+        code: 'EXPRESS_RESERVATION_ERASURE_FAILED',
+        message: 'Could Not Redact Tournament Express Reservation Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_tournament_express_reservations')
+          .update({ player_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
     ];
     for (const step of secondaryRedactions) {
       const stepRes = await step.run();

@@ -15,6 +15,7 @@ export const CLUB_CODE_RE = /^[A-Z0-9]{2,16}$/;
 export const MAX_WAIVER_VERSION_LENGTH = 32;
 export const MAX_CLUB_BYLAWS_LENGTH = 20000;
 
+/** @param {unknown} raw */
 export function sanitizeClubCode(raw) {
   if (raw === null || raw === '') return { ok: true, value: null };
   if (typeof raw !== 'string') {
@@ -28,6 +29,7 @@ export function sanitizeClubCode(raw) {
   return { ok: true, value: normalized };
 }
 
+/** @param {unknown} raw */
 export function sanitizeTwilioPhoneNumber(raw) {
   if (raw === null || raw === '') return { ok: true, value: null };
   if (typeof raw !== 'string' && typeof raw !== 'number') {
@@ -50,6 +52,7 @@ export function sanitizeTwilioPhoneNumber(raw) {
   return { ok: true, value: normalized };
 }
 
+/** @param {unknown} raw */
 export function sanitizeRequiredWaiverVersion(raw) {
   if (raw === null || raw === '') return { ok: true, value: null };
   if (typeof raw !== 'string') {
@@ -63,6 +66,7 @@ export function sanitizeRequiredWaiverVersion(raw) {
   return { ok: true, value: trimmed };
 }
 
+/** @param {unknown} raw */
 export function sanitizeClubBylawsText(raw) {
   if (raw === null || raw === '') return { ok: true, value: null };
   if (typeof raw !== 'string') {
@@ -75,6 +79,7 @@ export function sanitizeClubBylawsText(raw) {
   return { ok: true, value: normalized.trim() ? normalized : null };
 }
 
+/** @param {unknown} raw */
 function parseVersionTokens(raw) {
   const clean = String(raw || '').trim().replace(/^[vV](?=\d)/, '');
   if (!clean) return [];
@@ -90,6 +95,8 @@ function parseVersionTokens(raw) {
  *   > 0 when `a` exceeds `b`
  *   < 0 when `a` is older than `b`
  *   0 when equivalent
+ * @param {unknown} a
+ * @param {unknown} b
  */
 export function compareWaiverVersions(a, b) {
   const leftRaw = String(a || '').trim();
@@ -117,6 +124,8 @@ export function compareWaiverVersions(a, b) {
 
 /**
  * Returns true whenever `requiredVersion` is configured and exceeds `signedVersion`.
+ * @param {unknown} requiredVersion
+ * @param {unknown} signedVersion
  */
 export function requiresWaiverResign(requiredVersion, signedVersion) {
   const reqClean = String(requiredVersion || '').trim();

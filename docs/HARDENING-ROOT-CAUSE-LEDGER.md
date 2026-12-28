@@ -236,3 +236,71 @@ Every pre-launch security, financial-integrity, Responsible Gaming, multi-tenant
 - **Authoritative Source Fix**:
   - Shipped `InSeatServiceAndTransferPanel.jsx` + `inSeatPresenceClient.js` wired into World Hub venue & services pages; narrowed `next.config.js` legacy redirect to `/clubs/:slug/:subpath+` and built SSR `pages/clubs/[slug].js` (`s-maxage=30`, `\u003c`-escaped `LocalBusiness` + `Event` JSON-LD, live snapshot + P50-P80 waits); and shipped `/api/loyalty/arena-flywheel` + World Hub `rewards/index.js` flywheel card enforcing `real_money_ring_fenced: true`.
 - **Permanent Hardening Guard**: World Hub `__tests__/world-hub-commander-phase3-dominance.law.test.mjs` (`LAW-RC25`) + Commander `tests/integrity/phase3-dominance-hardening-laws.test.mjs` (`LAW-RC24`).
+
+---
+
+## Phase-4 Perfection, Live Relay Alignment & Full-Floor Automation Ledger (`RC-26` – `RC-33`)
+
+### RC-26: `X-Probe-Ticket` Relay Auth Mismatch on Internal Scheduled Jobs, Missing `cron_execution_log` Receipts & 30-Day Ephemeral Heartbeat Bloat (`P4-01`, `P4-06`)
+- **Why & How It Broke**:
+  1. World Hub's Open Claw relay (`src/lib/commanderCashierJobRelay.js`) authenticates cross-origin calls to Commander using an HMAC-SHA256 `x-probe-ticket` signed with `SUPABASE_JWT_SECRET` (avoiding drifted `CRON_SECRET` copies across Vercel projects). Phase-2's `pages/api/internal/telemetry-retention.js` and `pages/api/internal/credential-expiry-watch.js` checked only `Authorization: Bearer <CRON_SECRET>` and omitted `cron_execution_log` writes, which would reject Hub-relayed cron triggers with `HTTP 401`.
+  2. `commander_system_log` retained routine non-error heartbeats for 30 days (`117,751` rows / `37 MB`), while open tables left unclosed past 4:00 AM created `>18h` orphaned `'seated'` seats and active `commander_time_sessions` ("ghost seats") that skewed P50-P80 wait-time hazard estimates and time billing.
+- **Authoritative Source Fix**:
+  - Wired `verifyProbeTicket` (`src/lib/probe/ticket.js`) + `cron_execution_log` inserts into `pages/api/internal/telemetry-retention.js` and `pages/api/internal/credential-expiry-watch.js`; tightened routine `commander_system_log` pruning in `commander_prune_ephemeral_telemetry` to `p_heartbeat_days` (`7d`, preserving error/alert/critical rows `30d`); and installed `commander_quarantine_stale_sessions` + `pages/api/floor/stale-session-quarantine.js` + Close-Day quarantine card.
+- **Permanent Hardening Guard**: `tests/integrity/phase4-perfection-hardening-laws.test.mjs` (`LAW-RC26`).
+
+### RC-27: Last Remaining Raw `@supabase/supabase-js` Timeout Bypass (`sso-exchange.js`) & Un-Rate-Limited Public Mutation Endpoints (`P4-02`, `P4-03`, `P4-04`)
+- **Why & How It Broke**:
+  1. `640` of `641` Commander API routes migrated to `src/lib/supabaseServerClient` (`withSupabaseFetchTimeout`), leaving `pages/api/auth/sso-exchange.js` importing raw `@supabase/supabase-js` without bounded socket timeouts on the critical SSO bridge.
+  2. `pages/api/checkin/self.js` and `pages/api/webhooks/twilio/status.js` lacked `applyRateLimit()` guards, while live `pg_stat_user_tables` telemetry revealed `261,110` sequential scans on `commander_home_games`, `24,013` sequential scans on `commander_home_rsvps`, and `42,322` sequential scans on `commander_members` due to missing composite B-tree and `pg_trgm` GIN trigram indexes.
+- **Authoritative Source Fix**:
+  - Migrated `pages/api/auth/sso-exchange.js` to `src/lib/supabaseServerClient` (`641/641` routes covered); added `applyRateLimit()` to `pages/api/checkin/self.js` and `pages/api/webhooks/twilio/status.js`; and installed `11` composite B-tree and `pg_trgm` GIN member search indexes in `20261228142554_commander_phase4_indexes_quarantine_and_extensions.sql`.
+- **Permanent Hardening Guard**: `tests/integrity/phase4-perfection-hardening-laws.test.mjs` (`LAW-RC27`).
+
+### RC-28: Server-Origin Mutation Blind Spot on Realtime Broadcast Pulses & Redundant Tight Client Polling (`P4-05`)
+- **Why & How It Broke**:
+  - Client-side `broadcastChange()` only notifies other devices when a staff browser initiates the write. Mutations arriving from a patron's mobile browser (`waitlist/public-join`, `waitlist/checkin`, `waitlist/[id]/self-action`, `checkin/self`, `dinner-preorders`) or table hardware (`public/rfid-hand-ingest`) bypassed browser channels, forcing screens to keep tight `setInterval` HTTP polling loops.
+- **Authoritative Source Fix**:
+  - Upstreamed multi-entity `emitServerVenuePulses` and `fireServerVenuePulse` (`@smarter-poker/commander-shared@0.1.10`, `commander-shared#242`), wired server-side pulse fanout across player/kiosk/RFID/floor/cage/KDS mutation routes, and added `pulsePollBackoff.js` adaptive poll interval scaling when Realtime pulse transport is healthy.
+- **Permanent Hardening Guard**: `tests/integrity/phase4-perfection-hardening-laws.test.mjs` (`LAW-RC28`).
+
+### RC-29: Symbolic `.ts`-Only `tsconfig.strict.json` Excluding `.js` Production Modules, Monolith First-Load Weight & Residual `ScanMemberModal` Override (`P4-07`, `P4-08`, `P4-09`, `P4-10`)
+- **Why & How It Broke**:
+  1. `tsconfig.strict.json` originally set `"allowJs": false`, checking only `4` `.ts`/`.d.ts` files while leaving actual `.js` financial, security, and tournament modules outside `strictNullChecks: true`.
+  2. Cold modal/editor imports inflated First-Load JS on `/commander/td/[tournamentId]/clock`, `/commander/tournaments/[id]/clock-display`, `/commander/dealer/[tableNumber]`, and `/commander/kiosk`; `ScanMemberModal.jsx` remained a local override solely for low-light camera torch & PII-free URL fixes; and Phase 2-4 enterprise pages lacked dedicated Playwright E2E browser specs.
+- **Authoritative Source Fix**:
+  - Enabled `"allowJs": true, "checkJs": true` in `tsconfig.strict.json` across `16+` production `.js`/`.ts` modules; dynamically split cold modals/panels across the 4 hardware/clock monoliths; upstreamed `cameraTorch.js` + `ScanMemberModal.jsx` in `commander-shared#242` (`vendor-local-overrides.json` shrunk `12 -> 11`); and added `tests/e2e/phase4-enterprise-surfaces.spec.ts` to `scripts/ci/browser-specs.txt`.
+- **Permanent Hardening Guard**: `tests/integrity/phase4-perfection-hardening-laws.test.mjs` (`LAW-RC29`).
+
+### RC-30: Unintercepted Open House Markers on Chip Cash-Out, Non-Blind Drawer Shift Counts, Tournament-Only Annual Tax Statements & Offline Desk/Cage Fragility (`P4-11`, `P4-12`, `P4-14`, `P4-15`, `P4-16`)
+- **Why & How It Broke**:
+  1. Cage chip cash-outs (`pages/api/cashier/index.js`) did not cross-check `player_markers`, allowing a patron carrying an unpaid house marker to redeem chips for cash without an offset prompt or Manager override.
+  2. Incoming cashiers could view expected drawer balances before entering physical shift counts; `buildAnnualPlayerWinLossStatement` omitted tracked `[member:<uuid>]` cash-game sessions and W-2G summaries; dealer tip acknowledgments were not aggregated into payroll; and brush/cage terminals lacked an encrypted hash-chained degraded-mode outbox during ISP drops.
+- **Authoritative Source Fix**:
+  - Shipped `markerCashoutIntercept.js` + `409 OPEN_MARKER_INTERCEPT` guard on `pages/api/cashier/index.js`; `commander_shift_blind_counts` + `pages/api/cashier/blind-shift-count.js` enforcing separation of duties and blind entry prior to expected-balance reveal; unified cash + tournament + W-2G `pages/api/members/[id]/win-loss-statement.js` (zero raw TIN exposure); `acknowledge_dealer_tips` + payroll toke aggregation; and `offlineDeskCageOutbox.js`.
+- **Permanent Hardening Guard**: `tests/integrity/phase4-perfection-hardening-laws.test.mjs` (`LAW-RC30`).
+
+### RC-31: Unchopped W-2G Ladder Drift After Final-Table Deals, Duplicate Multi-Flight Day-2 Bags & Position-Unfair Manual Table Breaks (`P4-13`, `P4-17`, `P4-18`)
+- **Why & How It Broke**:
+  1. Final-table ICM/chip-chop deals altered actual player payouts while W-2G `>$5,000` net-winnings flags remained anchored to the unchopped payout ladder, risking under- or over-reporting to the IRS.
+  2. Multi-flight qualifiers bagging twice could advance duplicate entries into Day-2 seat draws without automated Best-Stack-Forward secondary-bag min-cash retirement, and manual table breaks failed to minimize Big-Blind distance penalties or reroute active at-seat service orders.
+- **Authoritative Source Fix**:
+  - Shipped `chopDealW2gEngine.js` wired into `pages/api/tournaments/[id]/chop-agreement.js` enforcing 100% finalist consent + pool conservation + per-finalist W-2G net recalculation; `bestStackForward.js` wired into flight combination; and `tableBreakSolver.js` + `pages/api/floor/table-break-solver.js` with automatic `commander_service_requests` table/seat rerouting.
+- **Permanent Hardening Guard**: `tests/integrity/phase4-perfection-hardening-laws.test.mjs` (`LAW-RC31`).
+
+### RC-32: Missing Bump-Screen Runner KDS with Seat-Move Rerouting, Dead-Seat Waitlist Gaps, Single-Verifier Jackpot Approvals & Siloed Sister-Club Trespass BOLOs (`P4-19`, `P4-20`, `P4-21`, `P4-22`, `P4-23`, `P4-24`)
+- **Why & How It Broke**:
+  1. At-seat F&B and chip-runner orders lacked a dedicated bump-screen KDS (`/commander/kds`) that dynamically tracks patrons moved between tables before delivery.
+  2. Expired/released seat calls waited on manual brush clicks instead of auto-cascading; full interest lists required one-by-one paging; low prepaid Texas table time lacked 15-minute warnings; high-hand/BBJ payouts lacked dual-custody NVR/W-2G/TV celebration verification; and sister properties under one corporate group did not block check-in on group-wide BOLO trespass incidents.
+- **Authoritative Source Fix**:
+  - Shipped `pages/api/services/kds.js` + `pages/commander/kds.js` with live `commander_table_seats` rerouting; `waitlistCascadeEngine.js` + `cascade-pager.js` + `launch-interest-list.js`; `prepaidTimeAlerts.js`; `pages/api/high-hands/[id]/verify-jackpot.js` + lazy `/tv` celebration banner; and `corporateBoloGuard.js` + `pages/api/incidents/bolo-check.js` wired into `pages/api/members/checkin.js`.
+- **Permanent Hardening Guard**: `tests/integrity/phase4-perfection-hardening-laws.test.mjs` (`LAW-RC32`).
+
+### RC-33: Unindexed `/clubs/[slug]` Sitemap Discovery, Missing Express Tournament Cage QR & Zero-Signal Indoor Casino Member-Pass Failures (`P4-25`, `P4-26`, `P4-27`)
+- **Why & How It Broke**:
+  1. Phase-3 SSR club microsites (`/clubs/[slug]`) were live but omitted from World Hub's `/sitemap-venues.xml` and lacked dynamic live-room OpenGraph preview cards (`/api/og/club/[slug]`).
+  2. Tournament players had to wait in long cage lines without an HMAC-signed `EXPR1` mobile pre-registration QR, and concrete casino floors with zero indoor cellular signal prevented `/hub/commander/player-card` from rendering a player's Club Member QR pass.
+- **Authoritative Source Fix**:
+  - Shipped `buildClubMicrositeUrls.mjs` wired into `pages/sitemap-venues.xml.js` + XML-escaped `pages/api/og/club/[slug].js` wired into `pages/clubs/[slug].js`; `expressPayQr.js` + World Hub `/api/commander-express-register` + Commander `/api/tournaments/[id]/express-redeem` + Live Mystery-Bounty Reveal UI; and user-isolated `offlineMemberPassCache.js` wired into `player-card.js` and `check-in/[venueId].js`.
+- **Permanent Hardening Guard**: World Hub `__tests__/world-hub-commander-phase4-perfection.law.test.mjs` (`LAW-RC33`) + Commander `tests/integrity/phase4-perfection-hardening-laws.test.mjs` (`LAW-RC30`).
+

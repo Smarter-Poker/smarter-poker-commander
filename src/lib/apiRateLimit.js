@@ -433,8 +433,8 @@ export function rateLimit(req, { max = 60, windowMs = 60_000, scope = '' } = {})
  * Apply rate limit headers to response and return 429 if exceeded.
  * @returns {boolean} true if request is allowed, false if rejected (response sent)
  */
-export function applyRateLimit(req, res, opts = {}) {
-  const result = rateLimit(req, opts);
+export function applyRateLimit(req, res, opts = {}, rateLimitFn = rateLimit) {
+  const result = rateLimitFn(req, opts);
   Object.entries(result.headers || {}).forEach(([k, v]) => res.setHeader(k, v));
   if (!result.ok) {
     if (result.retryAfter) res.setHeader('Retry-After', String(result.retryAfter));
@@ -518,11 +518,11 @@ export async function applyDurableRateLimit(req, res, opts = {}) {
 
 // Pre-defined limit tiers
 export const LIMITS = {
-  ai:        { max: 5,  windowMs: 60_000 },       // 5/min
-  upload:    { max: 10, windowMs: 60_000 },       // 10/min
-  financial: { max: 20, windowMs: 60_000 },       // 20/min
-  auth:      { max: 10, windowMs: 60_000 },       // 10/min
-  write:     { max: 30, windowMs: 60_000 },       // 30/min
+  ai:        { max: 5,   windowMs: 60_000 },      // 5/min
+  upload:    { max: 10,  windowMs: 60_000 },      // 10/min
+  financial: { max: 20,  windowMs: 60_000 },      // 20/min
+  auth:      { max: 10,  windowMs: 60_000 },      // 10/min
+  write:     { max: 30,  windowMs: 60_000 },      // 30/min
   read:      { max: 120, windowMs: 60_000 },      // 120/min
-  default:   { max: 60, windowMs: 60_000 },       // 60/min
+  default:   { max: 60,  windowMs: 60_000 },      // 60/min
 };

@@ -30,6 +30,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { DEFAULT_PAYMENT_METHOD, normalizeCashTxPaymentMethod } from '../../../../src/lib/commander/paymentMethods';
+import { fireServerVenuePulse } from '../../../../src/lib/commander/venueRealtimePulse';
 import { resolveVerifiedMenuOrder } from '../../services/request';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -381,6 +382,8 @@ export default async function handler(req, res) {
         });
       }
 
+      fireServerVenuePulse(venueId, ['tournaments', 'services']);
+
       return res.status(200).json({
         success: true,
         data: { order: updated },
@@ -532,6 +535,8 @@ export default async function handler(req, res) {
           error: { code: 'DATABASE_ERROR', message: 'Failed To Create Dinner-Break Pre-Order' },
         });
       }
+
+      fireServerVenuePulse(venueId, ['tournaments', 'services']);
 
       return res.status(201).json({
         success: true,
@@ -781,6 +786,8 @@ export default async function handler(req, res) {
         error: { code: 'DATABASE_ERROR', message: 'Could Not Place Dinner Pre-Order' },
       });
     }
+
+    fireServerVenuePulse(venueId, ['tournaments', 'services']);
 
     return res.status(201).json({
       success: true,

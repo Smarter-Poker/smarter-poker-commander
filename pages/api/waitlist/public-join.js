@@ -26,6 +26,7 @@ import { WAITLIST_FULL_MESSAGE } from '../../../src/lib/commander/venueSettings'
 import { nextWaitlistPosition, normalizeStakes } from '../../../src/lib/commander/waitlistPosition';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { resolveAnonKey, SUPABASE_URL_FALLBACK } from '../../../src/lib/supabaseKeys';
+import { fireServerVenuePulse } from '../../../src/lib/commander/venueRealtimePulse';
 
 let _supabase = null;
 function getSupabase() {
@@ -450,6 +451,8 @@ export default async function handler(req, res) {
                   }
               }
           } catch (memberErr) { console.warn('[App] Handled exception:', memberErr?.message || memberErr); }
+
+          fireServerVenuePulse(venue_id, ['waitlist', 'tv']);
 
           return res.status(201).json({
               success: true,

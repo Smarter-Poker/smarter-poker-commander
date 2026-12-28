@@ -3,6 +3,9 @@
   "repository": "Smarter-Poker/commander-shared",
   "base": "42c871eac687ed02012cb4850e464d515ad81103",
   "files": {
-    "components/commander/modals/AddBuyinModal.jsx": "42c871eac687ed02012cb4850e464d515ad81103"
+    "components/commander/members/ScanMemberModal.jsx": "673f910b75f0978accedf6ef7db63f51f045e565",
+    "components/commander/modals/AddBuyinModal.jsx": "42c871eac687ed02012cb4850e464d515ad81103",
+    "lib/commander/cameraTorch.js": "673f910b75f0978accedf6ef7db63f51f045e565",
+    "lib/commander/venueRealtimePulse.js": "673f910b75f0978accedf6ef7db63f51f045e565"
   }
 }

@@ -22,11 +22,19 @@ import crypto from 'crypto';
 export const PROBE_TICKET_PURPOSE = 'login-bridge-probe';
 export const PROBE_TICKET_MAX_SKEW_MS = 5 * 60 * 1000;
 
+/**
+ * @param {string} secret
+ * @param {number} ts
+ */
 function sign(secret, ts) {
   return crypto.createHmac('sha256', String(secret)).update(`${PROBE_TICKET_PURPOSE}|${ts}`).digest('hex');
 }
 
-/** Mint a ticket for now (or a fixed `now` in tests). */
+/**
+ * Mint a ticket for now (or a fixed `now` in tests).
+ * @param {string} secret
+ * @param {number} [now]
+ */
 export function mintProbeTicket(secret, now = Date.now()) {
   if (!secret) throw new Error('mintProbeTicket: secret required');
   const ts = Math.floor(Number(now));
@@ -36,6 +44,10 @@ export function mintProbeTicket(secret, now = Date.now()) {
 /**
  * Verify a ticket. Returns { ok: true, ts } or { ok: false, reason }.
  * Constant-time on the signature; never throws on garbage input.
+ * @param {unknown} ticket
+ * @param {string | null | undefined} secret
+ * @param {number} [now]
+ * @param {number} [maxSkewMs]
  */
 export function verifyProbeTicket(ticket, secret, now = Date.now(), maxSkewMs = PROBE_TICKET_MAX_SKEW_MS) {
   if (!secret) return { ok: false, reason: 'no_secret' };
