@@ -44,36 +44,43 @@ import {
   splitFullNamePair,
 } from '../../src/lib/commander/migrationParsers';
 import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
+import {
+  MEMBER_IMPORT_FIELDS,
+  headerSignature,
+  applySavedMapping,
+  mappingToSaved,
+  buildErrorReportCsv,
+  applyTierRemap,
+  sha256Hex,
+  resumeKey,
+  loadResumeState,
+  saveResumeState,
+  clearResumeState,
+  chunkIdempotencyKey,
+} from '../../src/lib/commander/memberImportClient';
+import {
+  readXlsxWorkbook,
+  xlsxSheetToCsvText,
+  parseVcf,
+  parseRosterText,
+  looksLikeDelimitedTable,
+} from '../../src/lib/commander/memberImportReaders';
+import {
+  TierRemapPanel,
+  NearDuplicatePanel,
+  ScreeningPanel,
+  FixRowsPanel,
+} from '../../src/components/commander/memberImport/ImportReviewPanels';
+import { ImportHistoryPanel, ImportSafetyPanel } from '../../src/components/commander/memberImport/ImportSidePanels';
+import ImportLaunchpad from '../../src/components/commander/memberImport/ImportLaunchpad';
 
 const VENDOR_PRESET_LIST = Object.values(MIGRATION_VENDOR_PRESETS);
 
 const REQUIRED_FIELDS = ['first_name', 'last_name'];
-const FIELD_OPTIONS = [
-  { key: 'first_name', label: 'First Name (Required)' },
-  { key: 'last_name', label: 'Last Name (Required)' },
-  { key: 'full_name', label: 'Full Name (Auto-Split)' },
-  { key: 'phone', label: 'Phone' },
-  { key: 'email', label: 'Email' },
-  { key: 'member_number', label: 'Member Number' },
-  { key: 'membership_tier', label: 'Membership Tier' },
-  { key: 'membership_expires', label: 'Membership Expires' },
-  { key: 'membership_status', label: 'Account Status' },
-  { key: 'date_of_birth', label: 'Date Of Birth (DOB)' },
-  { key: 'id_type', label: 'Government ID Type' },
-  { key: 'id_number', label: 'Government ID Number' },
-  { key: 'id_state', label: 'ID Issuing State' },
-  { key: 'id_expiry', label: 'ID Expiration Date' },
-  { key: 'time_balance_minutes', label: 'Time Balance (Minutes)' },
-  { key: 'comp_balance', label: 'Comp Balance ($)' },
-  { key: 'starting_reward_points', label: 'Starting Reward Points' },
-  { key: 'notes', label: 'Notes' },
-  { key: 'address', label: 'Street Address' },
-  { key: 'city', label: 'City' },
-  { key: 'state', label: 'State' },
-  { key: 'zip', label: 'ZIP Code' },
-];
+const FIELD_OPTIONS = MEMBER_IMPORT_FIELDS;
 
-const BATCH_SIZE = 250;
+// 500 rows per request (the server's limit): half the roster reads of 250.
+const BATCH_SIZE = 500;
 
 /**
  * RFC-4180 compliant CSV/TSV parser:
@@ -163,9 +170,16 @@ export function guessMapping(header) {
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
-  if (h.includes('first') || h === 'fname' || h === 'givenname') return 'first_name';
-  if (h.includes('last') || h === 'lname' || h === 'surname') return 'last_name';
+  // 'Last Visit' and 'First Visit' are dates, not names (wave 2, 2026-12-28).
+  if (/^(lastvisit|lastvisitdate|lastseen|lastplayed|lastactivity|lastcheckin)$/.test(h)) return 'last_visit';
+  if (h.includes('firstname') || h === 'first' || h === 'fname' || h === 'givenname') return 'first_name';
+  if (h.includes('lastname') || h === 'last' || h === 'lname' || h === 'surname' || h === 'familyname') return 'last_name';
   if (h === 'fullname' || h === 'playername' || h === 'patronname' || h === 'membername' || h === 'displayname' || h === 'guestname' || h === 'attendeename' || h === 'name') return 'full_name';
+  if (/^(legacycardcode|cardbarcode|barcode|qrcode|cardcode|magstripe|swipecode|legacycard)$/.test(h)) return 'legacy_card_code';
+  if (/^(paymenthold|cagehold|nsf|nsfflag|markerhold|creditstop)$/.test(h)) return 'payment_hold';
+  if (/^(paymentholdreason|holdreason|nsfreason)$/.test(h)) return 'payment_hold_reason';
+  if (/^(householdprimary|household|familyprimary|primarymember|householdhead)$/.test(h)) return 'household_primary';
+  if (/^(referredby|referral|referrer|referredbymember)$/.test(h)) return 'referred_by';
   if (h.includes('phone') || h.includes('mobile') || h.includes('cell')) return 'phone';
   if (h.includes('email') || h.includes('mail')) return 'email';
   if ((h.includes('member') && (h.includes('num') || h.includes('id'))) || h === 'memberno' || h === 'cardnumber' || h === 'bravoid' || h === 'patronnumber' || h === 'pokeratlasid' || h === 'atlasid' || h === 'playerid' || h === 'casinotrackid' || h === 'ctcardid' || h === 'ctaccountid' || h === 'cageaccountno' || h === 'badgeid' || h === 'ticketnumber') return 'member_number';
@@ -174,6 +188,14 @@ export function guessMapping(header) {
   if (h === 'idnumber' || h === 'driverslicense' || h === 'licensenumber' || h === 'dlnumber') return 'id_number';
   if (h === 'idstate' || h === 'issuingstate' || h === 'dlstate') return 'id_state';
   if (h === 'idexpiry' || h === 'idexpiration' || h === 'licenseexpiry' || h === 'dlexpiry') return 'id_expiry';
+  if (/^(membertype|playertype|patrontype|accounttype)$/.test(h)) return 'member_type';
+  if (/^(preferredlanguage|language|locale|lang|idioma)$/.test(h)) return 'preferred_locale';
+  if (/^(totalvisits|visits|visitcount|numberofvisits|checkins)$/.test(h)) return 'total_visits';
+  if (/^(totalhoursplayed|hoursplayed|totalhours|playhours|ratedhours)$/.test(h)) return 'total_hours_played';
+  if (/^(lifetimecompsearned|compsearned|lifetimecomps|totalcompsearned)$/.test(h)) return 'comp_lifetime_earned';
+  if (/^(lifetimecompsredeemed|compsredeemed|totalcompsredeemed)$/.test(h)) return 'comp_lifetime_redeemed';
+  if (/^(waiversigned|waiversigneddate|waiverdate|waiversignedat)$/.test(h)) return 'waiver_signed_date';
+  if (h === 'waiverversion') return 'waiver_version';
   if (h.includes('status') || h === 'selfexclflag' || h === 'bancode') return 'membership_status';
   if (h.includes('tier') || h.includes('level') || h.includes('plan')) return 'membership_tier';
   if (h.includes('dob') || h.includes('birth')) return 'date_of_birth';
@@ -199,6 +221,20 @@ function extractErrText(json, fallback) {
 function makeImportSessionKey(venueId) {
   const rand = Math.random().toString(36).slice(2, 10);
   return `csvimp-${venueId || 'v'}-${Date.now()}-${rand}`;
+}
+
+function todayCompact() {
+  return businessDateKey().replace(/-/g, '');
+}
+
+function readFileAs(file, kind) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (evt) => resolve(evt.target?.result);
+    reader.onerror = () => reject(new Error('Could Not Read Selected File'));
+    if (kind === 'buffer') reader.readAsArrayBuffer(file);
+    else reader.readAsText(file);
+  });
 }
 
 export default function MemberImport() {
@@ -255,6 +291,28 @@ export default function MemberImport() {
     home_group_synced: 0,
     errors: [],
   });
+
+  // Wave 2 (2026-12-28): file sources, saved mappings, review fixes, resume and launchpad
+  const [xlsxSheets, setXlsxSheets] = useState(null);
+  const [xlsxFileName, setXlsxFileName] = useState('');
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [pasteNotice, setPasteNotice] = useState('');
+  const [savedTemplates, setSavedTemplates] = useState([]);
+  const [appliedTemplateName, setAppliedTemplateName] = useState('');
+  const [templateName, setTemplateName] = useState('');
+  const [templateMsg, setTemplateMsg] = useState(null);
+  const [tierRemap, setTierRemap] = useState({});
+  const [excludedRows, setExcludedRows] = useState(() => new Set());
+  const [rowEdits, setRowEdits] = useState({});
+  const [screeningAck, setScreeningAck] = useState(false);
+  const [trainingMode, setTrainingMode] = useState(false);
+  const [trainingBatchName, setTrainingBatchName] = useState('');
+  const [requireFreshWaiver, setRequireFreshWaiver] = useState(false);
+  const [resumeInfo, setResumeInfo] = useState(null);
+  const [createdMembers, setCreatedMembers] = useState([]);
+  const [historyRefresh, setHistoryRefresh] = useState(0);
+  const [importNotices, setImportNotices] = useState([]);
+  const [linkSummary, setLinkSummary] = useState('');
 
   // Auth & subscription tier guard
   useEffect(() => {
@@ -346,6 +404,12 @@ export default function MemberImport() {
     const autoReport = parseSwitcherMigrationInput(text, { fileName: sourceName });
     setSwitcherSummary(autoReport);
     setCsvData(data);
+    setTierRemap({});
+    setExcludedRows(new Set());
+    setRowEdits({});
+    setScreeningAck(false);
+    setResumeInfo(null);
+    setAppliedTemplateName('');
 
     // Competitor exports (PokerAtlas, Bravo, TableCaptain, CasinoTrack) auto-pick their preset
     const mappedPresetFromSource =
@@ -373,7 +437,17 @@ export default function MemberImport() {
         if (guess && !Object.values(autoMap).includes(guess)) autoMap[i] = guess;
       }
     });
-    setMapping(autoMap);
+    // A mapping the club saved for this exact header row wins over guesses.
+    const signature = headerSignature(data.headers);
+    const saved = savedTemplates.find((t) => t && t.signature === signature);
+    if (saved) {
+      const fromSaved = applySavedMapping(data.headers, saved.mapping);
+      setMapping(Object.keys(fromSaved).length ? fromSaved : autoMap);
+      setAppliedTemplateName(saved.name);
+      if (saved.preset && MIGRATION_VENDOR_PRESETS[saved.preset]) setVendorPreset(saved.preset);
+    } else {
+      setMapping(autoMap);
+    }
     setDryRunData(null);
     setDryRunError('');
     setApproverPin('');
@@ -381,16 +455,50 @@ export default function MemberImport() {
     setStep(2);
   };
 
-  const processFile = (file) => {
+  const processFile = async (file) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      loadRawImportText(String(evt.target?.result || ''), file.name);
-    };
-    reader.onerror = () => {
-      setFileError('Could Not Read Selected File');
-    };
-    reader.readAsText(file);
+    const lower = String(file.name || '').toLowerCase();
+    setFileError('');
+    try {
+      if (lower.endsWith('.xlsx')) {
+        const buffer = await readFileAs(file, 'buffer');
+        const workbook = await readXlsxWorkbook(buffer);
+        const sheets = (workbook.sheets || []).filter((s) => Array.isArray(s.rows) && s.rows.length > 1);
+        if (sheets.length === 0) {
+          setFileError('That Excel File Has No Sheet With A Header Row And Player Rows');
+          return;
+        }
+        if (sheets.length === 1) {
+          loadRawImportText(xlsxSheetToCsvText(sheets[0].rows), `${file.name} (${sheets[0].name})`);
+          return;
+        }
+        setXlsxSheets(sheets);
+        setXlsxFileName(file.name);
+        return;
+      }
+      if (lower.endsWith('.xls')) {
+        setFileError('Older .XLS Files Cannot Be Read. In Excel, Choose Save As And Pick .XLSX Or .CSV.');
+        return;
+      }
+      const text = String(await readFileAs(file, 'text') || '');
+      if (lower.endsWith('.vcf') || /^\s*BEGIN:VCARD/i.test(text)) {
+        const cards = parseVcf(text);
+        if (!cards.rows.length) {
+          setFileError('No Contacts With Names Were Found In That Contact File');
+          return;
+        }
+        loadRawImportText(xlsxSheetToCsvText([cards.headers, ...cards.rows]), file.name);
+        return;
+      }
+      loadRawImportText(text, file.name);
+    } catch (err) {
+      setFileError(err?.message && /^[A-Z]/.test(err.message) ? err.message : 'Could Not Read Selected File');
+    }
+  };
+
+  const pickXlsxSheet = (sheet) => {
+    setXlsxSheets(null);
+    loadRawImportText(xlsxSheetToCsvText(sheet.rows), `${xlsxFileName} (${sheet.name})`);
   };
 
   const handleLoadPastedSpreadsheet = () => {
@@ -398,7 +506,42 @@ export default function MemberImport() {
       setFileError('Paste Header And Player Rows From Your Spreadsheet First');
       return;
     }
+    setPasteNotice('');
+    if (!looksLikeDelimitedTable(pasteText)) {
+      // A group-chat RSVP list or a plain list of names and numbers.
+      const roster = parseRosterText(pasteText);
+      if (!roster.rows.length) {
+        setFileError('No Player Names Were Found In The Pasted Text');
+        return;
+      }
+      setPasteNotice(`Read ${roster.rows.length} Players From A Player List${roster.skippedLines ? ` (${roster.skippedLines} Lines Skipped)` : ''}`);
+      loadRawImportText(xlsxSheetToCsvText([roster.headers, ...roster.rows]), 'pasted-player-list.csv');
+      return;
+    }
     loadRawImportText(pasteText, 'pasted-spreadsheet.csv');
+  };
+
+  const handleRosterPhoto = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || ocrBusy) return;
+    setOcrBusy(true);
+    setFileError('');
+    try {
+      const { readRosterPhoto } = await import('../../src/lib/commander/rosterPhotoOcr');
+      const out = await readRosterPhoto(file);
+      if (!out.ok) {
+        setFileError(out.error);
+        return;
+      }
+      setShowPasteBox(true);
+      setPasteText(out.text);
+      setPasteNotice('Check The Names And Numbers Read From The Photo, Fix Any Mistakes, Then Tap Load Pasted Rows');
+    } catch {
+      setFileError('Could Not Read That Photo On This Device');
+    } finally {
+      setOcrBusy(false);
+    }
   };
 
   const handleSaveTdtTemplate = async () => {
@@ -496,8 +639,8 @@ export default function MemberImport() {
   const hasRequired = REQUIRED_FIELDS.every((f) => mappedFields.includes(f)) || mappedFields.includes('full_name');
   const canOpenSwitchover = !tierKnown || canAccessRoute(currentTier, '/commander/switchover');
 
-  const { validRows, sourceRows, invalidCount, invalidRows } = useMemo(() => {
-    const mapped = csvData.rows.map((row) => {
+  const { validRows, sourceRows, invalidCount, invalidRows, mappedRows } = useMemo(() => {
+    const mapped = csvData.rows.map((row, rowIdx) => {
       const obj = {};
       Object.entries(mapping || {}).forEach(([colIdx, field]) => {
         const val = row[parseInt(colIdx, 10)];
@@ -505,6 +648,14 @@ export default function MemberImport() {
           obj[field] = val;
         }
       });
+      // Fixes typed into the Step 3 fix panel (keyed by 1-based file row).
+      const edits = rowEdits[rowIdx + 1];
+      if (edits) {
+        for (const [k, v] of Object.entries(edits)) {
+          if (String(v).trim() === '') delete obj[k];
+          else obj[k] = v;
+        }
+      }
       if ((!obj.first_name || !obj.last_name) && obj.full_name) {
         const split = splitFullNamePair(obj.full_name);
         if (!obj.first_name && split.first_name) obj.first_name = split.first_name;
@@ -512,12 +663,23 @@ export default function MemberImport() {
       }
       return obj;
     });
+    const remapped = applyTierRemap(mapped, tierRemap);
     const valid = [];
     const srcRows = [];
     // A row without a first or last name is not sent, but it is reported as
     // skipped with its reason; it used to vanish from the results (QA 2026-12-07).
     const invalid = [];
-    mapped.forEach((r, idx) => {
+    remapped.forEach((r, idx) => {
+      if (excludedRows.has(idx + 1)) {
+        invalid.push({
+          row: idx + 1,
+          name: `${r.first_name || ''} ${r.last_name || ''}`.trim() || `Row ${idx + 1}`,
+          reason: 'Skipped: Possible Existing Member',
+          raw: r,
+          manual: true,
+        });
+        return;
+      }
       if (r.first_name && r.last_name) {
         valid.push(r);
         srcRows.push(idx + 1);
@@ -530,8 +692,69 @@ export default function MemberImport() {
         raw: r,
       });
     });
-    return { validRows: valid, sourceRows: srcRows, invalidCount: invalid.length, invalidRows: invalid };
-  }, [csvData.rows, mapping]);
+    return { validRows: valid, sourceRows: srcRows, invalidCount: invalid.length, invalidRows: invalid, mappedRows: remapped };
+  }, [csvData.rows, mapping, rowEdits, tierRemap, excludedRows]);
+
+  // Saved column mappings for this club (Settings key member_import.mapping_templates).
+  useEffect(() => {
+    if (!authReady || !venueId) return undefined;
+    let cancelled = false;
+    commanderFetch(`/api/commander/members/import-settings?venue_id=${encodeURIComponent(venueId)}`)
+      .then(async (res) => ({ res, json: await readJson(res) }))
+      .then(({ res, json }) => {
+        if (cancelled || !res.ok || !json?.success) return;
+        setSavedTemplates(asArray(apiData(json)?.mapping_templates));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [authReady, venueId]);
+
+  const saveMappingTemplate = async () => {
+    const name = templateName.trim();
+    if (!name || !venueId) return;
+    setTemplateMsg(null);
+    try {
+      const res = await commanderFetch('/api/commander/members/import-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          template_action: 'save',
+          template: { name, signature: headerSignature(csvData.headers), mapping: mappingToSaved(csvData.headers, mapping), preset: vendorPreset },
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setTemplateMsg({ ok: false, text: extractErrText(json, `Could Not Save Mapping (${res.status})`) });
+        return;
+      }
+      setSavedTemplates(asArray(apiData(json)?.mapping_templates));
+      setAppliedTemplateName(name);
+      setTemplateMsg({ ok: true, text: `Saved As "${name}". Files With These Same Columns Will Map Themselves.` });
+      setTemplateName('');
+    } catch {
+      setTemplateMsg({ ok: false, text: 'Could Not Save Mapping' });
+    }
+  };
+
+  const deleteMappingTemplate = async (name) => {
+    try {
+      const res = await commanderFetch('/api/commander/members/import-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, template_action: 'delete', name }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success) setSavedTemplates(asArray(apiData(json)?.mapping_templates));
+      else setTemplateMsg({ ok: false, text: extractErrText(json, 'Could Not Delete Mapping') });
+    } catch {
+      setTemplateMsg({ ok: false, text: 'Could Not Delete Mapping' });
+    }
+  };
+
+  const sourceRowOf = (serverRow) => (
+    serverRow != null && sourceRows[serverRow - 1] != null ? sourceRows[serverRow - 1] : (serverRow ?? '--')
+  );
 
   // Run server-side dry-run preview across all chunks whenever entering Step 3 or switching dedupMode
   useEffect(() => {
@@ -552,9 +775,16 @@ export default function MemberImport() {
         let requires_dual_custody = false;
         let self_excluded_count = 0;
         let banned_count = 0;
-        let priorSeen = { names: [], emails: [], numbers: [], phones: [] };
+        let owner_approval_required = false;
+        let screening_unavailable = false;
+        let priorSeen = { names: [], emails: [], numbers: [], phones: [], qr_codes: [] };
         const duplicates = [];
         const errors = [];
+        const unknownTierMap = new Map();
+        const possibleDuplicates = [];
+        const screeningFlags = [];
+        const notices = [];
+        const toSource = (r) => (r != null && sourceRows[r - 1] != null ? sourceRows[r - 1] : r);
 
         for (let c = 0; c < totalChunks; c++) {
           const start = c * BATCH_SIZE;
@@ -568,6 +798,7 @@ export default function MemberImport() {
               on_duplicate: dedupMode,
               dry_run: true,
               row_offset: start,
+              require_fresh_waiver: requireFreshWaiver,
               ...(c > 0 ? { prior_seen: priorSeen } : {}),
             }),
           });
@@ -589,6 +820,16 @@ export default function MemberImport() {
           if (chunkData.requires_dual_custody) requires_dual_custody = true;
           self_excluded_count += Number(chunkData.self_excluded_count || 0);
           banned_count += Number(chunkData.banned_count || 0);
+          if (chunkData.owner_approval_required) owner_approval_required = true;
+          if (chunkData.screening_unavailable) screening_unavailable = true;
+          for (const t of asArray(chunkData.unknown_tiers)) {
+            const prev = unknownTierMap.get(t.key) || { key: t.key, label: t.label, count: 0 };
+            prev.count += Number(t.count || 0);
+            unknownTierMap.set(t.key, prev);
+          }
+          for (const d of asArray(chunkData.possible_duplicates)) possibleDuplicates.push({ ...d, row: toSource(d.row) });
+          for (const f of asArray(chunkData.screening_flags)) screeningFlags.push({ ...f, row: toSource(f.row) });
+          for (const n of asArray(chunkData.notices)) notices.push({ ...n, row: toSource(n.row) });
           if (chunkData.seen_keys && typeof chunkData.seen_keys === 'object') {
             priorSeen = chunkData.seen_keys;
           }
@@ -596,7 +837,7 @@ export default function MemberImport() {
             if (duplicates.length < 50) duplicates.push(dup);
           }
           for (const errItem of asArray(chunkData.errors)) {
-            errors.push(errItem);
+            errors.push({ ...errItem, row: toSource(errItem.row) });
           }
         }
         if (!cancelled) {
@@ -612,6 +853,12 @@ export default function MemberImport() {
             requires_dual_custody,
             self_excluded_count,
             banned_count,
+            owner_approval_required,
+            screening_unavailable,
+            unknown_tiers: [...unknownTierMap.values()],
+            possible_duplicates: possibleDuplicates,
+            screening_flags: screeningFlags,
+            notices,
             duplicates,
             errors,
           });
@@ -624,36 +871,109 @@ export default function MemberImport() {
     };
     runPreview();
     return () => { cancelled = true; };
-  }, [step, venueId, validRows, dedupMode]);
+  }, [step, venueId, validRows, dedupMode, requireFreshWaiver]);
 
   const needsDualCustodyPin = Boolean(dryRunData?.requires_dual_custody || dualCustodyPromptError);
+  const screeningNeedsAck = asArray(dryRunData?.screening_flags).length > 0;
+  const unmappedTierCount = asArray(dryRunData?.unknown_tiers).filter((t) => !tierRemap[t.key]).length;
+  const missingNameCount = invalidRows.filter((r) => !r.manual).length;
+  const failedRowsForFix = useMemo(() => {
+    const list = [];
+    const seen = new Set();
+    const mappedFieldList = Object.values(mapping || {}).filter(Boolean);
+    const add = (row, reason) => {
+      const src = Number(row);
+      if (!Number.isInteger(src) || src < 1 || seen.has(src)) return;
+      seen.add(src);
+      list.push({ row: src, reason, values: mappedRows[src - 1] || {}, fields: mappedFieldList });
+    };
+    for (const r of invalidRows) if (!r.manual) add(r.row, r.reason);
+    for (const e of asArray(dryRunData?.errors)) add(e.row, e.reason);
+    return list;
+  }, [invalidRows, dryRunData, mappedRows, mapping]);
+  const applyRowFixes = (drafts) => {
+    setRowEdits((prev) => {
+      const next = { ...prev };
+      for (const [row, fields] of Object.entries(drafts)) next[row] = { ...(next[row] || {}), ...fields };
+      return next;
+    });
+  };
+  const toggleExcludedRow = (row) => {
+    setExcludedRows((prev) => {
+      const next = new Set(prev);
+      if (next.has(row)) next.delete(row); else next.add(row);
+      return next;
+    });
+  };
   const cleanApproverPin = approverPin.trim();
   const dualCustodyPinReady = !needsDualCustodyPin || /^\d{4,6}$/.test(cleanApproverPin);
 
-  const startImport = async () => {
+  // Resume support: a stopped import of the same rows can pick up where it left off.
+  const computeResumeKey = async () => {
+    const rowsHash = await sha256Hex(JSON.stringify(validRows));
+    if (!rowsHash || !venueId) return null;
+    return resumeKey(venueId, rowsHash, headerSignature(csvData.headers), `${dedupMode}:${trainingMode ? 'train' : 'live'}`);
+  };
+
+  useEffect(() => {
+    if (step !== 3 || validRows.length === 0 || typeof window === 'undefined') return undefined;
+    let cancelled = false;
+    computeResumeKey().then((key) => {
+      if (cancelled || !key) return;
+      const state = loadResumeState(window.localStorage, key);
+      setResumeInfo(state && state.completedChunks.length > 0 ? { key, state } : null);
+    });
+    return () => { cancelled = true; };
+  }, [step, validRows, dedupMode, trainingMode]);
+
+  const startImport = async ({ resume = false } = {}) => {
     if (!venueId || validRows.length === 0 || importing) return;
     if (needsDualCustodyPin && !/^\d{4,6}$/.test(cleanApproverPin)) {
       setDualCustodyPromptError('Enter A Valid 4-6 Digit Second Manager Or Owner PIN To Import Opening Balances');
       return;
     }
+    if (screeningNeedsAck && !screeningAck) return;
     setDualCustodyPromptError('');
     setStep(4);
     setImporting(true);
     setProgress(0);
+    setCreatedMembers([]);
+    setImportNotices([]);
+    setLinkSummary('');
 
-    let imported = 0;
-    let updated = 0;
-    let skipped = invalidRows.length;
-    let rewardPointsImported = 0;
-    let compLogsCreated = 0;
-    let selfExclusionsCreated = 0;
-    let homeGroupSynced = 0;
-    const allErrors = [...invalidRows];
+    const storage = typeof window !== 'undefined' ? window.localStorage : null;
+    const key = await computeResumeKey();
+    const previous = resume && key ? loadResumeState(storage, key) : null;
+    const sessionId = previous?.sessionId || makeImportSessionKey(venueId);
+    const completed = new Set(previous?.completedChunks || []);
+    const totals = previous?.totals || {
+      imported: 0, updated: 0, skipped: 0, rewardPointsImported: 0, compLogsCreated: 0, selfExclusionsCreated: 0, homeGroupSynced: 0, relationshipsLinked: 0,
+    };
+    const allErrors = [...invalidRows, ...(previous?.errors || [])];
+    const allNotices = [...(previous?.notices || [])];
+    const created = [];
+    const pendingLinks = [...(previous?.pendingLinks || [])];
+    const batchName = trainingMode ? (trainingBatchName.trim() || `member-import-training-${todayCompact()}`) : '';
 
     const totalChunks = Math.ceil(validRows.length / BATCH_SIZE);
-    const sessionIdemPrefix = makeImportSessionKey(venueId);
+    const persist = () => {
+      if (!key) return;
+      saveResumeState(storage, key, {
+        sessionId,
+        completedChunks: [...completed],
+        totals,
+        errors: allErrors.filter((e) => !invalidRows.includes(e)).slice(0, 500),
+        notices: allNotices.slice(0, 200),
+        pendingLinks: pendingLinks.slice(0, 2000),
+      });
+    };
 
+    let interrupted = false;
     for (let c = 0; c < totalChunks; c++) {
+      if (completed.has(c)) {
+        setProgress(Math.round(((c + 1) / totalChunks) * 100));
+        continue;
+      }
       const start = c * BATCH_SIZE;
       const chunk = validRows.slice(start, start + BATCH_SIZE);
 
@@ -662,7 +982,9 @@ export default function MemberImport() {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Idempotency-Key': `${sessionIdemPrefix}-chunk-${c}`,
+            // The same key on every retry of this chunk: a chunk whose answer was
+            // lost is replayed by the server instead of imported twice.
+            'Idempotency-Key': chunkIdempotencyKey(sessionId, c),
           },
           body: JSON.stringify({
             venue_id: venueId,
@@ -670,6 +992,11 @@ export default function MemberImport() {
             on_duplicate: dedupMode,
             dry_run: false,
             row_offset: start,
+            import_session_id: sessionId,
+            file_name: fileName,
+            require_fresh_waiver: requireFreshWaiver,
+            acknowledge_screening: screeningAck,
+            ...(batchName ? { training_batch: batchName } : {}),
             ...(cleanApproverPin ? { approver_pin: cleanApproverPin } : {}),
             ...(syncHomeGroup && selectedHomeGroupId
               ? { sync_home_group: true, home_group_id: selectedHomeGroupId }
@@ -679,11 +1006,19 @@ export default function MemberImport() {
         const json = await readJson(res);
         if (res.status >= 500 || (res.ok && !json?.success)) throw new Error('Unconfirmed Batch');
 
-        if (res.status === 403 && c === 0 && (
+        if (res.status === 403 && completed.size === 0 && (
           json?.code === 'MANAGER_APPROVAL_REQUIRED'
-          || /Second Distinct Manager|Manager Or Owner PIN Required/i.test(extractErrText(json, ''))
+          || json?.code === 'OWNER_APPROVAL_REQUIRED'
+          || /Second Distinct Manager|Manager Or Owner PIN Required|Owner PIN/i.test(extractErrText(json, ''))
         )) {
           setDualCustodyPromptError(extractErrText(json, 'A Valid Second Manager Or Owner PIN Is Required'));
+          setImporting(false);
+          setStep(3);
+          return;
+        }
+        if (res.status === 409 && json?.code === 'SCREENING_REVIEW_REQUIRED' && completed.size === 0) {
+          setScreeningAck(false);
+          setDryRunError(extractErrText(json, 'Review The Compliance Screening Flags Before Importing'));
           setImporting(false);
           setStep(3);
           return;
@@ -702,21 +1037,28 @@ export default function MemberImport() {
           }
         } else {
           const payload = apiData(json);
-          imported += Number(payload.imported || 0);
-          updated += Number(payload.updated || 0);
-          skipped += Number(payload.skipped || 0);
-          rewardPointsImported += Number(payload.reward_points_imported || 0);
-          compLogsCreated += Number(payload.comp_log_entries_created || 0);
-          selfExclusionsCreated += Number(payload.self_exclusion_rows_created || 0);
-          homeGroupSynced += Number(payload.home_group_synced || 0);
-          const chunkErrs = asArray(payload.errors);
-          for (const e of chunkErrs) {
-            const mappedRow = e.row != null && sourceRows[e.row - 1] != null
-              ? sourceRows[e.row - 1]
-              : (e.row ?? '--');
-            allErrors.push({ ...e, row: mappedRow });
+          totals.imported += Number(payload.imported || 0);
+          totals.updated += Number(payload.updated || 0);
+          totals.skipped += Number(payload.skipped || 0);
+          totals.rewardPointsImported += Number(payload.reward_points_imported || 0);
+          totals.compLogsCreated += Number(payload.comp_log_entries_created || 0);
+          totals.selfExclusionsCreated += Number(payload.self_exclusion_rows_created || 0);
+          totals.homeGroupSynced += Number(payload.home_group_synced || 0);
+          totals.relationshipsLinked += Number(payload.relationships_linked || 0);
+          for (const m of asArray(payload.created_members)) created.push(m);
+          for (const e of asArray(payload.errors)) {
+            const src = sourceRowOf(e.row);
+            allErrors.push({ ...e, row: src, name: e.name || `${mappedRows[src - 1]?.first_name || ''} ${mappedRows[src - 1]?.last_name || ''}`.trim() });
+          }
+          for (const n of asArray(payload.notices)) allNotices.push({ ...n, row: sourceRowOf(n.row) });
+          for (const p of asArray(payload.pending_links)) {
+            const src = sourceRowOf(p.row);
+            const r = mappedRows[src - 1] || {};
+            pendingLinks.push({ row: src, member_id: p.member_id, household_primary: r.household_primary || '', referred_by: r.referred_by || '' });
           }
         }
+        completed.add(c);
+        persist();
       } catch {
         for (let i = start; i < validRows.length; i++) {
           const r = validRows[i];
@@ -724,48 +1066,73 @@ export default function MemberImport() {
             row: sourceRows[i],
             name: `${r.first_name} ${r.last_name}`,
             reason: i < start + chunk.length
-              ? 'Import Outcome Unknown. Check The Roster Before Retrying.'
+              ? 'Import Outcome Unknown. Tap Resume Import To Re-Check This Batch Safely.'
               : 'Not Submitted After Interrupted Batch',
             raw: r,
           });
         }
+        interrupted = true;
         break;
       }
 
       setProgress(Math.round(((c + 1) / totalChunks) * 100));
     }
 
+    // Household and referral links that pointed at a member from a later chunk.
+    if (!interrupted && pendingLinks.length > 0) {
+      try {
+        let linked = 0;
+        for (let i = 0; i < pendingLinks.length; i += BATCH_SIZE) {
+          const res = await commanderFetch('/api/commander/members/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ venue_id: venueId, action: 'link_relationships', links: pendingLinks.slice(i, i + BATCH_SIZE) }),
+          });
+          const json = await readJson(res);
+          if (res.ok && json?.success) {
+            const d = apiData(json) || {};
+            linked += Number(d.relationships_linked || 0);
+            for (const n of asArray(d.notices)) allNotices.push(n);
+            for (const e of asArray(d.errors)) allErrors.push(e);
+          } else {
+            allNotices.push({ row: null, reason: extractErrText(json, 'Some Household Or Referral Links Could Not Be Recorded') });
+          }
+        }
+        totals.relationshipsLinked += linked;
+      } catch {
+        allNotices.push({ row: null, reason: 'Some Household Or Referral Links Could Not Be Recorded' });
+      }
+    }
+    if (totals.relationshipsLinked > 0) setLinkSummary(`${totals.relationshipsLinked} Household Or Referral Links Recorded`);
+
+    if (!interrupted && key) clearResumeState(storage, key);
+    setResumeInfo(interrupted && key ? { key, state: loadResumeState(storage, key) } : null);
+
     setResults({
-      imported,
-      updated,
-      skipped,
-      reward_points_imported: rewardPointsImported,
-      comp_log_entries_created: compLogsCreated,
-      self_exclusion_rows_created: selfExclusionsCreated,
-      home_group_synced: homeGroupSynced,
+      imported: totals.imported,
+      updated: totals.updated,
+      skipped: totals.skipped + invalidRows.length,
+      reward_points_imported: totals.rewardPointsImported,
+      comp_log_entries_created: totals.compLogsCreated,
+      self_exclusion_rows_created: totals.selfExclusionsCreated,
+      home_group_synced: totals.homeGroupSynced,
+      training_batch: batchName || '',
+      interrupted,
       errors: allErrors,
     });
+    setCreatedMembers(created);
+    setImportNotices(allNotices);
+    setHistoryRefresh((n) => n + 1);
     setImporting(false);
     setStep(5);
-    if (imported > 0 || updated > 0) broadcastChange('members');
+    if (totals.imported > 0 || totals.updated > 0) broadcastChange('members');
   };
 
   const downloadErrorReportCSV = () => {
     if (!results.errors.length) return;
-    const headers = ['Row', 'Name', 'Error Reason', 'Email', 'Phone', 'Member Number'];
-    const lines = [headers.map(escapeCsvCell).join(',')];
-    for (const err of results.errors) {
-      const raw = err.raw || {};
-      lines.push([
-        err.row ?? '',
-        err.name || '',
-        err.reason || '',
-        raw.email || '',
-        raw.phone || '',
-        raw.member_number || '',
-      ].map(escapeCsvCell).join(','));
-    }
-    const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+    // Every original column of each failed row, plus the reason: fix it and import the file again.
+    const csv = buildErrorReportCsv(csvData.headers, csvData.rows, results.errors, escapeCsvCell);
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -808,6 +1175,18 @@ export default function MemberImport() {
     setApproverPin('');
     setDualCustodyPromptError('');
     setProgress(0);
+    setXlsxSheets(null);
+    setPasteNotice('');
+    setTierRemap({});
+    setExcludedRows(new Set());
+    setRowEdits({});
+    setScreeningAck(false);
+    setResumeInfo(null);
+    setCreatedMembers([]);
+    setImportNotices([]);
+    setLinkSummary('');
+    setAppliedTemplateName('');
+    setTemplateMsg(null);
     setResults({
       imported: 0,
       updated: 0,
@@ -940,10 +1319,10 @@ export default function MemberImport() {
                   >
                     <Upload className={`w-12 h-12 mx-auto mb-4 ${dragging ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`} />
                     <h2 className="text-xl font-bold text-white mb-2">
-                      {dragging ? 'Drop CSV File Here' : 'Upload CSV Or TSV File'}
+                      {dragging ? 'Drop File Here' : 'Upload A Spreadsheet Or Contact File'}
                     </h2>
                     <p className="text-sm text-[#BDD0E2] mb-4">
-                      Drag And Drop Or Tap To Select A .CSV, .TSV, .TXT, Or .TDT File
+                      Drag And Drop Or Tap To Select A .CSV, .TSV, .TXT, .XLSX, .VCF Or .TDT File
                     </p>
                     {/* The whole drop zone is the control; this is its label, not a second button. */}
                     <span
@@ -955,10 +1334,52 @@ export default function MemberImport() {
                     <input
                       ref={fileRef}
                       type="file"
-                      accept=".csv,.tsv,.txt,.tdt,text/csv,text/tab-separated-values,application/xml,text/xml"
+                      data-testid="member-import-file-input"
+                      accept=".csv,.tsv,.txt,.tdt,.xlsx,.vcf,text/csv,text/tab-separated-values,text/vcard,application/xml,text/xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                       className="hidden"
                       onChange={handleFileInput}
                     />
+                  </div>
+
+                  {/* Excel workbook with several sheets: pick the roster sheet */}
+                  {xlsxSheets && (
+                    <div data-testid="xlsx-sheet-picker" className="bg-[#0A1829] border border-[#1054AE] rounded-xl p-3.5 space-y-2">
+                      <p className="text-xs font-bold text-[#F2F7FF]">Which Sheet Holds Your Players?</p>
+                      <div className="flex flex-wrap gap-2">
+                        {xlsxSheets.map((sheet) => (
+                          <SatinButton
+                            key={sheet.name}
+                            variant="secondary"
+                            size="sm"
+                            type="button"
+                            onClick={() => pickXlsxSheet(sheet)}
+                            className="min-h-[44px] px-3 text-xs font-semibold"
+                          >
+                            {sheet.name} ({Math.max(0, sheet.rows.length - 1)} Rows)
+                          </SatinButton>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Photo of a paper sign-in sheet (Home Games and Charity nights) */}
+                  <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#F2F7FF]">Scan A Paper Sign-In Sheet</p>
+                      <p className="text-[11px] text-[#BDD0E2]">Take A Photo; The Names And Numbers Go Into The Paste Box For You To Check.</p>
+                    </div>
+                    <label className="inline-flex items-center justify-center min-h-[44px] px-3 rounded-lg border border-[#5A7590] bg-[#132A42] text-xs font-semibold text-[#F2F7FF] cursor-pointer">
+                      {ocrBusy ? 'Reading Photo...' : 'Take Or Choose Photo'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        className="hidden"
+                        disabled={ocrBusy}
+                        data-testid="roster-photo-input"
+                        onChange={handleRosterPhoto}
+                      />
+                    </label>
                   </div>
 
                   {/* Direct Copy-Paste From Excel / Google Sheets / Numbers */}
@@ -987,7 +1408,7 @@ export default function MemberImport() {
                           onChange={(e) => setPasteText(e.target.value)}
                           rows={5}
                           aria-label="Paste Spreadsheet Rows"
-                          placeholder={'First Name\tLast Name\tPhone\tEmail\nJordan\tTaylor\t555-234-5678\tjordan@example.com'}
+                          placeholder={'First Name\tLast Name\tPhone\tEmail\nJordan\tTaylor\t555-234-5678\tjordan@example.com\n\nOr Paste A Group Chat RSVP List:\n1. Chris M 512-555-0142'}
                           className="w-full p-3 rounded-xl bg-[#040D18] border border-[#445E77] text-xs font-mono text-[#F2F7FF] placeholder-[#9FB3C8] focus:outline-none focus:border-[#1054AE]"
                         />
                         <div className="flex justify-end gap-2">
@@ -1101,6 +1522,10 @@ export default function MemberImport() {
                     </div>
                   )}
 
+                  {pasteNotice && (
+                    <p className="text-xs text-[#F2F7FF] bg-[#1054AE]/20 border border-[#1054AE]/50 rounded-lg px-3 py-2" role="status">{pasteNotice}</p>
+                  )}
+
                   {fileError && (
                     <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-3 flex items-center gap-2" role="alert">
                       <AlertTriangle className="w-5 h-5 text-[#EF4444] flex-shrink-0" />
@@ -1117,9 +1542,12 @@ export default function MemberImport() {
                     </div>
                     <p className="text-sm text-white">CSV Or Spreadsheet With Headers. Required: First &amp; Last Name (Or Full Name)</p>
                     <p className="text-xs text-[#BDD0E2]">
-                      Optional: Phone, Email, Member Number, Tier, Status (Including Self-Excluded / Banned), DOB, ID Details, Time Balance, Comp Balance, Starting Reward Points, Address, Notes
+                      Optional: Phone, Email, Member Number, Old Card Barcode, Tier, Status (Including Self-Excluded / Banned), DOB, ID Details, Time And Comp Balances, Reward Points, Visits And Hours, Payment Holds, Waiver Date, Language, Household And Referral, Address, Notes
                     </p>
                   </div>
+
+                  <ImportHistoryPanel venueId={venueId} refreshKey={historyRefresh} />
+                  <ImportSafetyPanel venueId={venueId} />
                 </>
               )}
 
@@ -1195,14 +1623,62 @@ export default function MemberImport() {
                     </div>
                   )}
 
-                  {hasRequired && invalidCount > 0 && (
+                  {hasRequired && missingNameCount > 0 && (
                     <div className="bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-3 flex items-center gap-2">
                       <AlertTriangle className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                       <p className="text-xs text-[#F2F7FF]">
-                        {invalidCount} Rows Are Missing First Name Or Last Name And Will Be Excluded ({validRows.length} Valid Rows Ready)
+                        {missingNameCount} Rows Are Missing First Name Or Last Name. You Can Fix Them In The Preview ({validRows.length} Valid Rows Ready)
                       </p>
                     </div>
                   )}
+
+                  {/* Saved column mappings: files with the same columns map themselves next time */}
+                  <div data-testid="saved-mapping-card" className="bg-[#0A1829] border border-[#2A4560] rounded-xl p-3 space-y-2">
+                    {appliedTemplateName && (
+                      <p className="text-xs text-[#F2F7FF]">Applied Saved Mapping: {appliedTemplateName}</p>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        aria-label="Saved Mapping Name"
+                        value={templateName}
+                        maxLength={60}
+                        placeholder="Name This Mapping (For Example Weekly Eventbrite)"
+                        onChange={(e) => setTemplateName(e.target.value)}
+                        className="flex-1 min-w-[180px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
+                      />
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        type="button"
+                        disabled={!templateName.trim() || !hasRequired}
+                        data-testid="save-mapping-template-btn"
+                        onClick={saveMappingTemplate}
+                        className="min-h-[44px] px-3 text-xs font-semibold"
+                      >
+                        Save This Mapping
+                      </SatinButton>
+                    </div>
+                    {templateMsg && (
+                      <p className={`text-xs ${templateMsg.ok ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`} role="status">{templateMsg.text}</p>
+                    )}
+                    {savedTemplates.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {savedTemplates.map((t) => (
+                          <SatinButton
+                            key={t.name}
+                            variant="ghost"
+                            size="sm"
+                            type="button"
+                            aria-label={`Delete Saved Mapping ${t.name}`}
+                            onClick={() => deleteMappingTemplate(t.name)}
+                            className="min-h-[44px] sm:min-h-[32px] px-2 text-[11px]"
+                          >
+                            Delete {t.name}
+                          </SatinButton>
+                        ))}
+                      </div>
+                    )}
+                  </div>
 
                   <div className="flex gap-3">
                     <SatinButton variant="secondary"
@@ -1385,18 +1861,107 @@ export default function MemberImport() {
                       )}
                       {asArray(dryRunData.errors).length > 0 && (
                         <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg p-2.5 max-h-28 overflow-y-auto space-y-1">
-                          {asArray(dryRunData.errors).slice(0, 10).map((e, i) => {
-                            const mappedRow = e.row != null && sourceRows[e.row - 1] != null
-                              ? sourceRows[e.row - 1]
-                              : (e.row ?? '--');
-                            return (
-                              <p key={i} className="text-xs text-[#EF4444]">
-                                Row {mappedRow}: {e.name} - {e.reason}
-                              </p>
-                            );
-                          })}
+                          {asArray(dryRunData.errors).slice(0, 10).map((e, i) => (
+                            <p key={i} className="text-xs text-[#EF4444]">
+                              Row {e.row ?? '--'}: {e.name} - {e.reason}
+                            </p>
+                          ))}
                         </div>
                       )}
+                      {asArray(dryRunData.notices).length > 0 && (
+                        <div className="bg-[#132A42] rounded-lg p-2.5 max-h-24 overflow-y-auto space-y-1">
+                          {asArray(dryRunData.notices).slice(0, 10).map((n, i) => (
+                            <p key={i} className="text-xs text-[#BDD0E2]">Row {n.row ?? '--'}: {n.reason}</p>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {dryRunData && (
+                    <>
+                      <TierRemapPanel unknownTiers={dryRunData.unknown_tiers} remap={tierRemap} onChange={setTierRemap} />
+                      <NearDuplicatePanel
+                        matches={dryRunData.possible_duplicates}
+                        excludedRows={excludedRows}
+                        onToggleRow={toggleExcludedRow}
+                        rowLabel={(row) => {
+                          const r = mappedRows[row - 1] || {};
+                          return `${r.first_name || ''} ${r.last_name || ''}`.trim() || `Row ${row}`;
+                        }}
+                      />
+                      <ScreeningPanel
+                        flags={dryRunData.screening_flags}
+                        unavailable={dryRunData.screening_unavailable}
+                        acknowledged={screeningAck}
+                        onAcknowledge={setScreeningAck}
+                      />
+                      <FixRowsPanel failedRows={failedRowsForFix} onApply={applyRowFixes} />
+                    </>
+                  )}
+
+                  {/* Import options: practice batch and waiver handling */}
+                  <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-2.5">
+                    <p className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">Import Options</p>
+                    <label className="flex items-center gap-2 text-xs text-[#F2F7FF] min-h-[44px]">
+                      <input
+                        type="checkbox"
+                        checked={trainingMode}
+                        data-testid="training-import-checkbox"
+                        onChange={(e) => setTrainingMode(e.target.checked)}
+                        className="w-5 h-5"
+                      />
+                      Practice Import For Staff Training (Kept Out Of Reports, Retired Before Opening)
+                    </label>
+                    {trainingMode && (
+                      <input
+                        aria-label="Training Batch Name"
+                        value={trainingBatchName}
+                        maxLength={100}
+                        placeholder={`member-import-training-${todayCompact()}`}
+                        onChange={(e) => setTrainingBatchName(e.target.value.replace(/[^A-Za-z0-9_-]/g, ''))}
+                        className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-sm font-mono text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
+                      />
+                    )}
+                    <label className="flex items-center gap-2 text-xs text-[#F2F7FF] min-h-[44px]">
+                      <input
+                        type="checkbox"
+                        checked={requireFreshWaiver}
+                        onChange={(e) => setRequireFreshWaiver(e.target.checked)}
+                        className="w-5 h-5"
+                      />
+                      Ignore Old Waiver Dates: Every Imported Member Signs Your Waiver At First Check-In
+                    </label>
+                  </div>
+
+                  {resumeInfo && !importing && (
+                    <div data-testid="resume-import-card" className="bg-[#0A1829] border border-[#1054AE] rounded-xl p-4 space-y-2">
+                      <p className="text-xs font-bold text-[#F2F7FF]">This File Was Partly Imported Before</p>
+                      <p className="text-xs text-[#BDD0E2]">
+                        {resumeInfo.state.completedChunks.length} Of {Math.ceil(validRows.length / BATCH_SIZE)} Batches Finished. Resume Sends Only The Rest; A Batch Whose Answer Was Lost Is Checked, Never Imported Twice.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <SatinButton
+                          variant="primary"
+                          size="sm"
+                          type="button"
+                          data-testid="resume-import-btn"
+                          disabled={importing || dryRunLoading || !dualCustodyPinReady || (screeningNeedsAck && !screeningAck)}
+                          onClick={() => startImport({ resume: true })}
+                          className="min-h-[44px] px-4 text-xs font-semibold"
+                        >
+                          Resume Import
+                        </SatinButton>
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          type="button"
+                          onClick={() => { clearResumeState(typeof window !== 'undefined' ? window.localStorage : null, resumeInfo.key); setResumeInfo(null); }}
+                          className="min-h-[44px] px-4 text-xs font-semibold"
+                        >
+                          Forget And Start Over
+                        </SatinButton>
+                      </div>
                     </div>
                   )}
 
@@ -1413,7 +1978,7 @@ export default function MemberImport() {
                         </p>
                       </div>
                       <p className="text-xs text-[#BDD0E2]">
-                        This Batch Carries Non-Zero Opening Balances ({dryRunData?.opening_balance_rows || 0} Rows · ${Number(dryRunData?.total_opening_comp_dollars || 0).toFixed(2)} Comps · {Number(dryRunData?.total_opening_time_minutes || 0)}m Card Time). Enter A Second Distinct Manager Or Owner PIN To Approve.
+                        This Batch Carries Non-Zero Opening Balances ({dryRunData?.opening_balance_rows || 0} Rows · ${Number(dryRunData?.total_opening_comp_dollars || 0).toFixed(2)} Comps · {Number(dryRunData?.total_opening_time_minutes || 0)}m Card Time). {dryRunData?.owner_approval_required ? 'This Club Requires An Owner PIN To Approve Imported Balances.' : 'Enter A Second Distinct Manager Or Owner PIN To Approve.'}
                       </p>
                       <input
                         type="password"
@@ -1483,8 +2048,8 @@ export default function MemberImport() {
                     </SatinButton>
                     <SatinButton variant="primary"
                       type="button"
-                      onClick={startImport}
-                      disabled={importing || dryRunLoading || validRows.length === 0 || !dualCustodyPinReady}
+                      onClick={() => startImport()}
+                      disabled={importing || dryRunLoading || validRows.length === 0 || !dualCustodyPinReady || (screeningNeedsAck && !screeningAck)}
                       className="flex-1 py-3.5 rounded-xl hover:bg-[#22558D] text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
                     >
                       <Upload className="w-5 h-5" /> Import {validRows.length} Members
@@ -1555,6 +2120,40 @@ export default function MemberImport() {
                       {results.home_group_synced.toLocaleString()} {results.home_group_synced === 1 ? 'Player' : 'Players'} Synced To Home Game Group Roster
                     </p>
                   )}
+
+                  {linkSummary && (
+                    <p className="text-xs font-semibold text-[#F2F7FF] bg-[#1054AE]/15 border border-[#1054AE]/40 rounded-xl px-3 py-2">{linkSummary}</p>
+                  )}
+
+                  {results.interrupted && resumeInfo && (
+                    <div className="bg-[#0A1829] border border-[#1054AE] rounded-xl p-3 space-y-2 text-left">
+                      <p className="text-xs text-[#F2F7FF]">The Connection Dropped During The Import. Resume Sends Only The Unfinished Batches And Checks The One That Was Cut Off.</p>
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
+                        type="button"
+                        data-testid="resume-after-interrupt-btn"
+                        onClick={() => startImport({ resume: true })}
+                        className="min-h-[44px] px-4 text-xs font-semibold"
+                      >
+                        Resume Import
+                      </SatinButton>
+                    </div>
+                  )}
+
+                  {importNotices.length > 0 && (
+                    <div className="bg-[#132A42] rounded-xl p-3 max-h-32 overflow-y-auto space-y-1 text-left">
+                      {importNotices.slice(0, 30).map((n, i) => (
+                        <p key={i} className="text-xs text-[#BDD0E2]">{n.row ? `Row ${n.row}: ` : ''}{n.reason}</p>
+                      ))}
+                    </div>
+                  )}
+
+                  <ImportLaunchpad
+                    venueId={venueId}
+                    createdMembers={createdMembers}
+                    trainingBatch={results.training_batch || ''}
+                  />
 
                   {results.errors.length > 0 && (
                     <div className="space-y-2 text-left">

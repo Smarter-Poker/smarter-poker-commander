@@ -75,6 +75,7 @@ import { apiData, apiError, asArray, readJson } from '../../src/lib/commander/ap
 import { ticketSummary } from '../../src/lib/commander/ticketScan';
 import { collectMemberExport, readMemberPage } from '../../src/lib/commander/memberDirectory';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
+import { buildMemberExportRows } from '../../src/lib/commander/memberImportClient';
 import { earnedTierCells, earnedTierFilterOptions, indexMemberTiers } from '../../src/lib/commander/earnedTierTools';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../../src/components/commander/shared/Satin';
@@ -1666,31 +1667,12 @@ export default function MembersPage() {
         tierIndex = indexMemberTiers(apiData(tiersJson)?.members);
       }
 
-      const headers = [
-        'Member Number', 'First Name', 'Last Name', 'Phone', 'Email',
-        'Tier', 'Account Status', 'Membership Expires', 'Time Balance (Minutes)',
-        'Comp Balance', 'Total Visits', 'DOB', 'Notes',
-        ...(rewardsProgram ? ['Earned Tier', 'Reward Points'] : []),
-      ];
-      const lines = [headers.map(escapeCsvCell).join(',')];
-      for (const m of list) {
-        lines.push([
-          m.member_number || '',
-          m.first_name || '',
-          m.last_name || '',
-          m.phone || '',
-          m.email || '',
-          m.membership_tier || '',
-          m.membership_status || '',
-          m.membership_expires || '',
-          m.time_balance_minutes ?? 0,
-          Number(m.comp_balance || 0).toFixed(2),
-          m.total_visits ?? 0,
-          m.date_of_birth || '',
-          m.notes || '',
-          ...(rewardsProgram ? earnedTierCells(tierIndex, rewardsProgram, m.id) : []),
-        ].map(escapeCsvCell).join(','));
-      }
+      // One column list shared with Member Import, so this file re-imports into
+      // this club or a sister club with every column mapped (memberImportClient.js).
+      const exportRows = buildMemberExportRows(list, {
+        rewardCells: rewardsProgram ? (m) => earnedTierCells(tierIndex, rewardsProgram, m.id) : null,
+      });
+      const lines = exportRows.map((row) => row.map(escapeCsvCell).join(','));
 
       const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);

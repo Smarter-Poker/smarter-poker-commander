@@ -3105,7 +3105,8 @@ test('member CSV import keeps expiry and original row numbers through preview an
     return route.fulfill({ json: { success: true, data: { would_import: 1, invalid: 1, imported: 1, errors } } });
   });
   await page.goto('/commander/member-import');
-  await page.locator('input[type=file]').setInputFiles({
+  // Two file inputs since wave 2 (spreadsheet and sign-in photo): name the spreadsheet one.
+  await page.getByTestId('member-import-file-input').setInputFiles({
     name: 'club.csv', mimeType: 'text/csv',
     buffer: Buffer.from('First Name,Last Name,Membership Expires,Email\nMissing,,,\nSecond,Player,2027-03-01T03:30:00Z,\nThird,Player,,bad'),
   });
