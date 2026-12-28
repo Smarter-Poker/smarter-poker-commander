@@ -384,3 +384,63 @@ test('registration steps stay aligned with space between their labels on a phone
     );
   })).toBe(true);
 });
+
+test('P6-23: 320px public, self-service kiosk, and wall TV surfaces have zero horizontal overflow and accessible landmarks/headings', async ({ context, page, baseURL }) => {
+  test.setTimeout(90_000);
+  await fakeRoom(context, baseURL);
+  await page.route('**/api/commander/displays/pair**', async (route) => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { announced: true } }) });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { paired: false } }) });
+  });
+
+  const errors: string[] = [];
+  page.on('pageerror', (e) => { if (!ABORTED_ON_NAVIGATION.test(e.message)) errors.push(e.message); });
+
+  await page.setViewportSize({ width: 320, height: 740 });
+
+  const surfaces = [
+    { label: 'public receipt verifier', url: '/commander/verify-receipt' },
+    { label: 'public player promos', url: '/commander/my-promos' },
+    { label: 'public club registration', url: '/commander/register' },
+    { label: 'public lobby display preview', url: `/commander/lobby?preview=1&venue=${VENUE_ID}` },
+    { label: 'self-service player kiosk', url: '/commander/kiosk' },
+    { label: 'wall TV quick pairing screen', url: '/tv?reset=1&orientation=portrait' },
+  ];
+
+  for (const surface of surfaces) {
+    await test.step(surface.label, async () => {
+      errors.length = 0;
+      await page.goto(surface.url, { waitUntil: 'domcontentloaded' });
+      await settle(page);
+
+      const metrics = await page.evaluate(() => {
+        const vw = window.innerWidth;
+        const docScrollWidth = document.documentElement.scrollWidth;
+        const isVisible = (el: Element) => {
+          const s = getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          return s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity) > 0 && r.width > 0 && r.height > 0;
+        };
+        const landmarks = Array.from(document.querySelectorAll('main, [role="main"], [role="region"]')).filter(isVisible);
+        const headings = Array.from(document.querySelectorAll('h1, h2, [role="heading"]'))
+          .filter(isVisible)
+          .map((el) => (el.getAttribute('aria-label') || (el as HTMLElement).innerText || el.textContent || '').trim())
+          .filter(Boolean);
+        return {
+          vw,
+          docScrollWidth,
+          landmarkCount: landmarks.length,
+          headings,
+        };
+      });
+
+      expect.soft(metrics.docScrollWidth, `${surface.url} horizontal overflow at 320px`).toBeLessThanOrEqual(metrics.vw);
+      expect.soft(metrics.landmarkCount, `${surface.url} visible main/region landmark count`).toBeGreaterThan(0);
+      expect.soft(metrics.headings.length, `${surface.url} visible accessible heading count`).toBeGreaterThan(0);
+      expect.soft(errors, `${surface.url} uncaught page errors`).toEqual([]);
+    });
+  }
+});

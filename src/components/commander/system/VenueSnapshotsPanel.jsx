@@ -7,6 +7,7 @@
  * Endpoints:
  *  - GET  /api/commander/admin/venue-snapshots?venue_id=...
  *  - POST /api/commander/admin/venue-snapshots ({ action: 'capture', label })
+ *  - POST /api/commander/admin/venue-snapshots ({ action: 'preview', snapshot_id }) (dry run, no writes)
  *  - POST /api/commander/admin/venue-snapshots ({ action: 'restore', snapshot_id, approver_pin })
  */
 import { useState, useEffect, useCallback } from 'react';
@@ -64,6 +65,8 @@ export default function VenueSnapshotsPanel({ venueId = null, staffRole = undefi
   const [soloOwnerSelfApprove, setSoloOwnerSelfApprove] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState('');
+  const [preview, setPreview] = useState(null);
+  const [previewing, setPreviewing] = useState(false);
 
   const loadSnapshots = useCallback(async (signal = undefined) => {
     if (!canManageSnapshots || !resolvedVenueId) return;
@@ -129,6 +132,7 @@ export default function VenueSnapshotsPanel({ venueId = null, staffRole = undefi
 
   const openRestoreDialog = (snap) => {
     setRestoreTarget(snap);
+    setPreview(null);
     setApproverPin('');
     setSoloOwnerSelfApprove(false);
     setRestoreError('');
@@ -137,9 +141,33 @@ export default function VenueSnapshotsPanel({ venueId = null, staffRole = undefi
   const closeRestoreDialog = () => {
     if (restoring) return;
     setRestoreTarget(null);
+    setPreview(null);
     setApproverPin('');
     setSoloOwnerSelfApprove(false);
     setRestoreError('');
+  };
+
+  const handlePreviewRestore = async () => {
+    if (!restoreTarget?.id || !resolvedVenueId || previewing || restoring) return;
+    setPreviewing(true);
+    setRestoreError('');
+    try {
+      const res = await commanderFetch('/api/commander/admin/venue-snapshots', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: resolvedVenueId, action: 'preview', snapshot_id: restoreTarget.id }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setRestoreError(apiError(res, json, 'Preview Venue Configuration Restore'));
+        return;
+      }
+      setPreview(asObject(apiData(json).preview));
+    } catch {
+      setRestoreError('Network Error Previewing Venue Configuration Restore');
+    } finally {
+      setPreviewing(false);
+    }
   };
 
   const handleConfirmRestore = async (e) => {
@@ -355,6 +383,34 @@ export default function VenueSnapshotsPanel({ venueId = null, staffRole = undefi
                 SHA-256: {restoreTarget.payload_sha256 || 'Unavailable'}
               </div>
             </SatinPanel>
+
+            <div className="space-y-1.5" data-testid="venue-snapshot-preview">
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={handlePreviewRestore}
+                disabled={previewing || restoring}
+                data-testid="venue-snapshot-preview-btn"
+                className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
+              >
+                {previewing ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="w-4 h-4" aria-hidden="true" />}
+                {previewing ? 'Comparing...' : 'Preview Changes (Dry Run)'}
+              </SatinButton>
+              {preview && (
+                <SatinPanel depth="inset" className="p-3 space-y-1 text-[#BDD0E2]">
+                  <div className="font-bold text-[#F2F7FF]">
+                    {asNumber(preview.change_count, 0)} Change(s) Would Be Written
+                  </div>
+                  <div>Venue Settings Changed: {asArray(asObject(preview.venue_settings).changes).map((c) => c.field).join(', ') || 'None'}</div>
+                  <div>
+                    Membership Plans: {asArray(asObject(preview.membership_plans).will_update).length} Updated, {asArray(asObject(preview.membership_plans).will_insert).length} Re-Created, {asArray(asObject(preview.membership_plans).kept_not_in_snapshot).length} Left In Place
+                  </div>
+                  <div>
+                    Not Restored: {asNumber(asObject(preview.not_restored).tables, 0)} Tables, {asNumber(asObject(preview.not_restored).games, 0)} Games, {asNumber(asObject(preview.not_restored).promotions, 0)} Promotions
+                  </div>
+                </SatinPanel>
+              )}
+            </div>
 
             <div className="space-y-1.5">
               <label htmlFor="venue-snapshot-approver-pin" className="block font-bold text-[#F2F7FF]">
