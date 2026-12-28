@@ -171,7 +171,7 @@ export const ROLE_ROUTE_ACCESS = {
   dualrate: [
     '/commander/dashboard',
     '/commander/docs', '/commander/downloads', '/commander/install', '/commander/qr-code',
-    '/commander/waitlist', '/commander/members', '/commander/kiosk', '/commander/member-import',
+    '/commander/waitlist', '/commander/members', '/commander/kiosk',
     '/commander/membership-plans',
     '/commander/displays',
     '/commander/tournaments', '/commander/tournament-settings', '/commander/tournament-clocks',
