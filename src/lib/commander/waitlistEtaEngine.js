@@ -31,6 +31,10 @@ const DEFAULT_ACTIVE_SEATS_PER_TABLE = 8;
 const MIN_TURNOVER_PER_TABLE_HOUR = 0.35;
 const MAX_TURNOVER_PER_TABLE_HOUR = 8.0;
 
+/**
+ * @param {unknown} rawGameType
+ * @returns {'NLH' | 'PLO' | 'MIXED'}
+ */
 export function normalizeEtaGameType(rawGameType) {
   const clean = String(rawGameType || 'NLH').trim().toUpperCase();
   if (!clean) return 'NLH';
@@ -56,6 +60,7 @@ export function normalizeEtaGameType(rawGameType) {
   return 'NLH';
 }
 
+/** @param {unknown} rawStakes */
 export function normalizeEtaStakes(rawStakes) {
   return String(rawStakes || '')
     .trim()
@@ -64,11 +69,16 @@ export function normalizeEtaStakes(rawStakes) {
     .replace(/\s+/g, '');
 }
 
+/** @param {string} [gameType] */
 export function resolveBaselineTurnoverPerTableHour(gameType = 'NLH') {
   const category = normalizeEtaGameType(gameType);
   return EQUILIBRIUM_TURNOVER_PER_TABLE_HOUR[category] || EQUILIBRIUM_TURNOVER_PER_TABLE_HOUR.NLH;
 }
 
+/**
+ * @param {any} session
+ * @returns {number | null}
+ */
 function extractSessionDurationMinutes(session) {
   if (!session || typeof session !== 'object') return null;
   const direct = Number(session.duration_minutes);
@@ -84,6 +94,11 @@ function extractSessionDurationMinutes(session) {
   return null;
 }
 
+/**
+ * @param {any} session
+ * @param {'NLH' | 'PLO' | 'MIXED'} targetCategory
+ * @param {string} targetStakes
+ */
 function matchesGameAndStakes(session, targetCategory, targetStakes) {
   if (!session || typeof session !== 'object') return false;
   if (session.game_type) {
@@ -97,6 +112,14 @@ function matchesGameAndStakes(session, targetCategory, targetStakes) {
 
 /**
  * Compute empirical + Bayesian-shrunk seat turnover per active table per hour.
+ * @param {{
+ *   completedSessions?: Array<Record<string, any>>,
+ *   gameType?: string,
+ *   stakes?: string,
+ *   activeTableCount?: number,
+ *   observationWindowHours?: number | null,
+ *   seatsPerTable?: number
+ * }} [params]
  */
 export function computeSeatTurnoverEstimate({
   completedSessions = [],
@@ -133,9 +156,14 @@ export function computeSeatTurnoverEstimate({
   }
 
   let empiricalRate = baseline;
-  const validDurations = matched
-    .map(extractSessionDurationMinutes)
-    .filter((d) => d !== null && Number.isFinite(d) && d > 0);
+  /** @type {number[]} */
+  const validDurations = [];
+  for (const s of matched) {
+    const dur = extractSessionDurationMinutes(s);
+    if (dur !== null && Number.isFinite(dur) && dur > 0) {
+      validDurations.push(dur);
+    }
+  }
 
   const explicitWindowHrs = Number(observationWindowHours);
   if (Number.isFinite(explicitWindowHrs) && explicitWindowHrs > 0 && validDurations.length === 0) {
@@ -183,6 +211,15 @@ export function computeSeatTurnoverEstimate({
 
 /**
  * Compute confidence-interval ETA band for a waitlist queue position.
+ * @param {{
+ *   queuePosition?: number,
+ *   activeTableCount?: number,
+ *   completedSessions?: Array<Record<string, any>>,
+ *   gameType?: string,
+ *   stakes?: string,
+ *   observationWindowHours?: number | null,
+ *   openSeatsNow?: number
+ * }} [params]
  */
 export function computeWaitlistEta({
   queuePosition = 1,

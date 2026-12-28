@@ -14,6 +14,7 @@ import { extractCommanderApiKey, verifyCommanderApiKey, verifyStaffSession } fro
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { fireServerVenuePulse } from '../../../src/lib/commander/venueRealtimePulse';
 
 const MIN_STREAM_DELAY_MINUTES = 15;
 const DEFAULT_STREAM_DELAY_MINUTES = 15;
@@ -279,6 +280,8 @@ export default async function handler(req, res) {
         );
       if (hbErr) console.warn('[public/rfid-hand-ingest] heartbeat warning:', hbErr.message);
     } catch { /* non-fatal in isolated mocks without settings table */ }
+
+    fireServerVenuePulse(venueId, ['tables', 'streaming']);
 
     return res.status(201).json({
       success: true,

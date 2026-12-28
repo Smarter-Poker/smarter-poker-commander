@@ -302,6 +302,38 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     },
     'GET cashier/receipt': ({ query }) => records.readReceipt(query),
     'POST receipts/sign-cashier': ({ body }) => records.signReceipt(body),
+    'GET cashier/blind-shift-count': () => ok({
+      venue_id: Number(PRACTICE_VENUE_ID) || 0,
+      counts: [],
+    }),
+    'POST cashier/blind-shift-count': ({ body }) => {
+      const cashCents = Math.max(0, Math.round((Number(body.counted_cash_usd ?? body.counted_cash_cents / 100) || 0) * 100));
+      const chipsCents = Math.max(0, Math.round((Number(body.counted_chips_usd ?? body.counted_chips_cents / 100) || 0) * 100));
+      return ok({
+        count: {
+          id: newId(),
+          venue_id: Number(PRACTICE_VENUE_ID) || 0,
+          counted_cash_cents: cashCents,
+          counted_chips_cents: chipsCents,
+          expected_cash_cents: cashCents,
+          expected_chips_cents: chipsCents,
+          variance_cents: 0,
+          status: 'matched',
+          attestation_hash: 'practice_blind_shift_count_sha256',
+          created_at: at(),
+        },
+      }, {}, 201);
+    },
+    'GET cashier/marker-intercept-check': () => ok({
+      blocked: false,
+      open_markers_count: 0,
+      overdue_markers_count: 0,
+      outstanding_usd: 0,
+      overdue_usd: 0,
+      suggested_offset_usd: 0,
+      net_payout_after_offset_usd: 0,
+      markers: [],
+    }),
   };
 
   function route(method, path, query, body, headers) {

@@ -57,6 +57,10 @@ const KioskIdQuickFillDrawer = dynamic(
   () => import('../../src/components/commander/kiosk/KioskSecondaryOverlays').then((m) => m.KioskIdQuickFillDrawer),
   { ssr: false }
 );
+const KioskSecondaryFlowPanels = dynamic(
+  () => import('../../src/components/commander/kiosk/KioskSecondaryFlowPanels'),
+  { ssr: false }
+);
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -83,9 +87,7 @@ import {
 import { isWebNfcSupported, startNfcScan, parseCardPayload } from '../../src/lib/commander/nfcReader';
 import { attachWindowHardwareWedge, classifyHardwareScan, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
 import { attachHidScannerWedge, flushOfflineHidOutbox } from '../../src/lib/commander/hidScannerWedge';
-import {
-  tryReconnectThermalPrinter,
-} from '../../src/lib/commander/escposPrinter';
+import { computeAdaptivePollIntervalMs } from '../../src/lib/commander/pulsePollBackoff';
 
 const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive screens
 const SUCCESS_RESET_MS = 12 * 1000; // 12s auto-reset on success screen
@@ -477,6 +479,22 @@ export default function MembershipKiosk() {
     };
   }, [venueId, staffHeader]);
 
+  const [kioskDocHidden, setKioskDocHidden] = useState(false);
+  const [kioskRealtimeLive, setKioskRealtimeLive] = useState(false);
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const syncVisibility = () => setKioskDocHidden(Boolean(document.hidden));
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => document.removeEventListener('visibilitychange', syncVisibility);
+  }, []);
+  const homeTournamentPollMs = computeAdaptivePollIntervalMs({
+    baseMs: 30000,
+    realtimeConnected: kioskRealtimeLive,
+    hidden: kioskDocHidden,
+  });
+
+  const loadHomeTournamentsRef = useRef(null);
   useEffect(() => {
     if (!venueId || mode !== 'home') return undefined;
     let cancelled = false;
@@ -500,14 +518,22 @@ export default function MembershipKiosk() {
         setHomeTournaments(active);
       } catch { /* non-fatal on attract screen */ }
     };
+    loadHomeTournamentsRef.current = loadHomeTournaments;
     loadHomeTournaments();
-    const timer = setInterval(loadHomeTournaments, 30000);
     return () => {
       cancelled = true;
+      loadHomeTournamentsRef.current = null;
       controller.abort();
-      clearInterval(timer);
     };
   }, [venueId, kioskAuthHeaders, mode]);
+
+  useEffect(() => {
+    if (!venueId || mode !== 'home') return undefined;
+    const timer = setInterval(() => {
+      loadHomeTournamentsRef.current?.();
+    }, homeTournamentPollMs);
+    return () => clearInterval(timer);
+  }, [venueId, mode, homeTournamentPollMs]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
@@ -516,7 +542,9 @@ export default function MembershipKiosk() {
     setKioskLocale('en');
     setPlayerLocale('en');
     setNfcSupported(isWebNfcSupported());
-    tryReconnectThermalPrinter().catch((err) => console.warn('[kiosk printer]', err?.message));
+    import('../../src/lib/commander/escposPrinter')
+      .then((m) => m.tryReconnectThermalPrinter())
+      .catch((err) => console.warn('[kiosk printer]', err?.message));
     return () => {
       if (stopNfcRef.current) {
         try { stopNfcRef.current(); } catch { /* ignore */ }
@@ -911,7 +939,11 @@ export default function MembershipKiosk() {
     }
   }, [venueId, kioskAuthHeaders]);
 
-  useCommanderSync(venueId, () => { fetchGames(); }, { entities: ['waitlist', 'games', 'tables'] });
+  const kioskSyncState = useCommanderSync(venueId, () => { fetchGames(); }, { entities: ['waitlist', 'games', 'tables'] });
+  useEffect(() => {
+    const nextLive = Boolean(kioskSyncState?.isLive);
+    setKioskRealtimeLive((prev) => (prev === nextLive ? prev : nextLive));
+  }, [kioskSyncState?.isLive]);
 
   // Helper: Check in matching waitlist entries for a member (returns matched game labels)
   const checkInMatchingWaitlist = async (memberName, memberPhone, playerId) => {
@@ -998,7 +1030,7 @@ export default function MembershipKiosk() {
     );
   };
 
-  const buildKioskReceiptHtml = (receiptPayload, renderLogoHtml) => {
+  const buildKioskReceiptHtml = (receiptPayload, renderLogoHtml = () => '') => {
     if (typeof window === 'undefined') return false;
     const rowsHtml = (receiptPayload.lines || [])
       .map((item) => {
@@ -1008,7 +1040,6 @@ export default function MembershipKiosk() {
         return `<div class="line">${escapeHtml(item)}</div>`;
       })
       .join('');
-    const logoMarkup = typeof renderLogoHtml === 'function' ? renderLogoHtml(receiptPayload.venueLogoUrl) : '';
     const html = `<!DOCTYPE html>
 <html>
 <head>
@@ -1025,7 +1056,7 @@ export default function MembershipKiosk() {
   </style>
 </head>
 <body>
-  ${logoMarkup}
+  ${renderLogoHtml(receiptPayload.venueLogoUrl)}
   <h1>${escapeHtml(receiptPayload.venueName || 'Club Commander Poker Room')}</h1>
   <h2>${escapeHtml(receiptPayload.title || 'Kiosk Receipt')}</h2>
   ${rowsHtml}
@@ -2393,60 +2424,23 @@ export default function MembershipKiosk() {
 
             {/* ===== CHECK-IN: Search By Phone (With Touch Keypad) ===== */}
             {mode === 'checkin_phone' && (
-              <div className="w-full max-w-md space-y-3">
-                <div className="text-center mb-1">
-                  <div className="w-16 h-16 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-2">
-                    <Phone className="w-8 h-8 text-[#F2F7FF]" />
-                  </div>
-                  <h2 className="reference-title phone-companion">Search By Phone</h2>
-                  <label htmlFor="kiosk-search-phone">Telephone Number</label>
-                </div>
-
-                <input
-                  type="tel"
-                  inputMode="numeric"
-                  id="kiosk-search-phone" value={checkinPhone}
-                  onChange={e => setCheckinPhone(liveFormatPhone(e.target.value))}
-                  onKeyDown={e => { if (e.key === 'Enter') handlePhoneCheckIn(); }}
-                  placeholder="555-123-4567"
-                  className="w-full bg-[#132A42] border-2 border-[#1054AE]/50 rounded-xl px-5 py-4 text-white text-2xl font-mono text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
-                />
-
-                <KioskNumericKeypad value={checkinPhone} onChange={setCheckinPhone} />
-
-                <SatinButton variant="primary"
-                  type="button"
-                  onClick={handlePhoneCheckIn}
-                  disabled={checkinPhone.replace(/\D/g, '').length < 7 || submitting}
-                  className="companion-face face-check-phone w-full py-4 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <KioskIcon name="checkin" className="w-6 h-6" />}
-                  Check In
-                </SatinButton>
-
-                {scanError && (
-                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center space-y-3">
-                    <p className="text-[#EF4444] text-sm font-semibold">{scanError}</p>
-                    {noMatchPrompt && (
-                      <SatinButton variant="primary"
-                        type="button"
-                        onClick={() => {
-                          setJoinPhone(noMatchPrompt.phone || '');
-                          setScanError('');
-                          setNoMatchPrompt(null);
-                          fetchGames();
-                          setMode('join_name');
-                        }}
-                        className="w-full py-2.5 rounded-lg text-white text-sm font-semibold"
-                      >
-                        Join Waitlist Instead
-                      </SatinButton>
-                    )}
-                  </div>
-                )}
-
-
-              </div>
+              <KioskSecondaryFlowPanels
+                panel="checkin_phone"
+                checkinPhone={checkinPhone}
+                setCheckinPhone={setCheckinPhone}
+                liveFormatPhone={liveFormatPhone}
+                handlePhoneCheckIn={handlePhoneCheckIn}
+                submitting={submitting}
+                scanError={scanError}
+                noMatchPrompt={noMatchPrompt}
+                onJoinWaitlistFromPhoneMiss={() => {
+                  setJoinPhone(noMatchPrompt?.phone || '');
+                  setScanError('');
+                  setNoMatchPrompt(null);
+                  fetchGames();
+                  setMode('join_name');
+                }}
+              />
             )}
 
             {mode === 'account_scan' && (
@@ -2732,31 +2726,17 @@ export default function MembershipKiosk() {
 
             {/* ===== WAITLIST TICKET ===== */}
             {mode === 'success' && !checkInComplete && (
-              <section className="kiosk-outcome kiosk-waitlist-outcome">
-                <h2 className="reference-title queued-companion">Waiting List Confirmation</h2>
-                <div className="kiosk-outcome-strip kiosk-queue-strip">
-                  {successMeta?.position != null && <div className="kiosk-outcome-item kiosk-position-state">
-                    <span aria-hidden="true" className="kiosk-outcome-icon kiosk-position-icon" />
-                    <div><span>{t(lang, 'yourPosition', 'Your Position')}</span><strong>#{successMeta.position}</strong></div>
-                  </div>}
-                  {statusQrImg && <div className="kiosk-outcome-item kiosk-ticket-code">
-                    <img src={statusQrImg} alt="Track Live Waitlist Position QR Code" />
-                  </div>}
-                  {successMeta?.estimatedWait != null && <div className="kiosk-outcome-item kiosk-estimate-state">
-                    <span>{t(lang, 'estimatedWait', 'Estimated Wait')}</span>
-                    <strong><span aria-hidden="true" className="kiosk-outcome-icon kiosk-hourglass-icon" />{successMeta.estimatedWait} Min</strong>
-                  </div>}
-                </div>
-                <p className="kiosk-outcome-caption">{successMsg.replace(/\s*\n\s*/g, ' · ')}
-                  {successMeta?.unconfirmed?.length > 0 && <small role="alert">Please Check With The Desk. Unconfirmed Games: {successMeta.unconfirmed.join(', ')}</small>}
-                  {successMeta?.smsSent && <small>SMS Seat Alerts Enabled</small>}
-                  {!checkinIsWaitlisted && <small>Tap New Member On The Home Screen To Register, Or See The Desk.</small>}
-                  <small role="status" aria-live="polite">{printingReceipt ? 'Sending Your Receipt To The Printer...' : printStatus}</small>
-                </p>
-                <SatinButton variant="primary" type="button" style={{ minHeight: 48 }} onClick={reset} className="kiosk-outcome-done companion-face face-done">
-                  {t(lang, 'done', 'Done')}
-                </SatinButton>
-              </section>
+              <KioskSecondaryFlowPanels
+                panel="waitlist_ticket"
+                lang={lang}
+                successMeta={successMeta}
+                statusQrImg={statusQrImg}
+                successMsg={successMsg}
+                checkinIsWaitlisted={checkinIsWaitlisted}
+                printingReceipt={printingReceipt}
+                printStatus={printStatus}
+                onDone={reset}
+              />
             )}
 
           </section>

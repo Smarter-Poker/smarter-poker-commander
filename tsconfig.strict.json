@@ -8,15 +8,31 @@
     "strictBindCallApply": true,
     "noImplicitThis": true,
     "alwaysStrict": true,
-    "allowJs": false,
-    "checkJs": false,
+    "allowJs": true,
+    "checkJs": true,
     "incremental": false,
     "noEmit": true
   },
   "include": [
     "next-env.d.ts",
     "src/lib/commander/**/*.ts",
-    "src/lib/commander/**/*.d.ts"
+    "src/lib/commander/**/*.d.ts",
+    "src/lib/commander/pkoBountyEngine.js",
+    "src/lib/commander/handForHandBarrier.js",
+    "src/lib/commander/payoutRounding.js",
+    "src/lib/commander/tournamentMoney.js",
+    "src/lib/commander/tinCrypto.js",
+    "src/lib/commander/auditWitness.js",
+    "src/lib/commander/waitlistEtaEngine.js",
+    "src/lib/commander/shorthandedRules.js",
+    "src/lib/commander/waiverVersionGate.js",
+    "src/lib/commander/pulsePollBackoff.js",
+    "src/lib/commander/serviceRoleKey.js",
+    "src/lib/commander/venueScope.js",
+    "src/lib/commander/roleGuard.js",
+    "src/lib/probe/ticket.js",
+    "pages/api/internal/telemetry-retention.js",
+    "pages/api/internal/credential-expiry-watch.js"
   ],
   "exclude": [
     "node_modules"

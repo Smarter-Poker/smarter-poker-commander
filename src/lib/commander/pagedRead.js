@@ -16,10 +16,10 @@ export const READ_PAGE_SIZE = 1000;
 export const EXPORT_ROW_LIMIT = 250000;
 
 /**
- * @param {() => object} buildQuery returns a FRESH filtered query each call
+ * @param {() => any} buildQuery returns a FRESH filtered query each call
  *   (a Supabase builder runs once); no order or limit on it.
  * @param {{ keyColumn?: string, pageSize?: number, maxRows?: number }} [opts]
- * @returns {Promise<{ rows: object[], truncated: boolean, pages: number }>}
+ * @returns {Promise<{ rows: Record<string, any>[], truncated: boolean, pages: number }>}
  *   `truncated` is true only when at least one more row exists past maxRows.
  */
 export async function readAllPages(buildQuery, { keyColumn = 'id', pageSize = READ_PAGE_SIZE, maxRows = EXPORT_ROW_LIMIT } = {}) {
@@ -53,10 +53,10 @@ export async function readAllPages(buildQuery, { keyColumn = 'id', pageSize = RE
  * no single `id` column (for example `commander_table_seats`, keyed on
  * `(venue_id, table_number, seat_number)`).
  *
- * @param {() => object} buildQuery returns a FRESH filtered query each call;
+ * @param {() => any} buildQuery returns a FRESH filtered query each call;
  *   no order, range or limit on it.
  * @param {{ orderColumns?: Array<[string, boolean?]>, pageSize?: number, maxRows?: number }} [opts]
- * @returns {Promise<{ rows: object[], truncated: boolean, pages: number }>}
+ * @returns {Promise<{ rows: Record<string, any>[], truncated: boolean, pages: number }>}
  */
 export async function readAllOffsetPages(buildQuery, { orderColumns = [], pageSize = READ_PAGE_SIZE, maxRows = EXPORT_ROW_LIMIT } = {}) {
   if (typeof buildQuery !== 'function') throw new Error('readAllOffsetPages: buildQuery must be a function');
@@ -83,6 +83,10 @@ export async function readAllOffsetPages(buildQuery, { orderColumns = [], pageSi
   }
 }
 
+/**
+ * @param {unknown} a
+ * @param {unknown} b
+ */
 function compareValues(a, b) {
   const aNull = a === null || a === undefined;
   const bNull = b === null || b === undefined;
@@ -96,6 +100,8 @@ function compareValues(a, b) {
  * ascending order and last in descending order (PostgreSQL's defaults are
  * nulls last ascending; callers here want undated rows grouped apart, and the
  * audit pack wants pre-chain rows, whose chain_seq is null, first).
+ * @param {Array<Record<string, any>> | null | undefined} rows
+ * @param {Array<[string, 'asc' | 'desc']>} keys
  */
 export function sortRows(rows, keys) {
   const list = Array.isArray(rows) ? rows : [];

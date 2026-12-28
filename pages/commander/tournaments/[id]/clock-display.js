@@ -11,7 +11,7 @@ import compactStyles from '../../../../styles/ClockCompact.module.css';
 import { compactAnteText, compactBlindsText, compactNextText } from '../../../../src/lib/commander/compactClock';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
-import FloorStatusStrip from '../../../../src/components/commander/displays/FloorStatusStrip';
+import { computeAdaptivePollIntervalMs } from '../../../../src/lib/commander/pulsePollBackoff';
 /**
  * Tournament Clock Display - Full Tournament Director & Table Captain TV Board
  * /commander/tournaments/[id]/clock-display
@@ -33,6 +33,8 @@ const ClockMomentLayer = dynamic(() => import('../../../../src/components/comman
 const TvAudioUnlockBanner = dynamic(() => import('../../../../src/components/commander/displays/TvAudioUnlockBanner'), { ssr: false });
 const DisplayAccessibilityBar = dynamic(() => import('../../../../src/components/commander/displays/DisplayAccessibilityBar'), { ssr: false });
 const DisplayPreviewBackButton = dynamic(() => import('../../../../src/components/commander/displays/DisplayPreviewBackButton'), { ssr: false });
+const FloorStatusStrip = dynamic(() => import('../../../../src/components/commander/displays/FloorStatusStrip'), { ssr: false });
+const ClockDisplaySecondaryViews = dynamic(() => import('../../../../src/components/commander/displays/ClockDisplaySecondaryViews'), { ssr: false });
 // Three physical pixels/module survive the clock stage compositor at short Fire TV viewports.
 const ClockQr = dynamic(() => import('../../../../src/components/commander/displays/WaitlistQr'), { ssr: false });
 import { useRouter } from 'next/router';
@@ -510,6 +512,20 @@ export default function ClockDisplay() {
   // Room switches for Wave 3 tools (2026-12-14): read from the public tournament
   // details on load and every 5 minutes; every tool stays on until read.
   const [tvToolSwitches, setTvToolSwitches] = useState({});
+  const [docHidden, setDocHidden] = useState(false);
+  const [clockRealtimeLive, setClockRealtimeLive] = useState(false);
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const syncVisibility = () => setDocHidden(Boolean(document.hidden));
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => document.removeEventListener('visibilitychange', syncVisibility);
+  }, []);
+  const adaptiveToolSwitchPollMs = computeAdaptivePollIntervalMs({
+    baseMs: 5 * 60 * 1000,
+    realtimeConnected: clockRealtimeLive,
+    hidden: docHidden,
+  });
   useEffect(() => {
     if (!router.isReady || !id) return undefined;
     let alive = true;
@@ -520,9 +536,20 @@ export default function ClockDisplay() {
       })
       .catch(() => {});
     read();
-    const timer = setInterval(read, 5 * 60 * 1000);
-    return () => { alive = false; clearInterval(timer); };
+    return () => { alive = false; };
   }, [router.isReady, id]);
+  useEffect(() => {
+    if (!router.isReady || !id) return undefined;
+    let alive = true;
+    const read = () => commanderFetchJSON(`/api/commander/tournaments/${id}`, {})
+      .then((json) => {
+        const sw = json?.success ? apiData(json)?.tool_switches : null;
+        if (alive && sw && typeof sw === 'object') setTvToolSwitches(sw);
+      })
+      .catch(() => {});
+    const timer = setInterval(read, adaptiveToolSwitchPollMs);
+    return () => { alive = false; clearInterval(timer); };
+  }, [router.isReady, id, adaptiveToolSwitchPollMs]);
   const [confirmed, setConfirmed] = useState(null);
   const lastConfirmed = confirmed?.eventId === id ? confirmed : null;
   const rememberClock = useCallback((payload, receivedAt) => {
@@ -1648,15 +1675,24 @@ export default function ClockDisplay() {
     };
   }, [router.isReady, id, rehearsalScene, venueId, loadError, fetchData]);
 
-  useCommanderSync(rehearsalScene ? null : venueId, (entity) => {
+  const adaptiveClockSlowPollMs = computeAdaptivePollIntervalMs({
+    baseMs: 15000,
+    realtimeConnected: clockRealtimeLive,
+    hidden: docHidden,
+  });
+  const clockSyncState = useCommanderSync(rehearsalScene ? null : venueId, (entity) => {
     if (rehearsalScene) return;
     fetchData();
     // An explicit preview preset keeps its identity, but still receives saved colors.
     if (entity === 'tournaments' && presetQueryParam) fetchPreset(presetQueryParam);
   }, {
     entities: ['tournaments'],
-    poll: { fastMs: CLOCK_SYNC_FAST_MS, slowMs: 15000 }
+    poll: { fastMs: CLOCK_SYNC_FAST_MS, slowMs: adaptiveClockSlowPollMs }
   });
+  useEffect(() => {
+    const nextLive = Boolean(clockSyncState?.isLive);
+    setClockRealtimeLive((prev) => (prev === nextLive ? prev : nextLive));
+  }, [clockSyncState?.isLive]);
 
   // A new per-TV preset choice (device settings) is read at once, not at the next poll.
   const tvPresetSeen = useRef(tvPresetId);
@@ -2599,15 +2635,11 @@ export default function ClockDisplay() {
 
         {/* ===== HAND TIMER OVERLAY ===== */}
         {handTimerActive && (
-          <div style={S.handTimerOverlay} onClick={(e) => { e.stopPropagation(); setHandTimerActive(false); }}>
-            <div style={S.handTimerBox}>
-              <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: 2, opacity: 0.75, marginBottom: 4 }}>PLAYER ON THE CLOCK</div>
-              <div style={{ fontSize: 96, fontWeight: 800, fontFamily: "'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif", fontVariantNumeric: 'tabular-nums', fontFeatureSettings: "'zero' 0, 'tnum' 1", color: handTimerSeconds <= 10 ? '#EF4444' : '#FFFFFF' }}>
-                {handTimerSeconds}
-              </div>
-              <div style={{ fontSize: 14, opacity: 0.6, marginTop: 4 }}>Click To Dismiss</div>
-            </div>
-          </div>
+          <ClockDisplaySecondaryViews
+            mode="hand-timer"
+            handTimerSeconds={handTimerSeconds}
+            onDismissHandTimer={() => setHandTimerActive(false)}
+          />
         )}
 
         {/* ===== MANAGEMENT & TV KIOSK CONTROLS ===== */}
@@ -3205,133 +3237,36 @@ export default function ClockDisplay() {
 
         )}
 
-        {/* ===== PAYOUTS SCREEN ===== */}
+        {/* ===== SECONDARY ROTATION SCREENS (PAYOUTS / LEADERS / SEATING / SCHEDULE) ===== */}
         {visibleScreen === SCREENS.PAYOUTS && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 28, overflowY: 'auto' }}>
-            <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: 3, color: '#F2F7FF', marginBottom: 20, textTransform: 'uppercase' }}>
-              Prize Pool: {formatMoney(prizePool)}
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'auto auto auto auto', gap: '12px 28px', fontSize: 28, fontWeight: 700 }}>
-              {payouts.slice(0, 12).map((p, i) => {
-                const amount = resolvePayoutAmount(p, prizePool);
-                const pct = resolvePayoutPct(p);
-                const place = formatOrdinal(p.place || i + 1);
-                const placeColor = i === 0 ? '#FFFFFF' : i === 1 ? '#F2F7FF' : i === 2 ? '#DCE8F5' : theme.text;
-                return (
-                  <React.Fragment key={i}>
-                    <span style={{ opacity: 0.7, textAlign: 'right' }}>{place}</span>
-                    <span style={{ opacity: 0.4 }}>-</span>
-                    <span style={{ color: placeColor }}>{formatMoney(amount)}</span>
-                    <span style={{ fontSize: 18, opacity: 0.6, alignSelf: 'center' }}>{pct > 0 ? `${pct}%` : ''}</span>
-                  </React.Fragment>
-                );
-              })}
-            </div>
-            {payouts.length === 0 && <div style={{ opacity: 0.5, fontSize: 22, marginTop: 20 }}>Payouts TBD</div>}
-          </div>
+          <ClockDisplaySecondaryViews
+            mode="payouts"
+            prizePool={prizePool}
+            payouts={payouts}
+            resolvePayoutAmount={resolvePayoutAmount}
+            resolvePayoutPct={resolvePayoutPct}
+            formatMoney={formatMoney}
+            formatOrdinal={formatOrdinal}
+            themeText={theme.text}
+          />
         )}
-
-        {/* ===== CHIP LEADERS SCREEN ===== */}
         {visibleScreen === SCREENS.LEADERS && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '20px 36px', overflow: 'hidden' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-              <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: 2, color: '#F2F7FF', textTransform: 'uppercase' }}>
-                Top Chip Leaders
-              </div>
-              <div style={{ fontSize: 18, color: '#BDD0E2', fontWeight: 600 }}>
-                Avg Stack: {formatChipCount(avgStack)} · {playersIn} Remaining
-              </div>
-            </div>
-            {chipLeaders.length > 0 ? (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px 32px', flex: 1, overflowY: 'auto' }}>
-                {chipLeaders.slice(0, 16).map((player, i) => (
-                  <div key={i} style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 14,
-                    padding: '10px 18px',
-                    borderRadius: 10,
-                    background: i < 3 ? 'rgba(16, 84, 174, 0.12)' : 'rgba(255,255,255,0.05)',
-                    border: i < 3 ? '1px solid rgba(16, 84, 174, 0.4)' : '1px solid rgba(255,255,255,0.1)',
-                  }}>
-                    <span style={{ fontSize: 24, fontWeight: 800, color: i < 3 ? '#F2F7FF' : '#BDD0E2', minWidth: 40 }}>
-                      #{i + 1}
-                    </span>
-                    <span style={{ flex: 1, fontSize: 24, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {player.name || 'Player'}
-                    </span>
-                    <span style={{ fontSize: 26, fontWeight: 800, color: '#F2F7FF', fontVariantNumeric: 'tabular-nums' }}>
-                      {formatChipCount(player.chips)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24, opacity: 0.55 }}>
-                Chip Counts Will Appear Once Stacks Are Recorded
-              </div>
-            )}
-          </div>
+          <ClockDisplaySecondaryViews
+            mode="leaders"
+            chipLeaders={chipLeaders}
+            avgStack={avgStack}
+            playersIn={playersIn}
+            formatChipCount={formatChipCount}
+          />
         )}
-
-        {/* ===== SEATING SCREEN ===== */}
         {visibleScreen === SCREENS.SEATING && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '18px 28px', overflow: 'hidden' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-              <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: 2, color: '#F2F7FF', textTransform: 'uppercase' }}>
-                Live Table Seating
-              </div>
-              <div style={{ fontSize: 18, color: '#BDD0E2', fontWeight: 600 }}>
-                {tablesList.length} Active Tables · {playersIn} Players Remaining
-              </div>
-            </div>
-            {tablesList.length > 0 ? (
-              <div style={{
-                display: 'grid',
-                gridTemplateColumns: tablesList.length <= 4 ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)',
-                gap: 14,
-                flex: 1,
-                overflowY: 'auto',
-              }}>
-                {tablesList.slice(0, 9).map((tbl) => (
-                  <div key={tbl.table_number} style={{
-                    background: 'rgba(10, 24, 41, 0.85)',
-                    border: '1px solid rgba(16, 84, 174, 0.25)',
-                    borderRadius: 12,
-                    padding: '12px 16px',
-                  }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: 6 }}>
-                      <span style={{ fontSize: 20, fontWeight: 800, color: '#F2F7FF' }}>Table {tbl.table_number}</span>
-                      <span style={{ fontSize: 15, color: '#BDD0E2' }}>{asArray(tbl.players).length} Players</span>
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      {[...asArray(tbl.players)]
-                        .sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0))
-                        .map((p, idx) => (
-                          <div key={p.entry_id || p.id || idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 16 }}>
-                            <span style={{ opacity: 0.65, width: 32 }}>S{p.seat_number || '-'}</span>
-                            <span style={{ flex: 1, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {p.player_name || p.name || 'Player'}
-                            </span>
-                            {p.current_chips > 0 && (
-                              <span style={{ color: '#F2F7FF', fontWeight: 700, marginLeft: 8 }}>
-                                {formatChipCount(p.current_chips)}
-                              </span>
-                            )}
-                          </div>
-                        ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, opacity: 0.55 }}>
-                No Active Tables Seated Yet
-              </div>
-            )}
-          </div>
+          <ClockDisplaySecondaryViews
+            mode="seating"
+            tablesList={tablesList}
+            playersIn={playersIn}
+            formatChipCount={formatChipCount}
+          />
         )}
-
         {/* ===== SCHEDULE SCREEN ===== */}
         {visibleScreen === SCREENS.SCHEDULE && (
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24 }}>

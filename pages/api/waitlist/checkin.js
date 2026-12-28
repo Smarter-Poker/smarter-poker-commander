@@ -23,6 +23,7 @@ import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '.
 import { checkActiveFinancialHold, enforceFinancialHoldGate } from '../../../src/lib/commander/financialHolds';
 import { verifyWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { fireServerVenuePulse } from '../../../src/lib/commander/venueRealtimePulse';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_GEOFENCE_METERS = 400;
@@ -430,6 +431,7 @@ export default async function handler(req, res, { writeLimitApplied = false } = 
         });
       }
 
+      fireServerVenuePulse(venueId, ['waitlist', 'tv']);
       timer.flush();
       return res.status(200).json({
         success: true,
@@ -559,6 +561,7 @@ export default async function handler(req, res, { writeLimitApplied = false } = 
       });
     }
 
+    fireServerVenuePulse(venueId, ['waitlist', 'tv']);
     timer.flush();
     return res.status(200).json({
       success: true,

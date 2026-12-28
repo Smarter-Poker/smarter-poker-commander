@@ -68,6 +68,7 @@ const WaitlistFairnessDrawer = dynamic(() => import('../../../src/components/com
 const WaitlistHistoryDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistHistoryDrawer'), { ssr: false });
 const TableRuleTagsDrawer = dynamic(() => import('../../../src/components/commander/tables/TableRuleTagsDrawer'), { ssr: false });
 const WaitlistQrActionBar = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistQrActionBar'), { ssr: false });
+const OfflineDeskOutboxBanner = dynamic(() => import('../../../src/components/commander/shared/OfflineDeskOutboxBanner'), { ssr: false });
 const OfflineOutboxAndPrintBridgePanel = dynamic(
   () => import('../../../src/components/commander/system/OfflineOutboxAndPrintBridgePanel'),
   { ssr: false }
@@ -1771,6 +1772,14 @@ export default function WaitlistDesk() {
           </section>
         )}
         {breakTables.length > 0 && <div className="wl-breaks">Tables On Break · {breakTables.join(', ')}</div>}
+        {venueId && (
+          <OfflineDeskOutboxBanner
+            venueId={venueId}
+            surface="desk"
+            onNotify={setToast}
+            onReplayed={() => fetchData()}
+          />
+        )}
 
         {/* ═══ LOAD ERROR & SMS / ACTION STATUS BANNERS (Lazy-Loaded) ═══ */}
         {(loadError || smsStatus) && (

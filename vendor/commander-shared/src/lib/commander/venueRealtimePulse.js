@@ -116,3 +116,90 @@ export async function emitServerVenuePulse({
     if (timer) clearTimeout(timer);
   }
 }
+
+/**
+ * Emit multiple non-PII entity invalidation pulses (e.g. `['waitlist', 'tables', 'tv']`)
+ * in a SINGLE `/realtime/v1/api/broadcast` HTTP request so server mutations across
+ * mobile waitlist joins, kiosk check-ins, cashier actions, KDS orders, and tournament
+ * controls wake all subscribed staff iPads and Wall TVs in <100ms with one network hop.
+ */
+export async function emitServerVenuePulses({
+  venueId,
+  entities = [],
+  supabaseUrl = typeof process !== 'undefined' ? process.env.NEXT_PUBLIC_SUPABASE_URL : '',
+  serviceRoleKey = typeof process !== 'undefined' ? process.env.SUPABASE_SERVICE_ROLE_KEY : '',
+  fetchImpl = typeof fetch === 'function' ? fetch : null,
+  timeoutMs = 1500,
+  seq = 0,
+} = {}) {
+  const topic = buildVenuePulseTopic(venueId);
+  const baseUrl = String(supabaseUrl || '').trim().replace(/\/+$/, '');
+  const apiKey = String(serviceRoleKey || '').trim();
+  const list = Array.isArray(entities) ? entities : [entities];
+  const seen = new Set();
+  const now = Date.now();
+  const messages = [];
+
+  for (const rawEntity of list) {
+    const payload = normalizePulsePayload({
+      entity: rawEntity,
+      venueId,
+      originTabId: 'server',
+      seq,
+      ts: now,
+    });
+    if (!payload || seen.has(payload.entity)) continue;
+    seen.add(payload.entity);
+    messages.push({
+      topic,
+      event: VENUE_PULSE_EVENT,
+      payload,
+    });
+  }
+
+  if (!topic || messages.length === 0 || !baseUrl || !apiKey || typeof fetchImpl !== 'function') {
+    return { ok: false, reason: 'missing_config', count: 0 };
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => {
+        try { controller.abort(); } catch { /* ignore */ }
+      }, Math.max(250, Number(timeoutMs) || 1500))
+    : null;
+  if (typeof timer?.unref === 'function') timer.unref();
+
+  try {
+    const res = await fetchImpl(`${baseUrl}/realtime/v1/api/broadcast`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: apiKey,
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({ messages }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    return { ok: Boolean(res?.ok), status: res?.status || 0, count: messages.length };
+  } catch {
+    return { ok: false, reason: 'network_error', count: 0 };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Non-blocking fire-and-forget server pulse dispatcher. Never throws or rejects.
+ */
+export function fireServerVenuePulse(venueId, entities, opts = {}) {
+  try {
+    const list = Array.isArray(entities) ? entities : [entities];
+    return emitServerVenuePulses({ venueId, entities: list, ...opts }).catch(() => ({
+      ok: false,
+      reason: 'unhandled_error',
+      count: 0,
+    }));
+  } catch {
+    return Promise.resolve({ ok: false, reason: 'sync_error', count: 0 });
+  }
+}

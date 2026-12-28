@@ -83,6 +83,9 @@ const CashierOperationalAlerts = dynamic(() => import('../../src/components/comm
 const CashierTitle31RadarBanner = dynamic(() => import('../../src/components/commander/cashier/CashierTitle31RadarBanner'), { ssr: false, loading: () => null });
 const CounterfeitSerialRadarBanner = dynamic(() => import('../../src/components/commander/cashier/CounterfeitSerialRadarBanner'), { ssr: false, loading: () => null });
 const PrinterHealthBanner = dynamic(() => import('../../src/components/commander/print/PrinterHealthBanner'), { ssr: false });
+const MarkerCashoutInterceptBanner = dynamic(() => import('../../src/components/commander/cashier/MarkerCashoutInterceptBanner'), { ssr: false, loading: () => null });
+const BlindShiftCountModal = dynamic(() => import('../../src/components/commander/cashier/BlindShiftCountModal'), { ssr: false, loading: () => null });
+const OfflineDeskOutboxBanner = dynamic(() => import('../../src/components/commander/shared/OfflineDeskOutboxBanner'), { ssr: false, loading: () => null });
 const DisputeEvidenceExportButton = dynamic(() => import('../../src/components/commander/cashier/DisputeEvidenceExportButton'), { ssr: false });
 const DisputeEvidencePacketModal = dynamic(() => import('../../src/components/commander/cashier/DisputeEvidencePacketModal'), { ssr: false });
 
@@ -180,6 +183,7 @@ export default function Cashier() {
   const [showChipFillsDrawer, setShowChipFillsDrawer] = useState(false);
   const [showVaultMarkersDrawer, setShowVaultMarkersDrawer] = useState(false);
   const [showLeagueEscrowPanel, setShowLeagueEscrowPanel] = useState(false);
+  const [showBlindShiftCount, setShowBlindShiftCount] = useState(false);
   const [nfcListening, setNfcListening] = useState(false);
   const stopNfcRef = useRef(null);
 
@@ -947,6 +951,8 @@ export default function Cashier() {
               />
             </div>
             <PrinterHealthBanner className="mt-3" />
+            {venueId && !practiceMode && <OfflineDeskOutboxBanner venueId={venueId} surface="cashier" onSelectCachedMember={selectMember} onNotify={setMessage} onReplayed={fetchData} />}
+            {selectedPlayer && venueId && !practiceMode && <MarkerCashoutInterceptBanner venueId={venueId} selectedPlayer={selectedPlayer} onOpenVaultMarkers={() => setShowVaultMarkersDrawer(true)} />}
             {venueId && !practiceMode && (
               <CashierTitle31RadarBanner venueId={venueId} fallbackAlertCount={title31AlertCount} />
             )}
@@ -972,16 +978,17 @@ export default function Cashier() {
                   thermalConnected={thermalConnected} onThermalPrint={handleThermalToolbarPrint}
                   onOpenDrawer={() => requestPinFor({ type: 'open_drawer_no_sale' })} actionLoading={actionLoading}
                   scanMode={defaultScanMode} onScanMode={handleChangeScanMode} alertCount={title31AlertCount}
-                  open={{ log: showLog, fills: showChipFillsDrawer, vault: showVaultMarkersDrawer, compliance: showComplianceDrawer, leagues: showLeagueEscrowPanel }}
+                  open={{ log: showLog, fills: showChipFillsDrawer, vault: showVaultMarkersDrawer, compliance: showComplianceDrawer, leagues: showLeagueEscrowPanel, blindShiftCount: showBlindShiftCount }}
                   on={{
                     chipFill: () => setCageOpMode('chip_fill'), tableCredit: () => setCageOpMode('table_credit'),
                     fills: () => setShowChipFillsDrawer(true), cancelRegistration: () => openCancelRegistration(null),
                     leagues: () => setShowLeagueEscrowPanel((prev) => !prev), log: () => setShowLog((prev) => !prev),
-                    vault: () => setShowVaultMarkersDrawer(true),
+                    vault: () => setShowVaultMarkersDrawer(true), blindShiftCount: () => setShowBlindShiftCount((prev) => !prev),
                     compliance: () => setShowComplianceDrawer(true), printCard: () => openPrintCardFor(selectedPlayer),
                   }}
                 />
               )}
+              {showBlindShiftCount && <BlindShiftCountModal venueId={venueId} drawerOverview={drawerOverview} onClose={() => setShowBlindShiftCount(false)} onNotify={setMessage} onSubmitted={fetchData} />}
               {showLog && (
                 <>
                   {venueId && !practiceMode && <div className="mx-2 mt-2 flex justify-end"><DisputeEvidenceExportButton venueId={venueId} transactionId={transactions[0]?.id || ''} /></div>}
