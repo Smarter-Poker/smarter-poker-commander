@@ -1144,7 +1144,7 @@ export default function TDPayouts() {
 
                 {/* Mystery Bounty Pool, Atomic Draw & Live Chip-Count Color-Up Auditor */}
                 {tournamentId && (
-                    <div className="max-w-4xl mx-auto px-4 pb-24">
+                    <div className="max-w-4xl mx-auto px-4">
                         <MysteryBountyDrawer
                             tournamentId={tournamentId}
                             tournament={tournamentInfo}

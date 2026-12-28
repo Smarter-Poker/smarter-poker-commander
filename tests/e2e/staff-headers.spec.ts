@@ -42,6 +42,7 @@ import nextConfig from '../../next.config.js';
 import { assertProbeSecrets } from './probeSession';
 import { tournamentTools } from './tournamentToolDestinations';
 import { expectSettledStaffMenu } from './staffMenuGeometry';
+import { measurePageScroll } from './staffScroll';
 import { expectCobaltLanding } from './staffDeviceFixtures';
 
 const ROOT = join(__dirname, '..', '..');
@@ -545,6 +546,8 @@ test.describe('signed-in staff pages', () => {
         for (const width of [390, 1440]) {
           await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
           await expectWholeHeaderScene(masthead, path + ' at ' + width);
+          const scroll = await page.locator('[data-commander-sd]').evaluate(measurePageScroll);
+          expect.soft(scroll.extraScreens, path + ': repeated viewport at ' + width).toBe(0);
           await masthead.screenshot({ path: shotFile(path + '-header-' + width) });
           if (route === '/commander/tournament-maintenance') {
             await expect(page.getByRole('button', { name: 'Week', exact: true })).toHaveAttribute('aria-pressed', 'true');

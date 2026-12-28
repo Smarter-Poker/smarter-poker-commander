@@ -6,7 +6,7 @@
   width: 100%;
   max-width: 1600px;
   margin: 0 auto;
-  padding: .75rem clamp(8px, 2vw, 24px) 5rem;
+  padding: .75rem clamp(8px, 2vw, 24px) 1rem;
   display: grid;
   gap: 1rem;
 }
