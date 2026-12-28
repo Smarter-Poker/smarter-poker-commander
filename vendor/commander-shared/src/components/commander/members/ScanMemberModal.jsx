@@ -11,11 +11,12 @@
  */
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
-import { X, ScanLine, Camera, AlertCircle, CheckCircle2, User, Clock, Star, Loader2 } from 'lucide-react';
+import { X, ScanLine, Camera, AlertCircle, CheckCircle2, User, Clock, Star, Loader2, Flashlight } from 'lucide-react';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { legibleText } from '../../../lib/commander/sdBlue';
 import { decodeQrFromSource, isQrDecodingSupported } from '../../../lib/commander/qrDecode.js';
+import { isCameraTorchSupported, setCameraTorch } from '../../../lib/commander/cameraTorch';
 
 const TIER_COLORS = {
     daily: '#1054AE',
@@ -224,6 +225,8 @@ export default function ScanMemberModal({
     const router = useRouter();
     const [scanning, setScanning] = useState(false);
     const [cameraPaused, setCameraPaused] = useState(false);
+    const [torchSupported, setTorchSupported] = useState(false);
+    const [torchOn, setTorchOn] = useState(false);
     const [loading, setLoading] = useState(false);
     const [actionBusy, setActionBusy] = useState(false);
     const [actionNotice, setActionNotice] = useState('');
@@ -264,6 +267,8 @@ export default function ScanMemberModal({
         if (videoRef.current) {
             try { videoRef.current.srcObject = null; } catch { /* ignore */ }
         }
+        setTorchOn(false);
+        setTorchSupported(false);
         setScanning(false);
         setCameraPaused(false);
     }, []);
@@ -298,7 +303,8 @@ export default function ScanMemberModal({
             setMember(outcome.member);
             setOfflineVerified(Boolean(outcome.offline));
             broadcastChange('members');
-            if (onMemberFound) onMemberFound(outcome.member);
+            // A profile needs the server. Offline, the member stays here with Check In.
+            if (onMemberFound && !outcome.offline) onMemberFound(outcome.member);
         } catch (err) {
             if (mountedRef.current) {
                 setError(err?.message || 'Member Not Found');
@@ -386,6 +392,8 @@ export default function ScanMemberModal({
                     }
                 };
             }
+            setTorchSupported(isCameraTorchSupported(videoTrack));
+            setTorchOn(false);
             streamRef.current = stream;
             setScanning(true);
         } catch {
@@ -395,6 +403,17 @@ export default function ScanMemberModal({
             }
         }
     }, [facingMode, stopScanning]);
+
+    const handleToggleTorch = async () => {
+        const track = streamRef.current?.getVideoTracks?.()?.[0];
+        if (!track || !torchSupported) return;
+        const outcome = await setCameraTorch(track, !torchOn);
+        if (outcome.ok) {
+            setTorchOn(outcome.torch);
+        } else {
+            setTorchSupported(false);
+        }
+    };
 
     // Auto-recover camera after iPad / Safari PWA tab resume when track silently ended
     useEffect(() => {
@@ -524,9 +543,9 @@ export default function ScanMemberModal({
             waitlistHandler(member);
             return;
         }
-        const name = getMemberFullName(member);
+        // The desk loads the member (name and phone) by id; no name in the address.
         navigateCommanderRoute(
-            `/commander/waitlist/desk?member=${encodeURIComponent(name)}&member_id=${encodeURIComponent(member.id)}`,
+            `/commander/waitlist/desk?member_id=${encodeURIComponent(member.id)}`,
             { router, onNavigate },
         );
         handleClose();
@@ -631,6 +650,22 @@ export default function ScanMemberModal({
                                     <div className="relative rounded-xl overflow-hidden bg-black">
                                         <video ref={videoRef} autoPlay playsInline muted className="w-full aspect-[4/3] object-cover" />
                                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-48 h-48 border-2 border-[#1054AE] rounded-xl" /></div>
+                                        {torchSupported && (
+                                            <button
+                                                type="button"
+                                                data-testid="scan-member-torch-toggle"
+                                                aria-pressed={torchOn}
+                                                onClick={handleToggleTorch}
+                                                className={`absolute top-2.5 right-2.5 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+                                                    torchOn
+                                                        ? 'bg-[#0C55C0] border-[#1054AE] text-white'
+                                                        : 'bg-[#040D18]/80 border-[#445E77] text-[#F2F7FF]'
+                                                }`}
+                                            >
+                                                <Flashlight className="w-3.5 h-3.5" />
+                                                {torchOn ? 'Torch On' : 'Torch'}
+                                            </button>
+                                        )}
                                         {cameraPaused && (
                                             <div className="absolute inset-0 bg-[#040D18]/85 flex flex-col items-center justify-center gap-2 p-4">
                                                 <p className="text-sm font-semibold text-[#F2F7FF]">Camera Paused</p>
@@ -645,7 +680,7 @@ export default function ScanMemberModal({
                                         )}
                                     </div>
                                     <p className="text-center text-sm text-[#BDD0E2]">Hold The Member Card QR Code In View</p>
-                                    <div className="grid grid-cols-2 gap-2">
+                                    <div className={`grid gap-2 ${torchSupported ? 'grid-cols-3' : 'grid-cols-2'}`}>
                                         <button
                                             type="button"
                                             onClick={() => {

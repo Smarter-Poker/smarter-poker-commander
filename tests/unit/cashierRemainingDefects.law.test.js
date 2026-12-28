@@ -117,7 +117,7 @@ describe('C2. members are identified by id in every link and lookup, not by name
   it('the waitlist desk, league badge and cashier links send the member id only', () => {
     const senders = {
       'pages/commander/members.js': '/commander/waitlist/desk?member_id=${encodeURIComponent(m.id)}',
-      'src/components/commander/members/ScanMemberModal.jsx': '/commander/waitlist/desk?member_id=${encodeURIComponent(member.id)}',
+      'vendor/commander-shared/src/components/commander/members/ScanMemberModal.jsx': '/commander/waitlist/desk?member_id=${encodeURIComponent(member.id)}',
       'src/components/commander/members/AddMemberModal.jsx': '/commander/waitlist/desk?addMember=${memberId}',
     };
     for (const [file, link] of Object.entries(senders)) {

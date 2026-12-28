@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
-  "generatedAt": "2026-12-27",
+  "generatedAt": "2026-12-28",
   "tableCount": 206,
   "rpcCount": 175,
   "tables": {
@@ -509,7 +509,10 @@
       "settlement_type": "string",
       "staff_id": "string | null",
       "tournament_id": "string | null",
-      "venue_id": "number"
+      "venue_id": "number",
+      "dealer_ack_method": "string | null",
+      "dealer_acknowledged_at": "string | null",
+      "dealer_acknowledged_by": "string | null"
     },
     "commander_dealers": {
       "break_started_at": "string | null",
@@ -1001,7 +1004,12 @@
       "venue_id": "number",
       "verified": "boolean | null",
       "verified_at": "string | null",
-      "verified_by": "string | null"
+      "verified_by": "string | null",
+      "dual_verified_at": "string | null",
+      "dual_verified_by": "string | null",
+      "nvr_bookmark_url": "string | null",
+      "tv_celebration_until": "string | null",
+      "w2g_drafts": "Json"
     },
     "commander_home_game_reviews": {
       "created_at": "string",
@@ -1235,7 +1243,12 @@
       "resolved_by": "string | null",
       "severity": "string | null",
       "table_id": "string | null",
-      "venue_id": "number | null"
+      "venue_id": "number | null",
+      "bolo_expires_at": "string | null",
+      "is_group_bolo": "boolean",
+      "nvr_bookmark_url": "string | null",
+      "nvr_window_end": "string | null",
+      "nvr_window_start": "string | null"
     },
     "commander_jackpot_ledger": {
       "amount_cents": "number",
@@ -1729,23 +1742,21 @@
     },
     "commander_must_move_queue": {
       "called_at": "string | null",
-      "completed_at": "string | null",
       "created_at": "string",
-      "created_by_staff_id": "string | null",
-      "feeder_game_id": "string | null",
-      "feeder_seat_number": "number | null",
-      "feeder_table_id": "string",
-      "game_type": "string",
+      "feeder_game_id": "string",
       "id": "string",
-      "main_game_id": "string | null",
-      "main_table_id": "string",
+      "main_game_id": "string",
       "member_id": "string | null",
-      "must_move_order": "number",
-      "player_id": "string | null",
       "player_name": "string",
-      "stakes": "string",
       "status": "string",
-      "venue_id": "number"
+      "venue_id": "number",
+      "from_seat_number": "number | null",
+      "from_table_number": "number",
+      "moved_at": "string | null",
+      "must_move_seq": "number",
+      "seated_at": "string",
+      "to_seat_number": "number | null",
+      "to_table_number": "number | null"
     },
     "commander_mystery_chest_draws": {
       "actor": "string | null",
@@ -2296,7 +2307,11 @@
       "settled_by": "string | null",
       "status": "string | null",
       "subtotal_cents": "number",
-      "venue_id": "number | null"
+      "venue_id": "number | null",
+      "rerouted_at": "string | null",
+      "rerouted_from_table": "number | null",
+      "seat_number": "number | null",
+      "table_number": "number | null"
     },
     "commander_session_time_adds": {
       "added_by": "string | null",
@@ -2623,24 +2638,21 @@
       "venue_id": "number | null"
     },
     "commander_table_transfer_requests": {
-      "called_at": "string | null",
-      "completed_at": "string | null",
       "created_at": "string",
       "from_seat_number": "number | null",
       "from_table_number": "number",
-      "handled_by_staff_id": "string | null",
       "id": "string",
       "member_id": "string | null",
       "notes": "string | null",
-      "player_id": "string | null",
       "player_name": "string",
       "presence_verified": "boolean",
-      "queue_order": "number",
       "status": "string",
-      "target_game_type": "string | null",
-      "target_stakes": "string | null",
+      "target_game_type": "string",
+      "target_stakes": "string",
       "target_table_number": "number | null",
-      "venue_id": "number"
+      "venue_id": "number",
+      "updated_at": "string",
+      "user_id": "string | null"
     },
     "commander_tables": {
       "assigned_at": "string | null",
@@ -3260,12 +3272,12 @@
       "venue_id": "number"
     },
     "commander_webhook_claims": {
-      "claimed_at": "string",
       "completed_at": "string | null",
       "event_key": "string",
       "lease_expires_at": "string",
       "provider": "string",
-      "status": "string"
+      "status": "string",
+      "created_at": "string"
     },
     "cron_execution_log": {
       "completed_at": "string | null",
