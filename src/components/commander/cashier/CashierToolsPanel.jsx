@@ -60,6 +60,7 @@ export default function CashierToolsPanel({
       {giftPassesOpen && <GiftPassesPanel venueId={venueId} selectedPlayer={selectedPlayer} onClose={() => setGiftPassesOpen(false)} />}
       <ToolGroup title="Cage And Compliance" tools={[
         { label: 'Vault & Markers', Icon: Vault, onClick: on.vault, pressed: open.vault },
+        ...(on.blindShiftCount ? [{ label: 'Blind Shift Count', Icon: ClipboardList, onClick: on.blindShiftCount, pressed: open.blindShiftCount, 'data-testid': 'cashier-blind-shift-count-btn' }] : []),
         { label: 'Cage Tools & Title 31', Icon: ShieldAlert, onClick: on.compliance, pressed: open.compliance, badge: alertCount },
         { label: 'Open Drawer (No Sale)', Icon: Vault, onClick: onOpenDrawer, disabled: actionLoading, 'data-testid': 'cashier-open-drawer-no-sale-btn' },
         // A full page load, both ways: nothing half finished crosses between the rooms.

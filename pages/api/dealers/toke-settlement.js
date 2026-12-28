@@ -7,7 +7,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
-import { CASHIER_ROLES, MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+import { CASHIER_ROLES, MANAGER_ROLES, denyUnlessRole, hasRole } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -16,9 +16,13 @@ import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
+import { fireServerVenuePulse } from '../../../src/lib/commander/venueRealtimePulse';
 
 const TOKE_SETTLEMENT_ROLES = [...new Set([...CASHIER_ROLES, ...MANAGER_ROLES])];
+const DEALER_ACK_ROLES = [...new Set([...TOKE_SETTLEMENT_ROLES, 'dealer', 'floor'])];
 const VALID_PAYMENT_METHODS = ['cash', 'payroll', 'chip_exchange'];
+const VALID_DEALER_ACK_METHODS = new Set(['pin', 'badge', 'portal']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 let _supabase = null;
 function getSupabase() {
@@ -235,7 +239,10 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
-    if (denyUnlessRole(res, staff, TOKE_SETTLEMENT_ROLES, 'Dealer Toke Pool Settlement')) return;
+    const isAckAction =
+      req.method === 'POST'
+      && String(req.body?.action || '').trim().toLowerCase() === 'acknowledge_dealer_tips';
+    if (denyUnlessRole(res, staff, isAckAction ? DEALER_ACK_ROLES : TOKE_SETTLEMENT_ROLES, 'Dealer Toke Pool Settlement')) return;
 
     const rawVenueId = (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) ?? staff.venue_id;
     const venueId = Number(rawVenueId);
@@ -349,6 +356,161 @@ export default async function handler(req, res) {
     // POST
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const action = String(body.action || '').trim().toLowerCase();
+    const actorId = staff.id || staff.user_id || staff.linked_user_id || null;
+    const actorName = String(staff.display_name || staff.name || 'Cage Staff').trim();
+
+    if (action === 'acknowledge_dealer_tips') {
+      const ackMethod = String(body.ack_method || '').trim().toLowerCase();
+      if (!VALID_DEALER_ACK_METHODS.has(ackMethod)) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'INVALID_ACK_METHOD',
+            message: "ack_method Must Be 'pin', 'badge', Or 'portal'",
+          },
+        });
+      }
+
+      const rawIds = Array.isArray(body.settlement_ids) ? body.settlement_ids : [];
+      const uniqueIds = Array.from(
+        new Set(rawIds.map((id) => String(id ?? '').trim()).filter(Boolean)),
+      ).slice(0, 200);
+      if (uniqueIds.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'MISSING_SETTLEMENT_IDS',
+            message: 'Non-Empty settlement_ids Array Is Required',
+          },
+        });
+      }
+
+      const { data: targetRows, error: fetchErr } = await sb
+        .from('commander_dealer_toke_settlements')
+        .select('*')
+        .eq('venue_id', venueId)
+        .in('id', uniqueIds);
+
+      if (fetchErr) throw fetchErr;
+      const foundRows = Array.isArray(targetRows) ? targetRows : [];
+      if (foundRows.length === 0 || foundRows.length !== uniqueIds.length) {
+        return res.status(404).json({
+          success: false,
+          error: {
+            code: 'SETTLEMENT_NOT_FOUND',
+            message: 'One Or More Tip Settlements Were Not Found At This Venue',
+          },
+        });
+      }
+
+      const isManagerCaller = hasRole(staff, MANAGER_ROLES);
+      if (!isManagerCaller) {
+        const ownedDealerIds = new Set();
+        const callerTokens = new Set(
+          [staff.id, staff.dealer_id, staff.user_id, staff.linked_user_id]
+            .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+            .map((v) => String(v).trim().toLowerCase()),
+        );
+        try {
+          if (staff.id) {
+            const dRes = await sb
+              .from('commander_dealers')
+              .select('id, employee_id, user_id')
+              .eq('venue_id', venueId)
+              .eq('employee_id', staff.id)
+              .limit(10);
+            for (const d of Array.isArray(dRes?.data) ? dRes.data : []) {
+              if (d?.id) ownedDealerIds.add(String(d.id).toLowerCase());
+            }
+          }
+        } catch {
+          // graceful when commander_dealers mock is omitted
+        }
+
+        const unauthorizedRow = foundRows.find((row) => {
+          const rowStaff = row?.staff_id ? String(row.staff_id).trim().toLowerCase() : '';
+          const rowDealer = row?.dealer_id ? String(row.dealer_id).trim().toLowerCase() : '';
+          const matchesStaff = Boolean(rowStaff && callerTokens.has(rowStaff));
+          const matchesDealer = Boolean(
+            rowDealer && (callerTokens.has(rowDealer) || ownedDealerIds.has(rowDealer)),
+          );
+          return !matchesStaff && !matchesDealer;
+        });
+
+        if (unauthorizedRow) {
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'FORBIDDEN_SETTLEMENT_SIGN_OFF',
+              message: 'Dealers May Only Sign Off Their Own Tip Settlements Unless Approved By A Manager',
+            },
+          });
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const ackByUuid = [staff.id, staff.user_id, staff.linked_user_id]
+        .map((v) => (v ? String(v).trim() : ''))
+        .find((v) => UUID_RE.test(v)) || (staff.id ? String(staff.id) : null);
+
+      const { data: updatedRows, error: updErr } = await sb
+        .from('commander_dealer_toke_settlements')
+        .update({
+          dealer_acknowledged_at: nowIso,
+          dealer_acknowledged_by: ackByUuid,
+          dealer_ack_method: ackMethod,
+        })
+        .eq('venue_id', venueId)
+        .in('id', uniqueIds)
+        .select();
+
+      if (updErr) throw updErr;
+
+      const signedRows = Array.isArray(updatedRows) && updatedRows.length > 0
+        ? updatedRows
+        : foundRows.map((r) => ({
+            ...r,
+            dealer_acknowledged_at: nowIso,
+            dealer_acknowledged_by: ackByUuid,
+            dealer_ack_method: ackMethod,
+          }));
+
+      const totalSignedCents = signedRows.reduce(
+        (sum, r) => sum + (Number(r.declared_tips_cents ?? r.gross_amount_cents) || 0),
+        0,
+      );
+
+      await recordStaffAction({
+        staff: { ...staff, venue_id: venueId },
+        req,
+        category: 'dealer_toke_settlement',
+        action: 'acknowledge_dealer_tips',
+        targetType: 'commander_dealer_toke_settlements',
+        targetId: uniqueIds.join(',').slice(0, 120),
+        targetName: actorName,
+        changes: {
+          settlement_count: signedRows.length,
+          ack_method: ackMethod,
+          acknowledged_tips_cents: totalSignedCents,
+        },
+        message: `Dealer Tip Sign-Off Completed By ${actorName} Via ${ackMethod.toUpperCase()} (${signedRows.length} Settlement(s))`,
+      });
+
+      await fireServerVenuePulse(venueId, ['dealers', 'reports']);
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          acknowledged_count: signedRows.length,
+          ack_method: ackMethod,
+          dealer_acknowledged_at: nowIso,
+          dealer_acknowledged_by: ackByUuid,
+          acknowledged_tips_cents: totalSignedCents,
+          settlements: signedRows,
+        },
+      });
+    }
+
     const businessDate = body.business_date ? String(body.business_date).trim() : todayKey;
     if (!isDateKey(businessDate)) {
       return res.status(400).json({
@@ -366,9 +528,6 @@ export default async function handler(req, res) {
         error: { code: 'INVALID_PAYMENT_METHOD', message: 'payment_method Must Be cash, payroll, Or chip_exchange' },
       });
     }
-
-    const actorId = staff.id || staff.user_id || staff.linked_user_id || null;
-    const actorName = String(staff.display_name || staff.name || 'Cage Staff').trim();
 
     if (action === 'settle_cash_tips') {
       const dealerName = String(body.dealer_name || '').trim();
@@ -615,7 +774,7 @@ export default async function handler(req, res) {
       success: false,
       error: {
         code: 'INVALID_ACTION',
-        message: "Supported Actions Are 'settle_cash_tips' And 'distribute_tournament_toke_pool'",
+        message: "Supported Actions Are 'settle_cash_tips', 'distribute_tournament_toke_pool', And 'acknowledge_dealer_tips'",
       },
     });
   } catch (err) {

@@ -77,6 +77,7 @@ const CloseDayLockAndAdjustments = dynamic(() => import('../../src/components/co
 const CloseDayExecutiveAndAccountingPanel = dynamic(() => import('../../src/components/commander/close-day/CloseDayExecutiveAndAccountingPanel'), { ssr: false });
 const CloseDayAuditAnchorAndChipCard = dynamic(() => import('../../src/components/commander/close-day/CloseDayAuditAnchorAndChipCard'), { ssr: false });
 const CloseDayPreflightCard = dynamic(() => import('../../src/components/commander/ops/CloseDayPreflightCard'), { ssr: false });
+const StaleSessionQuarantineCard = dynamic(() => import('../../src/components/commander/closeday/StaleSessionQuarantineCard'), { ssr: false });
 
 export default function CloseDay() {
   const [now] = useClientNow();
@@ -804,6 +805,9 @@ export default function CloseDay() {
           <CloseDayLockAndAdjustments ctx={stepCtx} />
           {!loadError && venueId && (
             <CloseDayPreflightCard venueId={venueId} staffRole={staff?.role} />
+          )}
+          {!loadError && venueId && (
+            <StaleSessionQuarantineCard venueId={venueId} onQuarantined={() => fetchStatus()} onNotify={setToast} />
           )}
 
           {!loadError && step === 1 && <CloseDayStep1Tables ctx={stepCtx} />}
