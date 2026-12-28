@@ -105,8 +105,8 @@ CREATE INDEX IF NOT EXISTS idx_p4_shift_blind_counts_drawer_id
 ALTER TABLE public.commander_shift_blind_counts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.commander_shift_blind_counts FORCE ROW LEVEL SECURITY;
 
-REVOKE ALL ON TABLE public.commander_shift_blind_counts FROM PUBLIC, anon, authenticated;
-GRANT ALL ON TABLE public.commander_shift_blind_counts TO service_role;
+REVOKE ALL ON TABLE public.commander_shift_blind_counts FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.commander_shift_blind_counts TO service_role;
 
 DROP POLICY IF EXISTS commander_shift_blind_counts_service_role_all ON public.commander_shift_blind_counts;
 CREATE POLICY commander_shift_blind_counts_service_role_all
@@ -151,8 +151,8 @@ CREATE INDEX IF NOT EXISTS idx_p4_express_res_entry_id
 ALTER TABLE public.commander_tournament_express_reservations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.commander_tournament_express_reservations FORCE ROW LEVEL SECURITY;
 
-REVOKE ALL ON TABLE public.commander_tournament_express_reservations FROM PUBLIC, anon, authenticated;
-GRANT ALL ON TABLE public.commander_tournament_express_reservations TO service_role;
+REVOKE ALL ON TABLE public.commander_tournament_express_reservations FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.commander_tournament_express_reservations TO service_role;
 
 DROP POLICY IF EXISTS commander_tournament_express_reservations_service_role_all ON public.commander_tournament_express_reservations;
 CREATE POLICY commander_tournament_express_reservations_service_role_all
