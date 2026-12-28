@@ -70,6 +70,7 @@ import {
 } from '../../src/lib/commander/cashier/cashierComplianceAndRatholeGates';
 import { enforceCashierPreWriteGuards, recordCashierPostWriteSideEffects } from '../../src/lib/commander/ratholeGuard';
 import { checkAndRecordCashierFraudAlerts } from '../../src/lib/commander/anomalyAlerts';
+import { enforceCashierMarkerCashoutIntercept } from '../../src/lib/commander/cashier/markerCashoutIntercept';
 
 export {
   classifyCashTxType,
@@ -446,12 +447,13 @@ export async function handlePost(req, res, staff, operation) {
       player_name: rawPlayerName,
       table_number,
       seat_number,
-      type,
+      type: rawType,
       amount,
       chip_count,
       payment_method,
       notes: rawNotes,
     } = req.body || {};
+    const type = (rawType === 'cashout' || rawType === 'redemption') ? 'cash_out' : rawType;
     const suppliedMemberId = req.body?.member_id;
 
     const resolvedActor = await resolveVerifiedActor(req, staff);
@@ -752,6 +754,12 @@ export async function handlePost(req, res, staff, operation) {
       tableNumber: baseRow.table_number, sessionId: boundSessionId,
       actorStaff, terminalStaff: staff, approvalOut: postApprovalMeta,
     })) return;
+
+    const markerIntercept = await enforceCashierMarkerCashoutIntercept(getSupabase(), req, res, {
+      venueId: venue_id, type: rawType || type, cageDown, isTableChipOp, memberId: linkedMemberId,
+      playerName: player_name, cashoutAmountUsd: baseRow.amount, actorStaff, terminalStaff: staff,
+    });
+    if (markerIntercept.blocked) return;
 
     if (req.body?.split_tender !== undefined && req.body?.split_tender !== null) {
       return await handleSplitTenderPost(getSupabase(), req, res, {

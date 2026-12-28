@@ -11,9 +11,15 @@
  *   The TV receives its signed device credential automatically and launches.
  */
 import { useEffect, useState, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Tv, CheckCircle2, RefreshCw, Smartphone } from 'lucide-react';
 import SEOHead from '../src/components/seo/SEOHead';
+
+const JackpotCelebrationOverlay = dynamic(
+  () => import('../src/components/commander/displays/JackpotCelebrationOverlay'),
+  { ssr: false }
+);
 import { useQrImage } from '../src/lib/commander/useQrImage';
 import {
   DEVICE_CREDENTIAL_HEADER,
@@ -139,6 +145,7 @@ export default function TvPairingPage() {
     return () => window.removeEventListener('online', retryResume);
   }, [status, retryResume]);
   const [pairedInfo, setPairedInfo] = useState(null);
+  const [activeCelebration, setActiveCelebration] = useState(null);
   const announcedCodeRef = useRef('');
   const pollSecretRef = useRef('');
   const pollClaimRef = useRef(null);
@@ -251,7 +258,18 @@ export default function TvPairingPage() {
           if (cancelled) return;
           if (res.ok) {
             const json = await res.json().catch(() => null);
-            const display = apiData(json)?.display || null;
+            const payloadData = apiData(json);
+            const display = payloadData?.display || null;
+            const candidateCelebration = payloadData?.active_celebration
+              || display?.active_celebration
+              || display?.config?.active_celebration
+              || null;
+            if (
+              candidateCelebration?.tv_celebration_until
+              && Date.parse(String(candidateCelebration.tv_celebration_until)) > Date.now()
+            ) {
+              setActiveCelebration(candidateCelebration);
+            }
             if (cancelled) return;
             if (display && display.device_id === resumeDeviceId && String(display.venue_id) === String(resumeVenueId)) {
               const mode = String(display.display_mode || 'waitlist').toLowerCase();
@@ -339,6 +357,13 @@ export default function TvPairingPage() {
         const json = await res.json().catch(() => null);
         if (cancelled) return;
         const data = apiData(json);
+        const pollCelebration = data?.active_celebration || data?.high_hand_celebration || null;
+        if (
+          pollCelebration?.tv_celebration_until
+          && Date.parse(String(pollCelebration.tv_celebration_until)) > Date.now()
+        ) {
+          setActiveCelebration(pollCelebration);
+        }
         if (data?.paired && data.device_credential && data.venue_id && data.device_id) {
           launchedRef.current = true;
           const stored = setTvCredential({
@@ -732,6 +757,12 @@ export default function TvPairingPage() {
           <span>Press OK On Fire TV Remote For Fullscreen · Press Menu For Diagnostics</span>
           <span style={{ fontWeight: 700, color: '#F2F7FF' }}>Powered By Smarter.Poker</span>
         </footer>
+        {activeCelebration && Date.parse(String(activeCelebration.tv_celebration_until || '')) > Date.now() && (
+          <JackpotCelebrationOverlay
+            celebration={activeCelebration}
+            onExpired={() => setActiveCelebration(null)}
+          />
+        )}
       </main>
     </>
   );

@@ -42,6 +42,7 @@ export const HEADLESS_STAFF_ROUTES = {
   '/commander/switchover': '1-Click Competitor Full-Room Switchover & Self-Exclusion Migration Wizard Inside CommanderLayout With No Page Image Header',
   '/commander/corporate-events': 'Turnkey Corporate & 501(c)(3) Charity Event Mode And Sponsor TV Takeover Console Inside CommanderLayout With No Page Image Header',
   '/commander/corporate-wallboard': 'Multi-Property Regional Director Command Wallboard Inside CommanderLayout With No Page Image Header',
+  '/commander/kds': 'Kitchen, Bar & Chip-Runner Bump-Screen KDS Inside CommanderLayout With No Page Image Header',
 };
 
 /** Routes the signed-in staff census deliberately does not visit, with why. */

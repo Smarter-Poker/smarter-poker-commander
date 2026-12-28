@@ -19,7 +19,10 @@ import { isLiveEntryIdentityConflict } from '../../../../src/lib/commander/liveE
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { seatMovePatch } from '../../../../src/lib/commander/seatMovePatch';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
+import { fireServerVenuePulse } from '../../../../src/lib/commander/venueRealtimePulse';
+import { recordStaffAction } from '../../../../src/lib/commander/staffAudit';
 import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { resolveBestStackForwardBags } from '../../../../src/lib/commander/bestStackForward';
 import { collectedPrizePool, bountyPortionPerEntry } from './payout';
 
 let _supabase = null;
@@ -95,48 +98,14 @@ export function flightBagIdentityKey(entry, fallbackIndex = 0, { dedupeWalkInsBy
  */
 export function mergeFlightBags(
   baggedEntries = [],
-  { bestStackForward = true, strictWalkInIdentity = false, dedupeWalkInsByName } = {}
+  { bestStackForward = true, strictWalkInIdentity = false, dedupeWalkInsByName, minCashAmount = 0 } = {}
 ) {
-  const list = Array.isArray(baggedEntries) ? baggedEntries : [];
-  if (!bestStackForward) {
-    return {
-      advancing: list.map((e) => ({ ...e, chips: Number(e.current_chips) || 0 })),
-      surrendered: [],
-      totalChips: list.reduce((s, e) => s + (Number(e.current_chips) || 0), 0),
-    };
-  }
-
-  const byPlayer = new Map();
-  const surrendered = [];
-  const seenNameFlights = new Map();
-
   const effectiveStrict = dedupeWalkInsByName === false ? true : Boolean(strictWalkInIdentity);
-  for (const entry of list) {
-    let key = resolveFlightEntryIdentityKey(entry, { strictWalkInIdentity: effectiveStrict });
-    if (key.startsWith('walkin_name:') && entry.tournament_id) {
-      const flightSet = seenNameFlights.get(key) || new Set();
-      if (flightSet.has(String(entry.tournament_id))) {
-        key = resolveFlightEntryIdentityKey(entry, { strictWalkInIdentity: true });
-      } else {
-        flightSet.add(String(entry.tournament_id));
-        seenNameFlights.set(key, flightSet);
-      }
-    }
-    const chips = Number(entry.current_chips) || 0;
-    const existing = byPlayer.get(key);
-    if (!existing) {
-      byPlayer.set(key, { ...entry, chips });
-    } else if (chips > existing.chips) {
-      surrendered.push({ ...existing, reason: 'best_stack_forward_surrendered' });
-      byPlayer.set(key, { ...entry, chips });
-    } else {
-      surrendered.push({ ...entry, chips, reason: 'best_stack_forward_surrendered' });
-    }
-  }
-
-  const advancing = [...byPlayer.values()].sort((a, b) => b.chips - a.chips);
-  const totalChips = advancing.reduce((s, e) => s + e.chips, 0);
-  return { advancing, surrendered, totalChips };
+  return resolveBestStackForwardBags(baggedEntries, {
+    bestStackForward: Boolean(bestStackForward),
+    strictWalkInIdentity: effectiveStrict,
+    minCashAmount,
+  });
 }
 
 function computeCombinedFlightPrizePool(flights = [], allFlightEntries = [], day2 = null) {
@@ -264,7 +233,41 @@ export default async function handler(req, res) {
     const merged = mergeFlightBags(baggedEntries, {
       bestStackForward: Boolean(best_stack_forward),
       strictWalkInIdentity,
+      minCashAmount: resolvedMinCashBonus,
     });
+
+    // Retire smaller duplicate Day-1 bags as surrendered_multi_bag with automatic min-cash settlement staging
+    for (const s of merged.surrendered) {
+      if (!s?.id) continue;
+      const prevMeta = s.metadata && typeof s.metadata === 'object' && !Array.isArray(s.metadata)
+        ? s.metadata
+        : {};
+      const dbRetiredStatus = Number(s.payout_amount) > 0 ? 'cashed' : 'eliminated';
+      try {
+        const { error: surrUpdateErr } = await sb
+          .from('commander_tournament_entries')
+          .update({
+            status: dbRetiredStatus,
+            payout_status: s.payout_status,
+            payout_amount: s.payout_amount,
+            metadata: {
+              ...prevMeta,
+              best_stack_forward: true,
+              surrendered_multi_bag: true,
+              surrendered_to_day2_id: day2Id,
+              advancing_entry_id: s.advancing_entry_id || null,
+              payout_status: s.payout_status,
+              min_cash_bonus: s.payout_amount,
+            },
+          })
+          .eq('id', s.id);
+        if (surrUpdateErr) {
+          console.warn('[combine-flights] surrendered bag update warning:', surrUpdateErr.message || surrUpdateErr);
+        }
+      } catch (surrErr) {
+        console.warn('[combine-flights] surrendered bag update warning:', surrErr?.message || surrErr);
+      }
+    }
 
     // Prevent duplicate Day 2 inserts if combine was already run
     const { rows: existingDay2Entries } = await readAllPages(
@@ -518,6 +521,20 @@ export default async function handler(req, res) {
       req,
     });
 
+    await recordStaffAction({
+      staff,
+      req,
+      category: 'tournament',
+      action: 'combine_flights_into_day2',
+      targetType: 'commander_tournaments',
+      targetId: day2Id,
+      targetName: day2.name,
+      message: 'Combined Day 1 Flights Into Day 2',
+      detail: `${merged.advancing.length} Advanced, ${merged.surrendered.length} Duplicate Bag(s) Retired`,
+    });
+
+    fireServerVenuePulse(day2.venue_id, ['tournaments', 'cashier', 'tables', 'tv']);
+
     return res.status(200).json({
       success: true,
       data: {
@@ -529,6 +546,16 @@ export default async function handler(req, res) {
         inserted_count: toInsert.length,
         duplicate_bags_forfeited: merged.surrendered.length,
         surrendered_bags: merged.surrendered.length,
+        surrendered_entries: merged.surrendered.map((s) => ({
+          id: s.id || null,
+          player_id: s.player_id || null,
+          player_name: s.player_name,
+          chips: s.chips,
+          status: s.status,
+          payout_status: s.payout_status,
+          payout_amount: s.payout_amount,
+          advancing_entry_id: s.advancing_entry_id || null,
+        })),
         min_cash_awards: minCashAwardsCount,
         min_cash_total: Math.round((minCashAwardsCount * resolvedMinCashBonus + Number.EPSILON) * 100) / 100,
         rolled_up_entries: totalCumulativeEntries,

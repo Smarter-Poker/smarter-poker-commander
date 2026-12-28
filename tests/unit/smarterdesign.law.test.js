@@ -49,6 +49,7 @@ const HEADERLESS = new Set([
   // Multi-Club Enterprise HQ and Loss-Prevention Radar: back-office roll-up forms under CommanderLayout; all 84 header art pairs are already assigned.
   '/commander/enterprise',
   '/commander/corporate-wallboard',
+  '/commander/kds',
   '/commander/corporate-events',
   '/commander/dealer-portal',
   '/commander/sar-vault',

@@ -18,7 +18,7 @@
  *    to close the concurrent TOCTOU replay race
  */
 import crypto from 'crypto';
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 

@@ -11,8 +11,13 @@
 
 export const TDA_HAND_FOR_HAND_BURN_SECONDS = 120;
 
+/**
+ * @param {unknown} list
+ * @returns {number[]}
+ */
 export function normalizeTableNumbers(list) {
   if (!Array.isArray(list)) return [];
+  /** @type {Set<number>} */
   const seen = new Set();
   for (const item of list) {
     const num = Number(typeof item === 'object' && item !== null ? item.table_number : item);
@@ -23,6 +28,14 @@ export function normalizeTableNumbers(list) {
   return Array.from(seen).sort((a, b) => a - b);
 }
 
+/**
+ * @param {{
+ *   handForHandActive?: boolean,
+ *   handForHandRound?: number,
+ *   completedTables?: unknown[],
+ *   activeTables?: unknown[]
+ * }} [params]
+ */
 export function evaluateHandForHandState({
   handForHandActive = false,
   handForHandRound = 0,
@@ -54,6 +67,15 @@ export function evaluateHandForHandState({
   };
 }
 
+/**
+ * @param {{
+ *   clockState?: Record<string, any> | null,
+ *   levelTimeRemaining?: number | null,
+ *   settingsClockSeconds?: number | null,
+ *   burnSeconds?: number,
+ *   nowMs?: number
+ * }} [params]
+ */
 export function burnHandForHandClockState({
   clockState = null,
   levelTimeRemaining = null,
@@ -62,6 +84,7 @@ export function burnHandForHandClockState({
   nowMs = Date.now(),
 } = {}) {
   const burn = Math.max(0, Math.trunc(Number(burnSeconds) || 0));
+  /** @type {Record<string, any>} */
   const prevClock = clockState && typeof clockState === 'object' && !Array.isArray(clockState)
     ? { ...clockState }
     : {};
@@ -101,6 +124,20 @@ export function burnHandForHandClockState({
   };
 }
 
+/**
+ * @param {{
+ *   handForHandActive?: boolean,
+ *   handForHandRound?: number,
+ *   completedTables?: unknown[],
+ *   activeTables?: unknown[],
+ *   reportingTableNumber?: number | string,
+ *   levelTimeRemaining?: number | null,
+ *   settingsClockSeconds?: number | null,
+ *   clockState?: Record<string, any> | null,
+ *   burnSeconds?: number,
+ *   nowMs?: number
+ * }} [params]
+ */
 export function applyTableHandCompletion({
   handForHandActive = false,
   handForHandRound = 1,
