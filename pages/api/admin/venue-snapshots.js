@@ -10,9 +10,17 @@
  *     `commander_tables`, `commander_games`, `commander_membership_plans`,
  *     and `commander_promotions` with canonical SHA-256 `payload_sha256`
  *     into `commander_venue_snapshots`.
+ *   - `action: 'preview'` (P6-19, dry run): verifies `payload_sha256` and
+ *     returns, without writing anything and without dual custody, exactly
+ *     what a restore would change: each allowlisted venue setting that
+ *     differs, each membership plan that would be updated or re-created,
+ *     plans the restore would leave in place (restore never deletes), and
+ *     the captured tables/games/promotions that restore does not touch.
  *   - `action: 'restore'`: verifies `payload_sha256` integrity digest AND
  *     requires two-person dual custody (`verifyDualCustody`) before restoring
  *     `commander_venue_settings` and `commander_membership_plans`.
+ *
+ * Drill: docs/runbooks/venue-snapshot-restore-drill.md.
  */
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -169,6 +177,105 @@ export async function verifyDualCustody(supabase, req, res, { venueId, staff }) 
   return { approved: !refused, approval: approvalOut };
 }
 
+/**
+ * The row a restore writes for one captured membership plan, or null when the
+ * captured plan is not restorable (no name or tier). Shared by restore and
+ * preview so the preview can never describe a different write.
+ */
+export function sanitizeSnapshotPlan(p, venueId, nowIso) {
+  if (!p || typeof p !== 'object' || !p.name || !p.tier) return null;
+  const row = { venue_id: venueId, updated_at: nowIso };
+  for (const key of RESTORABLE_MEMBERSHIP_PLAN_KEYS) {
+    if (p[key] !== undefined) row[key] = p[key];
+  }
+  if (!['grandfather_existing', 'apply_at_next_renewal'].includes(row.price_change_policy)) {
+    delete row.price_change_policy;
+  }
+  return row;
+}
+
+function sameValue(a, b) {
+  return canonicalizeForHash(a) === canonicalizeForHash(b);
+}
+
+/**
+ * Dry-run diff of a restore. Pure: `current` is { settings, plans } as read
+ * from the database now; `payload` is the verified snapshot payload.
+ */
+export function buildRestorePreview(payload, current, venueId) {
+  const snap = payload && typeof payload === 'object' ? payload : {};
+  const nowIso = '1970-01-01T00:00:00.000Z';
+
+  const settingsChanges = [];
+  let settingsUnchanged = 0;
+  const snapSettings = snap.venue_settings && typeof snap.venue_settings === 'object'
+    ? pickSettingsFields(snap.venue_settings)
+    : null;
+  const currentSettings = current?.settings && typeof current.settings === 'object' ? current.settings : null;
+  if (snapSettings) {
+    for (const key of Object.keys(snapSettings).sort()) {
+      const now = currentSettings ? currentSettings[key] : undefined;
+      if (sameValue(now, snapSettings[key])) {
+        settingsUnchanged += 1;
+      } else {
+        settingsChanges.push({ field: key, current: now ?? null, snapshot: snapSettings[key] ?? null });
+      }
+    }
+  }
+
+  const currentPlans = Array.isArray(current?.plans) ? current.plans : [];
+  const currentById = new Map(currentPlans.filter((p) => p && p.id).map((p) => [String(p.id), p]));
+  const snapPlanRows = (Array.isArray(snap.membership_plans) ? snap.membership_plans : [])
+    .map((p) => sanitizeSnapshotPlan(p, venueId, nowIso))
+    .filter(Boolean);
+  const snapIds = new Set();
+  const willUpdate = [];
+  const willInsert = [];
+  let plansUnchanged = 0;
+  for (const row of snapPlanRows) {
+    const id = row.id ? String(row.id) : null;
+    if (id) snapIds.add(id);
+    const live = id ? currentById.get(id) : null;
+    if (!live) {
+      willInsert.push({ id, name: row.name, tier: row.tier });
+      continue;
+    }
+    const changes = [];
+    for (const key of RESTORABLE_MEMBERSHIP_PLAN_KEYS) {
+      if (key === 'id' || row[key] === undefined) continue;
+      if (!sameValue(live[key], row[key])) {
+        changes.push({ field: key, current: live[key] ?? null, snapshot: row[key] });
+      }
+    }
+    if (changes.length > 0) {
+      willUpdate.push({ id, name: row.name, changes });
+    } else {
+      plansUnchanged += 1;
+    }
+  }
+  const keptNotInSnapshot = currentPlans
+    .filter((p) => p && p.id && !snapIds.has(String(p.id)))
+    .map((p) => ({ id: p.id, name: p.name ?? null, tier: p.tier ?? null }));
+
+  const notRestored = {
+    tables: Array.isArray(snap.tables) ? snap.tables.length : 0,
+    games: Array.isArray(snap.games) ? snap.games.length : 0,
+    promotions: Array.isArray(snap.promotions) ? snap.promotions.length : 0,
+  };
+
+  return {
+    venue_settings: { changes: settingsChanges, unchanged_count: settingsUnchanged, captured: Boolean(snapSettings) },
+    membership_plans: {
+      will_update: willUpdate,
+      will_insert: willInsert,
+      unchanged_count: plansUnchanged,
+      kept_not_in_snapshot: keptNotInSnapshot,
+    },
+    not_restored: notRestored,
+    change_count: settingsChanges.length + willUpdate.length + willInsert.length,
+  };
+}
+
 function pickSettingsFields(row) {
   if (!row || typeof row !== 'object') return null;
   const out = {};
@@ -236,7 +343,7 @@ export default async function handler(req, res) {
     const action = String(body.action || 'capture').trim().toLowerCase();
     const staffUuid = STAFF_UUID_RE.test(String(staff.id || '')) ? staff.id : null;
 
-    if (action === 'restore') {
+    if (action === 'restore' || action === 'preview') {
       const snapshotId = String(body.snapshot_id || body.id || '').trim();
       if (!STAFF_UUID_RE.test(snapshotId)) {
         return res.status(400).json({
@@ -276,6 +383,35 @@ export default async function handler(req, res) {
         });
       }
 
+      if (action === 'preview') {
+        const [curSettingsRes, curPlansRes] = await Promise.all([
+          sb.from('commander_venue_settings').select('*').eq('venue_id', venueId).maybeSingle(),
+          sb.from('commander_membership_plans').select('*').eq('venue_id', venueId).limit(100),
+        ]);
+        if (curSettingsRes.error || curPlansRes.error) {
+          console.error('[admin/venue-snapshots] preview read failed:', (curSettingsRes.error || curPlansRes.error)?.message);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Read Current Configuration For Preview' },
+          });
+        }
+        const preview = buildRestorePreview(
+          snapshotRow.snapshot_payload,
+          { settings: curSettingsRes.data, plans: curPlansRes.data },
+          venueId,
+        );
+        return res.status(200).json({
+          success: true,
+          data: {
+            dry_run: true,
+            snapshot_id: snapshotRow.id,
+            label: snapshotRow.label,
+            payload_sha256: snapshotRow.payload_sha256,
+            preview,
+          },
+        });
+      }
+
       const custody = await verifyDualCustody(sb, req, res, { venueId, staff });
       if (!custody.approved) return;
 
@@ -305,17 +441,8 @@ export default async function handler(req, res) {
       let plansRestoredCount = 0;
       if (Array.isArray(payload.membership_plans) && payload.membership_plans.length > 0) {
         const sanitizedPlans = payload.membership_plans
-          .filter((p) => p && typeof p === 'object' && p.name && p.tier)
-          .map((p) => {
-            const row = { venue_id: venueId, updated_at: nowIso };
-            for (const key of RESTORABLE_MEMBERSHIP_PLAN_KEYS) {
-              if (p[key] !== undefined) row[key] = p[key];
-            }
-            if (!['grandfather_existing', 'apply_at_next_renewal'].includes(row.price_change_policy)) {
-              delete row.price_change_policy;
-            }
-            return row;
-          });
+          .map((p) => sanitizeSnapshotPlan(p, venueId, nowIso))
+          .filter(Boolean);
 
         if (sanitizedPlans.length > 0) {
           const { error: plansErr } = await sb
