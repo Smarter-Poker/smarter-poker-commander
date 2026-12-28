@@ -876,7 +876,10 @@ describe('P6-24 & Lane C Laws - Wave 2 @ts-check (>= 18 Modules), Spanish Dictio
     const lane5ADict = fs.existsSync(path.join(ROOT, 'docs/phase5-es-lane-a.json'))
       ? JSON.parse(read('docs/phase5-es-lane-a.json'))
       : {};
-    const merged = { ...baseDict, ...lane5ADict, ...laneCDict };
+    const lane7CDict = fs.existsSync(path.join(ROOT, 'docs/phase7-es-lane-c.json'))
+      ? JSON.parse(read('docs/phase7-es-lane-c.json'))
+      : {};
+    const merged = { ...baseDict, ...lane5ADict, ...laneCDict, ...lane7CDict };
     const missing = missingSpanish(merged, LANE_C_TOUCHED_UI_FILES);
     expect(missing.map((m) => `${m.file}:${m.line} ${m.text}`)).toEqual([]);
   });

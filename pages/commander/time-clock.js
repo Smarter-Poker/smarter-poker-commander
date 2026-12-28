@@ -39,7 +39,7 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
-import { browserTimeZone, businessDateKey, zonedParts } from '../../src/lib/commander/businessDate';
+import { addDaysToKey, browserTimeZone, businessDateKey, zonedParts } from '../../src/lib/commander/businessDate';
 import useClientNow from '../../src/hooks/useClientNow';
 import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
@@ -162,6 +162,8 @@ export default function TimeClock() {
   const [editingEntry, setEditingEntry] = useState(null);
   const [confirmForceOutId, setConfirmForceOutId] = useState(null);
   const [showTokePoolModal, setShowTokePoolModal] = useState(false);
+  const [payrollFormat, setPayrollFormat] = useState('gusto');
+  const [exportingServerPayroll, setExportingServerPayroll] = useState(false);
 
   // Feedback state
   const [scanResult, setScanResult] = useState(null);
@@ -203,12 +205,9 @@ export default function TimeClock() {
     }
   }, [router]);
 
-  // Align with backend verifyManagerSession (owner or manager role only)
+  // Align with backend MANAGER_ROLES (owner, manager, admin)
   const isManager = Boolean(
-    staff && (
-      staff.role === 'owner' ||
-      staff.role === 'manager'
-    )
+    staff && ['owner', 'manager', 'admin'].includes(String(staff.role || '').trim().toLowerCase())
   );
 
   // Fetch time clock entries
@@ -637,6 +636,85 @@ export default function TimeClock() {
     URL.revokeObjectURL(url);
   };
 
+  const resolveServerPayrollRange = () => {
+    const fallbackToday = today || businessDateKey(new Date(), timeZone || browserTimeZone()) || '2026-12-28';
+    if (rangeMode === 'custom' && customStart && customEnd) {
+      return {
+        startDate: customStart <= customEnd ? customStart : customEnd,
+        endDate: customStart <= customEnd ? customEnd : customStart,
+      };
+    }
+    if (rangeMode === 'today') {
+      return { startDate: fallbackToday, endDate: fallbackToday };
+    }
+    if (rangeMode === 'week') {
+      return { startDate: addDaysToKey(fallbackToday, -6) || fallbackToday, endDate: fallbackToday };
+    }
+    return { startDate: addDaysToKey(fallbackToday, -13) || fallbackToday, endDate: fallbackToday };
+  };
+
+  const handleExportServerPayroll = async () => {
+    if (!venueId || !isManager || exportingServerPayroll) return;
+    setExportingServerPayroll(true);
+    setError('');
+    try {
+      const { startDate, endDate } = resolveServerPayrollRange();
+      const isStaffSignOffSummary = payrollFormat === 'staff_summary';
+      const targetFormat = isStaffSignOffSummary ? 'json' : payrollFormat;
+      const endpoint = isStaffSignOffSummary
+        ? '/api/commander/staff/payroll'
+        : '/api/commander/exports/payroll';
+      const qs = new URLSearchParams({
+        venue_id: String(venueId),
+        start_date: startDate,
+        end_date: endDate,
+        format: targetFormat,
+      });
+      const res = await commanderFetch(`${endpoint}?${qs.toString()}`);
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setError(apiError(errJson, 'Could Not Export Server Payroll'));
+        return;
+      }
+      if (targetFormat === 'json') {
+        const json = await readJson(res);
+        if (apiFailed(res, json)) {
+          setError(apiError(json, 'Could Not Export Server Payroll'));
+          return;
+        }
+        const blob = new Blob([JSON.stringify(apiData(json), null, 2)], {
+          type: 'application/json;charset=utf-8;',
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = isStaffSignOffSummary
+          ? `commander-staff-payroll-toke-summary-${venueId}-${startDate}-to-${endDate}.json`
+          : `commander-payroll-${venueId}-${startDate}-to-${endDate}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        return;
+      }
+
+      const csvText = await res.text();
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `commander-payroll-${targetFormat}-${venueId}-${startDate}-to-${endDate}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch {
+      setError('Network Error Exporting Payroll And Toke Settlements');
+    } finally {
+      setExportingServerPayroll(false);
+    }
+  };
+
   const formatTime = (iso) => {
     if (!iso) return '--';
     return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -707,19 +785,47 @@ export default function TimeClock() {
               variant="secondary"
               size="sm"
               onClick={() => setShowTokePoolModal(true)}
-              className="px-3 py-1.5 text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
+              className="min-h-[44px] px-3 py-1.5 text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
             >
               <DollarSign className="w-3.5 h-3.5" />
               Toke Pool
             </SatinButton>
+            {isManager && (
+              <div className="flex items-center gap-1.5 flex-wrap" data-testid="server-payroll-export-controls">
+                <select
+                  value={payrollFormat}
+                  onChange={(e) => setPayrollFormat(e.target.value)}
+                  aria-label="Payroll Export Format"
+                  data-testid="server-payroll-format-select"
+                  className="min-h-[44px] px-2.5 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold focus:border-[#1054AE] focus:outline-none"
+                >
+                  <option value="gusto">Gusto CSV (Wages &amp; Tokes)</option>
+                  <option value="adp">ADP CSV (Wages &amp; Tokes)</option>
+                  <option value="paychex">Paychex CSV (Wages &amp; Tokes)</option>
+                  <option value="json">Payroll &amp; Tokes JSON</option>
+                  <option value="staff_summary">Staff Toke Sign-Off JSON</option>
+                </select>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  onClick={handleExportServerPayroll}
+                  disabled={exportingServerPayroll}
+                  data-testid="server-payroll-export-btn"
+                  className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  {exportingServerPayroll ? 'Exporting Payroll...' : 'Export Payroll & Tokes'}
+                </SatinButton>
+              </div>
+            )}
             <button
               type="button"
               onClick={handleExportPayrollCsv}
               disabled={entries.length === 0}
-              className="cmd-btn cmd-btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 disabled:opacity-50"
+              className="cmd-btn cmd-btn-secondary min-h-[44px] px-3 py-1.5 text-xs flex items-center gap-1.5 disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
-              Export Payroll CSV
+              Export Timecard CSV
             </button>
           </div>
         </PageBar>

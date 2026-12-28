@@ -81,6 +81,10 @@ const TableBalanceAdvisorDrawer = dynamic(
   () => import('../../src/components/commander/tables/TableBalanceAdvisorDrawer'),
   { ssr: false }
 );
+const TableChangeBoardPanel = dynamic(
+  () => import('../../src/components/commander/waitlist/TableChangeBoardPanel'),
+  { ssr: false }
+);
 
 const STATUS_CONFIG = {
   in_use: { color: '#F2F7FF', glow: '0 0 12px rgba(16, 84, 174,0.45)', label: 'Active' },
@@ -537,6 +541,8 @@ export default function FloorMap() {
   const [floorQrArmed, setFloorQrArmed] = useState(false);
   const [pendingFloorScan, setPendingFloorScan] = useState(null);
   const [conciergeOpen, setConciergeOpen] = useState(false);
+  const [transfersOpen, setTransfersOpen] = useState(false);
+  const [transferRequestsCount, setTransferRequestsCount] = useState(0);
   const [mustMoveOpen, setMustMoveOpen] = useState(false);
   const [balanceAdvisorOpen, setBalanceAdvisorOpen] = useState(false);
 
@@ -678,7 +684,7 @@ export default function FloorMap() {
     const sigOpt = { signal };
     const layoutAtReadStart = layoutVersion.current;
     try {
-      const [tablesRes, waitlistRes, gamesRes, rotRes, fcRes, dealersRes] = await Promise.all([
+      const [tablesRes, waitlistRes, gamesRes, rotRes, fcRes, dealersRes, transferRes] = await Promise.all([
         commanderFetch(`/api/commander/tables?venue_id=${venueId}`, sigOpt)
           .then((r) => r.json().catch(() => ({ success: false })))
           .catch(() => ({ success: false })),
@@ -695,6 +701,9 @@ export default function FloorMap() {
           .then((r) => r.json().catch(() => ({ success: false })))
           .catch(() => ({ success: false })),
         commanderFetch(`/api/commander/dealers?venue_id=${venueId}`, sigOpt)
+          .then((r) => r.json().catch(() => ({ success: false })))
+          .catch(() => ({ success: false })),
+        commanderFetch(`/api/commander/waitlist/table-transfer?venue_id=${venueId}`, sigOpt)
           .then((r) => r.json().catch(() => ({ success: false })))
           .catch(() => ({ success: false })),
       ]);
@@ -799,6 +808,11 @@ export default function FloorMap() {
         });
         setWaitlists(grouped);
         setWaitlistEntries(arr);
+      }
+
+      if (transferRes?.success) {
+        const qrTransfers = asArray(apiData(transferRes)?.requests);
+        setTransferRequestsCount(qrTransfers.length);
       }
 
       // Active dealers map
@@ -1332,6 +1346,21 @@ export default function FloorMap() {
             {venueId && !editMode && (
               <SatinButton
                 type="button"
+                variant={transferRequestsCount > 0 ? 'primary' : 'secondary'}
+                size="sm"
+                aria-expanded={transfersOpen}
+                onClick={() => setTransfersOpen((prev) => !prev)}
+                data-testid="floor-toggle-table-transfers"
+                style={{ ...btnStyle, width: 'auto', padding: '0 10px' }}
+              >
+                {transfersOpen
+                  ? 'Hide Table Transfers'
+                  : (transferRequestsCount > 0 ? `Table Transfers (${transferRequestsCount})` : 'Table Transfers')}
+              </SatinButton>
+            )}
+            {venueId && !editMode && (
+              <SatinButton
+                type="button"
                 variant="secondary"
                 size="sm"
                 aria-expanded={conciergeOpen}
@@ -1552,6 +1581,20 @@ export default function FloorMap() {
               tables={tables}
               onClose={() => setMustMoveOpen(false)}
               onNotify={(msg) => setToast({ type: msg?.type || 'success', text: msg?.text || String(msg || '') })}
+            />
+          </div>
+        )}
+
+        {/* Lazy-Loaded At-Seat QR Table-Transfer & Seat-Preference Board */}
+        {venueId && !editMode && (transfersOpen || transferRequestsCount > 0) && (
+          <div style={{ maxWidth: 1200, margin: '8px auto 0', padding: '0 16px', width: '100%' }}>
+            <TableChangeBoardPanel
+              venueId={venueId}
+              tables={tables}
+              nowMs={now ? now.getTime() : null}
+              onToast={setToast}
+              onRefresh={fetchAll}
+              onTransferCountChange={setTransferRequestsCount}
             />
           </div>
         )}

@@ -1,3 +1,4 @@
+// @ts-check
 export function buildTimeBillingThermalPayload({
   receipt, venueName, venueLogoUrl, durationText, rate, amount, methodLabel,
 }) {

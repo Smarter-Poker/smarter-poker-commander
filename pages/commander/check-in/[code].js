@@ -306,12 +306,12 @@ export default function PlayerCheckIn() {
         <meta name="referrer" content="no-referrer" />
         <meta name="robots" content="noindex, nofollow" />
       </Head>
-      <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+      <main className="min-h-screen bg-[#040D18] flex items-center justify-center">
         <div className="text-center">
           <Loader2 className="w-10 h-10 text-[#F2F7FF] animate-spin mx-auto mb-4" />
           <p className="text-[#BDD0E2] text-sm">Loading Your Account...</p>
         </div>
-      </div>
+      </main>
     </>
   );
 
@@ -321,7 +321,7 @@ export default function PlayerCheckIn() {
         <meta name="referrer" content="no-referrer" />
         <meta name="robots" content="noindex, nofollow" />
       </Head>
-      <div className="min-h-screen bg-[#040D18] flex items-center justify-center p-6">
+      <main className="min-h-screen bg-[#040D18] flex items-center justify-center p-6">
         <div className="text-center max-w-sm">
           <XCircle className="w-16 h-16 text-[#EF4444] mx-auto mb-4" />
           <h2 className="text-xl font-bold text-white mb-2">Check-In Unavailable</h2>
@@ -335,7 +335,7 @@ export default function PlayerCheckIn() {
             <RefreshCw className="w-4 h-4" /> Try Again
           </SatinButton>
         </div>
-      </div>
+      </main>
     </>
   );
 
@@ -369,7 +369,7 @@ export default function PlayerCheckIn() {
         description="Club Commander Self-Service Player Check-In And Live Time Balance."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans p-4 pb-12 max-w-md mx-auto">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans p-4 pb-12 max-w-md mx-auto">
 
         {/* Top Venue & Refresh Bar */}
         <div className="flex items-center justify-between gap-2 mb-4 pt-1">
@@ -831,7 +831,7 @@ export default function PlayerCheckIn() {
         <div className="mt-8 text-center">
           <p className="text-[#A9BDD1] text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>
-      </div>
+      </main>
     </>
   );
 }

@@ -429,6 +429,9 @@ async function updateHighHand(req, res, id, terminalStaff) {
             summary: w9Gate.summary,
           });
         }
+        if (w9Gate.override_applied && w9Gate.audit_witness_digest) {
+          awardMetadata.w9_override_audit_sha256 = w9Gate.audit_witness_digest;
+        }
       }
       const signedReceipt = createSignedReceiptVerification({
         kind: 'hh',

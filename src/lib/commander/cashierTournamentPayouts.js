@@ -1,3 +1,4 @@
+// @ts-check
 import { entryTotalInvested } from './taxEvents';
 import { entryPayoutStatus, isEntryPaid, payoutMoney } from './payoutPayments';
 import { entryPlayerName } from './tournamentTicket';

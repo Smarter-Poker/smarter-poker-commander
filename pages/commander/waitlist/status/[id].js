@@ -20,6 +20,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import { getMemberCardQrPayload } from '../../../../src/lib/commander/memberCardQr';
+import { getToken } from '../../../../src/lib/commander/clientAuth';
 import { apiData, readJson } from '../../../../src/lib/commander/apiShape';
 import { deadlineElapsed } from '../../../../src/lib/commander/waitlistDeadline';
 import useClientNow from '../../../../src/hooks/useClientNow';
@@ -240,6 +241,7 @@ function PersonalStatus({ router, id }) {
   const i18nRef = useRef(null);
   const prevStatusRef = useRef(null);
   const statusRead = useRef(0);
+  const ackSentForCallRef = useRef('');
 
   const t = useCallback((activeLang, key, fallback) => {
     if (activeLang && activeLang !== 'en' && typeof i18nTranslate === 'function') {
@@ -377,6 +379,45 @@ function PersonalStatus({ router, id }) {
       setAlertsEnabled(true);
     }
   }, []);
+
+  // Automatically post authenticated seat-call acknowledgment once per call cycle so Brush Desk lights up "Push Seen" and cancels 45s SMS failover
+  useEffect(() => {
+    const isCalledActive = entry?.status === 'called' && !(nowMs && deadlineElapsed(entry, nowMs));
+    if (!isCalledActive || entry?.webpush_ack_at || !id || !entry?.venue_id) return undefined;
+    const token = getToken() || readPlayerToken();
+    if (!token) return undefined;
+    const callCycleKey = `${id}:${entry.call_count || 1}:${entry.last_called_at || ''}`;
+    if (ackSentForCallRef.current === callCycleKey) return undefined;
+    ackSentForCallRef.current = callCycleKey;
+
+    let cancelled = false;
+    fetch('/api/commander/waitlist/ack-call', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        waitlist_id: id,
+        venue_id: entry.venue_id,
+      }),
+    })
+      .then((res) => (res.ok ? res.json().catch(() => null) : null))
+      .then((json) => {
+        if (cancelled || !mounted.current || !json?.success) return;
+        const ackAt = apiData(json)?.webpush_ack_at || new Date().toISOString();
+        setEntry((prev) => (prev ? { ...prev, webpush_ack_at: ackAt, sms_failover_due_at: null } : prev));
+      })
+      .catch(() => {
+        if (!cancelled && ackSentForCallRef.current === callCycleKey) {
+          ackSentForCallRef.current = '';
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [id, entry, nowMs]);
 
 
   // Supabase Realtime - instant updates when waitlist entry changes (dynamically loaded post-mount)
@@ -570,9 +611,9 @@ function PersonalStatus({ router, id }) {
         <meta name="referrer" content="no-referrer" />
         <meta name="robots" content="noindex, nofollow" />
       </Head>
-      <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+      <main className="min-h-screen bg-[#040D18] flex items-center justify-center">
         <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
-      </div>
+      </main>
     </>
   );
 
@@ -582,7 +623,7 @@ function PersonalStatus({ router, id }) {
         <meta name="referrer" content="no-referrer" />
         <meta name="robots" content="noindex, nofollow" />
       </Head>
-      <div className="min-h-screen bg-[#040D18] flex items-center justify-center p-6">
+      <main className="min-h-screen bg-[#040D18] flex items-center justify-center p-6">
         <div className="text-center max-w-sm">
           <XCircle className="w-16 h-16 text-red-400 mx-auto mb-4" />
           <h2 className="text-xl font-bold text-white mb-2">{error}</h2>
@@ -595,7 +636,7 @@ function PersonalStatus({ router, id }) {
             <RefreshCw className="w-4 h-4" /> Try Again
           </SatinButton>
         </div>
-      </div>
+      </main>
     </>
   );
 
@@ -633,7 +674,7 @@ function PersonalStatus({ router, id }) {
         <meta name="referrer" content="no-referrer" />
         <meta name="robots" content="noindex, nofollow" />
       </Head>
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col items-center justify-center p-6">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col items-center justify-center p-6">
         <div className="w-full max-w-sm space-y-5">
 
           {/* Header EN / ES / ZH / VI Language Toggle */}
@@ -1034,7 +1075,7 @@ function PersonalStatus({ router, id }) {
             <p className="text-[#A9BDD1] text-xs tracking-wider">Powered By Smarter.Poker</p>
           </div>
         </div>
-      </div>
+      </main>
     </>
   );
 }

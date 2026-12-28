@@ -31,6 +31,9 @@ import { weeklyOccurrences, skipDateSet } from '../../../lib/commander/weeklySch
 import { formatMoney, duesReceiptPayload, championshipEventsUrl } from '../../../lib/commander/seasonUi';
 import { parseStandingsCsv } from '../../../lib/commander/leagueCsv';
 import { drawLeagueRecapCard } from '../../../lib/commander/leagueRecapCard';
+import usePromoIdExpiredStop, { idOverridePayload } from '../promotions/usePromoIdExpiredStop';
+import usePromoW9TinGate, { isW9TinRequiredStop, w9GatePayload } from '../../../lib/commander/usePromoW9TinGate';
+import { isIdExpiredStop } from '../cashier/expiredIdStopClient';
 
 const TABS = [
   { id: 'standings', label: 'Standings', icon: Trophy },
@@ -139,7 +142,7 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
 
   useEffect(() => { loadBoard(); }, [loadBoard]);
 
-  const act = useCallback(async (payload, { success, reload = true } = {}) => {
+  const act = useCallback(async (payload, { success, reload = true, quietError = false } = {}) => {
     setBusy(true);
     try {
       const res = await commanderFetch(`/api/commander/leagues/${league.id}/season`, {
@@ -149,7 +152,9 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
       });
       const json = await readJson(res);
       if (apiFailed(res, json)) {
-        showToast?.('error', errText(json, 'That Change Did Not Save'));
+        if (!quietError && !isIdExpiredStop(json) && !isW9TinRequiredStop(json)) {
+          showToast?.('error', errText(json, 'That Change Did Not Save'));
+        }
         return { ok: false, json };
       }
       if (success) showToast?.('success', success);
@@ -158,7 +163,7 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
       onChanged?.();
       return { ok: true, data: apiData(json) };
     } catch {
-      showToast?.('error', 'That Change Did Not Save');
+      if (!quietError) showToast?.('error', 'That Change Did Not Save');
       return { ok: false };
     } finally {
       setBusy(false);
@@ -1217,6 +1222,8 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
   const [rolloverResult, setRolloverResult] = useState(null);
   const [next, setNext] = useState({ name: league.name, season: '', start: '', end: '', carry: true });
   const [winbackSent, setWinbackSent] = useState(() => new Set());
+  const idStop = usePromoIdExpiredStop();
+  const w9Gate = usePromoW9TinGate();
   const rulesDigest = useMemo(() => computeLockedRulesDigest(league), [league]);
   useEffect(() => {
     view('revenue').then(setRevenue).catch(() => setRevenue(null));
@@ -1681,19 +1688,56 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
 
       <SatinPanel depth="inset" className="p-3 space-y-2">
         <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Season Prize Pool {payouts ? money(payouts.pool) : ''}{payouts && payouts.accrued > 0 ? ` (Accrued Withholding ${money(payouts.accrued)})` : ''}</p>
-        {asArray(payouts?.ladder).map(p => (
+        {asArray(payouts?.ladder).map(p => {
+          const executePaySeasonPlace = async ({ idOverride, w9Resolution } = {}) => {
+            const r = await act(
+              {
+                action: 'pay_place',
+                place: p.place,
+                ...idOverridePayload(idOverride),
+                ...w9GatePayload(w9Resolution),
+              },
+              { success: 'Season Prize Paid And Logged', reload: false, quietError: true }
+            );
+            if (r.ok) {
+              idStop.close();
+              w9Gate.close();
+              loadPayouts();
+              return;
+            }
+            if (idStop.ask(r.json, {
+              detail: `Pay ${money(p.amount)} To ${p.player_name}`,
+              retry: (ov) => executePaySeasonPlace({ idOverride: ov, w9Resolution }),
+            })) return;
+            if (w9Gate.ask(r.json, {
+              detail: `Pay ${money(p.amount)} To ${p.player_name}`,
+              recipientName: p.player_name || '',
+              retry: (w9) => executePaySeasonPlace({ idOverride, w9Resolution: w9 }),
+            })) return;
+            const msg = errText(r.json, 'Season Prize Payout Failed');
+            if (w9Gate.active && w9Resolution) {
+              w9Gate.fail(msg);
+              return;
+            }
+            if (idOverride) {
+              idStop.fail(msg);
+              return;
+            }
+            showToast?.('error', msg);
+          };
+          return (
           <div key={p.place} className="flex items-center gap-2 text-sm flex-wrap">
             <span className="flex-1 text-[#F2F7FF]">#{p.place} {p.player_name || 'TBD'} · {p.pct}% · {money(p.amount)}</span>
             {p.paid ? <Badge tone="green">Paid {new Date(p.paid.paid_at).toLocaleDateString()}</Badge> : payouts?.season_completed && isManager && p.amount > 0 && p.player_name && (
               <SatinButton size="sm" variant="primary" disabled={busy} onClick={async () => {
                 const ok = confirm ? await confirm(`Pay ${money(p.amount)} To ${p.player_name} From The Cage? It Is Logged On Today's Cage Ledger And Tax Records.`) : true;
                 if (!ok) return;
-                const r = await act({ action: 'pay_place', place: p.place }, { success: 'Season Prize Paid And Logged', reload: false });
-                if (r.ok) loadPayouts();
+                await executePaySeasonPlace();
               }}>Pay Through Cage</SatinButton>
             )}
           </div>
-        ))}
+          );
+        })}
         {payouts && !payouts.season_completed && <p className="text-[11px] text-[#9FB3C8]">Prizes Are Paid Through The Cage Once The Season Is Archived.</p>}
         {payouts && Number(league.prize_pool) > 0 && Number(payouts.pool) < Number(league.prize_pool) && (
           <p className="text-[11px] text-[#F2F7FF]">Funded {money(payouts.pool)} Of The {money(league.prize_pool)} Target. Each Place Is Paid Its Share Of What Was Actually Funded.</p>
@@ -1788,6 +1832,8 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
           )}
         </SatinPanel>
       </div>
+      {idStop.modal}
+      {w9Gate.modal}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+// @ts-check
 const DESK_RECEIPT_TIME = /^Desk Redemption v2: \+(\d+)m Time Credit \| Voucher: VCH-[A-Z0-9-]+(?: \||$)/;
 const LEGACY_DESK_TIME = /^Voucher: VCH-[A-Z0-9-]+ \| \+(\d+)m Time Credit(?: \||$)/;
 const KIOSK_TIME = /^Voucher: KV-[A-Z0-9-]+ \| Channel: Kiosk \| \+(\d+)m Time Credit(?: \||$)/;

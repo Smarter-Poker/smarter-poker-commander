@@ -7,6 +7,7 @@ import { floorTransaction, invalidRequestId, isFloorRequestId } from '../../../s
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -36,7 +37,19 @@ export default async function handler(req, res) {
       committed = !answer?.error;
       return answer;
     });
-    if (committed) await broadcastDealerRotationSync({ venueId: staff.venue_id, reason: 'game_ended' });
+    if (committed) {
+      await rerouteOpenServiceRequestsOnSeatMove(db, {
+        venueId: staff.venue_id,
+        moves: [{
+          fromTableNumber: table_number,
+          fromSeatNumber: null,
+          toTableNumber: null,
+          toSeatNumber: null,
+        }],
+        reason: 'dealer_end_cash_game',
+      });
+      await broadcastDealerRotationSync({ venueId: staff.venue_id, reason: 'game_ended' });
+    }
     return result;
   } catch (err) {
     reportApiError(err, req);

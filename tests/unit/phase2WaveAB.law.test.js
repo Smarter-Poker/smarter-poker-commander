@@ -279,11 +279,12 @@ describe('Item #4 — 72-Hour Live-Shift Billing Grace + Stripe Dispute/Refund M
 });
 
 describe('Item #5 — RFID / PokerGFX Smart-Table Pairing & Broadcast Delay', () => {
-  it('validates rfid_delay_minutes strictly within 5–60 minutes', () => {
+  it('validates rfid_delay_minutes strictly within 15-60 minutes (15m hole-card embargo floor)', () => {
     expect(validateRfidDelayMinutes(15)).toEqual({ ok: true, value: 15 });
-    expect(validateRfidDelayMinutes(5)).toEqual({ ok: true, value: 5 });
+    expect(validateRfidDelayMinutes(30)).toEqual({ ok: true, value: 30 });
     expect(validateRfidDelayMinutes(60)).toEqual({ ok: true, value: 60 });
-    expect(validateRfidDelayMinutes(4)).toMatchObject({ ok: false });
+    expect(validateRfidDelayMinutes(5)).toMatchObject({ ok: false });
+    expect(validateRfidDelayMinutes(14)).toMatchObject({ ok: false });
     expect(validateRfidDelayMinutes(61)).toMatchObject({ ok: false });
   });
 

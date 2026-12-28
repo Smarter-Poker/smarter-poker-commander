@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * CAGE DOWN SLIPS (2026-12-22)
  *

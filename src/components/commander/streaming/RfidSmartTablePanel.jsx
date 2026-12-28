@@ -1,5 +1,5 @@
 /**
- * RFID / PokerGFX Smart-Table Pairing & Broadcast Security Delay Panel (Phase 2 — Item #5)
+ * RFID / PokerGFX Smart-Table Pairing & Broadcast Security Delay Panel (Phase 2 - Item #5)
  *
  * Mounted via `next/dynamic(..., { ssr: false })` inside `pages/commander/streaming.js`.
  * Built exclusively with `SatinPanel`, `SatinButton`, and `SatinChip`.
@@ -11,7 +11,7 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { copyText } from '../../../lib/commander/copyText';
 
-const DELAY_PRESETS = [5, 15, 30, 45, 60];
+export const DELAY_PRESETS = [15, 30, 45, 60];
 
 export default function RfidSmartTablePanel({ venueId, onNotify }) {
   const [config, setConfig] = useState(null);
@@ -138,7 +138,7 @@ export default function RfidSmartTablePanel({ venueId, onNotify }) {
             PokerGFX / RFID Smart-Table Pairing &amp; Hole-Card Delay
           </h2>
           <p className="text-xs text-[#BDD0E2] mt-0.5">
-            Pair Live RFID Reader Tables Via Constant-Time SHA-256 Key Auth (X-RFID-Ingest-Key) And Enforce Anti-Cheating Hand Analysis Embargo (5–60 Minutes).
+            Pair Live RFID Reader Tables Via Constant-Time SHA-256 Key Auth (X-RFID-Ingest-Key) And Enforce Anti-Cheating Hand Analysis Embargo (15 To 60 Minutes).
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#102238] border border-[#1E3A5F] text-[#F2F7FF]">
@@ -208,7 +208,7 @@ export default function RfidSmartTablePanel({ venueId, onNotify }) {
             <div className="space-y-1.5">
               <div className="text-xs font-semibold text-[#BDD0E2] flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5" />
-                Broadcast Hole-Card Security Delay (5–60 Minutes)
+                Broadcast Hole-Card Security Delay (15 To 60 Minutes)
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {DELAY_PRESETS.map((m) => (

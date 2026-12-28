@@ -87,6 +87,9 @@ import {
   checkExpiredIdStop, readIdExpiredOverrideReason, recordExpiredIdOverride, withIdExpiredOverrideMarker, OVERRIDE_NOT_RECORDED,
 } from '../../../../../../src/lib/commander/expiredIdStop';
 import { entryPlayerName } from '../../../../../../src/lib/commander/tournamentTicket';
+import { evaluatePromoPayout1099Gate } from '../../../../../../src/lib/commander/promo1099MiscAggregator';
+import { verifyPromoStaffPin } from '../../../../../../src/lib/commander/promotionCompliance';
+import { verifyPin } from '../../../../../../src/lib/commander/auth';
 
 let _supabase = null;
 /**
@@ -255,7 +258,7 @@ export default async function handler(req, res) {
 async function loadContext(tournamentId, entryId, staff, action) {
   const { data: tournament, error: tErr } = await getSupabase()
     .from('commander_tournaments')
-    .select('id, venue_id, name, status, tournament_type, parent_tournament_id, settings')
+    .select('id, venue_id, name, status, tournament_type, buyin_amount, buyin_fee, parent_tournament_id, settings')
     .eq('id', tournamentId)
     .maybeSingle();
 
@@ -578,6 +581,85 @@ async function payEntry(req, res, { tournament, entry }, staff, ticket) {
     }
   }
 
+  // IRS Form 1099-MISC pre-payout W-9 TIN gate for zero-buy-in freerolls and promotional mystery chest/bounty payouts below W-2G net $5,000
+  let w9OverrideAuditDigest = null;
+  {
+    const preInvested = await getTournamentInvestment(getSupabase(), tournament, entry);
+    const effectiveInvested = preInvested !== null && preInvested !== undefined
+      ? Number(preInvested)
+      : Number(entry?.total_invested || 0);
+    const isZeroBuyinFreeroll =
+      Number(tournament?.buyin_amount || 0) === 0
+      && Number(tournament?.buyin_fee || 0) === 0
+      && effectiveInvested === 0;
+    const isPromoMysteryOrBounty =
+      bounty > 0
+      && (
+        String(tournament?.tournament_type || '').toLowerCase() === 'mystery_bounty'
+        || Boolean(entry?.metadata?.promo_bounty)
+      );
+    const netTournamentWinnings = money(amount - effectiveInvested);
+    if ((isZeroBuyinFreeroll || isPromoMysteryOrBounty) && (netTournamentWinnings <= 5000 || req.body?.enforce_1099_misc_gate === true)) {
+      const proposedPromoUsd = isZeroBuyinFreeroll ? amount : Math.min(amount, bounty);
+      let w9ApprovingStaff = staff;
+      if (req.body?.w9_override_reason) {
+        if (req.body?.w9_override_pin) {
+          const pinRes = await verifyPromoStaffPin(getSupabase(), res, {
+            pin: String(req.body.w9_override_pin).trim(),
+            venueId: tournament.venue_id,
+            actorStaff: staff,
+            verifyPinFn: verifyPin,
+            tag: 'tournament-w9-override',
+            who: 'Manager',
+            codes: { invalid: 'INVALID_OVERRIDE_PIN', wrongVenue: 'OVERRIDE_WRONG_VENUE' },
+          });
+          if (!pinRes) return;
+          w9ApprovingStaff = pinRes.staff;
+        } else {
+          const resolvedW9Actor = await resolveApprovingStaff(req, staff);
+          if (resolvedW9Actor.error) {
+            return res.status(resolvedW9Actor.error.status).json({
+              success: false,
+              error: { code: 'MANAGER_APPROVAL_REQUIRED', message: resolvedW9Actor.error.message },
+            });
+          }
+          w9ApprovingStaff = resolvedW9Actor.staff;
+        }
+      }
+      const w9Gate = await evaluatePromoPayout1099Gate(getSupabase(), {
+        venueId: tournament.venue_id,
+        memberId: memberTagOf(payoutMember.memberTag) || entry?.metadata?.member_id || null,
+        playerId: entry?.player_id || null,
+        playerName: entryName(entry),
+        proposedAmountUsd: proposedPromoUsd,
+        rawTin: req.body?.w9_tin || req.body?.tin || null,
+        overrideReason: req.body?.w9_override_reason || null,
+        staffId: w9ApprovingStaff?.id || null,
+        staffName: w9ApprovingStaff?.display_name || w9ApprovingStaff?.name || null,
+        staffRole: w9ApprovingStaff?.role || null,
+        targetId: entry.id,
+        excludeTournamentEntryId: entry.id,
+      });
+      if (w9Gate.blocked) {
+        return res.status(w9Gate.status).json({
+          success: false,
+          code: w9Gate.code,
+          summary: w9Gate.summary,
+          error: {
+            code: w9Gate.code,
+            message: w9Gate.error,
+          },
+          data: {
+            summary: w9Gate.summary,
+          },
+        });
+      }
+      if (w9Gate.override_applied && w9Gate.audit_witness_digest) {
+        w9OverrideAuditDigest = w9Gate.audit_witness_digest;
+      }
+    }
+  }
+
   // Re-pay: the prior row is voided FIRST so the drawer never shows two live
   // payouts for one place, not even for the moment between the two writes.
   let voidedPrior = null;
@@ -705,7 +787,8 @@ async function payEntry(req, res, { tournament, entry }, staff, ticket) {
     payout_paid_amount: amount,
     payout_attempt: attempt,
     payout_total_invested: totalInvested,
-    ...(staffNote ? { payout_note: staffNote } : {})
+    ...(staffNote ? { payout_note: staffNote } : {}),
+    ...(w9OverrideAuditDigest ? { w9_override_audit_sha256: w9OverrideAuditDigest } : {}),
   };
 
   const { data: updatedEntry, error: entryErr } = await getSupabase()

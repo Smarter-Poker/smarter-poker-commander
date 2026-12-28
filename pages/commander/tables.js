@@ -129,6 +129,7 @@ export default function CommanderTablesPage() {
   const [showBulkCreditModal, setShowBulkCreditModal] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [showBalanceAdvisor, setShowBalanceAdvisor] = useState(false);
+  const [balanceAdvisorTab, setBalanceAdvisorTab] = useState('advisor');
   const [maintenanceTable, setMaintenanceTable] = useState(null);
   const [historyTable, setHistoryTable] = useState(null);
   const [waitlistBridge, setWaitlistBridge] = useState(null); // { table, game, seatNumber, openSeatNumbers }
@@ -666,10 +667,19 @@ export default function CommanderTablesPage() {
                       variant="ghost"
                       role="menuitem"
                       data-testid="tables-open-ai-balance-menu-btn"
-                      onClick={() => { setPitToolsOpen(false); setShowBalanceAdvisor(true); }}
+                      onClick={() => { setPitToolsOpen(false); setBalanceAdvisorTab('advisor'); setShowBalanceAdvisor(true); }}
                       style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
                     >
                       AI Table Balance
+                    </SatinButton>
+                    <SatinButton
+                      variant="ghost"
+                      role="menuitem"
+                      data-testid="tables-open-break-solver-menu-btn"
+                      onClick={() => { setPitToolsOpen(false); setBalanceAdvisorTab('break_solver'); setShowBalanceAdvisor(true); }}
+                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
+                    >
+                      BB-Fair Table-Break Solver
                     </SatinButton>
                   </div>
                 )}
@@ -677,10 +687,18 @@ export default function CommanderTablesPage() {
               <SatinButton
                 variant="secondary"
                 data-testid="open-ai-table-balance-btn"
-                onClick={() => setShowBalanceAdvisor(true)}
+                onClick={() => { setBalanceAdvisorTab('advisor'); setShowBalanceAdvisor(true); }}
                 className="min-h-[44px] px-3.5 text-xs font-semibold"
               >
                 AI Table Balance
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                data-testid="open-bb-fair-break-solver-btn"
+                onClick={() => { setBalanceAdvisorTab('break_solver'); setShowBalanceAdvisor(true); }}
+                className="min-h-[44px] px-3.5 text-xs font-semibold"
+              >
+                BB-Fair Table-Break Solver
               </SatinButton>
               <SatinButton
                 variant="secondary"
@@ -1181,8 +1199,30 @@ export default function CommanderTablesPage() {
         {showBalanceAdvisor && (
           <TableBalanceAdvisorDrawer
             open={showBalanceAdvisor}
+            initialTab={balanceAdvisorTab}
             onClose={() => setShowBalanceAdvisor(false)}
             venueId={venueId}
+            venueName={venue?.name || 'Club Commander'}
+            tables={tables}
+            games={games}
+            sessions={sessions}
+            onSolveTableBreak={(payload) =>
+              commanderFetch('/api/commander/floor/table-break-solver', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  venue_id: venueId,
+                  venue_name: venue?.name || 'Club Commander',
+                  ...payload,
+                }),
+              })
+            }
+            onBreakExecuted={async () => {
+              broadcastChange('tables');
+              broadcastChange('games');
+              broadcastChange('services');
+              await fetchTables();
+            }}
             onJumpToTable={(sug) => {
               if (sug?.fromTable?.id) setSelectedTableId(sug.fromTable.id);
             }}

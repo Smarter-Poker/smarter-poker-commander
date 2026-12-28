@@ -40,6 +40,7 @@ import { evaluateFiveCardHandDetails } from '../../src/components/commander/prom
 import { enqueuePendingAction, isNetworkWriteError, listPendingActions, removePendingAction } from '../../src/lib/commander/offlineActionQueue';
 import { RANK_SCORES, evaluatePokerHand, extractError, formatRankBadge, normalizeCardsList, toDbHandRank } from '../../src/components/commander/high-hands/highHandsShared';
 import usePromoIdExpiredStop, { idOverridePayload } from '../../src/components/commander/promotions/usePromoIdExpiredStop';
+import usePromoW9TinGate, { w9GatePayload } from '../../src/lib/commander/usePromoW9TinGate';
 
 export { evaluatePokerHand };
 
@@ -63,18 +64,9 @@ function w2gThresholdFor(when) {
 }
 
 const EMPTY_FORM = {
-  player_name: '',
-  member_id: null,
-  player_id: null,
-  selected_seat_number: null,
-  selected_excluded: false,
-  selected_unlinked: false,
-  hand_description: '',
-  hand_rank: '',
-  table_number: '',
-  prize_amount: '',
-  auto_verify: false,
-  photo_data_url: '',
+  player_name: '', member_id: null, player_id: null, selected_seat_number: null,
+  selected_excluded: false, selected_unlinked: false, hand_description: '', hand_rank: '',
+  table_number: '', prize_amount: '', auto_verify: false, photo_data_url: '',
 };
 
 export default function HighHands() {
@@ -106,12 +98,6 @@ export default function HighHands() {
   const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
   const [dualCustodyError, setDualCustodyError] = useState('');
   const [dualCustodyBusy, setDualCustodyBusy] = useState(false);
-  const idStop = usePromoIdExpiredStop();
-
-  const canSupervise = canDo(staffRole, 'highhand.prize');
-  const canPayOut = canDo(staffRole, 'highhand.pay');
-  const canPublishTv = canDo(staffRole, 'highhand.tv_publish');
-
   const [selectedDate, setSelectedDate] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [fourColorDeck, setFourColorDeck] = useState(true);
@@ -123,31 +109,25 @@ export default function HighHands() {
   const [holeCards, setHoleCards] = useState([]);
   const [boardCards, setBoardCards] = useState([]);
   const [form, setForm] = useState(EMPTY_FORM);
+  const idStop = usePromoIdExpiredStop();
+  const w9Gate = usePromoW9TinGate();
+  const canSupervise = canDo(staffRole, 'highhand.prize');
+  const canPayOut = canDo(staffRole, 'highhand.pay');
+  const canPublishTv = canDo(staffRole, 'highhand.tv_publish');
 
   useEffect(() => {
     const rawSession = getStaffSession();
-    if (!rawSession) {
-      setLoading(false);
-      router.push('/commander/login').catch(e => console.warn('[HighHands] Redirect failed:', e?.message || e));
-      return;
-    }
+    const redirectLogin = () => { setLoading(false); router.push('/commander/login').catch(e => console.warn('[HighHands] Redirect failed:', e?.message || e)); };
+    if (!rawSession) { redirectLogin(); return; }
     try {
       const s = getStaffData();
-      if (!s || !s.venue_id) {
-        setLoading(false);
-        router.push('/commander/login').catch(e => console.warn('[HighHands] Redirect failed:', e?.message || e));
-        return;
-      }
+      if (!s || !s.venue_id) { redirectLogin(); return; }
       setVenueId(s.venue_id);
       if (s.venue_name) setVenueName(s.venue_name);
       const role = String(s.role || '').toLowerCase();
       setStaffRole(role);
       setForm(prev => ({ ...prev, auto_verify: canDo(role, 'highhand.auto_verify') }));
-    } catch (e) {
-      console.warn('[HighHands] Session read failed:', e?.message || e);
-      setLoading(false);
-      router.push('/commander/login').catch(() => {});
-    }
+    } catch (e) { console.warn('[HighHands] Session read failed:', e?.message || e); redirectLogin(); }
   }, [router]);
 
   const fetchData = useCallback(async (signal) => {
@@ -281,29 +261,19 @@ export default function HighHands() {
     setForm({ ...EMPTY_FORM, auto_verify: canDo(staffRole, 'highhand.auto_verify') });
   };
 
-  const handleSelectSeatedPlayer = (player) => {
-    setForm((prev) => ({
-      ...prev,
-      player_name: player.display_name || '',
-      member_id: player.member_id || player.id || null,
-      player_id: player.user_id || null,
-      selected_seat_number: player.seat_number ?? null,
-      selected_excluded: Boolean(player.excluded),
-      selected_unlinked: !player.linked,
-    }));
-  };
+  const handleSelectSeatedPlayer = (player) => setForm((prev) => ({
+    ...prev, player_name: player.display_name || '', member_id: player.member_id || player.id || null,
+    player_id: player.user_id || null, selected_seat_number: player.seat_number ?? null,
+    selected_excluded: Boolean(player.excluded), selected_unlinked: !player.linked,
+  }));
 
   const handlePickCard = (cardCode) => {
     if (holeCards.includes(cardCode) || boardCards.includes(cardCode)) return;
     if (pickTarget === 'hole') {
       if (holeCards.length >= 2) return;
       const next = [...holeCards, cardCode];
-      setHoleCards(next);
-      if (next.length >= 2) setPickTarget('board');
-    } else {
-      if (boardCards.length >= 5) return;
-      setBoardCards([...boardCards, cardCode]);
-    }
+      setHoleCards(next); if (next.length >= 2) setPickTarget('board');
+    } else if (boardCards.length < 5) { setBoardCards([...boardCards, cardCode]); }
   };
 
   const triggerHighHandTvTakeover = async ({ headline, subtext, amount }) => {
@@ -416,7 +386,39 @@ export default function HighHands() {
     finally { setBusyId(null); }
   };
 
-  const executePayHand = async (hand, payoutAmt, { idempotencyKey, approverPin, idOverride } = {}) => {
+  const executeDualVerifyJackpot = async (hand, { approverPin } = {}) => {
+    if (!hand?.id) return;
+    setBusyId(hand.id); if (approverPin) setDualCustodyBusy(true); setDualCustodyError('');
+    try {
+      const prizeVal = Number(hand.prize_amount || activePrizePool || 0);
+      const payload = { prize_amount: prizeVal, table_number: hand.table_number ?? null, ...(approverPin ? { approver_pin: approverPin } : {}) };
+      const res = await commanderFetch(`/api/commander/high-hands/${hand.id}/verify-jackpot`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      const json = await readJson(res);
+      if (isDualCustodyRequired(res, json)) {
+        setDualCustodyChallenge({
+          title: 'Dual-Verify High Hand & Celebrate On TVs', detail: `${hand.player_name || 'Winner'}${hand.table_number ? ` · Table ${hand.table_number}` : ''}`,
+          amount: prizeVal, threshold: extractDualCustodyThreshold(json),
+          onApprove: (pin) => executeDualVerifyJackpot(hand, { approverPin: pin }),
+        });
+        return;
+      }
+      if (!res.ok) {
+        const errMsg = extractError(json, `Dual-Verify Failed (${res.status})`);
+        if (approverPin) { setDualCustodyError(errMsg); return; }
+        setMessage({ type: 'error', text: errMsg }); return;
+      }
+      setDualCustodyChallenge(null); setDualCustodyError('');
+      setMessage({ type: 'success', text: 'High Hand Dual-Verified And Celebrating On Room TVs!' });
+      busEmit.celebration('confetti'); broadcastChange('displays'); broadcastChange('settings'); fetchData();
+    } catch (err) { setMessage({ type: 'error', text: err?.message || 'Dual-Verify Failed. Please Try Again.' }); }
+    finally { setBusyId(null); setDualCustodyBusy(false); }
+  };
+
+  const handleDualVerifyJackpot = async (hand) => { const target = hand || currentHigh; if (target?.id && !busyId) await executeDualVerifyJackpot(target); };
+
+  const executePayHand = async (hand, payoutAmt, { idempotencyKey, approverPin, idOverride, w9Resolution } = {}) => {
     const payUrl = `/api/commander/high-hands/${hand.id}`;
     const existingPending = venueId
       ? listPendingActions(venueId).find(
@@ -424,49 +426,45 @@ export default function HighHands() {
       )
       : null;
     const key = idempotencyKey || existingPending?.idempotencyKey || makeIdempotencyKey();
+    const handWho = hand.player_name || hand.profiles?.display_name || 'Winner';
     setBusyId(hand.id);
     if (approverPin) setDualCustodyBusy(true);
     setDualCustodyError('');
-    const payload = { action: 'pay', prize_amount: payoutAmt > 0 ? payoutAmt : undefined, promotion_id: hand.promotion_id || activePromo?.id || null, ...idOverridePayload(idOverride) };
+    const payload = { action: 'pay', prize_amount: payoutAmt > 0 ? payoutAmt : undefined, promotion_id: hand.promotion_id || activePromo?.id || null, ...idOverridePayload(idOverride), ...w9GatePayload(w9Resolution) };
     if (approverPin) payload.approver_pin = approverPin;
     try {
       const res = await commanderFetch(payUrl, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(payload),
       });
       const json = await readJson(res);
-      if (idStop.ask(json, { detail: `Pay ${hand.player_name || 'Winner'} ($${payoutAmt.toLocaleString()})`, retry: (ov) => executePayHand(hand, payoutAmt, { idempotencyKey: key, approverPin, idOverride: ov }) })) return;
+      if (idStop.ask(json, { detail: `Pay ${handWho} ($${payoutAmt.toLocaleString()})`, retry: (ov) => executePayHand(hand, payoutAmt, { idempotencyKey: key, approverPin, idOverride: ov, w9Resolution }) })) return;
+      if (w9Gate.ask(json, { detail: `Pay ${handWho} ($${payoutAmt.toLocaleString()})`, recipientName: handWho, retry: (w9) => executePayHand(hand, payoutAmt, { idempotencyKey: key, approverPin, idOverride, w9Resolution: w9 }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
-          title: 'Approve High Hand Payout', detail: `Pay ${hand.player_name || 'Winner'} ($${payoutAmt.toLocaleString()})`,
+          title: 'Approve High Hand Payout', detail: `Pay ${handWho} ($${payoutAmt.toLocaleString()})`,
           amount: payoutAmt, threshold: extractDualCustodyThreshold(json),
-          onApprove: (pin) => executePayHand(hand, payoutAmt, { idempotencyKey: key, approverPin: pin, idOverride }),
+          onApprove: (pin) => executePayHand(hand, payoutAmt, { idempotencyKey: key, approverPin: pin, idOverride, w9Resolution }),
         });
         return;
       }
       if (!res.ok) {
         const errMsg = extractError(json, `Payout Failed (${res.status})`);
-        if (approverPin || idOverride) { (approverPin ? setDualCustodyError : idStop.fail)(errMsg); return; }
+        if (approverPin) { setDualCustodyError(errMsg); return; }
+        if (w9Gate.active && w9Resolution) { w9Gate.fail(errMsg); return; }
+        if (idOverride) { idStop.fail(errMsg); return; }
         setMessage({ type: 'error', text: errMsg }); return;
       }
       if (venueId && existingPending) {
         removePendingAction(venueId, existingPending.id);
       }
-      setDualCustodyChallenge(null); setDualCustodyError(''); idStop.close();
+      setDualCustodyChallenge(null); setDualCustodyError(''); idStop.close(); w9Gate.close();
       setMessage({ type: 'success', text: 'Payout Logged Successfully!' });
       broadcastChange('settings'); fetchData();
     } catch (err) {
-      if (venueId && !approverPin && !idOverride && isNetworkWriteError(err)) {
-        enqueuePendingAction(venueId, {
-          url: payUrl,
-          method: 'PUT',
-          body: payload,
-          idempotencyKey: key,
-          label: `Pay High Hand: ${hand.player_name || 'Winner'}${payoutAmt > 0 ? ` ($${payoutAmt.toLocaleString()})` : ''}`,
-        });
+      if (venueId && !approverPin && !idOverride && !w9Resolution && isNetworkWriteError(err)) {
+        enqueuePendingAction(venueId, { url: payUrl, method: 'PUT', body: payload, idempotencyKey: key, label: `Pay High Hand: ${handWho}${payoutAmt > 0 ? ` ($${payoutAmt.toLocaleString()})` : ''}` });
         setMessage({ type: 'error', text: 'Connection Failed. Saved Offline. Tap Retry Now Or Try Again.' });
-      } else {
-        setMessage({ type: 'error', text: err?.message || 'Payout Failed. Please Try Again.' });
-      }
+      } else { setMessage({ type: 'error', text: err?.message || 'Payout Failed. Please Try Again.' }); }
     } finally { setBusyId(null); setDualCustodyBusy(false); }
   };
 
@@ -517,32 +515,36 @@ export default function HighHands() {
     finally { setBusyId(null); }
   };
 
-  const executeClosePeriodAward = async (awardAmount, { idempotencyKey, approverPin, idOverride } = {}) => {
+  const executeClosePeriodAward = async (awardAmount, { idempotencyKey, approverPin, idOverride, w9Resolution } = {}) => {
     if (!activePromo || !currentHigh) return;
     const key = idempotencyKey || makeIdempotencyKey();
+    const leaderWho = currentHigh.player_name || currentHigh.profiles?.display_name || 'Current Leader';
     setPeriodBusy(true); if (approverPin) setDualCustodyBusy(true); setDualCustodyError('');
     try {
-      const payload = { action: 'pay', prize_amount: awardAmount > 0 ? awardAmount : undefined, promotion_id: activePromo.id, close_period: true, ...idOverridePayload(idOverride) };
+      const payload = { action: 'pay', prize_amount: awardAmount > 0 ? awardAmount : undefined, promotion_id: activePromo.id, close_period: true, ...idOverridePayload(idOverride), ...w9GatePayload(w9Resolution) };
       if (approverPin) payload.approver_pin = approverPin;
       const payRes = await commanderFetch(`/api/commander/high-hands/${currentHigh.id}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(payload),
       });
       const payJson = await readJson(payRes);
-      if (idStop.ask(payJson, { detail: `Award $${awardAmount.toLocaleString()} To ${currentHigh.player_name || 'Current Leader'}`, retry: (ov) => executeClosePeriodAward(awardAmount, { idempotencyKey: key, approverPin, idOverride: ov }) })) return;
+      if (idStop.ask(payJson, { detail: `Award $${awardAmount.toLocaleString()} To ${leaderWho}`, retry: (ov) => executeClosePeriodAward(awardAmount, { idempotencyKey: key, approverPin, idOverride: ov, w9Resolution }) })) return;
+      if (w9Gate.ask(payJson, { detail: `Award $${awardAmount.toLocaleString()} To ${leaderWho}`, recipientName: leaderWho, retry: (w9) => executeClosePeriodAward(awardAmount, { idempotencyKey: key, approverPin, idOverride, w9Resolution: w9 }) })) return;
       if (isDualCustodyRequired(payRes, payJson)) {
         setDualCustodyChallenge({
-          title: 'Approve Period High Hand Payout', detail: `Award $${awardAmount.toLocaleString()} To ${currentHigh.player_name || 'Current Leader'}`,
+          title: 'Approve Period High Hand Payout', detail: `Award $${awardAmount.toLocaleString()} To ${leaderWho}`,
           amount: awardAmount, threshold: extractDualCustodyThreshold(payJson),
-          onApprove: (pin) => executeClosePeriodAward(awardAmount, { idempotencyKey: key, approverPin: pin, idOverride }),
+          onApprove: (pin) => executeClosePeriodAward(awardAmount, { idempotencyKey: key, approverPin: pin, idOverride, w9Resolution }),
         });
         return;
       }
       if (!payRes.ok) {
         const errMsg = extractError(payJson, `Award Failed (${payRes.status})`);
-        if (approverPin || idOverride) { (approverPin ? setDualCustodyError : idStop.fail)(errMsg); return; }
+        if (approverPin) { setDualCustodyError(errMsg); return; }
+        if (w9Gate.active && w9Resolution) { w9Gate.fail(errMsg); return; }
+        if (idOverride) { idStop.fail(errMsg); return; }
         setMessage({ type: 'error', text: errMsg }); return;
       }
-      setDualCustodyChallenge(null); setDualCustodyError(''); idStop.close();
+      setDualCustodyChallenge(null); setDualCustodyError(''); idStop.close(); w9Gate.close();
       const closedAt = new Date().toISOString();
       const promoRes = await commanderFetch(`/api/commander/promotions/${activePromo.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
@@ -659,7 +661,7 @@ export default function HighHands() {
   const panelCtx = {
     activePromo, countdown, activePrizePool, currentRollover, currentHigh, periodWinner, handleClosePeriodAward,
     periodBusy, canPayOut, handleRolloverPeriod, periodState, currentHole, currentBoard, fourColorDeck,
-    handleBlastCurrentHighToTvs, publishingTv, canPublishTv, searchQuery, setSearchQuery, selectedDate, setSelectedDate,
+    handleBlastCurrentHighToTvs, handleDualVerifyJackpot, publishingTv, canPublishTv, searchQuery, setSearchQuery, selectedDate, setSelectedDate,
     todayHands, previousHands, venueTimeZone, busyId, setLightboxPhoto, canSupervise, handleVerify, handlePay, venueName,
     handleVoid, handleDelete, showForm, closeForm, venueId, form, setForm, pickerMode, setPickerMode, fiveCards,
     setFiveCards, setFourColorDeck, submitting, pickTarget, setPickTarget, holeCards, setHoleCards, boardCards,
@@ -735,6 +737,7 @@ export default function HighHands() {
       </CobaltWorkspace>
 
       {idStop.modal}
+      {w9Gate.modal}
       {dualCustodyChallenge && <PromoDualCustodyModal open={Boolean(dualCustodyChallenge)} title={dualCustodyChallenge.title} detail={dualCustodyChallenge.detail} amount={dualCustodyChallenge.amount} threshold={dualCustodyChallenge.threshold} busy={dualCustodyBusy} error={dualCustodyError} onSubmitPin={(pin) => dualCustodyChallenge.onApprove?.(pin)} onCancel={() => { setDualCustodyChallenge(null); setDualCustodyError(''); }} />}
       {lightboxPhoto && <FeltPhotoLightboxModal open={Boolean(lightboxPhoto)} photoUrl={lightboxPhoto.url} title={lightboxPhoto.title} subtitle={lightboxPhoto.subtitle} onClose={() => setLightboxPhoto(null)} />}
       {promoPassHand && <SignedPromoPassModal open={Boolean(promoPassHand)} onClose={() => setPromoPassHand(null)} title="Signed High-Hand Verification Pass" playerName={promoPassHand.player_name} handLabel={promoPassHand.hand_description || promoPassHand.hand_rank || ''} tableNumber={promoPassHand.table_number} seatNumber={promoPassHand.seat_number} prizeAmount={promoPassHand.prize_amount || activePrizePool} supervisorBadge={promoPassHand.verified_by_name || promoPassHand.verified_by || ''} verifyUrl={promoPassHand.verification_url || promoPassHand.receipt_verification?.url || promoPassHand.verify_url || ''} verifyQrDataUrl={promoPassHand.verification_qr_data_url || promoPassHand.receipt_verification?.verification_qr_data_url || ''} recordId={promoPassHand.id} />}

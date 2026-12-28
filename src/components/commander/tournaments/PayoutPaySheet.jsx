@@ -25,10 +25,11 @@ import { SatinButton, SatinDialog } from '../shared/Satin';
 import {
   PAYOUT_PAYMENT_METHODS,
   DEFAULT_PAYOUT_PAYMENT_METHOD,
-  payTournamentEntry,
   voidTournamentEntryPayment,
   payoutMoney
 } from '../../../lib/commander/payoutPayments';
+import usePromoIdExpiredStop, { idOverridePayload } from '../promotions/usePromoIdExpiredStop';
+import usePromoW9TinGate, { w9GatePayload } from '../../../lib/commander/usePromoW9TinGate';
 import { apiData } from '../../../lib/commander/apiShape';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getVenueId } from '../../../lib/commander/clientAuth';
@@ -78,6 +79,8 @@ export default function PayoutPaySheet({ tournamentId, ticket = false, row, onCl
   // MANAGER_APPROVAL_REQUIRED and this sheet then takes their PIN.
   const [managerStep, setManagerStep] = useState(null); // null | 'void' | 'repay'
   const [managerPin, setManagerPin] = useState('');
+  const idStop = usePromoIdExpiredStop();
+  const w9Gate = usePromoW9TinGate();
 
   useEffect(() => {
     setAmount(String(Math.round(payoutMoney(row?.amount))));
@@ -151,44 +154,81 @@ export default function PayoutPaySheet({ tournamentId, ticket = false, row, onCl
     }
   };
 
-  const runPay = async (force, overrideSession) => {
+  const runPay = async (force, overrideSession, { idOverride, w9Resolution } = {}) => {
     if (ticket && (force || isPaid || ticketState !== 'open')) return;
     setBusy(true);
     setError(null);
-    const result = await payTournamentEntry({
-      tournamentId,
-      entryId: row.entry_id,
+    const body = {
       amount: entered,
-      paymentMethod: method,
-      notes: note.trim() || undefined,
-      ticket,
-      force,
-      overrideSession
-    });
+      payment_method: method,
+      ...(note.trim() ? { notes: note.trim() } : {}),
+      ...(ticket ? { action: 'ticket_pay' } : force ? { force: true } : {}),
+      ...(overrideSession && overrideSession.sig ? { override_staff_session: overrideSession } : {}),
+      ...idOverridePayload(idOverride),
+      ...w9GatePayload(w9Resolution),
+    };
+    let res = null;
+    let json = null;
+    try {
+      res = await commanderFetch(
+        `/api/commander/tournaments/${tournamentId}/entries/${row.entry_id}/pay`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      );
+      json = await res.json().catch(() => null);
+    } catch (err) {
+      console.warn('[PayoutPaySheet] pay failed:', err?.message || err);
+      setBusy(false);
+      setError('The Payment Could Not Be Recorded. Check The Connection.');
+      return;
+    }
     setBusy(false);
 
-    if (ticket && (result.code === 'ALREADY_PAID' || result.data?.replayed)) {
+    if (idStop.ask(json, {
+      detail: `Pay ${formatMoney(entered)} To ${row.player_name || 'Player'}`,
+      retry: (ov) => runPay(force, overrideSession, { idOverride: ov, w9Resolution }),
+    })) return;
+
+    if (w9Gate.ask(json, {
+      detail: `Pay ${formatMoney(entered)} To ${row.player_name || 'Player'}`,
+      recipientName: row.player_name || 'Player',
+      retry: (w9) => runPay(force, overrideSession, { idOverride, w9Resolution: w9 }),
+    })) return;
+
+    const errCode = json?.code || json?.error?.code || 'SERVER_ERROR';
+    const errMessage = (typeof json?.error === 'string' ? json.error : json?.error?.message) || 'The Payment Could Not Be Recorded.';
+
+    if (ticket && (errCode === 'ALREADY_PAID' || json?.data?.replayed)) {
       setTicketState('spent');
       return;
     }
-    if (result.ok) {
-      if (!result.data?.replayed) {
-        printPaidReceipt(result.data || {}, {
+    if (res.ok && json?.success) {
+      idStop.close();
+      w9Gate.close();
+      if (!json.data?.replayed) {
+        printPaidReceipt(json.data || {}, {
           receiptNote: note.trim(),
         }).catch(() => {});
       }
 
       if (setToast) {
-        setToast({ type: 'success', text: result.data?.message || `${row.player_name} Paid ${formatMoney(entered)}.` });
+        setToast({ type: 'success', text: json.data?.message || `${row.player_name} Paid ${formatMoney(entered)}.` });
       }
-      if (onDone) await onDone(result.data);
+      if (onDone) await onDone(json.data);
       onClose();
       return;
     }
 
-    if (result.code === 'ALREADY_PAID') setNeedsForce(true);
-    if (result.code === 'MANAGER_APPROVAL_REQUIRED') setManagerStep('repay');
-    setError(result.message);
+    if (w9Gate.active && w9Resolution) {
+      w9Gate.fail(errMessage);
+      return;
+    }
+    if (idOverride) {
+      idStop.fail(errMessage);
+      return;
+    }
+    if (errCode === 'ALREADY_PAID') setNeedsForce(true);
+    if (errCode === 'MANAGER_APPROVAL_REQUIRED') setManagerStep('repay');
+    setError(errMessage);
   };
 
   const runVoid = async (overrideSession) => {
@@ -491,6 +531,8 @@ export default function PayoutPaySheet({ tournamentId, ticket = false, row, onCl
             </>
           )}
         </div>
+        {idStop.modal}
+        {w9Gate.modal}
     </SatinDialog>
   );
 }

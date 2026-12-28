@@ -265,11 +265,13 @@ export default async function handler(req, res) {
 
       let tournaments = [];
       if (venueIds.length > 0) {
+        const cutoffIso = new Date(Date.now() - 12 * 3600 * 1000).toISOString();
         const { data: tRows, error: tErr } = await sb
           .from('commander_tournaments')
           .select('id, name, description, scheduled_start, buyin_amount, buyin_fee, guaranteed_pool, tournament_type, variant, status, settings')
           .in('venue_id', venueIds.slice(0, 25))
           .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
+          .gte('scheduled_start', cutoffIso)
           .order('scheduled_start', { ascending: true })
           .limit(100);
         if (tErr) throw tErr;
@@ -279,7 +281,7 @@ export default async function handler(req, res) {
       const linked = tournaments.filter(
         (t) => Array.isArray(t.settings?.league_ids) && t.settings.league_ids.map(String).includes(String(league.id))
       );
-      const list = linked.length > 0 ? linked : tournaments.slice(0, 25);
+      const list = linked;
       const locationStr = buildVenueLocationString(venue);
 
       calendarName = `${league.name || 'Poker League'}${league.season ? ` (${league.season})` : ''}`;

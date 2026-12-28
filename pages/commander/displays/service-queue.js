@@ -404,6 +404,10 @@ export default function ServiceQueueKdsDisplay() {
         </div>
       </SatinPanel>
 
+      <main
+        aria-label="F&B Service Queue Orders"
+        style={{ display: 'flex', flexDirection: 'column', gap: '16px', flex: 1 }}
+      >
       {errorMsg ? (
         <SatinPanel
           depth="inset"
@@ -641,6 +645,7 @@ export default function ServiceQueueKdsDisplay() {
           })}
         </div>
       )}
+      </main>
     </div>
   );
 }

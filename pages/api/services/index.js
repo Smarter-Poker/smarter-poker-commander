@@ -149,6 +149,8 @@ async function handlePost(req, res, staff) {
       seat_id,
       player_id,
       request_type,
+      table_number,
+      seat_number,
       details = {},
       notes,
       priority = 0
@@ -171,6 +173,23 @@ async function handlePost(req, res, staff) {
     // Fail-closed venue ownership check via shared venueScope.js
     if (denyCrossVenue(res, staff, { venue_id }, 'Service Request')) return;
 
+    const safeDetailsObj = details && typeof details === 'object' && !Array.isArray(details) ? details : {};
+    const rawTableNum = table_number !== undefined ? table_number : safeDetailsObj.table_number;
+    const rawSeatNum = seat_number !== undefined ? seat_number : safeDetailsObj.seat_number;
+    const parsedTableNum = rawTableNum !== undefined && rawTableNum !== null && String(rawTableNum).trim() !== ''
+      ? parseInt(rawTableNum, 10)
+      : null;
+    const parsedSeatNum = rawSeatNum !== undefined && rawSeatNum !== null && String(rawSeatNum).trim() !== ''
+      ? parseInt(rawSeatNum, 10)
+      : null;
+    const cleanTableNumber = Number.isInteger(parsedTableNum) && parsedTableNum > 0 ? parsedTableNum : null;
+    const cleanSeatNumber = Number.isInteger(parsedSeatNum) && parsedSeatNum > 0 ? parsedSeatNum : null;
+    const normalizedDetails = {
+      ...safeDetailsObj,
+      ...(cleanTableNumber !== null && safeDetailsObj.table_number === undefined ? { table_number: cleanTableNumber } : {}),
+      ...(cleanSeatNumber !== null && safeDetailsObj.seat_number === undefined ? { seat_number: cleanSeatNumber } : {}),
+    };
+
     const { data: request, error } = await getSupabase()
       .from('commander_service_requests')
       .insert({
@@ -180,7 +199,9 @@ async function handlePost(req, res, staff) {
         player_id: player_id || null,
         request_type,
         status: 'pending',
-        details,
+        table_number: cleanTableNumber,
+        seat_number: cleanSeatNumber,
+        details: normalizedDetails,
         notes,
         priority
       })

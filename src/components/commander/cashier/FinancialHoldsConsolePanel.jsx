@@ -30,6 +30,7 @@ import { SatinInput, SatinSelect } from '../shared/SatinForms';
 import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { apiData, apiError, apiFailed, asArray, asNumber, readJson } from '../../../lib/commander/apiShape';
 import { getStaffData } from '../../../lib/commander/clientAuth';
+import { hasRole, MANAGER_ROLES } from '../../../lib/commander/roleGuard';
 import {
   VALID_FINANCIAL_HOLD_TYPES,
   VALID_FINANCIAL_HOLD_RESOLUTIONS,
@@ -105,8 +106,10 @@ export default function FinancialHoldsConsolePanel({
   const [approverPin, setApproverPin] = useState('');
   const [soloOwnerSelfApprove, setSoloOwnerSelfApprove] = useState(false);
 
-  const staffRole = String(getStaffData()?.role || '').trim().toLowerCase();
+  const staffData = getStaffData();
+  const staffRole = String(staffData?.role || '').trim().toLowerCase();
   const isOwner = staffRole === 'owner';
+  const canExportDisputePacket = hasRole(staffData, MANAGER_ROLES);
 
   useEffect(() => {
     if (selectedPlayer?.id && UUID_RE.test(String(selectedPlayer.id)) && !memberIdInput) {
@@ -578,11 +581,13 @@ export default function FinancialHoldsConsolePanel({
                     >
                       {statusLabel}
                     </span>
-                    <DisputeEvidenceExportButton
-                      venueId={venueId}
-                      transactionId={hold.source_ref || ''}
-                      holdLabel={typeLabel}
-                    />
+                    {canExportDisputePacket && (
+                      <DisputeEvidenceExportButton
+                        venueId={venueId}
+                        transactionId={hold.source_ref || ''}
+                        holdLabel={typeLabel}
+                      />
+                    )}
                     {isActive && (
                       <SatinButton
                         variant="secondary"

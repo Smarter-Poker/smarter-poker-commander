@@ -104,7 +104,7 @@ export function shouldSuppressStreamLiveSeats(stream) {
   return true;
 }
 
-function sanitizeReleasedRfidHands(rows = []) {
+export function sanitizeReleasedRfidHands(rows = []) {
   if (!Array.isArray(rows)) return [];
   return rows
     .filter((r) => r && typeof r === 'object')
@@ -113,10 +113,45 @@ function sanitizeReleasedRfidHands(rows = []) {
       const rawHole = Array.isArray(r.hole_cards) ? r.hole_cards : [];
       const holeCards = rawHole.map((seat) => {
         if (!seat || typeof seat !== 'object') return seat;
-        const { email: _e, phone: _p, member_id: _m, player_id: _pid, ...rest } = seat;
+        const {
+          email: _e,
+          phone: _p,
+          member_id: _m,
+          player_id: _pid,
+          user_id: _uid,
+          name: _rawName,
+          seat: rawSeat,
+          ...rest
+        } = seat;
+        const seatNum = Number(rest.seat_number ?? rawSeat);
+        const normalizedSeatNum = Number.isFinite(seatNum) && seatNum > 0 ? Math.trunc(seatNum) : null;
+        const candidateName = rest.player_name || _rawName || '';
         return {
           ...rest,
-          ...(seat.player_name ? { player_name: redactBroadcastName(seat.player_name, 'Player') } : {}),
+          seat_number: normalizedSeatNum,
+          player_name: redactBroadcastName(candidateName, normalizedSeatNum ? `Seat ${normalizedSeatNum}` : 'Player'),
+        };
+      });
+      const rawActions = Array.isArray(r.action_summary) ? r.action_summary.slice(0, 50) : [];
+      const actionSummary = rawActions.map((act) => {
+        if (!act || typeof act !== 'object') return act;
+        const {
+          email: _e,
+          phone: _p,
+          member_id: _m,
+          player_id: _pid,
+          user_id: _uid,
+          name: _rawName,
+          seat: rawSeat,
+          ...rest
+        } = act;
+        const seatNum = Number(rest.seat_number ?? rawSeat);
+        const normalizedSeatNum = Number.isFinite(seatNum) && seatNum > 0 ? Math.trunc(seatNum) : null;
+        const candidateName = rest.player_name || _rawName || '';
+        return {
+          ...rest,
+          seat_number: normalizedSeatNum,
+          ...(candidateName ? { player_name: redactBroadcastName(candidateName, 'Player') } : {}),
         };
       });
       return {
@@ -124,7 +159,7 @@ function sanitizeReleasedRfidHands(rows = []) {
         hole_cards: holeCards,
         board_cards: Array.isArray(r.board_cards) ? r.board_cards : [],
         pot_amount: Number(r.pot_amount) || 0,
-        action_summary: Array.isArray(r.action_summary) ? r.action_summary.slice(0, 50) : [],
+        action_summary: actionSummary,
         delay_minutes: Math.max(15, Number(r.delay_minutes) || 15),
         hand_completed_at: r.hand_completed_at || null,
         release_not_before: r.release_not_before || null,

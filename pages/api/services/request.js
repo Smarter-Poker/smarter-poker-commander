@@ -557,6 +557,9 @@ export default async function handler(req, res) {
         normalizedDetailsPayload.subtotal_cents = resolvedMenuOrder.subtotalCents;
       }
 
+      const cleanTableNumber = Number.isInteger(parsedTableNumber) && parsedTableNumber > 0 ? parsedTableNumber : null;
+      const cleanSeatNumber = Number.isInteger(parsedSeatNumber) && parsedSeatNumber > 0 ? parsedSeatNumber : null;
+
       // Create the service request
       let { data: request, error } = await getSupabase()
         .from('commander_service_requests')
@@ -565,6 +568,8 @@ export default async function handler(req, res) {
           player_id: user?.id || null,
           venue_id: effectiveVenueId,
           request_type,
+          table_number: cleanTableNumber,
+          seat_number: cleanSeatNumber,
           details: normalizedDetailsPayload,
           status: 'pending',
           ...(resolvedMenuOrder ? {
@@ -582,7 +587,7 @@ export default async function handler(req, res) {
       let replay = false;
       if (error?.code === '23505' && rowId) {
         const existing = await getSupabase().from('commander_service_requests')
-          .select('id,request_type,status,details').eq('venue_id', effectiveVenueId).eq('id', rowId).maybeSingle();
+          .select('id,request_type,status,details,table_number,seat_number').eq('venue_id', effectiveVenueId).eq('id', rowId).maybeSingle();
         if (existing.error || !existing.data) throw existing.error || new Error('Request Readback Failed');
         if (existing.data.request_type !== request_type || (existing.data.details?.seat_number ?? null) !== (parsedSeatNumber || null)
             || (existing.data.details?.notes || '') !== (tabletDetails(details).notes || '')) {

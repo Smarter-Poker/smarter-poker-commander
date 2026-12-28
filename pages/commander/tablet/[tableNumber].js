@@ -2114,14 +2114,14 @@ export default function TabletDisplay() {
     if (loading) return (
         <>
         {syncBridge}
-        <div style={screenStyle}>
+        <main style={screenStyle}>
             <Head><title>Table {tableNumber} | Tablet</title></Head>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
                 <div style={{ width: 48, height: 48, border: '4px solid #1054AE', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
                 <div style={{ color: '#9FB3C8', fontSize: 16.5, fontWeight: 600 }}>Loading Table {tableNumber}...</div>
             </div>
             <InlineStyle css={`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`} />
-        </div>
+        </main>
         </>
     );
 
@@ -2235,7 +2235,7 @@ export default function TabletDisplay() {
                         />
                     )}
                 </div>
-                <div className="tt-mounted">
+                <main className="tt-mounted">
                 {/* Normal-Flow Table Controls Row: House Rules + Unified Sit Player / Concierge / Print / Service / Audit / Dealer */}
                 <div
                     className="cmd-tablet-toolbar-row"
@@ -2879,7 +2879,7 @@ export default function TabletDisplay() {
                 )}
 
                 </div>
-                </div>
+                </main>
                 {!isTournamentTable && venueId && tableNum && (data?.access === 'device' || data?.access === 'staff') && (
                     <SeatedPlayerFreerollMeter
                         venueId={venueId}

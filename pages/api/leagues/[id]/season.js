@@ -98,6 +98,7 @@ import {
 } from '../../../../src/lib/commander/expiredIdStop';
 import { resolveApprovingStaff } from '../../../../src/lib/commander/dualCustody';
 import { isReportable } from '../../../../src/lib/commander/w2gRules';
+import { evaluatePromoPayout1099Gate } from '../../../../src/lib/commander/promo1099MiscAggregator';
 import { businessDateKey, zonedTimeToDate, formatDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { snakeSeatOrder } from '../../../../src/lib/commander/leagueSeeding';
@@ -1461,16 +1462,106 @@ async function actPayPlace(req, res, league, staff, body) {
   // The prize row carries the winner's member tag (2026-12-18), as the
   // database's promotion payouts do: placed last, after "[PROMO PAYOUT]".
   const winnerKey = String(row.player_key);
+  const winnerMemberId = winnerKey.startsWith('m:') ? winnerKey.slice(2) : null;
+  const winnerPlayerId = winnerKey.startsWith('p:') ? winnerKey.slice(2) : null;
+  const paymentMethod = normalizeCashTxPaymentMethod(body.payment_method);
+  const cageRecordedKey = `promo-payout:league:${league.id}:place:${place}`;
+
+  let winnerMemberTag = '';
+  try {
+    winnerMemberTag = await leagueMemberTag(sb, venueId, {
+      member_id: winnerMemberId,
+      player_id: winnerPlayerId,
+    });
+  } catch (tagErr) {
+    console.error('[leagues/season] winner member tag lookup failed:', tagErr?.message || tagErr);
+    return sendError(res, 503, 'MEMBER_CHECK_UNAVAILABLE', 'Could Not Verify League Winner Member Record');
+  }
+
+  // Expired-ID stop for Title 31 cash (expiredIdStop.js) BEFORE any cage or tax write
+  const idOverrideReason = readIdExpiredOverrideReason(body);
+  const approving = idOverrideReason.supplied ? await resolveApprovingStaff(req, staff) : { staff };
+  if (approving.error) {
+    return sendError(res, approving.error.status, 'MANAGER_APPROVAL_REQUIRED', approving.error.message);
+  }
+  const idStop = await checkExpiredIdStop(sb, {
+    venueId,
+    memberId: memberTagOf(winnerMemberTag) || winnerMemberId,
+    type: 'cash_out',
+    paymentMethods: [paymentMethod],
+    body,
+    approvingStaff: approving.staff,
+    recordedKey: cageRecordedKey,
+  });
+  if (!idStop.ok) {
+    return sendError(res, idStop.status, idStop.code, idStop.message);
+  }
+  if (idStop.override) {
+    if (!(await recordExpiredIdOverride(idStop.override, {
+      venueId,
+      amount: row.amount,
+      type: 'cash_out',
+      operationKey: cageRecordedKey,
+      route: 'league_season_payout',
+      req,
+    }))) {
+      return sendError(res, OVERRIDE_NOT_RECORDED.status, OVERRIDE_NOT_RECORDED.code, OVERRIDE_NOT_RECORDED.message);
+    }
+  }
+
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
+  const dateKey = businessDateKey(new Date(), timeZone, rolloverHour);
+  const w2gReportable = isReportable('promotion', row.amount, dateKey);
+
+  // IRS Form 1099-MISC pre-payout encrypted W-9 gate (>= $600.00 YTD) BEFORE any cage or tax write
+  let w9OverrideAuditDigest = null;
+  if (row.amount > 0 && (!w2gReportable || body.enforce_1099_misc_gate === true)) {
+    const w9Gate = await evaluatePromoPayout1099Gate(sb, {
+      venueId,
+      memberId: memberTagOf(winnerMemberTag) || winnerMemberId || null,
+      playerId: winnerPlayerId,
+      playerName: row.player_name || 'League Winner',
+      proposedAmountUsd: row.amount,
+      rawTin: body.w9_tin || body.tin || null,
+      overrideReason: body.w9_override_reason || null,
+      staffId: staffUuid(staff) || staff.id || null,
+      staffName: staffName(staff),
+      staffRole: staff.role || null,
+      targetId: `${league.id}:place:${place}`,
+    });
+    if (w9Gate.blocked) {
+      return res.status(w9Gate.status).json({
+        success: false,
+        code: w9Gate.code,
+        summary: w9Gate.summary,
+        error: {
+          code: w9Gate.code,
+          message: w9Gate.error,
+        },
+        data: {
+          summary: w9Gate.summary,
+        },
+      });
+    }
+    if (w9Gate.override_applied && w9Gate.audit_witness_digest) {
+      w9OverrideAuditDigest = w9Gate.audit_witness_digest;
+    }
+  }
+
+  let payoutLabel = `League season prize: ${league.name}${league.season ? ` (${league.season})` : ''}, place ${place}`;
+  if (idStop.override) {
+    payoutLabel = withIdExpiredOverrideMarker(payoutLabel, 400);
+  }
   const ledger = await recordPromoPayout(sb, {
     venueId,
     memberId: winnerKey.startsWith('m:') ? winnerKey.slice(2) : null,
     playerId: winnerKey.startsWith('p:') ? winnerKey.slice(2) : null,
     amount: row.amount,
     playerName: row.player_name,
-    label: `League season prize: ${league.name}${league.season ? ` (${league.season})` : ''}, place ${place}`,
+    label: payoutLabel,
     sourceKey: `league:${league.id}:place:${place}`,
     staffId: staffUuid(staff),
-    paymentMethod: normalizeCashTxPaymentMethod(body.payment_method),
+    paymentMethod,
   });
   if (ledger.error) throw ledger.error;
   let cashTxId = ledger.row?.id || null;
@@ -1483,18 +1574,15 @@ async function actPayPlace(req, res, league, staff, body) {
     if (txErr) throw txErr;
     cashTxId = tx?.[0]?.id || null;
   }
-  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
-  const dateKey = businessDateKey(new Date(), timeZone, rolloverHour);
   let taxEventId = null;
   const taxMarker = `[league-prize:${league.id}:${place}]`;
-  if (isReportable('promotion', row.amount, dateKey)) {
-    const pid = row.player_key.startsWith('p:') ? row.player_key.slice(2) : null;
+  if (w2gReportable) {
     const { data: priorTax, error: ptErr } = await sb.from('commander_tax_events').select('id')
       .eq('venue_id', venueId).like('notes', `${taxMarker}%`).limit(1);
     if (ptErr) throw ptErr;
     taxEventId = priorTax?.[0]?.id || null;
   }
-  if (!taxEventId && isReportable('promotion', row.amount, dateKey)) {
+  if (!taxEventId && w2gReportable) {
     const pid = row.player_key.startsWith('p:') ? row.player_key.slice(2) : null;
     const { data: te, error: teErr } = await sb.from('commander_tax_events').insert({
       venue_id: venueId,
@@ -1513,7 +1601,14 @@ async function actPayPlace(req, res, league, staff, body) {
     taxEventId = te?.id || null;
   }
   await writeLeagueAudit(sb, league, staff, 'season_payout', `Paid place ${place}: $${row.amount.toLocaleString()} to ${row.player_name}${taxEventId ? ' (tax event recorded)' : ''}`, {
-    place, player_key: row.player_key, player_name: row.player_name, amount: row.amount, cash_transaction_id: cashTxId, tax_event_id: taxEventId, recovered: Boolean(ledger.duplicate),
+    place,
+    player_key: row.player_key,
+    player_name: row.player_name,
+    amount: row.amount,
+    cash_transaction_id: cashTxId,
+    tax_event_id: taxEventId,
+    recovered: Boolean(ledger.duplicate),
+    ...(w9OverrideAuditDigest ? { w9_override_audit_sha256: w9OverrideAuditDigest } : {}),
   });
   const printJobId = await queueLeaguePrintJob(sb, {
     venue_id: venueId,

@@ -24,6 +24,7 @@ import crypto from 'node:crypto';
 import { PROMO_PAYOUT_PREFIX } from './cageTags';
 import { memberTagOf } from './cashMemberTag';
 import { csvEscape, encodeSafeCsvRows } from './csvSafe';
+import { readAllPages } from './pagedRead';
 import {
   encryptTinV1,
   extractTinLast4,
@@ -338,6 +339,44 @@ async function safeRows(queryPromise) {
 }
 
 /**
+ * Read all 1,000-row pages from a Supabase table query via `readAllPages`
+ * without silent calendar-year truncation, degrading gracefully on missing
+ * tables (`42P01`, `PGRST205`) or lightweight unit mocks lacking `.order`/`.or`.
+ *
+ * @param {() => any} buildQuery
+ * @param {(() => any) | null} [fallbackQuery]
+ * @returns {Promise<{ rows: Array<Record<string, any>>, error: any, pages: number, truncated: boolean }>}
+ */
+async function safePagedRows(buildQuery, fallbackQuery = null) {
+  try {
+    const res = await readAllPages(buildQuery);
+    return {
+      rows: Array.isArray(res?.rows) ? res.rows : [],
+      error: null,
+      pages: Number(res?.pages) || 1,
+      truncated: Boolean(res?.truncated),
+    };
+  } catch (err) {
+    const anyErr = /** @type {any} */ (err);
+    const code = String(anyErr?.code || '');
+    if (code === '42P01' || code === 'PGRST205') {
+      return { rows: [], error: null, pages: 0, truncated: false };
+    }
+    if (typeof fallbackQuery === 'function') {
+      const fb = await safePagedRows(fallbackQuery, null);
+      if (!fb.error) return fb;
+      const simpleFb = await safeRows(fallbackQuery());
+      return { rows: simpleFb.rows, error: simpleFb.error, pages: 1, truncated: false };
+    }
+    if (anyErr instanceof TypeError) {
+      const simpleFb = await safeRows(buildQuery());
+      return { rows: simpleFb.rows, error: simpleFb.error, pages: 1, truncated: false };
+    }
+    return { rows: [], error: err, pages: 0, truncated: false };
+  }
+}
+
+/**
  * Aggregate cumulative calendar-year non-wagering promotional payouts across all recipients at a venue.
  *
  * @param {any} supabase
@@ -346,6 +385,7 @@ async function safeRows(queryPromise) {
  *   year?: number | string,
  *   filterMemberId?: string | null,
  *   filterPlayerId?: string | null,
+ *   excludeTournamentEntryId?: string | null,
  * }} params
  * @returns {Promise<{
  *   year: number,
@@ -392,64 +432,67 @@ export async function aggregateVenuePromo1099Misc(supabase, params) {
     taxEventsRes,
     exclusionsRes,
   ] = await Promise.all([
-    safeRows(
+    safePagedRows(() =>
       supabase
         .from('commander_members')
         .select('id, venue_id, user_id, first_name, last_name, member_number, email, phone, membership_status, notes')
-        .eq('venue_id', venueId)
-        .limit(1000),
+        .eq('venue_id', venueId),
     ),
-    safeRows(
+    safePagedRows(() =>
       supabase
         .from('commander_promotions')
         .select('id, venue_id, name, promotion_type, prize_type')
-        .eq('venue_id', venueId)
-        .limit(1000),
+        .eq('venue_id', venueId),
     ),
-    safeRows(
+    safePagedRows(() =>
       supabase
         .from('commander_promotion_awards')
         .select('id, venue_id, promotion_id, player_id, player_name, award_type, prize_value, prize_description, status, metadata, notes, paid_at, created_at')
-        .eq('venue_id', venueId)
-        .limit(1000),
+        .eq('venue_id', venueId),
     ),
-    safeRows(
+    safePagedRows(() =>
       supabase
         .from('commander_high_hands')
         .select('id, venue_id, promotion_id, player_id, player_name, prize_amount, status, notes, verified_at, created_at, updated_at')
-        .eq('venue_id', venueId)
-        .limit(1000),
+        .eq('venue_id', venueId),
     ),
-    safeRows(
+    safePagedRows(() =>
       supabase
         .from('commander_tournaments')
         .select('id, venue_id, name, buyin_amount, buyin_fee, tournament_type, scheduled_start, actual_start, status')
-        .eq('venue_id', venueId)
-        .limit(1000),
+        .eq('venue_id', venueId),
     ),
-    safeRows(
-      supabase
-        .from('commander_cash_transactions')
-        .select('id, venue_id, player_name, type, amount, payment_method, notes, idempotency_key, voided_at, created_at')
-        .eq('venue_id', venueId)
-        .is('voided_at', null)
-        .gte('created_at', bounds.startIso)
-        .lt('created_at', bounds.endIso)
-        .limit(1000),
+    safePagedRows(
+      () =>
+        supabase
+          .from('commander_cash_transactions')
+          .select('id, venue_id, player_name, type, amount, payment_method, notes, idempotency_key, voided_at, created_at')
+          .eq('venue_id', venueId)
+          .eq('type', 'cash_out')
+          .is('voided_at', null)
+          .gte('created_at', bounds.startIso)
+          .lt('created_at', bounds.endIso)
+          .or('notes.ilike.[PROMO PAYOUT]%,notes.ilike.[PROMO_PAYOUT]%'),
+      () =>
+        supabase
+          .from('commander_cash_transactions')
+          .select('id, venue_id, player_name, type, amount, payment_method, notes, idempotency_key, voided_at, created_at')
+          .eq('venue_id', venueId)
+          .is('voided_at', null)
+          .gte('created_at', bounds.startIso)
+          .lt('created_at', bounds.endIso),
     ),
-    safeRows(
+    safePagedRows(() =>
       supabase
         .from('commander_tax_events')
         .select('id, venue_id, player_id, member_id, event_type, event_date, gross_amount, tin_status, tin_ciphertext_v1, tin_last4, notes')
-        .eq('venue_id', venueId)
-        .limit(1000),
+        .eq('venue_id', venueId),
     ),
-    safeRows(
+    safePagedRows(() =>
       supabase
         .from('commander_self_exclusions')
         .select('id, venue_id, member_id, player_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
-        .is('lifted_at', null)
-        .limit(1000),
+        .is('lifted_at', null),
     ),
   ]);
 
@@ -759,29 +802,46 @@ export async function aggregateVenuePromo1099Misc(supabase, params) {
   const tournamentById = new Map(venueTournaments.map((t) => [String(t.id), t]));
   const tournamentIds = [...tournamentById.keys()];
 
+  /** @type {Array<Record<string, any>>} */
   let tournamentEntries = [];
+  /** @type {Array<Record<string, any>>} */
   let mysteryDraws = [];
 
   if (tournamentIds.length > 0) {
-    const [entriesRes, drawsRes] = await Promise.all([
-      safeRows(
-        supabase
-          .from('commander_tournament_entries')
-          .select('id, tournament_id, player_id, player_name, status, total_invested, payout_amount, bounty_winnings, payout_status, paid_at, registered_at, metadata')
-          .in('tournament_id', tournamentIds.slice(0, 500))
-          .limit(1000),
+    /** @type {Array<Array<string>>} */
+    const idChunks = [];
+    for (let i = 0; i < tournamentIds.length; i += 500) {
+      idChunks.push(tournamentIds.slice(i, i + 500));
+    }
+    const [entryChunkResults, drawChunkResults] = await Promise.all([
+      Promise.all(
+        idChunks.map((chunk) =>
+          safePagedRows(() =>
+            supabase
+              .from('commander_tournament_entries')
+              .select('id, tournament_id, player_id, player_name, status, total_invested, payout_amount, bounty_winnings, payout_status, paid_at, registered_at, metadata')
+              .in('tournament_id', chunk),
+          ),
+        ),
       ),
-      safeRows(
-        supabase
-          .from('commander_mystery_chest_draws')
-          .select('id, tournament_id, winner_id, player_name, prizes, selected, revealed_at, created_at, table_number')
-          .in('tournament_id', tournamentIds.slice(0, 500))
-          .limit(1000),
+      Promise.all(
+        idChunks.map((chunk) =>
+          safePagedRows(() =>
+            supabase
+              .from('commander_mystery_chest_draws')
+              .select('id, tournament_id, winner_id, player_name, prizes, selected, revealed_at, created_at, table_number')
+              .in('tournament_id', chunk),
+          ),
+        ),
       ),
     ]);
-    tournamentEntries = entriesRes.rows;
-    mysteryDraws = drawsRes.rows;
+    tournamentEntries = entryChunkResults.flatMap((r) => r.rows);
+    mysteryDraws = drawChunkResults.flatMap((r) => r.rows);
   }
+
+  const excludedEntryId = params?.excludeTournamentEntryId
+    ? String(params.excludeTournamentEntryId).trim()
+    : '';
 
   const entryById = new Map();
   for (const e of tournamentEntries) {
@@ -801,6 +861,7 @@ export async function aggregateVenuePromo1099Misc(supabase, params) {
     if (!(prizeCents > 0)) continue;
 
     const winnerKey = draw.winner_id ? String(draw.winner_id) : '';
+    if (excludedEntryId && winnerKey === excludedEntryId) continue;
     const linkedEntry = winnerKey ? entryById.get(winnerKey) : null;
     if (linkedEntry?.id) {
       const eid = String(linkedEntry.id);
@@ -831,6 +892,7 @@ export async function aggregateVenuePromo1099Misc(supabase, params) {
   // 4. Zero-buy-in freeroll tournament payouts (buyin_amount == 0 && buyin_fee == 0 && total_invested == 0)
   for (const entry of tournamentEntries) {
     if (!entry?.id || !entry.tournament_id) continue;
+    if (excludedEntryId && String(entry.id) === excludedEntryId) continue;
     if (CANCELLED_TOURNAMENT_ENTRY_STATUSES.has(String(entry.status || '').trim().toLowerCase())) continue;
 
     const tournament = tournamentById.get(String(entry.tournament_id));
@@ -969,6 +1031,7 @@ export async function aggregateVenuePromo1099Misc(supabase, params) {
  *   staffName?: string | null,
  *   staffRole?: string | null,
  *   targetId?: string | null,
+ *   excludeTournamentEntryId?: string | null,
  * }} params
  * @returns {Promise<{
  *   blocked: boolean,
@@ -1089,6 +1152,7 @@ export async function evaluatePromoPayout1099Gate(supabase, params) {
     year,
     filterMemberId: cleanMemberId,
     filterPlayerId: cleanPlayerId,
+    excludeTournamentEntryId: params?.excludeTournamentEntryId || null,
   });
 
   const existing = venueReport.recipients[0] || null;
@@ -1334,19 +1398,17 @@ export async function aggregatePlayerPromo1099MiscYtd(supabase, params) {
   // Discover any direct player_id promotional awards at venues where the player has no membership card
   if (cleanPlayerId && supabase && typeof supabase.from === 'function') {
     const [directAwards, directHighHands] = await Promise.all([
-      safeRows(
+      safePagedRows(() =>
         supabase
           .from('commander_promotion_awards')
-          .select('venue_id')
-          .eq('player_id', cleanPlayerId)
-          .limit(200),
+          .select('id, venue_id')
+          .eq('player_id', cleanPlayerId),
       ),
-      safeRows(
+      safePagedRows(() =>
         supabase
           .from('commander_high_hands')
-          .select('venue_id')
-          .eq('player_id', cleanPlayerId)
-          .limit(200),
+          .select('id, venue_id')
+          .eq('player_id', cleanPlayerId),
       ),
     ]);
     for (const r of [...directAwards.rows, ...directHighHands.rows]) {

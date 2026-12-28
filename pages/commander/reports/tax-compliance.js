@@ -1103,7 +1103,7 @@ export default function TaxCompliance() {
                 : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
             }`}
           >
-            {toast.msg}
+            {toast.msg || toast.text}
           </div>
         )}
 

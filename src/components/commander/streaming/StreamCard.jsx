@@ -40,6 +40,7 @@ export default function StreamCard({
   renderPrimaryActions,
 }) {
   const [copiedRfid, setCopiedRfid] = useState(false);
+  const [copiedObsGfx, setCopiedObsGfx] = useState(false);
   const isLive = stream.status === 'live';
   const overlay = mergeOverlayConfig(stream.overlay_config);
   const roster = asArray(stream.seated_players);
@@ -52,6 +53,11 @@ export default function StreamCard({
     venueId,
     overlayKey: stream.obs_overlay_key || null,
   });
+  const tableRouteKey = stream.table_id || stream.table_number;
+  const venueQuery = venueId ? `?venue_id=${encodeURIComponent(String(venueId))}` : '';
+  const commentatorBoothHref = `/commander/streaming/${encodeURIComponent(String(tableRouteKey))}/commentator${venueQuery}`;
+  const resolvedOrigin = String(origin || (typeof window !== 'undefined' ? window.location.origin : 'https://commander.smarter.poker')).replace(/\/+$/, '');
+  const obsGfxUrl = `${resolvedOrigin}/commander/streaming/${encodeURIComponent(String(tableRouteKey))}/obs-gfx${venueQuery}`;
 
   const handleCopyRfidObsUrl = async () => {
     try {
@@ -59,6 +65,18 @@ export default function StreamCard({
         await navigator.clipboard.writeText(rfidObsUrl);
         setCopiedRfid(true);
         setTimeout(() => setCopiedRfid(false), 2000);
+      }
+    } catch {
+      /* clipboard blocked */
+    }
+  };
+
+  const handleCopyObsGfxUrl = async () => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(obsGfxUrl);
+        setCopiedObsGfx(true);
+        setTimeout(() => setCopiedObsGfx(false), 2000);
       }
     } catch {
       /* clipboard blocked */
@@ -179,6 +197,29 @@ export default function StreamCard({
           {copiedRfid ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
           {copiedRfid ? 'Copied 1920x1080 RFID OBS URL' : 'Copy 1920x1080 RFID OBS URL'}
         </SatinButton>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <a
+            href={commentatorBoothHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid={`open-commentator-booth-${tableRouteKey}`}
+            className="min-h-[44px] px-3 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#1054AE] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            Open Commentator Booth
+          </a>
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            onClick={handleCopyObsGfxUrl}
+            data-testid={`copy-obs-gfx-url-${tableRouteKey}`}
+            className="min-h-[44px] px-3 text-xs font-semibold flex items-center justify-center gap-1.5"
+          >
+            {copiedObsGfx ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+            {copiedObsGfx ? 'Copied 60fps OBS GFX URL' : 'Copy 60fps OBS GFX URL'}
+          </SatinButton>
+        </div>
 
         <div className="flex gap-2">
           {renderPrimaryActions()}

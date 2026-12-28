@@ -691,14 +691,16 @@ describe('H-27: RFID Hand Authorization (hand.player_seat_map) & Mucked Hole-Car
       else process.env.GODMODE_API_KEY = prevKey;
     }
 
-    // Active venue supervisor sees full unredacted hand record
+    // Active venue supervisor sees full unredacted hand record on shown_cards / supervisor_seat_cards while player_cards stays Array<string>
     const supRes = await call(handByIdHandler, {
       method: 'GET',
       query: { handId: HAND_ID },
       headers: await staffHeader(harness.db.tables.commander_staff[0]),
     });
     expect(supRes.statusCode).toBe(200);
-    expect(supRes.body.data.hand.player_cards['2']).toEqual(['Qc', 'Qd']);
+    expect(Array.isArray(supRes.body.data.hand.player_cards)).toBe(true);
+    expect(supRes.body.data.hand.shown_cards['2']).toEqual(['Qc', 'Qd']);
+    expect(supRes.body.data.hand.supervisor_seat_cards['2']).toEqual(['Qc', 'Qd']);
   });
 });
 

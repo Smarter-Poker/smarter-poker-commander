@@ -4,7 +4,7 @@
  * page keeps the state and the handlers and passes them in `ctx`; nothing in
  * the tab's behaviour changed.
  */
-import { Award, Camera, Loader2, Printer, Trophy, CheckCircle, DollarSign, Video } from 'lucide-react';
+import { Award, Camera, Loader2, Printer, Trophy, CheckCircle, DollarSign, Video, ShieldCheck } from 'lucide-react';
 import { buildNvrClipJumpUrl } from '../../../../lib/commander/surveillanceBookmark';
 import LoadError from '../../shared/LoadError';
 import { SatinButton } from '../../shared/Satin';
@@ -16,7 +16,7 @@ import { makeIdempotencyKey, printPromoPayoutSlip } from '../../../../lib/comman
 import { reasonFor } from '../../../../lib/commander/promotionRoles';
 import { extractError, formatHandRankLabel } from './promotionsShared';
 
-function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, nvrCameraMap, renderPromoCameraLink, busy = false, canPay = true, canVerify = true }) {
+function HighHandCard({ highHand, onVerify, onDualVerify, onPay, onPreviewPhoto, nvrCameraMap, renderPromoCameraLink, busy = false, canPay = true, canVerify = true }) {
   const rankLabel = formatHandRankLabel(highHand.hand_rank);
   const description = highHand.hand_description || highHand.notes || rankLabel;
   const eventUtc = highHand.paid_at || highHand.verified_at || highHand.created_at || null;
@@ -164,6 +164,26 @@ function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, nvrCameraMap,
                 Open Camera (T-30s)
               </a>
             )}
+        {highHand.dual_verified_at ? (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1054AE]/20 border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-semibold">
+            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+            Dual-Verified
+          </span>
+        ) : String(highHand.status || '') !== 'rejected' && onDualVerify ? (
+          <SatinButton
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="dual-verify-jackpot-btn"
+            disabled={busy || !canVerify}
+            title={canVerify ? undefined : reasonFor('highhand.verify')}
+            onClick={() => onDualVerify(highHand)}
+            className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+            Dual-Verify &amp; Celebrate On TVs
+          </SatinButton>
+        ) : null}
       </div>
     </div>
   );
@@ -172,7 +192,7 @@ function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, nvrCameraMap,
 export default function HighHandsTab({ ctx }) {
   const {
     canPayHighHand, canPayPromotions, canVerifyHighHand = true, currentHighHand, fetchHighHands,
-    handlePayHighHand, handleVerifyHighHand, highHandBusyId, highHandPromo, highHands, highHandsError,
+    handleDualVerifyHighHand, handlePayHighHand, handleVerifyHighHand, highHandBusyId, highHandPromo, highHands, highHandsError,
     loading, nvrCameraMap, onPreviewPhoto, renderPromoCameraLink, setShowHighHandModal, setToast, venueId,
   } = ctx;
   const resolvedCanPayHighHand = canPayHighHand !== undefined ? canPayHighHand : canPayPromotions;
@@ -264,6 +284,7 @@ export default function HighHandsTab({ ctx }) {
                 key={hh.id}
                 highHand={hh}
                 onVerify={handleVerifyHighHand}
+                onDualVerify={handleDualVerifyHighHand}
                 onPay={handlePayHighHand}
                 onPreviewPhoto={onPreviewPhoto}
                 nvrCameraMap={nvrCameraMap}

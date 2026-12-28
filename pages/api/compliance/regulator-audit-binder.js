@@ -16,7 +16,7 @@
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
-import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -38,7 +38,6 @@ import { evaluateMemberExclusionRecord } from '../../../src/lib/commander/selfEx
 import { tournamentMoney } from '../../../src/lib/commander/tournamentMoney';
 
 export const REGULATOR_BINDER_SCHEMA = 'commander.regulator_audit_binder.v1';
-const BINDER_AUTHORIZED_ROLES = ['owner', 'manager'];
 
 let _supabase = null;
 function getSupabase() {
@@ -135,7 +134,7 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
-    if (denyUnlessRole(res, staff, BINDER_AUTHORIZED_ROLES, 'Regulator Inspection Binder')) return;
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Regulator Inspection Binder')) return;
 
     const rawVenueId = req.query?.venue_id ?? staff.venue_id;
     const venueId = Number(rawVenueId);

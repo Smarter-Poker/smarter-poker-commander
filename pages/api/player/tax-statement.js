@@ -212,6 +212,49 @@ export function buildTaxStatementCsv(statement) {
     ]);
   }
 
+  const promoYtd = statement.promo_1099_misc_ytd;
+  if (promoYtd && typeof promoYtd === 'object') {
+    const venueNameLookup = new Map(
+      (statement.venues || []).map((v) => [Number(v.venue_id), v.venue_name || `Venue #${v.venue_id}`])
+    );
+    const promoVenues = Array.isArray(promoYtd.venues) ? promoYtd.venues : [];
+    for (const pv of promoVenues) {
+      const pvVenueId = Number(pv.venue_id);
+      const pvStatus = pv.requires_1099_misc
+        ? (pv.tin_on_file ? '1099-MISC Reportable (W-9 On File)' : '1099-MISC Reportable (W-9 Required)')
+        : 'Below $600 Threshold';
+      rows.push([
+        'PROMO_1099_MISC_YTD',
+        pv.venue_id,
+        pv.venue_name || venueNameLookup.get(pvVenueId) || `Venue #${pv.venue_id}`,
+        pvStatus,
+        1,
+        0,
+        Number(centsToFixedUsd(pv.ytd_cents)),
+        Number(centsToFixedUsd(pv.ytd_cents)),
+        0,
+        0,
+        statement.verify_code,
+      ]);
+    }
+    const summaryStatus = promoYtd.requires_tin
+      ? (promoYtd.tin_on_file ? '1099-MISC Reportable (W-9 On File)' : '1099-MISC Reportable (W-9 Required)')
+      : 'Below $600 Threshold';
+    rows.push([
+      'PROMO_1099_MISC_YTD',
+      'ALL',
+      `IRS 1099-MISC Promotional Winnings YTD (${statement.year})`,
+      summaryStatus,
+      promoVenues.length,
+      0,
+      Number(centsToFixedUsd(promoYtd.total_cents)),
+      Number(centsToFixedUsd(promoYtd.total_cents)),
+      0,
+      0,
+      statement.verify_code,
+    ]);
+  }
+
   rows.push([
     'GRAND_TOTAL_CERTIFIED',
     'ALL',

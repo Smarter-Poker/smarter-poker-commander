@@ -52,8 +52,9 @@ export default async function handler(req, res) {
       const { status } = req.query;
 
       // Get waitlist groups where user is a member
-      // Note: no FK constraint exists from group_members→groups, so we use two queries
-      const { data: memberships, error } = await getSupabase()
+      // Note: no FK constraint exists from group_members->groups, so we use two queries
+      const EXCLUDED_MEMBER_STATUSES = new Set(['removed', 'declined', 'left']);
+      const { data: rawMemberships, error } = await getSupabase()
         .from('commander_waitlist_group_members')
         .select('id, player_id, group_id, is_leader, member_status, joined_at')
         .eq('player_id', user.id)
@@ -62,8 +63,12 @@ export default async function handler(req, res) {
 
       if (error) throw error;
 
-      // Fetch group details for each membership
-      const groupIds = [...new Set((memberships || []).map(m => m.group_id).filter(Boolean))];
+      const memberships = (rawMemberships || []).filter(
+        (m) => !EXCLUDED_MEMBER_STATUSES.has(String(m?.member_status || 'active').trim().toLowerCase())
+      );
+
+      // Fetch group details for each active/invited membership
+      const groupIds = [...new Set(memberships.map(m => m.group_id).filter(Boolean))];
 
       let groupsMap = {};
       const memberCountsByGroup = {};
@@ -76,7 +81,7 @@ export default async function handler(req, res) {
             .limit(100),
           getSupabase()
             .from('commander_waitlist_group_members')
-            .select('group_id')
+            .select('group_id, member_status')
             .in('group_id', groupIds),
         ]);
         if (groupsErr) {
@@ -87,7 +92,8 @@ export default async function handler(req, res) {
           console.warn('[squads/my] group members count warning:', gmErr.message || gmErr);
         }
         for (const gm of allGroupMembers || []) {
-          if (gm?.group_id) {
+          const gmStatus = String(gm?.member_status || 'active').trim().toLowerCase();
+          if (gm?.group_id && !EXCLUDED_MEMBER_STATUSES.has(gmStatus) && gmStatus !== 'invited') {
             memberCountsByGroup[gm.group_id] = (memberCountsByGroup[gm.group_id] || 0) + 1;
           }
         }
@@ -131,8 +137,9 @@ export default async function handler(req, res) {
       const ACTIVE_SQUAD_STATUSES = new Set(['forming', 'waiting', 'called']);
       const activeSquads = [];
       const completedSquads = [];
+      const invitations = [];
 
-      memberships?.forEach(m => {
+      memberships.forEach(m => {
         const g = groupsMap[m.group_id];
         if (!g) return;
         if (status && String(g.status || '').toLowerCase() !== String(status).toLowerCase()) {
@@ -140,6 +147,8 @@ export default async function handler(req, res) {
         }
 
         const isLeader = String(g.leader_id) === String(user.id) || Boolean(m.is_leader);
+        const memberStatus = String(m.member_status || 'active').trim().toLowerCase();
+        const isGroupActive = ACTIVE_SQUAD_STATUSES.has(String(g.status || '').toLowerCase());
         const squad = {
           id: g.id,
           name: g.name || null,
@@ -149,7 +158,9 @@ export default async function handler(req, res) {
           group_status: g.group_status || g.status,
           squad_status: g.status,
           leader_id: g.leader_id,
+          leader_name: g.profiles?.display_name || null,
           is_leader: isLeader,
+          member_status: memberStatus,
           ...(isLeader && g.invite_code ? { invite_code: g.invite_code } : {}),
           member_count: memberCountsByGroup[g.id] || 1,
           venue_id: g.venue_id,
@@ -160,7 +171,17 @@ export default async function handler(req, res) {
           created_at: g.created_at,
         };
 
-        if (ACTIVE_SQUAD_STATUSES.has(String(g.status || '').toLowerCase())) {
+        if (memberStatus === 'invited') {
+          if (isGroupActive) {
+            invitations.push({
+              ...squad,
+              member_status: 'invited',
+            });
+          }
+          return;
+        }
+
+        if (isGroupActive) {
           activeSquads.push(squad);
         } else {
           completedSquads.push(squad);
@@ -172,7 +193,8 @@ export default async function handler(req, res) {
         data: {
           squads: activeSquads,
           completed: completedSquads,
-          total: memberships?.length || 0
+          invitations,
+          total: activeSquads.length + completedSquads.length
         }
       });
     } catch (error) {

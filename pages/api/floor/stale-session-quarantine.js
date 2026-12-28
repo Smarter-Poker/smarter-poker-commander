@@ -16,6 +16,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { fireServerVenuePulse } from '../../../src/lib/commander/venueRealtimePulse';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 
 const DEFAULT_MAX_HOURS = 18;
 const MIN_MAX_HOURS = 6;
@@ -126,6 +127,37 @@ export default async function handler(req, res) {
     const staleSessionsCount = Math.max(0, Number(payload.stale_time_sessions_count) || 0);
 
     if (!isDryRun) {
+      const quarantineMoves = [];
+      const seenVacatedKeys = new Set();
+      for (const item of [
+        ...(Array.isArray(payload.stale_seats) ? payload.stale_seats : []),
+        ...(Array.isArray(payload.stale_time_sessions) ? payload.stale_time_sessions : []),
+      ]) {
+        const tNum = Number(item?.table_number);
+        if (!Number.isInteger(tNum) || tNum <= 0) continue;
+        const sRaw = Number(item?.seat_number);
+        const sNum = Number.isInteger(sRaw) && sRaw > 0 ? sRaw : null;
+        const dedupeKey = `${tNum}:${sNum ?? 'all'}:${item?.player_id || item?.member_id || ''}`;
+        if (seenVacatedKeys.has(dedupeKey)) continue;
+        seenVacatedKeys.add(dedupeKey);
+        quarantineMoves.push({
+          fromTableNumber: tNum,
+          fromSeatNumber: sNum,
+          toTableNumber: null,
+          toSeatNumber: null,
+          playerId: item?.player_id || null,
+          memberId: item?.member_id || null,
+          playerName: item?.player_name || null,
+        });
+      }
+      if (quarantineMoves.length > 0) {
+        await rerouteOpenServiceRequestsOnSeatMove(sb, {
+          venueId,
+          moves: quarantineMoves,
+          reason: 'stale_session_quarantine',
+        });
+      }
+
       await recordStaffAction({
         staff: { ...actorStaff, venue_id: venueId },
         req,

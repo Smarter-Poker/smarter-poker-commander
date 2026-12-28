@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * How Stripe's word about a room's plan is written into
  * commander_subscriptions. One place, used by the billing page (after
@@ -120,6 +121,7 @@ export async function applySubscription(sb, venueId, sub, extra = {}) {
 export async function applyInvoice(sb, venueId, invoice, type) {
   const id = Number(venueId);
   if (!Number.isInteger(id) || id <= 0 || !invoice) return { ok: false, error: 'No Room On This Invoice' };
+  /** @type {Record<string, any>} */
   let patch;
   if (type === 'invoice.payment_succeeded' || type === 'invoice.paid') {
     patch = {

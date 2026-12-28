@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, Loader2, ShieldAlert, ShieldCheck } from 'lucide-react';
-import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
+import { AlertTriangle, CheckCircle2, Download, FileCheck2, FileSpreadsheet, Loader2, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
+import { apiData, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
 import { buildVenue1099MiscCsv } from '../../../lib/commander/promo1099MiscCsv';
 
 function formatUsd(val) {
@@ -17,16 +17,110 @@ export default function Promo1099MiscPanel({
   payerEin = '',
   search = '',
   onToast,
+  onRecorded,
 }) {
   const [scope, setScope] = useState('reportable');
   const [exportingCsv, setExportingCsv] = useState(false);
+  const [recordedTins, setRecordedTins] = useState({});
+  const [activeRecipient, setActiveRecipient] = useState(null);
+  const [tinInput, setTinInput] = useState('');
+  const [savingTin, setSavingTin] = useState(false);
+  const [tinError, setTinError] = useState('');
 
   const safeReport = asObject(report);
-  const allRecipients = asArray(safeReport.recipients);
+  const allRecipients = useMemo(
+    () =>
+      asArray(safeReport.recipients).map((rec) => {
+        const localTin = rec?.recipient_key ? recordedTins[rec.recipient_key] : null;
+        if (!localTin) return rec;
+        return {
+          ...rec,
+          tin_on_file: true,
+          tin_verification_status: 'verified_v1_encrypted',
+          tin_last4: localTin.tin_last4 || rec.tin_last4 || null,
+        };
+      }),
+    [safeReport.recipients, recordedTins],
+  );
   const reportableCount = asNumber(safeReport.reportable_count, 0);
-  const missingW9Count = asNumber(safeReport.missing_w9_count, 0);
+  const missingW9Count = useMemo(() => {
+    if (allRecipients.length > 0) {
+      return allRecipients.filter((r) => Boolean(r?.requires_1099_misc) && !r?.tin_on_file).length;
+    }
+    return asNumber(safeReport.missing_w9_count, 0);
+  }, [allRecipients, safeReport.missing_w9_count]);
   const rgRedactedCount = asNumber(safeReport.rg_redacted_count, 0);
   const totalReportableUsd = asNumber(safeReport.total_reportable_usd, 0);
+
+  const openRecordW9Dialog = (rec) => {
+    setActiveRecipient(rec);
+    setTinInput('');
+    setTinError('');
+    setSavingTin(false);
+  };
+
+  const closeRecordW9Dialog = () => {
+    if (savingTin) return;
+    setActiveRecipient(null);
+    setTinInput('');
+    setTinError('');
+  };
+
+  const handleSaveRecipientW9 = async (e) => {
+    e.preventDefault();
+    if (!activeRecipient || savingTin) return;
+    const digits = String(tinInput || '').replace(/\D+/g, '').slice(0, 9);
+    if (digits.length !== 9 || digits === '000000000') {
+      setTinError('Enter A Valid 9-Digit W-9 SSN, ITIN, Or EIN');
+      return;
+    }
+    setSavingTin(true);
+    setTinError('');
+    try {
+      const targetYear = Number(year) || new Date().getFullYear();
+      const res = await commanderFetch('/api/commander/tax/w9-tin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          year: targetYear,
+          member_id: activeRecipient.member_id || null,
+          player_id: activeRecipient.player_id || null,
+          player_name: activeRecipient.player_name || 'Member',
+          w9_tin: digits,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        const msg = typeof json?.error === 'string'
+          ? json.error
+          : (json?.error?.message || 'Could Not Save Encrypted W-9 Taxpayer ID');
+        setTinError(msg);
+        return;
+      }
+      const d = apiData(json);
+      const last4 = d?.tin_last4 || digits.slice(-4);
+      setRecordedTins((prev) => ({
+        ...prev,
+        [activeRecipient.recipient_key]: { tin_last4: last4 },
+      }));
+      if (typeof onToast === 'function') {
+        onToast({
+          type: 'success',
+          msg: `Encrypted W-9 Recorded For ${activeRecipient.player_name} (***-**-${last4})`,
+        });
+      }
+      if (typeof onRecorded === 'function') {
+        onRecorded(d);
+      }
+      setActiveRecipient(null);
+      setTinInput('');
+    } catch {
+      setTinError('Network Error Saving Encrypted W-9 Taxpayer ID');
+    } finally {
+      setSavingTin(false);
+    }
+  };
 
   const visibleRecipients = useMemo(() => {
     const q = String(search || '').trim().toLowerCase();
@@ -207,13 +301,28 @@ export default function Promo1099MiscPanel({
                         Verified v1: Encrypted{rec.tin_last4 ? ` (***-**-${rec.tin_last4})` : ''}
                       </span>
                     ) : (
-                      <span
-                        data-testid="w9-status-missing"
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444] text-[#EF4444] font-bold"
-                      >
-                        <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-                        Missing W-9
-                      </span>
+                      <>
+                        <span
+                          data-testid="w9-status-missing"
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444] text-[#EF4444] font-bold"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                          Missing W-9
+                        </span>
+                        {(rec.member_id || rec.player_id) && (
+                          <SatinButton
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            data-testid="record-w9-tin-btn"
+                            onClick={() => openRecordW9Dialog(rec)}
+                            className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
+                          >
+                            <FileCheck2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            Record W-9 TIN
+                          </SatinButton>
+                        )}
+                      </>
                     )}
                     {rec.rg_self_excluded && (
                       <span
@@ -270,6 +379,105 @@ export default function Promo1099MiscPanel({
             );
           })}
         </div>
+      )}
+
+      {activeRecipient && (
+        <SatinDialog
+          id="promo-1099-record-w9-tin"
+          open={Boolean(activeRecipient)}
+          onDismiss={savingTin ? undefined : closeRecordW9Dialog}
+          labelledBy="promo-1099-record-w9-title"
+          sheetClassName="w-full max-w-md p-5 space-y-4"
+        >
+          <div className="flex items-start justify-between gap-3 border-b border-[#2A4560] pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-[#1054AE]/20 border border-[#0C55C0] flex items-center justify-center shrink-0">
+                <FileCheck2 className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
+              </div>
+              <div>
+                <h3 id="promo-1099-record-w9-title" className="text-base font-bold text-[#F2F7FF]">
+                  Record Encrypted Form W-9 TIN
+                </h3>
+                <p className="text-xs text-[#BDD0E2]">
+                  {`${activeRecipient.player_name} (${formatUsd(activeRecipient.ytd_usd)} YTD)`}
+                </p>
+              </div>
+            </div>
+            <SatinButton
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={closeRecordW9Dialog}
+              disabled={savingTin}
+              aria-label="Close Record W-9 Dialog"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center"
+            >
+              <X className="w-5 h-5" aria-hidden="true" />
+            </SatinButton>
+          </div>
+
+          <p className="text-xs text-[#BDD0E2]">
+            Enter The Verified 9-Digit SSN, ITIN, Or EIN From The Signed Form W-9. Encrypted Server-Side With AES-256-GCM (v1:) For Year-End IRS FIRE Export.
+          </p>
+
+          {tinError && (
+            <div
+              role="alert"
+              data-testid="promo-1099-record-w9-error"
+              className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs font-semibold text-[#FCA5A5] flex items-center gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{tinError}</span>
+            </div>
+          )}
+
+          <form className="space-y-4" onSubmit={handleSaveRecipientW9}>
+            <div>
+              <label htmlFor="promo-1099-w9-digits" className="block text-xs font-semibold text-[#BDD0E2] mb-1.5">
+                9-Digit Taxpayer Identification Number
+              </label>
+              <input
+                id="promo-1099-w9-digits"
+                data-testid="promo-1099-w9-digits"
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={11}
+                value={tinInput}
+                onChange={(e) => setTinInput(e.target.value.replace(/\D+/g, '').slice(0, 9))}
+                placeholder="Enter 9-Digit SSN Or EIN"
+                autoFocus
+                className="cmd-input w-full min-h-[44px] px-3 text-center tracking-[0.25em] text-base font-mono"
+              />
+            </div>
+
+            <div className="flex gap-3">
+              <SatinButton
+                type="button"
+                variant="secondary"
+                onClick={closeRecordW9Dialog}
+                disabled={savingTin}
+                className="flex-1 min-h-[44px] text-sm font-semibold"
+              >
+                Cancel
+              </SatinButton>
+              <SatinButton
+                type="submit"
+                variant="primary"
+                disabled={savingTin || tinInput.replace(/\D+/g, '').length !== 9}
+                data-testid="promo-1099-w9-save-btn"
+                className="flex-1 min-h-[44px] text-sm font-bold flex items-center justify-center gap-2"
+              >
+                {savingTin ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <FileCheck2 className="w-4 h-4" aria-hidden="true" />
+                )}
+                Save Encrypted W-9
+              </SatinButton>
+            </div>
+          </form>
+        </SatinDialog>
       )}
     </SatinPanel>
   );

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Audit category contract.
  *

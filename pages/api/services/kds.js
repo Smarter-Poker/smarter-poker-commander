@@ -17,6 +17,10 @@ import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { fireServerVenuePulse } from '../../../src/lib/commander/venueRealtimePulse';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import {
+  extractServiceRequestRerouteBadge,
+  formatServiceRerouteLabel,
+} from '../../../src/lib/commander/serviceRequestReroute';
 
 export const KDS_STAGE_ORDER = ['queued', 'preparing', 'dispatched', 'delivered'];
 const NEXT_KDS_STAGE = {
@@ -129,22 +133,54 @@ async function handleGet(req, res, staff) {
     return true;
   });
 
-  // Cross-reference live patron seats in commander_table_seats by member_id = player_id (or player_id)
+  // Cross-reference live patron seats in commander_table_seats, bridging commander_members.user_id -> member_id
   const playerIds = [
     ...new Set(
       activeRows
-        .map((r) => (r.player_id ? String(r.player_id).trim() : ''))
+        .map((r) => {
+          const uid = r.player_id ?? r.details?.player_id;
+          return uid ? String(uid).trim() : '';
+        })
+        .filter(Boolean)
+    ),
+  ];
+  const explicitMemberIds = [
+    ...new Set(
+      activeRows
+        .map((r) => (r.details?.member_id ? String(r.details.member_id).trim() : ''))
         .filter(Boolean)
     ),
   ];
 
-  const liveSeatByPatronId = new Map();
+  const memberIdByUserId = new Map();
   if (playerIds.length > 0) {
+    try {
+      const { data: memberRows, error: memberErr } = await sb
+        .from('commander_members')
+        .select('id, user_id')
+        .eq('venue_id', venueId)
+        .in('user_id', playerIds)
+        .limit(250);
+      if (!memberErr && Array.isArray(memberRows)) {
+        for (const m of memberRows) {
+          if (m?.user_id && m?.id) {
+            memberIdByUserId.set(String(m.user_id).trim(), String(m.id).trim());
+          }
+        }
+      }
+    } catch {
+      // Non-fatal in lightweight test mocks without commander_members
+    }
+  }
+
+  const liveSeatByPatronId = new Map();
+  if (playerIds.length > 0 || explicitMemberIds.length > 0) {
     try {
       const { data: seatRows, error: seatErr } = await sb
         .from('commander_table_seats')
         .select('venue_id, member_id, player_name, table_number, seat_number, status')
-        .eq('venue_id', venueId);
+        .eq('venue_id', venueId)
+        .limit(500);
       if (!seatErr && Array.isArray(seatRows)) {
         for (const s of seatRows) {
           if (!s || s.table_number == null) continue;
@@ -160,14 +196,37 @@ async function handleGet(req, res, staff) {
 
   const enriched = [];
   for (const row of activeRows) {
-    const patronKey = row.player_id ? String(row.player_id).trim() : '';
-    const liveSeat = patronKey ? liveSeatByPatronId.get(patronKey) : null;
+    const details =
+      row.details && typeof row.details === 'object' && !Array.isArray(row.details)
+        ? row.details
+        : {};
+    const isUnseated = Boolean(details.unseated);
+    const rawTable = isUnseated ? null : (row.table_number ?? details.table_number ?? null);
+    const rawSeat = isUnseated ? null : (row.seat_number ?? details.seat_number ?? null);
 
-    let effectiveTable = row.table_number != null ? Number(row.table_number) : null;
-    let effectiveSeat = row.seat_number != null ? Number(row.seat_number) : null;
-    let reroutedFromTable = row.rerouted_from_table != null ? Number(row.rerouted_from_table) : null;
-    let reroutedAt = row.rerouted_at || null;
+    let effectiveTable = rawTable != null && Number(rawTable) > 0 ? Number(rawTable) : null;
+    let effectiveSeat = rawSeat != null && Number(rawSeat) > 0 ? Number(rawSeat) : null;
+    let reroutedFromTable =
+      row.rerouted_from_table != null
+        ? Number(row.rerouted_from_table)
+        : (details.previous_table_number != null
+            ? Number(details.previous_table_number)
+            : (details.last_table_number != null ? Number(details.last_table_number) : null));
+    let reroutedAt = row.rerouted_at || details.rerouted_at || null;
     let wasAutoReroutedNow = false;
+    let autoRerouteLabel = null;
+
+    const patronUserId = row.player_id
+      ? String(row.player_id).trim()
+      : (details.player_id ? String(details.player_id).trim() : '');
+    const bridgedMemberId =
+      (details.member_id ? String(details.member_id).trim() : '')
+      || (patronUserId ? memberIdByUserId.get(patronUserId) || '' : '');
+    const liveSeat = !isUnseated
+      ? ((bridgedMemberId ? liveSeatByPatronId.get(bridgedMemberId) : null)
+          || (patronUserId ? liveSeatByPatronId.get(patronUserId) : null)
+          || null)
+      : null;
 
     if (liveSeat && Number(liveSeat.table_number) > 0) {
       const liveTableNum = Number(liveSeat.table_number);
@@ -176,9 +235,17 @@ async function handleGet(req, res, staff) {
       const movedSeat = effectiveTable !== null && liveTableNum === effectiveTable && effectiveSeat !== null && liveSeatNum !== effectiveSeat;
 
       if (movedTable || movedSeat) {
+        const prevTableForLabel = effectiveTable;
+        const prevSeatForLabel = effectiveSeat;
         if (movedTable && reroutedFromTable === null) {
           reroutedFromTable = effectiveTable;
         }
+        autoRerouteLabel = formatServiceRerouteLabel({
+          fromTableNumber: prevTableForLabel,
+          fromSeatNumber: prevSeatForLabel,
+          toTableNumber: liveTableNum,
+          toSeatNumber: liveSeatNum,
+        });
         effectiveTable = liveTableNum;
         effectiveSeat = liveSeatNum;
         reroutedAt = nowIso;
@@ -197,6 +264,14 @@ async function handleGet(req, res, staff) {
             table_number: effectiveTable,
             seat_number: effectiveSeat,
             rerouted_at: reroutedAt,
+            details: {
+              ...details,
+              table_number: effectiveTable,
+              seat_number: effectiveSeat,
+              rerouted: true,
+              reroute_label: autoRerouteLabel,
+              rerouted_at: reroutedAt,
+            },
             ...(reroutedFromTable !== null ? { rerouted_from_table: reroutedFromTable } : {}),
           })
           .eq('id', row.id)
@@ -213,8 +288,19 @@ async function handleGet(req, res, staff) {
     const ageMinutes = Math.max(0, Math.floor((nowMs - createdMs) / 60000));
     const sla = classifyKdsSlaBadge(ageMinutes);
     const kdsStage = normalizeKdsStage(row.kds_status, row.status);
+    const rerouteLabel = wasAutoReroutedNow
+      ? autoRerouteLabel
+      : extractServiceRequestRerouteBadge({
+          ...row,
+          table_number: effectiveTable,
+          seat_number: effectiveSeat,
+          rerouted_from_table: reroutedFromTable,
+        });
     const isRerouted = Boolean(
-      wasAutoReroutedNow
+      rerouteLabel
+      || wasAutoReroutedNow
+      || isUnseated
+      || details.rerouted === true
       || (reroutedFromTable !== null && effectiveTable !== null && reroutedFromTable !== effectiveTable)
     );
 
@@ -223,7 +309,9 @@ async function handleGet(req, res, staff) {
       kds_status: kdsStage,
       effective_table_number: effectiveTable,
       effective_seat_number: effectiveSeat,
+      unseated: isUnseated,
       rerouted: isRerouted,
+      reroute_label: rerouteLabel || null,
       rerouted_from_table: reroutedFromTable,
       rerouted_at: reroutedAt,
       age_minutes: ageMinutes,
@@ -348,6 +436,9 @@ async function handlePatch(req, res, staff) {
     });
   }
 
+  const auditTable = existing.details?.unseated ? null : (existing.table_number ?? existing.details?.table_number ?? null);
+  const auditSeat = existing.details?.unseated ? null : (existing.seat_number ?? existing.details?.seat_number ?? null);
+
   await recordStaffAction({
     staff,
     req,
@@ -356,9 +447,9 @@ async function handlePatch(req, res, staff) {
     targetType: 'commander_service_requests',
     targetId: existing.id,
     targetName: `${String(existing.request_type || 'service').toUpperCase()} Ticket`,
-    tableNumber: existing.table_number ?? null,
+    tableNumber: auditTable,
     message: `Advanced KDS Ticket To ${requestedStage}`,
-    detail: `Table ${existing.table_number || 'Unassigned'} Seat ${existing.seat_number || 'Unassigned'}`,
+    detail: `Table ${auditTable || 'Unassigned'} Seat ${auditSeat || 'Unassigned'}`,
   });
 
   fireServerVenuePulse(existing.venue_id, ['services', 'tables']);

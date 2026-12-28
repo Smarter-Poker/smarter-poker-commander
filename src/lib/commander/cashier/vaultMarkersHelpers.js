@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Cage Vault & VIP Marker Validation, Sanitization & Exclusion Helpers
  * Extracted from `pages/api/cashier/vault-markers.js` (Phase 3 decomposition).

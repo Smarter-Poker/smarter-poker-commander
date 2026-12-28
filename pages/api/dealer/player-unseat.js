@@ -35,6 +35,7 @@ import { resolveEffectiveSeatRateAndComps } from '../../../src/lib/commander/yie
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { denyIfTrainingOnlyStaff, loadAndDenyIfTrainingOnly } from '../../../src/lib/commander/trainingCertificationGate';
 import { computeShorthandedRates, extractVenueShorthandedConfig } from '../../../src/lib/commander/shorthandedRules';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 
 const SYNTHETIC_SEAT_ID_RE = /^seat-(\d+)-(\d+)$/i;
 const SYNTHETIC_TOURNAMENT_ID_RE = /^tournament-/i;
@@ -187,6 +188,19 @@ export default async function handler(req, res) {
                               seatNumber: seatRow.seat_number,
                               memberId: seatRow.member_id,
                           }), 'dealer/player-unseat:commander_seats.update', { venueId: resolvedVenueId });
+
+                          await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+                              venueId: resolvedVenueId,
+                              moves: [{
+                                  fromTableNumber: seatRow.table_number,
+                                  fromSeatNumber: seatRow.seat_number,
+                                  toTableNumber: null,
+                                  toSeatNumber: null,
+                                  memberId: seatRow.member_id || null,
+                                  playerName: seatRow.player_name || null,
+                              }],
+                              reason: 'dealer_player_unseat',
+                          });
 
                           broadcastTableSync({
                               venueId: resolvedVenueId,
@@ -475,6 +489,22 @@ export default async function handler(req, res) {
                   stakes: body.stakes || '',
                   departedChipsCents,
                   tableNumber: session.table_number,
+              });
+          }
+
+          if (session.table_number != null) {
+              await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+                  venueId: session.venue_id,
+                  moves: [{
+                      fromTableNumber: session.table_number,
+                      fromSeatNumber: session.seat_number ?? null,
+                      toTableNumber: null,
+                      toSeatNumber: null,
+                      playerId: session.player_id || null,
+                      memberId: session.member_id || null,
+                      playerName: session.player_name || null,
+                  }],
+                  reason: 'dealer_player_unseat',
               });
           }
 

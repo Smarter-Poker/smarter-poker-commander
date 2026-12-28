@@ -335,7 +335,9 @@ export default function CommanderLanding() {
         </nav>
 
         {/* The marketing, sign-in, and SSO routes share the same branded entry. */}
+        <main>
         <CommanderEntryShell
+          asMain={false}
           variant="marketing"
           description="Digital Waitlists, Tournament Clocks, Player Comps, And Analytics. Everything You Need To Run A Modern Poker Room."
           footer={false}
@@ -489,6 +491,7 @@ export default function CommanderLanding() {
             )}
           </div>
         </section>
+        </main>
 
         {/* Footer (P0 #1: valid external links to https://smarter.poker/terms) */}
         <footer className="py-12 px-4 bg-[#070D1A] text-[#BDD0E2] border-t border-[#445E77]/40">

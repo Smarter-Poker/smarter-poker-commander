@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Cage Vault, Drop-Box Reconciliation & Player Marker Mutation Builders
  * Extracted from `pages/api/cashier/vault-markers.js` (Phase 3 decomposition).
@@ -213,7 +214,7 @@ export async function buildReconcileDropMutation({
   const rawTable = body.table_number ?? body.tableNumber;
   const parsedTable =
     rawTable !== undefined && rawTable !== null && String(rawTable).trim() !== ''
-      ? parseInt(rawTable, 10)
+      ? parseInt(String(rawTable), 10)
       : null;
   const cleanShift = typeof body.shift_label === 'string'
     ? body.shift_label.trim().slice(0, 60)
@@ -226,7 +227,7 @@ export async function buildReconcileDropMutation({
     id: recordId,
     venue_id,
     business_date: businessDate,
-    table_number: Number.isFinite(parsedTable) && parsedTable > 0 ? parsedTable : null,
+    table_number: parsedTable !== null && Number.isFinite(parsedTable) && parsedTable > 0 ? parsedTable : null,
     shift_label: cleanShift || 'Main Shift',
     expected_table_drop_usd: calc.expectedTableDropUsd,
     counted_drop_usd: calc.countedDropUsd,

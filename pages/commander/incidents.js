@@ -22,6 +22,7 @@ import useDebounce from '../../src/hooks/useDebounce';
 import useClientNow from '../../src/hooks/useClientNow';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { hasRole, INCIDENT_ROLES } from '../../src/lib/commander/roleGuard';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import {
@@ -110,7 +111,7 @@ function IncidentCard({ incident, now, onClick, nvrCameraMap }) {
   const sev = SEVERITY_LEVELS.find((s) => s.value === incident.severity) || SEVERITY_LEVELS[1];
   const typeInfo = INCIDENT_TYPES.find((t) => t.value === incident.incident_type) || INCIDENT_TYPES[INCIDENT_TYPES.length - 1];
   const elapsed = formatElapsed(incident.created_at, now);
-  const cameraClipUrl = resolveIncidentNvrBookmarkUrl(nvrCameraMap, incident);
+  const cameraClipUrl = incident.nvr_bookmark_url || resolveIncidentNvrBookmarkUrl(nvrCameraMap, incident);
 
   return (
     <div className="space-y-1.5">
@@ -173,6 +174,44 @@ function IncidentCard({ incident, now, onClick, nvrCameraMap }) {
               gap: 4,
             }}>
               <Flag size={12} /> Follow-Up
+            </span>
+          )}
+          {incident.is_group_bolo && (
+            <span
+              data-testid="incident-group-bolo-badge"
+              style={{
+                background: '#EF444422',
+                color: '#FCA5A5',
+                border: '1px solid #EF444466',
+                padding: '2px 8px',
+                borderRadius: 6,
+                fontSize: 12,
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <ShieldAlert size={12} /> Corporate Group BOLO
+            </span>
+          )}
+          {incident.nvr_bookmark_url && (
+            <span
+              data-testid="incident-nvr-bookmark-badge"
+              style={{
+                background: '#0C55C025',
+                color: '#F2F7FF',
+                border: '1px solid #1054AE66',
+                padding: '2px 8px',
+                borderRadius: 6,
+                fontSize: 12,
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <Video size={12} /> NVR Bookmark
             </span>
           )}
         </div>
@@ -644,13 +683,25 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, scannedPlaye
   );
 }
 
-function IncidentDetailModal({ incident, venueName, nvrCameraMap, onResolve, onReopen, onEdit, onBanPlayer, onClose }) {
+function IncidentDetailModal({
+  incident,
+  venueName,
+  nvrCameraMap,
+  canPromoteBolo = false,
+  promotingBolo = false,
+  onPromoteBolo,
+  onResolve,
+  onReopen,
+  onEdit,
+  onBanPlayer,
+  onClose,
+}) {
   const [resolution, setResolution] = useState('');
   const [actionTaken, setActionTaken] = useState(incident.action_taken || '');
   const [followUpRequired, setFollowUpRequired] = useState(Boolean(incident.follow_up_required));
   const [loading, setLoading] = useState(false);
   const [showRulebook, setShowRulebook] = useState(false);
-  const detailCameraClipUrl = resolveIncidentNvrBookmarkUrl(nvrCameraMap, incident);
+  const detailCameraClipUrl = incident.nvr_bookmark_url || resolveIncidentNvrBookmarkUrl(nvrCameraMap, incident);
 
   const sev = SEVERITY_LEVELS.find((s) => s.value === incident.severity) || SEVERITY_LEVELS[1];
   const typeInfo = INCIDENT_TYPES.find((t) => t.value === incident.incident_type) || INCIDENT_TYPES[5];
@@ -802,6 +853,22 @@ function IncidentDetailModal({ incident, venueName, nvrCameraMap, onResolve, onR
                 <Flag size={12} /> Follow-Up Needed
               </span>
             )}
+            {incident.is_group_bolo && (
+              <span
+                data-testid="incident-detail-group-bolo-badge"
+                style={{ background: '#EF444422', color: '#FCA5A5', border: '1px solid #EF444466', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}
+              >
+                <ShieldAlert size={12} /> Corporate Group BOLO
+              </span>
+            )}
+            {incident.nvr_bookmark_url && (
+              <span
+                data-testid="incident-detail-nvr-bookmark-badge"
+                style={{ background: '#0C55C025', color: '#F2F7FF', border: '1px solid #1054AE66', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}
+              >
+                <Video size={12} /> NVR Bookmark
+              </span>
+            )}
           </div>
 
           {/* Info grid */}
@@ -859,6 +926,19 @@ function IncidentDetailModal({ incident, venueName, nvrCameraMap, onResolve, onR
               <Video size={15} aria-hidden="true" />
               Open Camera (T-30s)
             </a>
+          )}
+
+          {canPromoteBolo && !incident.is_group_bolo && typeof onPromoteBolo === 'function' && (
+            <SatinButton
+              variant="primary"
+              disabled={promotingBolo || loading}
+              onClick={() => onPromoteBolo(incident)}
+              data-testid="incident-promote-group-bolo-btn"
+              className="w-full min-h-[44px] text-[13px] font-bold flex items-center justify-center gap-1.5"
+            >
+              {promotingBolo ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <ShieldAlert size={15} aria-hidden="true" />}
+              {promotingBolo ? 'Promoting To Corporate Group BOLO...' : 'Promote To Corporate Group BOLO'}
+            </SatinButton>
           )}
 
           {/* Ban / Exclusion Bridge (IN-P1-1) */}
@@ -1038,7 +1118,9 @@ export default function IncidentsPage() {
   const [showRulebookModal, setShowRulebookModal] = useState(false);
   const [editingIncident, setEditingIncident] = useState(null);
   const [selectedIncident, setSelectedIncident] = useState(null);
+  const [promotingBoloId, setPromotingBoloId] = useState(null);
   const [toast, setToast] = useState(null);
+  const canPromoteBolo = hasRole(staff, INCIDENT_ROLES);
 
   // Hardware QR & Driver License PDF417 scan -> pre-fills a new Incident with verified member record
   useEffect(() => {
@@ -1320,6 +1402,44 @@ export default function IncidentsPage() {
     }
   }
 
+  async function handlePromoteToGroupBolo(inc) {
+    if (!inc?.id || !venueId || promotingBoloId) return;
+    setPromotingBoloId(inc.id);
+    try {
+      const res = await commanderFetch('/api/commander/incidents/bolo-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          incident_id: inc.id,
+          ...(inc.table_number ? { table_number: inc.table_number } : {}),
+          ...(inc.created_at ? { incident_time: inc.created_at } : {}),
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({
+          type: 'error',
+          text: apiError(json, 'Could Not Promote Incident To Corporate Group BOLO'),
+        });
+        return;
+      }
+      const updated = apiData(json)?.incident || { ...inc, is_group_bolo: true };
+      setSelectedIncident((prev) => (prev && prev.id === inc.id ? { ...prev, ...updated } : prev));
+      setIncidents((prev) => prev.map((row) => (row.id === inc.id ? { ...row, ...updated } : row)));
+      setToast({ type: 'success', text: 'Incident Promoted To Corporate Group BOLO' });
+      broadcastChange('incidents');
+      fetchIncidents();
+    } catch {
+      setToast({
+        type: 'error',
+        text: 'Network Error Promoting Incident To Corporate Group BOLO',
+      });
+    } finally {
+      setPromotingBoloId(null);
+    }
+  }
+
   function handleExportCsv() {
     const csvEscape = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
     const headers = [
@@ -1588,6 +1708,9 @@ export default function IncidentsPage() {
           incident={selectedIncident}
           venueName={staff?.venue_name || ''}
           nvrCameraMap={nvrCameraMap}
+          canPromoteBolo={canPromoteBolo}
+          promotingBolo={promotingBoloId === selectedIncident.id}
+          onPromoteBolo={handlePromoteToGroupBolo}
           onResolve={handleResolveIncident}
           onReopen={handleReopenIncident}
           onEdit={(inc) => setEditingIncident(inc)}

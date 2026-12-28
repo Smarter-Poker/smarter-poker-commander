@@ -77,5 +77,5 @@ export function buildPnmCalendarFeedUrl(venueId, optsOrBaseUrl = SMARTER_POKER_O
   if (opts.webcal) {
     base = base.replace(/^https?:\/\//i, 'webcal://');
   }
-  return `${base}/api/poker/calendar-feed?venue_id=${encodeURIComponent(String(venueId).trim())}`;
+  return `${base}/api/commander/public/calendar-feed?venue_id=${encodeURIComponent(String(venueId).trim())}`;
 }

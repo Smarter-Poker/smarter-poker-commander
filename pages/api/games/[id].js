@@ -12,6 +12,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { FLOOR_ERROR_TEXT } from '../../../src/lib/commander/floorErrorMessage';
 import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
 import { logAction } from '../../../src/lib/commander/audit';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 
 let _supabase = null;
 function getSupabase() {
@@ -62,6 +63,31 @@ async function closeCashGame(res, game, options = {}) {
         code: status === 409 ? 'CLOSE_CONFLICT' : status === 404 ? 'NOT_FOUND' : 'DATABASE_ERROR',
         message: status < 500 ? (FLOOR_ERROR_TEXT[error.message] || error.message) : 'Failed To Close Game',
       },
+    });
+  }
+  let resolvedTableNumber = Number(game?.table_number || data?.table_number) || null;
+  if (!resolvedTableNumber && game?.table_id) {
+    try {
+      const { data: tblRow, error: tblErr } = await getSupabase()
+        .from('commander_tables')
+        .select('table_number')
+        .eq('id', game.table_id)
+        .maybeSingle();
+      if (!tblErr && Number(tblRow?.table_number) > 0) {
+        resolvedTableNumber = Number(tblRow.table_number);
+      }
+    } catch { /* non-fatal table lookup */ }
+  }
+  if (resolvedTableNumber) {
+    await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+      venueId: game.venue_id,
+      moves: [{
+        fromTableNumber: resolvedTableNumber,
+        fromSeatNumber: null,
+        toTableNumber: null,
+        toSeatNumber: null,
+      }],
+      reason: 'floor_close_cash_game',
     });
   }
   await broadcastDealerRotationSync({ venueId: game.venue_id, reason: 'game_closed' });

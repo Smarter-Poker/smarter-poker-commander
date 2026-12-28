@@ -41,6 +41,48 @@ function getSupabase() {
   return _supabase;
 }
 
+export function normalizeRfidSeats(rawInput) {
+  if (!Array.isArray(rawInput)) {
+    return rawInput && typeof rawInput === 'object' ? rawInput : [];
+  }
+  return rawInput.slice(0, 10).map((s) => {
+    if (!s || typeof s !== 'object') return s;
+    const { name: rawName, seat: rawSeat, ...rest } = s;
+    const num = Number(s.seat_number ?? rawSeat);
+    const seatNumber = Number.isFinite(num) && num > 0 ? Math.trunc(num) : null;
+    const candidateName = s.player_name ?? rawName ?? null;
+    const playerName = candidateName !== null && candidateName !== undefined && String(candidateName).trim() !== ''
+      ? String(candidateName).trim()
+      : null;
+    return {
+      ...rest,
+      seat_number: seatNumber,
+      player_name: playerName,
+    };
+  });
+}
+
+export function normalizeRfidActions(rawActions) {
+  if (!Array.isArray(rawActions)) return [];
+  return rawActions.slice(0, 300).map((a) => {
+    if (!a || typeof a !== 'object') return a;
+    const { name: _rawName, seat: rawSeat, ...rest } = a;
+    const num = Number(a.seat_number ?? rawSeat);
+    const seatNumber = Number.isFinite(num) && num > 0 ? Math.trunc(num) : null;
+    return {
+      ...rest,
+      seat_number: seatNumber,
+      ...(a.player_name !== undefined || _rawName !== undefined
+        ? {
+            player_name: (a.player_name ?? _rawName) !== null && (a.player_name ?? _rawName) !== undefined
+              ? String(a.player_name ?? _rawName).trim() || null
+              : null,
+          }
+        : {}),
+    };
+  });
+}
+
 function normalizeBoardCards(rawBoard) {
   const list = Array.isArray(rawBoard)
     ? rawBoard
@@ -185,12 +227,13 @@ export default async function handler(req, res) {
     const nowIso = new Date(nowMs).toISOString();
     const embargoUntil = new Date(nowMs + delayMinutes * 60_000).toISOString();
 
-    const rawSeats = Array.isArray(body.players || body.seats)
-      ? (body.players || body.seats).slice(0, 10)
+    const rawSeatsInput = Array.isArray(body.players || body.seats)
+      ? (body.players || body.seats)
       : body.player_cards && typeof body.player_cards === 'object'
-        ? body.player_cards
+        ? (Array.isArray(body.player_cards.seats) ? body.player_cards.seats : body.player_cards)
         : [];
-    const actions = Array.isArray(body.actions) ? body.actions.slice(0, 300) : [];
+    const rawSeats = normalizeRfidSeats(rawSeatsInput);
+    const actions = normalizeRfidActions(body.actions);
     const winners = Array.isArray(body.winners)
       ? body.winners.slice(0, 10)
       : body.winners && typeof body.winners === 'object'

@@ -13,6 +13,8 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveMemberUserId } from '../../../../src/lib/commander/resolveMemberUserId';
+import { findSeatedElsewhere } from '../../../../src/lib/commander/playerIdentity';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../src/lib/commander/serviceRequestReroute';
 
 let _supabase = null;
 function getSupabase() {
@@ -206,12 +208,44 @@ export default async function handler(req, res) {
         }
       }
 
+      let priorSeatedCoords = null;
+      try {
+        const { seat: priorSeat } = await findSeatedElsewhere(getSupabase(), {
+          venueId: entry.venue_id,
+          entry,
+        });
+        if (priorSeat && Number(priorSeat.table_number) > 0) {
+          priorSeatedCoords = {
+            table_number: Number(priorSeat.table_number),
+            seat_number: Number(priorSeat.seat_number) > 0 ? Number(priorSeat.seat_number) : null,
+          };
+        }
+      } catch {
+        // Non-fatal in lightweight test mocks without full table/game relations
+      }
+
       const receipt = await seatWaitlistAtomic(getSupabase(), res, {
         entry, gameId: game_id, tableId: game.table_id, tableNumber: resolvedTableNumber, seatNumber: seatNum, buyin: buyin_amount,
       });
       if (!receipt) return;
       const { entry: updatedEntry, current_players: currentPlayers, seated_at: now } = receipt;
       const waitTimeMinutes = entry.created_at ? Math.max(0, Math.round((Date.parse(now) - Date.parse(entry.created_at)) / 60000)) : 0;
+
+      if (resolvedTableNumber !== null && (priorSeatedCoords || entry.player_id || member_id || entry.member_id)) {
+        await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+          venueId: entry.venue_id,
+          moves: [{
+            fromTableNumber: priorSeatedCoords?.table_number ?? null,
+            fromSeatNumber: priorSeatedCoords?.seat_number ?? null,
+            toTableNumber: resolvedTableNumber,
+            toSeatNumber: seatNum,
+            playerId: entry.player_id || null,
+            memberId: member_id || entry.member_id || null,
+            playerName: entry.player_name || null,
+          }],
+          reason: priorSeatedCoords ? 'waitlist_seat_move' : 'waitlist_seat_attach',
+        });
+      }
 
       // Award XP to player (non-blocking)
       if (entry.player_id) {

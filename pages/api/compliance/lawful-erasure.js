@@ -66,6 +66,7 @@ export const REDACTED_MEMBER_FIELDS = Object.freeze([
 ]);
 const MIN_REASON_LENGTH = 10;
 const MAX_REASON_LENGTH = 1000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 let _supabase = null;
 function getSupabase() {
@@ -131,10 +132,10 @@ export default async function handler(req, res) {
     }
 
     const memberId = typeof member_id === 'string' ? member_id.trim() : String(member_id || '').trim();
-    if (!memberId || memberId.length > 80) {
+    if (!memberId || !UUID_RE.test(memberId)) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Valid Member ID Is Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Member UUID Is Required' },
       });
     }
 

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The cashier station's name on this device (Station Check names it; the
  * cashier page and the drawers show it). One storage key, one reader.

@@ -183,7 +183,7 @@ export default function ObsBroadcastGfxScene() {
         `}
       />
 
-      <div className="obs-gfx-stage" data-testid="obs-broadcast-gfx-stage">
+      <main className="obs-gfx-stage" aria-label="Broadcast GFX Stage" data-testid="obs-broadcast-gfx-stage">
         {/* Top-Left Broadcast Header Bug */}
         <div
           className="obs-gfx-card"
@@ -366,7 +366,7 @@ export default function ObsBroadcastGfxScene() {
             );
           })}
         </div>
-      </div>
+      </main>
     </>
   );
 }

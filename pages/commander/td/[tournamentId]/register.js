@@ -20,7 +20,9 @@ import { Trophy, Search, Users, Loader2, CheckCircle2, AlertTriangle, DollarSign
 import {
     HARDWARE_SCAN_EVENT,
     classifyHardwareScan,
+    extractExpressPayToken,
     extractSatelliteVoucherToken,
+    isExpressPayScan,
     isHardwareWedgeBurstActive,
     isSatelliteVoucherScan,
 } from '../../../../src/lib/commander/hardwareWedge';
@@ -28,7 +30,7 @@ import { recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback'
 import { SatinPanel, SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../../src/engine/EventBus';
 import useDebounce from '../../../../src/hooks/useDebounce';
-import { getStaffData } from '../../../../src/lib/commander/clientAuth';
+import { getStaffData, getStaffSession } from '../../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 // Ported from the retired cashier screen (tournament-registration.js, 2026-08-20).
@@ -81,6 +83,10 @@ const TournamentStakingPanel = dynamic(
 );
 const ArenaSatelliteBridgePanel = dynamic(
     () => import('../../../../src/components/commander/td/ArenaSatelliteBridgePanel'),
+    { ssr: false }
+);
+const KioskTournamentPanel = dynamic(
+    () => import('../../../../src/components/commander/kiosk/KioskTournamentPanel'),
     { ssr: false }
 );
 
@@ -156,6 +162,7 @@ export default function TDRegisterPlayer() {
     const hydratedMemberParamRef = useRef(null);
     const [highlightedIndex, setHighlightedIndex] = useState(-1);
     const [selectedPlayer, setSelectedPlayer] = useState(null);
+    const [showWalkUpKiosk, setShowWalkUpKiosk] = useState(false);
     const searchInputRef = useRef(null);
     const [reentryName, setReentryName] = useState(null);
     const [reentryNumber, setReentryNumber] = useState(2);
@@ -426,6 +433,49 @@ export default function TDRegisterPlayer() {
         if (trimmed.length < 2 || !vid || scanningCode) return { matched: false, terminal: false };
 
         setScanningCode(true);
+        const expressToken = extractExpressPayToken(trimmed);
+        if (expressToken && tournamentId) {
+            try {
+                const expressMethod = paymentMethod === 'chips' ? 'chips' : 'cash';
+                const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournamentId)}/express-redeem`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        venue_id: vid,
+                        express_qr_token: expressToken,
+                        payment_method: expressMethod,
+                    }),
+                });
+                const json = await readJson(res);
+                if (!res.ok || !json?.success) {
+                    setMessage({
+                        type: 'error',
+                        text: extractErrorMessage(json?.error, 'Could Not Redeem Express Pay QR'),
+                    });
+                    return { matched: false, terminal: true };
+                }
+                const d = apiData(json);
+                const holder = d?.entry?.player_name || d?.reservation?.player_name || 'Player';
+                const paidUsd = Number(d?.total_paid_usd ?? 0).toFixed(2);
+                setSearchQuery('');
+                setSearchResults([]);
+                setHighlightedIndex(-1);
+                setMessage({
+                    type: 'success',
+                    text: `Express Pay QR Redeemed - ${holder} Registered ($${paidUsd}).`,
+                });
+                broadcastChange('tournaments');
+                broadcastChange('cashier');
+                broadcastChange('tables');
+                fetchTournament();
+                return { matched: true, terminal: true };
+            } catch {
+                setMessage({ type: 'error', text: 'Network Error Redeeming Express Pay QR' });
+                return { matched: false, terminal: true };
+            } finally {
+                setScanningCode(false);
+            }
+        }
         const satToken = extractSatelliteVoucherToken(trimmed);
         if (satToken && tournamentId) {
             try {
@@ -653,8 +703,11 @@ export default function TDRegisterPlayer() {
         if (trimmed === lastAutoSearchQrRef.current) return undefined;
         const parsed = classifyHardwareScan(trimmed);
         const isPreRegToken = /^pc1\./i.test(trimmed);
-        if (!isPreRegToken && ((parsed.kind !== 'member_card' && parsed.kind !== 'satellite_voucher') || !parsed.code)) return undefined;
-        const scanTarget = isPreRegToken ? trimmed : parsed.code;
+        if (
+            !isPreRegToken
+            && ((parsed.kind !== 'member_card' && parsed.kind !== 'satellite_voucher' && parsed.kind !== 'express_pay_qr') || !parsed.code)
+        ) return undefined;
+        const scanTarget = isPreRegToken ? trimmed : (parsed.token || parsed.code);
         const t = setTimeout(() => {
             lastAutoSearchQrRef.current = trimmed;
             scanMemberByQr(scanTarget).then((outcome) => {
@@ -673,6 +726,13 @@ export default function TDRegisterPlayer() {
             if (event?.defaultPrevented) return;
             const parsed = event?.detail;
             if (!parsed) return;
+            if (isExpressPayScan(parsed)) {
+                const exprTok = parsed.token || parsed.code || parsed.raw;
+                if (!exprTok) return;
+                event.preventDefault();
+                scanMemberByQr(exprTok);
+                return;
+            }
             if (isSatelliteVoucherScan(parsed)) {
                 const vTok = parsed.token || parsed.code || parsed.raw;
                 if (!vTok) return;
@@ -1999,6 +2059,33 @@ export default function TDRegisterPlayer() {
                         }}
                         onNotify={setMessage}
                     />
+                </div>
+
+                {/* Phase 7: Staff-Supervised Walk-Up Kiosk Tournament Registration */}
+                <div style={{ marginTop: 16, marginBottom: 12 }}>
+                    <SatinButton
+                        variant="secondary"
+                        type="button"
+                        data-testid="toggle-walkup-kiosk-registration"
+                        onClick={() => setShowWalkUpKiosk((prev) => !prev)}
+                        style={{ minHeight: 44, padding: '8px 14px', fontSize: 13, fontWeight: 600 }}
+                    >
+                        {showWalkUpKiosk ? 'Hide Walk-Up Kiosk' : 'Walk-Up Kiosk Registration'}
+                    </SatinButton>
+                    {showWalkUpKiosk && (
+                        <div style={{ marginTop: 10 }}>
+                            <KioskTournamentPanel
+                                venueId={venueId || tournament?.venue_id}
+                                initialTournamentId={tournamentId}
+                                staffHeader={getStaffSession()}
+                                onBack={() => {
+                                    setShowWalkUpKiosk(false);
+                                    broadcastChange('tournaments');
+                                    fetchTournament();
+                                }}
+                            />
+                        </div>
+                    )}
                 </div>
 
                 {/* Phase 4: Pre-Lock Tournament Staking & Form 5754 Desk */}
