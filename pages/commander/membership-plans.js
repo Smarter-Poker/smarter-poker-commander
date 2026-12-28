@@ -1601,7 +1601,7 @@ export default function MembershipPlansPage() {
       <ConfirmDialog />
 
       <InlineStyle css={`
-        .mp-page { max-width: 920px; margin: 0 auto; padding: 12px clamp(8px, 2vw, 24px) 96px; }
+        .mp-page { max-width: 920px; margin: 0 auto; padding: 12px clamp(8px, 2vw, 24px) 16px; }
         .mp-loading { display: flex; justify-content: center; padding: 80px 0; color: var(--sd-text, #F2F7FF); }
         .mp-plans { display: grid; gap: 0; }
         .mp-plan { padding: 16px 8px; border-bottom: 1px solid var(--sd-border, #1d3550); }

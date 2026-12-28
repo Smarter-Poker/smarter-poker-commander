@@ -792,6 +792,30 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
   .cmd-sd .cmd-lead-status-choices button { min-height: 44px; }
 }
 
+/* The sticky header and page masthead already take up document space.
+   Standalone pages follow the header directly. CommanderLayout adds the
+   effects wrapper. Neither page root needs a second viewport below them.
+   Leave public display stages, fullscreen clocks and overlays alone. */
+@media screen {
+  :is(
+    [data-commander-sd]:not(.commander-public-screen) > .approved-global-header ~ *,
+    [data-staff-workspace] > .approved-global-header ~ div > *,
+    [data-staff-workspace] [data-cobalt-content] > *
+  ):is(
+    .min-h-screen, .dr-page, [style*="min-height: 100vh"], [style*="min-height:100vh"]
+  ):not(:fullscreen, .fixed, [role="dialog"]) {
+    min-height: 0 !important;
+  }
+}
+
+/* Desktop Quick Jump reserves the measured director nav on the body.
+   Keep the page's own clearance on mobile and when the dock is absent. */
+@media screen and (min-width: 768px) {
+  body.cmd-quickjump-dock [data-commander-route^="/commander/td/"] .min-h-screen:has(> nav.fixed.bottom-0) {
+    padding-bottom: 0;
+  }
+}
+
 /* Reserve the World Hub global header height while its chunk loads. */
 .commander-global-header-loading { display: flex; align-items: center; justify-content: center; min-height: calc(clamp(58px, 10.2vw, 168px) + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) 24px 0; box-sizing: border-box; background: #000; color: #f7fafc; font: 800 20px/1.1 Arial, sans-serif; letter-spacing: -.8px; }
 .commander-global-header-loading span { color: #f2f7ff; }

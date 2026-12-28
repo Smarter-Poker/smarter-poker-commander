@@ -1,5 +1,4 @@
 .page {
-  min-height: 100vh;
   color: var(--sd-text, #eef4fc);
   background: var(--sd-ink, #050f1b);
 }
