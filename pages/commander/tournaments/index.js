@@ -63,6 +63,10 @@ const SeriesOverlaySimulatorPanel = dynamic(
   () => import('../../../src/components/commander/tournaments/SeriesOverlaySimulatorPanel'),
   { ssr: false }
 );
+const MultiFlightSeriesModal = dynamic(
+  () => import('../../../src/components/commander/tournaments/MultiFlightSeriesModal'),
+  { ssr: false }
+);
 
 const STATUS = {
   scheduled: 'Scheduled', registration: 'Registration Open', registering: 'Registration Open',
@@ -374,6 +378,7 @@ export default function CommanderTournamentsPage() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [potsModalOpen, setPotsModalOpen] = useState(false);
   const [seriesToolsOpen, setSeriesToolsOpen] = useState(false);
+  const [multiFlightOpen, setMultiFlightOpen] = useState(false);
   const includeHistory = filter === 'cancelled' || filter === 'all';
   const [testData, setTestData] = useState('all');
   const tournamentRequest = useRef(0);
@@ -675,6 +680,11 @@ export default function CommanderTournamentsPage() {
           <SatinButton onClick={() => setCopyDayOpen(true)}><Copy size={16} /> Copy A Day</SatinButton>
           <SatinButton onClick={() => setPotsModalOpen(true)} data-testid="open-pots-last-call-btn"><Trophy size={16} /> POTS &amp; Last Call</SatinButton>
           <SatinButton onClick={() => setSeriesToolsOpen(true)} data-testid="open-wave6-series-tools-btn"><Calendar size={16} /> Calendar &amp; Embed</SatinButton>
+          {isTournamentDirector(staff) && (
+            <SatinButton onClick={() => setMultiFlightOpen(true)} data-testid="open-multi-flight-wizard-btn" className="min-h-[44px] px-3">
+              <Layers size={16} /> Multi-Flight Series
+            </SatinButton>
+          )}
           <SatinButton variant="primary" onClick={() => setShowCreate(true)}><Plus size={19} /> Create</SatinButton>
           <SatinButton onClick={() => router.push('/commander/tournament-controls')}
             aria-label="Tournament Director, Open Director" className={styles.director}>
@@ -993,6 +1003,19 @@ export default function CommanderTournamentsPage() {
             setToast({ type: 'success', text });
             broadcastChange('tournaments');
             fetchTournaments(true);
+          }}
+        />
+      )}
+
+      {multiFlightOpen && (
+        <MultiFlightSeriesModal
+          open={multiFlightOpen}
+          onClose={() => setMultiFlightOpen(false)}
+          venueId={venueId}
+          onCreated={() => {
+            fetchTournaments(true);
+            broadcastChange('tournaments');
+            setToast({ type: 'success', text: 'Multi-Flight Series Created.' });
           }}
         />
       )}

@@ -68,6 +68,10 @@ const WaitlistFairnessDrawer = dynamic(() => import('../../../src/components/com
 const WaitlistHistoryDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistHistoryDrawer'), { ssr: false });
 const TableRuleTagsDrawer = dynamic(() => import('../../../src/components/commander/tables/TableRuleTagsDrawer'), { ssr: false });
 const WaitlistQrActionBar = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistQrActionBar'), { ssr: false });
+const OfflineOutboxAndPrintBridgePanel = dynamic(
+  () => import('../../../src/components/commander/system/OfflineOutboxAndPrintBridgePanel'),
+  { ssr: false }
+);
 
 const playSeatCall = () => {
   import('../../../src/lib/commander/soundEngine')
@@ -227,6 +231,8 @@ export default function WaitlistDesk() {
   const [showFairnessAudit, setShowFairnessAudit] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showRuleTagsDrawer, setShowRuleTagsDrawer] = useState(false);
+  const [showOutboxBridge, setShowOutboxBridge] = useState(false);
+  const [failoverBusyId, setFailoverBusyId] = useState(null);
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [selectedGame, setSelectedGame] = useState('');
@@ -603,6 +609,36 @@ export default function WaitlistDesk() {
   const publicDetails = usePublicWaitlistDetails(venueId, venueProfile);
   const publicAccess = publicDetails.mode;
   const sync = useCommanderSync(venueId, () => fetchData(), { entities: ['waitlist', 'tables', 'games'] });
+
+  const handleSendSmsBackup = useCallback(async (entry) => {
+    if (!venueId || failoverBusyId) return;
+    setFailoverBusyId(entry?.id || 'sweep');
+    try {
+      const res = await commanderFetch('/api/commander/waitlist/process-failover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        showBanner('failed', extractApiError(json, 'Could Not Process SMS Failover'));
+        return;
+      }
+      const d = apiData(json);
+      const sent = Number(d?.sent) || 0;
+      showBanner(
+        'sent',
+        sent > 0
+          ? `SMS Backup Sent (${sent} Overdue Call${sent === 1 ? '' : 's'} Dispatched)`
+          : 'No Overdue Unacknowledged Push Calls Ready For SMS Failover Yet'
+      );
+      fetchData();
+    } catch {
+      showBanner('failed', 'Network Error Triggering SMS Backup Failover');
+    } finally {
+      setFailoverBusyId(null);
+    }
+  }, [venueId, failoverBusyId, showBanner, fetchData]);
 
   useEffect(() => {
     const now = Date.now();
@@ -1690,6 +1726,7 @@ export default function WaitlistDesk() {
               ['History', () => setShowHistory(true)],
               ['Fairness Audit', () => setShowFairnessAudit(true)],
               ['Announcements & Audio', () => setShowAudio(v => !v)],
+              ['Outbox & Print Bridge', () => setShowOutboxBridge(v => !v)],
               ['Desk Settings', () => { initialCustomRef.current = custom; setShowSettings(true); }],
             ].map(([label, open]) => (
               <button type="button" key={label} onClick={() => { setShowMore(false); open(); }}>{label}</button>
@@ -1704,6 +1741,12 @@ export default function WaitlistDesk() {
               compact
               onClose={() => setShowDemandAdvisor(false)}
             />
+          </div>
+        )}
+
+        {showOutboxBridge && venueId && (
+          <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: `1px solid ${c.borderColor}33` }}>
+            <OfflineOutboxAndPrintBridgePanel venueId={venueId} compact />
           </div>
         )}
 
@@ -1914,6 +1957,35 @@ export default function WaitlistDesk() {
                                   {entry.last_called_at && <time dateTime={entry.last_called_at}>Called {roomTime(entry.last_called_at)}</time>}
                                   {entry.call_expires_at && <CallClock expiresAt={entry.call_expires_at} />}
                                   <span>{SMS_LABELS[delivery?.sms_status] || 'Text Status Unknown'}</span>
+                                  <span
+                                    data-testid="desk-push-failover-pill"
+                                    style={{
+                                      padding: '2px 8px',
+                                      borderRadius: '999px',
+                                      fontSize: '11px',
+                                      fontWeight: 700,
+                                      background: '#102238',
+                                      border: '1px solid #1054AE',
+                                      color: '#F2F7FF',
+                                    }}
+                                  >
+                                    {entry.webpush_ack_at
+                                      ? 'Push Seen'
+                                      : (entry.call_sms_failover_sent_at || entry.sms_failover_sent_at)
+                                        ? 'SMS Backup Sent'
+                                        : 'Awaiting Push Ack'}
+                                  </span>
+                                  {!entry.webpush_ack_at && !(entry.call_sms_failover_sent_at || entry.sms_failover_sent_at) && (
+                                    <button
+                                      type="button"
+                                      data-testid="desk-send-sms-backup-btn"
+                                      disabled={Boolean(actionLock || failoverBusyId)}
+                                      onClick={() => handleSendSmsBackup(entry)}
+                                      style={{ minHeight: '44px', padding: '6px 12px', fontWeight: 700 }}
+                                    >
+                                      Send SMS Backup
+                                    </button>
+                                  )}
                                   {delivery?.retryable && delivery.notification_id && delivery.retry_key && (
                                     <button type="button" disabled={Boolean(actionLock)} onClick={() => retryText(entry)}>Retry Text</button>
                                   )}
