@@ -414,7 +414,9 @@ test('P6-23: 320px public, self-service kiosk, and wall TV surfaces have zero ho
     await test.step(surface.label, async () => {
       errors.length = 0;
       await page.goto(surface.url, { waitUntil: 'domcontentloaded' });
-      await settle(page);
+      await page.locator('main, [role="main"], [role="region"], h1, h2').first().waitFor({ state: 'visible', timeout: 15_000 });
+      await page.evaluate(async () => { await document.fonts?.ready; });
+      await page.waitForTimeout(250);
 
       const metrics = await page.evaluate(() => {
         const vw = window.innerWidth;
