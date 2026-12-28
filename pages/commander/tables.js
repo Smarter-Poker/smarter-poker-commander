@@ -34,6 +34,7 @@ const TablesSecondaryModals = dynamic(() => import('../../src/components/command
 // Hosts TableMaintenanceModal, TableHistoryPanel, TableRuleTagsDrawer, LoadError, filters, idle grid & online reconcile banner.
 const TablesSecondaryDrawers = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryDrawers'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
+const TableBalanceAdvisorDrawer = dynamic(() => import('../../src/components/commander/tables/TableBalanceAdvisorDrawer'), { ssr: false });
 // Suggestions and Needs Attention deep links, after first paint (one loader for both).
 const TablesAddons = dynamic(() => import('../../src/components/commander/tables/TablesAddons'), { ssr: false });
 // Single lazy host for SeatWaitlistBridgeModal, CashTableBalanceStrip, FloorAuditPanel, FloorQuickJumpBar,
@@ -127,6 +128,7 @@ export default function CommanderTablesPage() {
   const [showBatchProvisionModal, setShowBatchProvisionModal] = useState(false);
   const [showBulkCreditModal, setShowBulkCreditModal] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
+  const [showBalanceAdvisor, setShowBalanceAdvisor] = useState(false);
   const [maintenanceTable, setMaintenanceTable] = useState(null);
   const [historyTable, setHistoryTable] = useState(null);
   const [waitlistBridge, setWaitlistBridge] = useState(null); // { table, game, seatNumber, openSeatNumbers }
@@ -660,9 +662,26 @@ export default function CommanderTablesPage() {
                     >
                       TV Remote
                     </SatinButton>
+                    <SatinButton
+                      variant="ghost"
+                      role="menuitem"
+                      data-testid="tables-open-ai-balance-menu-btn"
+                      onClick={() => { setPitToolsOpen(false); setShowBalanceAdvisor(true); }}
+                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
+                    >
+                      AI Table Balance
+                    </SatinButton>
                   </div>
                 )}
               </div>
+              <SatinButton
+                variant="secondary"
+                data-testid="open-ai-table-balance-btn"
+                onClick={() => setShowBalanceAdvisor(true)}
+                className="min-h-[44px] px-3.5 text-xs font-semibold"
+              >
+                AI Table Balance
+              </SatinButton>
               <SatinButton
                 variant="secondary"
                 data-testid="open-batch-provision-tables-btn"
@@ -1156,6 +1175,26 @@ export default function CommanderTablesPage() {
               await fetchTables();
             }}
             onToast={(t) => setToast(t)}
+          />
+        )}
+
+        {showBalanceAdvisor && (
+          <TableBalanceAdvisorDrawer
+            open={showBalanceAdvisor}
+            onClose={() => setShowBalanceAdvisor(false)}
+            venueId={venueId}
+            onJumpToTable={(sug) => {
+              if (sug?.fromTable?.id) setSelectedTableId(sug.fromTable.id);
+            }}
+            onOpenSeatMove={(sug) => {
+              if (sug?.fromTable?.id && sug?.player?.seat) {
+                setSelectedTableId(sug.fromTable.id);
+                setSeatDrawer({
+                  tableId: sug.fromTable.id,
+                  seatNumber: Number(sug.player.seat),
+                });
+              }
+            }}
           />
         )}
 

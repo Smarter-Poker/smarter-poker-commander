@@ -43,6 +43,10 @@ const CredentialExpiryRadarCard = dynamic(
   () => import('./CredentialExpiryRadarCard'),
   { ssr: false }
 );
+const RegulatorVerificationPanel = dynamic(
+  () => import('../compliance/RegulatorVerificationPanel'),
+  { ssr: false }
+);
 function safeFormatDateTime(raw, options) {
   if (!raw) return 'Unavailable';
   const d = new Date(raw);
@@ -430,6 +434,10 @@ export default function SystemInfoDetails({
       <SystemHealthOpsPanel venueId={staff?.venue_id} />
 
       {isOwner && <CredentialExpiryRadarCard />}
+
+      {isManagerOrOwner && (info?.venue?.id || staff?.venue_id) && (
+        <RegulatorVerificationPanel venueId={info?.venue?.id || staff?.venue_id} />
+      )}
 
       {(info?.venue?.id || staff?.venue_id) && (
         <VenueSnapshotsPanel

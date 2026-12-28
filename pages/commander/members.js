@@ -39,7 +39,7 @@ import { countVideoInputs } from '../../src/lib/commander/memberIdScannerEntry';
 const IdMatchChooserDialog = dynamic(() => import('../../src/components/commander/members/IdMatchChooserDialog'), { ssr: false });
 const MemberIdScannerModal = dynamic(() => import('../../src/components/commander/members/MemberIdScannerModal'), { ssr: false });
 const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
-import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
+const ScanMemberModal = dynamic(() => import('../../src/components/commander/members/ScanMemberModal'), { ssr: false });
 const MembershipFormButton = dynamic(() => import('../../src/components/commander/members/MembershipFormButton'), { ssr: false });
 const BulkBonusDialog = dynamic(() => import('../../src/components/commander/members/BulkBonusDialog'), { ssr: false });
 const MemberWalletAndSeatPrefsModal = dynamic(() => import('../../src/components/commander/members/MemberWalletAndSeatPrefsModal'), { ssr: false });
@@ -2588,20 +2588,22 @@ export default function MembersPage() {
             }}
           />
         )}
-        <ScanMemberModal
-          isOpen={showScanModal}
-          onClose={() => setShowScanModal(false)}
-          venueId={venueId}
-          onMemberFound={handleScanMemberFound}
-          onCheckIn={handleScanCheckIn}
-          onAddToWaitlist={handleScanWaitlist}
-          onViewProfile={handleScanViewProfile}
-          onOpenCashier={handleScanCashier}
-          onOfflineLookup={async (rawCode) => {
-            const { lookupOfflineQr } = await import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache');
-            return lookupOfflineQr(venueId, rawCode);
-          }}
-        />
+        {showScanModal && (
+          <ScanMemberModal
+            isOpen={showScanModal}
+            onClose={() => setShowScanModal(false)}
+            venueId={venueId}
+            onMemberFound={handleScanMemberFound}
+            onCheckIn={handleScanCheckIn}
+            onAddToWaitlist={handleScanWaitlist}
+            onViewProfile={handleScanViewProfile}
+            onOpenCashier={handleScanCashier}
+            onOfflineLookup={async (rawCode) => {
+              const { lookupOfflineQr } = await import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache');
+              return lookupOfflineQr(venueId, rawCode);
+            }}
+          />
+        )}
         {idMatchChoice && (
           <IdMatchChooserDialog
             candidates={idMatchChoice.candidates}

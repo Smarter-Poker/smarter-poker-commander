@@ -200,6 +200,16 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/tablets/TableTabletsSecondaryModals.jsx',
   'src/components/commander/tournaments/CombineFlightsModal.jsx',
   'src/components/commander/tournaments/TdClockSecondaryModals.jsx',
+  // Phase 6 operational panels and compliance surfaces (2026-12-28).
+  'src/components/commander/modals/LawfulErasureModal.jsx',
+  'src/components/commander/tournaments/MultiFlightSeriesModal.jsx',
+  'src/components/commander/td/ResumeDayModal.jsx',
+  'src/components/commander/tables/TableBalanceAdvisorDrawer.jsx',
+  'src/components/commander/streaming/RfidIngestConsolePanel.jsx',
+  'src/components/commander/system/OfflineOutboxAndPrintBridgePanel.jsx',
+  'src/components/commander/tax/Promo1099MiscPanel.jsx',
+  'src/components/commander/compliance/RegulatorVerificationPanel.jsx',
+  'src/components/commander/shared/NvrCameraBookmarkLink.jsx',
 ];
 
 /**

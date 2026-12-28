@@ -1,11 +1,24 @@
+// @ts-check
 import { PROMO_PAYOUT_PREFIX } from './cageTags';
 
+/**
+ * @typedef {Record<string, any>} CageTxRow
+ */
+
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
 export function roundMoney(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return 0;
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+/**
+ * @param {CageTxRow | null | undefined} tx
+ * @returns {string}
+ */
 export function classifyCashTxType(tx) {
   if (!tx) return 'buy_in';
   if (tx.type === 'chip_fill' || tx.type === 'table_credit') return tx.type;
@@ -16,7 +29,12 @@ export function classifyCashTxType(tx) {
   return tx.type || 'buy_in';
 }
 
+/**
+ * @param {Array<CageTxRow> | null | undefined} rows
+ * @param {number | string} [openingBank]
+ */
 export function buildCageZReport(rows, openingBank = 0) {
+  /** @type {Array<CageTxRow>} */
   const normalized = (rows || []).map((tx) => ({
     ...tx,
     type: classifyCashTxType(tx),
@@ -32,7 +50,8 @@ export function buildCageZReport(rows, openingBank = 0) {
   const tableCredits = active.filter((t) => t.type === 'table_credit');
   const promoPayouts = active.filter((t) => t.type === 'promo_payout');
 
-  const sum = (list) => roundMoney(list.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
+  /** @param {Array<CageTxRow>} list */
+  const sum = (list) => roundMoney(list.reduce((s, t) => s + (parseFloat(String(t.amount ?? 0)) || 0), 0));
 
   const buyInsOnlyTotal = sum(buyInsOnly);
   const timeSalesTotal = sum(timeSales);
@@ -100,6 +119,10 @@ export function buildCageZReport(rows, openingBank = 0) {
 /**
  * The opening cage bank Open Day recorded for this business day, or null when
  * the day was not opened through Open Day (then the drawer starts at $0).
+ *
+ * @param {Record<string, any> | null | undefined} settingsRow
+ * @param {string} dayKey
+ * @returns {number | null}
  */
 export function openingBankForDay(settingsRow, dayKey) {
   const rec = settingsRow?.desk_customization?.tc_config?.last_open_day;
@@ -108,17 +131,26 @@ export function openingBankForDay(settingsRow, dayKey) {
   return Number.isFinite(n) && n >= 0 ? roundMoney(n) : null;
 }
 
-
+/**
+ * @param {() => any} queryForPage
+ * @returns {Promise<Array<Record<string, any>>>}
+ */
 export async function readSnapshotRows(queryForPage) {
   const rows = [];
   for (let offset = 0; ; offset += 500) {
     const { data, error } = await queryForPage().order('id').range(offset, offset + 499);
     if (error) throw error;
-    rows.push(...data);
-    if (data.length < 500) return rows;
+    const page = Array.isArray(data) ? data : [];
+    rows.push(...page);
+    if (page.length < 500) return rows;
   }
 }
 
+/**
+ * @param {any} client
+ * @param {number | string} venueId
+ * @param {{ start: string, end: string }} range
+ */
 export function readCageTransactions(client, venueId, range) {
   return readSnapshotRows(() => client.from('commander_cash_transactions')
     .select('id, type, amount, payment_method, notes, voided_at, created_at')

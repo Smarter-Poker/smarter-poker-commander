@@ -19,6 +19,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 import { appendTableChange, TABLE_CHANGE_BOARD_FULL, tableChangeStatus } from '../../../src/lib/commander/tableChangeQueue';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 
 export const SEAT_PREFERENCE_OPTIONS = {
   any: 'Any Seat',
@@ -459,6 +460,20 @@ export default async function handler(req, res) {
     if (upsertErr) {
       console.warn('[TableChanges] Persist status error:', upsertErr.message || upsertErr);
       return res.status(500).json({ success: false, error: 'Failed To Update Table Change Request' });
+    }
+
+    if (isComplete && updatedRequest.from_table && seatedTable) {
+      await rerouteOpenServiceRequestsOnSeatMove(supabase, {
+        venueId,
+        moves: [{
+          fromTableNumber: updatedRequest.from_table,
+          fromSeatNumber: updatedRequest.from_seat ?? null,
+          toTableNumber: seatedTable,
+          toSeatNumber: seatedSeat ?? null,
+          playerName: updatedRequest.player_name || null,
+        }],
+        reason: 'waitlist_table_change',
+      });
     }
 
     await writeTableChangeAudit(supabase, {

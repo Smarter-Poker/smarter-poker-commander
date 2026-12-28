@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Which entries the prize pool is built from (2026-12-24).
  *
@@ -13,23 +14,42 @@
  * cage took from an alternate stays in the drawer figures; this is only the
  * prize pool.)
  */
+/**
+ * @typedef {object} TournamentPrizePoolEntry
+ * @property {string | null} [status]
+ * @property {number | string | null} [rebuy_count]
+ * @property {boolean | null} [addon_taken]
+ */
+
 const NOT_IN_THE_EVENT = new Set(['cancelled', 'alternate']);
 
+/**
+ * @param {TournamentPrizePoolEntry | null | undefined} entry
+ * @returns {boolean}
+ */
 export function countsTowardPrizePool(entry) {
-  return Boolean(entry) && !NOT_IN_THE_EVENT.has(String(entry.status || '').toLowerCase());
+  return Boolean(entry) && !NOT_IN_THE_EVENT.has(String(entry?.status || '').toLowerCase());
 }
 
-/** `{ entries, rebuys, addons }` as collectedPrizePool takes them. */
+/**
+ * `{ entries, rebuys, addons }` as collectedPrizePool takes them.
+ * @param {Array<TournamentPrizePoolEntry> | null | undefined} entries
+ * @returns {{ entries: number, rebuys: number, addons: number }}
+ */
 export function prizePoolCounts(entries) {
   const live = (Array.isArray(entries) ? entries : []).filter(countsTowardPrizePool);
   return {
     entries: live.length,
     rebuys: live.reduce((sum, e) => sum + (Number(e.rebuy_count) || 0), 0),
-    addons: live.filter((e) => e.addon_taken).length,
+    addons: live.filter((e) => Boolean(e.addon_taken)).length,
   };
 }
 
-// Rebuys add entries to the field without another seat. The house fee is accounted for separately.
+/**
+ * Rebuys add entries to the field without another seat. The house fee is accounted for separately.
+ * @param {{ entries?: number | string | null, rebuys?: number | string | null }} counts
+ * @returns {number}
+ */
 export function tournamentEntryTotal(counts) {
-  return (Number(counts.entries) || 0) + (Number(counts.rebuys) || 0);
+  return (Number(counts?.entries) || 0) + (Number(counts?.rebuys) || 0);
 }

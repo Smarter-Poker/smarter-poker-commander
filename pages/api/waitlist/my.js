@@ -115,6 +115,7 @@ export default async function handler(req, res) {
           call_expires_at: entry.call_expires_at,
           hold_expires_at: entry.hold_expires_at,
           checked_in_at: entry.checked_in_at,
+          webpush_ack_at: entry.webpush_ack_at || null,
           venue_id: entry.venue_id,
           created_at: entry.created_at
         },

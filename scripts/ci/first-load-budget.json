@@ -1,5 +1,5 @@
 {
-  "_comment": "First Load JS (kB, gzip, as `next build` prints it) of the busiest staff screens after the 2026-11-28 speed change (docs/changelog/2026-11-28-staff-screens-speed.md). scripts/check-first-load-budget.mjs fails CI above budget + 5%. Lower a number when a route gets smaller; raise one only with the reason in a changelog. Lowered -111.8 kB on 2026-12-28 (Phase-4 P4-08 on-demand escposPrinter/receiptTemplates & secondary-view splits): /commander/kiosk 247.5 -> 175.0 (measured 177.16 kB), /commander/td/[tournamentId]/clock 328.8 -> 293.5 (measured 294.74 kB), and /commander/tournaments/[id]/clock-display 305.0 -> 301.0 (measured 311.79 kB), with zero route budgets raised: docs/changelog/2026-12-28-phase4-perfection-relay-cage-kds-and-budgets.md.",
+  "_comment": "First Load JS (kB, gzip, as `next build` prints it) of the busiest staff screens after the 2026-11-28 speed change (docs/changelog/2026-11-28-staff-screens-speed.md). scripts/check-first-load-budget.mjs fails CI above budget + 5%. Lower a number when a route gets smaller; raise one only with the reason in a changelog. Lowered -111.8 kB on 2026-12-28 (Phase-4 P4-08 on-demand escposPrinter/receiptTemplates & secondary-view splits): /commander/kiosk 247.5 -> 175.0 (measured 177.16 kB), /commander/td/[tournamentId]/clock 328.8 -> 293.5 (measured 294.74 kB), and /commander/tournaments/[id]/clock-display 305.0 -> 301.0 (measured 311.79 kB), with zero route budgets raised: docs/changelog/2026-12-28-phase4-perfection-relay-cage-kds-and-budgets.md Further lowered -1.0 kB on /commander/tournaments/[id]/clock-display (301.0 -> 300.0) in Phase 6 P6-04 on-demand ICM, voice PA, blind stitcher & rehearsal splits: docs/changelog/2026-12-28-phase6-cold-boot-cuts.md.",
   "budgets": {
     "/commander/tables": 158.8,
     "/commander/waitlist/desk": 138.3,
@@ -13,8 +13,8 @@
     "/commander/settings": 164.7,
     "/commander/dealer/[tableNumber]": 275.5,
     "/commander/td/[tournamentId]/clock": 293.5,
-    "/commander/tournaments/[id]/clock-display": 301.0,
-    "/commander/kiosk": 180.0,
+    "/commander/tournaments/[id]/clock-display": 300,
+    "/commander/kiosk": 180,
     "/tv": 155.5
   }
 }

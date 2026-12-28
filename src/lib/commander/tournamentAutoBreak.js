@@ -20,6 +20,7 @@ import { createClient } from '../supabaseServerClient';
 import { seatMovePatch } from './seatMovePatch';
 import { matchEntrySnapshot } from './tournamentTicket';
 import { runInBatches } from './batchAsync';
+import { rerouteOpenServiceRequestsOnSeatMove } from './serviceRequestReroute';
 
 export * from '@smarter-poker/commander-shared/lib/commander/tournamentAutoBreak';
 
@@ -102,6 +103,18 @@ export async function checkAndExecuteAutoBreak(tournamentId, tournament) {
       // The break itself stands; the players keep their new chairs.
       console.error('[auto-break] arrivals not marked', err?.message || err);
     }
+    await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+      venueId: tournament.venue_id,
+      moves: result.moves.map((m) => ({
+        fromTableNumber: m.from_table,
+        fromSeatNumber: m.from_seat,
+        toTableNumber: m.to_table,
+        toSeatNumber: m.to_seat,
+        playerId: m.player_id || null,
+        playerName: m.player_name || null,
+      })),
+      reason: 'tournament_auto_break',
+    });
   }
   return result;
 }

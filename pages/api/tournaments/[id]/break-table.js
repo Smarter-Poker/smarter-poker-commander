@@ -24,6 +24,7 @@ import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { seatMovePatch } from '../../../../src/lib/commander/seatMovePatch';
 import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 import { runInBatches } from '../../../../src/lib/commander/batchAsync';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../src/lib/commander/serviceRequestReroute';
 
 /**
  * Non-blocking Automated Seat-Move Slip Dispatch for table breaks.
@@ -483,6 +484,21 @@ export default async function handler(req, res) {
           });
           errors.push({ table_number, error: releaseError.message });
         }
+      }
+
+      if (movedContactRecords.length > 0) {
+        await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+          venueId: tournament.venue_id,
+          moves: movedContactRecords.map((r) => ({
+            fromTableNumber: r.from_table,
+            fromSeatNumber: r.from_seat,
+            toTableNumber: r.to_table,
+            toSeatNumber: r.to_seat,
+            playerId: r.player_id || null,
+            playerName: r.player_name || null,
+          })),
+          reason: 'tournament_break_table',
+        });
       }
 
       notifySeatTables({
