@@ -62,7 +62,7 @@ function getBaseAppUrl(req) {
 
 function sanitizeReturnUrl(rawReturnUrl, req) {
   const baseOrigin = getBaseAppUrl(req);
-  const defaultUrl = `${baseOrigin}/commander/admin/billing`;
+  const defaultUrl = `${baseOrigin}/commander/settings?billing=1`;
   if (!rawReturnUrl) return { ok: true, url: defaultUrl };
   if (typeof rawReturnUrl !== 'string') return { ok: false, url: defaultUrl };
 

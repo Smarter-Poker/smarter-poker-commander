@@ -1,7 +1,7 @@
 /**
  * High Hands Live Interval Countdown & Current Leader Hero Board (lazy-loaded).
  */
-import { Clock, Trophy, RotateCcw, Crown, AlertTriangle, Loader2, Tv } from 'lucide-react';
+import { Clock, Trophy, RotateCcw, Crown, AlertTriangle, Loader2, Tv, ShieldCheck } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { reasonFor } from '../../../lib/commander/promotionRoles';
 import { PAYOUT_ROLE_REASON, formatRankBadge, w2gThresholdFor } from './highHandsShared';
@@ -24,8 +24,11 @@ export default function HighHandsLiveBoard({ ctx }) {
     currentBoard,
     fourColorDeck,
     handleBlastCurrentHighToTvs,
+    handleDualVerifyJackpot,
     publishingTv,
     canPublishTv,
+    canSupervise,
+    busyId,
   } = ctx;
 
   return (
@@ -138,7 +141,7 @@ export default function HighHandsLiveBoard({ ctx }) {
                 W-2G Tax Reporting Required (${w2gThresholdFor().toLocaleString()}+)
               </div>
             )}
-            <div className="mt-3 flex justify-center">
+            <div className="mt-3 flex justify-center gap-2 flex-wrap">
               <SatinButton
                 variant="primary"
                 size="sm"
@@ -150,6 +153,20 @@ export default function HighHandsLiveBoard({ ctx }) {
                 {publishingTv ? <Loader2 className="w-4 h-4 animate-spin" /> : <Tv className="w-4 h-4 text-[#F2F7FF]" />}
                 1-Tap Publish To All TVs
               </SatinButton>
+              {handleDualVerifyJackpot && (
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  data-testid="live-board-dual-verify-btn"
+                  onClick={() => handleDualVerifyJackpot(currentHigh)}
+                  disabled={busyId === currentHigh.id || !canSupervise}
+                  title={canSupervise ? undefined : reasonFor('highhand.edit')}
+                  className="min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  {busyId === currentHigh.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />}
+                  {currentHigh.dual_verified_at ? 'Dual-Verified On TVs' : 'Dual-Verify & Celebrate On TVs'}
+                </SatinButton>
+              )}
             </div>
           </>
         ) : (

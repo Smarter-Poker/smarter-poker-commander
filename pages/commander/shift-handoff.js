@@ -73,6 +73,10 @@ const ShiftSafetyCustodyChecklist = dynamic(
   () => import('../../src/components/commander/shift-handoff/ShiftSafetyCustodyChecklist'),
   { ssr: false }
 );
+const ShiftHandoverPanel = dynamic(
+  () => import('../../src/components/commander/floor/ShiftHandoverPanel'),
+  { ssr: false }
+);
 
 export default function ShiftHandoff() {
   const [now] = useClientNow({ intervalMs: 30000 });
@@ -574,6 +578,10 @@ export default function ShiftHandoff() {
                   setToast({ type: 'success', msg: 'Custody Summary Appended To Handoff Notes' });
                 }}
               />
+            )}
+
+            {staff?.venue_id && !loadError && (mode === 'menu' || mode === 'create') && (
+              <ShiftHandoverPanel />
             )}
 
             {mode === 'menu' && staff?.venue_id && !loadError && (

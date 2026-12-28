@@ -43,6 +43,7 @@ const STRUCTURED_SCAN_KINDS = new Set([
   'seat_ready_pass',
   'receipt_verify',
   'payout_lookup',
+  'express_pay_qr',
   'satellite_voucher',
   'bounty_envelope',
   'world_hub_profile',
@@ -228,6 +229,51 @@ export function isReceiptVerifyScan(parsed) {
 
 const SIGNED_SATELLITE_TOKEN_RE = /^SAT1\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}$/;
 const LEGACY_SATELLITE_CODE_RE = /^SAT-[A-Za-z0-9-]{4,64}$/i;
+const SIGNED_EXPRESS_PAY_TOKEN_RE = /^EXPR1\.([A-Za-z0-9_-]{8,})\.([0-9a-fA-F]{64})$/;
+
+/**
+ * Extract a signed Tournament Express Pay QR token (`EXPR1.<base64urlPayload>.<hmacSha256Hex>`)
+ * from either a raw scanner burst or a URL carrying `?express_qr=...` / `?express_pay=...`.
+ */
+export function extractExpressPayToken(raw) {
+  const value = String(raw || '').replace(/[\x00-\x1F\x7F]+/g, '').trim();
+  if (!value) return '';
+  const directMatch = value.match(SIGNED_EXPRESS_PAY_TOKEN_RE);
+  if (directMatch) {
+    return `EXPR1.${directMatch[1]}.${directMatch[2].toLowerCase()}`;
+  }
+  if (/^expr1\./i.test(value)) {
+    const fixed = `EXPR1.${value.slice(6)}`;
+    const fixedMatch = fixed.match(SIGNED_EXPRESS_PAY_TOKEN_RE);
+    if (fixedMatch) {
+      return `EXPR1.${fixedMatch[1]}.${fixedMatch[2].toLowerCase()}`;
+    }
+  }
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const u = new URL(value);
+      const q = String(u.searchParams.get('express_qr') || u.searchParams.get('express_pay') || '').trim();
+      if (q) return extractExpressPayToken(q);
+    } catch { /* ignore */ }
+  }
+  const qMatch = value.match(/[?&](?:express_qr|express_pay)=([^&#]+)/i);
+  if (qMatch && qMatch[1]) {
+    let decoded = qMatch[1].trim();
+    try { decoded = decodeURIComponent(decoded).trim(); } catch { /* keep raw */ }
+    if (decoded && decoded !== value) return extractExpressPayToken(decoded);
+  }
+  return '';
+}
+
+/**
+ * True when a parsed hardware scan represents a Tournament Express Pay QR (`EXPR1.<payload>.<hmac>`).
+ * @param {object} parsed
+ */
+export function isExpressPayScan(parsed) {
+  if (!parsed) return false;
+  if (parsed.kind === 'express_pay_qr') return true;
+  return Boolean(extractExpressPayToken(parsed.token || parsed.code || parsed.raw || ''));
+}
 
 /**
  * Extract a signed (`SAT1.<payload>.<sig>`) or tracked (`SAT-XXXXXX`) Satellite Seat Voucher
@@ -469,13 +515,15 @@ export function normalizeHardwareToken(raw) {
   let value = String(raw || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/g, '').trim();
   if (!value) return '';
   // Strip stray leading '?' or ']' prefix some scanners inject before structured tokens
-  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CAGE1-|CMDV2\.|TKT-V1\.|SAT1\.|BOUNTY1\.|CUST1\.|SEATREADY1\.|GUEST-DEALER\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|HUB-USER-|SAT-|BOUNTY-|BAG-|FILL-|CRED-|DROP-|SEAT-|v1\.))/i, '');
+  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CAGE1-|CMDV2\.|TKT-V1\.|EXPR1\.|SAT1\.|BOUNTY1\.|CUST1\.|SEATREADY1\.|GUEST-DEALER\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|HUB-USER-|SAT-|BOUNTY-|BAG-|FILL-|CRED-|DROP-|SEAT-|v1\.))/i, '');
   if (strippedNoise !== value) {
     value = strippedNoise.replace(/[?~]+$/, '').trim();
   }
-  // Normalize rotating mobile pass and signed voucher/bounty/custody/seat-ready/receipt prefix casing
+  // Normalize rotating mobile pass and signed express-pay/voucher/bounty/custody/seat-ready/receipt prefix casing
   if (/^cmdv2\./i.test(value)) {
     value = `CMDV2.${value.slice(6)}`;
+  } else if (/^expr1\./i.test(value)) {
+    value = `EXPR1.${value.slice(6)}`;
   } else if (/^sat1\./i.test(value)) {
     value = `SAT1.${value.slice(5)}`;
   } else if (/^bounty1\./i.test(value)) {
@@ -614,6 +662,19 @@ export function classifyHardwareScan(raw) {
       code: tournamentTicket.code,
       lookupQuery: tournamentTicket.code,
       ticket: true,
+    };
+  }
+
+  // Signed Tournament Express Pay QR (`EXPR1.<base64urlPayload>.<hmacSha256Hex>`)
+  const expressPayToken = extractExpressPayToken(value);
+  if (expressPayToken) {
+    return {
+      kind: 'express_pay_qr',
+      raw: value,
+      token: expressPayToken,
+      code: expressPayToken,
+      signed: true,
+      lookupQuery: expressPayToken,
     };
   }
 

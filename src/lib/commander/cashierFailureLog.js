@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Cashier failures in the venue health metrics (2026-12-18).
  *
@@ -18,6 +19,7 @@
 export const CASHIER_FAILURE_EVENT = 'cashier_failure';
 const WRITE_TIMEOUT_MS = 600;
 
+/** @type {Array<[string, RegExp, string, string]>} */
 const CAGE_ACTIONS = [
   ['POST', /^members\/scan$/, 'card_lookup', 'Card Lookup'],
   ['POST', /^tournaments\/[^/]+\/register$/, 'registration', 'Tournament Registration'],
@@ -100,8 +102,10 @@ const HOOKED = Symbol.for('commander.cashierFailureLog.hooked');
  * waits for the write (at most WRITE_TIMEOUT_MS) because a serverless function
  * may be frozen the moment its response ends.
  *
- * @param {(req: object) => (number|null)} verifiedVenueId  the venue of the
- *   request's SIGNED staff session, or null. Nothing is recorded without one.
+ * @param {any} req
+ * @param {any} res
+ * @param {{ verifiedVenueId?: (req: any) => (number|null), write?: typeof writeCashierFailure }} [opts]
+ *   verifiedVenueId: the venue of the request's SIGNED staff session, or null. Nothing is recorded without one.
  */
 export function attachCashierFailureLog(req, res, { verifiedVenueId, write = writeCashierFailure } = {}) {
   if (!req || !res || res[HOOKED] || typeof res.end !== 'function' || typeof verifiedVenueId !== 'function') return;

@@ -272,7 +272,7 @@ export default function VenueOnboardingPage() {
           noindex={true}
         />
 
-        <div className="cmd-page flex items-center justify-center px-4 py-12">
+        <main className="cmd-page flex items-center justify-center px-4 py-12">
           <div className="max-w-md w-full text-center">
             <div className="w-16 h-16 bg-[#0C55C0] rounded-full flex items-center justify-center mx-auto mb-6">
               <Check className="w-8 h-8 text-white" />
@@ -311,7 +311,7 @@ export default function VenueOnboardingPage() {
               </Link>
             </div>
           </div>
-        </div>
+        </main>
       </>
     );
   }

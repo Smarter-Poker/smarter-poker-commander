@@ -16,7 +16,7 @@
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
-import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -26,7 +26,7 @@ import { resolveWitnessSigningSecret } from '../../../src/lib/commander/auditWit
 import { buildDisputeSurveillanceBookmark } from '../../../src/lib/commander/surveillanceBookmark';
 
 export const DISPUTE_PACKET_SCHEMA = 'commander.dispute_evidence_packet.v1';
-const DISPUTE_AUTHORIZED_ROLES = ['owner', 'manager'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SENSITIVE_AUDIT_KEYS = new Set([
   'id_number',
   'tin',
@@ -133,7 +133,7 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
-    if (denyUnlessRole(res, staff, DISPUTE_AUTHORIZED_ROLES, 'Dispute Defense Evidence Packet')) return;
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Dispute Defense Evidence Packet')) return;
 
     const rawVenueId = req.query?.venue_id ?? staff.venue_id;
     const venueId = Number(rawVenueId);
@@ -146,10 +146,10 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Dispute Defense Evidence Packet')) return;
 
     const transactionId = String(req.query?.transaction_id || '').trim();
-    if (!transactionId || transactionId.length > 128) {
+    if (!transactionId || !UUID_RE.test(transactionId)) {
       return res.status(400).json({
         success: false,
-        error: { code: 'MISSING_TRANSACTION_ID', message: 'Valid Transaction ID Is Required' },
+        error: { code: 'INVALID_TRANSACTION_ID', message: 'Valid Transaction UUID Is Required' },
       });
     }
 

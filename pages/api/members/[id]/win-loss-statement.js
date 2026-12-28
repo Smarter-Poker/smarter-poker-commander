@@ -21,6 +21,7 @@ import {
 } from '../../../../src/lib/commander/printStructureSheet';
 
 const INTERNAL_CAGE_NOTE_RE = /^\s*\[(CHIP FILL|TABLE CREDIT|PROMO PAYOUT)\]/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CASH_BUYIN_TYPES = new Set(['buy_in', 'add_on', 'time_purchase']);
 const CASH_OUT_TYPES = new Set(['cash_out', 'cashout', 'redemption']);
 const CANCELLED_ENTRY_STATUSES = new Set(['cancelled', 'voided', 'refunded']);
@@ -97,6 +98,12 @@ export default async function handler(req, res) {
       return res.status(400).json({
         success: false,
         error: { code: 'MISSING_MEMBER_ID', message: 'Member ID Is Required' },
+      });
+    }
+    if (!UUID_RE.test(memberId)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_MEMBER_ID', message: 'Valid Member UUID Is Required' },
       });
     }
 

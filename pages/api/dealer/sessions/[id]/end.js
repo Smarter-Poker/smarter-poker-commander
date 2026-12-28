@@ -30,6 +30,7 @@ import {
 import { awardCashSessionToHybridLeagues } from '../../../../../src/lib/commander/leaguePhase7';
 import { resolveEffectiveSeatRateAndComps } from '../../../../../src/lib/commander/yieldPricingEngine';
 import { fetchVenueBusinessContext } from '../../../../../src/lib/commander/venueTimeZone';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../../src/lib/commander/serviceRequestReroute';
 
 const SYNTHETIC_SESSION_ID_RE = /^(?:seat-\d+-\d+|tournament-.+)$/i;
 
@@ -273,6 +274,22 @@ export default async function handler(req, res) {
       });
       if (gameSeat.error) {
         console.error('[dealer/sessions/end] game seat clear warning:', gameSeat.error.message || gameSeat.error);
+      }
+
+      if (session.table_number != null) {
+        await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+          venueId: session.venue_id,
+          moves: [{
+            fromTableNumber: session.table_number,
+            fromSeatNumber: session.seat_number ?? null,
+            toTableNumber: null,
+            toSeatNumber: null,
+            playerId: session.player_id || null,
+            memberId: session.member_id || null,
+            playerName: session.player_name || null,
+          }],
+          reason: 'dealer_session_end',
+        });
       }
 
       broadcastTableSync({

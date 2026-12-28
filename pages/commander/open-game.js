@@ -180,6 +180,9 @@ export default function OpenGame() {
   // Quick-Open Presets & Recent Games state
   const [savedPresets, setSavedPresets] = useState([]);
   const [recentGames, setRecentGames] = useState([]);
+  const [interestPools, setInterestPools] = useState([]);
+  const [poolTableById, setPoolTableById] = useState({});
+  const [launchingPoolId, setLaunchingPoolId] = useState(null);
   const [showSavePresetForm, setShowSavePresetForm] = useState(false);
   const [presetName, setPresetName] = useState('');
   const [presetMinBuyin, setPresetMinBuyin] = useState('');
@@ -261,7 +264,10 @@ export default function OpenGame() {
     return () => controller.abort();
   }, [fetchRoomState]);
 
-  useCommanderSync(venueId, () => fetchRoomState(), { entities: ['games', 'tables', 'waitlist'] });
+  useCommanderSync(venueId, () => {
+    fetchRoomState();
+    fetchInterestPools();
+  }, { entities: ['games', 'tables', 'waitlist'] });
 
   const writeRecovery = useFloorWriteRecovery({
     onReconcile: async () => {
@@ -269,6 +275,68 @@ export default function OpenGame() {
       return { confirmed: false, message: 'Room Refreshed - Verify Table Status Or Tap Retry Action' };
     },
   });
+
+  const fetchInterestPools = useCallback(async (signal) => {
+    if (!venueId) return;
+    try {
+      const opts = signal instanceof AbortSignal ? { signal } : {};
+      const res = await commanderFetch(
+        `/api/commander/games/interest-pools?venue_id=${encodeURIComponent(venueId)}`,
+        opts
+      );
+      if (!res || !res.ok) return;
+      const json = await res.json().catch(() => null);
+      if (signal?.aborted || !json?.success) return;
+      const d = apiData(json);
+      setInterestPools(asArray(d.pools));
+    } catch {
+      // Advisory pool strip; never overrides fail-closed room reads.
+    }
+  }, [venueId]);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const ctrl = new AbortController();
+    fetchInterestPools(ctrl.signal);
+    return () => ctrl.abort();
+  }, [venueId, fetchInterestPools]);
+
+  const handleLaunchInterestPool = async (pool) => {
+    if (!pool?.id || !venueId || launchingPoolId) return;
+    setLaunchingPoolId(pool.id);
+    try {
+      const chosenTableId = poolTableById[pool.id] || availableTables[0]?.id || null;
+      const chosenTable = availableTables.find((tbl) => String(tbl.id) === String(chosenTableId)) || null;
+      const res = await commanderFetch('/api/commander/games/interest-pools', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'launch_table',
+          venue_id: venueId,
+          pool_id: pool.id,
+          table_id: chosenTable?.id || null,
+          table_number: chosenTable ? (chosenTable.table_number ?? chosenTable.number ?? null) : null,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Could Not Launch Interest Pool Table') });
+        return;
+      }
+      broadcastChange('games');
+      broadcastChange('tables');
+      broadcastChange('waitlist');
+      setToast({
+        type: 'success',
+        text: `Launched ${pool.stakes || ''} ${String(pool.game_type || '').toUpperCase()} Table From Interest Pool`,
+      });
+      await Promise.all([fetchRoomState(), fetchInterestPools()]);
+    } catch {
+      setToast({ type: 'error', text: 'Connection Error Launching Interest Pool Table' });
+    } finally {
+      setLaunchingPoolId(null);
+    }
+  };
 
   const fetchPresets = useCallback(async (signal) => {
     if (!venueId) return;
@@ -1019,6 +1087,111 @@ export default function OpenGame() {
           {!loadError && step === 1 && (
             <>
               <InterestTriggerBanner onGameLaunched={() => fetchRoomState()} />
+
+              {/* Live Player Game-Starter Pools Panel */}
+              <SatinPanel
+                as="section"
+                depth="raised"
+                aria-label="Player Game-Starter Pools"
+                data-testid="player-game-starter-pools"
+                className="rounded-2xl border border-[#445E77] p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+                    <h2 className="text-sm font-bold text-white">Player Game-Starter Pools</h2>
+                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
+                      {interestPools.length}
+                    </span>
+                  </div>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => fetchInterestPools()}
+                    className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Refresh Pools
+                  </SatinButton>
+                </div>
+
+                {interestPools.length === 0 ? (
+                  <p className="text-xs text-[#BDD0E2]">
+                    No Active Player Game-Starter Pools Gathering Right Now.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {interestPools.map((pool) => {
+                      const chosenTableId = poolTableById[pool.id] ?? (availableTables[0]?.id || '');
+                      const isLaunching = launchingPoolId === pool.id;
+                      const isReady = pool.status === 'launching' || Number(pool.committed_count || 0) >= Number(pool.target_players || 8);
+                      return (
+                        <SatinPanel
+                          key={pool.id}
+                          depth="row"
+                          className="p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-[#F2F7FF]">
+                                {pool.title || `${pool.stakes} ${String(pool.game_type || '').toUpperCase()}`}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                                  isReady
+                                    ? 'bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF]'
+                                    : 'bg-[#132A42] border border-[#445E77] text-[#BDD0E2]'
+                                }`}
+                              >
+                                {pool.committed_count ?? 0}/{pool.target_players ?? 8} Committed
+                              </span>
+                              {Number(pool.locked_count || 0) > 0 && (
+                                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#1054AE]/20 text-[#F2F7FF]">
+                                  {pool.locked_count} Seat Locked
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#BDD0E2]">
+                              Status: {pool.status === 'launching' ? 'Ready To Launch' : 'Gathering Interest'}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {availableTables.length > 0 && (
+                              <select
+                                aria-label={`Assign Table For ${pool.title || pool.game_type}`}
+                                value={chosenTableId}
+                                onChange={(e) => setPoolTableById((prev) => ({ ...prev, [pool.id]: e.target.value }))}
+                                className="min-h-[44px] rounded-xl border border-[#445E77] bg-[#040D18] px-3 text-xs font-semibold text-[#F2F7FF]"
+                              >
+                                {availableTables.map((tbl) => {
+                                  const tNum = tbl.table_number ?? tbl.number;
+                                  return (
+                                    <option key={tbl.id} value={tbl.id}>
+                                      Table {tNum}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            )}
+                            <SatinButton
+                              variant="primary"
+                              size="sm"
+                              disabled={isLaunching}
+                              data-testid={`launch-interest-pool-${pool.id}`}
+                              onClick={() => handleLaunchInterestPool(pool)}
+                              className="min-h-[44px] px-3.5 text-xs font-bold flex items-center gap-1.5"
+                            >
+                              {isLaunching ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Play className="w-3.5 h-3.5" aria-hidden="true" />}
+                              Launch Table
+                            </SatinButton>
+                          </div>
+                        </SatinPanel>
+                      );
+                    })}
+                  </div>
+                )}
+              </SatinPanel>
 
               {/* Quick-Open Presets & Recent Games Bar */}
               {(savedPresets.length > 0 || recentGames.length > 0) && (

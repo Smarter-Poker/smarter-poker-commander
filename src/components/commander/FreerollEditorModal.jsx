@@ -708,7 +708,7 @@ export default function FreerollEditorModal({
               <input
                 value={settings.off_peak_schedule || ''}
                 onChange={(e) => updateSettings({ off_peak_schedule: e.target.value })}
-                placeholder="e.g. Mon–Thu 10:00 AM – 4:00 PM & Late Night 1AM–6AM"
+                placeholder="e.g. Mon-Thu 10:00 AM - 4:00 PM & Late Night 1AM-6AM"
                 className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE] focus:border-[#2D53D3] focus:outline-none"
               />
             </div>

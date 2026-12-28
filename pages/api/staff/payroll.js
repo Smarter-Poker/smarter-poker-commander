@@ -131,7 +131,7 @@ export default async function handler(req, res) {
       safeTableQuery(() => {
         const q = sb
           .from('commander_dealer_toke_settlements')
-          .select('id, venue_id, business_date, dealer_id, staff_id, dealer_name, downs_dealt, gross_amount_cents, declared_tips_cents, payment_method, dealer_acknowledged_at, dealer_acknowledged_by, dealer_ack_method');
+          .select('id, venue_id, business_date, settlement_type, dealer_id, staff_id, dealer_name, downs_dealt, gross_amount_cents, declared_tips_cents, payment_method, dealer_acknowledged_at, dealer_acknowledged_by, dealer_ack_method');
         if (!q || typeof q.eq !== 'function') return { data: [], error: null };
         return q
           .eq('venue_id', venueId)

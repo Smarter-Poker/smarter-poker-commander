@@ -53,6 +53,7 @@ import {
   isTournamentTableRow,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 
 export const SEAT_HOLD_ACTIONS = Object.freeze(['extend', 'pickup', 'hold_arrived', 'hold_release_expired']);
 export const TABLET_HOLD_ACTIONS = new Set(['hold_arrived', 'hold_release_expired']);
@@ -1516,6 +1517,20 @@ export default async function handler(req, res) {
       playerIds: [gameSeat?.player_id],
       memberIds: [session?.member_id, tableSeat?.member_id],
       nowIso,
+    });
+
+    await rerouteOpenServiceRequestsOnSeatMove(supabase, {
+      venueId,
+      moves: [{
+        fromTableNumber: tableNumber,
+        fromSeatNumber: seatNumber,
+        toTableNumber: null,
+        toSeatNumber: null,
+        playerId: gameSeat?.player_id || null,
+        memberId: session?.member_id || tableSeat?.member_id || null,
+        playerName,
+      }],
+      reason: 'floor_seat_hold_pickup',
     });
 
     // Look up the top waiting player on commander_waitlist for this game/stakes.

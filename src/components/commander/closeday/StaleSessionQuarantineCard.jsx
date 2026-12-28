@@ -41,7 +41,7 @@ export default function StaleSessionQuarantineCard({
       const json = await readJson(res);
       if (signal?.aborted) return;
       if (apiFailed(res, json)) {
-        setErrorMsg(apiError(res, json, 'Could Not Check Stale Seats And Time Sessions'));
+        setErrorMsg(apiError(json, 'Could Not Check Stale Seats And Time Sessions'));
         return;
       }
       const d = apiData(json);
@@ -82,7 +82,7 @@ export default function StaleSessionQuarantineCard({
       });
       const json = await readJson(res);
       if (apiFailed(res, json)) {
-        const msg = apiError(res, json, 'Unable To Quarantine Stale Seats And Sessions');
+        const msg = apiError(json, 'Unable To Quarantine Stale Seats And Sessions');
         setErrorMsg(msg);
         onNotify?.({ type: 'error', text: msg });
         return;

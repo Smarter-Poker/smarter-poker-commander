@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Structured critical error logging & best-effort audit trail recording when a
  * financial balance rollback RPC fails. Ensures reconciliation alerts catch

@@ -1058,12 +1058,12 @@ function PlayerTable() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+      <main className="min-h-screen bg-[#040D18] flex items-center justify-center">
         <div className="text-center">
           <Loader2 className="w-10 h-10 text-[#F2F7FF] animate-spin mx-auto mb-3" />
           <p className="text-sm text-[#BDD0E2]">Loading Table {tableNumber || ''}...</p>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -1241,7 +1241,7 @@ function PlayerTable() {
         )}
 
         {/* Main: Read-Only Seat Map + Table-Side QR Concierge Card */}
-        <div className="shrink-0 lg:flex-1 flex flex-col lg:flex-row items-center justify-center gap-4 px-3 lg:px-5 py-3 lg:overflow-hidden">
+        <main className="shrink-0 lg:flex-1 flex flex-col lg:flex-row items-center justify-center gap-4 px-3 lg:px-5 py-3 lg:overflow-hidden">
           <div className="flex-1 w-full flex items-center justify-center min-w-0">
           <div className="cmd-player-map relative w-full max-w-2xl" style={{ aspectRatio: '16/10' }}>
             {/* Table felt */}
@@ -1491,7 +1491,7 @@ function PlayerTable() {
               </div>
             )}
           </aside>
-        </div>
+        </main>
 
         {/* Bottom Player Roster Strip */}
         {sortedPlayers.length > 0 && (

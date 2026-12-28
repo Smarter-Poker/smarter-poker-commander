@@ -64,7 +64,7 @@ export default function MemberWalletAndSeatPrefsModal({
       if (!res.ok || json?.success === false) {
         setPrefsStatus({
           type: 'error',
-          text: apiError(res, json, 'Could Not Load Patron Seat Preferences'),
+          text: apiError(json, 'Could Not Load Patron Seat Preferences'),
         });
         return;
       }
@@ -105,7 +105,7 @@ export default function MemberWalletAndSeatPrefsModal({
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
-        const msg = apiError(res, json, 'Could Not Push Live Wallet Update');
+        const msg = apiError(json, 'Could Not Push Live Wallet Update');
         setWalletStatus({ type: 'error', text: msg });
         onNotify?.({ type: 'error', text: msg });
         return;
@@ -155,7 +155,7 @@ export default function MemberWalletAndSeatPrefsModal({
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
-        const msg = apiError(res, json, 'Could Not Save Patron Seat Preferences');
+        const msg = apiError(json, 'Could Not Save Patron Seat Preferences');
         setPrefsStatus({ type: 'error', text: msg });
         onNotify?.({ type: 'error', text: msg });
         return;

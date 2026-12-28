@@ -3825,7 +3825,7 @@ export default function DealerTablet() {
     }
   }, [loading, router.isReady, router.query, tableNumber, seatedPlayers, tournamentMode]);
 
-  if (loading) return <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>;
+  if (loading) return <main className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></main>;
 
   const parsedCurrentTableNum = parseInt(tableNumber, 10);
   const isNextToBreakTable = computeIsNextToBreakTable(tournamentMode, tabletOps, parsedCurrentTableNum);
@@ -4315,7 +4315,7 @@ export default function DealerTablet() {
           </div>
         )}
 
-        <div className={!isDealerH4hActive ? 'tt-dealer-game' : ''}>
+        <main className={!isDealerH4hActive ? 'tt-dealer-game' : ''}>
         {tournamentMode && activeTournamentId && !isPreview && (
           <div className="px-4 pt-2 flex-shrink-0">
             <DealerTournamentStatusBanner
@@ -5060,7 +5060,7 @@ export default function DealerTablet() {
           </div>
         </div>
 
-        </div>
+        </main>
 
         {/* Seated Players List */}
         {seatedPlayers.length > 0 && (

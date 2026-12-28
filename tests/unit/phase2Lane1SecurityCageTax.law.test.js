@@ -798,6 +798,7 @@ describe('P2-24: Unified Dealer & Dual-Rate Payroll Export (Gusto / ADP / Payche
       tokeRows: [
         {
           staff_id: 'st-1',
+          settlement_type: 'tournament_toke_pool',
           gross_amount_cents: 32500,
           downs_dealt: 5,
         },

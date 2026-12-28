@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Role-Scoped Export Permissions & Chained Download Audit Log (Round 4 — Item #10)
  *
@@ -221,13 +222,16 @@ function extractRequestMeta(req) {
  * venue's SHA-256 hash chain), falling back to a schema-safe direct insert with
  * strictly validated `ip_address` (IPv4/IPv6 or null) if the RPC is unavailable.
  * Logs a structured `console.error` if both paths fail.
+ *
+ * @param {any} supabase
+ * @param {Record<string, any>} [opts]
  */
 export async function logExportAudit(
   supabase,
   {
-    venueId,
-    staff,
-    exportType,
+    venueId = null,
+    staff = null,
+    exportType = 'unknown',
     format = 'csv',
     dateFrom = null,
     dateTo = null,
@@ -334,6 +338,7 @@ export async function logExportAudit(
         targetType: row.target_type,
         targetId: row.target_id,
         targetName: row.target_name,
+        changes: {},
         metadata: meta,
         req,
       });

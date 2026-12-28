@@ -23,6 +23,8 @@ export default function TvOrientationFrame({
   const ambientAttr = ambientMode === 'day' || ambientMode === 'night' ? ambientMode : undefined;
   return (
     <div
+      role="region"
+      aria-label="Club Commander TV Display"
       data-tv-orientation={mode}
       data-tv-ambient={ambientAttr}
       data-tv-orbiter={orbiter.active ? `${orbiter.x},${orbiter.y}` : 'off'}

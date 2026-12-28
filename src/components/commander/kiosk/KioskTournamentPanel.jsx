@@ -10,10 +10,11 @@
  *
  * Rule 0: Zero em-dashes or en-dashes anywhere.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Trophy, ArrowLeft, CheckCircle2, Loader2, Users, DollarSign } from 'lucide-react';
 import { SatinPanel, SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { DEVICE_CREDENTIAL_HEADER } from '../../../lib/commander/tabletCredentialClient';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { t } from '../../../lib/commander/i18n';
 import { normalizePlayerLocale } from '@smarter-poker/commander-shared/lib/commander/playerApiContracts';
@@ -28,7 +29,16 @@ function extractKioskError(json, fallback) {
   return fallback;
 }
 
-export default function KioskTournamentPanel({ venueId, member = null, locale = 'en', onBack }) {
+export default function KioskTournamentPanel({
+  venueId,
+  member = null,
+  locale = 'en',
+  authHeaders = null,
+  deviceCredential = '',
+  staffHeader = '',
+  initialTournamentId = null,
+  onBack,
+}) {
   const safeLocale = normalizePlayerLocale(locale);
   const [tournaments, setTournaments] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -41,15 +51,33 @@ export default function KioskTournamentPanel({ venueId, member = null, locale = 
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState(null);
 
+  const requestHeaders = useMemo(() => {
+    const merged = { ...(authHeaders && typeof authHeaders === 'object' ? authHeaders : {}) };
+    if (deviceCredential && !merged[DEVICE_CREDENTIAL_HEADER]) {
+      merged[DEVICE_CREDENTIAL_HEADER] = deviceCredential;
+    }
+    if (staffHeader && !merged['x-staff-session']) {
+      merged['x-staff-session'] = staffHeader;
+    }
+    return merged;
+  }, [authHeaders, deviceCredential, staffHeader]);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const q = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : '';
-      const res = await commanderFetch(`/api/commander/kiosk/tournament-register${q}`);
+      const res = await commanderFetch(`/api/commander/kiosk/tournament-register${q}`, {
+        headers: requestHeaders,
+      });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
         const payload = apiData(json);
-        setTournaments(asArray(payload?.tournaments ?? payload));
+        const list = asArray(payload?.tournaments ?? payload);
+        setTournaments(list);
+        if (initialTournamentId != null) {
+          const preselected = list.find((tr) => String(tr?.id) === String(initialTournamentId)) || null;
+          if (preselected) setSelected((cur) => cur || preselected);
+        }
         setError('');
       } else {
         setError(extractKioskError(json, 'Unable To Load Tournaments'));
@@ -59,7 +87,7 @@ export default function KioskTournamentPanel({ venueId, member = null, locale = 
     } finally {
       setLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, requestHeaders, initialTournamentId]);
 
   useEffect(() => {
     load();
@@ -73,7 +101,7 @@ export default function KioskTournamentPanel({ venueId, member = null, locale = 
     try {
       const res = await commanderFetch('/api/commander/kiosk/tournament-register', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...requestHeaders },
         body: JSON.stringify({
           venue_id: venueId || undefined,
           tournament_id: selected.id,

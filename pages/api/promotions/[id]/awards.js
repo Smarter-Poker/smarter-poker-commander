@@ -219,6 +219,7 @@ async function createAward(req, res, promotionId, terminalStaff) {
     }
 
     let dualCustodyApprover = null;
+    let w9OverrideAuditDigest = null;
     if (mark_paid) {
       const paysCage = awardPaysCageCash(promotion.promotion_type, promotion.prize_type);
       if (paysCage) {
@@ -283,6 +284,9 @@ async function createAward(req, res, promotionId, terminalStaff) {
             summary: w9Gate.summary,
           });
         }
+        if (w9Gate.override_applied && w9Gate.audit_witness_digest) {
+          w9OverrideAuditDigest = w9Gate.audit_witness_digest;
+        }
       }
     }
 
@@ -298,6 +302,7 @@ async function createAward(req, res, promotionId, terminalStaff) {
       ...(member_id ? { member_id } : {}),
       ...(photoCheck.url ? { proof_photo_url: photoCheck.url } : {}),
       ...(dualCustodyApprover ? { dual_custody: dualCustodyApprover } : {}),
+      ...(w9OverrideAuditDigest ? { w9_override_audit_sha256: w9OverrideAuditDigest } : {}),
     };
 
     const insertRow = {

@@ -234,6 +234,8 @@ export default function WaitlistDesk() {
   const [showRuleTagsDrawer, setShowRuleTagsDrawer] = useState(false);
   const [showOutboxBridge, setShowOutboxBridge] = useState(false);
   const [failoverBusyId, setFailoverBusyId] = useState(null);
+  const [cascadeBusy, setCascadeBusy] = useState(false);
+  const [qrTransferCount, setQrTransferCount] = useState(0);
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [selectedGame, setSelectedGame] = useState('');
@@ -615,10 +617,13 @@ export default function WaitlistDesk() {
     if (!venueId || failoverBusyId) return;
     setFailoverBusyId(entry?.id || 'sweep');
     try {
+      const payload = entry?.id
+        ? { venue_id: venueId, waitlist_id: entry.id, force_manual: true }
+        : { venue_id: venueId };
       const res = await commanderFetch('/api/commander/waitlist/process-failover', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId }),
+        body: JSON.stringify(payload),
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
@@ -630,8 +635,10 @@ export default function WaitlistDesk() {
       showBanner(
         'sent',
         sent > 0
-          ? `SMS Backup Sent (${sent} Overdue Call${sent === 1 ? '' : 's'} Dispatched)`
-          : 'No Overdue Unacknowledged Push Calls Ready For SMS Failover Yet'
+          ? (entry?.player_name
+              ? `SMS Backup Sent For ${titleCase(entry.player_name)}`
+              : `SMS Backup Sent (${sent} Overdue Call${sent === 1 ? '' : 's'} Dispatched)`)
+          : 'No Pending Push Calls Eligible For SMS Backup'
       );
       fetchData();
     } catch {
@@ -640,6 +647,41 @@ export default function WaitlistDesk() {
       setFailoverBusyId(null);
     }
   }, [venueId, failoverBusyId, showBanner, fetchData]);
+
+  const handleRunCascadePager = useCallback(async () => {
+    if (!venueId || cascadeBusy || actionLockRef.current) return;
+    setCascadeBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/waitlist/cascade-pager', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          ...(holdMinutes ? { hold_minutes: holdMinutes } : {}),
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        showBanner('failed', extractApiError(json, 'Could Not Run No-Show Cascade Pager'));
+        return;
+      }
+      const d = apiData(json);
+      const expiredCount = Number(d?.expired_count) || 0;
+      const promotedCount = Number(d?.promoted_count) || 0;
+      showBanner(
+        'sent',
+        expiredCount > 0 || promotedCount > 0
+          ? `No-Show Cascade Pager: ${expiredCount} Expired, ${promotedCount} Promoted To Called`
+          : 'No-Show Cascade Pager Checked: No Overdue Seat Calls Found'
+      );
+      await fetchData();
+      broadcastChange('waitlist');
+    } catch {
+      showBanner('failed', 'Network Error Running No-Show Cascade Pager');
+    } finally {
+      setCascadeBusy(false);
+    }
+  }, [venueId, cascadeBusy, holdMinutes, showBanner, fetchData]);
 
   useEffect(() => {
     const now = Date.now();
@@ -1651,7 +1693,7 @@ export default function WaitlistDesk() {
 
   if (loading) {
     return (
-      <div style={{ minHeight: '100vh', background: '#040D18', padding: '16px' }}>
+      <main style={{ minHeight: '100vh', background: '#040D18', padding: '16px' }}>
         <div style={{ maxWidth: 900, margin: '0 auto' }}>
           <div style={{ background: '#132A42', height: 24, width: 200, borderRadius: 6, marginBottom: 16 }} />
           <SkeletonDark variant="stat-cards" count={3} />
@@ -1659,16 +1701,18 @@ export default function WaitlistDesk() {
             <SkeletonDark variant="waitlist" rows={8} />
           </div>
         </div>
-      </div>
+      </main>
     );
   }
 
   if (accessDenied) {
     return (
-      <section role="alert" className="cmd-sd-panel" style={{ padding: 16 }}>
-        <p>Staff Waitlist Access Required</p>
-        <button type="button" onClick={() => fetchData()}>Retry</button>
-      </section>
+      <main>
+        <section role="alert" className="cmd-sd-panel" style={{ padding: 16 }}>
+          <p>Staff Waitlist Access Required</p>
+          <button type="button" onClick={() => fetchData()}>Retry</button>
+        </section>
+      </main>
     );
   }
 
@@ -1716,12 +1760,25 @@ export default function WaitlistDesk() {
           </label>
           <button className="wl-primary" type="button" onClick={() => setShowAddGame(true)}>Add Game <Plus size={16} aria-hidden="true" /></button>
           <button className="wl-primary" type="button" onClick={() => openAddPlayer()}>Add Player <Plus size={16} aria-hidden="true" /></button>
-          <button className="wl-primary" type="button" onClick={() => setShowTableChanges(true)}>Table Change <Plus size={16} aria-hidden="true" /></button>
+          <button className="wl-primary" type="button" onClick={() => setShowTableChanges(true)}>
+            Table Change{tableChangeEntries.length + qrTransferCount > 0 ? ` (${tableChangeEntries.length + qrTransferCount})` : ''} <Plus size={16} aria-hidden="true" />
+          </button>
+          {totalCalled > 0 && (
+            <button
+              type="button"
+              data-testid="desk-cascade-pager-btn"
+              disabled={Boolean(cascadeBusy || actionLock)}
+              onClick={handleRunCascadePager}
+            >
+              {cascadeBusy ? 'Paging Next...' : 'No-Show Cascade Pager'}
+            </button>
+          )}
           <button type="button" aria-expanded={showMore} aria-controls="wl-tools" onClick={() => setShowMore(v => !v)}>More</button>
         </div>
         {showMore && (
           <div id="wl-tools" className="wl-tools">
             {[
+              ['No-Show Cascade Pager', () => handleRunCascadePager()],
               ['Demand', () => setShowDemandAdvisor(v => !v)],
               ['Rules', () => setShowRuleTagsDrawer(true)],
               ['History', () => setShowHistory(true)],
@@ -1734,6 +1791,7 @@ export default function WaitlistDesk() {
             ))}
           </div>
         )}
+        <main className="wl-main" style={{ flex: 1, minWidth: 0 }}>
         {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
         {showDemandAdvisor && venueId && (
           <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: `1px solid ${c.borderColor}33` }}>
@@ -1966,35 +2024,46 @@ export default function WaitlistDesk() {
                                   {entry.last_called_at && <time dateTime={entry.last_called_at}>Called {roomTime(entry.last_called_at)}</time>}
                                   {entry.call_expires_at && <CallClock expiresAt={entry.call_expires_at} />}
                                   <span>{SMS_LABELS[delivery?.sms_status] || 'Text Status Unknown'}</span>
-                                  <span
-                                    data-testid="desk-push-failover-pill"
-                                    style={{
-                                      padding: '2px 8px',
-                                      borderRadius: '999px',
-                                      fontSize: '11px',
-                                      fontWeight: 700,
-                                      background: '#102238',
-                                      border: '1px solid #1054AE',
-                                      color: '#F2F7FF',
-                                    }}
-                                  >
-                                    {entry.webpush_ack_at
-                                      ? 'Push Seen'
-                                      : (entry.call_sms_failover_sent_at || entry.sms_failover_sent_at)
-                                        ? 'SMS Backup Sent'
-                                        : 'Awaiting Push Ack'}
-                                  </span>
-                                  {!entry.webpush_ack_at && !(entry.call_sms_failover_sent_at || entry.sms_failover_sent_at) && (
-                                    <button
-                                      type="button"
-                                      data-testid="desk-send-sms-backup-btn"
-                                      disabled={Boolean(actionLock || failoverBusyId)}
-                                      onClick={() => handleSendSmsBackup(entry)}
-                                      style={{ minHeight: '44px', padding: '6px 12px', fontWeight: 700 }}
-                                    >
-                                      Send SMS Backup
-                                    </button>
-                                  )}
+                                  {(() => {
+                                    const hasPushAck = Boolean(entry.webpush_ack_at);
+                                    const hasFailoverSent = Boolean(entry.call_sms_failover_sent_at || entry.sms_failover_sent_at);
+                                    const isPushDeferralActive = Boolean(entry.sms_failover_due_at) && !hasPushAck && !hasFailoverSent;
+                                    return (
+                                      <>
+                                        {(hasPushAck || hasFailoverSent || isPushDeferralActive) && (
+                                          <span
+                                            data-testid="desk-push-failover-pill"
+                                            style={{
+                                              padding: '2px 8px',
+                                              borderRadius: '999px',
+                                              fontSize: '11px',
+                                              fontWeight: 700,
+                                              background: '#102238',
+                                              border: '1px solid #1054AE',
+                                              color: '#F2F7FF',
+                                            }}
+                                          >
+                                            {hasPushAck
+                                              ? 'Push Seen'
+                                              : hasFailoverSent
+                                                ? 'SMS Backup Sent'
+                                                : 'Awaiting Push Ack'}
+                                          </span>
+                                        )}
+                                        {isPushDeferralActive && (
+                                          <button
+                                            type="button"
+                                            data-testid="desk-send-sms-backup-btn"
+                                            disabled={Boolean(actionLock || failoverBusyId)}
+                                            onClick={() => handleSendSmsBackup(entry)}
+                                            style={{ minHeight: '44px', padding: '6px 12px', fontWeight: 700 }}
+                                          >
+                                            Send SMS Backup
+                                          </button>
+                                        )}
+                                      </>
+                                    );
+                                  })()}
                                   {delivery?.retryable && delivery.notification_id && delivery.retry_key && (
                                     <button type="button" disabled={Boolean(actionLock)} onClick={() => retryText(entry)}>Retry Text</button>
                                   )}
@@ -2065,6 +2134,7 @@ export default function WaitlistDesk() {
             </div>
           </div>
         )}
+        </main>
 
         <div className="wl-dialogs">
         {seatModal && (
@@ -2166,10 +2236,14 @@ export default function WaitlistDesk() {
         {/* ═══ LAZY-LOADED TABLE CHANGE QUEUE DRAWER ═══ */}
         <div hidden={!showTableChanges}>
           <TableChangeDrawer
+            venueId={venueId}
+            tables={tables}
             entries={tableChangeEntries}
             nowMs={nowMs}
             custom={custom}
             actionLock={actionLock}
+            onToast={setToast}
+            onRefresh={() => fetchData()}
             onClose={() => setShowTableChanges(false)}
             onAddNew={() => {
               setShowTableChanges(false);
@@ -2180,8 +2254,14 @@ export default function WaitlistDesk() {
             onRemove={handleRemove}
             onReorder={(entry, dir) => handleReorder(entry, dir, tableChangeEntries)}
           >
-            <TableChangeBoardPanel venueId={venueId} tables={tables} nowMs={nowMs}
-              onToast={setToast} onRefresh={() => fetchData()} />
+            <TableChangeBoardPanel
+              venueId={venueId}
+              tables={tables}
+              nowMs={nowMs}
+              onToast={setToast}
+              onRefresh={() => fetchData()}
+              onTransferCountChange={setQrTransferCount}
+            />
           </TableChangeDrawer>
         </div>
 

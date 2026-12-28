@@ -240,7 +240,7 @@ export default function DeskStationsPanel({ canManageSettings }) {
         const json = await readJson(res);
         if (cancelled) return;
         if (apiFailed(res, json)) {
-          setLoadError(apiError(res, json, 'Could Not Load Desk Stations'));
+          setLoadError(apiError(json, 'Could Not Load Desk Stations'));
           return;
         }
         const list = extractDeskStations(apiData(json));
@@ -314,7 +314,7 @@ export default function DeskStationsPanel({ canManageSettings }) {
       });
       const json = await readJson(res);
       if (apiFailed(res, json)) {
-        setFeedback({ tone: 'error', text: apiError(res, json, 'Could Not Save Desk Stations') });
+        setFeedback({ tone: 'error', text: apiError(json, 'Could Not Save Desk Stations') });
         return;
       }
       const persisted = extractDeskStations(apiData(json));

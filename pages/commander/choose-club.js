@@ -69,8 +69,8 @@ export default function ChooseClub() {
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   }
-  return <CommanderEntryShell title={settings ? 'Sign-In Club' : 'Choose A Club'} description={settings ? 'Choose Which Club Opens When You Sign In On This Device.' : 'Choose The Club You Want To Open.'}>
-    <div data-club-picker>
+  return <CommanderEntryShell asMain={false} title={settings ? 'Sign-In Club' : 'Choose A Club'} description={settings ? 'Choose Which Club Opens When You Sign In On This Device.' : 'Choose The Club You Want To Open.'}>
+    <main data-club-picker>
     {accounts === null && !error && <p role="status">Loading Clubs…</p>}
     {error && <div role="alert"><p>{error}</p><button type="button" className={styles.secondaryAction} onClick={() => setAttempt(n => n + 1)}>Reload Clubs</button></div>}
     {accounts && (accounts.length || settings ? <form onSubmit={submit} className={styles.form}>
@@ -83,6 +83,6 @@ export default function ChooseClub() {
     </form> : <p>No Active Clubs Are Available To This Account.</p>)}
     {settings && <a href="/commander/dashboard" className={styles.secondaryAction}>Back To Dashboard</a>}
     {!settings && <a href="/commander/login?manual=1" className={styles.secondaryAction}>Back To Sign-In</a>}
-    </div>
+    </main>
   </CommanderEntryShell>;
 }

@@ -13,13 +13,15 @@ export default function CommanderEntryShell({
   description = 'Tables. Tournaments. Players. All In One Place.',
   belowHero,
   footer = true,
+  asMain = true,
 }) {
+  const BodyTag = asMain ? 'main' : 'div';
   return (
     <div
       className={styles.shell}
       data-variant={variant}
     >
-      <main>
+      <BodyTag>
         <section className={styles.hero} data-dark-surface="" aria-labelledby="commander-entry-title">
           <div className={styles.intro}>
             <p className={styles.eyebrow}>Club Commander</p>
@@ -48,7 +50,7 @@ export default function CommanderEntryShell({
           </picture>
         </section>
         {belowHero && <div className={styles.belowHero}>{belowHero}</div>}
-      </main>
+      </BodyTag>
       {footer && (
         <footer className={styles.footer}>
           <span>Club Commander By Smarter.Poker</span>

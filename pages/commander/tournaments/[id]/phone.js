@@ -600,7 +600,7 @@ export default function TournamentClockPhone() {
                     Dinner Break Pre-Order
                   </h2>
                   <span style={{ fontSize: 11, color: '#BDD0E2' }}>
-                    Reserve Staggered Pickup Wave (Waves 1–3) To Skip Break Lines
+                    Reserve Staggered Pickup Wave (Waves 1 To 3) To Skip Break Lines
                   </span>
                 </div>
                 <SatinButton
@@ -635,7 +635,7 @@ export default function TournamentClockPhone() {
 
               {dinnerOpen && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(130px, 100%), 1fr))', gap: 6 }}>
                     {DINNER_BREAK_PRESET_ITEMS.map((item) => (
                       <SatinButton
                         key={item.id}
@@ -643,15 +643,15 @@ export default function TournamentClockPhone() {
                         size="sm"
                         onClick={() => setDinnerItemId(item.id)}
                         className="min-h-[44px]"
-                        style={{ padding: '8px', fontSize: 11, fontWeight: 700, justifyContent: 'space-between' }}
+                        style={{ padding: '8px', fontSize: 11, fontWeight: 700, justifyContent: 'space-between', minWidth: 0, width: '100%', minHeight: 44 }}
                       >
-                        <span>{item.name}</span>
+                        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.name}</span>
                         <span>${(item.price_cents / 100).toFixed(0)}</span>
                       </SatinButton>
                     ))}
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.3fr', gap: 6 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(120px, 100%), 1fr))', gap: 6 }}>
                     <input
                       type="number"
                       min="1"
@@ -666,6 +666,10 @@ export default function TournamentClockPhone() {
                         padding: '8px 10px',
                         color: '#F2F7FF',
                         fontSize: 12,
+                        minWidth: 0,
+                        width: '100%',
+                        minHeight: 44,
+                        boxSizing: 'border-box',
                       }}
                     />
                     <input
@@ -683,6 +687,10 @@ export default function TournamentClockPhone() {
                         padding: '8px 10px',
                         color: '#F2F7FF',
                         fontSize: 12,
+                        minWidth: 0,
+                        width: '100%',
+                        minHeight: 44,
+                        boxSizing: 'border-box',
                       }}
                     />
                     <select
@@ -696,6 +704,10 @@ export default function TournamentClockPhone() {
                         padding: '8px 10px',
                         color: '#F2F7FF',
                         fontSize: 12,
+                        minWidth: 0,
+                        width: '100%',
+                        minHeight: 44,
+                        boxSizing: 'border-box',
                       }}
                     >
                       <option value="comps">Pay With Comps</option>

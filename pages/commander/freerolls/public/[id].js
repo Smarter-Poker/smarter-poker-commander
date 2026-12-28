@@ -805,6 +805,7 @@ export default function PublicFreerollStandingsPage() {
           </div>
         )}
 
+        <main className="space-y-4 min-w-0" aria-label="Free Roll Standings">
         {loading ? (
           <SatinPanel depth="raised" className="rounded-2xl p-8 text-center">
             <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto mb-3" aria-hidden="true" />
@@ -1399,6 +1400,7 @@ export default function PublicFreerollStandingsPage() {
             </footer>
           </>
         )}
+        </main>
       </div>
     </div>
   );

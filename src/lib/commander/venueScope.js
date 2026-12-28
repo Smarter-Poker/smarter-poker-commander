@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Venue scoping - ONE check, applied the same way everywhere.
  *

@@ -56,6 +56,8 @@ function verifyCronBearer(req) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function normalizePhoneDigits10(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
   if (digits.length === 10) return digits;
@@ -90,6 +92,18 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, staff, { venue_id: rawVenueId }, 'Waitlist SMS Failover')) return;
     }
 
+    const rawWaitlistId = req.body?.waitlist_id ?? req.query?.waitlist_id ?? null;
+    const waitlistId = rawWaitlistId !== null && rawWaitlistId !== undefined && String(rawWaitlistId).trim() !== ''
+      ? String(rawWaitlistId).trim()
+      : null;
+    if (waitlistId && !UUID_RE.test(waitlistId)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'waitlist_id Must Be A Valid UUID' },
+      });
+    }
+    const forceManual = Boolean(waitlistId && req.body?.force_manual === true);
+
     const supabase = getSupabase();
     const nowIso = new Date().toISOString();
 
@@ -98,10 +112,17 @@ export default async function handler(req, res) {
       .select('*')
       .eq('status', 'called')
       .is('webpush_ack_at', null)
-      .is('sms_failover_sent_at', null)
-      .lte('sms_failover_due_at', nowIso)
-      .order('sms_failover_due_at', { ascending: true })
-      .limit(100);
+      .is('sms_failover_sent_at', null);
+
+    if (waitlistId) {
+      dueQuery = dueQuery.eq('id', waitlistId);
+    }
+    if (!forceManual) {
+      dueQuery = dueQuery
+        .lte('sms_failover_due_at', nowIso)
+        .order('sms_failover_due_at', { ascending: true });
+    }
+    dueQuery = dueQuery.limit(waitlistId ? 1 : 100);
 
     if (rawVenueId !== null && rawVenueId !== undefined && String(rawVenueId).trim() !== '') {
       dueQuery = dueQuery.eq('venue_id', Number(rawVenueId));
@@ -116,9 +137,12 @@ export default async function handler(req, res) {
       });
     }
 
-    const dueRows = (Array.isArray(candidates) ? candidates : []).filter(
-      (r) => r && r.sms_failover_due_at && Date.parse(String(r.sms_failover_due_at)) <= Date.parse(nowIso)
-    );
+    const dueRows = (Array.isArray(candidates) ? candidates : []).filter((r) => {
+      if (!r) return false;
+      if (staff && String(r.venue_id) !== String(staff.venue_id)) return false;
+      if (forceManual && String(r.id) === waitlistId) return true;
+      return Boolean(r.sms_failover_due_at && Date.parse(String(r.sms_failover_due_at)) <= Date.parse(nowIso));
+    });
 
     if (dueRows.length === 0) {
       return res.status(200).json({

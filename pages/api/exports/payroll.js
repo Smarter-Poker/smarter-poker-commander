@@ -82,6 +82,8 @@ export function aggregateVenuePayroll({
       regular_hours: 0,
       overtime_hours: 0,
       downs_dealt: 0,
+      raw_toke_gross_cents: 0,
+      raw_declared_tips_cents: 0,
       toke_pool_cents: 0,
       declared_tips_cents: 0,
       acknowledged_tips_cents: 0,
@@ -114,8 +116,12 @@ export function aggregateVenuePayroll({
       regular_hours: 0,
       overtime_hours: 0,
       downs_dealt: 0,
+      raw_toke_gross_cents: 0,
+      raw_declared_tips_cents: 0,
       toke_pool_cents: 0,
       declared_tips_cents: 0,
+      acknowledged_tips_cents: 0,
+      unacknowledged_toke_count: 0,
     };
     byStaffId.set(staffKey, entry);
     return entry;
@@ -170,13 +176,27 @@ export function aggregateVenuePayroll({
 
     const grossCents = Math.max(0, Math.trunc(Number(tk.gross_amount_cents) || 0));
     const declaredCents = Math.max(0, Math.trunc(Number(tk.declared_tips_cents) || 0));
-    entry.toke_pool_cents += grossCents;
-    entry.declared_tips_cents += declaredCents;
+    const paymentMethod = String(tk.payment_method || '').trim().toLowerCase();
+    const settlementType = String(tk.settlement_type || '').trim().toLowerCase();
+    const isPaycheckTokePool =
+      paymentMethod === 'payroll' || settlementType === 'tournament_toke_pool';
+    const hasDeclaredTipsField =
+      tk.declared_tips_cents !== undefined && tk.declared_tips_cents !== null;
+    const singleBucketCents = isPaycheckTokePool
+      ? grossCents
+      : (hasDeclaredTipsField ? declaredCents : grossCents);
+
+    entry.raw_toke_gross_cents += grossCents;
+    entry.raw_declared_tips_cents += declaredCents;
+
+    if (isPaycheckTokePool) {
+      entry.toke_pool_cents += singleBucketCents;
+    } else {
+      entry.declared_tips_cents += singleBucketCents;
+    }
+
     if (tk.dealer_acknowledged_at) {
-      const ackBase = tk.declared_tips_cents !== undefined && tk.declared_tips_cents !== null
-        ? declaredCents
-        : grossCents;
-      entry.acknowledged_tips_cents += ackBase;
+      entry.acknowledged_tips_cents += singleBucketCents;
     } else {
       entry.unacknowledged_toke_count += 1;
     }
@@ -236,8 +256,10 @@ export function aggregateVenuePayroll({
       hourly_rate_usd: round2(baseRateCents / 100),
       dual_rate_floor_usd: round2(floorRateCents / 100),
       gross_wages_usd: round2(grossWagesCents / 100),
-      toke_gross_cents: entry.toke_pool_cents,
-      declared_tips_cents: entry.declared_tips_cents,
+      toke_gross_cents: entry.raw_toke_gross_cents,
+      declared_tips_cents: entry.raw_declared_tips_cents,
+      toke_pool_cents: entry.toke_pool_cents,
+      cash_declared_tips_cents: entry.declared_tips_cents,
       acknowledged_tips_cents: entry.acknowledged_tips_cents,
       unacknowledged_toke_count: entry.unacknowledged_toke_count,
       toke_pool_tips_usd: round2(entry.toke_pool_cents / 100),
@@ -463,7 +485,7 @@ export default async function handler(req, res) {
         .then(() => {
           const q = supabase
             .from('commander_dealer_toke_settlements')
-            .select('id, venue_id, business_date, dealer_id, staff_id, dealer_name, downs_dealt, gross_amount_cents, declared_tips_cents, payment_method, dealer_acknowledged_at, dealer_acknowledged_by, dealer_ack_method');
+            .select('id, venue_id, business_date, settlement_type, dealer_id, staff_id, dealer_name, downs_dealt, gross_amount_cents, declared_tips_cents, payment_method, dealer_acknowledged_at, dealer_acknowledged_by, dealer_ack_method');
           if (!q || typeof q.eq !== 'function') return { data: [], error: null };
           return q
             .eq('venue_id', venueId)

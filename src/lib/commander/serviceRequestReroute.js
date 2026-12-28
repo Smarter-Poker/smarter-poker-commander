@@ -33,7 +33,7 @@ export const TERMINAL_KDS_STATUSES = Object.freeze(
 );
 
 const SERVICE_REQUEST_SELECT_COLUMNS =
-  'id, venue_id, player_id, game_id, seat_id, request_type, status, kds_status, details, notes, created_at';
+  'id, venue_id, player_id, game_id, seat_id, request_type, status, kds_status, details, notes, table_number, seat_number, rerouted_from_table, rerouted_at, created_at';
 
 function parsePositiveInt(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -90,15 +90,31 @@ export function extractServiceRequestRerouteBadge(requestRow) {
 
   if (details && details.rerouted === true) {
     return formatServiceRerouteLabel({
-      fromTableNumber: details.previous_table_number ?? details.last_table_number,
+      fromTableNumber:
+        details.previous_table_number
+        ?? details.last_table_number
+        ?? requestRow.rerouted_from_table,
       fromSeatNumber: details.previous_seat_number ?? details.last_seat_number,
-      toTableNumber: details.unseated ? null : details.table_number,
-      toSeatNumber: details.unseated ? null : details.seat_number,
+      toTableNumber: details.unseated ? null : (details.table_number ?? requestRow.table_number),
+      toSeatNumber: details.unseated ? null : (details.seat_number ?? requestRow.seat_number),
+    });
+  }
+
+  if (
+    requestRow.rerouted_from_table != null
+    && requestRow.table_number != null
+    && Number(requestRow.rerouted_from_table) !== Number(requestRow.table_number)
+  ) {
+    return formatServiceRerouteLabel({
+      fromTableNumber: requestRow.rerouted_from_table,
+      fromSeatNumber: null,
+      toTableNumber: requestRow.table_number,
+      toSeatNumber: requestRow.seat_number,
     });
   }
 
   const notes = typeof requestRow.notes === 'string' ? requestRow.notes : '';
-  const match = notes.match(/\b(Moved T\d+(?: S\d+)? To T\d+(?: S\d+)?|Table Broke From T\d+(?: S\d+)? \(Unseated\))/);
+  const match = notes.match(/\b(Moved (?:T\d+(?: S\d+)?|Unseated) To T\d+(?: S\d+)?|Table Broke From (?:T\d+(?: S\d+)?|Unseated) \(Unseated\))/);
   return match ? match[1] : null;
 }
 
@@ -118,14 +134,22 @@ function appendProvenanceNote(existingNotes, label) {
 function normalizeMoveSpec(rawMove) {
   if (!rawMove || typeof rawMove !== 'object') return null;
 
-  const fromTable = parsePositiveInt(
-    rawMove.fromTableNumber ?? rawMove.from_table_number ?? rawMove.from_table
-  );
-  if (fromTable === null) return null;
+  const rawFromTable =
+    rawMove.fromTableNumber !== undefined
+      ? rawMove.fromTableNumber
+      : rawMove.from_table_number !== undefined
+        ? rawMove.from_table_number
+        : rawMove.from_table;
 
-  const fromSeat = parsePositiveInt(
-    rawMove.fromSeatNumber ?? rawMove.from_seat_number ?? rawMove.from_seat
-  );
+  const isFromTableNullish = rawFromTable === null || rawFromTable === undefined || rawFromTable === '';
+  const fromTable = isFromTableNullish ? null : parsePositiveInt(rawFromTable);
+  if (!isFromTableNullish && fromTable === null) return null;
+
+  const fromSeat = fromTable === null
+    ? null
+    : parsePositiveInt(
+        rawMove.fromSeatNumber ?? rawMove.from_seat_number ?? rawMove.from_seat
+      );
 
   const rawToTable =
     rawMove.toTableNumber !== undefined
@@ -153,6 +177,16 @@ function normalizeMoveSpec(rawMove) {
     if (toSeat === null) return null;
   }
 
+  const playerId = normalizeId(rawMove.playerId ?? rawMove.player_id);
+  const memberId = normalizeId(rawMove.memberId ?? rawMove.member_id);
+  const playerName = normalizeId(rawMove.playerName ?? rawMove.player_name);
+
+  // Re-attaching an unseated/pre-ordered ticket (`fromTable === null`) requires
+  // a positive destination table AND an explicit player/member identity.
+  if (fromTable === null && (toTable === null || (!playerId && !memberId))) {
+    return null;
+  }
+
   // Skip no-op moves where table and seat did not change
   if (fromTable === toTable && (fromSeat ?? null) === (toSeat ?? null)) {
     return null;
@@ -163,9 +197,9 @@ function normalizeMoveSpec(rawMove) {
     fromSeat,
     toTable,
     toSeat,
-    playerId: normalizeId(rawMove.playerId ?? rawMove.player_id),
-    memberId: normalizeId(rawMove.memberId ?? rawMove.member_id),
-    playerName: normalizeId(rawMove.playerName ?? rawMove.player_name),
+    playerId,
+    memberId,
+    playerName,
   };
 }
 
@@ -183,13 +217,18 @@ function isRequestOpen(row) {
 
 function matchesMove(row, move) {
   const details = row?.details && typeof row.details === 'object' ? row.details : {};
-  const rowTable = parsePositiveInt(details.table_number);
-  const rowSeat = parsePositiveInt(details.seat_number);
+  const isUnseated = details.unseated === true;
+  const rowTable = isUnseated
+    ? null
+    : (parsePositiveInt(details.table_number) ?? parsePositiveInt(row?.table_number));
+  const rowSeat = isUnseated
+    ? null
+    : (parsePositiveInt(details.seat_number) ?? parsePositiveInt(row?.seat_number));
   const rowPlayerId = normalizeId(row.player_id ?? details.player_id);
-  const rowMemberId = normalizeId(details.member_id);
+  const rowMemberId = normalizeId(row.member_id ?? details.member_id);
 
   // 1. Exact source (table_number, seat_number) match
-  if (rowTable === move.fromTable) {
+  if (move.fromTable !== null && rowTable === move.fromTable) {
     if (move.fromSeat !== null && rowSeat === move.fromSeat) {
       return true;
     }
@@ -207,7 +246,7 @@ function matchesMove(row, move) {
     }
   }
 
-  // 2. Identity match when request had no table_number recorded yet (e.g. pre-order)
+  // 2. Identity match when request had no table_number recorded yet or was previously unseated
   if (
     rowTable === null &&
     ((move.playerId && rowPlayerId === move.playerId) ||
@@ -300,9 +339,27 @@ export async function rerouteOpenServiceRequestsOnSeatMove(
             ? { ...row.details }
             : {};
 
+        const effectiveFromTable =
+          move.fromTable
+          ?? parsePositiveInt(
+            existingDetails.last_table_number
+            ?? existingDetails.previous_table_number
+            ?? existingDetails.table_number
+            ?? row.table_number
+            ?? row.rerouted_from_table
+          );
+        const effectiveFromSeat =
+          move.fromSeat
+          ?? parsePositiveInt(
+            existingDetails.seat_number
+            ?? row.seat_number
+            ?? existingDetails.last_seat_number
+            ?? existingDetails.previous_seat_number
+          );
+
         const label = formatServiceRerouteLabel({
-          fromTableNumber: move.fromTable,
-          fromSeatNumber: move.fromSeat ?? parsePositiveInt(existingDetails.seat_number),
+          fromTableNumber: effectiveFromTable,
+          fromSeatNumber: effectiveFromSeat,
           toTableNumber: move.toTable,
           toSeatNumber: move.toSeat,
         });
@@ -313,34 +370,38 @@ export async function rerouteOpenServiceRequestsOnSeatMove(
 
         const nextNotes = appendProvenanceNote(row.notes, label);
         const isUnseated = move.toTable === null;
-        const tableChanged = move.toTable !== move.fromTable;
+        const tableChanged = move.toTable !== effectiveFromTable;
+        const nextTable = isUnseated ? null : move.toTable;
+        const nextSeat = isUnseated ? null : move.toSeat;
+        const existingReroutedFrom = parsePositiveInt(row.rerouted_from_table);
+        const nextReroutedFromTable = tableChanged && effectiveFromTable !== null
+          ? effectiveFromTable
+          : (existingReroutedFrom ?? effectiveFromTable);
 
         const nextDetails = {
           ...existingDetails,
-          table_number: isUnseated ? null : move.toTable,
-          seat_number: isUnseated ? null : move.toSeat,
+          table_number: nextTable,
+          seat_number: nextSeat,
           ...(tableChanged ? { table_id: null } : {}),
           ...(isUnseated
             ? {
                 unseated: true,
-                last_table_number: move.fromTable,
-                last_seat_number:
-                  move.fromSeat ?? parsePositiveInt(existingDetails.seat_number),
+                last_table_number: effectiveFromTable,
+                last_seat_number: effectiveFromSeat,
               }
             : { unseated: false }),
           rerouted: true,
           reroute_label: label,
           reroute_reason: cleanReason,
           rerouted_at: nowIso,
-          previous_table_number: move.fromTable,
-          previous_seat_number:
-            move.fromSeat ?? parsePositiveInt(existingDetails.seat_number),
+          previous_table_number: effectiveFromTable,
+          previous_seat_number: effectiveFromSeat,
           ...(existingDetails.notes ? { notes: appendProvenanceNote(existingDetails.notes, label) } : {}),
           reroute_history: [
             ...history,
             {
-              from_table: move.fromTable,
-              from_seat: move.fromSeat ?? parsePositiveInt(existingDetails.seat_number),
+              from_table: effectiveFromTable,
+              from_seat: effectiveFromSeat,
               to_table: move.toTable,
               to_seat: move.toSeat,
               reason: cleanReason,
@@ -353,6 +414,10 @@ export async function rerouteOpenServiceRequestsOnSeatMove(
         const patch = {
           details: nextDetails,
           notes: nextNotes,
+          table_number: nextTable,
+          seat_number: nextSeat,
+          rerouted_from_table: nextReroutedFromTable,
+          rerouted_at: nowIso,
           // Clear stale cash seat/game foreign-key pointers when chair changes so
           // joined commander_games / commander_seats never point at the old chair.
           ...(row.seat_id ? { seat_id: null } : {}),

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Envelope / HKDF AES-256-GCM Encryption & Blind-Index HMAC for Taxpayer IDs (P2-25).
  *

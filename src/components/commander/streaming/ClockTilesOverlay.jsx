@@ -184,7 +184,7 @@ body.cmd-sd::before, body.cmd-sd::after { display: none !important; }`;
     <>
       <SEOHead title="Commander - Clock Stream Overlay" description="Transparent Tournament Clock Overlay For OBS And vMix." noindex={true} />
       <InlineStyle css={css} />
-      <div className={styles.viewport} style={{ background: chroma ? '#0000FF' : 'transparent' }}>
+      <main aria-label="Tournament Clock Stream Overlay" className={styles.viewport} style={{ background: chroma ? '#0000FF' : 'transparent' }}>
         <div
           className={styles.stage}
           data-clock-overlay
@@ -235,7 +235,7 @@ body.cmd-sd::before, body.cmd-sd::after { display: none !important; }`;
                 : null)
           )}
         </div>
-      </div>
+      </main>
     </>
   );
 }

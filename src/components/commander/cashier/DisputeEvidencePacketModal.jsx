@@ -27,6 +27,7 @@ import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/co
 import { copyText } from '../../../lib/commander/copyText';
 
 const HEX64_RE = /^[0-9a-f]{64}$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EXPECTED_SCHEMA = 'commander.dispute_evidence_packet.v1';
 
 export function inspectPacketSignatureEnvelope(packet) {
@@ -56,7 +57,10 @@ export default function DisputeEvidencePacketModal({
   initialTransactionId = '',
   holdLabel = '',
 }) {
-  const [txIdInput, setTxIdInput] = useState(String(initialTransactionId || '').trim());
+  const cleanInitial = String(initialTransactionId || '').trim();
+  const initialIsUuid = UUID_RE.test(cleanInitial);
+  const nonUuidReferenceHint = cleanInitial && !initialIsUuid ? cleanInitial : '';
+  const [txIdInput, setTxIdInput] = useState(initialIsUuid ? cleanInitial : '');
   const [packet, setPacket] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -64,7 +68,8 @@ export default function DisputeEvidencePacketModal({
 
   useEffect(() => {
     if (!open) return undefined;
-    setTxIdInput(String(initialTransactionId || '').trim());
+    const nextInitial = String(initialTransactionId || '').trim();
+    setTxIdInput(UUID_RE.test(nextInitial) ? nextInitial : '');
     setPacket(null);
     setErrorMsg('');
     setCopyMsg('');
@@ -73,8 +78,8 @@ export default function DisputeEvidencePacketModal({
 
   const fetchPacket = useCallback(async (targetTxId, signal = undefined) => {
     const cleanTxId = String(targetTxId || '').trim();
-    if (!venueId || !cleanTxId) {
-      setErrorMsg('Enter A Valid Cashier Transaction ID To Generate A Dispute Packet');
+    if (!venueId || !cleanTxId || !UUID_RE.test(cleanTxId)) {
+      setErrorMsg('Enter A Valid Cashier Transaction UUID To Generate A Dispute Packet');
       return;
     }
     setLoading(true);
@@ -107,10 +112,10 @@ export default function DisputeEvidencePacketModal({
   }, [venueId]);
 
   useEffect(() => {
-    const cleanInitial = String(initialTransactionId || '').trim();
-    if (!open || !venueId || !cleanInitial) return undefined;
+    const cleanInit = String(initialTransactionId || '').trim();
+    if (!open || !venueId || !UUID_RE.test(cleanInit)) return undefined;
     const ctrl = new AbortController();
-    fetchPacket(cleanInitial, ctrl.signal);
+    fetchPacket(cleanInit, ctrl.signal);
     return () => {
       ctrl.abort();
     };
@@ -177,6 +182,13 @@ export default function DisputeEvidencePacketModal({
           <X className="w-5 h-5" aria-hidden="true" />
         </SatinButton>
       </div>
+
+      {nonUuidReferenceHint && (
+        <SatinPanel depth="inset" className="p-2.5 border border-[#1054AE] text-xs text-[#BDD0E2]" data-testid="dispute-packet-ref-hint">
+          Hold Reference: <span className="font-mono font-semibold text-[#F2F7FF]">{nonUuidReferenceHint}</span>
+          {' - Enter Or Paste The Cashier Transaction UUID Below To Assemble The Signed Packet.'}
+        </SatinPanel>
+      )}
 
       <form
         onSubmit={(e) => {

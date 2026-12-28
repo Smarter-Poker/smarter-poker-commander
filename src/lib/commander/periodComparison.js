@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Period comparisons for owner reports (2026-12-11, round 3 lane owner-reports).
  *
@@ -113,7 +114,7 @@ export function compareFigure(current, previous, kind = 'count') {
     ? ''
     : p === 0
       ? ' (None Before)'
-      : ` (${changePct > 0 ? '+' : ''}${changePct}%)`;
+      : ` (${changePct !== null && changePct > 0 ? '+' : ''}${changePct}%)`;
   return { current: c, previous: p, change, change_pct: changePct, direction, text: `${word} ${formatAmount(change, kind)}${tail}` };
 }
 
@@ -131,18 +132,27 @@ export function comparisonRows(figures) {
 /**
  * The headline figures every owner report compares, read from a
  * computePeriodMetrics result (src/lib/commander/periodMetrics.js).
+ *
+ * @param {Record<string, any>} [current]
+ * @param {Record<string, any>} [previous]
  */
 export function headlineFigures(current = {}, previous = {}) {
-  const cb = current?.revenue_breakdown || {};
-  const pb = previous?.revenue_breakdown || {};
+  /** @type {Record<string, any>} */
+  const cur = current && typeof current === 'object' ? current : {};
+  /** @type {Record<string, any>} */
+  const prev = previous && typeof previous === 'object' ? previous : {};
+  /** @type {Record<string, any>} */
+  const cb = cur.revenue_breakdown && typeof cur.revenue_breakdown === 'object' ? cur.revenue_breakdown : {};
+  /** @type {Record<string, any>} */
+  const pb = prev.revenue_breakdown && typeof prev.revenue_breakdown === 'object' ? prev.revenue_breakdown : {};
   return [
-    { key: 'total_players', label: 'Total Players', kind: 'count', current: current?.total_players, previous: previous?.total_players },
-    { key: 'cash_players', label: 'Cash Game Players', kind: 'count', current: current?.cash_players, previous: previous?.cash_players },
-    { key: 'tournament_entries', label: 'Tournament Entries', kind: 'count', current: current?.tournament_entries, previous: previous?.tournament_entries },
-    { key: 'table_hours', label: 'Table-Open Hours', kind: 'hours', current: current?.table_hours, previous: previous?.table_hours },
-    { key: 'seat_hours', label: 'Seat Hours', kind: 'hours', current: current?.seat_hours, previous: previous?.seat_hours },
-    { key: 'tournaments_run', label: 'Tournaments Run', kind: 'count', current: current?.tournaments_run, previous: previous?.tournaments_run },
-    { key: 'revenue', label: 'House Revenue', kind: 'money', current: current?.revenue, previous: previous?.revenue },
+    { key: 'total_players', label: 'Total Players', kind: 'count', current: cur.total_players, previous: prev.total_players },
+    { key: 'cash_players', label: 'Cash Game Players', kind: 'count', current: cur.cash_players, previous: prev.cash_players },
+    { key: 'tournament_entries', label: 'Tournament Entries', kind: 'count', current: cur.tournament_entries, previous: prev.tournament_entries },
+    { key: 'table_hours', label: 'Table-Open Hours', kind: 'hours', current: cur.table_hours, previous: prev.table_hours },
+    { key: 'seat_hours', label: 'Seat Hours', kind: 'hours', current: cur.seat_hours, previous: prev.seat_hours },
+    { key: 'tournaments_run', label: 'Tournaments Run', kind: 'count', current: cur.tournaments_run, previous: prev.tournaments_run },
+    { key: 'revenue', label: 'House Revenue', kind: 'money', current: cur.revenue, previous: prev.revenue },
     { key: 'time_revenue', label: 'Time Sales', kind: 'money', current: cb.time_revenue, previous: pb.time_revenue },
     { key: 'membership_revenue', label: 'Membership Sales', kind: 'money', current: cb.membership_revenue, previous: pb.membership_revenue },
     { key: 'tournament_fees', label: 'Tournament House Fees', kind: 'money', current: cb.tournament_fees, previous: pb.tournament_fees },

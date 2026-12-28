@@ -138,7 +138,7 @@ export default function SettingsTabletOpsPanel({
       });
       const json = await readJson(res);
       if (apiFailed(res, json)) {
-        setFeedback({ tone: 'error', text: apiError(res, json, 'Could Not Save Table Tablet Settings') });
+        setFeedback({ tone: 'error', text: apiError(json, 'Could Not Save Table Tablet Settings') });
         return;
       }
       const data = apiData(json);

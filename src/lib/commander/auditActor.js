@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Shared audit-actor resolver for `commander_audit_logs` inserts.
  *

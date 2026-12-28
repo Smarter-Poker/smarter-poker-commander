@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Which comp-log void rows take an award back.
  *

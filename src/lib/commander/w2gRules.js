@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * W-2G reporting and backup-withholding rules, in one place (2026-12-11).
  *

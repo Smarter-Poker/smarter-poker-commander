@@ -1,3 +1,4 @@
+// @ts-check
 // Enrollment records tender/change in a best-effort audit event associated with
 // the original ledger transaction. Stay within the authorized venue and return
 // only these two fields. Cash-game sales do not persist either amount.

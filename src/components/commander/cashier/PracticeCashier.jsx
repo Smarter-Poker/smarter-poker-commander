@@ -119,7 +119,7 @@ export default function PracticeCashier({ Cashier }) {
   }, []);
 
   return (
-    <div className={styles.page}>
+    <main className={styles.page}>
       <section ref={bar} className={styles.bar} aria-label="Practice Cashier" data-testid="practice-bar">
         <SatinPanel className={styles.panel}>
           <p className={styles.copy}>
@@ -168,6 +168,6 @@ export default function PracticeCashier({ Cashier }) {
       </section>
       {run > 0 && plain && <Cashier key={run} />}
       <TakeWallDown wall={wall} />
-    </div>
+    </main>
   );
 }

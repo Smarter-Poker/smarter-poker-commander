@@ -257,6 +257,7 @@ export default function LossPreventionReportPage() {
   const handleAcknowledgeDuressAlert = async (alertId) => {
     if (!alertId || acknowledgingAlertId) return;
     setAcknowledgingAlertId(alertId);
+    setDownloadError('');
     try {
       const res = await commanderFetch('/api/commander/cashier/duress-alerts', {
         method: 'PATCH',
@@ -268,11 +269,13 @@ export default function LossPreventionReportPage() {
         }),
       });
       const json = await readJson(res);
-      if (!apiFailed(res, json)) {
-        await fetchRadar(days);
+      if (apiFailed(res, json)) {
+        setDownloadError(apiError(json, 'Could Not Acknowledge Silent Duress Alert'));
+        return;
       }
+      await fetchRadar(days);
     } catch {
-      // Keep radar stable on transient network failure
+      setDownloadError('Network Error Acknowledging Silent Duress Alert');
     } finally {
       setAcknowledgingAlertId(null);
     }

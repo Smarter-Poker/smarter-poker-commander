@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Zero-Dependency Accounting Journal & Text Export Utility
  *
@@ -28,7 +29,7 @@ export const DEFAULT_ACCOUNTS = Object.freeze({
 
 /**
  * Formula-injection-safe RFC-4180 CSV cell escaper.
- * Prefixes leading =, +, -, @, tab, or CR with an apostrophe and quotes as needed.
+ * Prefixes leading `=`, `+`, `-`, `@`, tab, or CR with an apostrophe and quotes as needed.
  */
 export function csvCell(value) {
   return escapeCsvCell(value);
@@ -49,7 +50,7 @@ function resolveDateKey(summary, opts) {
   if (candidate && isDateKey(String(candidate))) {
     return String(candidate);
   }
-  return businessDateKey(new Date(), opts?.timeZone, opts?.rolloverHour);
+  return businessDateKey(new Date(), opts?.timeZone, opts?.rolloverHour) || '1970-01-01';
 }
 
 function resolveAccounts(opts) {
@@ -83,14 +84,15 @@ function pushLine(lines, account, debitCents, creditCents, memo) {
  *
  * Guarantees sum(debits) === sum(credits) to the exact cent across all inputs.
  *
- * @param {object} summary
- * @param {object} [opts]
+ * @param {Record<string, any>} [summary]
+ * @param {Record<string, any>} [opts]
  * Each line also names `account_key`, the DEFAULT_ACCOUNTS key it books to,
  * which is what an owner maps to a QuickBooks or Xero account.
  *
  * @returns {Array<{ account_key: string, account_code: string, account_name: string, debit: number, credit: number, memo: string }>}
  */
 export function buildAccountingJournalLines(summary = {}, opts = {}) {
+  /** @type {Record<string, any>} */
   const src = summary && typeof summary === 'object' ? summary : {};
   const dateKey = resolveDateKey(src, opts);
   const accounts = resolveAccounts(opts);
@@ -221,6 +223,10 @@ function num(value) {
   return Number.isFinite(n) ? n : 0;
 }
 
+/**
+ * @param {any} value
+ * @returns {Record<string, any>}
+ */
 function plainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -233,12 +239,12 @@ function plainObject(value) {
  * One mapping for the CSV downloads on the Exports page and for the journal
  * the server posts to QuickBooks / Xero, so the two can never disagree.
  *
- * @param {{ cage?: object, revenue?: object }} money
- * @param {{ dateKey: string, venueName?: string, cashVariance?: number }} opts
+ * @param {Record<string, any>} [money]
+ * @param {{ dateKey?: string, venueName?: string, cashVariance?: number, adjustmentsNetDelta?: number }} [opts]
  *   cashVariance: the recorded Close Day variance for that same date (0 when
  *   the day has not been closed).
  */
-export function journalSummaryFromDayMoney(money, { dateKey, venueName = 'Poker Room', cashVariance = 0, adjustmentsNetDelta } = {}) {
+export function journalSummaryFromDayMoney(money, { dateKey = '', venueName = 'Poker Room', cashVariance = 0, adjustmentsNetDelta } = {}) {
   const src = plainObject(money);
   const cage = plainObject(src.cage);
   const revenue = plainObject(src.revenue);
@@ -250,6 +256,7 @@ export function journalSummaryFromDayMoney(money, { dateKey, venueName = 'Poker 
   const adjDelta = adjustmentsNetDelta !== undefined
     ? num(adjustmentsNetDelta)
     : num(src.adjustments_net_delta ?? revenue.adjustments_net_delta ?? 0);
+  /** @type {Record<string, any>} */
   const out = {
     date: dateKey,
     venue_name: venueName,
@@ -275,6 +282,8 @@ export function journalSummaryFromDayMoney(money, { dateKey, venueName = 'Poker 
  * /commander/close-day match journalSummaryFromDayMoney (/commander/exports &
  * /api/accounting/post) byte-for-byte, including GL accounts 2300/5150 and
  * post-close manager adjustments.
+ *
+ * @param {Record<string, any>} [params]
  */
 export function buildCloseDayAccountingSummary({
   record = null,
@@ -288,22 +297,24 @@ export function buildCloseDayAccountingSummary({
   cashVariance = 0,
   openTablesCount = 0,
 } = {}) {
+  const safeDayStats = plainObject(dayStats);
+  const safeCageStats = plainObject(cageStats);
   const srcTotals = record ? plainObject(record.totals) : null;
   const srcSnapshot = record ? plainObject(record.report_snapshot) : null;
   const srcPromo = srcTotals
-    ? plainObject(srcTotals.promotions_tie_out ?? srcSnapshot.promotions_tie_out)
+    ? plainObject(srcTotals.promotions_tie_out ?? srcSnapshot?.promotions_tie_out)
     : plainObject(promotionsTieOut);
-  const dateKey = record?.close_date || todayKey || businessDateKey(new Date());
-  const timeRev = srcTotals ? num(srcTotals.time_revenue) : num(dayStats.time_revenue);
+  const dateKey = record?.close_date || todayKey || businessDateKey(new Date()) || '1970-01-01';
+  const timeRev = srcTotals ? num(srcTotals.time_revenue) : num(safeDayStats.time_revenue);
   const membershipRev = srcTotals
     ? num(srcTotals.membership_revenue ?? srcTotals.total_memberships)
-    : num(dayStats.membership_revenue ?? cageStats.total_memberships);
+    : num(safeDayStats.membership_revenue ?? safeCageStats.total_memberships);
   const tourneyFees = srcTotals
     ? num(srcTotals.tournament_fees ?? srcTotals.tournament_revenue)
-    : num(dayStats.tournament_revenue);
+    : num(safeDayStats.tournament_revenue);
   const compsVal = srcTotals
     ? num(srcTotals.comps_redeemed ?? srcTotals.comps_awarded)
-    : num(dayStats.comps_awarded);
+    : num(safeDayStats.comps_awarded);
   const varianceVal = srcTotals
     ? num(srcTotals.cage_variance ?? srcTotals.cash_variance)
     : (hasActualCash ? num(cashVariance) : 0);
@@ -312,25 +323,26 @@ export function buildCloseDayAccountingSummary({
     : num(adjustmentsNetDelta);
   const cageGrossIn = srcTotals
     ? num(srcTotals.total_cash_in ?? srcTotals.total_buy_ins)
-    : num(cageStats.total_buy_ins);
-  const chipBuyIns = srcTotals ? srcTotals.buy_ins_only : cageStats.buy_ins_only;
+    : num(safeCageStats.total_buy_ins);
+  const chipBuyIns = srcTotals ? srcTotals.buy_ins_only : safeCageStats.buy_ins_only;
   const cashInVal = chipBuyIns !== undefined && chipBuyIns !== null
     ? num(chipBuyIns)
     : Math.max(0, Math.round((cageGrossIn - timeRev - membershipRev) * 100) / 100);
   const cashOutVal = srcTotals
     ? num(srcTotals.total_cash_out ?? srcTotals.total_cash_outs)
-    : num(cageStats.total_cash_outs);
+    : num(safeCageStats.total_cash_outs);
   const peakTablesVal = srcTotals
     ? num(srcTotals.peak_tables)
-    : num(dayStats.peak_tables || openTablesCount);
+    : num(safeDayStats.peak_tables || openTablesCount);
   const cageNetVal = srcTotals
     ? num(srcTotals.net_drop ?? (cashInVal - cashOutVal))
-    : num(cageStats.net_drop ?? (cashInVal - cashOutVal));
+    : num(safeCageStats.net_drop ?? (cashInVal - cashOutVal));
   const jackpotDrops = num(srcPromo.jackpot_drops_total);
   const promoPayouts = num(
-    srcPromo.total_promo_payouts ?? (srcTotals ? srcTotals.total_promo_payouts : cageStats.total_promo_payouts)
+    srcPromo.total_promo_payouts ?? (srcTotals ? srcTotals.total_promo_payouts : safeCageStats.total_promo_payouts)
   );
 
+  /** @type {Record<string, any>} */
   const out = {
     date: dateKey,
     venue_name: venueName || 'Poker Room',
@@ -364,9 +376,12 @@ export function journalTotalsCents(lines) {
 /**
  * Format Close Day / Daily Summary as a QuickBooks Online Journal Entry Import CSV.
  * Columns: *JournalNo,*JournalDate,AccountName,Debits,Credits,Description,Name
+ *
+ * @param {Record<string, any>} [summary]
+ * @param {Record<string, any>} [opts]
  */
 export function buildQuickBooksJournalCsv(summary = {}, opts = {}) {
-  const src = summary && typeof summary === 'object' ? summary : {};
+  const src = plainObject(summary);
   const dateKey = resolveDateKey(src, opts);
   const journalNo = opts?.journalNo || `CD-${dateKey.replace(/-/g, '')}`;
   const venueName = opts?.venueName || src.venue_name || 'Poker Room';
@@ -394,9 +409,12 @@ export function buildQuickBooksJournalCsv(summary = {}, opts = {}) {
  * Format Close Day / Daily Summary as a Xero Manual Journal Import CSV.
  * Columns: *Narration,*Date,Description,*AccountCode,*TaxRate,*Amount
  * Debits are positive amounts; credits are negative amounts (net sum === 0.00).
+ *
+ * @param {Record<string, any>} [summary]
+ * @param {Record<string, any>} [opts]
  */
 export function buildXeroJournalCsv(summary = {}, opts = {}) {
-  const src = summary && typeof summary === 'object' ? summary : {};
+  const src = plainObject(summary);
   const dateKey = resolveDateKey(src, opts);
   const venueName = opts?.venueName || src.venue_name || 'Poker Room';
   const narration = opts?.narration || `Close Day Journal - ${venueName} (${dateKey})`;

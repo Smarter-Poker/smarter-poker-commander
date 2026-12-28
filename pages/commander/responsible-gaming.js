@@ -34,6 +34,7 @@ import {
   isMemberCardScan,
 } from '../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
+import { isSarAuthorizedStaff } from '../../src/lib/commander/fincenSarAndOfac';
 
 const LawfulErasureModal = dynamic(
   () => import('../../src/components/commander/modals/LawfulErasureModal'),
@@ -134,6 +135,7 @@ export default function ResponsibleGaming() {
 
   // Registry + KPIs
   const [exclusions, setExclusions] = useState([]);
+  const [noteTaggedExcludedMembers, setNoteTaggedExcludedMembers] = useState([]);
   const [summary, setSummary] = useState({
     total_members: 0,
     active_exclusions: 0,
@@ -214,10 +216,10 @@ export default function ResponsibleGaming() {
     summary: ''
   });
 
-  const isSuperAdmin = staff && ['super_admin', 'platform_admin'].includes(String(staff.role || '').toLowerCase());
-  const isManager = staff && ['owner', 'manager', 'super_admin', 'platform_admin'].includes(String(staff.role || '').toLowerCase());
+  const isSuperAdmin = Boolean(staff && ['super_admin', 'platform_admin'].includes(String(staff.role || '').toLowerCase()));
+  const isManager = Boolean(staff && ['owner', 'manager', 'admin', 'super_admin', 'platform_admin'].includes(String(staff.role || '').toLowerCase()));
   const isOwner = Boolean(staff && String(staff.role || '').trim().toLowerCase() === 'owner');
-  const canOpenSarVault = Boolean(staff && ['owner', 'manager'].includes(String(staff.role || '').trim().toLowerCase()));
+  const canOpenSarVault = Boolean(staff && (['owner', 'manager'].includes(String(staff.role || '').trim().toLowerCase()) || isSuperAdmin));
 
   useEffect(() => {
     if (!toast) return;
@@ -244,14 +246,33 @@ export default function ResponsibleGaming() {
     setLoadError(null);
     try {
       const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
-      const res = await commanderFetch(
-        `/api/commander/responsible-gaming/exclusion?venue_id=${encodeURIComponent(venueId)}&status=all`,
-        fetchOpts
+      const managerCanReadSelfExclusion = Boolean(
+        staff && ['owner', 'manager', 'admin', 'super_admin', 'platform_admin'].includes(String(staff.role || '').toLowerCase())
       );
+      const [res, selfExclRes] = await Promise.all([
+        commanderFetch(
+          `/api/commander/responsible-gaming/exclusion?venue_id=${encodeURIComponent(venueId)}&status=all`,
+          fetchOpts
+        ),
+        managerCanReadSelfExclusion
+          ? commanderFetch(
+              `/api/commander/compliance/self-exclusion?venue_id=${encodeURIComponent(venueId)}`,
+              fetchOpts
+            ).catch(() => null)
+          : Promise.resolve(null),
+      ]);
       const json = await readJson(res);
       if (apiFailed(res, json)) {
         setLoadError(apiError(res, json, 'Responsible Gaming Registry'));
         return;
+      }
+      if (selfExclRes && selfExclRes.ok) {
+        const selfExclJson = await readJson(selfExclRes);
+        if (!apiFailed(selfExclRes, selfExclJson)) {
+          setNoteTaggedExcludedMembers(asArray(apiData(selfExclJson).excluded_members));
+        }
+      } else if (!managerCanReadSelfExclusion) {
+        setNoteTaggedExcludedMembers([]);
       }
       const data = apiData(json);
       setExclusions(asArray(data.exclusions));
@@ -270,7 +291,7 @@ export default function ResponsibleGaming() {
     } finally {
       if (!(signal instanceof AbortSignal && signal.aborted)) setLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, staff]);
 
   const fetchCoalitionAlerts = useCallback(async (signal) => {
     if (!venueId) return;
@@ -299,7 +320,7 @@ export default function ResponsibleGaming() {
     } finally {
       if (!signal?.aborted) setCoalitionLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, staff]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -441,7 +462,7 @@ export default function ResponsibleGaming() {
         checkData: null
       };
     }
-  }, [venueId]);
+  }, [venueId, staff]);
 
   const executeSearch = useCallback(async (query) => {
     const trimmed = String(query || '').trim();
@@ -584,7 +605,7 @@ export default function ResponsibleGaming() {
     } finally {
       if (request === limitsRequest.current) setLimitsLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, staff]);
 
   const selectMemberForEnrollment = (member) => {
     setSelectedMember(member);
@@ -726,7 +747,7 @@ export default function ResponsibleGaming() {
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [venueId]);
+  }, [venueId, staff]);
 
   // Submit Staff-Assisted Exclusion
   const handleEnrollExclusion = async (e) => {
@@ -1410,6 +1431,57 @@ export default function ResponsibleGaming() {
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {isManager && noteTaggedExcludedMembers.length > 0 && (
+                    <div
+                      data-testid="rg-note-tagged-excluded-members"
+                      className="pt-3 border-t border-[#445E77] space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                          Member-Record &amp; Note-Tagged Exclusions ({noteTaggedExcludedMembers.length})
+                        </h3>
+                        <span className="text-xs text-[#BDD0E2]">
+                          Synced From Member Status &amp; Self-Exclusion Note Tags
+                        </span>
+                      </div>
+                      <div className="space-y-2">
+                        {noteTaggedExcludedMembers.map((mem) => {
+                          const fullName = `${mem.first_name || ''} ${mem.last_name || ''}`.trim() || 'Club Member';
+                          const evalInfo = asObject(mem.evaluation);
+                          return (
+                            <div
+                              key={mem.id}
+                              className="bg-[#0F2236] border border-[#445E77] rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3"
+                            >
+                              <div className="space-y-0.5 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-sm font-bold text-white">{fullName}</span>
+                                  <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#EF4444]/20 text-[#EF4444] border border-[#EF4444]/40">
+                                    {String(mem.membership_status || evalInfo.exclusion_type || 'self_excluded').replace(/_/g, ' ')}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-[#BDD0E2]">
+                                  {evalInfo.expires_at
+                                    ? `Expires: ${formatDateLabel(evalInfo.expires_at)}`
+                                    : 'Active Member-Record Restriction'}
+                                </p>
+                              </div>
+                              {mem.id && (
+                                <Link
+                                  href={`/commander/members/${mem.id}`}
+                                  className="min-h-[44px] px-3 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#1B3753]"
+                                >
+                                  Member Profile
+                                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                                </Link>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </div>
