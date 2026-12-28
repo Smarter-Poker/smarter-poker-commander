@@ -41,22 +41,24 @@ export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboar
       {!homeHost && <HostAlertsBar />}
       <SharedCommanderLayout {...props} PinLockoutHeaderPill={PinLockoutHeaderPill} renderGlobalHeader={headerProps => <GlobalHeader {...headerProps} dashboardVenueName={dashboardVenueName} dashboardHelp={dashboardHelp} />} renderAccountMenu={renderAccountMenu} />
       {!homeHost && (
-        <button
-          type="button"
-          data-testid="floor-mode-toggle"
-          aria-pressed={floorModeActive}
-          aria-label={floorModeActive ? 'Disable Dim-Room High-Contrast Floor Mode' : 'Enable Dim-Room High-Contrast Floor Mode'}
-          title={floorModeActive ? 'Floor Mode: High-Contrast + Large Type On' : '1-Tap Dim-Room Floor Mode (High-Contrast + Large Type)'}
-          onClick={() => setFloorTheme(toggleFloorMode(floorTheme))}
-          className={`fixed bottom-4 right-4 z-40 inline-flex items-center gap-1.5 min-h-[44px] min-w-[44px] px-3 rounded-full border text-xs font-bold shadow-lg transition-colors focus-visible:outline-2 focus-visible:outline-white ${
-            floorModeActive
-              ? 'bg-[#1B6EF3] border-[#FFFFFF] text-[#FFFFFF]'
-              : 'bg-[#0A1829]/95 border-[#6A94BD] text-[#F2F7FF] hover:bg-[#0F2236]'
-          }`}
-        >
-          <span aria-hidden="true" className="inline-block w-2.5 h-2.5 rounded-full border border-current bg-current opacity-90" />
-          <span>{floorModeActive ? 'Floor Mode: On' : 'Floor Mode'}</span>
-        </button>
+        <div className="w-full flex justify-end px-4 py-2 bg-[#040D18] border-t border-[#132A42] print:hidden">
+          <button
+            type="button"
+            data-testid="floor-mode-toggle"
+            aria-pressed={floorModeActive}
+            aria-label={floorModeActive ? 'Disable Dim-Room High-Contrast Floor Mode' : 'Enable Dim-Room High-Contrast Floor Mode'}
+            title={floorModeActive ? 'Floor Mode: High-Contrast + Large Type On' : '1-Tap Dim-Room Floor Mode (High-Contrast + Large Type)'}
+            onClick={() => setFloorTheme(toggleFloorMode(floorTheme))}
+            className={`inline-flex items-center gap-1.5 min-h-[44px] min-w-[44px] px-3 rounded-full border text-xs font-bold shadow-lg transition-colors focus-visible:outline-2 focus-visible:outline-white ${
+              floorModeActive
+                ? 'bg-[#1B6EF3] border-[#FFFFFF] text-[#FFFFFF]'
+                : 'bg-[#0A1829]/95 border-[#6A94BD] text-[#F2F7FF] hover:bg-[#0F2236]'
+            }`}
+          >
+            <span aria-hidden="true" className="inline-block w-2.5 h-2.5 rounded-full border border-current bg-current opacity-90" />
+            <span>{floorModeActive ? 'Floor Mode: On' : 'Floor Mode'}</span>
+          </button>
+        </div>
       )}
       <StaffTwoFactorPrompt openRequest={openRequest} />
     </>
