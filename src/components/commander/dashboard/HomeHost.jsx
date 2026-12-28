@@ -146,7 +146,7 @@ function GameCard({game, board, manage, userId, reload, zone}) {
         <div key={label}><b>{n ?? 'N/A'}</b>{label}</div>)}
     </div>
     <p aria-live="polite">{game.reserved} RSVP Seats Including Guests{game.min_players > game.confirmed && !running ? ' · ' + (game.min_players-game.confirmed) + ' More Needed' : ''}</p>
-    {game.pending > 0 && <a href={manage+'?tab=events&eventId='+encodeURIComponent(game.id)}>{game.pending} {game.pending === 1 ? 'Pending RSVP Request' : 'Pending RSVP Requests'}</a>}
+    {game.pending > 0 && <a href={manage+(game.format === 'tournament' ? '?tab=tournaments&eventId=' : '?tab=events&eventId=')+encodeURIComponent(game.id)}>{game.pending} {game.pending === 1 ? 'Pending RSVP Request' : 'Pending RSVP Requests'}</a>}
     <div className={styles.grid}>
       <LinkKey primary href={manage+'?tab=night&lineupEvent='+encodeURIComponent(game.id)}>Game Night Mode</LinkKey>
       {board && <LinkKey primary href={board+'?lineupEvent='+encodeURIComponent(game.id)+'#lineup'}>View Lineup</LinkKey>}
@@ -228,12 +228,12 @@ function Workspace({group, userId, role, reload}) {
     {tab === 'Players' && <>
       <LinkKey href={members}>Review Members And Requests</LinkKey>
       <LinkKey href={groupsPath+'/'+id+'/roster'}>Player Roster</LinkKey>
-      <LinkKey href={members}>Best Night And Attendance</LinkKey>
+      <LinkKey href={manage+'?tab=night'}>Best Night And Attendance</LinkKey>
       {board && <Invite url={board} name={group.name}/>}
     </>}
     {tab === 'Messages' && <>
       <LinkKey primary href={announce}>Message My Players</LinkKey>
-      <LinkKey href={announce}>Message Reach And Delivery</LinkKey>
+      <LinkKey href={manage+'?tab=night'}>Message Reach And Delivery</LinkKey>
       <LinkKey href={hub+'/hub/messenger'}>Open Messenger</LinkKey>
     </>}
     {tab === 'Live Room' && <>
@@ -273,7 +273,9 @@ function Workspace({group, userId, role, reload}) {
 
 export default function HomeHost({staff}) {
   const [groups,setGroups] = useState(null);
-  const [selected,setSelected] = useState('');
+  const [selected,setSelected] = useState(() => {
+    try { return new URLSearchParams(window.location.search).get('group') || ''; } catch { return ''; }
+  });
   const [summary,setSummary] = useState(null);
   const [error,setError] = useState('');
   const [stale,setStale] = useState(false);
@@ -316,6 +318,7 @@ export default function HomeHost({staff}) {
       if (data.id !== id || !Array.isArray(data.events)) throw new Error('Unable To Verify Your Home Game');
       if (signal.aborted) return;
       shown.current={userId};
+      try { sessionStorage.setItem('hg-selected-group:' + userId, id); } catch { /* Session storage optional */ }
       setSummary(data);
       setStale(false);
     }

@@ -13,7 +13,7 @@
  *
  *   (b) Game DM - if `game_id` is present in body, calls
  *       `start_home_game_player_dm(p_game_id, p_from_user_id, p_to_user_id, p_initial_message)`.
- *       Used for player↔player DMs tied to a specific game (e.g., late-RSVP
+ *       Used for player-to-player DMs tied to a specific game (e.g., late-RSVP
  *       handoff). RPC gates: both users must be approved members of the game's
  *       group, and at least one must have a relationship to the game (host,
  *       yes-RSVP, or seated).

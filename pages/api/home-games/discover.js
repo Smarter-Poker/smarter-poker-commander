@@ -8,6 +8,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { respondToHomeGamesDbError } from '../../../src/lib/home-games/homeGamesDbError';
+import { isGroupPubliclyDiscoverable } from '../../../src/lib/home-games/hostSummary';
 
 let _supabase = null;
 function getSupabase() {
@@ -114,6 +115,7 @@ async function discoverGroups(req, res, options) {
       id,
       name,
       description,
+      is_active,
       is_private,
       city,
       state,
@@ -121,12 +123,15 @@ async function discoverGroups(req, res, options) {
       default_stakes,
       member_count,
       frequency,
+      created_at,
+      last_activity_at,
+      visibility_override_until,
       profiles:owner_id (id, display_name, avatar_url)
     `)
     .eq('is_active', true)
     .eq('is_private', false) // Only show public groups in discovery
     .order('member_count', { ascending: false })
-    .limit(parseInt(limit));
+    .limit(Math.min(parseInt(limit, 10) * 2 || 40, 200));
 
   // Location filters
   if (city) {
@@ -141,12 +146,27 @@ async function discoverGroups(req, res, options) {
     query = query.eq('default_game_type', game_type);
   }
 
-  // If lat/lng provided, we'd ideally use PostGIS for distance
-  // For now, filter by city/state
-
-  const { data: groups, error } = await query;
+  const { data: rawGroups, error } = await query;
 
   if (error) throw error;
+
+  const candidateIds = (rawGroups || []).map(g => g.id).filter(Boolean);
+  const pageByGroup = new Map();
+  if (candidateIds.length > 0) {
+    const { data: pages } = await getSupabase()
+      .from('social_pages')
+      .select('linked_entity_id, is_public, metadata')
+      .eq('linked_entity_type', 'home_group')
+      .in('linked_entity_id', candidateIds);
+    for (const p of pages || []) {
+      if (p?.linked_entity_id) pageByGroup.set(p.linked_entity_id, p);
+    }
+  }
+
+  const now = Date.now();
+  const groups = (rawGroups || [])
+    .filter(g => isGroupPubliclyDiscoverable(g, pageByGroup.get(g.id), now))
+    .slice(0, parseInt(limit, 10) || 20);
 
   // Add user's membership status if logged in
   if (userId && groups?.length > 0) {

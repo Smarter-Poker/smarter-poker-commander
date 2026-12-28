@@ -171,12 +171,32 @@ async function recentSettingsHistory(group) {
       .order('created_at', { ascending: false })
       .limit(10);
     if (error || !Array.isArray(data)) return null;
+    const coHostIds = new Set();
+    try {
+      const { data: adminRows } = await getSupabase()
+        .from('commander_home_members')
+        .select('user_id')
+        .eq('group_id', group.id)
+        .eq('status', 'approved')
+        .eq('role', 'admin')
+        .limit(100);
+      if (Array.isArray(adminRows)) {
+        for (const row of adminRows) {
+          if (row?.user_id) coHostIds.add(String(row.user_id));
+        }
+      }
+    } catch { /* Non-fatal fallback to Owner / Unknown */ }
+    const ownerKey = group.owner_id ? String(group.owner_id) : '';
     return data.map(({ created_at, actor_id, metadata }) => {
       const keys = Array.isArray(metadata?.fields) ? metadata.fields : [];
       const fields = [...new Set(keys.filter(key => HISTORY_FIELDS.has(key)))];
+      const actorKey = actor_id ? String(actor_id) : '';
+      const actor = actorKey && actorKey === ownerKey
+        ? 'Owner'
+        : (actorKey && coHostIds.has(actorKey) ? 'Co-Host' : 'Unknown');
       return {
         created_at,
-        actor: actor_id && actor_id === group.owner_id ? 'Owner' : 'Unknown',
+        actor,
         fields,
         before: safeHistoryValues(metadata?.before, fields),
         after: safeHistoryValues(metadata?.after, fields),
@@ -213,7 +233,18 @@ async function getGroup(req, res, id) {
     const { data: group, error } = await query.maybeSingle();
 
     if (error) throw error;
-    if (!group || group.is_active !== true) {
+    const includeArchived = Array.isArray(req.query?.include_archived)
+      ? req.query.include_archived[0]
+      : req.query?.include_archived;
+    const ownerArchivedRead = Boolean(
+      group &&
+      group.is_active === false &&
+      !isInviteCode &&
+      userId &&
+      String(group.owner_id) === String(userId) &&
+      String(includeArchived || '') === '1'
+    );
+    if (!group || (group.is_active !== true && !ownerArchivedRead)) {
       return res.status(404).json({ success: false, error: 'Group Not Found' });
     }
 
@@ -234,6 +265,7 @@ async function getGroup(req, res, id) {
       userId,
       membership: userMembership,
       viaInviteCode: isInviteCode,
+      allowArchivedOwner: ownerArchivedRead,
     });
     if (!access.allowed) {
       return res.status(403).json({ success: false, error: 'This Is A Private Group' });
@@ -380,19 +412,41 @@ async function updateGroup(req, res, id) {
     if (updateInputError) {
       return res.status(400).json({ success: false, error: updateInputError, code: 'VALIDATION_ERROR' });
     }
+    if (group.owner_id !== user.id && updates.is_private !== undefined) {
+      return res.status(403).json({
+        success: false,
+        error: 'Only The Owner Can Change Group Visibility',
+      });
+    }
 
     // Match the precise stored token, including PostgreSQL's microseconds.
     // Advance even for two saves in the same millisecond or a skewed clock.
     if (group.updated_at && Date.parse(updates.updated_at) <= Date.parse(group.updated_at)) {
       updates.updated_at = new Date(Date.parse(group.updated_at) + 1).toISOString();
     }
-    let write = getSupabase()
-      .from('commander_home_groups')
-      .update(updates)
-      .eq('id', id)
-      .eq('owner_id', group.owner_id);
-    write = group.updated_at == null ? write.is('updated_at', null) : write.eq('updated_at', group.updated_at);
-    const { data: updated, error } = await write.select(STAFF_GROUP_SELECT).maybeSingle();
+    let updated = null;
+    let error = null;
+    if (group.owner_id !== user.id) {
+      const rpcRes = await getSupabase().rpc('hg_apply_group_patch', {
+        p_group: id,
+        p_owner: group.owner_id,
+        p_expected_updated_at: group.updated_at ?? null,
+        p_actor: user.id,
+        p_updates: updates,
+      });
+      updated = rpcRes.data;
+      error = rpcRes.error;
+    } else {
+      let write = getSupabase()
+        .from('commander_home_groups')
+        .update(updates)
+        .eq('id', id)
+        .eq('owner_id', group.owner_id);
+      write = group.updated_at == null ? write.is('updated_at', null) : write.eq('updated_at', group.updated_at);
+      const writeRes = await write.select(STAFF_GROUP_SELECT).maybeSingle();
+      updated = writeRes.data;
+      error = writeRes.error;
+    }
 
     if (error) {
       if (respondToTrustDbError(res, error)) return;

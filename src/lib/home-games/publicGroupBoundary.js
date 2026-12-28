@@ -227,7 +227,7 @@ export function toMemberDto(member) {
   };
 }
 
-export function determineGroupAccess({ group, userId, membership, viaInviteCode = false }) {
+export function determineGroupAccess({ group, userId, membership, viaInviteCode = false, allowArchivedOwner = false }) {
   const isOwner = Boolean(userId && group?.owner_id === userId);
   const isApprovedMember = membership?.status === 'approved';
   const isAdmin = isOwner || (
@@ -235,7 +235,8 @@ export function determineGroupAccess({ group, userId, membership, viaInviteCode 
   );
   const mayReadMembers = isOwner || isApprovedMember;
   const isPreview = Boolean(group?.is_private && !mayReadMembers && viaInviteCode);
-  const allowed = Boolean(group && group.is_active !== false && (group.is_private === false || mayReadMembers || isPreview));
+  const activeOrArchivedOwner = group?.is_active !== false || (allowArchivedOwner === true && isOwner && !viaInviteCode);
+  const allowed = Boolean(group && activeOrArchivedOwner && (group.is_private === false || mayReadMembers || isPreview));
 
   return {
     allowed,

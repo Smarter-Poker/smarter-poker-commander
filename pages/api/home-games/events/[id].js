@@ -189,7 +189,7 @@ async function updateEvent(req, res, id) {
       .select(`
         host_id, group_id, status, updated_at, scheduled_date, start_time, timezone, rsvp_closes_at,
         max_players, min_players, buyin_min, buyin_max, allow_guests, guest_limit,
-        commander_home_groups(timezone, state, is_active)
+        commander_home_groups(owner_id, timezone, state, is_active)
       `)
       .eq('id', id)
       .maybeSingle();
@@ -245,7 +245,7 @@ async function updateEvent(req, res, id) {
       if (error) throw error;
 
       if (!updated) return res.status(409).json({ success: false, error: 'Game Is No Longer Scheduled' });
-      const viewerEvent = homeGameForViewer(updated, user.id);
+      const viewerEvent = homeGameForViewer({ ...updated, commander_home_groups: updated.commander_home_groups || event.commander_home_groups }, user.id);
       await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: viewerEvent, source: 'event' });
       return res.status(200).json({ event: viewerEvent, message: 'Game Started' });
     }
@@ -307,7 +307,7 @@ async function updateEvent(req, res, id) {
         console.warn(`increment_home_game_stats failed for game ${id}:`, e?.message || e);
       }
 
-      const viewerEvent = homeGameForViewer(updated, user.id);
+      const viewerEvent = homeGameForViewer({ ...updated, commander_home_groups: updated.commander_home_groups || event.commander_home_groups }, user.id);
       await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: viewerEvent, source: 'event' });
       return res.status(200).json({ event: viewerEvent, message: 'Game Completed' });
     }
@@ -423,7 +423,7 @@ async function updateEvent(req, res, id) {
     if (error) throw error;
     if (!updated) return res.status(409).json({ success: false, error: 'Game Changed. Reload Before Saving.' });
 
-    const viewerEvent = homeGameForViewer(updated, user.id);
+    const viewerEvent = homeGameForViewer({ ...updated, commander_home_groups: updated.commander_home_groups || event.commander_home_groups }, user.id);
     await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: viewerEvent, source: 'event' });
     return res.status(200).json({ event: viewerEvent });
   } catch (error) {

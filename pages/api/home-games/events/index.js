@@ -116,7 +116,7 @@ async function listEvents(req, res) {
         .from('commander_home_games')
         .select(`
           *,
-          commander_home_groups (id, name, timezone, state),
+          commander_home_groups (id, name, owner_id, timezone, state),
           profiles:host_id (id, display_name, avatar_url),
           commander_home_rsvps (id, user_id, response, is_confirmed, seat_number, bringing_guests, guest_names, message)
         `)

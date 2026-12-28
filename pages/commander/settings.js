@@ -1312,6 +1312,25 @@ export default function CommanderSettingsPage() {
                 <a href="/commander/dashboard" className="cmd-satin-btn" data-size="lg" data-variant="primary">
                   Home Game Settings
                 </a>
+                {(() => {
+                  let activeGroupId = '';
+                  try {
+                    if (typeof window !== 'undefined' && staff?.user_id) {
+                      const saved = sessionStorage.getItem('hg-selected-group:' + staff.user_id) || '';
+                      if (/^[A-Za-z0-9_-]{1,64}$/.test(saved)) activeGroupId = saved;
+                    }
+                  } catch { /* Session storage optional */ }
+                  return activeGroupId ? (
+                    <a
+                      href={'https://smarter.poker/hub/commander/home-games/' + encodeURIComponent(activeGroupId) + '/manage?tab=settings'}
+                      className="cmd-satin-btn"
+                      data-size="lg"
+                      data-variant="secondary"
+                    >
+                      Open Selected Group Settings
+                    </a>
+                  ) : null;
+                })()}
                 <p className="text-sm">Choose Your Group And Open My Listing To Manage Privacy, Game Defaults And Poker Near Me.</p>
               </section>
             )}
