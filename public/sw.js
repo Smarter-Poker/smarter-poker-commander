@@ -126,7 +126,7 @@ const OFFLINE_HTML = `<!DOCTYPE html>
       justify-content: center;
       padding: 10px 20px;
       border-radius: 10px;
-      border: 1px solid #1981EC;
+      border: 1px solid #1054AE;
       background: #0C55C0;
       color: #F2F7FF;
       font-size: 14px;
@@ -134,7 +134,7 @@ const OFFLINE_HTML = `<!DOCTYPE html>
       cursor: pointer;
     }
     button:hover {
-      background: #1981EC;
+      background: #1054AE;
     }
     .note {
       margin-top: 16px;

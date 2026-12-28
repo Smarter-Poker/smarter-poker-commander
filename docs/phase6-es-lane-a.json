@@ -1,0 +1,6 @@
+{
+  "Order Rerouted": "Pedido Redirigido",
+  "Unseated (Table Broke)": "Sin Asiento (Mesa Cerrada)",
+  "Moved T{{fromTable}} S{{fromSeat}} To T{{toTable}} S{{toSeat}}": "Movido De M{{fromTable}} A{{fromSeat}} A M{{toTable}} A{{toSeat}}",
+  "Table Broke From T{{fromTable}} S{{fromSeat}} (Unseated)": "Mesa Cerrada Desde M{{fromTable}} A{{fromSeat}} (Sin Asiento)"
+}

@@ -23,6 +23,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readMustMoveStatus, isTableChangeRequest } from '../../../src/lib/commander/mustMoveStatusRead';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 
 let _supabase = null;
 function getSupabase() {
@@ -183,7 +184,20 @@ async function handlePost(req, res, staff) {
         source_seat_number: source_seat_number ?? null, target_seat_number: target_seat_number ?? null,
         ...(body.expected ? { expected: body.expected } : {}),
       },
-    }));
+    }), 200, async moved => {
+      await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+        venueId: staff.venue_id,
+        moves: [{
+          fromTableNumber: moved?.from_table ?? null,
+          fromSeatNumber: moved?.from_seat ?? source_seat_number ?? null,
+          toTableNumber: moved?.to_table ?? null,
+          toSeatNumber: moved?.to_seat ?? target_seat_number ?? null,
+          playerId: body.expected?.player_id || null,
+          playerName: moved?.player_name || body.expected?.player_name || null,
+        }],
+        reason: 'must_move_transfer',
+      });
+    });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Must-move transfer error:', err);
@@ -335,6 +349,19 @@ async function handleChain(res, staff, body) {
       source_seat_number: null, target_seat_number: step.target_seat_number, expected: step.expected,
     } });
     if (error) {
+      if (moved.length > 0) {
+        await rerouteOpenServiceRequestsOnSeatMove(db, {
+          venueId: staff.venue_id,
+          moves: moved.map((m) => ({
+            fromTableNumber: m?.from_table ?? null,
+            fromSeatNumber: m?.from_seat ?? null,
+            toTableNumber: m?.to_table ?? null,
+            toSeatNumber: m?.to_seat ?? null,
+            playerName: m?.player_name || null,
+          })),
+          reason: 'must_move_chain',
+        });
+      }
       const rejected = floorRejection(error);
       if (!rejected) throw error;
       return res.status(rejected.status).json({
@@ -346,6 +373,17 @@ async function handleChain(res, staff, body) {
     }
     moved.push(data);
   }
+  await rerouteOpenServiceRequestsOnSeatMove(db, {
+    venueId: staff.venue_id,
+    moves: moved.map((m) => ({
+      fromTableNumber: m?.from_table ?? null,
+      fromSeatNumber: m?.from_seat ?? null,
+      toTableNumber: m?.to_table ?? null,
+      toSeatNumber: m?.to_seat ?? null,
+      playerName: m?.player_name || null,
+    })),
+    reason: 'must_move_chain',
+  });
   return res.status(200).json({
     success: true,
     data: { moved, message: `${moved.length} Player${moved.length === 1 ? '' : 's'} Moved Up The Chain` },

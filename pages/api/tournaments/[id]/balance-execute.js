@@ -14,6 +14,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { executeSeatMoves } from '../../../../src/lib/commander/executeSeatMoves';
 import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../src/lib/commander/serviceRequestReroute';
 
 let _supabase = null;
 function getSupabase() {
@@ -271,6 +272,37 @@ export default async function handler(req, res) {
             }
           }
         }
+      }
+
+      if (results.length > 0 || outcome.unseated.length > 0) {
+        await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+          venueId: tournament.venue_id,
+          moves: [
+            ...results.map((r) => {
+              const srcEntry = movingById.get(String(r.entry_id));
+              return {
+                fromTableNumber: r.from_table ?? srcEntry?.table_number ?? null,
+                fromSeatNumber: r.from_seat ?? srcEntry?.seat_number ?? null,
+                toTableNumber: r.to_table,
+                toSeatNumber: r.to_seat,
+                playerId: srcEntry?.player_id || null,
+                playerName: r.player_name || srcEntry?.player_name || null,
+              };
+            }),
+            ...outcome.unseated.map((u) => {
+              const srcEntry = movingById.get(String(u.entry_id));
+              return {
+                fromTableNumber: srcEntry?.table_number ?? null,
+                fromSeatNumber: srcEntry?.seat_number ?? null,
+                toTableNumber: null,
+                toSeatNumber: null,
+                playerId: srcEntry?.player_id || null,
+                playerName: u.player_name || srcEntry?.player_name || null,
+              };
+            }),
+          ],
+          reason: 'tournament_table_balance',
+        });
       }
 
       notifySeatTables({

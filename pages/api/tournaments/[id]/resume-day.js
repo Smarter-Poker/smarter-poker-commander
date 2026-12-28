@@ -26,6 +26,7 @@ import crypto from 'node:crypto';
 import { seatMovePatch } from '../../../../src/lib/commander/seatMovePatch';
 import { verifyDay2BagSealToken } from '../../../../src/lib/commander/physicalPresenceCrypto';
 import { notifySeatTables } from '../../../../src/lib/commander/seatTableSync';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../src/lib/commander/serviceRequestReroute';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { secureShuffle } from '../../../../src/lib/commander/secureShuffle';
 import { guardStaff } from '../../../../src/lib/commander/auth';
@@ -608,6 +609,31 @@ export default async function handler(req, res) {
     if (tUpdateErr) {
       console.error('[resume-day] tournament update failed', {
         tournamentId, code: tUpdateErr.code, message: tUpdateErr.message, details: tUpdateErr.details
+      });
+    }
+
+    const storedBagMap = chipCountsByEntry(tournament.day_end_chip_counts);
+    const resumeRerouteMoves = seatedNow
+      .map((a) => {
+        const stored = storedBagMap[String(a.entry_id)] || null;
+        const prevTable = stored?.table_number ?? a.metadata?.bagged_table ?? null;
+        const prevSeat = stored?.seat_number ?? a.metadata?.bagged_seat ?? null;
+        if (prevTable == null) return null;
+        return {
+          fromTableNumber: prevTable,
+          fromSeatNumber: prevSeat,
+          toTableNumber: a.table_number,
+          toSeatNumber: a.seat_number,
+          playerId: a.player_id || null,
+          playerName: a.player_name || null,
+        };
+      })
+      .filter(Boolean);
+    if (resumeRerouteMoves.length > 0) {
+      await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+        venueId: tournament.venue_id,
+        moves: resumeRerouteMoves,
+        reason: 'tournament_day_resumed',
       });
     }
 

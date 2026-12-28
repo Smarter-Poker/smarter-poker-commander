@@ -37,6 +37,7 @@ import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import { playToneSequence } from '../../../src/lib/commander/soundEngine';
+import { extractServiceRequestRerouteBadge } from '../../../src/lib/commander/serviceRequestReroute';
 
 export const KDS_CATEGORY_FILTERS = Object.freeze([
   'All',
@@ -488,6 +489,7 @@ export default function ServiceQueueKdsDisplay() {
             const subtotalCents = Number(order.subtotal_cents) || 0;
             const noteText = order.notes || order.details?.notes || '';
             const isBusy = busyId === order.id;
+            const rerouteBadge = extractServiceRequestRerouteBadge(order);
 
             return (
               <SatinPanel
@@ -513,6 +515,18 @@ export default function ServiceQueueKdsDisplay() {
                         {order.details?.player_name ? `${order.details.player_name} • ` : ''}
                         {String(order.request_type || 'service').toUpperCase()}
                       </div>
+                      {rerouteBadge ? (
+                        <div style={{ marginTop: '6px' }}>
+                          <span
+                            data-testid="service-request-rerouted-badge"
+                            className="cmd-satin-chip cmd-satin-badge"
+                            data-tone="default"
+                            style={{ borderColor: '#1054AE', backgroundColor: 'rgba(12, 85, 192, 0.25)', color: '#F2F7FF', fontSize: '12px', fontWeight: 700 }}
+                          >
+                            {rerouteBadge}
+                          </span>
+                        </div>
+                      ) : null}
                     </div>
 
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>

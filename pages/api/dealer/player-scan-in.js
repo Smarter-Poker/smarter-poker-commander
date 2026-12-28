@@ -56,6 +56,7 @@ import {
 } from '../../../src/lib/commander/tableTabletAuth';
 import { resolveAuditActor } from '../../../src/lib/commander/auditActor';
 import { beginPromoIdempotency } from '../../../src/lib/commander/promotionCompliance';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 import {
   enforceReentryRatholeLock,
   extractRequestedBuyinCents,
@@ -1239,6 +1240,20 @@ export default async function handler(req, res) {
         } catch (seatSyncErr) {
           console.warn('[dealer/player-scan-in] move seat mirror sync error:', seatSyncErr?.message || seatSyncErr);
         }
+
+        await rerouteOpenServiceRequestsOnSeatMove(supabase, {
+          venueId: resolvedVenueId,
+          moves: [{
+            fromTableNumber: fromTable,
+            fromSeatNumber: fromSeat,
+            toTableNumber: tableNum,
+            toSeatNumber: seatNum,
+            playerId: member.user_id || null,
+            memberId: member.id || null,
+            playerName: movedPlayerName || null,
+          }],
+          reason: 'dealer_scan_in_move',
+        });
 
         if (Number(fromTable) !== tableNum) {
           broadcastTableSync({

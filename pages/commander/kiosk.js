@@ -86,7 +86,6 @@ import { attachHidScannerWedge, flushOfflineHidOutbox } from '../../src/lib/comm
 import {
   tryReconnectThermalPrinter,
 } from '../../src/lib/commander/escposPrinter';
-import { autoPrintReceipt, receiptLogoHtml } from '../../src/lib/commander/receiptTemplates';
 
 const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive screens
 const SUCCESS_RESET_MS = 12 * 1000; // 12s auto-reset on success screen
@@ -999,7 +998,7 @@ export default function MembershipKiosk() {
     );
   };
 
-  const buildKioskReceiptHtml = (receiptPayload) => {
+  const buildKioskReceiptHtml = (receiptPayload, renderLogoHtml) => {
     if (typeof window === 'undefined') return false;
     const rowsHtml = (receiptPayload.lines || [])
       .map((item) => {
@@ -1009,6 +1008,7 @@ export default function MembershipKiosk() {
         return `<div class="line">${escapeHtml(item)}</div>`;
       })
       .join('');
+    const logoMarkup = typeof renderLogoHtml === 'function' ? renderLogoHtml(receiptPayload.venueLogoUrl) : '';
     const html = `<!DOCTYPE html>
 <html>
 <head>
@@ -1025,7 +1025,7 @@ export default function MembershipKiosk() {
   </style>
 </head>
 <body>
-  ${receiptLogoHtml(receiptPayload.venueLogoUrl)}
+  ${logoMarkup}
   <h1>${escapeHtml(receiptPayload.venueName || 'Club Commander Poker Room')}</h1>
   <h2>${escapeHtml(receiptPayload.title || 'Kiosk Receipt')}</h2>
   ${rowsHtml}
@@ -1070,7 +1070,8 @@ export default function MembershipKiosk() {
         footer: 'Smarter.Poker Club Commander Kiosk',
       };
 
-      const result = await autoPrintReceipt({ html: buildKioskReceiptHtml(receiptPayload), thermalReceipts: [receiptPayload], title: receiptTitle, forceDirect: true });
+      const { autoPrintReceipt, receiptLogoHtml } = await import('../../src/lib/commander/receiptTemplates');
+      const result = await autoPrintReceipt({ html: buildKioskReceiptHtml(receiptPayload, receiptLogoHtml), thermalReceipts: [receiptPayload], title: receiptTitle, forceDirect: true });
       setPrintStatus(result.printed
         ? (result.method === 'browser' ? 'Receipt Sent To Browser Print Service' : 'Receipt Sent To Thermal Printer')
         : 'Receipt Could Not Print. Please See The Desk.');
