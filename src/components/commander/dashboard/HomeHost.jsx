@@ -146,7 +146,7 @@ function GameCard({game, board, manage, userId, reload, zone}) {
         <div key={label}><b>{n ?? 'N/A'}</b>{label}</div>)}
     </div>
     <p aria-live="polite">{game.reserved} RSVP Seats Including Guests{game.min_players > game.confirmed && !running ? ' · ' + (game.min_players-game.confirmed) + ' More Needed' : ''}</p>
-    {game.pending > 0 && <a href={manage+'?tab=events'}>{game.pending} {game.pending === 1 ? 'Pending RSVP Request' : 'Pending RSVP Requests'}</a>}
+    {game.pending > 0 && <a href={manage+'?tab=events&eventId='+encodeURIComponent(game.id)}>{game.pending} {game.pending === 1 ? 'Pending RSVP Request' : 'Pending RSVP Requests'}</a>}
     <div className={styles.grid}>
       <LinkKey primary href={manage+'?tab=night&lineupEvent='+encodeURIComponent(game.id)}>Game Night Mode</LinkKey>
       {board && <LinkKey primary href={board+'?lineupEvent='+encodeURIComponent(game.id)+'#lineup'}>View Lineup</LinkKey>}

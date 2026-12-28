@@ -1307,6 +1307,14 @@ export default function CommanderSettingsPage() {
         <div className="cmd-page">
           <main className={s.shell}>
 <div className="space-y-4">
+            {isPersonalHomeHost(staff, tierKnown, currentTier) && (
+              <section aria-label="Home Game Settings" className="cmd-panel flex flex-wrap items-center gap-3 p-4">
+                <a href="/commander/dashboard" className="cmd-satin-btn" data-size="lg" data-variant="primary">
+                  Home Game Settings
+                </a>
+                <p className="text-sm">Choose Your Group And Open My Listing To Manage Privacy, Game Defaults And Poker Near Me.</p>
+              </section>
+            )}
             {/* Initial Load Error */}
             {loadError && !settingsLoaded && (
               <LoadError

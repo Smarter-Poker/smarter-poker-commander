@@ -41,6 +41,25 @@ it('connects schedule, invitation, board and messaging to the selected group onl
   fireEvent.click(screen.getByText('Invite Players'));
   expect(screen.getByLabelText('Share Link').value).toBe('https://smarter.poker/hub/home-games/group-b?lineupEvent=game#lineup');
 });
+it('opens each pending queue for its own event in the selected group',async()=>{
+  vi.stubGlobal('scrollTo',vi.fn());
+  vi.stubGlobal('fetch',vi.fn(async url=>url.includes('my-commander') ?
+    response({home_groups:[{id:'a',name:'First'},{id:'b',name:'Second'}]}) :
+    response({owner:true,id:url.slice(-1),events:[
+      {id:'friday',title:'Friday',status:'scheduled',pending:1},
+      {id:'saturday&other',title:'Saturday',status:'scheduled',pending:2},
+      {id:'sunday',title:'Sunday',status:'scheduled',pending:0}
+    ]})));
+  render(createElement(HomeHost,{staff}));
+  await screen.findByText('Friday');
+  fireEvent.change(screen.getByLabelText('Select Home Game'),{target:{value:'b'}});
+  await waitFor(()=>expect(screen.getByText('My Listing').getAttribute('href')).toBe('https://smarter.poker/hub/commander/home-games/b/manage?tab=settings'));
+  fireEvent.click(screen.getByRole('button',{name:'My Games'}));
+  expect(screen.getAllByRole('link',{name:/Pending RSVP Request/}).map(a=>a.getAttribute('href'))).toEqual([
+    'https://smarter.poker/hub/commander/home-games/b/manage?tab=events&eventId=friday',
+    'https://smarter.poker/hub/commander/home-games/b/manage?tab=events&eventId=saturday%26other'
+  ]);
+});
 it('shows failure before offering retry and distinguishes an empty account',async()=>{
   vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce({ok:false}).mockResolvedValueOnce(response({home_groups:[]})));
   render(createElement(HomeHost,{staff}));
