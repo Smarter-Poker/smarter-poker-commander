@@ -17,6 +17,10 @@ export const TIN_KEY_ENV = 'ACCOUNTING_TOKEN_KEY';
 export const TIN_KEY_PREVIOUS_ENV = 'ACCOUNTING_TOKEN_KEY_PREVIOUS';
 
 export class TinCryptoError extends Error {
+  /**
+   * @param {string} code
+   * @param {string} [message]
+   */
   constructor(code, message) {
     super(message || code);
     this.name = 'TinCryptoError';
@@ -24,6 +28,7 @@ export class TinCryptoError extends Error {
   }
 }
 
+/** @param {unknown} rawValue */
 function parseKeyMaterial32(rawValue) {
   const clean = String(rawValue ?? '').trim();
   if (!clean) return null;
@@ -73,6 +78,10 @@ function readTinKeyRing(env = process.env) {
   return ring;
 }
 
+/**
+ * @param {Buffer} masterKey
+ * @param {string} purpose
+ */
 function deriveTinSubkey(masterKey, purpose) {
   return Buffer.from(
     crypto.hkdfSync('sha256', masterKey, Buffer.alloc(0), `commander-tax:${purpose}`, 32),
@@ -82,6 +91,7 @@ function deriveTinSubkey(masterKey, purpose) {
 /**
  * Validate and normalize a 9-digit US SSN, ITIN, or EIN to 9 bare digits.
  * Rejects malformed or all-zero placeholders without echoing input in error text.
+ * @param {unknown} rawTin
  */
 export function normalizeTinDigits(rawTin) {
   const digits = String(rawTin ?? '').replace(/[\s-]/g, '');
@@ -93,6 +103,7 @@ export function normalizeTinDigits(rawTin) {
 
 /**
  * Extract only the last 4 digits of a validated 9-digit TIN.
+ * @param {unknown} rawTin
  */
 export function extractTinLast4(rawTin) {
   const digits = normalizeTinDigits(rawTin);
@@ -101,6 +112,9 @@ export function extractTinLast4(rawTin) {
 
 /**
  * Compute deterministic blind-index HMAC-SHA256 hex digest of a 9-digit TIN.
+ * @param {unknown} rawTin
+ * @param {{ venueId?: string | number | null }} [opts]
+ * @param {Record<string, string | undefined>} [env]
  */
 export function computeTinHmacSha256(rawTin, { venueId = '' } = {}, env = process.env) {
   const digits = normalizeTinDigits(rawTin);
@@ -111,12 +125,16 @@ export function computeTinHmacSha256(rawTin, { venueId = '' } = {}, env = proces
   return crypto.createHmac('sha256', subkey).update(scope, 'utf8').digest('hex');
 }
 
+/** @param {{ venueId?: string | number | null }} [opts] */
 function buildTinAad({ venueId = '' } = {}) {
   return Buffer.from(`commander-w2g-tin|venue:${String(venueId ?? '').trim()}`, 'utf8');
 }
 
 /**
  * Encrypt a 9-digit TIN with AES-256-GCM (`v1:<iv>.<ciphertext>.<tag>`).
+ * @param {unknown} rawTin
+ * @param {{ venueId?: string | number | null }} [opts]
+ * @param {Record<string, string | undefined>} [env]
  */
 export function encryptTinV1(rawTin, { venueId = '' } = {}, env = process.env) {
   const digits = normalizeTinDigits(rawTin);
@@ -131,6 +149,9 @@ export function encryptTinV1(rawTin, { venueId = '' } = {}, env = process.env) {
 
 /**
  * Decrypt a `v1:<iv>.<ciphertext>.<tag>` TIN ciphertext back to 9 digits.
+ * @param {unknown} ciphertext
+ * @param {{ venueId?: string | number | null }} [opts]
+ * @param {Record<string, string | undefined>} [env]
  */
 export function decryptTinV1(ciphertext, { venueId = '' } = {}, env = process.env) {
   const ring = readTinKeyRing(env);
@@ -173,6 +194,7 @@ export function decryptTinV1(ciphertext, { venueId = '' } = {}, env = process.en
 /**
  * Strip `tin_ciphertext_v1` and `tin_hmac_sha256` from any tax event record
  * before sending over an API response.
+ * @param {any} row
  */
 export function sanitizeTaxEventRecord(row) {
   if (!row || typeof row !== 'object') return row;

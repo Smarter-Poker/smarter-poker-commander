@@ -32,10 +32,15 @@ export const TOURNAMENT_ENTRY_MONEY_COLUMNS = 'id, tournament_id, status, rebuy_
 
 const RAN_STATUSES = ['completed', 'running', 'final_table', 'paused'];
 
+/** @param {unknown} n */
 function money(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
 
+/**
+ * @param {Array<Record<string, any>> | null | undefined} tournaments
+ * @param {Array<Record<string, any>> | null | undefined} entries
+ */
 export function tournamentMoney(tournaments, entries) {
   const events = (Array.isArray(tournaments) ? tournaments : []).filter((t) => t && t.status !== 'cancelled');
   const byId = new Map(events.map((t) => [String(t.id), t]));
@@ -47,6 +52,7 @@ export function tournamentMoney(tournaments, entries) {
     const t = byId.get(key);
     if (!t) continue;
     const row = perEvent.get(key);
+    if (!row) continue;
     const rebuys = Math.max(0, Number(e.rebuy_count) || 0);
     const buyin = Number(t.buyin_amount) || 0;
     const fee = Number(t.buyin_fee) || 0;
@@ -82,8 +88,11 @@ export function tournamentMoney(tournaments, entries) {
   };
 }
 
-/** Sum actual charges so pre-change rebuys remain fee-free even in mixed events. */
+/**
+ * Sum actual charges so pre-change rebuys remain fee-free even in mixed events.
+ * @param {Array<Record<string, any>> | null | undefined} entries
+ */
 export function recordedRebuyFees(entries) {
-  return money((entries || []).reduce((sum, e) =>
-    e.status === 'cancelled' ? sum : sum + (Number(e.rebuy_fees) || 0), 0));
+  return money((entries || []).reduce((/** @type {number} */ sum, /** @type {Record<string, any>} */ e) =>
+    e?.status === 'cancelled' ? sum : sum + (Number(e?.rebuy_fees) || 0), 0));
 }

@@ -8,15 +8,21 @@
  *      instantCashAward + addedToEliminatorHead === eliminatedHeadBounty
  */
 
+/**
+ * @param {unknown} val
+ * @param {number} [fallback]
+ */
 function toFiniteNumber(val, fallback = 0) {
   const n = Number(val);
   return Number.isFinite(n) ? n : fallback;
 }
 
+/** @param {number} cents */
 function roundMoney(cents) {
   return Math.round(cents) / 100;
 }
 
+/** @param {any} tournament */
 export function isPkoTournament(tournament) {
   if (!tournament || typeof tournament !== 'object') return false;
   if (tournament.is_pko === true) return true;
@@ -25,6 +31,7 @@ export function isPkoTournament(tournament) {
   return tType === 'pko';
 }
 
+/** @param {any} tournament */
 export function resolvePkoStartingBounty(tournament) {
   if (!tournament || typeof tournament !== 'object') return 0;
   const colVal = toFiniteNumber(tournament.pko_starting_bounty, 0);
@@ -44,6 +51,10 @@ export function resolvePkoStartingBounty(tournament) {
   return 0;
 }
 
+/**
+ * @param {any} entry
+ * @param {number} [startingBounty]
+ */
 export function resolveEntryPkoHeadBounty(entry, startingBounty = 0) {
   const meta = entry && typeof entry.metadata === 'object' && entry.metadata ? entry.metadata : {};
   const claimed = meta.bounty_claimed_at != null;
@@ -66,8 +77,8 @@ export function resolveEntryPkoHeadBounty(entry, startingBounty = 0) {
  * Any odd indivisible chip/dollar unit goes to `instantCashAward` (awarded immediately
  * to the eliminating player), while `addedToEliminatorHead` increases their live head bounty.
  *
- * @param {object} params
- * @param {number} params.eliminatedHeadBounty - Current head bounty on the eliminated player
+ * @param {object} [params]
+ * @param {number | null} [params.eliminatedHeadBounty] - Current head bounty on the eliminated player
  * @param {number} [params.startingBounty=0]   - Fallback starting bounty if eliminatedHeadBounty is null/undefined
  * @param {number} [params.minChipUnit=1]      - Minimum indivisible bounty chip/currency unit (default $1)
  */

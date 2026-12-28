@@ -18,6 +18,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { verifyWaitlistSelfToken } from '../../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { fireServerVenuePulse } from '../../../../src/lib/commander/venueRealtimePulse';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -166,6 +167,8 @@ export default async function handler(req, res) {
         error: { code: 'DATABASE_ERROR', message: 'Failed To Record Pass Request' },
       });
     }
+
+    fireServerVenuePulse(venueId, ['waitlist', 'tv']);
 
     return res.status(200).json({
       success: true,
