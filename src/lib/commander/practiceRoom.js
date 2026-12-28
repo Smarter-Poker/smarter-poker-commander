@@ -222,6 +222,23 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
         member_payment_hold_cleared: true,
       });
     },
+    'GET cashier/dispute-evidence-packet': ({ query }) => {
+      const txId = String(query?.transaction_id || ledger[0]?.id || 'practice-tx-1');
+      const tx = ledger.find((t) => String(t.id) === txId) || ledger[0] || { id: txId, type: 'buy_in', amount: 300, payment_method: 'cash', created_at: at() };
+      return ok({
+        packet: {
+          schema_version: 'commander.dispute_evidence_packet.v1',
+          signature_algorithm: 'HMAC-SHA256',
+          packet_sha256: 'a'.repeat(64),
+          packet_signature: 'b'.repeat(64),
+          transaction: tx,
+          patron: { id_verified: true, member_number: '10001' },
+          e_signature: { tablet_signature_sha256: 'c'.repeat(64) },
+          audit_trail: [],
+          nvr_bookmark: null,
+        },
+      });
+    },
     'POST cashier/terminal-intent': ({ body }) => {
       const act = String(body.action || '').trim().toLowerCase();
       if (act === 'connection_token') {

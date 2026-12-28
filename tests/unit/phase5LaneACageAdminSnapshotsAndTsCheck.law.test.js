@@ -109,6 +109,7 @@ const TS_CHECK_MODULES = [
   'src/lib/commander/irsFireGenerator.js',
   'src/lib/commander/cageReport.js',
   'src/lib/commander/cashier/cashierInflowGuards.js',
+  'src/lib/commander/cashier/cashierSplitTender.js',
   'src/lib/commander/cashier/cashierCompLedger.js',
   'src/lib/commander/dualCustody.js',
   'src/lib/commander/selfExclusionGuard.js',

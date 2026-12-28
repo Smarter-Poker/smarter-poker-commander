@@ -26,13 +26,11 @@ export function mayReadHomeGameAddress(event, userId) {
  */
 export function generalHomeGameArea(latitude, longitude) {
   /** @param {unknown} value */
-  const coordinate = (value) => (typeof value === 'string' && value.trim() ? Number(value) : Number(value));
-  if (latitude === null || latitude === undefined || latitude === '' || typeof latitude === 'boolean') {
-    return { lat: null, lng: null };
-  }
-  if (longitude === null || longitude === undefined || longitude === '' || typeof longitude === 'boolean') {
-    return { lat: null, lng: null };
-  }
+  const coordinate = (value) => {
+    if (typeof value === 'number') return value;
+    if (typeof value === 'string' && value.trim() !== '') return Number(value);
+    return NaN;
+  };
   const lat = coordinate(latitude);
   const lng = coordinate(longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {

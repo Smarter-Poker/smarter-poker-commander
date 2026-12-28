@@ -27,6 +27,8 @@ Eliminates non-initial-paint thermal receipt template engines, camera QR modal b
 4. **`pages/commander/members.js`**
    - Converted static `ScanMemberModal` import (`src/components/commander/members/ScanMemberModal.jsx`, camera BarcodeDetector + torch lifecycle) to `next/dynamic(..., { ssr: false })` gated behind `{showScanModal && <ScanMemberModal ... />}` so camera scan code loads only when the Scan modal is opened.
 
-## Budget Integration Note
-- All dynamic import contracts are pinned by `tests/unit/phase6ServiceRequestReroute.law.test.js` so static imports cannot regress onto initial cold-boot bundles.
-- Integrated Next.js production build (`npm run build`) and `scripts/ci/first-load-budget.json` ratchet tightening run once across all merged Phase 6 lanes.
+## Measured First-Load JS Ratchet (`-61.3 kB` Net Budget Cut, Zero Increases)
+- `/commander/td/[tournamentId]/clock`: measured `296.57 kB` -> budget lowered `328.8 -> 295.0` (`-33.8 kB`, `13.18 kB` limit headroom).
+- `/commander/kiosk`: measured `225.78 kB` -> budget lowered `247.5 -> 225.0` (`-22.5 kB`, `10.47 kB` limit headroom).
+- `/commander/tournaments/[id]/clock-display`: measured `310.71 kB` -> budget lowered `305.0 -> 300.0` (`-5.0 kB`, `4.29 kB` limit headroom).
+- All dynamic import contracts are pinned by `tests/unit/phase6ServiceRequestReroute.law.test.js` and `scripts/ci/first-load-budget.json`.

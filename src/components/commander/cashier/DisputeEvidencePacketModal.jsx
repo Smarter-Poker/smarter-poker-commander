@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { SatinDialog, SatinPanel, SatinButton } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
+import { staysInPractice } from './staysInPractice';
 import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
 import { copyText } from '../../../lib/commander/copyText';
@@ -142,7 +143,7 @@ export default function DisputeEvidencePacketModal({
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setCopyMsg(`Downloaded dispute-evidence-${fileId}.json`);
+    setCopyMsg('Dispute Evidence Packet Downloaded');
   };
 
   return (
@@ -287,6 +288,7 @@ export default function DisputeEvidencePacketModal({
               </div>
               {nvr.clip_jump_url && (
                 <a
+                  onClick={(e) => { if (staysInPractice()) e.preventDefault(); }}
                   href={nvr.clip_jump_url}
                   target="_blank"
                   rel="noopener noreferrer"

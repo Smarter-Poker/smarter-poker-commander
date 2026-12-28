@@ -984,20 +984,10 @@ export default function Cashier() {
               )}
               {showLog && (
                 <>
-                  {venueId && !practiceMode && (
-                    <div className="mx-2 mt-2 flex justify-end">
-                      <DisputeEvidenceExportButton
-                        venueId={venueId}
-                        transactionId={transactions[0]?.id || ''}
-                      />
-                    </div>
-                  )}
-                  <CashierTransactionLogPanel
-                    venueId={venueId} businessDate={businessDate} transactions={transactions} totalCount={transactionTotal}
+                  {venueId && !practiceMode && <div className="mx-2 mt-2 flex justify-end"><DisputeEvidenceExportButton venueId={venueId} transactionId={transactions[0]?.id || ''} /></div>}
+                  <CashierTransactionLogPanel venueId={venueId} businessDate={businessDate} transactions={transactions} totalCount={transactionTotal}
                     onLoadMore={loadMoreTransactions} loadingMore={loadingMoreTransactions} formatCurrency={formatCurrency}
-                    onPreviewReceipt={setReceiptPreviewTx} onVoidTransaction={voidTransaction}
-                    onExportDisputePacket={!practiceMode ? (tx) => setDisputePacketTx(tx) : undefined}
-                  />
+                    onPreviewReceipt={setReceiptPreviewTx} onVoidTransaction={voidTransaction} onExportDisputePacket={!practiceMode ? (tx) => setDisputePacketTx(tx) : undefined} />
                 </>
               )}
             </CashierMoreTools>
@@ -1091,14 +1081,7 @@ export default function Cashier() {
             onPrintBlocked={() => setMessage({ type: 'error', text: 'Check Print Station Before Reprinting' })} />
         )}
 
-        {disputePacketTx && (
-          <DisputeEvidencePacketModal
-            open={Boolean(disputePacketTx)}
-            onClose={() => setDisputePacketTx(null)}
-            venueId={venueId}
-            initialTransactionId={disputePacketTx.id || ''}
-          />
-        )}
+        {disputePacketTx && <DisputeEvidencePacketModal open={Boolean(disputePacketTx)} onClose={() => setDisputePacketTx(null)} venueId={venueId} initialTransactionId={disputePacketTx.id || ''} />}
 
         {showPrintCard && (
           <PrintMemberCardModal showClubFeatures={showClubFeatures} venueId={venueId} venueName={venueName}

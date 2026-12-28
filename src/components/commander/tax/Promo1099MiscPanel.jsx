@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, Loader2, Shield
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
-import { buildVenue1099MiscCsv } from '../../../lib/commander/promo1099MiscAggregator';
+import { buildVenue1099MiscCsv } from '../../../lib/commander/promo1099MiscCsv';
 
 function formatUsd(val) {
   return `$${asNumber(val, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

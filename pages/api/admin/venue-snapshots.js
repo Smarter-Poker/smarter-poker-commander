@@ -204,7 +204,7 @@ function sameValue(a, b) {
  */
 export function buildRestorePreview(payload, current, venueId) {
   const snap = payload && typeof payload === 'object' ? payload : {};
-  const nowIso = '1970-01-01T00:00:00.000Z';
+  const nowIso = '1970-01-01T00:00:01.000Z';
 
   const settingsChanges = [];
   let settingsUnchanged = 0;

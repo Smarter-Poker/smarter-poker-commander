@@ -397,7 +397,7 @@ export async function aggregateVenuePromo1099Misc(supabase, params) {
         .from('commander_members')
         .select('id, venue_id, user_id, first_name, last_name, member_number, email, phone, membership_status, notes')
         .eq('venue_id', venueId)
-        .limit(5000),
+        .limit(1000),
     ),
     safeRows(
       supabase
@@ -411,21 +411,21 @@ export async function aggregateVenuePromo1099Misc(supabase, params) {
         .from('commander_promotion_awards')
         .select('id, venue_id, promotion_id, player_id, player_name, award_type, prize_value, prize_description, status, metadata, notes, paid_at, created_at')
         .eq('venue_id', venueId)
-        .limit(5000),
+        .limit(1000),
     ),
     safeRows(
       supabase
         .from('commander_high_hands')
         .select('id, venue_id, promotion_id, player_id, player_name, prize_amount, status, notes, verified_at, created_at, updated_at')
         .eq('venue_id', venueId)
-        .limit(5000),
+        .limit(1000),
     ),
     safeRows(
       supabase
         .from('commander_tournaments')
         .select('id, venue_id, name, buyin_amount, buyin_fee, tournament_type, scheduled_start, actual_start, status')
         .eq('venue_id', venueId)
-        .limit(2000),
+        .limit(1000),
     ),
     safeRows(
       supabase
@@ -435,21 +435,21 @@ export async function aggregateVenuePromo1099Misc(supabase, params) {
         .is('voided_at', null)
         .gte('created_at', bounds.startIso)
         .lt('created_at', bounds.endIso)
-        .limit(5000),
+        .limit(1000),
     ),
     safeRows(
       supabase
         .from('commander_tax_events')
         .select('id, venue_id, player_id, member_id, event_type, event_date, gross_amount, tin_status, tin_ciphertext_v1, tin_last4, notes')
         .eq('venue_id', venueId)
-        .limit(5000),
+        .limit(1000),
     ),
     safeRows(
       supabase
         .from('commander_self_exclusions')
         .select('id, venue_id, member_id, player_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
         .is('lifted_at', null)
-        .limit(5000),
+        .limit(1000),
     ),
   ]);
 
@@ -769,14 +769,14 @@ export async function aggregateVenuePromo1099Misc(supabase, params) {
           .from('commander_tournament_entries')
           .select('id, tournament_id, player_id, player_name, status, total_invested, payout_amount, bounty_winnings, payout_status, paid_at, registered_at, metadata')
           .in('tournament_id', tournamentIds.slice(0, 500))
-          .limit(5000),
+          .limit(1000),
       ),
       safeRows(
         supabase
           .from('commander_mystery_chest_draws')
           .select('id, tournament_id, winner_id, player_name, prizes, selected, revealed_at, created_at, table_number')
           .in('tournament_id', tournamentIds.slice(0, 500))
-          .limit(5000),
+          .limit(1000),
       ),
     ]);
     tournamentEntries = entriesRes.rows;
