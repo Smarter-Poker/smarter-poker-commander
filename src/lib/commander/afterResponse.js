@@ -7,10 +7,15 @@
  */
 const CONTEXT = Symbol.for('@vercel/request-context');
 
+/**
+ * @template T
+ * @param {Promise<T> | T} promise
+ * @returns {Promise<T>}
+ */
 export function afterResponse(promise) {
   const settled = Promise.resolve(promise);
   try {
-    globalThis[CONTEXT]?.get?.()?.waitUntil?.(settled.catch(() => {}));
+    /** @type {any} */ (globalThis)[CONTEXT]?.get?.()?.waitUntil?.(settled.catch(() => {}));
   } catch { /* the work still runs; only the keep-alive is missing */ }
   return settled;
 }

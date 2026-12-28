@@ -601,6 +601,42 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .eq('member_id', member.id),
       },
+      {
+        code: 'CHIP_RUNNER_ERASURE_FAILED',
+        message: 'Could Not Redact Chip Runner Ticket Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_chip_runner_tickets')
+          .update({ player_name: 'REDACTED ERASURE', notes: null })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'FRONT_MONEY_ACCOUNT_ERASURE_FAILED',
+        message: 'Could Not Redact Front-Money Account Notes; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_front_money_accounts')
+          .update({ notes: null })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'FRONT_MONEY_LEDGER_ERASURE_FAILED',
+        message: 'Could Not Redact Front-Money Ledger Notes; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_front_money_ledger')
+          .update({ notes: null })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'UNCLAIMED_ESCROW_ERASURE_FAILED',
+        message: 'Could Not Redact Unclaimed Prize Escrow Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_unclaimed_prize_escrow')
+          .update({ player_name: 'REDACTED ERASURE', notes: null })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
     ];
     for (const step of secondaryRedactions) {
       const stepRes = await step.run();

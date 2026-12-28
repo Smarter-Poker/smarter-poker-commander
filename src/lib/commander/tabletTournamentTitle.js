@@ -1,5 +1,10 @@
 // The table advertises the actual entry price. Bounties are already included
 // in buyin_amount; adding them again would overstate the price.
+/**
+ * @param {Record<string, any> | null | undefined} tournament
+ * @param {string} [fallbackName]
+ * @returns {string}
+ */
 export function tabletTournamentTitle(tournament, fallbackName = '') {
   const t = tournament && typeof tournament === 'object' ? tournament : {};
   const name = String(t.name || fallbackName || 'Tournament').trim();

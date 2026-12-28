@@ -32,7 +32,23 @@
     "src/lib/commander/roleGuard.js",
     "src/lib/probe/ticket.js",
     "pages/api/internal/telemetry-retention.js",
-    "pages/api/internal/credential-expiry-watch.js"
+    "pages/api/internal/credential-expiry-watch.js",
+    "pages/api/admin/probe-health.js",
+    "src/lib/commander/floorTheme.js",
+    "src/lib/commander/batchAsync.js",
+    "src/lib/commander/alternatesNotice.js",
+    "src/lib/commander/attemptKey.js",
+    "src/lib/commander/tabletTournamentTitle.js",
+    "src/lib/commander/afterResponse.js",
+    "src/lib/commander/alternateChair.js",
+    "src/lib/commander/auditCategory.js",
+    "src/lib/commander/bustCashGames.js",
+    "src/lib/commander/cashClockUrgent.js",
+    "src/lib/commander/expectedDrawerCash.js",
+    "src/lib/commander/breakAlertClient.js",
+    "src/lib/commander/tournamentChargeKey.js",
+    "src/lib/commander/floorOperationKey.js",
+    "src/lib/commander/addOnBoard.js"
   ],
   "exclude": [
     "node_modules"

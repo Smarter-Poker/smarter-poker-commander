@@ -2,6 +2,9 @@
  * The chair offered first: the one a player just busted from while it is still
  * open, otherwise the lowest open seat at the table with the fewest players.
  * The Director can pick any other.
+ * @param {Array<{ table_number: number, open: number[], players: any[] }> | null | undefined} tables
+ * @param {{ table?: number, seat?: number } | null | undefined} [freed]
+ * @returns {{ table: number, seat: number } | null}
  */
 export function suggestChair(tables, freed) {
   const withRoom = (Array.isArray(tables) ? tables : []).filter((t) => t?.open?.length);

@@ -33,6 +33,7 @@ export const AUDIT_DB_CATEGORIES = Object.freeze([
 // Mirrors the live CHECK constraint on commander_audit_logs.status.
 export const AUDIT_DB_STATUSES = Object.freeze(['success', 'failure', 'warning']);
 
+/** @type {Readonly<Record<string, string>>} */
 const DETAIL_TO_DB = Object.freeze({
   cashier: 'admin',
   cage: 'admin',
@@ -46,9 +47,13 @@ const DETAIL_TO_DB = Object.freeze({
   members: 'player',
 });
 
-/** Maps any category label to one the database accepts. */
+/**
+ * Maps any category label to one the database accepts.
+ * @param {unknown} raw
+ * @returns {string}
+ */
 export function normalizeAuditCategory(raw) {
   const key = String(raw || '').trim().toLowerCase();
-  if (AUDIT_DB_CATEGORIES.includes(key)) return key;
+  if (AUDIT_DB_CATEGORIES.includes(/** @type {any} */ (key))) return key;
   return DETAIL_TO_DB[key] || 'admin';
 }

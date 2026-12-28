@@ -54,6 +54,7 @@ const HEADERLESS = new Set([
   '/commander/dealer-portal',
   '/commander/sar-vault',
   '/commander/switchover',
+  '/commander/training-simulator',
   '/commander/reports/loss-prevention',
   '/commander/freerolls/public/[id]',
   '/commander/streaming/[tableId]/obs-gfx',

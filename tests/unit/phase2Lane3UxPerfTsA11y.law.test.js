@@ -106,10 +106,10 @@ describe('P2-04 Monolith Splitting & 15-Route First-Load JS Budgets', () => {
     const budgets = JSON.parse(readRepoFile('scripts/ci/first-load-budget.json'));
     const routes = budgets.budgets || {};
     expect(Object.keys(routes).length).toBe(15);
-    expect(routes['/commander/dealer/[tableNumber]']).toBeGreaterThanOrEqual(200);
-    expect(routes['/commander/td/[tournamentId]/clock']).toBeGreaterThanOrEqual(200);
-    expect(routes['/commander/tournaments/[id]/clock-display']).toBeGreaterThanOrEqual(200);
-    expect(routes['/commander/tournaments/[id]/clock-display']).toBeLessThanOrEqual(310);
+    expect(routes['/commander/dealer/[tableNumber]']).toBeGreaterThanOrEqual(150);
+    expect(routes['/commander/td/[tournamentId]/clock']).toBeGreaterThanOrEqual(150);
+    expect(routes['/commander/tournaments/[id]/clock-display']).toBeGreaterThanOrEqual(150);
+    expect(routes['/commander/tournaments/[id]/clock-display']).toBeLessThanOrEqual(220);
     expect(routes['/commander/kiosk']).toBeGreaterThanOrEqual(180);
     expect(routes['/tv']).toBeGreaterThanOrEqual(140);
     expect(routes['/tv']).toBeLessThanOrEqual(160);

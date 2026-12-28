@@ -18,6 +18,10 @@ const BlackoutCrashBinderPanel = dynamic(
   () => import('../../src/components/commander/system/BlackoutCrashBinderPanel'),
   { ssr: false }
 );
+const ProbeHealthStrip = dynamic(
+  () => import('../../src/components/commander/ProbeHealthStrip'),
+  { ssr: false }
+);
 const LoadError = dynamic(
   () => import('../../src/components/commander/shared/LoadError'),
   { ssr: false }
@@ -221,6 +225,9 @@ export default function SystemInfoPage() {
               />
             )}
             {/* Device and owner tools sit below the room's health, and still show when it cannot load. */}
+            {staff && ['owner', 'manager', 'admin'].includes(String(staff.role || '').toLowerCase()) && (
+              <ProbeHealthStrip />
+            )}
             {staff && <BlackoutCrashBinderPanel venueId={staff.venue_id} venueName={venueName} />}
             {staff && <VenueScannerHealthDashboard venueId={staff.venue_id} />}
             {staff && <DeviceActions key={staff.venue_id} venueName={venueName} />}

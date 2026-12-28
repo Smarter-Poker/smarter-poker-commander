@@ -2,6 +2,7 @@
  * Live cash games in the shape buildBustToCashConversionOffer reads. The games
  * endpoint reports seats as max_players and current_players; the offer wants
  * open_seats, and read every game as full without it.
+ * @param {Array<Record<string, any>> | null | undefined} games
  */
 export function cashGamesForBustOffer(games) {
   return (Array.isArray(games) ? games : []).filter(Boolean).map((game) => ({
@@ -13,4 +14,5 @@ export function cashGamesForBustOffer(games) {
   }));
 }
 
+/** @param {string | number} venueId */
 export const liveCashGamesUrl = (venueId) => `/api/commander/games/live?venue_id=${encodeURIComponent(venueId)}`;

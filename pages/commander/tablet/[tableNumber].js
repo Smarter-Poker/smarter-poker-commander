@@ -96,6 +96,10 @@ const TabletTournamentPanels = dynamic(
     () => import('../../../src/components/commander/tablets/TabletTournamentPanels'),
     { ssr: false }
 );
+const IcmChopButton = dynamic(
+    () => import('../../../src/components/commander/tournaments/IcmChopModal').then((m) => m.IcmChopButton),
+    { ssr: false }
+);
 
 const TabletActionIcon = dynamic(
     () => import('../../../src/components/commander/tablets/TabletActionIcon').then(m => m.TabletActionIcon),
@@ -2396,7 +2400,22 @@ export default function TabletDisplay() {
                 {!isTournamentTable && canUseDealerTools && <CashAlerts players={players.filter((player) => player.has_time_clock === true)} adjustTime={adjustTime} />}
                 {/* Load tournament-only panels when the roster identifies a tournament. */}
                 {isTournamentTable && (
-                    <TabletTournamentPanels
+                    <>
+                        <div className="mb-2 flex justify-end">
+                            <IcmChopButton
+                                surface="table-tablet"
+                                remainingPlayers={Number(tableTournament.players_remaining ?? players.length)}
+                                paidPlaces={Number(tableTournament.places_paid ?? (Array.isArray(tableTournament.payout_structure) ? tableTournament.payout_structure.length : 0))}
+                                status={tableTournament.status}
+                                tournamentId={tournamentId}
+                                tournamentName={tournamentName || 'Tournament'}
+                                players={players}
+                                remainingPrizes={Array.isArray(tableTournament.payout_structure) ? tableTournament.payout_structure.map((s) => Number(s?.amount ?? s) || 0) : []}
+                                expectedTotalChips={Number(tableTournament.total_chips_in_play || 0)}
+                                onCommitted={() => { fetchData?.(); }}
+                            />
+                        </div>
+                        <TabletTournamentPanels
                         isTournamentTable={isTournamentTable}
                         venueName={venueName}
                         tableNum={tableNum}
@@ -2417,6 +2436,7 @@ export default function TabletDisplay() {
                         h4hBusy={h4hBusy}
                         toggleTabletHandForHand={toggleTabletHandForHand}
                     />
+                    </>
                 )}
 
                 {/* Automatic Red Escalation Alert — Away / TMW & Meal Lock Timer Expired (0:00) */}

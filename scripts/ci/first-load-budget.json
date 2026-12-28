@@ -11,9 +11,9 @@
     "/commander/waitlist/status/[id]": 118.8,
     "/commander/analytics": 161.1,
     "/commander/settings": 164.7,
-    "/commander/dealer/[tableNumber]": 275.5,
-    "/commander/td/[tournamentId]/clock": 293.5,
-    "/commander/tournaments/[id]/clock-display": 300,
+    "/commander/dealer/[tableNumber]": 215,
+    "/commander/td/[tournamentId]/clock": 195,
+    "/commander/tournaments/[id]/clock-display": 218,
     "/commander/kiosk": 180,
     "/tv": 155.5
   }
