@@ -114,6 +114,8 @@
         "website_url": "https://example.invalid",
         "name": "Contract Check Game",
         "description": "Thursday Cash",
+        "city": "Chicago",
+        "state": "IL",
         "stakes": "1/2",
         "max_players": 8,
         "requires_approval": true,
@@ -122,6 +124,11 @@
         "default_game_type": "nlhe",
         "typical_buyin_min": 100,
         "typical_buyin_max": 300,
+        "frequency": "weekly",
+        "typical_day": "monday,wednesday,friday",
+        "typical_time": "19:00",
+        "profile_photo_url": "https://example.invalid/logo.png",
+        "cover_photo_url": null,
         "expected_updated_at": "2026-12-01T00:00:00Z"
       },
       "response": [
@@ -353,6 +360,7 @@
         "game_type": "nlhe",
         "buyin_min": 100,
         "buyin_max": 300,
+        "rsvp_closes_at": null,
         "address": "1 Main St, Chicago, IL",
         "special_rules": "No Rabbit Hunting"
       },

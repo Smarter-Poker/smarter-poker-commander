@@ -116,8 +116,48 @@ describe('group settings have one authority', () => {
   it('suppresses archived groups and indeterminate privacy from public detail', async () => {
     group.is_active = false;
     expect((await call(detail, { method: 'GET', query: { id } })).statusCode).toBe(404);
+    expect((await call(detail, { method: 'GET', headers: { authorization: 'Bearer member' }, query: { id, include_archived: '1' } })).statusCode).toBe(404);
+    const ownerArchived = await call(detail, { method: 'GET', headers, query: { id, include_archived: '1' } });
+    expect(ownerArchived.statusCode).toBe(200);
+    expect(ownerArchived.body.group.is_active).toBe(false);
     group.is_active = true; group.is_private = null;
     expect((await call(detail, { method: 'GET', query: { id } })).statusCode).toBe(403);
+  });
+  it('attributes approved co-hosts in history, prevents co-host visibility changes, and patches via hg_apply_group_patch', async () => {
+    harness.db.users.cohost = { id: 'cohost-1', email: 'cohost@example.invalid' };
+    harness.db.tables.commander_home_members.push({
+      id: '3', user_id: 'cohost-1', group_id: id, status: 'approved', role: 'admin',
+    });
+    harness.db.tables.commander_home_audit_log = [
+      { group_id: id, target_id: id, target_type: 'group', action: 'group.settings_changed',
+        actor_id: 'cohost-1', created_at: rev, metadata: { fields: ['max_players'], before: { max_players: 6 }, after: { max_players: 8 } } },
+      { group_id: id, target_id: id, target_type: 'group', action: 'group.settings_changed',
+        actor_id: 'host', created_at: rev, metadata: { fields: ['is_private'], before: { is_private: true }, after: { is_private: false } } },
+    ];
+    const read = await call(detail, { method: 'GET', headers, query: { id } });
+    expect(read.body.settings_history.map(h => h.actor)).toEqual(['Co-Host', 'Owner']);
+
+    const cohostHeaders = { authorization: 'Bearer cohost' };
+    const refused = await call(detail, { method: 'PATCH', query: { id }, headers: cohostHeaders, body: { visibility: 'private' } });
+    expect(refused.statusCode).toBe(403);
+
+    const allowed = await call(detail, { method: 'PATCH', query: { id }, headers: cohostHeaders, body: { stakes: '2/5' } });
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.body.group.default_stakes).toBe('2/5');
+    expect(harness.db.rpcCalls.some(c => c.fn === 'hg_apply_group_patch' && c.args.p_actor === 'cohost-1')).toBe(true);
+  });
+  it('refuses raw GPS coordinates, geo URIs and OpenStreetMap links in public copy and unlocks address after ownership transfer', async () => {
+    for (const description of ['Park near 41.7185, -87.7534', 'Open geo:41.7185,-87.7534', 'https://www.openstreetmap.org/#map=18/41.7185/-87.7534']) {
+      expect((await save({ description })).statusCode).toBe(400);
+    }
+    night.host_id = 'former-owner';
+    night.address = '742 Evergreen Terrace';
+    night.commander_home_groups = { id, name: 'Friday', owner_id: 'host' };
+    const ownerEvent = await call(event, { method: 'GET', headers, query: { id: game } });
+    expect(ownerEvent.statusCode).toBe(200);
+    expect(ownerEvent.body.event.address).toBe('742 Evergreen Terrace');
+    const memberEvent = await call(event, { method: 'GET', headers: { authorization: 'Bearer member' }, query: { id: game } });
+    expect(memberEvent.body.event.address).toBeNull();
   });
   it('does not publish a draft or a past game, even with a long history', async () => {
     harness.db.tables.commander_home_games.unshift(...Array.from({ length: 30 }, (_, n) =>

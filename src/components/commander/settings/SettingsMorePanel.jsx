@@ -23,6 +23,7 @@ export const RELATED_PAGES = [
   { label: 'Dealers', sub: 'Dealer Roster And Rotation', href: '/commander/dealers' },
   { label: 'Dealer Self-Service Portal', sub: 'Dealer Shifts, Certified Swaps, Downs And Form 4070 Tokes', href: '/commander/dealer-portal' },
   { label: 'Members', sub: 'Player Directory And Memberships', href: '/commander/members' },
+  { label: 'Member Import', sub: 'Upload Or Paste Player Lists From CSV, Excel Or Google Sheets', href: '/commander/member-import' },
   { label: 'Corporate & Charity Events', sub: 'B2B Event Packages, TV Takeovers And 501(c)(3) Split Receipts', href: '/commander/corporate-events' },
   { label: 'Promotions', sub: 'High Hands, Jackpots And Drawings', href: '/commander/promotions' },
   { label: 'TV Displays', sub: 'Screens, Layouts And Pairing', href: '/commander/displays' },

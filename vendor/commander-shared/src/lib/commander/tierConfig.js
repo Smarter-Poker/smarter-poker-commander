@@ -221,7 +221,7 @@ export const NAV_ROUTE_FEATURES = {
     '/commander/members': 'members_free',
     '/commander/kiosk': 'kiosk',                      // charity+
     '/commander/print-station': 'kiosk',              // charity+
-    '/commander/member-import': 'member_import',       // charity+
+    '/commander/member-import': 'members_free',       // all plans (Home Game, Charity, Club, Casino)
     '/commander/switchover': 'member_import',          // charity+
     '/commander/membership-plans': 'membership_plans', // club only
     '/commander/displays/waitlist': 'tv_displays',     // charity+
@@ -452,7 +452,8 @@ export function isPersonalHomeHost(staff, known, tier) {
 
 const HOME_HOST_MENU = new Set([
     '/commander/dashboard', '/commander/tournaments', '/commander/tournament-controls',
-    '/commander/tables', '/commander/waitlist/desk', '/commander/settings',
+    '/commander/tables', '/commander/waitlist/desk', '/commander/members',
+    '/commander/member-import', '/commander/settings',
 ]);
 export function homeHostMenuItem(href) {
     return HOME_HOST_MENU.has(href) && canAccessRoute('home_game', href);

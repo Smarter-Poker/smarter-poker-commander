@@ -224,11 +224,11 @@ async function sendPushNotifications(groupId, announcement, targetAll, targetMem
       .eq('group_id', groupId)
       .eq('status', 'approved')
       .eq('notifications_enabled', true)
-          .limit(100);
+          .limit(1000);
 
     if (!targetAll && targetMemberIds?.length > 0) {
       memberQuery = memberQuery.in('user_id', targetMemberIds)
-          .limit(100);
+          .limit(1000);
     }
 
     const { data: members, error: membersErr } = await memberQuery;
@@ -253,7 +253,7 @@ async function sendPushNotifications(groupId, announcement, targetAll, targetMem
       .in('user_id', notifyUserIds)
       .eq('group_id', groupId)
       .eq('is_active', true)
-      .limit(100);
+      .limit(1000);
     if (subsErr) {
       console.error('[home-games/announcements] push subscriptions lookup error:', subsErr.message || subsErr);
       return;
