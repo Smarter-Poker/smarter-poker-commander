@@ -293,6 +293,7 @@ describe('Wave D — src/lib/commander/sandboxMode.js', () => {
       'generic_csv',
       'casino_track',
       'home_charity_roster',
+      'commander_native',
     ]);
 
     const tcHeaders = [
