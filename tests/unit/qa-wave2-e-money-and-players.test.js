@@ -172,7 +172,9 @@ describe('O-8 new members start with no plan', () => {
     expect(membersCreateSrc).toContain('membership_active: false');
     expect(membersCreateSrc).toContain('membership_expires: null');
     expect(membersCreateSrc).toContain("denyUnlessRole(res, _authResult, CASHIER_VIEW_ROLES, 'Creating Members')");
-    expect(src('pages/api/members/import.js')).toContain('startingMembershipTier(raw.membership_tier, memExpiry.value)');
+    // Wave 2 (2026-12-28): the tier word is resolved through its aliases first, then
+    // the same O-8 rule decides the starting tier.
+    expect(src('pages/api/members/import.js')).toContain('startingMembershipTier(tierRes.value, memExpiry.value)');
   });
 });
 

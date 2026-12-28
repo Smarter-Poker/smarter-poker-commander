@@ -131,6 +131,8 @@ export const SPANISH_COVERED_FILES = [
   'pages/commander/poker-room.js',
   'pages/commander/admin/pilots.js',
   'pages/commander/member-import.js',
+  // Member Import wave 2 (2026-12-28): review, history, safety and launchpad panels.
+  ...everyFileIn('src/components/commander/memberImport'),
   'pages/commander/print-station.js',
   'pages/commander/leagues.js',
   'pages/commander/clock-setup.js',

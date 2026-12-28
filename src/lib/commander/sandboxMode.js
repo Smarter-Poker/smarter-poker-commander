@@ -568,6 +568,75 @@ export const MIGRATION_VENDOR_PRESETS = {
       zip: 'zip',
     },
   },
+  commander_native: {
+    id: 'commander_native',
+    label: 'Club Commander Export',
+    shortLabel: 'Commander',
+    description: 'Re-Imports A Members Export From This Or A Sister Club With Every Column Mapped.',
+    // Must equal COMMANDER_EXPORT_COLUMNS in memberImportClient.js (law-tested;
+    // kept literal so this shared module does not pull the export code into every page).
+    sampleHeaders: [
+      'Member Number',
+      'First Name',
+      'Last Name',
+      'Phone',
+      'Email',
+      'Tier',
+      'Account Status',
+      'Membership Expires',
+      'Member Type',
+      'Preferred Language',
+      'Time Balance (Minutes)',
+      'Comp Balance',
+      'Total Visits',
+      'Total Hours Played',
+      'Last Visit',
+      'Lifetime Comps Earned',
+      'Lifetime Comps Redeemed',
+      'Payment Hold',
+      'Payment Hold Reason',
+      'DOB',
+      'Household Primary',
+      'Referred By',
+      'Street Address',
+      'City',
+      'State',
+      'ZIP',
+      'Notes',
+      'Earned Tier',
+      'Reward Points',
+    ],
+    headerMap: {
+      membernumber: 'member_number',
+      firstname: 'first_name',
+      lastname: 'last_name',
+      phone: 'phone',
+      email: 'email',
+      tier: 'membership_tier',
+      accountstatus: 'membership_status',
+      membershipexpires: 'membership_expires',
+      membertype: 'member_type',
+      preferredlanguage: 'preferred_locale',
+      timebalanceminutes: 'time_balance_minutes',
+      compbalance: 'comp_balance',
+      totalvisits: 'total_visits',
+      totalhoursplayed: 'total_hours_played',
+      lastvisit: 'last_visit',
+      lifetimecompsearned: 'comp_lifetime_earned',
+      lifetimecompsredeemed: 'comp_lifetime_redeemed',
+      paymenthold: 'payment_hold',
+      paymentholdreason: 'payment_hold_reason',
+      dob: 'date_of_birth',
+      householdprimary: 'household_primary',
+      referredby: 'referred_by',
+      streetaddress: 'address',
+      city: 'city',
+      state: 'state',
+      zip: 'zip',
+      notes: 'notes',
+      rewardpoints: 'starting_reward_points',
+    },
+  },
 };
 
 function normalizeHeaderKey(header) {
@@ -576,8 +645,10 @@ function normalizeHeaderKey(header) {
 
 function heuristicFallbackField(norm) {
   if (!norm) return '';
-  if (norm.includes('first') || norm === 'fname') return 'first_name';
-  if (norm.includes('last') || norm === 'lname') return 'last_name';
+  // 'Last Visit' / 'First Visit' are not names (wave 2, 2026-12-28).
+  if (/^(lastvisit|lastvisitdate|lastseen|lastplayed|lastactivity|lastcheckin)$/.test(norm)) return 'last_visit';
+  if (norm.includes('firstname') || norm === 'first' || norm === 'fname' || norm === 'givenname') return 'first_name';
+  if (norm.includes('lastname') || norm === 'last' || norm === 'lname' || norm === 'surname' || norm === 'familyname') return 'last_name';
   if (norm === 'fullname' || norm === 'playername' || norm === 'patronname' || norm === 'membername' || norm === 'displayname' || norm === 'guestname' || norm === 'name') return 'full_name';
   if (norm.includes('phone') || norm.includes('mobile') || norm.includes('cell')) return 'phone';
   if (norm.includes('email') || norm.includes('mail')) return 'email';
@@ -587,6 +658,19 @@ function heuristicFallbackField(norm) {
   if (norm === 'idnumber' || norm === 'driverslicense' || norm === 'licensenumber' || norm === 'dlnumber') return 'id_number';
   if (norm === 'idstate' || norm === 'issuingstate' || norm === 'dlstate') return 'id_state';
   if (norm === 'idexpiry' || norm === 'idexpiration' || norm === 'licenseexpiry' || norm === 'dlexpiry') return 'id_expiry';
+  if (/^(membertype|playertype|patrontype|accounttype)$/.test(norm)) return 'member_type';
+  if (/^(preferredlanguage|language|locale|lang|idioma)$/.test(norm)) return 'preferred_locale';
+  if (/^(totalvisits|visits|visitcount|numberofvisits|checkins)$/.test(norm)) return 'total_visits';
+  if (/^(totalhoursplayed|hoursplayed|totalhours|playhours|ratedhours)$/.test(norm)) return 'total_hours_played';
+  if (/^(lifetimecompsearned|compsearned|lifetimecomps|totalcompsearned)$/.test(norm)) return 'comp_lifetime_earned';
+  if (/^(lifetimecompsredeemed|compsredeemed|totalcompsredeemed)$/.test(norm)) return 'comp_lifetime_redeemed';
+  if (/^(paymenthold|cagehold|nsf|nsfflag|markerhold|creditstop)$/.test(norm)) return 'payment_hold';
+  if (/^(paymentholdreason|holdreason|nsfreason)$/.test(norm)) return 'payment_hold_reason';
+  if (/^(waiversigned|waiversigneddate|waiverdate|waiversignedat)$/.test(norm)) return 'waiver_signed_date';
+  if (/^(waiverversion)$/.test(norm)) return 'waiver_version';
+  if (/^(householdprimary|household|familyprimary|primarymember|householdhead)$/.test(norm)) return 'household_primary';
+  if (/^(referredby|referral|referrer|referredbymember)$/.test(norm)) return 'referred_by';
+  if (/^(legacycardcode|cardbarcode|barcode|qrcode|cardcode|magstripe|swipecode|legacycard)$/.test(norm)) return 'legacy_card_code';
   if (norm.includes('status') || norm === 'selfexclflag' || norm === 'bancode') return 'membership_status';
   if (norm.includes('tier') || norm.includes('level') || norm.includes('plan')) return 'membership_tier';
   if (norm.includes('dob') || norm.includes('birth')) return 'date_of_birth';
@@ -614,8 +698,16 @@ export function detectVendorPreset(headers = []) {
   for (const preset of Object.values(MIGRATION_VENDOR_PRESETS)) {
     if (preset.id === 'generic_csv' || preset.id === 'home_charity_roster') continue;
     const sampleKeys = new Set(preset.sampleHeaders.map(normalizeHeaderKey));
+    // The Commander export shares plain headers (First Name, Phone) with every
+    // roster, so only its own columns count toward recognising it.
+    const genericKeys = preset.id === 'commander_native'
+      ? new Set([...MIGRATION_VENDOR_PRESETS.generic_csv.sampleHeaders.map(normalizeHeaderKey), ...Object.keys(MIGRATION_VENDOR_PRESETS.generic_csv.headerMap)])
+      : null;
     // A header in the vendor's own sample counts double; a shared alias once.
-    const score = norms.reduce((n, h) => n + (sampleKeys.has(h) ? 2 : preset.headerMap[h] ? 1 : 0), 0);
+    const score = norms.reduce((n, h) => {
+      if (genericKeys && genericKeys.has(h)) return n;
+      return n + (sampleKeys.has(h) ? 2 : preset.headerMap[h] ? 1 : 0);
+    }, 0);
     if (score > bestScore) { best = preset.id; bestScore = score; }
   }
   return bestScore >= 6 ? best : null;

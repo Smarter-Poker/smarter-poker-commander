@@ -42,6 +42,22 @@ import {
   normalizeMigrationPhone,
   splitFullNamePair,
 } from '../../../src/lib/commander/migrationParsers';
+import {
+  resolveImportTier,
+  resolveImportLocale,
+  resolveImportMemberType,
+  resolveImportPaymentHold,
+  resolveImportHistory,
+  mergeHistoryForUpdate,
+  resolveLegacyCardCode,
+  resolveImportWaiver,
+  resolveRelationshipRef,
+  sanitizeImportResponseForLog,
+  TRAINING_BATCH_RE,
+} from '../../../src/lib/commander/memberImportFields';
+import { findNearDuplicates } from '../../../src/lib/commander/memberNearDuplicates';
+import { resolveCorporateGroupVenueIds, matchesCorporateBoloIncident } from '../../../src/lib/commander/corporateBoloGuard';
+import { screenPayeeAgainstOfacWatchlist, OFAC_HIGH_PAYOUT_THRESHOLD_CENTS } from '../../../src/lib/commander/fincenSarAndOfac';
 
 let _supabase = null;
 function getSupabase() {
@@ -53,7 +69,11 @@ function getSupabase() {
   return _supabase;
 }
 
-const MAX_BATCH_SIZE = 250;
+// 500 rows per request halves the roster reads a large casino migration needs
+// (each request reads the whole roster once to find duplicates).
+const MAX_BATCH_SIZE = 500;
+const ROSTER_COLUMNS = 'id, user_id, first_name, last_name, email, phone, member_number, qr_code, membership_status, notes, comp_balance, time_balance_minutes, date_of_birth, total_visits, total_hours_played, comp_lifetime_earned, comp_lifetime_redeemed, last_visit, household_primary_member_id, referred_by_member_id, signed_waiver_at';
+const SAFE_SESSION_RE = /^[A-Za-z0-9._:-]{8,120}$/;
 const SAFE_IDEMPOTENCY_RE = /^[A-Za-z0-9._:-]{8,160}$/;
 const UUID_VALUE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_STATUSES = new Set(['active', 'suspended', 'expired', 'banned', 'self_excluded']);
@@ -261,6 +281,176 @@ function isTruthyComplianceFlag(val) {
   return s === 'true' || s === '1' || s === 'yes' || s === 'y' || s === 'active' || s === 'flagged';
 }
 
+/** desk_customization.member_import.safety, written by /api/commander/members/import-settings. */
+export function readImportSafetySettings(desk) {
+  const safety = desk && typeof desk === 'object' && desk.member_import && typeof desk.member_import === 'object'
+    ? desk.member_import.safety
+    : null;
+  const threshold = Number(safety?.opening_comp_alert_threshold);
+  return {
+    owner_only_opening_balances: safety?.owner_only_opening_balances === true,
+    opening_comp_alert_threshold: Number.isFinite(threshold) && threshold > 0 ? Math.round(threshold * 100) / 100 : 0,
+  };
+}
+
+function relationshipIndexFrom(members) {
+  const byNumber = new Map();
+  const byEmail = new Map();
+  const byPhone = new Map();
+  for (const m of members) {
+    if (!m || !m.id) continue;
+    if (m.member_number) indexIdentity(byNumber, sanitizeImportText(m.member_number).toLowerCase(), m);
+    if (m.email) indexIdentity(byEmail, sanitizeImportText(m.email).toLowerCase(), m);
+    const ph = normalizeMigrationPhone(m.phone);
+    if (ph) indexIdentity(byPhone, ph.slice(-10), m);
+  }
+  return { byNumber, byEmail, byPhone };
+}
+
+/**
+ * Resolve household / referral references for members that now exist.
+ * links: [{ row, member_id, household_primary, referred_by }]
+ * Returns { patches: [{ id, patch, row }], pending: [{ row, member_id }], notices: [{ row, reason }] }
+ */
+export function planRelationshipLinks(links, roster) {
+  const index = relationshipIndexFrom(roster);
+  const byId = new Map(roster.filter((m) => m && m.id).map((m) => [String(m.id), m]));
+  const patches = [];
+  const pending = [];
+  const notices = [];
+  for (const link of links) {
+    const member = byId.get(String(link.member_id));
+    if (!member) continue;
+    const patch = {};
+    let unresolved = false;
+    for (const [field, column, label] of [
+      ['household_primary', 'household_primary_member_id', 'Household Primary'],
+      ['referred_by', 'referred_by_member_id', 'Referred By'],
+    ]) {
+      const ref = sanitizeImportText(link[field]);
+      if (!ref) continue;
+      const hit = resolveRelationshipRef(ref, index);
+      if (hit.ok && hit.member) {
+        let target = hit.member;
+        if (column === 'household_primary_member_id' && target.household_primary_member_id && byId.has(String(target.household_primary_member_id))) {
+          target = byId.get(String(target.household_primary_member_id));
+        }
+        if (String(target.id) === String(member.id)) {
+          notices.push({ row: link.row, reason: `${label} Points To The Member Itself` });
+          continue;
+        }
+        if (String(member[column] || '') !== String(target.id)) patch[column] = target.id;
+      } else if (hit.reason === 'ambiguous') {
+        notices.push({ row: link.row, reason: `${label} "${ref}" Matches More Than One Member` });
+      } else {
+        unresolved = true;
+      }
+    }
+    if (Object.keys(patch).length) patches.push({ id: member.id, patch, row: link.row });
+    if (unresolved) pending.push({ row: link.row, member_id: member.id });
+  }
+  return { patches, pending, notices };
+}
+
+async function applyRelationshipPatches(patches, venueId, errors) {
+  let linked = 0;
+  await runInBatches(patches, 10, async (p) => {
+    const { data: saved, error: linkErr } = await getSupabase()
+      .from('commander_members')
+      .update(p.patch)
+      .eq('id', p.id)
+      .eq('venue_id', venueId)
+      .select('id')
+      .maybeSingle();
+    if (linkErr || !saved) {
+      errors.push({ row: p.row ?? null, name: 'Member', reason: 'Member Saved, But Household Or Referral Link Could Not Be Recorded' });
+    } else {
+      linked += 1;
+    }
+  });
+  return linked;
+}
+
+/**
+ * Advisory compliance screen for incoming rows: same-owner sister-club group
+ * BOLOs and the OFAC watchlist. Flags are shown in the preview and must be
+ * acknowledged before the import commits; they never silently block or pass.
+ */
+async function screenIncomingRows(items, { venueId, staff }) {
+  const flags = [];
+  let unavailable = false;
+  let incidents = [];
+  try {
+    const groupVenueIds = await resolveCorporateGroupVenueIds(getSupabase(), { venueId, staff });
+    const { data, error } = await getSupabase()
+      .from('commander_incidents')
+      .select('*')
+      .in('venue_id', groupVenueIds)
+      .eq('is_group_bolo', true)
+      .limit(250);
+    if (error) {
+      unavailable = true;
+      console.warn('[members/import] group BOLO lookup warning:', error.message || error);
+    } else {
+      incidents = Array.isArray(data) ? data : [];
+    }
+  } catch (boloEx) {
+    unavailable = true;
+    console.warn('[members/import] group BOLO lookup warning:', boloEx?.message || boloEx);
+  }
+  for (const item of items) {
+    const fullName = `${item.first_name} ${item.last_name}`.trim();
+    for (const inc of incidents) {
+      if (matchesCorporateBoloIncident(inc, { memberId: item.member_id || null, playerName: fullName })) {
+        flags.push({ row: item.row, name: fullName, kind: 'group_bolo', detail: 'Matches An Active Sister-Club BOLO' });
+        break;
+      }
+    }
+    const ofac = screenPayeeAgainstOfacWatchlist({
+      fullName,
+      dateOfBirth: item.date_of_birth || null,
+      amountCents: OFAC_HIGH_PAYOUT_THRESHOLD_CENTS,
+    });
+    if (ofac && (ofac.blocked || ofac.requires_compliance_review)) {
+      flags.push({ row: item.row, name: fullName, kind: 'ofac', detail: 'Possible OFAC Watchlist Match. Review Before Activating' });
+    }
+  }
+  return { flags, unavailable };
+}
+
+async function handleLinkRelationships(req, res, { venueId }) {
+  const links = Array.isArray(req.body?.links) ? req.body.links.slice(0, MAX_BATCH_SIZE) : [];
+  const clean = links
+    .filter((l) => l && typeof l.member_id === 'string' && UUID_VALUE_RE.test(l.member_id))
+    .map((l) => ({
+      row: Number.isFinite(Number(l.row)) ? Number(l.row) : null,
+      member_id: l.member_id,
+      household_primary: sanitizeImportText(l.household_primary).slice(0, 120),
+      referred_by: sanitizeImportText(l.referred_by).slice(0, 120),
+    }));
+  if (clean.length === 0) return res.status(400).json({ success: false, error: 'At Least One Relationship Link Is Required' });
+  let roster;
+  try {
+    const { rows, truncated } = await readAllPages(
+      () => getSupabase().from('commander_members').select(ROSTER_COLUMNS).eq('venue_id', venueId),
+      { maxRows: 100000 }
+    );
+    if (truncated) return res.status(409).json({ success: false, error: 'Could Not Read The Entire Roster To Link Members' });
+    roster = rows || [];
+  } catch (rosterErr) {
+    console.warn('[members/import] link roster read error:', rosterErr?.message || rosterErr);
+    return res.status(503).json({ success: false, error: 'Could Not Read The Roster To Link Members' });
+  }
+  const plan = planRelationshipLinks(clean, roster);
+  const errors = [];
+  const linked = await applyRelationshipPatches(plan.patches, venueId, errors);
+  const notices = [
+    ...plan.notices,
+    ...plan.pending.map((p) => ({ row: p.row, reason: 'Household Or Referral Member Was Not Found In The Roster' })),
+  ];
+  return res.status(200).json({ success: true, data: { relationships_linked: linked, notices, errors } });
+}
+
 export default async function handler(req, res) {
   try {
     if (req.method !== 'POST') {
@@ -295,6 +485,10 @@ export default async function handler(req, res) {
 
     if (!venueId) {
       return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
+    }
+
+    if (req.body?.action === 'link_relationships') {
+      return handleLinkRelationships(req, res, { venueId });
     }
 
     let migrationReport = null;
@@ -391,7 +585,7 @@ export default async function handler(req, res) {
       ({ rows: existingRows, truncated } = await readAllPages(
         () => getSupabase()
           .from('commander_members')
-          .select('id, user_id, first_name, last_name, email, phone, member_number, membership_status, notes, comp_balance, time_balance_minutes')
+          .select(ROSTER_COLUMNS)
           .eq('venue_id', venueId),
         { maxRows: 100000 }
       ));
@@ -420,11 +614,24 @@ export default async function handler(req, res) {
     if (settingsRes.error) console.warn('[members/import] venue settings lookup warning:', settingsRes.error.message || settingsRes.error);
     const idSecurity = readIdSecurityFromSettings(settingsRes.data || null);
     const minimumAge = idSecurity.minimum_age === 18 ? 18 : 21;
+    const importSafety = readImportSafetySettings(settingsRes.data?.desk_customization || null);
+    const requireFreshWaiver = req.body?.require_fresh_waiver === true;
+    const rawTrainingBatch = sanitizeImportText(req.body?.training_batch || '');
+    if (rawTrainingBatch && !TRAINING_BATCH_RE.test(rawTrainingBatch)) {
+      return res.status(400).json({ success: false, error: 'Training Batch Name Must Be 1 To 100 Letters, Digits, Dashes Or Underscores' });
+    }
+    const trainingBatch = rawTrainingBatch || null;
+    const rawSessionId = sanitizeImportText(req.body?.import_session_id || '');
+    const importSessionId = SAFE_SESSION_RE.test(rawSessionId) ? rawSessionId : null;
+    const notices = [];
+    const unknownTiers = new Map();
+    const relationshipRequests = [];
 
     const byName = new Map();
     const byEmail = new Map();
     const byNumber = new Map();
     const byPhone = new Map();
+    const byQr = new Map();
     for (const ex of existingRows || []) {
       const nk = buildNameKey(ex.first_name, ex.last_name);
       if (nk !== '::') indexIdentity(byName, nk, ex);
@@ -432,7 +639,9 @@ export default async function handler(req, res) {
       if (ex.member_number) indexIdentity(byNumber, sanitizeImportText(ex.member_number).toLowerCase(), ex);
       const normExPhone = normalizeMigrationPhone(ex.phone);
       if (normExPhone) indexIdentity(byPhone, normExPhone, ex);
+      if (ex.qr_code) indexIdentity(byQr, sanitizeImportText(ex.qr_code).toLowerCase(), ex);
     }
+    const seenBatchQr = new Set();
 
     const prefix = (venue?.name || 'CLUB')
       .replace(/[^A-Za-z]/g, '')
@@ -461,6 +670,7 @@ export default async function handler(req, res) {
       for (const k of Array.isArray(priorSeen.emails) ? priorSeen.emails : []) seenBatchEmails.add(String(k));
       for (const k of Array.isArray(priorSeen.numbers) ? priorSeen.numbers : []) seenBatchNumbers.add(String(k));
       for (const k of Array.isArray(priorSeen.phones) ? priorSeen.phones : []) seenBatchPhones.add(String(k));
+      for (const k of Array.isArray(priorSeen.qr_codes) ? priorSeen.qr_codes : []) seenBatchQr.add(String(k));
     }
 
     for (let i = 0; i < rows.length; i++) {
@@ -576,7 +786,52 @@ export default async function handler(req, res) {
       const memberNumberRaw = sanitizeImportText(raw.member_number);
       // A paid plan comes across only with its expiry date; otherwise the
       // member starts with no plan (O-8: imports were given open-ended plans).
-      const tier = startingMembershipTier(raw.membership_tier, memExpiry.value);
+      // A tier word the room does not know is reported, never turned into
+      // 'standard' without a word (wave 2, 2026-12-28).
+      const tierRes = resolveImportTier(raw.membership_tier);
+      if (!tierRes.ok) {
+        const entry = unknownTiers.get(tierRes.key) || { label: sanitizeImportText(raw.membership_tier), count: 0 };
+        entry.count += 1;
+        unknownTiers.set(tierRes.key, entry);
+        errors.push({ row: rowNum, name: displayName, reason: `${tierRes.reason}. Map It To A Commander Tier In The Preview`, raw });
+        continue;
+      }
+      const tier = startingMembershipTier(tierRes.value, memExpiry.value);
+      const historyRes = resolveImportHistory(raw, normalizeImportDate);
+      if (!historyRes.ok) {
+        errors.push({ row: rowNum, name: displayName, reason: historyRes.reason, raw });
+        continue;
+      }
+      const memberTypeRes = resolveImportMemberType(raw.member_type);
+      if (!memberTypeRes.ok) {
+        errors.push({ row: rowNum, name: displayName, reason: memberTypeRes.reason, raw });
+        continue;
+      }
+      const localeRes = resolveImportLocale(raw.preferred_locale);
+      if (!localeRes.ok) {
+        errors.push({ row: rowNum, name: displayName, reason: localeRes.reason, raw });
+        continue;
+      }
+      const holdRes = resolveImportPaymentHold(raw.payment_hold, raw.payment_hold_reason);
+      if (!holdRes.ok) {
+        errors.push({ row: rowNum, name: displayName, reason: holdRes.reason, raw });
+        continue;
+      }
+      const legacyRes = resolveLegacyCardCode(raw.legacy_card_code);
+      if (!legacyRes.ok) {
+        errors.push({ row: rowNum, name: displayName, reason: legacyRes.reason, raw });
+        continue;
+      }
+      const legacyKey = legacyRes.value ? legacyRes.value.toLowerCase() : '';
+      const waiverRes = requireFreshWaiver
+        ? { ok: true, value: null }
+        : resolveImportWaiver(raw.waiver_signed_date, raw.waiver_version, normalizeImportDate);
+      if (!waiverRes.ok) {
+        errors.push({ row: rowNum, name: displayName, reason: waiverRes.reason, raw });
+        continue;
+      }
+      const householdRef = sanitizeImportText(raw.household_primary).slice(0, 120);
+      const referredRef = sanitizeImportText(raw.referred_by).slice(0, 120);
       const rawNotesClean = sanitizeImportText(raw.notes);
       const rawNotesText = rawNotesClean ? rawNotesClean : null;
       if (rawNotesText && /\[LAWFUL-ERASURE-TOMBSTONE:/i.test(rawNotesText)) {
@@ -698,9 +953,16 @@ export default async function handler(req, res) {
             });
             continue;
           }
-          if (raw.membership_tier && tier === 'standard' && String(raw.membership_tier).trim().toLowerCase() !== 'standard') {
+          if (tierRes.value && tierRes.value !== 'standard' && tier === 'standard') {
             errors.push({ row: rowNum, name: displayName, reason: 'Invalid Membership Tier Or Missing Paid Plan Expiry', raw });
             continue;
+          }
+          if (legacyKey) {
+            const owners = byQr.get(legacyKey);
+            if ((owners && !owners.has(existingMatch)) || seenBatchQr.has(legacyKey)) {
+              errors.push({ row: rowNum, name: displayName, reason: 'Legacy Card Code Already Belongs To Another Member', raw });
+              continue;
+            }
           }
           queuedUpdateMemberIds.add(existingMatch.id);
           const nowIso = new Date().toISOString();
@@ -721,7 +983,7 @@ export default async function handler(req, res) {
           if (raw.id_state && sanitizeImportText(raw.id_state)) patch.id_state = sanitizeImportText(raw.id_state);
           if (idExpiry.value) patch.id_expiry = idExpiry.value;
           if (memExpiry.value) patch.membership_expires = memExpiry.value;
-          if (raw.membership_tier) patch.membership_tier = tier;
+          if (tierRes.value) patch.membership_tier = tier;
           if (hasExplicitStatusInput) {
             patch.membership_status = membershipStatus;
             patch.membership_active = membershipStatus === 'active';
@@ -738,6 +1000,28 @@ export default async function handler(req, res) {
           if (Object.keys(addrObj).length > 0) patch.address = addrObj;
           if (timeBalance !== undefined) patch.time_balance_minutes = timeBalance;
           if (compBalance !== undefined) patch.comp_balance = compBalance;
+          Object.assign(patch, mergeHistoryForUpdate(existingMatch, historyRes.value));
+          if (memberTypeRes.value) patch.member_type = memberTypeRes.value;
+          if (localeRes.value) patch.preferred_locale = localeRes.value;
+          // A CSV can place a cage hold but never release one the room placed.
+          if (holdRes.hold === true) {
+            patch.payment_hold = true;
+            patch.payment_hold_reason = holdRes.reason || 'Imported Payment Hold';
+          }
+          if (waiverRes.value && !existingMatch.signed_waiver_at) {
+            patch.signed_waiver_at = waiverRes.value.signed_at;
+            patch.waiver_signed_at = waiverRes.value.signed_at;
+            if (waiverRes.value.version) {
+              patch.signed_waiver_version = waiverRes.value.version;
+              patch.waiver_version = waiverRes.value.version;
+            }
+          }
+          if (legacyKey && String(existingMatch.qr_code || '').toLowerCase() !== legacyKey) {
+            notices.push({ row: rowNum, name: displayName, reason: 'Legacy Card Code Not Applied: Member Already Has An Active Commander Card' });
+          }
+          if (householdRef || referredRef) {
+            relationshipRequests.push({ row: rowNum, member_id: existingMatch.id, household_primary: householdRef, referred_by: referredRef });
+          }
 
           toUpdate.push({
             id: existingMatch.id,
@@ -789,9 +1073,15 @@ export default async function handler(req, res) {
         continue;
       }
 
+      if (legacyKey && (byQr.has(legacyKey) || seenBatchQr.has(legacyKey))) {
+        errors.push({ row: rowNum, name: displayName, reason: 'Legacy Card Code Already Belongs To Another Member', raw });
+        continue;
+      }
+
       seenBatchNames.add(nameKey);
       if (emailKey) seenBatchEmails.add(emailKey);
       if (phoneKey) seenBatchPhones.add(phoneKey);
+      if (legacyKey) seenBatchQr.add(legacyKey);
 
       let finalMemberNumber = memberNumberRaw;
       if (!finalMemberNumber) {
@@ -805,7 +1095,7 @@ export default async function handler(req, res) {
       const insertPayload = {
         venue_id: venueId,
         member_number: finalMemberNumber,
-        qr_code: generateImportMemberQrCode(venueId),
+        qr_code: legacyRes.value || generateImportMemberQrCode(venueId),
         first_name: firstName,
         last_name: lastName,
         email,
@@ -825,6 +1115,22 @@ export default async function handler(req, res) {
       if (memExpiry.value) insertPayload.membership_expires = memExpiry.value;
       if (timeBalance !== undefined) insertPayload.time_balance_minutes = timeBalance;
       if (compBalance !== undefined) insertPayload.comp_balance = compBalance;
+      Object.assign(insertPayload, historyRes.value);
+      if (memberTypeRes.value) insertPayload.member_type = memberTypeRes.value;
+      if (localeRes.value) insertPayload.preferred_locale = localeRes.value;
+      if (holdRes.hold === true) {
+        insertPayload.payment_hold = true;
+        insertPayload.payment_hold_reason = holdRes.reason || 'Imported Payment Hold';
+      }
+      if (waiverRes.value) {
+        insertPayload.signed_waiver_at = waiverRes.value.signed_at;
+        insertPayload.waiver_signed_at = waiverRes.value.signed_at;
+        if (waiverRes.value.version) {
+          insertPayload.signed_waiver_version = waiverRes.value.version;
+          insertPayload.waiver_version = waiverRes.value.version;
+        }
+      }
+      if (trainingBatch) insertPayload.test_batch = trainingBatch;
 
       toInsert.push({
         rowNum,
@@ -832,6 +1138,10 @@ export default async function handler(req, res) {
         payload: insertPayload,
         startingRewardPoints,
         isSelfExcluded: membershipStatus === 'self_excluded',
+        numberGenerated: !memberNumberRaw,
+        qrGenerated: !legacyRes.value,
+        householdRef,
+        referredRef,
         raw,
       });
     }
@@ -868,16 +1178,58 @@ export default async function handler(req, res) {
       if (item.patch.membership_status === 'banned') bannedCarryOverCount += 1;
     }
 
+    const screeningItems = [
+      ...toInsert.map((item) => ({
+        row: item.rowNum,
+        first_name: item.payload.first_name,
+        last_name: item.payload.last_name,
+        date_of_birth: item.payload.date_of_birth,
+      })),
+      ...toUpdate.map((item) => ({
+        row: item.rowNum,
+        member_id: item.id,
+        first_name: item.patch.first_name,
+        last_name: item.patch.last_name,
+        date_of_birth: item.patch.date_of_birth || null,
+      })),
+    ];
+    const screening = screeningItems.length > 0
+      ? await screenIncomingRows(screeningItems, { venueId, staff })
+      : { flags: [], unavailable: false };
+    const actorForSafety = await resolveApprovingStaff(req, staff);
+    const actorRole = String(actorForSafety?.staff?.role || staff.role || '').toLowerCase();
+    const ownerApprovalRequired = importSafety.owner_only_opening_balances
+      && openingBalanceRowCount > 0
+      && actorRole !== 'owner';
+
     if (isDryRun) {
       let requiresDualCustody = false;
       if (openingBalanceRowCount > 0) {
-        const resolved = await resolveApprovingStaff(req, staff);
+        const resolved = actorForSafety;
         if (resolved.error) {
           requiresDualCustody = true;
         } else {
           const solo = await checkSoloOwnerException(getSupabase(), venueId, resolved.staff);
           requiresDualCustody = !solo.allowed;
         }
+      }
+      if (ownerApprovalRequired) requiresDualCustody = true;
+      let possibleDuplicates = [];
+      try {
+        possibleDuplicates = findNearDuplicates(
+          toInsert.map((item) => ({
+            row: item.rowNum,
+            first_name: item.payload.first_name,
+            last_name: item.payload.last_name,
+            email: item.payload.email,
+            phone: item.payload.phone,
+            date_of_birth: item.payload.date_of_birth,
+          })),
+          (existingRows || []).filter((m) => !isLawfullyErasedMember(m)),
+          { maxPerRow: 3, maxTotal: 200 }
+        );
+      } catch (nearErr) {
+        console.warn('[members/import] near-duplicate scan warning:', nearErr?.message || nearErr);
       }
       return res.status(200).json({
         success: true,
@@ -900,23 +1252,47 @@ export default async function handler(req, res) {
           total_opening_comp_dollars: totalOpeningCompDollars,
           total_opening_time_minutes: totalOpeningTimeMinutes,
           requires_dual_custody: requiresDualCustody,
+          owner_approval_required: ownerApprovalRequired,
+          opening_comp_alert_threshold: importSafety.opening_comp_alert_threshold,
           self_excluded_count: selfExcludedCarryOverCount,
           banned_count: bannedCarryOverCount,
+          unknown_tiers: [...unknownTiers.entries()].map(([key, v]) => ({ key, label: v.label, count: v.count })),
+          possible_duplicates: possibleDuplicates.map((d) => ({
+            row: d.row,
+            member_id: d.member_id,
+            member_name: d.member_name,
+            member_number: d.member_number || null,
+            score: d.score,
+            reasons: d.reasons,
+          })),
+          screening_flags: screening.flags,
+          screening_unavailable: screening.unavailable,
           seen_keys: {
             names: [...seenBatchNames],
             emails: [...seenBatchEmails],
             numbers: [...seenBatchNumbers],
             phones: [...seenBatchPhones],
+            qr_codes: [...seenBatchQr],
           },
           duplicates: duplicates.slice(0, 50),
+          notices,
           errors,
         },
       });
     }
 
+    if (screening.flags.length > 0 && req.body?.acknowledge_screening !== true) {
+      return res.status(409).json({
+        success: false,
+        code: 'SCREENING_REVIEW_REQUIRED',
+        error: 'Review The Compliance Screening Flags In The Preview Before Importing',
+        screening_flags: screening.flags,
+      });
+    }
+
     const openingApprovalOut = {};
     if (openingBalanceRowCount > 0) {
-      const resolved = await resolveApprovingStaff(req, staff);
+      const resolved = actorForSafety;
       if (resolved.error) {
         return res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
       }
@@ -934,6 +1310,13 @@ export default async function handler(req, res) {
       ) {
         return;
       }
+      if (ownerApprovalRequired && String(openingApprovalOut.approver_role || '').toLowerCase() !== 'owner') {
+        return res.status(403).json({
+          success: false,
+          code: 'OWNER_APPROVAL_REQUIRED',
+          error: 'This Club Only Lets An Owner Approve Imported Opening Balances. Enter An Owner PIN.',
+        });
+      }
     }
 
     let imported = 0;
@@ -950,145 +1333,165 @@ export default async function handler(req, res) {
     const createdByStaffId = staffUuidRe.test(String(staff.id || '')) ? staff.id : null;
     const createdByName = staff.display_name || staff.name || 'CSV Import';
 
+    // Every new member, whether it came through the one bulk insert or the
+    // row-by-row fallback, gets the same follow-up records (one function, so
+    // the two paths cannot drift apart again).
+    const createdMembers = [];
+    const recordCreatedMember = (item, created) => {
+      imported++;
+      createdMembers.push({
+        id: created.id,
+        first_name: item.payload.first_name,
+        last_name: item.payload.last_name,
+        member_number: created.member_number || item.payload.member_number,
+        qr_code: created.qr_code || item.payload.qr_code,
+        membership_tier: item.payload.membership_tier,
+        membership_status: item.payload.membership_status,
+        has_email: Boolean(item.payload.email),
+        has_phone: Boolean(item.payload.phone),
+      });
+      committedRosterForHomeGroup.push({
+        first_name: item.payload.first_name,
+        last_name: item.payload.last_name,
+        phone: item.payload.phone,
+        notes: item.payload.notes,
+        membership_status: item.payload.membership_status,
+      });
+      if (item.householdRef || item.referredRef) {
+        relationshipRequests.push({
+          row: item.rowNum,
+          member_id: created.id,
+          household_primary: item.householdRef,
+          referred_by: item.referredRef,
+        });
+      }
+      if (item.isSelfExcluded) {
+        pendingSelfExclusions.push({
+          member_id: created.id,
+          reason: sanitizeImportText(item.raw?.notes) || 'CSV Member Import Self-Exclusion Carry-Over',
+        });
+      }
+      const openingComp = Math.round(((Number(item.payload.comp_balance) || 0) + Number.EPSILON) * 100) / 100;
+      if (openingComp > 0) {
+        pendingCompLogs.push({
+          venue_id: venueId,
+          member_id: created.id,
+          amount: openingComp,
+          balance_after: openingComp,
+          type: 'award',
+          comp_category: 'csv_import_opening_balance',
+          reason: 'CSV Member Import Opening Comp Balance',
+          authorized_by: createdByName,
+          authorized_pin: Boolean(openingApprovalOut?.dual_custody_verified),
+          processed_by: createdByStaffId,
+          notes: `CSV Member Import Row #${item.rowNum}`,
+          idempotency_key: idemKey
+            ? `csv_import_comp:${venueId}:${idemKey}:${created.id}`
+            : `csv_import_comp:${venueId}:${created.id}:row_${item.rowNum}`,
+        });
+      }
+      if (item.startingRewardPoints > 0) {
+        pendingPointAdjustments.push({
+          rowNum: item.rowNum,
+          name: item.name,
+          raw: item.raw,
+          isUpdate: false,
+          payload: {
+            venue_id: venueId,
+            member_id: created.id,
+            points_delta: item.startingRewardPoints,
+            source: 'csv_import',
+            reason: 'CSV Member Import Starting Points',
+            created_by_staff_id: createdByStaffId,
+            created_by_name: createdByName,
+          },
+        });
+      }
+    };
+
+    // Next free generated member number: another import or a desk sign-up can
+    // take a number between our roster read and our insert.
+    const takenNumbers = new Set([...byNumber.keys()]);
+    for (const item of toInsert) takenNumbers.add(String(item.payload.member_number).toLowerCase());
+    const nextGeneratedNumber = () => {
+      let candidate;
+      do {
+        candidate = `${prefix}-${String(nextSeq).padStart(5, '0')}`;
+        nextSeq++;
+      } while (takenNumbers.has(candidate.toLowerCase()));
+      takenNumbers.add(candidate.toLowerCase());
+      return candidate;
+    };
+
+    const insertOneMember = async (item) => {
+      // Up to three tries when the only conflict is a number or card code we
+      // generated ourselves; a conflict on a number or code from the file is a
+      // real duplicate and is reported as one.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const { data: created, error: rowErr } = await getSupabase()
+          .from('commander_members')
+          .insert(item.payload)
+          .select('id, member_number, qr_code')
+          .maybeSingle();
+        if (!rowErr) {
+          if (!created?.id) throw new Error('Unconfirmed Member Insert');
+          recordCreatedMember(item, created);
+          return;
+        }
+        if (String(rowErr.code) !== '23505') {
+          errors.push({
+            row: item.rowNum,
+            name: item.name,
+            reason: safeClientErrorMessage(rowErr, 'Insert Failed'),
+            raw: item.raw,
+          });
+          return;
+        }
+        const detail = `${rowErr.message || ''} ${rowErr.details || ''}`.toLowerCase();
+        const numberConflict = detail.includes('member_number');
+        const qrConflict = detail.includes('qr_code');
+        if (numberConflict && item.numberGenerated) {
+          item.payload.member_number = nextGeneratedNumber();
+          continue;
+        }
+        if (qrConflict && item.qrGenerated) {
+          item.payload.qr_code = generateImportMemberQrCode(venueId);
+          continue;
+        }
+        if (!numberConflict && !qrConflict && (item.numberGenerated || item.qrGenerated) && attempt === 0) {
+          if (item.numberGenerated) item.payload.member_number = nextGeneratedNumber();
+          if (item.qrGenerated) item.payload.qr_code = generateImportMemberQrCode(venueId);
+          continue;
+        }
+        skipped++;
+        duplicates.push({
+          row: item.rowNum,
+          name: item.name,
+          matched_by: qrConflict ? 'Legacy Card Code' : (numberConflict ? 'Member Number' : 'Existing Record'),
+          action: 'skip',
+        });
+        return;
+      }
+      errors.push({ row: item.rowNum, name: item.name, reason: 'Could Not Assign A Free Member Number. Try Again.', raw: item.raw });
+    };
+
     // Bulk insert new members (fallback to per-row insert only if bulk constraint fails)
     if (toInsert.length > 0) {
       const { data: insertedRows, error: bulkErr } = await getSupabase()
         .from('commander_members')
         .insert(toInsert.map((item) => item.payload))
-        .select('id');
+        .select('id, member_number, qr_code');
 
       if (!bulkErr) {
         if (!Array.isArray(insertedRows) || insertedRows.length !== toInsert.length) throw new Error('Unconfirmed Bulk Insert');
-        imported = insertedRows.length;
         for (let idx = 0; idx < toInsert.length; idx++) {
-          const item = toInsert[idx];
-          const newMemberId = insertedRows[idx]?.id;
-          if (!newMemberId) continue;
-          committedRosterForHomeGroup.push({
-            first_name: item.payload.first_name,
-            last_name: item.payload.last_name,
-            phone: item.payload.phone,
-            notes: item.payload.notes,
-            membership_status: item.payload.membership_status,
-          });
-          if (item.isSelfExcluded) {
-            pendingSelfExclusions.push({
-              member_id: newMemberId,
-              reason: sanitizeImportText(item.raw?.notes) || 'CSV Member Import Self-Exclusion Carry-Over',
-            });
-          }
-          const openingComp = Math.round(((Number(item.payload.comp_balance) || 0) + Number.EPSILON) * 100) / 100;
-          if (openingComp > 0) {
-            pendingCompLogs.push({
-              venue_id: venueId,
-              member_id: newMemberId,
-              amount: openingComp,
-              balance_after: openingComp,
-              type: 'award',
-              comp_category: 'csv_import_opening_balance',
-              reason: 'CSV Member Import Opening Comp Balance',
-              authorized_by: createdByName,
-              authorized_pin: Boolean(openingApprovalOut?.dual_custody_verified),
-              processed_by: createdByStaffId,
-              notes: `CSV Member Import Row #${item.rowNum}`,
-              idempotency_key: idemKey
-                ? `csv_import_comp:${venueId}:${idemKey}:${newMemberId}`
-                : `csv_import_comp:${venueId}:${newMemberId}:row_${item.rowNum}`,
-            });
-          }
-          const pts = item.startingRewardPoints;
-          if (pts > 0) {
-            pendingPointAdjustments.push({
-              rowNum: item.rowNum,
-              name: item.name,
-              raw: item.raw,
-              isUpdate: false,
-              payload: {
-                venue_id: venueId,
-                member_id: newMemberId,
-                points_delta: pts,
-                source: 'csv_import',
-                reason: 'CSV Member Import Starting Points',
-                created_by_staff_id: createdByStaffId,
-                created_by_name: createdByName,
-              },
-            });
-          }
+          const created = insertedRows[idx];
+          if (!created?.id) continue;
+          recordCreatedMember(toInsert[idx], created);
         }
       } else if (/^(22|23)/.test(bulkErr.code)) {
         console.warn('[members/import] bulk insert failed, falling back to batched row-level:', bulkErr.message);
-        await runInBatches(toInsert, 10, async (item) => {
-          const { data: created, error: rowErr } = await getSupabase()
-            .from('commander_members')
-            .insert(item.payload)
-            .select('id')
-            .maybeSingle();
-          if (rowErr) {
-            if (rowErr.code === '23505') {
-              skipped++;
-            } else {
-              errors.push({
-                row: item.rowNum,
-                name: item.name,
-                reason: safeClientErrorMessage(rowErr, 'Insert Failed'),
-                raw: item.raw,
-              });
-            }
-          } else if (!created?.id) {
-            throw new Error('Unconfirmed Member Insert');
-          } else {
-            imported++;
-            committedRosterForHomeGroup.push({
-              first_name: item.payload.first_name,
-              last_name: item.payload.last_name,
-              phone: item.payload.phone,
-              notes: item.payload.notes,
-              membership_status: item.payload.membership_status,
-            });
-            if (item.isSelfExcluded) {
-              pendingSelfExclusions.push({
-                member_id: created.id,
-                reason: sanitizeImportText(item.raw?.notes) || 'CSV Member Import Self-Exclusion Carry-Over',
-              });
-            }
-            const openingComp = Math.round(((Number(item.payload.comp_balance) || 0) + Number.EPSILON) * 100) / 100;
-            if (openingComp > 0) {
-              pendingCompLogs.push({
-                venue_id: venueId,
-                member_id: created.id,
-                amount: openingComp,
-                balance_after: openingComp,
-                type: 'award',
-                comp_category: 'csv_import_opening_balance',
-                reason: 'CSV Member Import Opening Comp Balance',
-                authorized_by: createdByName,
-                authorized_pin: Boolean(openingApprovalOut?.dual_custody_verified),
-                processed_by: createdByStaffId,
-                notes: `CSV Member Import Row #${item.rowNum}`,
-                idempotency_key: idemKey
-                  ? `csv_import_comp:${venueId}:${idemKey}:${created.id}`
-                  : `csv_import_comp:${venueId}:${created.id}:row_${item.rowNum}`,
-              });
-            }
-            if (item.startingRewardPoints > 0) {
-              pendingPointAdjustments.push({
-                rowNum: item.rowNum,
-                name: item.name,
-                raw: item.raw,
-                isUpdate: false,
-                payload: {
-                  venue_id: venueId,
-                  member_id: created.id,
-                  points_delta: item.startingRewardPoints,
-                  source: 'csv_import',
-                  reason: 'CSV Member Import Starting Points',
-                  created_by_staff_id: createdByStaffId,
-                  created_by_name: createdByName,
-                },
-              });
-            }
-          }
-        });
+        await runInBatches(toInsert, 10, insertOneMember);
       } else {
         throw bulkErr;
       }
@@ -1316,7 +1719,7 @@ export default async function handler(req, res) {
           const { rows: existingHomeMembers } = await readAllPages(
             () => getSupabase()
               .from('commander_home_members')
-              .select('display_name, phone')
+              .select('id, display_name, phone')
               .eq('group_id', requestedGroupId),
             { maxRows: 20000 }
           );
@@ -1368,6 +1771,31 @@ export default async function handler(req, res) {
       }
     }
 
+    // Household and referral links resolve against the roster as it now stands
+    // (members created a moment ago included). A link to someone later in the
+    // file comes back as pending_links and the page links it after the last chunk.
+    let relationshipsLinked = 0;
+    let pendingLinks = [];
+    if (relationshipRequests.length > 0) {
+      const roster = [
+        ...(existingRows || []),
+        ...createdMembers.map((m) => {
+          const src = toInsert.find((t) => t.payload.member_number === m.member_number);
+          return {
+            id: m.id,
+            member_number: m.member_number,
+            email: src?.payload.email || null,
+            phone: src?.payload.phone || null,
+            household_primary_member_id: null,
+          };
+        }),
+      ];
+      const plan = planRelationshipLinks(relationshipRequests, roster);
+      relationshipsLinked = await applyRelationshipPatches(plan.patches, venueId, errors);
+      pendingLinks = plan.pending;
+      for (const n of plan.notices) notices.push({ row: n.row, name: 'Member', reason: n.reason });
+    }
+
     if (openingBalanceRowCount > 0 && (imported > 0 || updated > 0)) {
       await logAudit({
         venueId,
@@ -1389,13 +1817,40 @@ export default async function handler(req, res) {
         metadata: {
           category_detail: 'cashier',
           actor_name: createdByName,
-          ...(openingApprovalOut.approver?.id ? { dual_custody_approver_id: openingApprovalOut.approver.id } : {}),
+          ...(openingApprovalOut.approver_id ? { dual_custody_approver_id: openingApprovalOut.approver_id } : {}),
+          ...(openingApprovalOut.approver_role ? { dual_custody_approver_role: openingApprovalOut.approver_role } : {}),
           ...(openingApprovalOut.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}),
         },
         req,
       }).catch((auditErr) => {
         console.warn('[members/import] opening balance audit log warning:', auditErr?.message || auditErr);
       });
+
+      // Owner alert when one batch carries more opening comps than the owner's
+      // chosen threshold (Settings on the Member Import page).
+      if (importSafety.opening_comp_alert_threshold > 0 && totalOpeningCompDollars >= importSafety.opening_comp_alert_threshold) {
+        const { error: alertErr } = await getSupabase().from('commander_notifications').insert({
+          venue_id: venueId,
+          channel: 'in_app',
+          notification_type: 'custom',
+          title: 'Owner Alert: Large Opening Comp Import',
+          message: `${createdByName} Imported $${totalOpeningCompDollars.toFixed(2)} In Opening Comp Balances Across ${openingBalanceRowCount} Members (Alert Threshold $${importSafety.opening_comp_alert_threshold.toFixed(2)}).`,
+          status: 'pending',
+          metadata: {
+            alert_kind: 'owner_member_import_opening_comps',
+            restricted_to_roles: ['owner'],
+            severity: 'high',
+            alert_code: 'MEMBER_IMPORT_OPENING_COMPS_OVER_THRESHOLD',
+            staff_id: createdByStaffId,
+            staff_name: createdByName,
+            total_opening_comp_dollars: totalOpeningCompDollars,
+            opening_balance_rows: openingBalanceRowCount,
+            threshold: importSafety.opening_comp_alert_threshold,
+            approver_id: openingApprovalOut.approver_id || null,
+          },
+        });
+        if (alertErr) console.warn('[members/import] owner opening comp alert warning:', alertErr.message || alertErr);
+      }
     }
 
     if (imported > 0 || updated > 0) {
@@ -1430,11 +1885,18 @@ export default async function handler(req, res) {
       ...(compLogsCreated > 0 ? { comp_log_entries_created: compLogsCreated } : {}),
       ...(selfExclusionsCreated > 0 ? { self_exclusion_rows_created: selfExclusionsCreated } : {}),
       ...(homeGroupSynced > 0 ? { home_group_synced: homeGroupSynced } : {}),
+      ...(relationshipsLinked > 0 ? { relationships_linked: relationshipsLinked } : {}),
+      created_member_ids: createdMembers.map((m) => m.id),
+      created_members: createdMembers,
+      pending_links: pendingLinks,
       duplicates: duplicates.slice(0, 50),
+      notices,
       errors,
     };
 
-    if (idemKey) {
+    // The history and replay record never holds player identity (names,
+    // phones, emails, ID numbers, card codes): counts, row numbers and ids only.
+    if (idemKey || imported > 0 || updated > 0) {
       try {
         const { error: idemWriteErr } = await getSupabase()
           .from('commander_system_log')
@@ -1444,12 +1906,17 @@ export default async function handler(req, res) {
             performed_by: createdByStaffId,
             performed_by_name: createdByName,
             details: {
-              idempotency_key: idemKey,
-              response_data: responseData,
+              idempotency_key: idemKey || null,
+              import_session_id: importSessionId,
+              file_label: sanitizeImportText(fileName).replace(/[^A-Za-z0-9 ._-]/g, '').slice(0, 80) || null,
+              training_batch: trainingBatch,
+              chunk_row_offset: baseOffset,
+              committed_at: new Date().toISOString(),
+              response_data: sanitizeImportResponseForLog(responseData),
             },
           });
         if (idemWriteErr) {
-          console.warn('[members/import] idempotency log write warning:', idemWriteErr.message || idemWriteErr);
+          console.warn('[members/import] import history log write warning:', idemWriteErr.message || idemWriteErr);
         }
       } catch {
         // Non-fatal in minimal test mocks lacking commander_system_log
