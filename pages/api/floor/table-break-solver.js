@@ -329,17 +329,18 @@ export default async function handler(req, res) {
         }
         executedMoves.push({ ...move, patch });
       } else {
-        // Cash-table seat move fallback on commander_table_seats
+        // Cash-table seat move fallback on commander_table_seats (composite key venue_id + table_number + seat_number)
         try {
-          if (move.seat_id) {
+          if (move.from_table && move.from_seat) {
             await sb
               .from('commander_table_seats')
               .update({
                 table_number: move.to_table,
                 seat_number: move.to_seat,
               })
-              .eq('id', move.seat_id)
-              .eq('venue_id', venueId);
+              .eq('venue_id', venueId)
+              .eq('table_number', move.from_table)
+              .eq('seat_number', move.from_seat);
           }
         } catch (seatErr) {
           console.warn('[table-break-solver] cash seat update warning:', seatErr?.message || seatErr);

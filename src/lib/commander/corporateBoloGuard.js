@@ -82,17 +82,17 @@ export async function resolveCorporateGroupVenueIds(sb, { venueId, staff = null 
 
   if (!sb || typeof sb.from !== 'function') return orderedIds;
 
-  // 1. Same organization_id on poker_venues
+  // 1. Same claimed_by owner on poker_venues
   const venueRes = await safeQueryRows(() =>
-    sb.from('poker_venues').select('id, organization_id').eq('id', venueId).limit(1)
+    sb.from('poker_venues').select('id, claimed_by').eq('id', venueId).limit(1)
   );
-  const orgId = venueRes.data?.[0]?.organization_id;
-  if (orgId) {
+  const claimedBy = venueRes.data?.[0]?.claimed_by;
+  if (claimedBy) {
     const orgVenuesRes = await safeQueryRows(() =>
-      sb.from('poker_venues').select('id, organization_id').eq('organization_id', orgId).limit(100)
+      sb.from('poker_venues').select('id, claimed_by').eq('claimed_by', claimedBy).limit(100)
     );
     for (const row of orgVenuesRes.data) {
-      if (row && String(row.organization_id) === String(orgId)) addVenue(row.id);
+      if (row && String(row.claimed_by) === String(claimedBy)) addVenue(row.id);
     }
   }
 

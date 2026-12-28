@@ -123,9 +123,9 @@ describe('Commander Phase-4 Lane C Deliverables', () => {
     pulseMock.calls = [];
     const db = harness.reset({
       poker_venues: [
-        { id: VENUE_A, name: 'Texas Card House Austin', organization_id: 'org-tch', is_active: true },
-        { id: VENUE_A_SISTER, name: 'Texas Card House Dallas', organization_id: 'org-tch', is_active: true },
-        { id: VENUE_OTHER, name: 'Unrelated Club', organization_id: 'org-other', is_active: true },
+        { id: VENUE_A, name: 'Texas Card House Austin', claimed_by: 'org-tch', is_active: true },
+        { id: VENUE_A_SISTER, name: 'Texas Card House Dallas', claimed_by: 'org-tch', is_active: true },
+        { id: VENUE_OTHER, name: 'Unrelated Club', claimed_by: 'org-other', is_active: true },
       ],
       commander_staff: [MANAGER_1, MANAGER_2, FLOOR_1, OTHER_VENUE_MANAGER],
       commander_venue_settings: [
@@ -504,7 +504,8 @@ describe('Commander Phase-4 Lane C Deliverables', () => {
       payout_amount: 750,
     });
     const retiredRow = harness.db.tables.commander_tournament_entries.find((e) => e.id === 'e-f1a');
-    expect(retiredRow.status).toBe('surrendered_multi_bag');
+    expect(retiredRow.status).toBe('cashed');
+    expect(retiredRow.metadata?.surrendered_multi_bag).toBe(true);
     expect(retiredRow.payout_status).toBe('pending_min_cash');
     expect(retiredRow.payout_amount).toBe(750);
   });

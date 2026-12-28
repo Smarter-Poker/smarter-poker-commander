@@ -138,8 +138,10 @@ test('LAW-RC30: Open marker cash-out intercept, blind dual-cashier shift counts,
   assert.match(blindSrc, /attestation_hash/);
 
   assert.equal(exists('pages/api/members/[id]/win-loss-statement.js'), true);
-  const wlSrc = read('pages/api/members/[id]/win-loss-statement.js');
-  assert.equal(/tin_encrypted|ssn_encrypted/i.test(wlSrc), false, 'win-loss-statement must never select raw encrypted TIN/SSN');
+  const wlSrc = read('pages/api/members/[id]/win-loss-statement.js')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '');
+  assert.equal(/tin_encrypted|ssn_encrypted|tin_ciphertext_v1/i.test(wlSrc), false, 'win-loss-statement must never select raw encrypted TIN/SSN');
 
   assert.match(read('pages/api/dealers/toke-settlement.js'), /acknowledge_dealer_tips/);
   assert.match(read('pages/api/staff/payroll.js'), /commander_dealer_toke_settlements/);

@@ -3,8 +3,8 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-28",
-  "tableCount": 206,
-  "rpcCount": 175,
+  "tableCount": 208,
+  "rpcCount": 176,
   "tables": {
     "club_arena_audit_logs": {
       "action_type": "string",
@@ -1756,7 +1756,16 @@
       "must_move_seq": "number",
       "seated_at": "string",
       "to_seat_number": "number | null",
-      "to_table_number": "number | null"
+      "to_table_number": "number | null",
+      "completed_at": "string | null",
+      "created_by_staff_id": "string | null",
+      "feeder_seat_number": "number | null",
+      "feeder_table_id": "string | null",
+      "game_type": "string | null",
+      "main_table_id": "string | null",
+      "must_move_order": "number | null",
+      "player_id": "string | null",
+      "stakes": "string | null"
     },
     "commander_mystery_chest_draws": {
       "actor": "string | null",
@@ -2652,7 +2661,12 @@
       "target_table_number": "number | null",
       "venue_id": "number",
       "updated_at": "string",
-      "user_id": "string | null"
+      "user_id": "string | null",
+      "called_at": "string | null",
+      "completed_at": "string | null",
+      "handled_by_staff_id": "string | null",
+      "player_id": "string | null",
+      "queue_order": "number | null"
     },
     "commander_tables": {
       "assigned_at": "string | null",
@@ -3949,6 +3963,46 @@
       "metadata": "Json | null",
       "target_id": "string | null",
       "target_type": "string"
+    },
+    "commander_shift_blind_counts": {
+      "attestation_hash": "string",
+      "blind_cash_cents": "number",
+      "blind_chips_cents": "number",
+      "blind_total_cents": "number",
+      "business_date": "string",
+      "chip_rack_breakdown": "Json",
+      "created_at": "string",
+      "drawer_id": "string | null",
+      "expected_total_cents": "number",
+      "id": "string",
+      "incoming_staff_id": "string",
+      "incoming_staff_name": "string | null",
+      "manager_override_name": "string | null",
+      "manager_override_staff_id": "string | null",
+      "notes": "string | null",
+      "outgoing_staff_id": "string",
+      "outgoing_staff_name": "string | null",
+      "status": "string",
+      "variance_cents": "number",
+      "venue_id": "number"
+    },
+    "commander_tournament_express_reservations": {
+      "buyin_cents": "number",
+      "created_at": "string",
+      "entry_type": "string",
+      "expires_at": "string",
+      "express_qr_hmac": "string",
+      "fee_cents": "number",
+      "id": "string",
+      "member_id": "string | null",
+      "player_name": "string",
+      "redeemed_at": "string | null",
+      "redeemed_by_staff_id": "string | null",
+      "status": "string",
+      "tournament_entry_id": "string | null",
+      "tournament_id": "string",
+      "user_id": "string | null",
+      "venue_id": "number"
     }
   },
   "rpcs": {
@@ -5522,6 +5576,13 @@
       "params": [
         "p_user_id",
         "p_pin_hash"
+      ]
+    },
+    "commander_quarantine_stale_sessions": {
+      "params": [
+        "p_dry_run",
+        "p_max_hours",
+        "p_venue_id"
       ]
     }
   }

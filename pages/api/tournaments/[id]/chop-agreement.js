@@ -136,7 +136,7 @@ export default async function handler(req, res) {
     const sb = getSupabase();
     const { data: tournament, error: tErr } = await sb
       .from('commander_tournaments')
-      .select('id, venue_id, name, status, buyin_amount, buyin_fee, rebuy_amount, rebuy_fee, addon_amount, addon_fee')
+      .select('id, venue_id, name, status, buyin_amount, buyin_fee, rebuy_amount, addon_amount')
       .eq('id', tournamentId)
       .maybeSingle();
 

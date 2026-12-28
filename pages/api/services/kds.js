@@ -143,7 +143,7 @@ async function handleGet(req, res, staff) {
     try {
       const { data: seatRows, error: seatErr } = await sb
         .from('commander_table_seats')
-        .select('id, venue_id, member_id, player_id, table_number, seat_number, status')
+        .select('venue_id, member_id, player_name, table_number, seat_number, status')
         .eq('venue_id', venueId);
       if (!seatErr && Array.isArray(seatRows)) {
         for (const s of seatRows) {
@@ -151,7 +151,6 @@ async function handleGet(req, res, staff) {
           const sStatus = String(s.status || 'occupied').trim().toLowerCase();
           if (INACTIVE_SEAT_STATUSES.has(sStatus)) continue;
           if (s.member_id) liveSeatByPatronId.set(String(s.member_id).trim(), s);
-          if (s.player_id) liveSeatByPatronId.set(String(s.player_id).trim(), s);
         }
       }
     } catch {

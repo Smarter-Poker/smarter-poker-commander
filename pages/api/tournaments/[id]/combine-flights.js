@@ -242,16 +242,18 @@ export default async function handler(req, res) {
       const prevMeta = s.metadata && typeof s.metadata === 'object' && !Array.isArray(s.metadata)
         ? s.metadata
         : {};
+      const dbRetiredStatus = Number(s.payout_amount) > 0 ? 'cashed' : 'eliminated';
       try {
         await sb
           .from('commander_tournament_entries')
           .update({
-            status: 'surrendered_multi_bag',
+            status: dbRetiredStatus,
             payout_status: s.payout_status,
             payout_amount: s.payout_amount,
             metadata: {
               ...prevMeta,
               best_stack_forward: true,
+              surrendered_multi_bag: true,
               surrendered_to_day2_id: day2Id,
               advancing_entry_id: s.advancing_entry_id || null,
               payout_status: s.payout_status,
