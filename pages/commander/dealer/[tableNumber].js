@@ -29,14 +29,18 @@ import { TabletActionIcon } from '../../../src/components/commander/tablets/Tabl
 import { tabletControlFeedback, tabletFeedback } from '../../../src/lib/commander/tabletFeedback';
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import useTabletCountdown from '../../../src/hooks/useTabletCountdown';
-import { CashAlerts, DealerTournamentStatusBanner, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
+import { TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle } from '../../../src/components/commander/shared/ClubArenaTable';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import CashOrChips from '../../../src/components/commander/shared/CashOrChips';
 import { tournamentChargeBody } from '../../../src/lib/commander/tournamentChargeKey';
 import dynamic from 'next/dynamic';
+import { evaluatePrepaidSeatTimeAlerts } from '../../../src/lib/commander/prepaidTimeAlerts';
+const CashAlerts = dynamic(() => import('../../../src/components/commander/tablets/DealerTools').then((m) => m.CashAlerts), { ssr: false });
+const DealerTournamentStatusBanner = dynamic(() => import('../../../src/components/commander/tablets/DealerTools').then((m) => m.DealerTournamentStatusBanner), { ssr: false });
+const CashOrChips = dynamic(() => import('../../../src/components/commander/shared/CashOrChips'), { ssr: false });
+const RoomAnnouncementBanner = dynamic(() => import('../../../src/components/commander/shared/RoomAnnouncementBanner'), { ssr: false });
 const DealerStrings = dynamic(() => import('../../../src/components/commander/dealers/DealerStrings'), { ssr: false });
 const MysteryKnockoutPicker = dynamic(() => import('../../../src/components/commander/tablets/MysteryKnockoutPicker'), { ssr: false });
 const CallClock = dynamic(() => import('../../../src/components/commander/tablets/DealerTools').then((m) => m.CallClock), { ssr: false });
@@ -112,7 +116,6 @@ import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import { PIN_PAD_KEYS, usePinPadKeys } from '../../../src/lib/commander/usePinPadKeys';
-import RoomAnnouncementBanner from '../../../src/components/commander/shared/RoomAnnouncementBanner';
 import { clearDeviceCredential, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
 import {
   useTabletBatteryTelemetry,
@@ -5004,12 +5007,35 @@ export default function DealerTablet() {
                       {seatTimerExpired ? 'PICK UP 0:00' : `${activeSeatTimer.shortLabel} ${formatCountdown(seatTimerRem)}`}
                     </span>
                   )}
-                  {/* Cash mode: time remaining */}
+                  {/* Cash mode: time remaining + 15-minute prepaid depletion alert */}
                   {!tournamentMode && player && t !== null && t !== undefined && (
                     <span data-urgent={cashClockUrgent(player, t, pStatus)} className={`tt-cash-time text-xs font-mono font-bold ${isPaused || isMealBreak ? 'text-[#F2F7FF]' : isExpired ? 'text-[#EF4444]' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                       {isExpired ? 'EXPIRED' : formatCountdown(t)}
                     </span>
                   )}
+                  {!tournamentMode && player && (() => {
+                    const seatTimeAlert = evaluatePrepaidSeatTimeAlerts(
+                      [player],
+                      [],
+                      [],
+                      { warnThresholdMinutes: 15, nowMs: timerNowMs || Date.now() }
+                    ).bySeatNumber[pos.seat];
+                    if (!seatTimeAlert || seatTimeAlert.severity === 'expired') return null;
+                    const isCritTime = seatTimeAlert.severity === 'critical';
+                    return (
+                      <span
+                        data-testid={`seat-time-low-${pos.seat}`}
+                        style={{
+                          background: isCritTime ? '#DC2626' : '#0C55C0',
+                          color: '#FFFFFF',
+                          borderColor: isCritTime ? '#EF4444' : '#1054AE',
+                        }}
+                        className="mt-0.5 px-1.5 py-0.5 rounded-full border text-[9px] font-extrabold uppercase tracking-wide whitespace-nowrap"
+                      >
+                        Time Low
+                      </span>
+                    );
+                  })()}
                   {/* Tournament mode: chip count & live PKO bounty value */}
                   {player && player.current_chips != null && Number.isFinite(Number(player.current_chips)) && (
                     <span className="text-xs font-mono text-[#F2F7FF]">

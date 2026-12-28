@@ -88,6 +88,7 @@ const REPORTS_ROUTE_PREFIXES = [
   '/commander/enterprise',
   '/commander/corporate-events',
   '/commander/corporate-wallboard',
+  '/commander/kds',
   '/commander/switchover',
 ];
 

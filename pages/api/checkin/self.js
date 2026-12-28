@@ -24,9 +24,10 @@
  */
 import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { rateLimit, provenCallerKey } from '../../../src/lib/apiRateLimit';
+import { applyRateLimit, rateLimit, provenCallerKey, LIMITS } from '../../../src/lib/apiRateLimit';
 import { countedCaller } from '../../../src/lib/requestPace/sharedAddressRoom.mjs';
 import { CHECKIN_LIMIT, CHECKIN_ROOM_LIMIT } from '../../../src/lib/requestPace/publicRoomBudget.mjs';
+import { fireServerVenuePulse } from '../../../src/lib/commander/venueRealtimePulse';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { signWaitlistSelfToken, getUser } from '../../../src/lib/commander/auth';
 import { mintMobilePassToken, isMobilePassTokenFormat, parseMobilePassTokenUnverified, verifyMobilePassToken } from '../../../src/lib/commander/mobilePassToken';
@@ -114,17 +115,19 @@ export default async function handler(req, res) {
     // allowance, counted by who it is; anyone else by address at a room of
     // members on the house Wi-Fi. A limiter that throws refuses the request
     // rather than letting it through.
-    let rl;
+    let allowed = false;
     try {
       const counted = countedCaller(req, { limit: CHECKIN_LIMIT, roomLimit: CHECKIN_ROOM_LIMIT }, provenCallerKey(req));
-      rl = rateLimit(counted.request, counted.limit);
+      allowed = applyRateLimit(counted.request, res, counted.limit || LIMITS.write, rateLimit);
     } catch (rlErr) {
       console.warn('[api/checkin/self] rate limiter failed:', rlErr?.message || rlErr);
-      rl = null;
+      allowed = false;
     }
-    if (!rl || rl.ok !== true) {
-      if (rl?.retryAfter) res.setHeader('Retry-After', String(rl.retryAfter));
-      return res.status(429).json({ success: false, error: 'Too Many Requests' });
+    if (!allowed) {
+      if (!res.headersSent) {
+        return res.status(429).json({ success: false, error: 'Too Many Requests' });
+      }
+      return;
     }
 
     const { code } = req.body || {};
@@ -428,6 +431,9 @@ export default async function handler(req, res) {
       const recorded = await recordMemberVisit(getSupabase(), member, now, { selfCheckin: true });
       if (recorded) {
         member = recorded;
+        if (member.venue_id) {
+          fireServerVenuePulse(member.venue_id, ['members', 'waitlist']);
+        }
         try {
           const { error: checkinLogErr } = await getSupabase().from('commander_checkins').insert({
             member_id: member.id,

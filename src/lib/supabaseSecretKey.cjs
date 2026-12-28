@@ -25,11 +25,15 @@
  */
 const SECRET_KEY_RE = /^sb_secret_[A-Za-z0-9_-]{16,}$/;
 
+/** @param {unknown} value */
 function clean(value) {
     return typeof value === 'string' ? value.trim() : '';
 }
 
-/** True for a value shaped like a Supabase secret API key. */
+/**
+ * True for a value shaped like a Supabase secret API key.
+ * @param {unknown} value
+ */
 function isSupabaseSecretKey(value) {
     return SECRET_KEY_RE.test(clean(value));
 }

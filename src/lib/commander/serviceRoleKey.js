@@ -16,7 +16,8 @@ import secretKeyModule from '../supabaseSecretKey.cjs';
 const { resolveSupabaseSecretKey } = secretKeyModule;
 
 export class ServiceRoleKeyMissingError extends Error {
-  constructor(label) {
+  /** @param {string} [label] */
+  constructor(label = 'commander') {
     super(`[${label}] SUPABASE_SERVICE_ROLE_KEY is not configured. Refusing to fall back to the anon key.`);
     this.name = 'ServiceRoleKeyMissingError';
     this.code = 'SERVICE_ROLE_KEY_MISSING';

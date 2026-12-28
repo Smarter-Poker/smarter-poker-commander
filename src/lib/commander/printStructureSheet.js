@@ -18,9 +18,72 @@ import {
 import {
   buildFinalTableDealComparison,
   buildPreRegistrationFastTrackToken,
-  buildAnnualPlayerWinLossStatement,
+  buildAnnualPlayerWinLossStatement as baseBuildAnnualPlayerWinLossStatement,
   buildWinnerPressAndSocialPack,
 } from './tournamentOperationsWave5';
+
+function roundAnnualMoney(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+export function normalizeAnnualCashSummary(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const buyInTotal = roundAnnualMoney(Math.max(0, Number(raw.buyInTotal ?? raw.buy_in_total ?? 0) || 0));
+  const cashOutTotal = roundAnnualMoney(Math.max(0, Number(raw.cashOutTotal ?? raw.cash_out_total ?? 0) || 0));
+  const netCashWinLoss = raw.netCashWinLoss !== undefined && raw.netCashWinLoss !== null
+    ? roundAnnualMoney(Number(raw.netCashWinLoss) || 0)
+    : raw.net_cash_win_loss !== undefined && raw.net_cash_win_loss !== null
+      ? roundAnnualMoney(Number(raw.net_cash_win_loss) || 0)
+      : roundAnnualMoney(cashOutTotal - buyInTotal);
+  const sessionCount = Math.max(0, Math.trunc(Number(raw.sessionCount ?? raw.session_count ?? 0) || 0));
+  return {
+    buyInTotal,
+    cashOutTotal,
+    netCashWinLoss,
+    sessionCount,
+  };
+}
+
+export function normalizeAnnualW2gSummary(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const formsCount = Math.max(0, Math.trunc(Number(raw.formsCount ?? raw.forms_count ?? 0) || 0));
+  const reportableGrossTotal = roundAnnualMoney(
+    Math.max(0, Number(raw.reportableGrossTotal ?? raw.reportable_gross_total ?? 0) || 0),
+  );
+  const federalWithheldTotal = roundAnnualMoney(
+    Math.max(0, Number(raw.federalWithheldTotal ?? raw.federal_withheld_total ?? 0) || 0),
+  );
+  return {
+    formsCount,
+    reportableGrossTotal,
+    federalWithheldTotal,
+  };
+}
+
+export function buildAnnualPlayerWinLossStatement(rawOpts = {}) {
+  const opts = rawOpts && typeof rawOpts === 'object' ? rawOpts : {};
+  const base = baseBuildAnnualPlayerWinLossStatement(opts);
+  const netWinLoss = roundAnnualMoney(Number(base.net_profit_loss) || 0);
+  const cashSummary = normalizeAnnualCashSummary(opts.cashSummary ?? opts.cash_summary);
+  const w2gSummary = normalizeAnnualW2gSummary(opts.w2gSummary ?? opts.w2g_summary);
+
+  if (!cashSummary && !w2gSummary) {
+    return base;
+  }
+
+  const netCash = cashSummary ? cashSummary.netCashWinLoss : 0;
+  const combinedNetWinLoss = roundAnnualMoney(netWinLoss + netCash);
+
+  return {
+    ...base,
+    netWinLoss,
+    combinedNetWinLoss,
+    ...(cashSummary ? { cashSummary } : {}),
+    ...(w2gSummary ? { w2gSummary } : {}),
+  };
+}
 import { generateQrSvg } from './qrSvg';
 import { getGameVariantLabel } from '../../components/commander/tournaments/tournamentTemplates';
 import { isReportable } from './w2gRules';
@@ -1461,12 +1524,20 @@ export function buildPrintableAnnualWinLossHtml(
   const list = Array.isArray(entries) && entries.length > 0
     ? entries
     : (Array.isArray(raw.entries) ? raw.entries : []);
+  const cashSummary = normalizeAnnualCashSummary(raw.cashSummary ?? raw.cash_summary);
+  const w2gSummary = normalizeAnnualW2gSummary(raw.w2gSummary ?? raw.w2g_summary);
   const computed = typeof raw.total_events === 'number' && typeof raw.net_profit_loss === 'number'
-    ? raw
+    ? {
+        ...raw,
+        ...(cashSummary ? { cashSummary } : {}),
+        ...(w2gSummary ? { w2gSummary } : {}),
+      }
     : buildAnnualPlayerWinLossStatement({
         playerName: raw.playerName || raw.player_name || 'Player',
         taxYear: raw.taxYear || raw.tax_year || new Date().getFullYear(),
         entries: list,
+        ...(cashSummary ? { cashSummary } : {}),
+        ...(w2gSummary ? { w2gSummary } : {}),
       });
 
   const playerName = computed.player_name || 'Player';
@@ -1474,6 +1545,12 @@ export function buildPrintableAnnualWinLossHtml(
   const totalIn = Number(computed.total_buyins || 0) + Number(computed.total_rebuys || 0) + Number(computed.total_addons || 0);
   const totalOut = Number(computed.total_cashes || 0) + Number(computed.total_bounties_won || 0);
   const net = Number(computed.net_profit_loss || 0);
+  const resolvedCash = computed.cashSummary || cashSummary;
+  const resolvedW2g = computed.w2gSummary || w2gSummary;
+  const combinedNet = computed.combinedNetWinLoss !== undefined
+    ? Number(computed.combinedNetWinLoss)
+    : net + (resolvedCash ? Number(resolvedCash.netCashWinLoss || 0) : 0);
+  const hasUnifiedSections = Boolean(resolvedCash || resolvedW2g);
   const stamp = new Date();
 
   const rowsHtml = list.length === 0
@@ -1491,6 +1568,39 @@ export function buildPrintableAnnualWinLossHtml(
         </tr>`;
       }).join('');
 
+  const cashSectionHtml = resolvedCash
+    ? `<table style="margin-top:14px;">
+    <thead>
+      <tr>
+        <th>Tracked Carded Cash-Game Activity</th>
+        <th class="num">Tax Year ${esc(taxYear)} Total</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>Tracked Carded Cash Sessions</td><td class="num">${Number(resolvedCash.sessionCount || 0).toLocaleString()}</td></tr>
+      <tr><td>Carded Cash-Game Buy-Ins</td><td class="num">${esc(formatTournamentCurrency(resolvedCash.buyInTotal || 0, currency))}</td></tr>
+      <tr><td>Carded Cash-Game Cash-Outs</td><td class="num">${esc(formatTournamentCurrency(resolvedCash.cashOutTotal || 0, currency))}</td></tr>
+      <tr><td><strong>Net Carded Cash-Game Win / Loss</strong></td><td class="num"><strong>${Number(resolvedCash.netCashWinLoss || 0) < 0 ? '-' : ''}${esc(formatTournamentCurrency(Math.abs(Number(resolvedCash.netCashWinLoss || 0)), currency))}</strong></td></tr>
+    </tbody>
+  </table>`
+    : '';
+
+  const w2gSectionHtml = resolvedW2g
+    ? `<table style="margin-top:14px;">
+    <thead>
+      <tr>
+        <th>IRS Form W-2G Summary</th>
+        <th class="num">Tax Year ${esc(taxYear)} Total</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>Form W-2G Filings Count</td><td class="num">${Number(resolvedW2g.formsCount || 0).toLocaleString()}</td></tr>
+      <tr><td>Reportable Gross Winnings</td><td class="num">${esc(formatTournamentCurrency(resolvedW2g.reportableGrossTotal || 0, currency))}</td></tr>
+      <tr><td><strong>Federal Income Tax Withheld</strong></td><td class="num"><strong>${esc(formatTournamentCurrency(resolvedW2g.federalWithheldTotal || 0, currency))}</strong></td></tr>
+    </tbody>
+  </table>`
+    : '';
+
   const baseOrigin = safeOrigin(origin);
   const qrUrl = `${baseOrigin}/commander/tournaments`;
 
@@ -1504,7 +1614,7 @@ export function buildPrintableAnnualWinLossHtml(
 <body>
   <div class="header">
     <div>
-      <h1>Annual Player Tournament Win/Loss Statement</h1>
+      <h1>${hasUnifiedSections ? 'Unified Annual CPA Player Win/Loss &amp; W-2G Statement' : 'Annual Player Tournament Win/Loss Statement'}</h1>
       <div class="sub">${esc(venueName)} &middot; Player: ${esc(playerName)} &middot; Tax Year ${esc(taxYear)} &middot; Generated ${esc(safeFormatDate(stamp))}</div>
       <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Or Save Tax-Year Win/Loss PDF</div>
     </div>
@@ -1514,9 +1624,11 @@ export function buildPrintableAnnualWinLossHtml(
     <div class="box"><label>Total Events</label><strong>${Number(computed.total_events || 0).toLocaleString()}</strong></div>
     <div class="box"><label>Total Buy-Ins / Rebuys</label><strong>${esc(formatTournamentCurrency(totalIn, currency))}</strong></div>
     <div class="box"><label>Total Cashes &amp; Bounties</label><strong>${esc(formatTournamentCurrency(totalOut, currency))}</strong></div>
-    <div class="box"><label>Net Profit / Loss</label><strong>${net < 0 ? '-' : ''}${esc(formatTournamentCurrency(Math.abs(net), currency))}</strong></div>
+    <div class="box"><label>${resolvedCash ? 'Combined Net Win / Loss' : 'Net Profit / Loss'}</label><strong>${(resolvedCash ? combinedNet : net) < 0 ? '-' : ''}${esc(formatTournamentCurrency(Math.abs(resolvedCash ? combinedNet : net), currency))}</strong></div>
   </div>
-  <table>
+  ${cashSectionHtml}
+  ${w2gSectionHtml}
+  <table${hasUnifiedSections ? ' style="margin-top:14px;"' : ''}>
     <thead>
       <tr>
         <th>Category</th>
@@ -1529,6 +1641,7 @@ export function buildPrintableAnnualWinLossHtml(
       <tr><td>Add-Ons</td><td class="num">${esc(formatTournamentCurrency(computed.total_addons || 0, currency))}</td></tr>
       <tr><td>Tournament Cashes</td><td class="num">${esc(formatTournamentCurrency(computed.total_cashes || 0, currency))}</td></tr>
       <tr><td>Bounties Won</td><td class="num">${esc(formatTournamentCurrency(computed.total_bounties_won || 0, currency))}</td></tr>
+      <tr><td><strong>Net Tournament Profit / Loss</strong></td><td class="num"><strong>${net < 0 ? '-' : ''}${esc(formatTournamentCurrency(Math.abs(net), currency))}</strong></td></tr>
       <tr><td><strong>W-2G Qualifying Events (&ge; $5,000 Net)</strong></td><td class="num"><strong>${Number(computed.w2g_qualifying_count || 0)}</strong></td></tr>
     </tbody>
   </table>
@@ -1545,7 +1658,7 @@ export function buildPrintableAnnualWinLossHtml(
     <tbody>${rowsHtml}</tbody>
   </table>
   <div class="rules">
-    <div><strong>Tax Record Notice:</strong> This annual tournament win/loss statement summarizes tracked room activity for ${esc(taxYear)} and is provided for player recordkeeping. Consult a qualified tax advisor and official IRS Form W-2G filings when preparing tax returns.</div>
+    <div><strong>Tax Record Notice:</strong> This annual win/loss statement summarizes tracked room activity for ${esc(taxYear)} and is provided for player and CPA recordkeeping. Consult a qualified tax advisor and official IRS Form W-2G filings when preparing tax returns.</div>
   </div>
 </body>
 </html>`;
