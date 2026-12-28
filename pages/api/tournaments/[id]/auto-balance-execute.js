@@ -24,6 +24,7 @@ import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAut
 import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { computeTdaTableBalancePlan } from '../../../../src/lib/commander/tdaTableBalanceEngine';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../src/lib/commander/serviceRequestReroute';
 
 export const TDA_BALANCE_DIRECTOR_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'td'];
 
@@ -263,6 +264,37 @@ export default async function handler(req, res) {
         createdBy: staff.id || null,
       });
       printJobId = job?.id || null;
+    }
+
+    if (moved.length > 0 || (outcome.unseated && outcome.unseated.length > 0)) {
+      await rerouteOpenServiceRequestsOnSeatMove(sb, {
+        venueId: tournament.venue_id,
+        moves: [
+          ...moved.map((m) => {
+            const srcEntry = entryById.get(String(m.entry_id));
+            return {
+              fromTableNumber: m.from_table ?? srcEntry?.table_number ?? null,
+              fromSeatNumber: m.from_seat ?? srcEntry?.seat_number ?? null,
+              toTableNumber: m.to_table ?? m.table_number ?? null,
+              toSeatNumber: m.to_seat ?? m.seat_number ?? null,
+              playerId: srcEntry?.player_id || null,
+              playerName: m.player_name || srcEntry?.player_name || null,
+            };
+          }),
+          ...(outcome.unseated || []).map((u) => {
+            const srcEntry = entryById.get(String(u.entry_id));
+            return {
+              fromTableNumber: srcEntry?.table_number ?? null,
+              fromSeatNumber: srcEntry?.seat_number ?? null,
+              toTableNumber: null,
+              toSeatNumber: null,
+              playerId: srcEntry?.player_id || null,
+              playerName: u.player_name || srcEntry?.player_name || null,
+            };
+          }),
+        ],
+        reason: plan.type === 'table_break' ? 'tda_table_break' : 'tda_positional_balance',
+      });
     }
 
     // Broadcast real-time table sync to every affected table tablet & tournament display

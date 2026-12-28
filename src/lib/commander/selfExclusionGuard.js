@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Player Self-Exclusion & Responsible Gaming Guardrail
  *
@@ -26,10 +27,18 @@ const EXCLUSION_SELECT_WITH_MEMBER =
 const EXCLUSION_SELECT_LEGACY =
   'id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at';
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 function escapeLikeExact(value) {
   return String(value ?? '').replace(/[%_\\]/g, (c) => '\\' + c);
 }
 
+/**
+ * @param {unknown} rawPhone
+ * @returns {Array<string>}
+ */
 export function buildPhoneLookupVariants(rawPhone) {
   const trimmed = String(rawPhone ?? '').trim();
   if (!trimmed) return [];
@@ -39,6 +48,7 @@ export function buildPhoneLookupVariants(rawPhone) {
     variants.add(digits);
     variants.add(`+${digits}`);
   }
+  /** @param {string} ten */
   const addTenDigitVariants = (ten) => {
     const a = ten.slice(0, 3);
     const b = ten.slice(3, 6);
@@ -63,19 +73,32 @@ export function buildPhoneLookupVariants(rawPhone) {
   return Array.from(variants);
 }
 
+/**
+ * @param {{ exclusionType?: string | null, expiresAt?: string | null }} [options]
+ * @returns {string}
+ */
 export function buildSelfExclusionNoteTag({ exclusionType = 'cooling_off', expiresAt = null } = {}) {
   const safeType = String(exclusionType || 'cooling_off').replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
   const safeUntil = expiresAt ? String(expiresAt).trim() : 'permanent';
   return `[SELF_EXCLUSION:type=${safeType};until=${safeUntil}]`;
 }
 
+/**
+ * @param {unknown} notes
+ * @returns {string}
+ */
 export function stripSelfExclusionNoteTag(notes) {
   return String(notes || '').replace(NOTE_EXCLUSION_RE, '').replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * @param {unknown} notes
+ * @returns {{ exclusion_type: string, expires_at: string | null } | null}
+ */
 export function parseSelfExclusionNoteTag(notes) {
   const match = String(notes || '').match(NOTE_EXCLUSION_RE);
   if (!match) return null;
+  /** @type {Record<string, string>} */
   const parts = {};
   for (const seg of match[1].split(';')) {
     const idx = seg.indexOf('=');
@@ -98,6 +121,11 @@ export function parseSelfExclusionNoteTag(notes) {
  * enforced in every room, QA 2026-12-07). With no room to check against the
  * row is treated as applying, so callers that pass no venue stay fail-closed.
  */
+/**
+ * @param {Record<string, any> | null | undefined} row
+ * @param {number | string | null | undefined} venueId
+ * @returns {boolean}
+ */
 export function exclusionAppliesToVenue(row, venueId) {
   if (!row) return false;
   if (GLOBAL_EXCLUSION_SCOPES.has(String(row.scope || '').trim().toLowerCase())) return true;
@@ -108,6 +136,8 @@ export function exclusionAppliesToVenue(row, venueId) {
 
 /**
  * Pure evaluator for `[SELF_EXCLUSION:...]` note tags on a member record.
+ * @param {Record<string, any> | null | undefined} member
+ * @param {number} [nowMs]
  */
 export function evaluateMemberSelfExclusionNotes(member, nowMs = Date.now()) {
   if (!member || typeof member !== 'object') {
@@ -133,6 +163,7 @@ export function evaluateMemberSelfExclusionNotes(member, nowMs = Date.now()) {
 
 /**
  * Pure evaluator for a `commander_members` row and/or `commander_self_exclusions` row.
+ * @param {{ member?: Record<string, any> | null, exclusionRow?: Record<string, any> | null, nowMs?: number }} [params]
  */
 export function evaluateMemberExclusionRecord({ member = null, exclusionRow = null, nowMs = Date.now() } = {}) {
   if (exclusionRow && !exclusionRow.lifted_at) {
@@ -189,14 +220,23 @@ export function evaluateMemberExclusionRecord({ member = null, exclusionRow = nu
  */
 export const EXCLUSION_CHECK_UNAVAILABLE_MESSAGE = 'Could Not Verify Responsible Gaming Status, Please Try Again';
 
+/**
+ * @param {any} supabase
+ * @param {string} column
+ * @param {Array<string>} ids
+ * @param {{ allowMissingColumn?: boolean }} [options]
+ * @returns {Promise<{ rows: Array<Record<string, any>>, error: any }>}
+ */
 async function querySelfExclusionsByColumn(supabase, column, ids, { allowMissingColumn = false } = {}) {
   if (!ids || ids.length === 0) return { rows: [], error: null };
 
+  /** @param {string} selectCols */
   const runForBatch = async (selectCols) => {
     const base = supabase
       .from('commander_self_exclusions')
       .select(selectCols);
     if (ids.length === 1 || typeof base?.in !== 'function') {
+      /** @type {Array<Record<string, any>>} */
       const collected = [];
       for (const id of ids) {
         const { data, error } = await supabase
@@ -227,6 +267,12 @@ async function querySelfExclusionsByColumn(supabase, column, ids, { allowMissing
   return { rows: Array.isArray(res.data) ? res.data : [], error: res.error || null };
 }
 
+/**
+ * @param {any} supabase
+ * @param {Array<string>} ids
+ * @param {number | string | null | undefined} venueId
+ * @param {number} nowMs
+ */
 async function querySelfExclusionsByIds(supabase, ids, venueId, nowMs) {
   let unavailable = false;
   if (!ids || ids.length === 0) return { verdict: null, unavailable: false };
@@ -259,12 +305,20 @@ async function querySelfExclusionsByIds(supabase, ids, venueId, nowMs) {
   return { verdict: null, unavailable };
 }
 
+/**
+ * @param {any} supabase
+ * @param {number | string | null | undefined} venueId
+ * @param {(q: any) => any} applyFilter
+ * @param {{ allowMissingUserIdColumn?: boolean, scopeToVenue?: boolean, limit?: number }} [options]
+ * @returns {Promise<{ rows: Array<Record<string, any>>, error: any }>}
+ */
 async function runMemberLookup(
   supabase,
   venueId,
   applyFilter,
   { allowMissingUserIdColumn = false, scopeToVenue = true, limit = 10 } = {}
 ) {
+  /** @param {string} selectCols */
   const exec = async (selectCols) => {
     let q = supabase.from('commander_members').select(selectCols);
     if (scopeToVenue && venueId !== null && venueId !== undefined && venueId !== '') {
@@ -286,6 +340,16 @@ async function runMemberLookup(
   return { rows: Array.isArray(res.data) ? res.data : [], error: res.error || null };
 }
 
+/**
+ * @param {any} supabase
+ * @param {{
+ *   venueId?: number | string | null,
+ *   playerId?: string | number | null,
+ *   memberId?: string | number | null,
+ *   playerPhone?: string | null,
+ *   playerEmail?: string | null,
+ * }} [params]
+ */
 export async function checkPlayerSelfExclusion(
   supabase,
   { venueId = null, playerId = null, memberId = null, playerPhone = null, playerEmail = null } = {}
@@ -415,7 +479,8 @@ export async function checkPlayerSelfExclusion(
       if (followRes.unavailable) unavailable = true;
     }
   } catch (err) {
-    console.warn('[selfExclusionGuard] Guard evaluation warning:', err?.message || err);
+    const errObj = /** @type {any} */ (err);
+    console.warn('[selfExclusionGuard] Guard evaluation warning:', errObj?.message || errObj);
     unavailable = true;
   }
 
@@ -430,6 +495,11 @@ export async function checkPlayerSelfExclusion(
  * paginates via `readAllPages` (never truncated at 500/1,000), collects BOTH `player_id` and `member_id`,
  * and FAILS CLOSED (throws) on database errors or truncation so callers never silently treat an outage
  * as "nobody excluded".
+ */
+/**
+ * @param {any} supabase
+ * @param {number | string | null | undefined} venueId
+ * @returns {Promise<Array<string>>}
  */
 export async function getExcludedPlayerIdsForVenue(supabase, venueId) {
   if (!supabase || venueId === null || venueId === undefined || venueId === '') return [];
@@ -450,7 +520,8 @@ export async function getExcludedPlayerIdsForVenue(supabase, venueId) {
       { maxRows: 50000 }
     );
   } catch (err) {
-    if (String(err?.code || '') === '42703') {
+    const errObj = /** @type {any} */ (err);
+    if (String(errObj?.code || '') === '42703') {
       pageResult = await readAllPages(
         () => supabase
           .from('commander_self_exclusions')
@@ -480,6 +551,10 @@ export async function getExcludedPlayerIdsForVenue(supabase, venueId) {
   return Array.from(excludedIds);
 }
 
+/**
+ * @param {Array<string | number>} [playerIds]
+ * @param {Array<string | number>} [excludedPlayerIds]
+ */
 export function filterExcludedPlayerIds(playerIds = [], excludedPlayerIds = []) {
   const excludedSet = new Set((excludedPlayerIds || []).map((id) => String(id)));
   const allowed = [];

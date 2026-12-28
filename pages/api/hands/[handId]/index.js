@@ -9,6 +9,10 @@ import { verifyStaffSession, guardUser } from '../../../../src/lib/commander/aut
 import { hasRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import {
+  isRfidHandEmbargoCleared,
+  extractEmbargoClearedShowdownCards,
+} from '../../../../src/lib/commander/rfidHandEmbargo';
 
 let _supabase = null;
 function getSupabase() {
@@ -328,6 +332,18 @@ export default async function handler(req, res) {
         });
       }
 
+      // P6-17: Block player access to RFID stream hands until broadcast delay embargo clears
+      const nowMs = Date.now();
+      if (!access.isSupervisor && !isRfidHandEmbargoCleared(hand, nowMs)) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'RFID_EMBARGO_ACTIVE',
+            message: 'RFID Stream Hand Is Under Broadcast Delay Embargo',
+          },
+        });
+      }
+
       const viewHand = access.isSupervisor
         ? hand
         : scrubHandForPlayer(hand, access.callerSeats);
@@ -366,6 +382,10 @@ export default async function handler(req, res) {
       const profit = null;
       const winningHand = winners[0]?.hand_name || null;
 
+      const showdownCards = hand.rfid_captured === true
+        ? extractEmbargoClearedShowdownCards(hand, nowMs)
+        : [];
+
       const formattedHand = {
         id: viewHand.id,
         hand_number: viewHand.hand_number,
@@ -374,6 +394,8 @@ export default async function handler(req, res) {
         player_seat: playerSeat,
         player_cards: playerCards,
         shown_cards: viewHand.player_cards || {},
+        showdown_cards: showdownCards,
+        has_showdown_cards: showdownCards.length > 0,
         board: viewHand.board || [],
         pot_size: viewHand.pot_size || 0,
         profit: profit,
@@ -382,6 +404,7 @@ export default async function handler(req, res) {
         actions_by_street: actionsByStreet,
         winners,
         rfid_captured: viewHand.rfid_captured,
+        embargo_cleared: true,
         created_at: viewHand.created_at
       };
 

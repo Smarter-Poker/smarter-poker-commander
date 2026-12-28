@@ -14,6 +14,7 @@ import {
 } from '../../../../src/lib/commander/pushNotifications';
 import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 import { checkAndExecuteAutoBreak } from '../../../../src/lib/commander/tournamentAutoBreak';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../src/lib/commander/serviceRequestReroute';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../../src/lib/commander/audit';
@@ -580,6 +581,21 @@ export default async function handler(req, res) {
         .maybeSingle();
 
       if (updateError) throw updateError;
+
+      if (entry.table_number != null) {
+        await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+          venueId: tournament.venue_id,
+          moves: [{
+            fromTableNumber: entry.table_number,
+            fromSeatNumber: entry.seat_number ?? null,
+            toTableNumber: null,
+            toSeatNumber: null,
+            playerId: entry.player_id || null,
+            playerName: entry.player_name || null,
+          }],
+          reason: 'tournament_elimination',
+        });
+      }
 
       if (!eliminated) {
         // The elimination itself succeeded (the RPC returned a row), so this is

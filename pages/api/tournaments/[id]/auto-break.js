@@ -32,6 +32,7 @@ import { matchEntrySnapshot } from '../../../../src/lib/commander/tournamentTick
 import { seatMovePatch } from '../../../../src/lib/commander/seatMovePatch';
 import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 import { runInBatches } from '../../../../src/lib/commander/batchAsync';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../src/lib/commander/serviceRequestReroute';
 
 let _supabase = null;
 function getSupabase() {
@@ -592,6 +593,21 @@ async function handleExecute(req, res, tournament, staff) {
       });
       errors.push({ table_number: break_table, error: releaseError.message });
     }
+  }
+
+  if (moved.length > 0) {
+    await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+      venueId: tournament.venue_id,
+      moves: moved.map((a) => ({
+        fromTableNumber: a.from_table,
+        fromSeatNumber: a.from_seat,
+        toTableNumber: a.to_table,
+        toSeatNumber: a.to_seat,
+        playerId: liveById.get(a.entry_id)?.player_id || null,
+        playerName: a.player_name || null,
+      })),
+      reason: 'tournament_auto_break_manual',
+    });
   }
 
   notifySeatTables({

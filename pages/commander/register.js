@@ -830,7 +830,7 @@ export default function RegisterPage() {
 
   if (!preCheckDone) {
     return (
-      <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+      <main className="min-h-screen bg-[#040D18] flex items-center justify-center">
         <Head>
           <title>{headerTitle}</title>
           <meta name="robots" content="noindex" />
@@ -839,12 +839,12 @@ export default function RegisterPage() {
           <div className="w-12 h-12 border-4 border-[#445E77] border-t-[#1054AE] rounded-full animate-spin mx-auto mb-4" />
           <p className="text-[#9FB3C8] text-sm">Checking Your Commander Access...</p>
         </div>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#040D18] font-sans">
+    <main className="min-h-screen bg-[#040D18] font-sans">
       <Head>
         <title>{headerTitle}</title>
         <meta name="description" content="Club Commander Poker Room Management Tool." />
@@ -2003,6 +2003,6 @@ export default function RegisterPage() {
           </div>
         </div>
       )}
-    </div>
+    </main>
   );
 }

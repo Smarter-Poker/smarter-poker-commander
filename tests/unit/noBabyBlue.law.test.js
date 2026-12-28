@@ -47,19 +47,29 @@ function hasCyanOrBabyBlueHex(line) {
   return false;
 }
 
+// public/ holds hand-written static assets the browser loads as-is (the
+// service worker's offline page, boot scripts, the TV failover page). They are
+// scanned too (2026-12-28, Phase 6 P6-03: public/sw.js carried #1981EC in its
+// offline page). Vendor-copied OCR/barcode bundles (tesseract, zxing, wasm) are
+// third-party build output copied at prebuild and are not ours to recolour.
+const PUBLIC_SKIP_DIRS = new Set(['public/tesseract', 'public/zxing']);
+const PUBLIC_EXT = /\.(jsx?|mjs|css|html|svg)$/;
+
 const SKIP_FILES = new Set([
   'src/components/commander/shared/approvedHeaderSkin.js',
   'src/components/commander/shared/ApprovedWorldHubHeader.jsx',
   'styles/approved-global-header.css',
 ]);
 
-function scan(dir, out = []) {
+function scan(dir, out = [], ext = /\.(jsx?|tsx?|css|mjs)$/) {
   for (const name of readdirSync(join(ROOT, dir))) {
     if (name === 'node_modules' || name === '.next' || name === '.git') continue;
     const rel = join(dir, name);
     const full = join(ROOT, rel);
-    if (statSync(full).isDirectory()) scan(rel, out);
-    else if (/\.(jsx?|tsx?|css|mjs)$/.test(name) && !SKIP_FILES.has(rel)) {
+    if (statSync(full).isDirectory()) {
+      if (PUBLIC_SKIP_DIRS.has(rel) || /wasm/i.test(name)) continue;
+      scan(rel, out, ext);
+    } else if (ext.test(name) && !/\.wasm/i.test(name) && !SKIP_FILES.has(rel)) {
       readFileSync(full, 'utf8').split('\n').forEach((line, idx) => {
         if (/cmd-approved-header|cmd-clubbuttons|approved-global-header|sp-header-/.test(line)) return;
         if (rel === 'vendor/commander-shared/src/components/commander/shared/CommanderLayout.jsx' && /outline:\s*3px solid #20a9ff/i.test(line)) return;
@@ -72,13 +82,30 @@ function scan(dir, out = []) {
 }
 
 describe('no unauthorized baby blue in Club Commander', () => {
-  it('pages/, src/, styles/, and vendor/commander-shared/src/ contain zero baby blues', () => {
+  it('pages/, src/, styles/, public/ and vendor/commander-shared/src/ contain zero baby blues', () => {
     const hits = [
       ...scan('pages'),
       ...scan('src'),
       ...scan('styles'),
+      ...scan('public', [], PUBLIC_EXT),
       ...scan('vendor/commander-shared/src'),
     ];
     expect(hits, `Unauthorized baby blue remaining:\n${hits.slice(0, 30).join('\n')}`).toEqual([]);
+  });
+
+  it('the public/ scan covers the service worker and static pages (not silently skipped)', () => {
+    const seen = [];
+    const walk = (dir) => {
+      for (const name of readdirSync(join(ROOT, dir))) {
+        const rel = join(dir, name);
+        if (statSync(join(ROOT, rel)).isDirectory()) {
+          if (!PUBLIC_SKIP_DIRS.has(rel) && !/wasm/i.test(name)) walk(rel);
+        } else if (PUBLIC_EXT.test(name)) seen.push(rel);
+      }
+    };
+    walk('public');
+    expect(seen).toContain(join('public', 'sw.js'));
+    expect(seen).toContain(join('public', 'tv-failover.html'));
+    expect(seen).toContain(join('public', 'images', 'tablet-designs', 'arena-command-table.svg'));
   });
 });

@@ -7,6 +7,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { isRfidHandEmbargoCleared } from '../../../src/lib/commander/rfidHandEmbargo';
 
 let _supabase = null;
 function getSupabase() {
@@ -96,27 +97,34 @@ export default async function handler(req, res) {
         throw error;
       }
 
-      // Get hand counts for each game
+      // Get hand counts for each game (excluding un-elapsed RFID embargoed hands)
       const gameIds = sessions?.map(s => s.id) || [];
+      const rfidOnly = String(req.query?.source || '').trim().toLowerCase() === 'rfid';
 
       const { data: handCounts, error: handCountsErr } = await getSupabase()
         .from('commander_hand_history')
-        .select('game_id')
+        .select('game_id, rfid_captured, player_cards')
         .in('game_id', gameIds)
-        .limit(100);
+        .limit(500);
       if (handCountsErr) {
         console.error('[hands/sessions] hand counts query error:', handCountsErr.message || handCountsErr);
         throw handCountsErr;
       }
 
+      const nowMs = Date.now();
       const countMap = {};
+      const rfidCountMap = {};
       handCounts?.forEach(h => {
+        if (!isRfidHandEmbargoCleared(h, nowMs)) return;
         countMap[h.game_id] = (countMap[h.game_id] || 0) + 1;
+        if (h.rfid_captured === true) {
+          rfidCountMap[h.game_id] = (rfidCountMap[h.game_id] || 0) + 1;
+        }
       });
 
       // Format response
       const formattedSessions = sessions
-        ?.filter(s => countMap[s.id] > 0)
+        ?.filter(s => (rfidOnly ? (rfidCountMap[s.id] || 0) > 0 : (countMap[s.id] || 0) > 0))
         .map(session => {
           const duration = session.ended_at && session.started_at
             ? Math.round((new Date(session.ended_at) - new Date(session.started_at)) / 3600000)
@@ -127,7 +135,9 @@ export default async function handler(req, res) {
             game_id: session.id,
             venue_name: session.commander_tables?.poker_venues?.name || 'Unknown Venue',
             game_type: `${session.stakes || ''} ${session.game_type || 'NLH'}`.trim(),
-            hands_played: countMap[session.id] || 0,
+            hands_played: rfidOnly ? (rfidCountMap[session.id] || 0) : (countMap[session.id] || 0),
+            rfid_hands_count: rfidCountMap[session.id] || 0,
+            has_rfid_stream: (rfidCountMap[session.id] || 0) > 0,
             profit: 0, // Would need session tracking for actual profit
             duration_hours: duration,
             date: session.started_at

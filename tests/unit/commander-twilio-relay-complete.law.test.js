@@ -13,14 +13,18 @@
  *   6. System info SMS health check (`pages/api/system-info.js`)
  *   7. Go-Live readiness `texts` check (`pages/api/readiness.js`)
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { harness, call, installPinLimiter, staffHeader, staffRow } from './helpers/w2cHarness';
 import { createRelayStub, RELAY_URL } from './helpers/smsRelayStub';
 
-const relay = createRelayStub();
-const fetchSpy = vi.fn(relay.fetch);
+// A fresh relay stub and fetch spy per test (Phase 6 P6-02). One module-level
+// stub was shared by every test, so a request still in flight from an earlier
+// test (one that had timed out while cold-importing its route) landed in the
+// next test's relay after its reset: settings test_sms then read sid SM2.
+let relay;
+let fetchSpy;
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -45,10 +49,24 @@ function stubRelayOnlyEnv() {
   vi.stubEnv('COMMANDER_SMS_RELAY_URL', RELAY_URL);
 }
 
+// Every module under test is imported once here, never inside a test body:
+// cold transforms of the broadcast and settings routes took 15-40 s under
+// load and blew the per-test timeout. The hook has its own explicit timeout.
+const MODULE_IMPORT_TIMEOUT_MS = 180_000;
+const mod = {};
+beforeAll(async () => {
+  mod.waitlistCallDelivery = await import('../../src/lib/commander/waitlistCallDelivery');
+  mod.floorCallAlerts = await import('../../src/lib/commander/floorCallAlerts');
+  mod.freerollDelivery = await import('../../src/lib/commander/freerollDelivery');
+  mod.broadcast = (await import('../../pages/api/schedule/broadcast')).default;
+  mod.settings = (await import('../../pages/api/settings')).default;
+  mod.systemInfo = (await import('../../pages/api/system-info')).default;
+  mod.readiness = (await import('../../pages/api/readiness')).default;
+}, MODULE_IMPORT_TIMEOUT_MS);
+
 beforeEach(() => {
-  relay.reset();
-  fetchSpy.mockClear();
-  fetchSpy.mockImplementation(relay.fetch);
+  relay = createRelayStub();
+  fetchSpy = vi.fn(relay.fetch);
   vi.stubGlobal('fetch', fetchSpy);
   stubRelayOnlyEnv();
   harness.reset({
@@ -83,7 +101,7 @@ afterEach(() => {
 
 describe('LAW: all Club Commander SMS paths work via World Hub signed Twilio relay', () => {
   it('seat calls send via relay and persist message_sid, and lost relay responses stay unknown', async () => {
-    const { recordSeatSms } = await import('../../src/lib/commander/waitlistCallDelivery');
+    const { recordSeatSms } = mod.waitlistCallDelivery;
     const entry = {
       id: 'wl-relay-1',
       venue_id: 12,
@@ -108,13 +126,13 @@ describe('LAW: all Club Commander SMS paths work via World Hub signed Twilio rel
   });
 
   it('floorCallAlerts recognizes relay configuration as Twilio SMS configured', async () => {
-    const { isTwilioSmsConfigured } = await import('../../src/lib/commander/floorCallAlerts');
+    const { isTwilioSmsConfigured } = mod.floorCallAlerts;
     expect(isTwilioSmsConfigured({ SUPABASE_JWT_SECRET: 'relay-test-secret' })).toBe(true);
     expect(isTwilioSmsConfigured({})).toBe(false);
   });
 
   it('freerollDelivery sends SMS through the World Hub relay when TWILIO_* vars are absent', async () => {
-    const { deliverFreerollNotifications } = await import('../../src/lib/commander/freerollDelivery');
+    const { deliverFreerollNotifications } = mod.freerollDelivery;
     const res = await deliverFreerollNotifications(
       harness.client(),
       [{
@@ -136,7 +154,7 @@ describe('LAW: all Club Commander SMS paths work via World Hub signed Twilio rel
   });
 
   it('schedule broadcast sends staff schedule SMS via the World Hub relay', async () => {
-    const { default: broadcast } = await import('../../pages/api/schedule/broadcast');
+    const broadcast = mod.broadcast;
     const res = await call(broadcast, {
       method: 'POST',
       headers: await staffHeader(MANAGER),
@@ -146,10 +164,10 @@ describe('LAW: all Club Commander SMS paths work via World Hub signed Twilio rel
     expect(res.body.data).toMatchObject({ notified_staff: 1, sent_sms: 1, failed: 0 });
     expect(relay.texts).toHaveLength(1);
     expect(relay.texts[0].to).toBe('+12025550108');
-  }, 30_000);
+  });
 
   it('settings GET reports twilio_configured=true and POST test_sms sends via relay', async () => {
-    const { default: settingsHandler } = await import('../../pages/api/settings');
+    const settingsHandler = mod.settings;
     const headers = await staffHeader(MANAGER);
     const getRes = await call(settingsHandler, { method: 'GET', headers });
     expect(getRes.statusCode).toBe(200);
@@ -163,11 +181,11 @@ describe('LAW: all Club Commander SMS paths work via World Hub signed Twilio rel
     expect(postRes.statusCode).toBe(200);
     expect(postRes.body.data).toMatchObject({ sid: 'SM1', to: '+12025550108' });
     expect(relay.texts).toHaveLength(1);
-  }, 30_000);
+  });
 
   it('system-info reports sms_provider healthy and readiness reports texts ok=true with relay config', async () => {
-    const { default: sysInfo } = await import('../../pages/api/system-info');
-    const { default: readiness } = await import('../../pages/api/readiness');
+    const sysInfo = mod.systemInfo;
+    const readiness = mod.readiness;
     const headers = await staffHeader(MANAGER);
 
     const sysRes = await call(sysInfo, { method: 'GET', headers });

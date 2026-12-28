@@ -77,6 +77,10 @@ const MustMoveChainPanel = dynamic(
   () => import('../../src/components/commander/floor/MustMoveChainPanel'),
   { ssr: false }
 );
+const TableBalanceAdvisorDrawer = dynamic(
+  () => import('../../src/components/commander/tables/TableBalanceAdvisorDrawer'),
+  { ssr: false }
+);
 
 const STATUS_CONFIG = {
   in_use: { color: '#F2F7FF', glow: '0 0 12px rgba(16, 84, 174,0.45)', label: 'Active' },
@@ -534,6 +538,7 @@ export default function FloorMap() {
   const [pendingFloorScan, setPendingFloorScan] = useState(null);
   const [conciergeOpen, setConciergeOpen] = useState(false);
   const [mustMoveOpen, setMustMoveOpen] = useState(false);
+  const [balanceAdvisorOpen, setBalanceAdvisorOpen] = useState(false);
 
   // Lazy-arm FloorQrSpotlightBar only on the first hardware scan so /commander/floor pays 0 chunk overhead on idle load
   useEffect(() => {
@@ -1337,6 +1342,18 @@ export default function FloorMap() {
                 {conciergeOpen ? 'Hide Requests' : 'Requests'}
               </SatinButton>
             )}
+            {venueId && !editMode && (
+              <SatinButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setBalanceAdvisorOpen(true)}
+                data-testid="floor-open-ai-table-balance"
+                className="min-h-[44px] px-3 text-xs font-semibold"
+              >
+                AI Table Balance
+              </SatinButton>
+            )}
             <SatinButton onClick={() => fetchAll()} style={btnStyle} aria-label="Refresh Floor Map">
               <RefreshCw size={15} color="#BDD0E2" />
             </SatinButton>
@@ -1601,6 +1618,20 @@ export default function FloorMap() {
               fetchAll();
             }}
             onError={(msg) => setToast({ type: 'error', text: msg })}
+          />
+        )}
+
+        {balanceAdvisorOpen && venueId && (
+          <TableBalanceAdvisorDrawer
+            open={balanceAdvisorOpen}
+            onClose={() => setBalanceAdvisorOpen(false)}
+            venueId={venueId}
+            onJumpToTable={(sug) => {
+              if (sug?.fromTable?.id) setSelectedTableId(sug.fromTable.id);
+            }}
+            onOpenSeatMove={(sug) => {
+              if (sug?.fromTable?.id) setSelectedTableId(sug.fromTable.id);
+            }}
           />
         )}
 

@@ -7,6 +7,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { broadcastDealerRotationSync } from '../../../../src/lib/commander/dealerRotationSync';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../src/lib/commander/serviceRequestReroute';
 
 const FEEDER_BREAK_UNAVAILABLE = 'Breaking A Feeder Into Its Main Game Is Not Ready Yet. Move The Players One At A Time.';
 
@@ -69,9 +70,11 @@ export default async function handler(req, res) {
     }
     if (body.order === 'feeder') plan.order = 'feeder';
     let committed = false;
+    let breakOutcome = null;
     const result = await floorTransaction(res, body.request_id, async p_key => {
       const answer = await getSupabase().rpc('commander_floor_break', { p_venue: staff.venue_id, p_key, p_plan: plan });
       committed = !answer?.error && !plan.dry_run;
+      if (committed) breakOutcome = answer?.data || null;
       // A database without the feeder order ignores it and plans an ordinary break. Its review is
       // refused here, so no hash of the wrong plan ever reaches the confirm step.
       if (plan.order === 'feeder' && plan.dry_run && !answer.error && answer.data?.order !== 'feeder') {
@@ -80,6 +83,35 @@ export default async function handler(req, res) {
       return answer;
     });
     if (committed) {
+      if (breakOutcome?.table_number) {
+        const breakMoves = [
+          ...(Array.isArray(breakOutcome.moves)
+            ? breakOutcome.moves.map((m) => ({
+                fromTableNumber: breakOutcome.table_number,
+                fromSeatNumber: m?.from_seat ?? null,
+                toTableNumber: m?.to_table ?? null,
+                toSeatNumber: m?.to_seat ?? null,
+                playerName: m?.player_name || null,
+              }))
+            : []),
+          ...(Array.isArray(breakOutcome.waitlist)
+            ? breakOutcome.waitlist.map((w) => ({
+                fromTableNumber: breakOutcome.table_number,
+                fromSeatNumber: w?.from_seat ?? null,
+                toTableNumber: null,
+                toSeatNumber: null,
+                playerName: w?.player_name || null,
+              }))
+            : []),
+        ];
+        if (breakMoves.length > 0) {
+          await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+            venueId: staff.venue_id,
+            moves: breakMoves,
+            reason: 'cash_table_break',
+          });
+        }
+      }
       await broadcastDealerRotationSync({ venueId: staff.venue_id, reason: 'table_broken' });
       await closeDepartedPlayerSessions(getSupabase(), { venueId: staff.venue_id, playerIds: seated.map((s) => s.player_id) });
     }

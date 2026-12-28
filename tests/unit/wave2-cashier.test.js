@@ -7,7 +7,7 @@
  *   - pages/commander/cashier.js
  *   - src/components/commander/cashier/*
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -296,6 +296,20 @@ describe('P1: Live Daily Cage Drawer Reconciliation calculation', () => {
 
 // ─── 2. API Handler Tests ───
 
+// The cashier route modules are imported once in beforeAll, never inside a
+// test body. Their cold transform took 15-40 s under load and blew the 5 s
+// per-test timeout of whichever test imported them first (Phase 6 P6-02). The
+// hook carries its own explicit timeout; the tests keep the default.
+const HANDLER_IMPORT_TIMEOUT_MS = 180_000;
+const modules = {};
+beforeAll(async () => {
+  modules.cashier = (await import('../../pages/api/cashier.js')).default;
+  modules.title31 = (await import('../../pages/api/cashier/title31.js')).default;
+  modules.receipt = (await import('../../pages/api/cashier/receipt.js')).default;
+  modules.sessionTotals = (await import('../../pages/api/cashier/session-totals.js')).default;
+  modules.cageReport = await import('../../src/lib/commander/cageReport.js');
+}, HANDLER_IMPORT_TIMEOUT_MS);
+
 describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic double-void guard', () => {
   beforeEach(() => {
     mockStaff = { id: 'staff-1', venue_id: 101, role: 'cashier', display_name: 'Alice' };
@@ -309,8 +323,8 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
   });
 
   it('expected_cash_drawer is the opening bank plus the net flow, as in every cage summary (2026-12-17)', async () => {
-    const { default: handler } = await import('../../pages/api/cashier.js');
-    const { buildCageZReport } = await import('../../src/lib/commander/cageReport.js');
+    const handler = modules.cashier;
+    const { buildCageZReport } = modules.cageReport;
     mockTxRows = [
       { id: '1', type: 'buy_in', amount: 400, payment_method: 'cash', voided_at: null },
       { id: '2', type: 'cash_out', amount: 150, payment_method: 'cash', voided_at: null },
@@ -334,7 +348,7 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
   });
 
   it('reads member-attributed receipts only with a valid identity, venue and staff role', async () => {
-    const { default: handler } = await import('../../pages/api/cashier.js');
+    const handler = modules.cashier;
     const member = '11111111-1111-4111-8111-111111111111';
     const readHistory = async (query) => {
       const res = makeRes();
@@ -359,7 +373,7 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
   });
 
   it('rejects cross-venue GET, POST, and PATCH with 403 and sets private, no-store', async () => {
-    const { default: handler } = await import('../../pages/api/cashier.js');
+    const handler = modules.cashier;
 
     // Cross-venue GET
     const resGet = makeRes();
@@ -386,7 +400,7 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
   });
 
   it('records chip_fill and table_credit as the database stores them, in one write', async () => {
-    const { default: handler } = await import('../../pages/api/cashier.js');
+    const handler = modules.cashier;
     mockSimulateCheckConstraint = true;
     // 2026-12-10: a chip fill above the room's dual custody threshold (500
     // when unset) needs a manager or owner, as the cashier screen always
@@ -420,7 +434,7 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
   });
 
   it('answers whether one press was recorded, by its own key and venue only (2026-12-18)', async () => {
-    const { default: handler } = await import('../../pages/api/cashier.js');
+    const handler = modules.cashier;
     mockSingleTxRow = { id: 'tx-9', type: 'cash_out', amount: 300 };
     const yes = makeRes();
     await handler({ method: 'GET', headers: {}, query: { venue_id: '101', attempt_key: 'cashier_attempt-0001' } }, yes);
@@ -435,7 +449,7 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
   });
 
   it('prevents double-voids (both already-voided and concurrent race condition)', async () => {
-    const { default: handler } = await import('../../pages/api/cashier.js');
+    const handler = modules.cashier;
 
     // Already voided
     mockSingleTxRow = { id: 'tx-1', venue_id: 101, voided_at: '2026-12-01T18:05:00Z', type: 'buy_in' };
@@ -461,8 +475,8 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
   });
 
   it('rejects malformed dates instead of returning an unbounded ledger', async () => {
-    const { default: handler } = await import('../../pages/api/cashier.js');
-    const { default: compliance } = await import('../../pages/api/cashier/title31.js');
+    const handler = modules.cashier;
+    const compliance = modules.title31;
     for (const date of ['bad-date', '2026-02-30', '2026-02-30T12:00:00Z']) {
       for (const route of [handler, compliance]) {
         const res = makeRes();
@@ -474,7 +488,7 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
   });
 
   it('resolves today on the server using the configured rollover', async () => {
-    const { default: handler } = await import('../../pages/api/cashier.js');
+    const handler = modules.cashier;
     mockRolloverHour = 4;
     mockLedgerBounds = [];
     vi.useFakeTimers();
@@ -488,7 +502,7 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
         ['gte', 'created_at', '2026-12-01T10:00:00.000Z'],
         ['lt', 'created_at', '2026-12-02T10:00:00.000Z'],
       ]);
-      const { default: compliance } = await import('../../pages/api/cashier/title31.js');
+      const compliance = modules.title31;
       const result = makeRes();
       await compliance({ method: 'GET', query: { venue_id: '101' } }, result);
       expect(result.statusCode).toBe(200);
@@ -502,8 +516,8 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
   });
 
   it('includes a transaction beyond the gateway row cap in both daily reports', async () => {
-    const { default: handler } = await import('../../pages/api/cashier.js');
-    const { default: compliance } = await import('../../pages/api/cashier/title31.js');
+    const handler = modules.cashier;
+    const compliance = modules.title31;
     mockTxRows = Array.from({ length: 1001 }, (_, i) => ({
       id: String(i).padStart(4, '0'), type: 'buy_in', player_name: 'Test Player',
       amount: i === 1000 ? 50 : 2, payment_method: 'cash', voided_at: null,
@@ -526,7 +540,7 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
   });
 
   it('returns enriched daily summary on GET', async () => {
-    const { default: handler } = await import('../../pages/api/cashier.js');
+    const handler = modules.cashier;
     mockTxRows = [
       { id: '1', type: 'buy_in', amount: 400, payment_method: 'cash', voided_at: null },
       { id: '2', type: 'cash_out', amount: 150, payment_method: 'cash', voided_at: null },
@@ -554,7 +568,7 @@ describe('pages/api/cashier/receipt.js: PIN-terminal compatible & venue-scoped',
   });
 
   it('works on PIN-only terminals (no Authorization header) and returns type-aware label', async () => {
-    const { default: handler } = await import('../../pages/api/cashier/receipt.js');
+    const handler = modules.receipt;
     mockSingleTxRow = {
       id: 'tx-time-1',
       venue_id: 101,
@@ -585,8 +599,8 @@ describe('pages/api/cashier/receipt.js: PIN-terminal compatible & venue-scoped',
       target_id: mockSingleTxRow.id,
       metadata: { enrollment: true, amount: 25, method: 'cash', amountCollected: 40, changeDue: 15, ip_address: 'redact' },
     }];
-    const { default: receipt } = await import('../../pages/api/cashier/receipt.js');
-    const { default: ledger } = await import('../../pages/api/cashier.js');
+    const receipt = modules.receipt;
+    const ledger = modules.cashier;
     const receiptRes = makeRes();
     await receipt({ method: 'GET', headers: {}, query: { transaction_id: mockSingleTxRow.id } }, receiptRes);
     expect(receiptRes.statusCode).toBe(200);
@@ -611,7 +625,7 @@ describe('pages/api/cashier/receipt.js: PIN-terminal compatible & venue-scoped',
   });
 
   it('leaves tender and change absent on a historical receipt without a matching audit event', async () => {
-    const { default: handler } = await import('../../pages/api/cashier/receipt.js');
+    const handler = modules.receipt;
     mockSingleTxRow = { id: 'legacy-membership', venue_id: 101, type: 'membership', amount: 25, payment_method: 'cash' };
     mockTenderAuditRows = [{
       target_id: mockSingleTxRow.id,
@@ -625,7 +639,7 @@ describe('pages/api/cashier/receipt.js: PIN-terminal compatible & venue-scoped',
   });
 
   it('blocks cross-venue transaction receipt access with 403', async () => {
-    const { default: handler } = await import('../../pages/api/cashier/receipt.js');
+    const handler = modules.receipt;
     mockSingleTxRow = { id: 'tx-other', venue_id: 999, type: 'buy_in', amount: 100 };
     const res = makeRes();
     await handler({ method: 'GET', headers: {}, query: { transaction_id: 'tx-other' } }, res);
@@ -643,7 +657,7 @@ describe('pages/api/cashier/session-totals.js: PIN-terminal compatible, venue-sc
   });
 
   it('excludes voided transactions and chip fills from session totals on PIN terminals', async () => {
-    const { default: handler } = await import('../../pages/api/cashier/session-totals.js');
+    const handler = modules.sessionTotals;
     mockTxRows = [
       { type: 'buy_in', amount: 300, voided_at: null },
       { type: 'buy_in', amount: 200, voided_at: '2026-12-01T18:15:00Z' },
@@ -659,7 +673,7 @@ describe('pages/api/cashier/session-totals.js: PIN-terminal compatible, venue-sc
   });
 
   it('counts later transactions for both a session and its table', async () => {
-    const { default: handler } = await import('../../pages/api/cashier/session-totals.js');
+    const handler = modules.sessionTotals;
     mockActiveSessions = [{ id: 'sess-1', player_name: 'Test Player' }];
     mockTxRows = Array.from({ length: 501 }, (_, i) => ({
       id: String(i), session_id: 'sess-1', type: 'buy_in', amount: 20, voided_at: null,
@@ -673,7 +687,7 @@ describe('pages/api/cashier/session-totals.js: PIN-terminal compatible, venue-sc
   });
 
   it('rejects cross-venue session_id and table_number queries with 403', async () => {
-    const { default: handler } = await import('../../pages/api/cashier/session-totals.js');
+    const handler = modules.sessionTotals;
 
     mockSessionRow = { id: 'sess-foreign', venue_id: 999 };
     const resSess = makeRes();

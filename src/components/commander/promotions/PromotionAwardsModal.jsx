@@ -5,8 +5,9 @@
  */
 import { useEffect } from 'react';
 import {
-  AlertTriangle, Award, Ban, Camera, DollarSign, Loader2, Plus, Printer, ShieldCheck, User, X,
+  AlertTriangle, Award, Ban, Camera, DollarSign, Loader2, Plus, Printer, ShieldCheck, User, Video, X,
 } from 'lucide-react';
+import { buildNvrClipJumpUrl } from '../../../lib/commander/surveillanceBookmark';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getVenueId } from '../../../lib/commander/clientAuth';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
@@ -41,6 +42,8 @@ export default function PromotionAwardsModal({
   onCreateAward,
   onAwardAction,
   onPreviewPhoto,
+  nvrCameraMap = null,
+  renderPromoCameraLink = null,
 }) {
   useEffect(() => {
     if (!open || !selectedPromoForAwards || !canRecordAward) return undefined;
@@ -290,6 +293,33 @@ export default function PromotionAwardsModal({
                       {award.created_at ? new Date(award.created_at).toLocaleDateString() : ''}
                     </span>
                   </div>
+                  {(() => {
+                    if (renderPromoCameraLink) {
+                      const el = renderPromoCameraLink(award, 'award-nvr-camera-link');
+                      return el ? <div className="flex justify-end">{el}</div> : null;
+                    }
+                    const descTable = `${award.prize_description || ''} ${award.notes || ''}`.match(/\b(?:Table|T)\s*#?\s*(\d{1,3})\b/i);
+                    const tbl = award.table_number ?? award.game_details?.table_number ?? award.metadata?.table_number ?? (descTable?.[1] || null);
+                    const evtUtc = award.paid_at || award.created_at || null;
+                    const clipUrl = tbl && evtUtc
+                      ? buildNvrClipJumpUrl(nvrCameraMap || {}, { tableNumber: tbl, eventUtc: evtUtc, preRollSeconds: 30 })
+                      : null;
+                    if (!clipUrl) return null;
+                    return (
+                      <div className="flex justify-end">
+                        <a
+                          href={clipUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="award-nvr-camera-link"
+                          className="min-h-[44px] px-3 py-2 rounded-lg bg-[#102238] border border-[#0C55C0] hover:bg-[#1054AE]/25 text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5"
+                        >
+                          <Video className="w-3.5 h-3.5" aria-hidden="true" />
+                          Open Camera (T-30s)
+                        </a>
+                      </div>
+                    );
+                  })()}
 
                   {award.status === 'paid' && (
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#2A4560] flex-wrap">

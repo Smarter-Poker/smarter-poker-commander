@@ -86,6 +86,8 @@ const PrinterHealthBanner = dynamic(() => import('../../src/components/commander
 const MarkerCashoutInterceptBanner = dynamic(() => import('../../src/components/commander/cashier/MarkerCashoutInterceptBanner'), { ssr: false, loading: () => null });
 const BlindShiftCountModal = dynamic(() => import('../../src/components/commander/cashier/BlindShiftCountModal'), { ssr: false, loading: () => null });
 const OfflineDeskOutboxBanner = dynamic(() => import('../../src/components/commander/shared/OfflineDeskOutboxBanner'), { ssr: false, loading: () => null });
+const DisputeEvidenceExportButton = dynamic(() => import('../../src/components/commander/cashier/DisputeEvidenceExportButton'), { ssr: false });
+const DisputeEvidencePacketModal = dynamic(() => import('../../src/components/commander/cashier/DisputeEvidencePacketModal'), { ssr: false });
 
 const QUICK_AMOUNTS = [50, 100, 200, 300, 500, 1000];
 
@@ -201,6 +203,7 @@ export default function Cashier() {
   const [dualCustodyRequired, setDualCustodyRequired] = useState(false);
   const [printCardInitialPlayer, setPrintCardInitialPlayer] = useState(null);
   const [receiptPreviewTx, setReceiptPreviewTx] = useState(null);
+  const [disputePacketTx, setDisputePacketTx] = useState(null);
   const [buyInAmount, setBuyInAmount] = useState('');
   const [payMethod, setPayMethod] = useState('cash');
   const [splitTender, setSplitTender] = useState(null);
@@ -987,11 +990,12 @@ export default function Cashier() {
               )}
               {showBlindShiftCount && <BlindShiftCountModal venueId={venueId} drawerOverview={drawerOverview} onClose={() => setShowBlindShiftCount(false)} onNotify={setMessage} onSubmitted={fetchData} />}
               {showLog && (
-                <CashierTransactionLogPanel
-                  venueId={venueId} businessDate={businessDate} transactions={transactions} totalCount={transactionTotal}
-                  onLoadMore={loadMoreTransactions} loadingMore={loadingMoreTransactions} formatCurrency={formatCurrency}
-                  onPreviewReceipt={setReceiptPreviewTx} onVoidTransaction={voidTransaction}
-                />
+                <>
+                  {venueId && !practiceMode && <div className="mx-2 mt-2 flex justify-end"><DisputeEvidenceExportButton venueId={venueId} transactionId={transactions[0]?.id || ''} /></div>}
+                  <CashierTransactionLogPanel venueId={venueId} businessDate={businessDate} transactions={transactions} totalCount={transactionTotal}
+                    onLoadMore={loadMoreTransactions} loadingMore={loadingMoreTransactions} formatCurrency={formatCurrency}
+                    onPreviewReceipt={setReceiptPreviewTx} onVoidTransaction={voidTransaction} onExportDisputePacket={!practiceMode ? (tx) => setDisputePacketTx(tx) : undefined} />
+                </>
               )}
             </CashierMoreTools>
           </div>
@@ -1083,6 +1087,8 @@ export default function Cashier() {
             onClose={() => setReceiptPreviewTx(null)}
             onPrintBlocked={() => setMessage({ type: 'error', text: 'Check Print Station Before Reprinting' })} />
         )}
+
+        {disputePacketTx && <DisputeEvidencePacketModal open={Boolean(disputePacketTx)} onClose={() => setDisputePacketTx(null)} venueId={venueId} initialTransactionId={disputePacketTx.id || ''} />}
 
         {showPrintCard && (
           <PrintMemberCardModal showClubFeatures={showClubFeatures} venueId={venueId} venueName={venueName}
