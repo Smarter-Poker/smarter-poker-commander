@@ -152,7 +152,7 @@ const {
   eliminateTournamentPlayer,
   resetTrainingSimulator,
 } = await import('../../src/lib/commander/trainingSimulator.js');
-const { default: TrainingSimulatorPage } = await import('../../pages/commander/training-simulator.js');
+const { default: TrainingSimulatorPage } = await import('../../src/components/commander/TrainingSimulatorView.jsx');
 
 const origEnv = {
   ACCOUNTING_TOKEN_KEY: process.env.ACCOUNTING_TOKEN_KEY,
