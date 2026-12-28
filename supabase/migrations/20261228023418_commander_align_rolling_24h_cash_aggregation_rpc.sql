@@ -1,3 +1,4 @@
+-- @live-proof: SELECT public.commander_release_rpc_ready('{"commander_rolling_24h_cash_aggregation":["p_venue_id","p_patron_key","p_additional_cents"]}'::jsonb) = true;
 BEGIN;
 SET LOCAL lock_timeout = '4s';
 SET LOCAL statement_timeout = '10s';
@@ -51,7 +52,7 @@ BEGIN
       AND voided_at IS NULL
       AND created_at >= v_since
       AND lower(COALESCE(payment_method, 'cash')) IN ('cash', 'currency', 'bills')
-      AND position('[member:' || v_member_id || ']' IN lower(COALESCE(notes, ''))) > 0;
+      AND position(chr(91) || 'member:' || v_member_id || chr(93) IN lower(COALESCE(notes, ''))) > 0;
   ELSIF v_name_key IS NOT NULL THEN
     SELECT
       COALESCE(SUM(CASE WHEN lower(COALESCE(type, '')) IN ('buy_in', 'buyin', 'chip_purchase', 'deposit', 'marker_payment', 'time_purchase') THEN COALESCE(amount, 0) ELSE 0 END), 0),
@@ -63,7 +64,7 @@ BEGIN
       AND voided_at IS NULL
       AND created_at >= v_since
       AND lower(COALESCE(payment_method, 'cash')) IN ('cash', 'currency', 'bills')
-      AND lower(COALESCE(notes, '')) !~ '\[member:[0-9a-f-]{36}\]'
+      AND position(chr(91) || 'member:' IN lower(COALESCE(notes, ''))) = 0
       AND lower(regexp_replace(btrim(COALESCE(player_name, '')), '\s+', ' ', 'g')) = v_name_key;
   END IF;
 
