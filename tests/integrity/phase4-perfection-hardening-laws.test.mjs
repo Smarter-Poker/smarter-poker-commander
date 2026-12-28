@@ -130,7 +130,7 @@ test('LAW-RC29: tsconfig.strict.json enforces checkJs:true on >=14 production mo
 
 test('LAW-RC30: Open marker cash-out intercept, blind dual-cashier shift counts, unified cash+tournament+W-2G statement (zero TIN leak), toke payroll sync, Express QR redeem, and offline desk/cage outbox stay enforced', () => {
   assert.equal(exists('src/lib/commander/cashier/markerCashoutIntercept.js'), true);
-  assert.match(read('pages/api/cashier/index.js'), /OPEN_MARKER_INTERCEPT|markerCashoutIntercept/);
+  assert.match(read('pages/api/cashier.js'), /OPEN_MARKER_INTERCEPT|markerCashoutIntercept/);
 
   assert.equal(exists('pages/api/cashier/blind-shift-count.js'), true);
   const blindSrc = read('pages/api/cashier/blind-shift-count.js');
