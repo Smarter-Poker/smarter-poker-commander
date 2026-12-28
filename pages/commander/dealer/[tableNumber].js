@@ -22,22 +22,23 @@ import { sameCashSitting } from '../../../src/lib/commander/tabletPlayerIdentity
 import { saveCashChipCount } from '../../../src/lib/commander/saveCashChipCount';
 import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
 import { tabletTournamentTitle } from '../../../src/lib/commander/tabletTournamentTitle';
-import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
 import { useTabletClockFeedback } from '../../../src/components/commander/tablets/TabletClockDial';
-import TabletFeedbackControls from '../../../src/components/commander/tablets/TabletFeedbackControls';
 import { TabletActionIcon } from '../../../src/components/commander/tablets/TabletActionIcon';
 import { tabletControlFeedback, tabletFeedback } from '../../../src/lib/commander/tabletFeedback';
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import useTabletCountdown from '../../../src/hooks/useTabletCountdown';
-import { TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
-import ClubArenaTableFelt, { clubArenaRoomStyle } from '../../../src/components/commander/shared/ClubArenaTable';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { tournamentChargeBody } from '../../../src/lib/commander/tournamentChargeKey';
 import dynamic from 'next/dynamic';
+const ClubArenaTableFelt = dynamic(() => import('../../../src/components/commander/shared/ClubArenaTable'), { ssr: false });
+const TabletStatusStrip = dynamic(() => import('../../../src/components/commander/tablets/TabletStatusStrip'), { ssr: false });
+const TabletFeltIdentity = dynamic(() => import('../../../src/components/commander/tablets/TabletFeltIdentity'), { ssr: false });
+const TabletFeedbackControls = dynamic(() => import('../../../src/components/commander/tablets/TabletFeedbackControls'), { ssr: false });
 import { evaluatePrepaidSeatTimeAlerts } from '../../../src/lib/commander/prepaidTimeAlerts';
 const CashAlerts = dynamic(() => import('../../../src/components/commander/tablets/DealerTools').then((m) => m.CashAlerts), { ssr: false });
+const TournamentClockButton = dynamic(() => import('../../../src/components/commander/tablets/DealerTools').then((m) => m.TournamentClockButton), { ssr: false });
 const DealerTournamentStatusBanner = dynamic(() => import('../../../src/components/commander/tablets/DealerTools').then((m) => m.DealerTournamentStatusBanner), { ssr: false });
 const CashOrChips = dynamic(() => import('../../../src/components/commander/shared/CashOrChips'), { ssr: false });
 const RoomAnnouncementBanner = dynamic(() => import('../../../src/components/commander/shared/RoomAnnouncementBanner'), { ssr: false });
@@ -52,27 +53,11 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { Plus, Users, AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare, Delete, Printer } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
-import { startNfcScan, isWebNfcSupported } from '../../../src/lib/commander/nfcReader';
 import {
   CASH_SCAN_HINT, TOURNAMENT_SCAN_HINT, autoSubmitSeatCode, cameraFailureText, focusScanField,
   hardwareSeatScan, isTournamentReceiptCode, seatScanCode,
 } from '../../../src/lib/commander/seatScanInput';
-import {
-  HARDWARE_SCAN_EVENT,
-  attachWindowHardwareWedge,
-  classifyHardwareScan,
-  isMemberCardScan,
-  isStaffBadgeScan,
-} from '../../../src/lib/commander/hardwareWedge';
-import {
-  getPreferredTabletCameraFacing,
-  setPreferredTabletCameraFacing,
-} from '../../../src/lib/commander/scanFeedback';
-import {
-  acquireTabletCameraStream,
-  computeAdaptiveScanDelayMs,
-  formatCameraError,
-} from '../../../src/lib/commander/cameraErrors';
+import { HARDWARE_SCAN_EVENT } from '../../../src/lib/commander/hardwareWedgeState';
 const loadSupabase = () => import('../../../src/lib/supabase').then((m) => m.supabase || m.default || null);
 import {
   extractLocalDeviceId,
@@ -93,17 +78,7 @@ const PageHelp = dynamic(() => import('../../../src/components/commander/shared/
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 const LoadError = dynamic(() => import('../../../src/components/commander/shared/LoadError'), { ssr: false });
 import { SatinButton, SatinDialog, useDialogFocus } from '../../../src/components/commander/shared/Satin';
-import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabletLang } from '../../../src/components/commander/tablets/TabletStatusStrip';
-import {
-  TABLET_QUEUE_CHANGE_EVENT,
-  clearTabletOfflineQueue,
-  createTabletIdempotencyKey,
-  enqueueTabletAction,
-  flushTabletOfflineQueue,
-  getPendingTabletActions,
-  getPendingVerifyEntryIds,
-  isTabletNetworkError,
-} from '../../../src/lib/commander/tabletOfflineQueue';
+const TABLET_QUEUE_CHANGE_EVENT = 'commander:tablet-offline-queue-change';
 import {
   OUTBOX_CHANGE_EVENT,
   attachOutboxAutoFlush,
@@ -132,18 +107,6 @@ import {
   buildTelemetryHeaders,
   collectTabletTelemetry,
 } from '../../../src/lib/commander/tabletTelemetry';
-import {
-  normalizeShotClockConfig,
-  computeTableBreakingOrder,
-  formatTournamentCurrency,
-} from '../../../src/lib/commander/tournamentAnalytics';
-import {
-  buildFloorDispatchTicket,
-  evaluatePlayerPenaltyState,
-  computeMixedGameRotationState,
-  reconcileBreakChipCounts,
-  evaluateTagTeamRosterState,
-} from '../../../src/lib/commander/tournamentOperationsWave5';
 
 const GlobalFloorCallOverlay = dynamic(
   () => import('../../../src/components/commander/shared/GlobalFloorCallOverlay'),
@@ -245,6 +208,84 @@ export default function DealerTablet() {
   };
   const [highHandModal, setHighHandModal] = useState(false);
   const [spotlightContrast, setSpotlightContrast] = useState(false);
+  const [analyticsMod, setAnalyticsMod] = useState(null);
+  const [wave5Mod, setWave5Mod] = useState(null);
+  const [statusStripMod, setStatusStripMod] = useState(null);
+  const [clubArenaMod, setClubArenaMod] = useState(null);
+  const wedgeModRef = useRef(null);
+  const offlineQueueModRef = useRef(null);
+  const cameraErrorsModRef = useRef(null);
+  const nfcModRef = useRef(null);
+  useEffect(() => {
+    let alive = true;
+    import('../../../src/lib/commander/tournamentAnalytics')
+      .then((m) => { if (alive) setAnalyticsMod(m); })
+      .catch(() => {});
+    import('../../../src/lib/commander/tournamentOperationsWave5')
+      .then((m) => { if (alive) setWave5Mod(m); })
+      .catch(() => {});
+    import('../../../src/components/commander/tablets/TabletStatusStrip')
+      .then((m) => { if (alive) setStatusStripMod(m); })
+      .catch(() => {});
+    import('../../../src/components/commander/shared/ClubArenaTable')
+      .then((m) => { if (alive) setClubArenaMod(m); })
+      .catch(() => {});
+    import('../../../src/lib/commander/hardwareWedge')
+      .then((m) => { wedgeModRef.current = m; })
+      .catch(() => {});
+    import('../../../src/lib/commander/tabletOfflineQueue')
+      .then((m) => { offlineQueueModRef.current = m; })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  const clearTabletOfflineQueue = (...args) => offlineQueueModRef.current?.clearTabletOfflineQueue?.(...args);
+  const createTabletIdempotencyKey = () => offlineQueueModRef.current?.createTabletIdempotencyKey?.()
+    || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  const enqueueTabletAction = (...args) => offlineQueueModRef.current?.enqueueTabletAction?.(...args);
+  const flushTabletOfflineQueue = (...args) => offlineQueueModRef.current?.flushTabletOfflineQueue
+    ? offlineQueueModRef.current.flushTabletOfflineQueue(...args)
+    : Promise.resolve({ flushed: 0, remaining: 0 });
+  const getPendingTabletActions = (...args) => offlineQueueModRef.current?.getPendingTabletActions?.(...args) || [];
+  const getPendingVerifyEntryIds = (...args) => offlineQueueModRef.current?.getPendingVerifyEntryIds?.(...args) || new Set();
+  const isTabletNetworkError = (err, res) => offlineQueueModRef.current?.isTabletNetworkError
+    ? offlineQueueModRef.current.isTabletNetworkError(err, res)
+    : Boolean(err && !res);
+  const getPreferredTabletCameraFacing = (fallback = 'user') => {
+    try {
+      const v = typeof window !== 'undefined' ? window.localStorage?.getItem('commander_tablet_camera_facing') : null;
+      return v === 'environment' || v === 'user' ? v : fallback;
+    } catch { return fallback; }
+  };
+  const setPreferredTabletCameraFacing = (facing) => {
+    import('../../../src/lib/commander/scanFeedback').then((m) => m.setPreferredTabletCameraFacing?.(facing)).catch(() => {});
+    try { if (typeof window !== 'undefined') window.localStorage?.setItem('commander_tablet_camera_facing', facing); } catch { /* ignore */ }
+  };
+  const classifyHardwareScan = (raw) => wedgeModRef.current?.classifyHardwareScan
+    ? wedgeModRef.current.classifyHardwareScan(raw)
+    : { raw: String(raw || ''), code: String(raw || '').trim(), kind: /^(?:STAFF|DLR|EMP)-/i.test(String(raw || '').trim()) ? 'staff_badge' : 'member_card' };
+  const isStaffBadgeScan = (p) => wedgeModRef.current?.isStaffBadgeScan
+    ? wedgeModRef.current.isStaffBadgeScan(p)
+    : Boolean(p && (p.kind === 'staff_badge' || /^(?:STAFF|DLR|EMP)-/i.test(String(p.code || p.raw || '').trim())));
+  const isMemberCardScan = (p) => wedgeModRef.current?.isMemberCardScan
+    ? wedgeModRef.current.isMemberCardScan(p)
+    : Boolean(p && (p.kind === 'member_card' || /^(?:CMD|MBR|SP)-/i.test(String(p.code || p.raw || '').trim())));
+  const readStoredTabletLang = (fallback = 'en') => statusStripMod?.readStoredTabletLang
+    ? statusStripMod.readStoredTabletLang(fallback)
+    : fallback;
+  const writeStoredTabletLang = (nextLang) => statusStripMod?.writeStoredTabletLang
+    ? statusStripMod.writeStoredTabletLang(nextLang)
+    : nextLang;
+  const getTabletCopy = (lang) => statusStripMod?.getTabletCopy
+    ? statusStripMod.getTabletCopy(lang)
+    : {};
+  const clubArenaRoomStyle = (style) => clubArenaMod?.clubArenaRoomStyle
+    ? clubArenaMod.clubArenaRoomStyle(style)
+    : undefined;
+  const fmtCurrency = useCallback((amount, currency) => {
+    if (analyticsMod?.formatTournamentCurrency) return analyticsMod.formatTournamentCurrency(amount, currency);
+    const n = Number(amount) || 0;
+    return `$${n.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  }, [analyticsMod]);
   const dealerTouchGuardRef = useRef(null);
   if (!dealerTouchGuardRef.current) {
     dealerTouchGuardRef.current = createDealerTouchGuard(DEALER_TOUCH_DEBOUNCE_MS);
@@ -1592,8 +1633,15 @@ export default function DealerTablet() {
   };
 
   useEffect(() => {
-    setNfcSupported(isWebNfcSupported());
+    let alive = true;
+    import('../../../src/lib/commander/nfcReader')
+      .then((m) => {
+        nfcModRef.current = m;
+        if (alive) setNfcSupported(Boolean(m.isWebNfcSupported?.()));
+      })
+      .catch(() => {});
     return () => {
+      alive = false;
       if (stopNfcRef.current) {
         try { stopNfcRef.current(); } catch { /* ignore */ }
         stopNfcRef.current = null;
@@ -1656,8 +1704,10 @@ export default function DealerTablet() {
   const submitScannedPayloadRef = useRef(submitScannedPayload);
   submitScannedPayloadRef.current = submitScannedPayload;
 
-  const startNfcTap = () => {
-    if (!isWebNfcSupported()) {
+  const startNfcTap = async () => {
+    const nfcMod = nfcModRef.current || await import('../../../src/lib/commander/nfcReader');
+    nfcModRef.current = nfcMod;
+    if (!nfcMod.isWebNfcSupported()) {
       setScanError('NFC Card Reading Is Not Supported On This Device.');
       return;
     }
@@ -1666,7 +1716,7 @@ export default function DealerTablet() {
     setScanError('');
     setScannedMember(null);
     setNfcListening(true);
-    stopNfcRef.current = startNfcScan(
+    stopNfcRef.current = nfcMod.startNfcScan(
       (code) => {
         stopNfc();
         submitScannedPayload(code);
@@ -1708,7 +1758,9 @@ export default function DealerTablet() {
       return;
     }
     try {
-      const stream = await acquireTabletCameraStream(targetFacing);
+      const camMod = cameraErrorsModRef.current || await import('../../../src/lib/commander/cameraErrors');
+      cameraErrorsModRef.current = camMod;
+      const stream = await camMod.acquireTabletCameraStream(targetFacing);
       if (!mountedRef.current || !dealerMountedRef.current || !scannerOpenRef.current || cameraGenRef.current !== gen || dealerCameraSessionRef.current !== sessionId) {
         try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
         return;
@@ -1741,7 +1793,11 @@ export default function DealerTablet() {
       if (mountedRef.current && dealerMountedRef.current && cameraGenRef.current === gen && dealerCameraSessionRef.current === sessionId) {
         cameraFailedRef.current = true;
         setCameraFailed(true);
-        setScanError(cameraFailureText(formatCameraError(err, { manualHint: 'Scan Or Type The Code Below.' }), isRetry));
+        const camMod = cameraErrorsModRef.current;
+        const formatted = camMod?.formatCameraError
+          ? camMod.formatCameraError(err, { manualHint: 'Scan Or Type The Code Below.' })
+          : (err?.message || 'Camera Error. Scan Or Type The Code Below.');
+        setScanError(cameraFailureText(formatted, isRetry));
       }
     }
   };
@@ -1764,9 +1820,11 @@ export default function DealerTablet() {
   const detectQR = () => {
     if (!videoRef.current || !streamRef.current) return;
     if (animFrameRef.current) { clearTimeout(animFrameRef.current); animFrameRef.current = null; }
-    const delay = computeAdaptiveScanDelayMs(Date.now() - dealerCameraStartMsRef.current, {
-      hidden: typeof document !== 'undefined' && document.hidden,
-    });
+    const delay = cameraErrorsModRef.current?.computeAdaptiveScanDelayMs
+      ? cameraErrorsModRef.current.computeAdaptiveScanDelayMs(Date.now() - dealerCameraStartMsRef.current, {
+        hidden: typeof document !== 'undefined' && document.hidden,
+      })
+      : ((typeof document !== 'undefined' && document.hidden) ? null : 250);
     if (delay === null) {
       animFrameRef.current = setTimeout(detectQR, 600);
       return;
@@ -1884,15 +1942,23 @@ export default function DealerTablet() {
       if (handleParsed(event?.detail)) event.preventDefault();
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    let detachWedge = window.__commanderPowerHostActive
-      ? () => {}
-      : attachWindowHardwareWedge({ onScan: handleParsed });
+    let cancelled = false;
+    let detachWedge = () => {};
+    if (!window.__commanderPowerHostActive) {
+      const attach = (m) => {
+        if (cancelled || window.__commanderPowerHostActive || !m?.attachWindowHardwareWedge) return;
+        detachWedge = m.attachWindowHardwareWedge({ onScan: handleParsed });
+      };
+      if (wedgeModRef.current) attach(wedgeModRef.current);
+      else import('../../../src/lib/commander/hardwareWedge').then((m) => { wedgeModRef.current = m; attach(m); }).catch(() => {});
+    }
     const onPowerHostReady = () => {
       detachWedge();
       detachWedge = () => {};
     };
     window.addEventListener('commander-power-host-ready', onPowerHostReady);
     return () => {
+      cancelled = true;
       window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
       window.removeEventListener('commander-power-host-ready', onPowerHostReady);
       detachWedge();
@@ -2020,9 +2086,15 @@ export default function DealerTablet() {
       if (handleBackgroundScan(event?.detail)) event.preventDefault();
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareEvent);
+    let cancelled = false;
     let detachWedge = null;
     if (!window.__commanderPowerHostActive && !scannerOpen) {
-      detachWedge = attachWindowHardwareWedge({ onScan: handleBackgroundScan });
+      const attach = (m) => {
+        if (cancelled || window.__commanderPowerHostActive || !m?.attachWindowHardwareWedge) return;
+        detachWedge = m.attachWindowHardwareWedge({ onScan: handleBackgroundScan });
+      };
+      if (wedgeModRef.current) attach(wedgeModRef.current);
+      else import('../../../src/lib/commander/hardwareWedge').then((m) => { wedgeModRef.current = m; attach(m); }).catch(() => {});
     }
     const onPowerHostReady = () => {
       if (detachWedge) {
@@ -2032,6 +2104,7 @@ export default function DealerTablet() {
     };
     window.addEventListener('commander-power-host-ready', onPowerHostReady);
     return () => {
+      cancelled = true;
       window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareEvent);
       window.removeEventListener('commander-power-host-ready', onPowerHostReady);
       if (detachWedge) detachWedge();
@@ -3385,7 +3458,9 @@ export default function DealerTablet() {
     }
   };
 
-  const dealerShotClockCfg = normalizeShotClockConfig(tournamentMode || {});
+  const dealerShotClockCfg = analyticsMod?.normalizeShotClockConfig
+    ? analyticsMod.normalizeShotClockConfig(tournamentMode || {})
+    : { enabled: false, default_seconds: 30, time_bank_seconds: 30, time_bank_chips: 0 };
   const dealerTournamentSettings = tournamentMode?.settings && typeof tournamentMode.settings === 'object'
     ? tournamentMode.settings
     : {};
@@ -3533,18 +3608,20 @@ export default function DealerTablet() {
     dealerWave5TagRoster,
   ]);
 
-  const dealerWave5MixedState = computeMixedGameRotationState({
-    rotationKey: dealerWave5MixedCfg.rotation_key || dealerWave5MixedCfg.rotationKey || tournamentMode?.settings?.game_variant || 'horse',
-    customGames: Array.isArray(dealerWave5MixedCfg.custom_games || dealerWave5MixedCfg.games)
-      ? (dealerWave5MixedCfg.custom_games || dealerWave5MixedCfg.games)
-      : null,
-    mode: dealerWave5MixedCfg.mode || 'hands',
-    handsPerGame: Number(dealerWave5MixedCfg.hands_per_game ?? dealerWave5MixedCfg.handsPerGame ?? 8) || 8,
-    minutesPerGame: Number(dealerWave5MixedCfg.minutes_per_game ?? dealerWave5MixedCfg.minutesPerGame ?? 30) || 30,
-    currentHandNumber: wave5MixedHandNum,
-    elapsedMinutes: Number(dealerWave5MixedCfg.elapsed_minutes ?? dealerWave5MixedCfg.elapsedMinutes ?? 0) || 0,
-    dealerSelectedGame: dealerWave5MixedCfg.dealer_selected_game || dealerWave5MixedCfg.dealerSelectedGame || '',
-  });
+  const dealerWave5MixedState = wave5Mod?.computeMixedGameRotationState
+    ? wave5Mod.computeMixedGameRotationState({
+      rotationKey: dealerWave5MixedCfg.rotation_key || dealerWave5MixedCfg.rotationKey || tournamentMode?.settings?.game_variant || 'horse',
+      customGames: Array.isArray(dealerWave5MixedCfg.custom_games || dealerWave5MixedCfg.games)
+        ? (dealerWave5MixedCfg.custom_games || dealerWave5MixedCfg.games)
+        : null,
+      mode: dealerWave5MixedCfg.mode || 'hands',
+      handsPerGame: Number(dealerWave5MixedCfg.hands_per_game ?? dealerWave5MixedCfg.handsPerGame ?? 8) || 8,
+      minutesPerGame: Number(dealerWave5MixedCfg.minutes_per_game ?? dealerWave5MixedCfg.minutesPerGame ?? 30) || 30,
+      currentHandNumber: wave5MixedHandNum,
+      elapsedMinutes: Number(dealerWave5MixedCfg.elapsed_minutes ?? dealerWave5MixedCfg.elapsedMinutes ?? 0) || 0,
+      dealerSelectedGame: dealerWave5MixedCfg.dealer_selected_game || dealerWave5MixedCfg.dealerSelectedGame || '',
+    })
+    : { activeGame: '', nextGame: '', handsRemaining: 0, progressPct: 0 };
 
   const dealerWave5TagMembers = (() => {
     const rosterMembers = asArray(dealerWave5TagRoster?.members);
@@ -3560,19 +3637,22 @@ export default function DealerTablet() {
       { id: 'partner-b', name: 'Partner B' },
     ];
   })();
-  const dealerWave5TagState = evaluateTagTeamRosterState({
-    teamId: dealerWave5TagRoster?.team_id || `table-${tableNumber || 1}`,
-    members: dealerWave5TagMembers,
-    activeMemberId: dealerWave5TagMembers[wave5TagTeamIdx % dealerWave5TagMembers.length]?.id,
-    swapHistory: wave5TagTeamSwaps,
-    mandatoryMinSwaps: 1,
-  });
+  const dealerWave5TagState = wave5Mod?.evaluateTagTeamRosterState
+    ? wave5Mod.evaluateTagTeamRosterState({
+      teamId: dealerWave5TagRoster?.team_id || `table-${tableNumber || 1}`,
+      members: dealerWave5TagMembers,
+      activeMemberId: dealerWave5TagMembers[wave5TagTeamIdx % dealerWave5TagMembers.length]?.id,
+      swapHistory: wave5TagTeamSwaps,
+      mandatoryMinSwaps: 1,
+    })
+    : { activeMember: dealerWave5TagMembers[0] || null, compliant: true, swapsRemaining: 0 };
 
   const handleDealerWave5FloorDispatch = useCallback(async (category, label) => {
     const tid = tournamentMode?.tournament_id;
     const parsedTableNum = parseInt(tableNumber, 10);
     if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || wave5ActionBusy) return;
-    const ticket = buildFloorDispatchTicket({
+    const w5 = wave5Mod || await import('../../../src/lib/commander/tournamentOperationsWave5');
+    const ticket = w5.buildFloorDispatchTicket({
       tableNumber: parsedTableNum,
       category,
       requestedBy: currentDealer?.name || `Table ${parsedTableNum} Dealer`,
@@ -3660,7 +3740,8 @@ export default function DealerTablet() {
         chip_count: Math.max(0, Math.round(Number(p.current_chips ?? p.chips ?? 0) || 0)),
         dealer_verified: true,
       }));
-    const reconciled = reconcileBreakChipCounts(submissions, {
+    const w5 = wave5Mod || await import('../../../src/lib/commander/tournamentOperationsWave5');
+    const reconciled = w5.reconcileBreakChipCounts(submissions, {
       totalChipsInPlay: Number(tournamentMode?.total_chips_in_play || 0),
     });
     setWave5ActionBusy('submit_break_chips');
@@ -4830,8 +4911,8 @@ export default function DealerTablet() {
                   || null
                 )
                 : null;
-              const seatPenaltyState = rawSeatPenalty && isDealerPenaltyActiveRecord(rawSeatPenalty)
-                ? evaluatePlayerPenaltyState({
+              const seatPenaltyState = rawSeatPenalty && isDealerPenaltyActiveRecord(rawSeatPenalty) && wave5Mod?.evaluatePlayerPenaltyState
+                ? wave5Mod.evaluatePlayerPenaltyState({
                     penaltyType: rawSeatPenalty.penalty_type || rawSeatPenalty.type || '1_orbit',
                     tableSeats: Number(table?.max_seats || 9),
                     handsElapsed: Number(rawSeatPenalty.hands_elapsed || 0),
@@ -5047,7 +5128,7 @@ export default function DealerTablet() {
                       data-testid={`seat-bounty-badge-${pos.seat}`}
                       className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-[#1054AE]/30 border border-[#1054AE] text-[#F2F7FF] mt-0.5 whitespace-nowrap"
                     >
-                      Bounty {formatTournamentCurrency(resolveSeatBountyValue(player), tournamentCurrency)}
+                      Bounty {fmtCurrency(resolveSeatBountyValue(player), tournamentCurrency)}
                     </span>
                   )}
                   {!tournamentMode && player?.membership_required === true && player?.membership_tier && player.membership_tier !== 'standard' && (
@@ -5144,7 +5225,7 @@ export default function DealerTablet() {
                           )}
                           {resolveSeatBountyValue(player) > 0 && (
                             <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF] whitespace-nowrap">
-                              Bounty {formatTournamentCurrency(resolveSeatBountyValue(player), tournamentCurrency)}
+                              Bounty {fmtCurrency(resolveSeatBountyValue(player), tournamentCurrency)}
                             </span>
                           )}
                           <button onClick={(e) => { e.stopPropagation(); setBountyPickerActive(false); setTournamentActionPlayer(player); }}
@@ -5962,7 +6043,7 @@ export default function DealerTablet() {
                       {Number(p.current_chips) > 0
                         ? `${Number(p.current_chips).toLocaleString()} Chips`
                         : 'No Chips Recorded'}
-                      {resolveSeatBountyValue(p) > 0 ? ` · Live Bounty ${formatTournamentCurrency(resolveSeatBountyValue(p), tournamentCurrency)}` : ''}
+                      {resolveSeatBountyValue(p) > 0 ? ` · Live Bounty ${fmtCurrency(resolveSeatBountyValue(p), tournamentCurrency)}` : ''}
                       {p.rebuy_count > 0 ? `, ${Number(p.rebuy_count).toLocaleString()} Rebuy${p.rebuy_count === 1 ? '' : 's'}` : ''}
                       {p.addon_taken ? ', Add-On Taken' : ''}
                       {Number(p.bounties_collected) > 0 ? `, ${Number(p.bounties_collected)} Bounties` : ''}
@@ -6000,7 +6081,7 @@ export default function DealerTablet() {
                     <div className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]">
                       <p className="text-sm font-extrabold text-[#F2F7FF]">Eliminated By Which Seat?</p>
                       <p className="text-xs text-[#FCA5A5] mt-0.5">
-                        Live Bounty: {formatTournamentCurrency(resolveSeatBountyValue(p) || Number(tournamentMode?.bounty_amount || 0), tournamentCurrency)} · Select Eliminating Seat For {p.player_name}
+                        Live Bounty: {fmtCurrency(resolveSeatBountyValue(p) || Number(tournamentMode?.bounty_amount || 0), tournamentCurrency)} · Select Eliminating Seat For {p.player_name}
                       </p>
                     </div>
                     <div className="space-y-1.5 max-h-60 overflow-y-auto">

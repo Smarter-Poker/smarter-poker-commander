@@ -3,7 +3,25 @@
  * bag-photo proof utilities extracted from `pages/commander/dealer/[tableNumber].js` (P2-04).
  */
 import { asArray } from './apiShape';
-import { computeTableBreakingOrder } from './tournamentAnalytics';
+
+/** Lightweight local table breaking order (avoids pulling 33 kB tournamentAnalytics into dealer First-Load JS). */
+function computeTableBreakingOrderLite(tables) {
+  return asArray(tables)
+    .filter((t) => {
+      if (!t || typeof t !== 'object') return false;
+      const status = String(t.status || 'active').toLowerCase();
+      if (status === 'broken' || status === 'closed' || status === 'inactive') return false;
+      if (t.is_feature_table || t.is_final_table || t.is_tv_table) return false;
+      return true;
+    })
+    .map((t) => ({
+      table_number: Number(t.table_number ?? t.number ?? 0),
+      player_count: Number(t.player_count ?? t.seated_count ?? t.players?.length ?? 0),
+      break_priority: Number(t.break_priority ?? 0),
+    }))
+    .filter((t) => Number.isFinite(t.table_number) && t.table_number > 0)
+    .sort((a, b) => (b.break_priority - a.break_priority) || (a.player_count - b.player_count) || (b.table_number - a.table_number));
+}
 
 export const TIER_COLORS = Object.freeze({
   standard: '#BDD0E2',
@@ -250,7 +268,7 @@ export function computeIsNextToBreakTable(tournamentMode, tabletOps, parsedCurre
   }
   const tList = asArray(tournamentMode.tables);
   if (tList.length > 1) {
-    const order = computeTableBreakingOrder(tList);
+    const order = computeTableBreakingOrderLite(tList);
     if (order[0]?.table_number === parsedCurrentTableNum) return true;
   }
   return false;

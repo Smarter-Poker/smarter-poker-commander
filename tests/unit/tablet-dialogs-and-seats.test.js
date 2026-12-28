@@ -4,7 +4,8 @@ import { isTableChangeRequest } from '../../pages/api/games/must-move-status.js'
 
 const dealer = fs.readFileSync('pages/commander/dealer/[tableNumber].js', 'utf8');
 const player = fs.readFileSync('pages/commander/player/[tableNumber].js', 'utf8');
-const print = fs.readFileSync('pages/commander/print-station.js', 'utf8');
+const print = fs.readFileSync('pages/commander/print-station.js', 'utf8')
+  + '\n' + fs.readFileSync('src/components/commander/print/PrintStationQuickModals.jsx', 'utf8');
 
 describe('A18: dialogs are dialogs and Escape closes them', () => {
   for (const [name, src] of [['dealer', dealer], ['player', player], ['print station', print]]) {
