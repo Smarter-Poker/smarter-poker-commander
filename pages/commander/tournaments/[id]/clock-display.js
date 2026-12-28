@@ -43,7 +43,6 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import { useCommanderSync, broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { useSponsorAirtime } from '../../../../src/lib/commander/useSponsorAirtime';
-import { clockRehearsal } from '../../../../src/lib/commander/clockRehearsal';
 import useWakeLock from '../../../../src/hooks/useWakeLock';
 import { createClockPulse, clockBoundary } from '../../../../src/lib/commander/clockPulse';
 import useClientNow from '../../../../src/hooks/useClientNow';
@@ -66,24 +65,86 @@ import { isWithinTvQuietHours, isTvSecondaryAudioMuted, resolveTvVoicePolicy } f
 import { useVenueBilingualMode } from '../../../../src/lib/commander/tvBilingual';
 import { PA_PRIORITY } from '../../../../src/lib/commander/paQueueArbiter';
 import { isAudioAutoplayBlocked, onAudioAutoplayBlockedChange } from '../../../../src/lib/commander/paAudioEnhancer';
-import * as announcementVoicesLib from '../../../../src/lib/commander/announcementVoices';
-import {
-  DEFAULT_ANNOUNCER_VOICE,
-  ANNOUNCER_VOICE_EVENT,
-  AUDIO_LOCK_EVENT,
-  ANNOUNCEMENT_PLAYED_EVENT,
-  normalizeAnnouncerVoice,
-  getAnnouncerVoiceMeta,
-  getNextAnnouncerVoice,
-  getSelectedAnnouncerVoice,
-  hasSavedLocalAnnouncerVoice,
-  setSelectedAnnouncerVoice,
-  getAudioUnlockState,
-  getLastAnnouncementPlayedAt,
-  armRoomAudio,
-  preloadAnnouncerVoice,
-  previewAnnouncerVoice,
-} from '../../../../src/lib/commander/announcementVoices';
+const DEFAULT_ANNOUNCER_VOICE = 'gideon';
+const ANNOUNCER_VOICE_STORAGE_KEY = 'commander_announcer_voice';
+const ANNOUNCER_VOICE_EVENT = 'commander-announcer-voice-change';
+const AUDIO_LOCK_EVENT = 'commander-audio-lock-change';
+const ANNOUNCEMENT_PLAYED_EVENT = 'commander-announcement-played';
+const CLOCK_VOICE_META = Object.freeze([
+  Object.freeze({ id: 'gideon', label: 'Gideon' }),
+  Object.freeze({ id: 'helena', label: 'Helena' }),
+  Object.freeze({ id: 'fraser', label: 'Fraser' }),
+  Object.freeze({ id: 'mateo', label: 'Mateo' }),
+]);
+const CLOCK_VOICE_ID_SET = new Set(CLOCK_VOICE_META.map((v) => v.id));
+
+let _voicesModuleCache = null;
+const loadAnnouncementVoices = () =>
+  import('../../../../src/lib/commander/announcementVoices').then((mod) => {
+    _voicesModuleCache = mod;
+    return mod;
+  });
+
+function normalizeAnnouncerVoice(voiceId) {
+  const clean = String(voiceId || '').trim().toLowerCase();
+  return CLOCK_VOICE_ID_SET.has(clean) ? clean : DEFAULT_ANNOUNCER_VOICE;
+}
+function getAnnouncerVoiceMeta(voiceId) {
+  const id = normalizeAnnouncerVoice(voiceId);
+  return CLOCK_VOICE_META.find((v) => v.id === id) || CLOCK_VOICE_META[0];
+}
+function getNextAnnouncerVoice(voiceId) {
+  const current = normalizeAnnouncerVoice(voiceId);
+  const idx = CLOCK_VOICE_META.findIndex((v) => v.id === current);
+  const next = CLOCK_VOICE_META[(idx + 1) % CLOCK_VOICE_META.length];
+  return next ? next.id : DEFAULT_ANNOUNCER_VOICE;
+}
+function getSelectedAnnouncerVoice(fallbackVoice = DEFAULT_ANNOUNCER_VOICE) {
+  if (typeof window === 'undefined') return normalizeAnnouncerVoice(fallbackVoice);
+  try {
+    const saved = window.localStorage?.getItem(ANNOUNCER_VOICE_STORAGE_KEY);
+    if (saved && CLOCK_VOICE_ID_SET.has(String(saved).trim().toLowerCase())) return normalizeAnnouncerVoice(saved);
+    return normalizeAnnouncerVoice(fallbackVoice);
+  } catch { return normalizeAnnouncerVoice(fallbackVoice); }
+}
+function hasSavedLocalAnnouncerVoice() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const saved = window.localStorage?.getItem(ANNOUNCER_VOICE_STORAGE_KEY);
+    return Boolean(saved && CLOCK_VOICE_ID_SET.has(String(saved).trim().toLowerCase()));
+  } catch { return false; }
+}
+function setSelectedAnnouncerVoice(voiceId) {
+  const next = normalizeAnnouncerVoice(voiceId);
+  if (typeof window === 'undefined') return next;
+  try {
+    window.localStorage?.setItem(ANNOUNCER_VOICE_STORAGE_KEY, next);
+    if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(ANNOUNCER_VOICE_EVENT, { detail: { voiceId: next } }));
+    }
+  } catch { /* ignore */ }
+  return next;
+}
+function getAudioUnlockState() {
+  if (typeof window !== 'undefined' && window.__COMMANDER_NATIVE_TV_KIOSK__ === true) return 'armed';
+  if (_voicesModuleCache && typeof _voicesModuleCache.getAudioUnlockState === 'function') return _voicesModuleCache.getAudioUnlockState();
+  if (typeof window !== 'undefined' && window.__commanderTvTelemetry?.audio_unlocked === true) return 'armed';
+  return 'unknown';
+}
+function getLastAnnouncementPlayedAt() {
+  if (_voicesModuleCache && typeof _voicesModuleCache.getLastAnnouncementPlayedAt === 'function') return _voicesModuleCache.getLastAnnouncementPlayedAt();
+  if (typeof window !== 'undefined' && window.__commanderTvTelemetry?.last_announcement_at) return window.__commanderTvTelemetry.last_announcement_at;
+  return null;
+}
+function armRoomAudio(voiceId) {
+  return loadAnnouncementVoices().then((mod) => mod.armRoomAudio?.(voiceId)).catch(() => null);
+}
+function preloadAnnouncerVoice(voiceId) {
+  return loadAnnouncementVoices().then((mod) => mod.preloadAnnouncerVoice?.(voiceId)).catch(() => null);
+}
+function previewAnnouncerVoice(voiceId) {
+  return loadAnnouncementVoices().then((mod) => mod.previewAnnouncerVoice?.(voiceId)).catch(() => null);
+}
 import {
   loadDisplayPrefs,
   saveDisplayPrefs,
@@ -323,7 +384,7 @@ function cleanKnownVoice(raw) {
   const clean = raw.trim().toLowerCase();
   if (!clean || ['1', '0', 'true', 'false'].includes(clean)) return null;
   if (KNOWN_VOICE_IDS.has(clean)) return clean;
-  if (Array.isArray(announcementVoicesLib.ANNOUNCER_VOICES) && announcementVoicesLib.ANNOUNCER_VOICES.some(v => v?.id === clean)) {
+  if (Array.isArray(_voicesModuleCache?.ANNOUNCER_VOICES) && _voicesModuleCache.ANNOUNCER_VOICES.some(v => v?.id === clean)) {
     return clean;
   }
   return null;
@@ -348,8 +409,8 @@ function resolveEffectiveDisplayVoice({
   venueDefaultVoice,
   localVoice,
 }) {
-  if (typeof announcementVoicesLib.resolveEffectiveAnnouncerVoice === 'function') {
-    const routed = announcementVoicesLib.resolveEffectiveAnnouncerVoice({
+  if (typeof _voicesModuleCache?.resolveEffectiveAnnouncerVoice === 'function') {
+    const routed = _voicesModuleCache.resolveEffectiveAnnouncerVoice({
       overrideVoice,
       queryVoice: cleanKnownVoice(queryVoiceId) || cleanKnownVoice(queryVoice),
       zone: deviceConfig?.config?.wall_zone || deviceConfig?.config?.zone || null,
@@ -712,7 +773,7 @@ export default function ClockDisplay() {
     if (voiceEnabledRef.current) {
       preloadAnnouncerVoice(resolvedVoice).catch(() => {});
     }
-    const clipKeys = Object.keys(announcementVoicesLib.ANNOUNCEMENT_CLIPS || {});
+    const clipKeys = Object.keys(_voicesModuleCache?.ANNOUNCEMENT_CLIPS || {});
     const voiceUrls = clipKeys.map((k) => `/audio/announcements/${resolvedVoice}/${k}.mp3`);
     Promise.resolve(precacheVoicePack(resolvedVoice, voiceUrls)).catch(() => {});
     if (typeof window !== 'undefined') {
@@ -983,6 +1044,7 @@ export default function ClockDisplay() {
         appliedRead.current = readNumber;
         const event = apiData(result).tournament;
         const now = Date.now();
+        const { clockRehearsal } = await import('../../../../src/lib/commander/clockRehearsal');
         const preview = event && clockRehearsal(event, rehearsalScene, now);
         if (!preview) {
           setData(null);
