@@ -6,7 +6,9 @@
     "components/commander/members/ScanMemberModal.jsx": "673f910b75f0978accedf6ef7db63f51f045e565",
     "components/commander/modals/AddBuyinModal.jsx": "42c871eac687ed02012cb4850e464d515ad81103",
     "lib/commander/cameraTorch.js": "673f910b75f0978accedf6ef7db63f51f045e565",
-    "lib/commander/tournamentAutoBreak.js": "cc9474325d5ca0cab674b2aa67e5ce7217facba2",
-    "lib/commander/venueRealtimePulse.js": "673f910b75f0978accedf6ef7db63f51f045e565"
+    "lib/commander/roleAccess.js": "1e2f34de9948b0ab9b11e57789bb168c4827c2d0",
+    "lib/commander/tierConfig.js": "1e2f34de9948b0ab9b11e57789bb168c4827c2d0",
+    "lib/commander/venueRealtimePulse.js": "673f910b75f0978accedf6ef7db63f51f045e565",
+    "lib/commander/tournamentAutoBreak.js": "cc9474325d5ca0cab674b2aa67e5ce7217facba2"
   }
 }
