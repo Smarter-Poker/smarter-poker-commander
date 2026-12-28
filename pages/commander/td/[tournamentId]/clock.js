@@ -10,6 +10,7 @@ import { useToolShown } from '../../../../src/hooks/useToolShown';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
+const IcmChopButton = dynamic(() => import('../../../../src/components/commander/tournaments/IcmChopModal').then((m) => m.IcmChopButton), { ssr: false });
 const TdClockSecondaryModals = dynamic(
   () => import('../../../../src/components/commander/tournaments/TdClockSecondaryModals'),
   { ssr: false }
@@ -22,7 +23,10 @@ const TdClockFinalHandsPanel = dynamic(
   () => import('../../../../src/components/commander/td/TdClockFinalHandsPanel'),
   { ssr: false }
 );
-import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
+const TdTournamentRealtimeBridge = dynamic(
+  () => import('../../../../src/components/commander/td/TdTournamentRealtimeBridge'),
+  { ssr: false }
+);
 import useClientNow from '../../../../src/hooks/useClientNow';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, Coins, Clock, RotateCcw, Keyboard, Layers, CheckCircle2, TrendingUp, BookOpen, ShieldAlert, WifiOff, Bell, Gift, Shuffle, Archive, Radio } from 'lucide-react';
@@ -49,15 +53,6 @@ import {
   previewAnnouncerVoice,
 } from '../../../../src/lib/commander/announcementVoices';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
-import {
-  TDA_2024_QUICK_RULES,
-  formatTournamentCurrency,
-  getActiveMixedGame,
-  evaluateFinalTableStructureAdjustment,
-  estimateTournamentFinishTime,
-  normalizeShotClockConfig,
-  PRESET_FLOOR_ANNOUNCEMENTS,
-} from '../../../../src/lib/commander/tournamentAnalytics';
 import { advanceMixedGame, buildMixedGameBanner, runPaSoundcheck, setMysteryVault } from '../../../../src/lib/commander/tdClockActions';
 import useRoomReadiness from '../../../../src/hooks/useRoomReadiness';
 import { SatinButton, SatinChip, SatinDialog } from '../../../../src/components/commander/shared/Satin';
@@ -322,7 +317,25 @@ export default function TDClock() {
   const [shotClockPreset, setShotClockPreset] = useState(30);
   const [shotClockRemaining, setShotClockRemaining] = useState(30);
   const [shotClockRunning, setShotClockRunning] = useState(false);
-  const shotClockConfig = useMemo(() => normalizeShotClockConfig(floor?.tournament || {}), [floor?.tournament]);
+  const [analyticsMod, setAnalyticsMod] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    import('../../../../src/lib/commander/tournamentAnalytics')
+      .then((mod) => { if (alive) setAnalyticsMod(mod); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  const fmtCurrency = useCallback((amount, currency) => {
+    if (analyticsMod?.formatTournamentCurrency) return analyticsMod.formatTournamentCurrency(amount, currency);
+    const n = Number(amount) || 0;
+    return `$${n.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  }, [analyticsMod]);
+  const shotClockConfig = useMemo(
+    () => (analyticsMod?.normalizeShotClockConfig
+      ? analyticsMod.normalizeShotClockConfig(floor?.tournament || {})
+      : { enabled: false, default_seconds: 30, time_bank_seconds: 30, presets: [15, 30, 45, 60] }),
+    [analyticsMod, floor?.tournament]
+  );
   // Voice PA Announcements toggle & selected human announcer voice (persisted in localStorage)
   const [paEnabled, setPaEnabled] = useState(false);
   const [announcerVoice, setAnnouncerVoice] = useState(DEFAULT_ANNOUNCER_VOICE);
@@ -574,12 +587,14 @@ export default function TDClock() {
     };
   }, [fetchFloor]);
 
-  // Realtime first: 30s fallback while the channel is unproven, 5 minutes
-  // once it has delivered. The countdown ticks locally in between either way.
-  useTournamentRealtime(tournamentId, () => {
+  // Realtime first (mounted via lazy TdTournamentRealtimeBridge below so
+  // @supabase/supabase-js stays out of First-Load JS): 30s fallback while the
+  // channel is unproven, 5 minutes once it has delivered.
+  const handleRealtimeUpdate = useCallback(() => {
     fetchFloor();
     fetchHandForHand();
-  }, { poll: true });
+  }, [fetchFloor, fetchHandForHand]);
+  const realtimeOptions = useMemo(() => ({ poll: true }), []);
   useEffect(() => {
     const controller = new AbortController();
     fetchFloor(controller.signal);
@@ -1522,7 +1537,12 @@ export default function TDClock() {
   if (loadError && !floor) {
     return (
       <CommanderLayout title="Commander - Clock" backHref={`/commander/td/${tournamentId}`}>
-        <SEOHead
+        <TdTournamentRealtimeBridge
+        tournamentId={tournamentId}
+        onUpdate={handleRealtimeUpdate}
+        options={realtimeOptions}
+      />
+      <SEOHead
           title="Commander - Clock"
           description="Club Commander Poker Room Management Tool."
           noindex={true}
@@ -1612,7 +1632,9 @@ export default function TDClock() {
   const metaCurrency = runtimeMeta.currency || tournament.settings?.currency || 'USD';
   const metaVariant = String(runtimeMeta.game_variant || tournament.settings?.game_variant || tournament.variant || 'nlh').toLowerCase();
   const baseMixedGame = runtimeMeta.mixed_game
-    || getActiveMixedGame(metaVariant, Math.max(0, (clock.display_level || 1) - 1));
+    || (analyticsMod?.getActiveMixedGame
+      ? analyticsMod.getActiveMixedGame(metaVariant, Math.max(0, (clock.display_level || 1) - 1))
+      : null);
   const mixedGame = buildMixedGameBanner(
     baseMixedGame, tournament.settings?.wave5_mixed_game, clockMeta?.wave5_telemetry?.mixed_game_rotation
   );
@@ -1622,26 +1644,30 @@ export default function TDClock() {
     || Number(stats.total_chips)
     || ((Number(stats.total_entries) || Number(stats.players_remaining) || 0) * (Number(tournament.starting_chips) || 0));
 
-  const projectedFinish = estimateTournamentFinishTime({
-    totalChipsInPlay,
-    blindStructure,
-    currentLevelIndex: currentLevelIdx,
-    secondsRemainingInLevel: breakSecondsLeft ?? 0,
-    nowMs: syncedNowMs || Date.now(),
-  });
+  const projectedFinish = analyticsMod?.estimateTournamentFinishTime
+    ? analyticsMod.estimateTournamentFinishTime({
+      totalChipsInPlay,
+      blindStructure,
+      currentLevelIndex: currentLevelIdx,
+      secondsRemainingInLevel: breakSecondsLeft ?? 0,
+      nowMs: syncedNowMs || Date.now(),
+    })
+    : { estimatedFinishIso: null, remainingMinutes: 0 };
   const projectedFinishClockLabel = projectedFinish.estimatedFinishIso
     ? new Date(projectedFinish.estimatedFinishIso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
     : null;
 
-  const ftAdjustment = evaluateFinalTableStructureAdjustment({
-    playersRemaining: Number(stats.players_remaining) || 0,
-    totalChipsInPlay,
-    blindStructure,
-    currentLevelIndex: currentLevelIdx,
-    ftMinAvgBb: tournament.settings?.ft_min_avg_bb ?? 25,
-    headsUpHalveMinutes: tournament.settings?.heads_up_halve_minutes !== false,
-    tableMax: tournament.settings?.table_max ?? 9,
-  });
+  const ftAdjustment = analyticsMod?.evaluateFinalTableStructureAdjustment
+    ? analyticsMod.evaluateFinalTableStructureAdjustment({
+      playersRemaining: Number(stats.players_remaining) || 0,
+      totalChipsInPlay,
+      blindStructure,
+      currentLevelIndex: currentLevelIdx,
+      ftMinAvgBb: tournament.settings?.ft_min_avg_bb ?? 25,
+      headsUpHalveMinutes: tournament.settings?.heads_up_halve_minutes !== false,
+      tableMax: tournament.settings?.table_max ?? 9,
+    })
+    : { shouldRollback: false, shouldHalveHeadsUp: false, avgBigBlinds: 0 };
 
   const activeTableNumbers = (() => {
     const fromTables = asArray(floor?.tables)
@@ -1725,6 +1751,11 @@ export default function TDClock() {
   return (
     <CommanderLayout title="Commander - Clock" backHref={`/commander/td/${tournamentId}`}>
       {isMysteryBountyEvent && <MysteryChestOverlay tournamentId={tournamentId} role="director" request={commanderFetch} />}
+      <TdTournamentRealtimeBridge
+        tournamentId={tournamentId}
+        onUpdate={handleRealtimeUpdate}
+        options={realtimeOptions}
+      />
       <SEOHead
         title="Commander - Clock"
         description="Club Commander Poker Room Management Tool."
@@ -1740,7 +1771,19 @@ export default function TDClock() {
             status={tournament.name}
             className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
           >
-            <div className="flex gap-2 ml-auto">
+            <div className="flex gap-2 ml-auto items-center">
+              <IcmChopButton
+                surface="tournament-director"
+                tournamentId={tournamentId}
+                tournamentName={tournament.name || 'Tournament'}
+                status={tournament.status}
+                remainingPlayers={Number(stats.players_remaining ?? stats.remaining ?? 0)}
+                paidPlaces={Number(tournament.paid_places ?? (Array.isArray(tournament.payout_structure) ? tournament.payout_structure.length : 0))}
+                remainingPrizes={Array.isArray(tournament.payout_structure) ? tournament.payout_structure.map((p) => Number(p?.amount ?? p) || 0).filter((v) => v > 0) : []}
+                expectedTotalChips={Number(totalChipsInPlay || 0)}
+                buyinAmount={Number(tournament.buyin_amount ?? 0)}
+                players={[]}
+              />
               <button onClick={toggleFullscreen} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Fullscreen">
                 <Maximize className="w-5 h-5 text-[#BDD0E2]" />
               </button>
@@ -1782,7 +1825,7 @@ export default function TDClock() {
                 {mysteryBountySummary && (
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#1054AE]/20 border border-[#1054AE]/50 text-[#F2F7FF] flex items-center gap-1">
                     <Gift className="w-3 h-3" />
-                    Top Mystery Bounty: {formatTournamentCurrency(mysteryTopRemaining, metaCurrency)}
+                    Top Mystery Bounty: {fmtCurrency(mysteryTopRemaining, metaCurrency)}
                     {mysteryRemainingCount > 0 ? ` (${mysteryRemainingCount} Left)` : ''}
                   </span>
                 )}
@@ -2104,10 +2147,10 @@ export default function TDClock() {
                   <ShieldAlert className="w-5 h-5 text-[#EF4444] flex-shrink-0" />
                   <div className="min-w-0">
                     <h3 className="text-xs font-bold text-white uppercase tracking-wider">
-                      Live Overlay Risk · Est. {formatTournamentCurrency(overlayForecast.projectedOverlay, metaCurrency)} Shortfall
+                      Live Overlay Risk · Est. {fmtCurrency(overlayForecast.projectedOverlay, metaCurrency)} Shortfall
                     </h3>
                     <p className="text-xs text-[#F2F7FF] mt-0.5">
-                      {overlayForecast.entriesNeededForGuarantee} More Entr{overlayForecast.entriesNeededForGuarantee === 1 ? 'y' : 'ies'} Needed To Cover {formatTournamentCurrency(overlayForecast.guarantee, metaCurrency)} Guarantee.
+                      {overlayForecast.entriesNeededForGuarantee} More Entr{overlayForecast.entriesNeededForGuarantee === 1 ? 'y' : 'ies'} Needed To Cover {fmtCurrency(overlayForecast.guarantee, metaCurrency)} Guarantee.
                     </p>
                   </div>
                 </div>
@@ -2115,7 +2158,7 @@ export default function TDClock() {
                   variant="danger"
                   type="button"
                   disabled={Boolean(pushBusyType)}
-                  onClick={() => sendSchedulePush('late_reg_closing', `Last Call! ${overlayForecast.entriesNeededForGuarantee} Entries Needed For The ${formatTournamentCurrency(overlayForecast.guarantee, metaCurrency)} Guarantee.`)}
+                  onClick={() => sendSchedulePush('late_reg_closing', `Last Call! ${overlayForecast.entriesNeededForGuarantee} Entries Needed For The ${fmtCurrency(overlayForecast.guarantee, metaCurrency)} Guarantee.`)}
                   className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 flex-shrink-0"
                 >
                   {pushBusyType === 'late_reg_closing' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bell className="w-3.5 h-3.5" />}
@@ -2636,7 +2679,7 @@ export default function TDClock() {
               <TdClockSecondaryModals
                 mode="tda-drawer"
                 onClose={() => setTdaDrawerOpen(false)}
-                tdaRules={TDA_2024_QUICK_RULES}
+                tdaRules={analyticsMod?.TDA_2024_QUICK_RULES || []}
                 seatPenalties={seatPenalties}
                 nowMs={nowMs}
                 onAddSeatPenalty={addSeatPenalty}
@@ -2698,7 +2741,7 @@ export default function TDClock() {
               pushBusyType={pushBusyType}
               onSendSchedulePush={sendSchedulePush}
               showFloorPaDeck={Boolean(toolSwitches.isOn('floor_pa_deck'))}
-              presetAnnouncements={PRESET_FLOOR_ANNOUNCEMENTS}
+              presetAnnouncements={analyticsMod?.PRESET_FLOOR_ANNOUNCEMENTS || []}
               presetBusyId={presetBusyId}
               actionLoading={Boolean(actionLoading)}
               onBroadcastPresetAnnouncement={handleBroadcastPresetAnnouncement}

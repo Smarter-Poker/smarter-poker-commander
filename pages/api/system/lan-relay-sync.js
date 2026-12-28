@@ -17,6 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { verifyAndOrderLanBatch } from '../../../src/lib/commander/lanContingencyRelay';
+import { verifyFailoverReconcilePayload } from '../../../scripts/lan-print-bridge/lan-failover-relay.mjs';
 
 let _supabase = null;
 function getSupabase() {
@@ -86,6 +87,138 @@ export default async function handler(req, res) {
     if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Replay LAN Contingency Relay Batch')) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
+
+    // Phase 5 (P5-16): Local-LAN tournament clock & waitlist failover reconciliation
+    if (body.action === 'failover_reconcile') {
+      const venueId = Number(body.venue_id ?? staff.venue_id);
+      if (!Number.isInteger(venueId) || venueId <= 0) {
+        return res.status(400).json({ success: false, error: 'Valid Positive venue_id Is Required' });
+      }
+      if (denyCrossVenue(res, staff, { venue_id: venueId }, 'LAN Failover Reconcile')) return;
+
+      const batchId = String(body.batch_id || '').trim();
+      if (!batchId) {
+        return res.status(400).json({ success: false, error: 'batch_id Is Required' });
+      }
+
+      const sb = getSupabase();
+      const { data: existingReconcile, error: exErr } = await sb
+        .from('commander_lan_relay_batches')
+        .select('id, venue_id, batch_id, relay_node_id, event_count, applied_count, conflict_count, manifest_sha256, replayed_at')
+        .eq('venue_id', venueId)
+        .eq('batch_id', batchId)
+        .maybeSingle();
+
+      if (exErr) throw exErr;
+      if (existingReconcile) {
+        return res.status(200).json({
+          success: true,
+          mode: 'failover_reconcile',
+          idempotent_replay: true,
+          data: {
+            batch_record: existingReconcile,
+            applied_count: existingReconcile.applied_count,
+            conflict_count: existingReconcile.conflict_count,
+          },
+        });
+      }
+
+      const signingSecret = resolveLanRelaySigningSecret();
+      const check = verifyFailoverReconcilePayload({ ...body, venue_id: venueId }, signingSecret);
+      if (!check.valid) {
+        return res.status(422).json({
+          success: false,
+          code: check.code || 'FAILOVER_RECONCILE_INVALID',
+          error: check.error || 'Failover Reconcile Verification Failed',
+        });
+      }
+
+      let appliedCount = 0;
+      const conflicts = [];
+      const clockSnapshot = body.clock_snapshot && typeof body.clock_snapshot === 'object' ? body.clock_snapshot : null;
+
+      if (clockSnapshot?.tournament_id) {
+        const { error: clkErr } = await sb
+          .from('commander_tournaments')
+          .update({
+            current_level: Number(clockSnapshot.current_level) || 1,
+            status: clockSnapshot.paused ? 'paused' : String(clockSnapshot.status || 'running'),
+          })
+          .eq('venue_id', venueId)
+          .eq('id', String(clockSnapshot.tournament_id));
+        if (clkErr) {
+          conflicts.push({ target: 'tournament_clock', tournament_id: clockSnapshot.tournament_id, reason: 'DB_WRITE_CONFLICT' });
+        } else {
+          appliedCount += 1;
+        }
+      }
+
+      const wlEvents = Array.isArray(body.waitlist_events) ? body.waitlist_events : [];
+      for (const ev of wlEvents) {
+        const p = ev?.payload || {};
+        if (ev?.event_type === 'waitlist_join') {
+          const { error: joinErr } = await sb
+            .from('commander_waitlist')
+            .insert({
+              venue_id: venueId,
+              player_name: String(p.player_name || 'LAN Walk-In').slice(0, 80),
+              game_type: String(p.game_type || 'nlh').toLowerCase(),
+              stakes: String(p.stakes || '1/3').slice(0, 32),
+              position: Math.max(1, Math.trunc(Number(p.position) || 1)),
+              status: 'waiting',
+              signup_method: 'kiosk',
+              notes: `[LAN-FAILOVER:${batchId}]`,
+            });
+          if (joinErr) conflicts.push({ event_id: ev.event_id, reason: 'DB_WRITE_CONFLICT' });
+          else appliedCount += 1;
+        } else if ((ev?.event_type === 'waitlist_call' || ev?.event_type === 'waitlist_remove') && p.entry_id) {
+          const nextStatus = ev.event_type === 'waitlist_call' ? 'called' : 'removed';
+          const { error: updErr } = await sb
+            .from('commander_waitlist')
+            .update({ status: nextStatus })
+            .eq('venue_id', venueId)
+            .eq('id', String(p.entry_id));
+          if (updErr) conflicts.push({ event_id: ev.event_id, reason: 'DB_WRITE_CONFLICT' });
+          else appliedCount += 1;
+        }
+      }
+
+      const reconcileRow = {
+        venue_id: venueId,
+        batch_id: batchId,
+        relay_node_id: String(body.relay_node_id || 'lan-failover-bridge'),
+        outage_started_at: String(body.outage_started_at || new Date().toISOString()),
+        replayed_at: new Date().toISOString(),
+        event_count: wlEvents.length + (clockSnapshot?.tournament_id ? 1 : 0),
+        applied_count: appliedCount,
+        conflict_count: conflicts.length,
+        manifest_sha256: check.manifest_sha256,
+        events_digest: check.manifest_sha256,
+        replayed_by_staff_id: staff.id && /^[0-9a-fA-F-]{36}$/.test(String(staff.id)) ? staff.id : null,
+      };
+
+      const { data: savedRow, error: saveErr } = await sb
+        .from('commander_lan_relay_batches')
+        .insert(reconcileRow)
+        .select('id, venue_id, batch_id, relay_node_id, outage_started_at, replayed_at, event_count, applied_count, conflict_count, manifest_sha256')
+        .maybeSingle();
+
+      if (saveErr) throw saveErr;
+
+      return res.status(200).json({
+        success: true,
+        mode: 'failover_reconcile',
+        idempotent_replay: false,
+        data: {
+          batch_record: savedRow || reconcileRow,
+          applied_count: appliedCount,
+          conflict_count: conflicts.length,
+          conflicts,
+          clock_reconciled: Boolean(clockSnapshot?.tournament_id),
+        },
+      });
+    }
+
     const batch = body.batch && typeof body.batch === 'object' ? body.batch : body;
 
     const venueId = Number(batch.venue_id ?? staff.venue_id);

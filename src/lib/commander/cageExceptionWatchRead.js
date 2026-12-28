@@ -45,11 +45,52 @@ async function readStaffNames(db, venueId, ids) {
 }
 
 /**
+ * Returns true if the venue is flagged `poker_venues.is_sandbox = true`
+ * (e.g. Venue 3712 "Cashier Probe"). Throws on DB read error so callers
+ * never silently swallow a failed read as non-sandbox.
+ */
+export async function isSandboxVenue(db, venueId) {
+  const res = await db.from('poker_venues')
+    .select('id, is_sandbox')
+    .eq('id', venueId)
+    .maybeSingle();
+  if (res?.error) throw res.error;
+  return res?.data?.is_sandbox === true;
+}
+
+/**
+ * Returns the Set of numeric venue IDs from `venueIds` where
+ * `poker_venues.is_sandbox = true`. Throws on DB read error.
+ */
+export async function readSandboxVenueIds(db, venueIds) {
+  const ids = [...new Set((venueIds || []).map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0))];
+  const sandbox = new Set();
+  for (let i = 0; i < ids.length; i += 200) {
+    const res = await db.from('poker_venues')
+      .select('id, is_sandbox')
+      .in('id', ids.slice(i, i + 200))
+      .eq('is_sandbox', true);
+    if (res?.error) throw res.error;
+    for (const row of res?.data || []) {
+      if (row && row.is_sandbox === true) sandbox.add(Number(row.id));
+    }
+  }
+  return sandbox;
+}
+
+/**
  * One venue's watch for dayKey. ctx: { timeZone, rolloverHour }.
- * Throws on any failed read.
+ * Throws on any failed read. Sandbox venues (`poker_venues.is_sandbox = true`)
+ * are excluded from anomaly flags so synthetic probes never pollute alerts.
  */
 export async function readCageExceptionWatch(db, venueId, dayKey, ctx) {
   const { timeZone, rolloverHour } = ctx;
+  if (await isSandboxVenue(db, venueId)) {
+    return {
+      ...buildCageExceptionWatch([], { dayKey, timeZone, rolloverHour }),
+      sandbox_excluded: true,
+    };
+  }
   const win = watchWindow(dayKey, timeZone, rolloverHour);
   const [voided, payouts, settingsRes] = await Promise.all([
     readSnapshotRows(() => db.from('commander_cash_transactions').select(WATCH_ROW_COLUMNS)
@@ -98,7 +139,7 @@ export async function cageExceptionFlagsForLog(db, deps = {}) {
   const budget = Number.isFinite(deps.budgetMs) ? deps.budgetMs : LOG_BUDGET_MS;
   const now = deps.now ? new Date(deps.now) : new Date();
   const contextFor = deps.fetchVenueBusinessContext || fetchVenueBusinessContext;
-  const out = { ok: true, flags: [], errors: [], venues_checked: 0, skipped_for_time: 0 };
+  const out = { ok: true, flags: [], errors: [], venues_checked: 0, skipped_for_time: 0, sandbox_venues_excluded: [] };
   let venues;
   try {
     venues = await venuesWithRecentCageActivity(db, now);
@@ -107,7 +148,20 @@ export async function cageExceptionFlagsForLog(db, deps = {}) {
     out.errors.push({ error: `Cage Exception Watch Could Not List Venues: ${String(err?.message || err).slice(0, 200)}` });
     return out;
   }
+  let sandboxIds;
+  try {
+    sandboxIds = await readSandboxVenueIds(db, venues);
+  } catch (err) {
+    out.ok = false;
+    out.errors.push({ error: `Cage Exception Watch Could Not Check Sandbox Venues: ${String(err?.message || err).slice(0, 200)}` });
+    return out;
+  }
+  const liveVenues = [];
   for (const venueId of venues) {
+    if (sandboxIds.has(Number(venueId))) out.sandbox_venues_excluded.push(venueId);
+    else liveVenues.push(venueId);
+  }
+  for (const venueId of liveVenues) {
     if (Date.now() - started > budget) { out.skipped_for_time += 1; continue; }
     try {
       const { timeZone, rolloverHour } = await contextFor(db, venueId);

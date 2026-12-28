@@ -92,6 +92,10 @@ export const MEMBER_REFERENCE_INVENTORY = Object.freeze([
   { table: 'commander_must_move_queue', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Must-Move Balancing Queue', on_collision: 'drop_merged', in_merge_function: false },
   { table: 'commander_table_transfer_requests', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Table Transfer Queue', on_collision: 'drop_merged', in_merge_function: false },
   { table: 'commander_tournament_express_reservations', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Tournament Express Pay Reservations', on_collision: 'drop_merged', in_merge_function: false },
+  { table: 'commander_chip_runner_tickets', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Chip Runner Custody Tickets', on_collision: 'move', in_merge_function: false },
+  { table: 'commander_front_money_accounts', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Front-Money Accounts', on_collision: 'refuse', in_merge_function: false },
+  { table: 'commander_front_money_ledger', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Front-Money Ledger Entries', on_collision: 'move', in_merge_function: false },
+  { table: 'commander_unclaimed_prize_escrow', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Unclaimed Prize Escrow', on_collision: 'move', in_merge_function: false },
 
   // Cage and money
   { table: 'commander_cash_transactions', column: 'notes', kind: 'note_tag', venue_column: 'venue_id', label: 'Cage Transactions', on_collision: 'move', in_merge_function: true },

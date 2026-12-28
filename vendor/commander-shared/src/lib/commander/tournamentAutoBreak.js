@@ -11,6 +11,11 @@
  *  - Returns receipt data for Bluetooth printing on the TD tablet
  */
 import { createClient } from '@supabase/supabase-js';
+import {
+    parseBlindStructure,
+    displayPlayLevelNumber,
+    isWithinConfiguredRegistrationWindow,
+} from '../parseBlindStructure';
 
 // 2026-12-09: the service-role key, or a loud error. This module used to fall
 // back to NEXT_PUBLIC_SUPABASE_ANON_KEY, so with the service key missing every
@@ -75,24 +80,94 @@ function shuffleArray(arr) {
     return arr;
 }
 
+const DEALER_CHECK_KEYS = [
+    'verified_at', 'verified_by', 'verified_by_staff_id', 'verified_method',
+    'absent_marked_at', 'absent_marked_by', 'blinded_off',
+];
+
 /**
- * Returns true if re-entry/rebuy period has ended.
- * Uses the higher of rebuy_end_level or late_registration_levels.
- * (rebuy_levels was never a real column - it always read as undefined.)
+ * Strip stale dealer-check and absence keys left over from a player's previous
+ * table so the destination dealer sees the player as arriving, not already
+ * verified.
+ */
+export function withoutDealerCheck(metadata) {
+    const base = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {};
+    const next = { ...base };
+    for (const key of DEALER_CHECK_KEYS) delete next[key];
+    delete next.incoming_move;
+    return next;
+}
+
+/**
+ * Build the atomic seat-move update payload for an automatic table break.
+ * Sets status to 'seated' and records incoming_move so destination table
+ * tablets prompt the dealer to verify arrival.
+ */
+export function buildAutoBreakMovePatch(entry, to, at = new Date().toISOString()) {
+    const table = Number(to.table);
+    const seat = Number(to.seat);
+    const fromTable = entry?.table_number ?? null;
+    const fromSeat = entry?.seat_number ?? null;
+    const base = withoutDealerCheck(entry?.metadata);
+
+    if (fromTable != null) {
+        base.incoming_move = {
+            from_table: Number(fromTable),
+            from_seat: fromSeat != null ? Number(fromSeat) : null,
+            to_table: table,
+            to_seat: seat,
+            moved_at: at,
+            moved_by: 'Automatic Table Break',
+            verified_at: null,
+        };
+    }
+
+    return {
+        table_number: table,
+        seat_number: seat,
+        status: 'seated',
+        metadata: {
+            ...base,
+            last_moved_at: at,
+            last_moved_from: { table: fromTable, seat: fromSeat },
+            move_reason: 'auto_table_break',
+        },
+    };
+}
+
+/**
+ * Break-aware rebuy window check.
+ * rebuy_end_level is expressed in playing levels (skipping interleaved break rows).
+ * When current_level extends past the defined blind_structure rows, each extra
+ * index counts as one additional playing level.
+ */
+export function isWithinConfiguredRebuyWindow(tournament) {
+    if (!tournament || tournament.rebuy_end_level == null) return false;
+    const endLevel = Number(tournament.rebuy_end_level);
+    if (!Number.isFinite(endLevel) || endLevel <= 0) return false;
+    const currentLevel = Number(tournament.current_level) || 0;
+    const blindRows = parseBlindStructure(tournament.blind_structure);
+    const playLevel =
+        blindRows.length > 0 && currentLevel >= blindRows.length
+            ? displayPlayLevelNumber(blindRows, blindRows.length - 1) + (currentLevel - (blindRows.length - 1))
+            : displayPlayLevelNumber(tournament.blind_structure, currentLevel);
+    return playLevel <= endLevel;
+}
+
+/**
+ * Returns true if re-entry/rebuy and late-registration periods have both ended.
+ * Uses break-aware playing-level numbers when blind_structure is present, and
+ * falls back to (current_level + 1) when blind_structure is empty/absent.
  *
  * @param {object} tournament - Full tournament row
- * @param {number} currentLevel - Current 0-indexed blind level
+ * @param {number} [currentLevel] - Optional override for 0-indexed blind level
  */
-function isReEntryPeriodOver(tournament, currentLevel) {
-    const reentryEnd = Math.max(
-        tournament.rebuy_end_level || 0,
-        tournament.late_registration_levels || 0
-    );
-    // If no re-entry is configured at all (0), the period never existed - still treat as "over"
-    // so auto-break can work from the start.
-    // current_level is 0-indexed; rebuy_end_level / late_registration_levels
-    // are 1-indexed level NUMBERS (same comparison as rebuy.js / register.js).
-    return (currentLevel + 1) > reentryEnd;
+export function isReEntryPeriodOver(tournament, currentLevel) {
+    if (!tournament) return false;
+    const target = currentLevel === undefined ? tournament : { ...tournament, current_level: currentLevel };
+    if (isWithinConfiguredRegistrationWindow(target)) return false;
+    if (isWithinConfiguredRebuyWindow(target)) return false;
+    return true;
 }
 
 /**
@@ -100,14 +175,15 @@ function isReEntryPeriodOver(tournament, currentLevel) {
  * Safe to call after every level advance or player elimination.
  *
  * @param {string} tournamentId
- * @param {object} tournament - Full tournament row (must have current_level, venue_id, rebuy_levels, etc.)
+ * @param {object} tournament - Full tournament row (must have current_level, venue_id, rebuy_end_level, etc.)
  * @returns {object|null} auto-break result with receipt data, or null if no break occurred
  */
 export async function checkAndExecuteAutoBreak(tournamentId, tournament) {
     try {
+        if (!tournament) return null;
         const currentLevel = tournament.current_level || 0;
 
-        // GATE 1: Re-entry period must be over. If not, return null (manual only).
+        // GATE 1: Re-entry and late-registration periods must both be over (break-aware).
         if (!isReEntryPeriodOver(tournament, currentLevel)) {
             return null;
         }
@@ -286,18 +362,15 @@ export async function checkAndExecuteAutoBreak(tournamentId, tournament) {
                 .eq('tournament_id', tournamentId)
                 .maybeSingle();
 
+            const movePatch = buildAutoBreakMovePatch(
+                { table_number: a.from_table, seat_number: a.from_seat, metadata: currentEntry?.metadata },
+                { table: a.to_table, seat: a.to_seat },
+                new Date().toISOString()
+            );
+
             const { error: uErr } = await getSupabase()
                 .from('commander_tournament_entries')
-                .update({
-                    table_number: a.to_table,
-                    seat_number: a.to_seat,
-                    metadata: {
-                        ...(currentEntry?.metadata || {}),
-                        last_moved_at: new Date().toISOString(),
-                        last_moved_from: { table: a.from_table, seat: a.from_seat },
-                        move_reason: 'auto_table_break'
-                    }
-                })
+                .update(movePatch)
                 .eq('id', a.entry_id)
                 .eq('tournament_id', tournamentId);
 

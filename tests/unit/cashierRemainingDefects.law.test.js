@@ -126,8 +126,9 @@ describe('C2. members are identified by id in every link and lookup, not by name
       expect(code, file).not.toMatch(/waitlist\/desk\?[^`]*(member|name)=\$\{encodeURIComponent\((memberName|name|fullName)\)/);
       expect(code, file).not.toMatch(/&name=\$\{fullName\}/);
     }
-    expect(stripComments(read('src/components/commander/kiosk/KioskAccountPanel.jsx'))).toContain("if (!member.id && fullName) qs.set('name', fullName);");
-    expect(stripComments(read('src/components/commander/leagues/MemberLeagueBadges.jsx'))).toContain("if (!memberId && name) qs.set('name', name);");
+    // Phase-5 P5-08: KioskAccountPanel and MemberLeagueBadges send member_id/user_id only (no name in URL).
+    expect(stripComments(read('src/components/commander/kiosk/KioskAccountPanel.jsx'))).not.toContain("qs.set('name'");
+    expect(stripComments(read('src/components/commander/leagues/MemberLeagueBadges.jsx'))).not.toContain("qs.set('name'");
   });
 
   it('the badge route reads the member\'s name from the member record at the caller\'s venue', () => {

@@ -20,6 +20,35 @@
   --cmd-cyan: #1054AE;
 }
 
+/* ── Dim-Room High-Contrast & Large-Type Floor Mode (Phase-5 P5-09) ── */
+:root[data-floor-contrast="high"] {
+  --cmd-bg: #000000;
+  --cmd-surface: #081220;
+  --cmd-surface-2: #0E1E33;
+  --cmd-border: #6A94BD;
+  --cmd-border-2: #8AB4DC;
+  --cmd-text: #FFFFFF;
+  --cmd-muted: #DCE8F7;
+  --cmd-subtle: #C5D8EE;
+  --cmd-accent: #1B6EF3;
+  --cmd-accent-hover: #145CD1;
+  --cmd-danger: #FF4D6D;
+}
+
+:root[data-floor-contrast="high"] :focus-visible {
+  outline: 2px solid #FFFFFF !important;
+  outline-offset: 2px;
+}
+
+:root[data-floor-text="large"] {
+  font-size: 112.5%;
+}
+
+:root[data-floor-text="large"] .cmd-btn,
+:root[data-floor-text="large"] .cmd-input {
+  min-height: 44px;
+}
+
 * {
   box-sizing: border-box;
 }

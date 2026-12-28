@@ -72,7 +72,10 @@ export default async function handler(req, res) {
       console.error('[cashier/exception-watch] read failed', err?.message || err);
       return refuse(res, 503, 'READ_FAILED', READ_FAILED_MESSAGE);
     }
-    return res.status(200).json({ success: true, data: { ...watch, venue_id: venueId, today } });
+    return res.status(200).json({
+      success: true,
+      data: { ...watch, venue_id: venueId, today, sandbox_excluded: Boolean(watch.sandbox_excluded) },
+    });
   } catch (err) {
     try { reportApiError(err, req); } catch { /* the answer below still goes out */ }
     console.error('[cashier/exception-watch]', err?.message || err);

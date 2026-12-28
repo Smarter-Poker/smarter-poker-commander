@@ -51,7 +51,7 @@ describe('the browser shards', () => {
 
   it('number 1..N and both suites split by the same N', () => {
     expect(shards).toEqual(Array.from({ length: shards.length }, (_, i) => i + 1));
-    expect(browser).toContain(`--shard=\${{ matrix.shard }}/${shards.length}`);
+    expect(browser).toContain(`--shard="\${{ matrix.shard }}" --total=${shards.length}`);
     expect(browser).toContain(`RESILIENCE_SHARD: \${{ matrix.shard }}/${shards.length}`);
     expect(browser).toContain(`name: browser (\${{ matrix.shard }}/${shards.length})`);
     expect(browser).toMatch(/fail-fast: false/);

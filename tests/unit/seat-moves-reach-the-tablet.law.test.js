@@ -91,8 +91,8 @@ describe('every move of a player uses the one patch', () => {
     expect(byHand.filter((f) => !NOT_A_MOVE[f])).toEqual([]);
   });
 
-  it('the vendored automatic break is followed by the arrival marks', () => {
-    const wrapper = strip(readFileSync('src/lib/commander/tournamentAutoBreak.js', 'utf8'));
-    expect(wrapper).toMatch(/sharedCheckAndExecuteAutoBreak\([\s\S]*markArrivals\(/);
+  it('the vendored automatic break writes arrival marks via buildAutoBreakMovePatch', () => {
+    const vendored = strip(readFileSync('vendor/commander-shared/src/lib/commander/tournamentAutoBreak.js', 'utf8'));
+    expect(vendored).toMatch(/buildAutoBreakMovePatch\(/);
   });
 });

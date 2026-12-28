@@ -33,6 +33,10 @@ const TournamentStakingPanel = dynamic(
     () => import('../../../../src/components/commander/td/TournamentStakingPanel'),
     { ssr: false }
 );
+const IcmChopButton = dynamic(
+    () => import('../../../../src/components/commander/tournaments/IcmChopModal').then((m) => m.IcmChopButton),
+    { ssr: false }
+);
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
@@ -658,6 +662,19 @@ export default function TDPayouts() {
                                 {isClockCurrentlyPaused ? 'Resume Clock' : 'Pause Clock For Deal Discussion'}
                             </SatinButton>
                         )}
+                        <IcmChopButton
+                            surface="tournament-director"
+                            remainingPlayers={entries.filter((e) => ['active', 'seated', 'registered'].includes(String(e.status || '').toLowerCase())).length || Number(tournamentInfo?.players_remaining || 0)}
+                            paidPlaces={asArray(calcData?.calculated_payouts).length || asArray(tournamentInfo?.payout_structure).length}
+                            status={tournamentStatus}
+                            tournamentId={tournamentId}
+                            tournamentName={tournamentInfo?.name || 'Tournament'}
+                            players={entries.filter((e) => ['active', 'seated', 'registered'].includes(String(e.status || '').toLowerCase()))}
+                            remainingPrizes={asArray(calcData?.calculated_payouts).map((p) => Number(p?.amount) || 0)}
+                            expectedTotalChips={Number(calcData?.total_chips_in_play || 0)}
+                            onCommitted={() => { fetchPayouts?.(); }}
+                            className="min-h-[44px] px-3 py-2 rounded-xl text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 active:scale-95"
+                        />
                         <SatinButton variant="secondary" onClick={() => setShowDealCalc(true)}
                             className="min-h-[44px] px-3 py-2 rounded-xl text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 active:scale-95">
                             <Handshake className="w-4 h-4" /> ICM Deal

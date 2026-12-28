@@ -7,21 +7,20 @@ import { Trophy } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, readJson } from '../../../lib/commander/apiShape';
 
-export default function MemberLeagueBadges({ memberId, userId, name, className = '' }) {
+export default function MemberLeagueBadges({ memberId, userId, className = '' }) {
   const [data, setData] = useState(null);
   useEffect(() => {
     let alive = true;
     const qs = new URLSearchParams();
     if (memberId) qs.set('member_id', memberId);
     if (userId) qs.set('user_id', userId);
-    // A member is identified by id; the server reads the name it needs.
-    if (!memberId && name) qs.set('name', name);
+    // Phase-5 P5-08: Identify league badge lookups strictly by member_id / user_id (never name in URL).
     if (![...qs.keys()].length) return undefined;
     commanderFetch(`/api/commander/leagues/player-badges?${qs.toString()}`)
       .then(async (res) => { const json = await readJson(res); if (alive && !apiFailed(res, json)) setData(apiData(json)); })
       .catch(() => {});
     return () => { alive = false; };
-  }, [memberId, userId, name]);
+  }, [memberId, userId]);
   if (!data || (!data.titles && !(data.leagues || []).length)) return null;
   return (
     <div className={`flex flex-wrap gap-1.5 ${className}`} aria-label="League Standing">
