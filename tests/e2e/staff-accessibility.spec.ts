@@ -30,7 +30,8 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { DYNAMIC_STAFF_ROUTES, fakeRoom, flushSatinKeys, settle, staffRoutes, unlockIfGated, unstandardKeyWords } from './staffDeviceFixtures';
+import { DYNAMIC_STAFF_ROUTES, TOURNAMENT_ID, fakeRoom, flushSatinKeys, settle, staffRoutes, unlockIfGated, unstandardKeyWords } from './staffDeviceFixtures';
+import { measurePageScroll } from './staffScroll';
 import { populatedRoom } from './populatedRoom';
 
 test.use({ serviceWorkers: 'block', video: 'off' });
@@ -142,6 +143,56 @@ test.describe('staff accessibility', () => {
         }
         writeFileSync(info.outputPath('accessibility-report.json'), JSON.stringify(report, null, 2));
       });
+    }
+  }
+});
+
+// Exercise the document scroller used by staff and enrollment. A second
+// viewport below in-flow chrome makes even a short page scroll by its header.
+test('scroll reversal leaves no duplicate viewport or payout clearance', async ({ page, context, baseURL }) => {
+  test.setTimeout(90_000);
+  await fakeRoom(context, baseURL);
+  for (const [path, width, height] of [
+    ['/commander/register', 1440, 2600],
+    ['/commander/table-vibes', 390, 844],
+    ['/commander/waitlist/desk', 320, 640],
+    ['/commander/exports', 390, 844],
+    ['/commander/membership-plans', 390, 844],
+    [`/commander/tournaments/${TOURNAMENT_ID}/phone`, 390, 844],
+    [`/commander/td/${TOURNAMENT_ID}/payouts`, 390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(path, { waitUntil: 'domcontentloaded' });
+    if (path === '/commander/register') {
+      await expect(page.locator('[data-commander-route="/commander/register"] > .min-h-screen')).toBeVisible();
+    } else if (path.endsWith('/phone')) {
+      await expect(page.locator('[data-clock-phone]')).toBeVisible();
+    } else {
+      await settle(page);
+      await unlockIfGated(page);
+    }
+    const app = page.locator('[data-commander-sd]');
+    await expect(app.locator('.approved-global-header')).toBeVisible();
+    const payout = path.endsWith('/payouts');
+    if (payout) await expect(app.locator('nav.fixed.bottom-0')).toBeVisible();
+    if (path.endsWith('/membership-plans')) {
+      await expect(app.locator('.mp-page')).toHaveCSS('padding-bottom', '16px');
+    }
+    const result = await app.evaluate(measurePageScroll);
+    expect.soft(result.extraScreens, path).toBe(0);
+    if (path === '/commander/register' || path === '/commander/table-vibes') {
+      expect.soft(result.range, path).toBeLessThanOrEqual(1);
+    }
+    if (payout) {
+      const gap = await app.locator('nav.fixed.bottom-0').evaluate(bar => {
+        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+        // Mystery Bounty is the final in-flow section before the director nav.
+        const panel = bar.previousElementSibling!;
+        return bar.getBoundingClientRect().top - panel.getBoundingClientRect().bottom
+          + parseFloat(getComputedStyle(panel).paddingBottom);
+      });
+      expect.soft(gap, path).toBeGreaterThanOrEqual(0);
+      expect.soft(gap, path).toBeLessThanOrEqual(40);
     }
   }
 });

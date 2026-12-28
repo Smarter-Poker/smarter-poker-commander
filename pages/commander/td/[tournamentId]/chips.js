@@ -965,7 +965,7 @@ ${unseatedBlock}
         noindex={true}
       />
 
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-28 font-sans">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-20 font-sans">
 
         {/* ===== HEADER ===== */}
         <PageBar
@@ -1565,7 +1565,7 @@ ${unseatedBlock}
           )}
 
           {visibleTables.length === 0 && unseatedLivePlayers.length === 0 && (
-            <div className="text-center py-16">
+            <div className="text-center py-6">
               <Coins className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
               <p className="text-[#BDD0E2]">No Active Tables</p>
             </div>
