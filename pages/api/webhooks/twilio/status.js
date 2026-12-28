@@ -13,6 +13,7 @@
  */
 import crypto from 'crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
@@ -52,6 +53,8 @@ export default async function handler(req, res) {
       res.setHeader('Allow', ['POST']);
       return res.status(405).json({ error: 'Method Not Allowed' });
     }
+
+    if (!applyRateLimit(req, res, LIMITS.WEBHOOK || LIMITS.WRITE)) return;
 
     // ── Twilio Signature Validation (runs BEFORE any rate limit) ──────────────
     const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN;

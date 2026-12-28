@@ -48,6 +48,8 @@
  * also coerce null and '' to 0 and make them equal to a venue 0; String() does
  * not. Both sides are rejected before comparison anyway, so this is belt and
  * braces.
+ * @param {{ venue_id?: string | number | null } | null | undefined} staff
+ * @param {{ venue_id?: string | number | null } | null | undefined} row
  */
 export function isSameVenue(staff, row) {
   const a = staff?.venue_id;
@@ -65,9 +67,9 @@ export function isSameVenue(staff, row) {
  * `if (denyCrossVenue(res, staff, tournament)) return;` - one line, impossible
  * to half-apply.
  *
- * @param {object} res       Next.js response
- * @param {object} staff     the verified session from guardStaff
- * @param {object} row       any row carrying venue_id (usually the tournament)
+ * @param {{ status: (code: number) => { json: (body: any) => any } }} res Next.js response
+ * @param {{ venue_id?: string | number | null } | null | undefined} staff the verified session from guardStaff
+ * @param {{ venue_id?: string | number | null } | null | undefined} row any row carrying venue_id (usually the tournament)
  * @param {string} [subject] what was addressed, for the message
  * @returns {boolean} true when a 403 has been sent
  */

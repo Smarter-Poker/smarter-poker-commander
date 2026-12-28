@@ -30,16 +30,27 @@ export const HIGH_HAND_VIEW_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'f
 /**
  * Pure role-to-route rule for the data routes above, so the server answers the
  * same roles the screens do (2026-12-07, wave-2 role review D-4).
+ * @param {any} staff
  */
 export function isManagerRole(staff) {
   return hasRole(staff, MANAGER_ROLES);
 }
 
+/**
+ * @param {any} staff
+ * @param {string[] | null | undefined} roles
+ */
 export function hasRole(staff, roles) {
   return (roles || []).includes(String(staff?.role || '').toLowerCase());
 }
 
-/** Writes the 403 and returns true when the caller must stop. */
+/**
+ * Writes the 403 and returns true when the caller must stop.
+ * @param {any} res
+ * @param {any} staff
+ * @param {string[]} roles
+ * @param {string} [label]
+ */
 export function denyUnlessRole(res, staff, roles, label = 'This Action') {
   if (hasRole(staff, roles)) return false;
   res.status(403).json({
@@ -56,6 +67,8 @@ export function denyUnlessRole(res, staff, roles, label = 'This Action') {
  * `hasPermission` is the same rule the screens use (role default merged with
  * the row's overrides); `admin` reads as a manager, an explicit `all` grants
  * everything. Pure.
+ * @param {any} staff
+ * @param {string} key
  */
 export function hasPermission(staff, key) {
   if (!staff || staff === true || !key) return false;
@@ -70,6 +83,12 @@ export function hasPermission(staff, key) {
   return defaults[key] === true;
 }
 
+/**
+ * @param {any} res
+ * @param {any} staff
+ * @param {string} key
+ * @param {string} [label]
+ */
 export function denyUnlessPermission(res, staff, key, label = 'This Action') {
   if (hasPermission(staff, key)) return false;
   res.status(403).json({
@@ -83,11 +102,19 @@ export function denyUnlessPermission(res, staff, key, label = 'This Action') {
  * 2026-12-10 route audit (CMD-F). A route several screens send answers the
  * permission key of any one of them: the seat drawer sits on the Manage Games
  * pages and adds to the waitlist, the waitlist desk is a Manage Waitlist page.
+ * @param {any} staff
+ * @param {string[] | null | undefined} keys
  */
 export function hasAnyPermission(staff, keys) {
   return (keys || []).some((key) => hasPermission(staff, key));
 }
 
+/**
+ * @param {any} res
+ * @param {any} staff
+ * @param {string[]} keys
+ * @param {string} [label]
+ */
 export function denyUnlessAnyPermission(res, staff, keys, label = 'This Action') {
   if (hasAnyPermission(staff, keys)) return false;
   res.status(403).json({
@@ -117,6 +144,10 @@ export const PRINT_STATION_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'fl
 // Receipts are queued from the Tournament Director pages; the cage reaches
 // only TD Results, which queues payout receipts.
 export const PRINT_QUEUE_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor'];
+/**
+ * @param {any} staff
+ * @param {string} jobType
+ */
 export function mayQueuePrintJob(staff, jobType) {
   if (hasRole(staff, PRINT_QUEUE_ROLES)) return true;
   // The cage's payout slips, and a rebuy receipt its own printer did not take.
