@@ -73,6 +73,12 @@ it('Settings hides commercial billing from a host and from nobody else', () => {
   expect(settings).toMatch(/isPersonalHomeHost\(staff, tierKnown, currentTier\) \? homeHostSettingsTabs\(ownTabs\) : ownTabs/);
 });
 
+it('opens the existing dashboard group selector from personal Home Game settings', () => {
+  const settings = read('pages/commander/settings.js');
+  expect(settings).toMatch(/isPersonalHomeHost\(staff, tierKnown, currentTier\) && \(\s*<section aria-label="Home Game Settings"[^>]*>\s*<a href="\/commander\/dashboard"/);
+  expect(read('pages/commander/dashboard.js')).toContain('<HomeHost ');
+});
+
 const origin = 'https://project.example';
 const mine = origin + '/storage/v1/object/public/social-media/social-pages/editor/1_cover.webp';
 it('an edit is bounded like a create and takes only an uploaded cover', () => {
