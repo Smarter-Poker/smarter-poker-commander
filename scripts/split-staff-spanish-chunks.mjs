@@ -104,6 +104,34 @@ function walkJsFiles(dir, out = []) {
   return out;
 }
 
+function extractPhraseSet(text) {
+  const phrases = new Set();
+  // 1. All single-quoted, double-quoted, and simple backtick string literals
+  const quoteRe = /'([^'\\\n]{2,140})'|"([^"\\\n]{2,140})"|`([^`$\\\n]{2,140})`/g;
+  let m;
+  while ((m = quoteRe.exec(text)) !== null) {
+    const raw = (m[1] || m[2] || m[3] || '').replace(/\s+/g, ' ').trim();
+    if (raw.length >= 2) {
+      phrases.add(raw);
+      const stripped = raw.replace(/^[\s\-•·:*.,!?()[\]/|+#>"']+|[\s\-•·:*.,!?()[\]/|+#<"'…]+$/g, '');
+      if (stripped.length >= 2) phrases.add(stripped);
+    }
+  }
+  // 2. All JSX text runs between > and < (and sub-segments split by {expr})
+  const jsxRe = />([^<>]{2,220})</g;
+  while ((m = jsxRe.exec(text)) !== null) {
+    for (const seg of m[1].split(/\{[^{}]*\}/)) {
+      const clean = seg.replace(/\s+/g, ' ').trim();
+      if (clean.length >= 2) {
+        phrases.add(clean);
+        const stripped = clean.replace(/^[\s\-•·:*.,!?()[\]/|+#>"']+|[\s\-•·:*.,!?()[\]/|+#<"'…]+$/g, '');
+        if (stripped.length >= 2) phrases.add(stripped);
+      }
+    }
+  }
+  return phrases;
+}
+
 let cachedDomainCorpus = null;
 
 function getDomainSourceCorpus(rootDir = ROOT) {
@@ -153,10 +181,10 @@ function getDomainSourceCorpus(rootDir = ROOT) {
   }
 
   const corpus = {
-    dealer: parts.dealer.join('\n'),
-    cashier: parts.cashier.join('\n'),
-    td: parts.td.join('\n'),
-    reports: parts.reports.join('\n'),
+    dealer: extractPhraseSet(parts.dealer.join('\n')),
+    cashier: extractPhraseSet(parts.cashier.join('\n')),
+    td: extractPhraseSet(parts.td.join('\n')),
+    reports: extractPhraseSet(parts.reports.join('\n')),
   };
   if (rootDir === ROOT) cachedDomainCorpus = corpus;
   return corpus;
@@ -182,10 +210,10 @@ export function classifyPhraseDomains(key, corpus = null) {
   if (REPORTS_RE.test(text)) matched.add('reports');
 
   if (corpus && text.length >= 2) {
-    if (corpus.dealer.includes(text)) matched.add('dealer');
-    if (corpus.cashier.includes(text)) matched.add('cashier');
-    if (corpus.td.includes(text)) matched.add('td');
-    if (corpus.reports.includes(text)) matched.add('reports');
+    if (corpus.dealer.has(text)) matched.add('dealer');
+    if (corpus.cashier.has(text)) matched.add('cashier');
+    if (corpus.td.has(text)) matched.add('td');
+    if (corpus.reports.has(text)) matched.add('reports');
   }
   return Array.from(matched);
 }
