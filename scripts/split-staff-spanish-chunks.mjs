@@ -14,7 +14,12 @@
  * Guarantees:
  *   1. 100% deterministic output (key order & chunk membership).
  *   2. `staff-es-common.json` stays strictly under 120 KB (capped at ~110 KB).
- *   3. Every key in `staff-es.json` appears in >= 1 chunk, and the union of all
+ *   3. Source-corpus aware: scans actual `pages/commander/**` and
+ *      `src/components/commander/**` files per route domain so cross-domain
+ *      phrases rendered on admin pages (e.g. "Time Billing" or "Cashier Ledger"
+ *      inside `/commander/settings` or `/commander/exports`) are emitted into
+ *      every domain chunk whose routes render them.
+ *   4. Every key in `staff-es.json` appears in >= 1 chunk, and the union of all
  *      5 chunks equals `staff-es.json` 100% key-for-key and value-for-value.
  */
 import fs from 'node:fs';
@@ -50,21 +55,143 @@ const TD_RE = /\b(tournament|tournaments|td|director|blind|blinds|ante|antes|clo
 
 const REPORTS_RE = /\b(report|reports|setting|settings|export|exports|exported|download|downloads|downloaded|reputation|review|reviews|audit|audits|compliance|hardware|printer|printers|print|printed|printing|cloudprnt|bridge|scanner|scanners|scan|scanned|scanning|usb|webusb|serial|webserial|hid|webhid|nfc|camera|diagnostic|diagnostics|checkup|system|analytics|metric|metrics|churn|win[- ]?back|anomaly|anomalies|accounting|quickbooks|xero|journal|csv|json|pdf|zip|webhook|webhooks|api|backup|snapshot|snapshots|schedule|scheduled|digest|guide|guides|troubleshoot|troubleshooting|two[- ]?factor|2fa|passkey|passkeys|security|retention|waiver|agreement|plan|plans|subscription|subscriptions|enterprise|venue|venues|station|stations|display|displays|tv|tvs|fire tv|stream|streaming|overlay|sponsor|sponsors|announcement|announcements|promotion|promotions|high[- ]?hand|jackpot|jackpots|drawing|drawings|incident|incidents|handoff|close day|member|members|membership|import|qrcode|qr|kiosk|notification|notifications|sms|email|emails|copy|clipboard|url|link|token|pin|badge|badges)\b/i;
 
-function estimateEntryBytes(key, value) {
-  return Buffer.byteLength(`  ${JSON.stringify(key)}: ${JSON.stringify(value)},\n`, 'utf8');
+const DEALER_PAGE_PREFIXES = [
+  '/commander/dealer', '/commander/dealers', '/commander/dealer-rotation',
+  '/commander/dealer-portal', '/commander/tablet', '/commander/table-tablets',
+  '/commander/table-assignments', '/commander/table-vibes', '/commander/table/',
+  '/commander/tables', '/commander/floor', '/commander/waitlist',
+  '/commander/poker-room', '/commander/must-move',
+];
+const CASHIER_PAGE_PREFIXES = [
+  '/commander/cashier', '/commander/time-billing', '/commander/comps',
+  '/commander/sar-vault', '/commander/arena-ledger', '/commander/membership-plans',
+];
+const TD_PAGE_PREFIXES = [
+  '/commander/td', '/commander/tournament', '/commander/tournaments',
+  '/commander/leagues', '/commander/freerolls', '/commander/clock-setup',
+  '/commander/leaderboard-builder',
+];
+
+const COMPONENT_FOLDER_DOMAINS = {
+  dealer: ['dealer', 'dealers', 'tablets', 'floor', 'waitlist', 'tables'],
+  cashier: ['cashier', 'comps', 'time-billing', 'tax'],
+  td: ['td', 'tournaments', 'leagues', 'freerolls', 'clock'],
+  reports: [
+    'settings', 'exports', 'downloads', 'reputation', 'reports', 'analytics',
+    'admin', 'staff', 'members', 'promotions', 'displays', 'streaming',
+    'incidents', 'announcements', 'notifications', 'modals', 'shared',
+    'responsible-gaming', 'system-info',
+  ],
+};
+
+function matchesPrefix(cleanPath, prefix) {
+  if (prefix.endsWith('/')) {
+    return cleanPath.startsWith(prefix) || cleanPath === prefix.slice(0, -1);
+  }
+  return cleanPath === prefix || cleanPath.startsWith(`${prefix}/`) || cleanPath.startsWith(`${prefix}-`);
 }
 
-export function classifyPhraseDomains(key) {
+function walkJsFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  const entries = fs.readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const entry of entries) {
+    if (entry.name === 'node_modules' || entry.name === '.next' || entry.name === 'i18n') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walkJsFiles(full, out);
+    else if (/\.(js|jsx|ts|tsx|mjs)$/.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+let cachedDomainCorpus = null;
+
+function getDomainSourceCorpus(rootDir = ROOT) {
+  if (cachedDomainCorpus && rootDir === ROOT) return cachedDomainCorpus;
+  const parts = { dealer: [], cashier: [], td: [], reports: [] };
+
+  const pagesDir = path.join(rootDir, 'pages/commander');
+  for (const file of walkJsFiles(pagesDir)) {
+    const relRoute = `/commander/${path.relative(pagesDir, file).split(path.sep).join('/')}`
+      .replace(/\.(js|jsx|ts|tsx)$/, '')
+      .replace(/\/index$/, '');
+    const content = fs.readFileSync(file, 'utf8');
+    let matchedAny = false;
+    if (DEALER_PAGE_PREFIXES.some((p) => matchesPrefix(relRoute, p))) {
+      parts.dealer.push(content);
+      matchedAny = true;
+    }
+    if (CASHIER_PAGE_PREFIXES.some((p) => matchesPrefix(relRoute, p))) {
+      parts.cashier.push(content);
+      matchedAny = true;
+    }
+    if (TD_PAGE_PREFIXES.some((p) => matchesPrefix(relRoute, p))) {
+      parts.td.push(content);
+      matchedAny = true;
+    }
+    if (!matchedAny) {
+      parts.reports.push(content);
+    }
+  }
+
+  for (const baseRel of ['src/components/commander', 'vendor/commander-shared/src/components/commander']) {
+    const compRoot = path.join(rootDir, baseRel);
+    if (!fs.existsSync(compRoot)) continue;
+    for (const [domain, folders] of Object.entries(COMPONENT_FOLDER_DOMAINS)) {
+      for (const folder of folders) {
+        for (const file of walkJsFiles(path.join(compRoot, folder))) {
+          parts[domain].push(fs.readFileSync(file, 'utf8'));
+        }
+      }
+    }
+  }
+
+  // Shared helper constants rendered across settings/exports/downloads/etc.
+  for (const libFile of walkJsFiles(path.join(rootDir, 'src/lib/commander'))) {
+    const content = fs.readFileSync(libFile, 'utf8');
+    parts.reports.push(content);
+  }
+
+  const corpus = {
+    dealer: parts.dealer.join('\n'),
+    cashier: parts.cashier.join('\n'),
+    td: parts.td.join('\n'),
+    reports: parts.reports.join('\n'),
+  };
+  if (rootDir === ROOT) cachedDomainCorpus = corpus;
+  return corpus;
+}
+
+function serializeChunkJson(obj) {
+  const keys = Object.keys(obj);
+  if (keys.length === 0) return '{}\n';
+  const lines = keys.map((k) => `${JSON.stringify(k)}:${JSON.stringify(obj[k])}`);
+  return `{\n${lines.join(',\n')}\n}\n`;
+}
+
+function estimateCommonEntryBytes(key, value) {
+  return Buffer.byteLength(`${JSON.stringify(key)}:${JSON.stringify(value)},\n`, 'utf8');
+}
+
+export function classifyPhraseDomains(key, corpus = null) {
   const text = String(key || '');
-  const matched = [];
-  if (DEALER_RE.test(text)) matched.push('dealer');
-  if (CASHIER_RE.test(text)) matched.push('cashier');
-  if (TD_RE.test(text)) matched.push('td');
-  if (REPORTS_RE.test(text)) matched.push('reports');
-  return matched;
+  const matched = new Set();
+  if (DEALER_RE.test(text)) matched.add('dealer');
+  if (CASHIER_RE.test(text)) matched.add('cashier');
+  if (TD_RE.test(text)) matched.add('td');
+  if (REPORTS_RE.test(text)) matched.add('reports');
+
+  if (corpus && text.length >= 2) {
+    if (corpus.dealer.includes(text)) matched.add('dealer');
+    if (corpus.cashier.includes(text)) matched.add('cashier');
+    if (corpus.td.includes(text)) matched.add('td');
+    if (corpus.reports.includes(text)) matched.add('reports');
+  }
+  return Array.from(matched);
 }
 
-export function splitSpanishDictionary(masterDict, { maxCommonBytes = MAX_COMMON_BYTES } = {}) {
+export function splitSpanishDictionary(masterDict, { maxCommonBytes = MAX_COMMON_BYTES, rootDir = ROOT } = {}) {
+  const corpus = getDomainSourceCorpus(rootDir);
   const allKeys = Object.keys(masterDict).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const buckets = {
     common: new Map(),
@@ -79,7 +206,7 @@ export function splitSpanishDictionary(masterDict, { maxCommonBytes = MAX_COMMON
   const tryAddCommon = (key) => {
     if (buckets.common.has(key)) return true;
     const val = masterDict[key];
-    const cost = estimateEntryBytes(key, val);
+    const cost = estimateCommonEntryBytes(key, val);
     if (commonBytes + cost > maxCommonBytes) return false;
     buckets.common.set(key, val);
     commonBytes += cost;
@@ -98,7 +225,7 @@ export function splitSpanishDictionary(masterDict, { maxCommonBytes = MAX_COMMON
   const domainMatches = new Map();
   for (const key of allKeys) {
     if (buckets.common.has(key)) continue;
-    const domains = classifyPhraseDomains(key);
+    const domains = classifyPhraseDomains(key, corpus);
     if (domains.length === 0) {
       unmatchedKeys.push(key);
     } else {
@@ -121,7 +248,7 @@ export function splitSpanishDictionary(masterDict, { maxCommonBytes = MAX_COMMON
     }
   }
 
-  // 4. Fill remaining common budget with ultra-short (< 18 chars) multi-screen labels.
+  // 4. Fill remaining common budget with ultra-short (<= 18 chars) multi-screen labels.
   const shortDomainKeys = [...domainMatches.keys()]
     .filter((k) => k.length <= 18)
     .sort((a, b) => (a.length - b.length) || (a < b ? -1 : a > b ? 1 : 0));
@@ -131,7 +258,7 @@ export function splitSpanishDictionary(masterDict, { maxCommonBytes = MAX_COMMON
     }
   }
 
-  // 5. Assign each domain-matched key to its matched route domain chunk(s).
+  // 5. Assign each domain-matched key to ALL matched route domain chunk(s).
   for (const [key, domains] of domainMatches.entries()) {
     const val = masterDict[key];
     for (const domain of domains) {
@@ -140,8 +267,7 @@ export function splitSpanishDictionary(masterDict, { maxCommonBytes = MAX_COMMON
   }
 
   // 6. Any long unmatched phrases that exceeded the 110 KB common baseline go
-  //    into reports (the primary multi-page admin/staff surface), keeping
-  //    dealer, cashier, and td chunks compact on dedicated floor hardware.
+  //    into reports, keeping dealer, cashier, and td chunks compact.
   for (const key of overflowUnmatched) {
     const val = masterDict[key];
     buckets.reports.set(key, val);
@@ -175,7 +301,7 @@ export function writeSpanishChunks({
   const union = {};
   for (const name of CHUNK_NAMES) {
     const filePath = path.join(outDir, `staff-es-${name}.json`);
-    const jsonText = `${JSON.stringify(chunks[name], null, 2)}\n`;
+    const jsonText = serializeChunkJson(chunks[name]);
     fs.writeFileSync(filePath, jsonText, 'utf8');
     stats[name] = {
       file: path.relative(ROOT, filePath),
