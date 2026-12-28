@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Apple PassKit Web Service Protocol & Google Wallet Live Sync Helpers (Phase 3 - Item #2)
  *
@@ -16,6 +17,10 @@ import { deriveWalletPassAuthToken, hashWalletPassAuthToken } from './nativeWall
 const SERIAL_RE = /^(\d+)-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-v(\d+)$/i;
 const HEX_64_RE = /^[0-9a-f]{64}$/i;
 
+/**
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string | null}
+ */
 export function resolveWalletPassAuthSecret(env = process.env) {
   const candidates = [
     env?.APPLE_WALLET_AUTH_SECRET,
@@ -32,6 +37,8 @@ export function resolveWalletPassAuthSecret(env = process.env) {
 
 /**
  * Extract `<token>` from `Authorization: ApplePass <token>` header.
+ * @param {unknown} authHeader
+ * @returns {string | null}
  */
 export function parseApplePassAuthorizationHeader(authHeader) {
   if (typeof authHeader !== 'string') return null;
@@ -45,6 +52,9 @@ export function parseApplePassAuthorizationHeader(authHeader) {
 /**
  * Constant-time SHA-256 comparison between a presented `ApplePass <token>` and an
  * expected 64-char hex `auth_token_hash`. Never leaks timing or prefix length.
+ * @param {unknown} presentedToken
+ * @param {unknown} expectedHashHex
+ * @returns {boolean}
  */
 export function verifyApplePassTokenAgainstHash(presentedToken, expectedHashHex) {
   if (typeof presentedToken !== 'string' || presentedToken.trim().length < 16) return false;
@@ -61,6 +71,13 @@ export function verifyApplePassTokenAgainstHash(presentedToken, expectedHashHex)
  * Verify `Authorization: ApplePass <token>` against either:
  *   1. A stored registration row's `auth_token_hash`, OR
  *   2. The deterministic HMAC token derived for `memberId` using `secret`.
+ *
+ * @param {{
+ *   authorizationHeader?: unknown,
+ *   storedAuthTokenHash?: string | null,
+ *   memberId?: string | null,
+ *   secret?: string | null,
+ * }} params
  */
 export function verifyApplePassRequestAuth({
   authorizationHeader,
@@ -89,6 +106,7 @@ export function verifyApplePassRequestAuth({
 
 /**
  * Parse Commander pass serialNumber (`<venueId>-<memberUuid>-v<cardVersion>`).
+ * @param {unknown} serialNumber
  */
 export function parseWalletPassSerialNumber(serialNumber) {
   const raw = String(serialNumber || '').trim();
@@ -114,6 +132,9 @@ export function parseWalletPassSerialNumber(serialNumber) {
  *  - `devices/:deviceLibraryId/registrations/:passTypeId` (GET)
  *  - `passes/:passTypeId/:serialNumber` (GET)
  *  - `log` (POST)
+ */
+/**
+ * @param {Array<string> | string} [segments]
  */
 export function matchApplePassKitRoute(segments = []) {
   const parts = (Array.isArray(segments) ? segments : [segments])
@@ -155,6 +176,8 @@ export function matchApplePassKitRoute(segments = []) {
 /**
  * Sanitize diagnostic entries submitted by Apple PassKit (`POST /v1/log`) so
  * tokens, Authorization headers, or excessive payloads are never logged.
+ * @param {unknown} logs
+ * @returns {Array<string>}
  */
 export function sanitizePassKitLogEntries(logs) {
   if (!Array.isArray(logs)) return [];
@@ -171,11 +194,20 @@ export function sanitizePassKitLogEntries(logs) {
 /**
  * Dispatch live pass update notifications to configured APNs / Google Wallet
  * webhook relays (or queue via `last_pushed_at` when direct webhook URLs are unset).
+ *
+ * @param {{
+ *   registrations?: Array<Record<string, any>>,
+ *   member?: Record<string, any> | null,
+ *   venueId?: number | string | null,
+ *   reason?: string,
+ *   env?: Record<string, string | undefined>,
+ *   fetchImpl?: typeof globalThis.fetch,
+ * }} params
  */
 export async function dispatchWalletPassLiveNotifications({
   registrations = [],
-  member,
-  venueId,
+  member = null,
+  venueId = null,
   reason = 'pass_updated',
   env = process.env,
   fetchImpl = globalThis.fetch,
@@ -277,6 +309,14 @@ export async function dispatchWalletPassLiveNotifications({
  * Load active Apple/Google Wallet registrations for a member (or user_id at venue),
  * record `last_pushed_at` only when registrations exist, and invoke
  * `dispatchWalletPassLiveNotifications` non-blockingly.
+ *
+ * @param {any} supabase
+ * @param {{
+ *   venueId?: number | string | null,
+ *   member?: Record<string, any> | null,
+ *   memberId?: string | null,
+ *   playerId?: string | null,
+ * }} params
  */
 export async function loadWalletRegistrationsForPush(supabase, { venueId, member = null, memberId = null, playerId = null }) {
   if (!supabase || typeof supabase.from !== 'function' || !venueId) {

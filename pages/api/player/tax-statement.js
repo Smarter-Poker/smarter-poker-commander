@@ -29,6 +29,7 @@ import {
   decodeKeysetCursor,
   paginateWithKeysetCursor,
 } from '../../../src/lib/commander/keysetCursorPagination';
+import { aggregatePlayerPromo1099MiscYtd } from '../../../src/lib/commander/promo1099MiscAggregator';
 
 export const TAX_VERIFY_PREFIX = 'VER-TAX-';
 export const TAX_VERIFY_SUBKEY_LABEL = 'player-tax-statement-v1';
@@ -761,6 +762,12 @@ export default async function handler(req, res) {
       netCents: totals.net_cents,
     });
 
+    const promo1099MiscYtd = await aggregatePlayerPromo1099MiscYtd(supabase, {
+      playerId: user.id,
+      memberships,
+      year,
+    });
+
     const statement = {
       player_id: user.id,
       year,
@@ -774,6 +781,7 @@ export default async function handler(req, res) {
         truncated: sqlAnnualRollup ? false : cashTransactions.length >= 1000,
         net_usd: Math.round(totals.net_cents) / 100,
       },
+      promo_1099_misc_ytd: promo1099MiscYtd,
       line_items_page: lineItemsPage,
       venues,
       w2g_events: w2gEvents,

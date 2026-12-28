@@ -117,14 +117,17 @@ async function readPromotionSettings(req, res, staff) {
   if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Promotion Settings')) return undefined;
   const { data: settingsRow, error } = await getSupabase()
     .from('commander_venue_settings')
-    .select('desk_customization')
+    .select('desk_customization, nvr_camera_map')
     .eq('venue_id', venueId)
     .maybeSingle();
   if (error && !['42P01', 'PGRST205'].includes(String(error.code || ''))) {
     console.warn('[promotions] settings read failed:', error.message || error);
     return res.status(500).json({ success: false, error: 'Could Not Read Promotion Settings' });
   }
-  const settings = readPromoComplianceSettings(settingsRow?.desk_customization);
+  const settings = {
+    ...readPromoComplianceSettings(settingsRow?.desk_customization),
+    nvr_camera_map: settingsRow?.nvr_camera_map || null,
+  };
   return res.status(200).json({ success: true, data: settings });
 }
 

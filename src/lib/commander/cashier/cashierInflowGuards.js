@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Cashier Inflow & Settlement Guardrails (Phase 3): RG checks, split_tender, and payout dual custody.
  */
@@ -30,6 +31,10 @@ export {
 const GLOBAL_EXCLUSION_SCOPES = new Set(['network', 'global', 'all']);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * @param {Record<string, any> | null | undefined} tx
+ * @returns {string}
+ */
 function classifyTxForSpend(tx) {
   if (!tx) return 'buy_in';
   if (tx.type === 'chip_fill' || tx.type === 'table_credit') return tx.type;
@@ -40,6 +45,9 @@ function classifyTxForSpend(tx) {
   return tx.type || 'buy_in';
 }
 
+/**
+ * @param {Array<Record<string, any>>} transactions
+ */
 export function buildDailySummary(transactions) {
   const active = transactions.filter((t) => !t.voided_at && t.type !== 'void');
   const voided = transactions.filter((t) => !!t.voided_at && t.type !== 'void');
@@ -52,7 +60,8 @@ export function buildDailySummary(transactions) {
   const tableCredits = active.filter((t) => t.type === 'table_credit');
   const promoPayouts = active.filter((t) => t.type === 'promo_payout');
 
-  const sum = (list) => roundMoney(list.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
+  /** @param {Array<Record<string, any>>} list */
+  const sum = (list) => roundMoney(list.reduce((s, t) => s + (parseFloat(String(t.amount ?? 0)) || 0), 0));
 
   const buyInsOnlyTotal = sum(buyInsOnly);
   const timeSalesTotal = sum(timeSales);
@@ -138,6 +147,11 @@ export function buildDailySummary(transactions) {
   };
 }
 
+/**
+ * @param {any} supabase
+ * @param {number | string} venueId
+ * @param {string | null | undefined} prepaidMemberId
+ */
 export async function notifyPrepaidActiveTables(supabase, venueId, prepaidMemberId) {
   if (!prepaidMemberId) return;
   try {
@@ -160,16 +174,17 @@ export async function notifyPrepaidActiveTables(supabase, venueId, prepaidMember
         notifiedTables.add(String(s.table_number));
         broadcastPromises.push(
           Promise.resolve(
-            broadcastTableSync({
+            broadcastTableSync(/** @type {any} */ ({
               venueId,
               tableNumber: s.table_number,
               reason: 'member_card_time_updated',
-            }),
+            })),
           ),
         );
       }
     }
     if (broadcastPromises.length > 0) {
+      /** @type {ReturnType<typeof setTimeout> | undefined} */
       let syncTimer;
       try {
         await Promise.race([
@@ -184,10 +199,24 @@ export async function notifyPrepaidActiveTables(supabase, venueId, prepaidMember
       }
     }
   } catch (syncErr) {
-    console.warn('[cashier] table sync notification warning:', syncErr?.message || syncErr);
+    const errObj = /** @type {any} */ (syncErr);
+    console.warn('[cashier] table sync notification warning:', errObj?.message || errObj);
   }
 }
 
+/**
+ * @param {any} supabase
+ * @param {any} res
+ * @param {{
+ *   venueId: number | string,
+ *   amount: number | string,
+ *   actorStaff: any,
+ *   terminalStaff?: any,
+ *   req?: any,
+ *   approvalOut?: Record<string, any> | null,
+ * }} params
+ * @returns {Promise<boolean>}
+ */
 export async function refuseHighDollarCashOut(supabase, res, {
   venueId,
   amount,
@@ -228,6 +257,11 @@ export async function refuseHighDollarCashOut(supabase, res, {
   });
 }
 
+/**
+ * @param {Record<string, any> | null | undefined} row
+ * @param {number | string | null | undefined} venueId
+ * @returns {boolean}
+ */
 function exclusionAppliesToVenueOrGlobal(row, venueId) {
   if (!row) return false;
   const scope = String(row.scope || '').trim().toLowerCase();
@@ -242,8 +276,19 @@ function rgUnavailableResult() {
   return refusal(503, 'EXCLUSION_CHECK_UNAVAILABLE', 'Could Not Verify Responsible Gaming Eligibility. Please Retry.');
 }
 
+/**
+ * @param {any} supabase
+ * @param {string} table
+ * @param {string} selectPrimary
+ * @param {string | null} selectFallback
+ * @param {string} column
+ * @param {Array<string>} ids
+ * @param {{ allowMissingColumn?: boolean }} [options]
+ * @returns {Promise<{ rows: Array<Record<string, any>>, error: any }>}
+ */
 async function queryTableByIds(supabase, table, selectPrimary, selectFallback, column, ids, { allowMissingColumn = false } = {}) {
   if (!ids || ids.length === 0) return { rows: [], error: null };
+  /** @param {string} cols */
   const exec = async (cols) => {
     let q = supabase.from(table).select(cols).in(column, ids);
     if (table === 'commander_self_exclusions') {
@@ -263,10 +308,21 @@ async function queryTableByIds(supabase, table, selectPrimary, selectFallback, c
 
 /**
  * Item 10: Fail-closed Responsible Gaming check for member-linked cashier inflows.
+ *
+ * @param {any} supabase
+ * @param {{
+ *   venueId?: number | string | null,
+ *   memberId?: string | null,
+ *   userId?: string | null,
+ *   sessionId?: string | null,
+ *   amount?: number | string,
+ *   excludeIdempotencyKeys?: Array<string>,
+ * }} [params]
+ * @returns {Promise<{ ok: boolean, status?: number, body?: { success: boolean, code?: string, error: string } }>}
  */
 export async function checkCashierMemberInflowEligibility(
   supabase,
-  { venueId, memberId = null, userId = null, sessionId = null, amount = 0, excludeIdempotencyKeys = [] } = {},
+  { venueId = null, memberId = null, userId = null, sessionId = null, amount = 0, excludeIdempotencyKeys = [] } = {},
 ) {
   const cleanMemberId = typeof memberId === 'string' && UUID_PATTERN.test(memberId.trim())
     ? memberId.trim().toLowerCase()
@@ -382,6 +438,11 @@ export async function checkCashierMemberInflowEligibility(
       activeRows.push(row);
     }
 
+    /**
+     * @param {Array<string>} keys
+     * @param {(n: number) => number} [roundFn]
+     * @returns {number | null}
+     */
     const strictestPositive = (keys, roundFn = roundMoney) => {
       const vals = [];
       for (const row of activeRows) {
@@ -437,7 +498,10 @@ export async function checkCashierMemberInflowEligibility(
     if (dailyLimit !== null || weeklyLimit !== null || monthlyLimit !== null || lossLimit !== null) {
       const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
       const todayKey = businessDateKey(new Date(nowMs), timeZone, rolloverHour);
-      const day = businessDayRange(todayKey, timeZone, rolloverHour);
+      const day = businessDayRange(todayKey, timeZone, rolloverHour) || {
+        start: new Date(nowMs - 24 * 60 * 60 * 1000).toISOString(),
+        end: new Date(nowMs + 24 * 60 * 60 * 1000).toISOString(),
+      };
       const dayStartMs = new Date(day.start).getTime();
       const dayEndMs = new Date(day.end).getTime();
       const oneDayMs = 24 * 60 * 60 * 1000;
@@ -456,6 +520,10 @@ export async function checkCashierMemberInflowEligibility(
       let cashOutToday = 0;
       const seenTxIds = new Set();
 
+      /**
+       * @param {Record<string, any> | null | undefined} tx
+       * @param {string | null} [requireNoteTagLower]
+       */
       const accumulateTxRow = (tx, requireNoteTagLower = null) => {
         if (!tx || tx.voided_at || tx.type === 'void') return;
         if (tx.idempotency_key && excludeSet.has(String(tx.idempotency_key))) return;
@@ -496,6 +564,10 @@ export async function checkCashierMemberInflowEligibility(
         for (const tx of rows || []) accumulateTxRow(tx, expectedTagLower);
       }
 
+      /**
+       * @param {string} col
+       * @param {Array<string>} ids
+       */
       const queryDirectCashColumn = async (col, ids) => {
         if (!ids || ids.length === 0) return;
         let q = supabase.from('commander_cash_transactions')
@@ -615,15 +687,22 @@ export async function checkCashierMemberInflowEligibility(
 
     return { ok: true };
   } catch (err) {
-    console.error('[cashier/rg] unexpected RG eligibility failure:', err?.message || err);
+    const errObj = /** @type {any} */ (err);
+    console.error('[cashier/rg] unexpected RG eligibility failure:', errObj?.message || errObj);
     return rgUnavailableResult();
   }
 }
 
+/**
+ * @param {any} supabase
+ * @param {any} res
+ * @param {Parameters<typeof checkCashierMemberInflowEligibility>[1]} params
+ * @returns {Promise<boolean>}
+ */
 export async function enforceCashierMemberInflowGuard(supabase, res, params) {
   const verdict = await checkCashierMemberInflowEligibility(supabase, params);
   if (!verdict.ok) {
-    res.status(verdict.status).json(verdict.body);
+    res.status(verdict.status || 403).json(verdict.body);
     return true;
   }
   return false;
@@ -638,16 +717,37 @@ export async function enforceCashierMemberInflowGuard(supabase, res, params) {
  * with its member and flagged ({ answered: false, flag: <code> }). A check that
  * cannot run (5xx) still answers, so the row is retried, never written blind.
  */
+/**
+ * @param {any} supabase
+ * @param {any} res
+ * @param {Parameters<typeof checkCashierMemberInflowEligibility>[1]} params
+ * @param {{ afterTheFact?: boolean }} [options]
+ */
 export async function guardCashierMemberInflow(supabase, res, params, { afterTheFact = false } = {}) {
   if (!afterTheFact) return { answered: await enforceCashierMemberInflowGuard(supabase, res, params), flag: null };
   const verdict = await checkCashierMemberInflowEligibility(supabase, params);
-  if (!verdict.ok && verdict.status >= 500) {
-    res.status(verdict.status).json(verdict.body);
+  if (!verdict.ok && (verdict.status || 0) >= 500) {
+    res.status(verdict.status || 503).json(verdict.body);
     return { answered: true, flag: null };
   }
   return { answered: false, flag: verdict.ok ? null : (verdict.body?.code || 'RG_REFUSED') };
 }
 
+/**
+ * @param {any} supabase
+ * @param {any} res
+ * @param {{
+ *   venueId: number | string,
+ *   leg0Key: string,
+ *   leg1Key: string,
+ *   legs: Array<{ method: string, amount: number }>,
+ *   type: string,
+ *   playerName: string | null | undefined,
+ *   actorStaff: any,
+ *   normalizeRow: (row: any) => any,
+ * }} params
+ * @returns {Promise<boolean>}
+ */
 async function replaySplitTenderIfPresent(supabase, res, {
   venueId, leg0Key, leg1Key, legs, type, playerName, actorStaff, normalizeRow,
 }) {
@@ -703,6 +803,22 @@ async function replaySplitTenderIfPresent(supabase, res, {
   return true;
 }
 
+/**
+ * @param {any} supabase
+ * @param {any} req
+ * @param {any} res
+ * @param {{
+ *   rawSplitTender: any,
+ *   baseRow: Record<string, any>,
+ *   parsedAmount: number,
+ *   parsedChipCount: number,
+ *   maxTxnAmount: number,
+ *   linkedMemberId: string | null | undefined,
+ *   actorStaff: any,
+ *   normalizeRow: (row: any) => any,
+ *   computeSessionTotals: () => Promise<any>,
+ * }} params
+ */
 export async function handleSplitTenderPost(supabase, req, res, {
   rawSplitTender,
   baseRow,
@@ -757,18 +873,20 @@ export async function handleSplitTenderPost(supabase, req, res, {
   }
 
   const legIds = [crypto.randomUUID(), crypto.randomUUID()];
+  /** @type {any} */
   let redemption = null;
   if (compLegIndex >= 0) {
-    redemption = await redeemMemberComp(supabase, {
+    const compRes = await redeemMemberComp(supabase, {
       venueId: baseRow.venue_id,
       memberId: linkedMemberId,
       amount: legs[compLegIndex].amount,
       txId: legIds[compLegIndex],
       actor: actorStaff,
     });
-    if (!redemption.ok) {
-      return res.status(redemption.status).json(redemption.body);
+    if (compRes.ok === false) {
+      return res.status(compRes.status).json(compRes.body);
     }
+    redemption = compRes;
   }
 
   const totalRounded = roundMoney(parsedAmount);
@@ -777,6 +895,7 @@ export async function handleSplitTenderPost(supabase, req, res, {
     : 0;
   const leg1Chips = roundMoney(Math.max(0, roundMoney(parsedChipCount) - leg0Chips));
 
+  /** @param {number} idx */
   const buildLegNotes = (idx) => (idx === compLegIndex
     ? attachCompDeductedTag(baseRow.notes, legs[idx].amount)
     : baseRow.notes);

@@ -11,8 +11,9 @@ import { supabase } from '../../src/lib/supabase';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Gift, Plus, DollarSign, Trophy, Zap, Target, Loader2, X, BarChart3,
-  Tv, Download, ShieldCheck, Shuffle, Calendar, Award
+  Tv, Download, ShieldCheck, Shuffle, Calendar, Award, Video
 } from 'lucide-react';
+import { resolvePromoNvrBookmarkUrl } from '../../src/lib/commander/surveillanceBookmark';
 import { readDisplayHighHand } from '../../src/lib/commander/displayHighHand';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -122,7 +123,24 @@ import {
 } from '../../src/components/commander/promotions/tabs/promotionsShared';
 import usePromoIdExpiredStop, { idOverridePayload } from '../../src/components/commander/promotions/usePromoIdExpiredStop';
 
-export { isPromoActive, formatHandRankLabel, sanitizeDuplicatedPromoSettings };
+export { isPromoActive, formatHandRankLabel, sanitizeDuplicatedPromoSettings, resolvePromoNvrBookmarkUrl };
+
+export function PromoNvrCameraBookmarkLink({ nvrCameraMap, record, testId = 'promo-nvr-camera-link' }) {
+  const clipUrl = resolvePromoNvrBookmarkUrl(nvrCameraMap, record);
+  if (!clipUrl) return null;
+  return (
+    <a
+      href={clipUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid={testId}
+      className="min-h-[44px] px-3 py-2 rounded-lg bg-[#102238] border border-[#0C55C0] hover:bg-[#1054AE]/25 text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5"
+    >
+      <Video className="w-3.5 h-3.5" aria-hidden="true" />
+      Open Camera (T-30s)
+    </a>
+  );
+}
 
 const PROMO_STEPS = [
   {
@@ -238,6 +256,7 @@ export default function PromotionsPage() {
   });
   const [jackpotBusy, setJackpotBusy] = useState(false);
   const [backupJackpotMap, setBackupJackpotMap] = useState({});
+  const [nvrCameraMap, setNvrCameraMap] = useState(null);
   const [showComplianceSettings, setShowComplianceSettings] = useState(false);
   const [lightboxPhoto, setLightboxPhoto] = useState(null);
   const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
@@ -530,6 +549,9 @@ export default function PromotionsPage() {
         const d = apiData(json);
         if (d.backup_jackpot_map && typeof d.backup_jackpot_map === 'object') {
           setBackupJackpotMap(d.backup_jackpot_map);
+        }
+        if (d.nvr_camera_map && typeof d.nvr_camera_map === 'object') {
+          setNvrCameraMap(d.nvr_camera_map);
         }
       }
     } catch {
@@ -1519,8 +1541,11 @@ export default function PromotionsPage() {
     fetchJackpots, filter, filteredPromos, handleAddJackpotDrop, handleCloseJackpot, handleCreateJackpot,
     handleDelete, handleDragEnd, handleDuplicate, handleEdit, handleMoveOrder, handlePayHighHand,
     handleToggle, handleVerifyHighHand, handleViewAwards, highHandBusyId, highHandPromo, highHands,
-    highHandsError, jackpotBusy, jackpots, jackpotsError, loading, newJackpotForm,
+    highHandsError, jackpotBusy, jackpots, jackpotsError, loading, newJackpotForm, nvrCameraMap,
     onPreviewPhoto: setLightboxPhoto, openComplianceSettings: () => setShowComplianceSettings(true),
+    renderPromoCameraLink: (record, testId) => (
+      <PromoNvrCameraBookmarkLink nvrCameraMap={nvrCameraMap} record={record} testId={testId} />
+    ),
     openEditPromoCode, promoCodes, promoCodesLoading, searchQuery, seedPremadePromos, seedingPromos,
     selectAll, selectedIds, selectedVisibleIds, setDragOverId, setDraggedId, setDropInputs,
     setFilter, setNewJackpotForm, setPayoutJackpot, setSearchQuery, setShowCreateJackpot, setShowCreateModal,
@@ -1862,6 +1887,10 @@ export default function PromotionsPage() {
           onCreateAward={handleCreateAward}
           onAwardAction={handleAwardAction}
           onPreviewPhoto={setLightboxPhoto}
+          nvrCameraMap={nvrCameraMap}
+          renderPromoCameraLink={(record, testId) => (
+            <PromoNvrCameraBookmarkLink nvrCameraMap={nvrCameraMap} record={record} testId={testId} />
+          )}
         />
       )}
 
