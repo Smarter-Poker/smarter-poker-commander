@@ -2,7 +2,7 @@
 import { it, expect, vi, afterEach } from 'vitest';
 import { createElement } from 'react';
 import { render,screen,fireEvent,cleanup,waitFor } from '@testing-library/react';
-import { discoveryState, eventSummary, homeHostEnabled } from '../../src/lib/home-games/hostSummary';
+import { discoveryState, eventSummary, homeHostEnabled, isGroupPubliclyDiscoverable } from '../../src/lib/home-games/hostSummary';
 import HomeHost from '../../src/components/commander/dashboard/HomeHost';
 vi.mock('../../src/lib/supabase',()=>({supabase:{channel:()=>({on:()=>({subscribe:()=>({})})}),removeChannel:vi.fn(),auth:{getSession:async()=>({data:{session:{user:{id:'owner'},access_token:'fixture'}}})}}}));
 const staff = {user_id:'owner',role:'owner'};
@@ -19,7 +19,11 @@ it('keeps privacy ahead of discovery freshness',()=>{
   expect(discoveryState(group,null,now)).toBe('Listed');
   expect(discoveryState(group,null,now+1)).toContain('Hidden');
   expect(discoveryState(group,{is_public:false},now)).toBe('Unlisted');
+  expect(discoveryState(group,{is_public:true,metadata:{home_listing:{paused:true}}},now)).toBe('Unlisted');
   expect(discoveryState({...group,is_private:true},null,now)).toBe('Private');
+  expect(isGroupPubliclyDiscoverable({...group,is_private:false},null,now)).toBe(true);
+  expect(isGroupPubliclyDiscoverable({...group,is_private:false},null,now+1)).toBe(false);
+  expect(isGroupPubliclyDiscoverable({...group,is_private:false},{is_public:true,metadata:{home_listing:{paused:true}}},now)).toBe(false);
 });
 it('counts guest seats, separates approvals and withholds raw responses',()=>{
   expect(eventSummary({max_players:5,commander_home_rsvps:[
@@ -48,6 +52,7 @@ it('opens each pending queue for its own event in the selected group',async()=>{
     response({owner:true,id:url.slice(-1),events:[
       {id:'friday',title:'Friday',status:'scheduled',pending:1},
       {id:'saturday&other',title:'Saturday',status:'scheduled',pending:2},
+      {id:'sunday-mtt',title:'Sunday Tourney',format:'tournament',status:'scheduled',pending:1},
       {id:'sunday',title:'Sunday',status:'scheduled',pending:0}
     ]})));
   render(createElement(HomeHost,{staff}));
@@ -57,8 +62,13 @@ it('opens each pending queue for its own event in the selected group',async()=>{
   fireEvent.click(screen.getByRole('button',{name:'My Games'}));
   expect(screen.getAllByRole('link',{name:/Pending RSVP Request/}).map(a=>a.getAttribute('href'))).toEqual([
     'https://smarter.poker/hub/commander/home-games/b/manage?tab=events&eventId=friday',
-    'https://smarter.poker/hub/commander/home-games/b/manage?tab=events&eventId=saturday%26other'
+    'https://smarter.poker/hub/commander/home-games/b/manage?tab=events&eventId=saturday%26other',
+    'https://smarter.poker/hub/commander/home-games/b/manage?tab=tournaments&eventId=sunday-mtt'
   ]);
+  fireEvent.click(screen.getByRole('button',{name:'Players'}));
+  expect(screen.getByText('Best Night And Attendance').getAttribute('href')).toBe('https://smarter.poker/hub/commander/home-games/b/manage?tab=night');
+  fireEvent.click(screen.getByRole('button',{name:'Messages'}));
+  expect(screen.getByText('Message Reach And Delivery').getAttribute('href')).toBe('https://smarter.poker/hub/commander/home-games/b/manage?tab=night');
 });
 it('shows failure before offering retry and distinguishes an empty account',async()=>{
   vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce({ok:false}).mockResolvedValueOnce(response({home_groups:[]})));

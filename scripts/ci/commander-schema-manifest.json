@@ -4,7 +4,7 @@
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-28",
   "tableCount": 208,
-  "rpcCount": 176,
+  "rpcCount": 178,
   "tables": {
     "club_arena_audit_logs": {
       "action_type": "string",
@@ -5466,6 +5466,15 @@
         "p_stakes"
       ]
     },
+    "hg_apply_group_patch": {
+      "params": [
+        "p_group",
+        "p_owner",
+        "p_expected_updated_at",
+        "p_actor",
+        "p_updates"
+      ]
+    },
     "hg_note_address_view": {
       "params": [
         "p_game",
@@ -5473,6 +5482,12 @@
         "p_source"
       ],
       "sourceMigration": "20261218041100_home_game_round3.sql"
+    },
+    "hg_set_group_active": {
+      "params": [
+        "p_group",
+        "p_active"
+      ]
     },
     "increment_home_game_stats": {
       "params": [
