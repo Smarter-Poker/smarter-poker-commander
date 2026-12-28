@@ -17,8 +17,7 @@
       "hub_path": "/api/commander/home-games/groups",
       "handler": "pages/api/home-games/groups/index.js",
       "callers": [
-        "pages/hub/commander/home-games/index.js",
-        "src/components/commander/home-games/HomeGameHostRsvpShieldPanel.jsx"
+        "pages/hub/commander/home-games/index.js"
       ],
       "query": {
         "my_groups": "true"
@@ -291,8 +290,7 @@
       "callers": [
         "pages/hub/commander/home-games/[id].js",
         "pages/hub/commander/home-games/[id]/manage.js",
-        "pages/hub/home-games/[slug]/dashboard.js",
-        "src/components/commander/home-games/HomeGameHostRsvpShieldPanel.jsx"
+        "pages/hub/home-games/[slug]/dashboard.js"
       ],
       "query": {
         "group_id": "$GROUP",
@@ -313,8 +311,7 @@
       "hub_path": "/api/commander/home-games/events",
       "handler": "pages/api/home-games/events/index.js",
       "callers": [
-        "pages/hub/commander/home-games/index.js",
-        "src/components/commander/home-games/HomeGameHostRsvpShieldPanel.jsx"
+        "pages/hub/commander/home-games/index.js"
       ],
       "query": {
         "upcoming": "true"
@@ -421,8 +418,7 @@
       "handler": "pages/api/home-games/events/[id]/rsvp.js",
       "callers": [
         "src/components/home-games/GameDesk.jsx",
-        "src/components/home-games/manage/EventsTab.jsx",
-        "src/components/commander/home-games/HomeGameHostRsvpShieldPanel.jsx"
+        "src/components/home-games/manage/EventsTab.jsx"
       ],
       "query": {},
       "body": {},

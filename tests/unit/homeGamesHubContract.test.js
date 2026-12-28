@@ -459,6 +459,19 @@ describe('the contract covers every Commander Home Games route', () => {
     }
   });
 
+  // The optional cross-checkout scan cannot catch a stale caller in a
+  // Commander-only CI checkout. The host desk and event tab own this list.
+  it('keeps the RSVP list in the two existing Commander management views', () => {
+    const list = contract.routes.find(route => route.id === 'event-rsvps-read');
+    expect(list?.callers.slice().sort()).toEqual([
+      'src/components/home-games/GameDesk.jsx',
+      'src/components/home-games/manage/EventsTab.jsx',
+    ]);
+    for (const route of contract.routes) {
+      expect(route.callers, route.id).not.toContain('src/components/commander/home-games/HomeGameHostRsvpShieldPanel.jsx');
+    }
+  });
+
   const hubDir = [process.env.WORLD_HUB_DIR, join(ROOT, '../smarter-poker-world-hub'), join(ROOT, '../../smarter-poker-world-hub')]
     .find((d) => d && existsSync(join(d, 'pages/hub/commander/home-games')));
   it.skipIf(!hubDir)('uses the same contract as the World Hub checkout', () => {
