@@ -235,7 +235,6 @@ export default function WaitlistDesk() {
   const [showOutboxBridge, setShowOutboxBridge] = useState(false);
   const [failoverBusyId, setFailoverBusyId] = useState(null);
   const [cascadeBusy, setCascadeBusy] = useState(false);
-  const [qrTransferCount, setQrTransferCount] = useState(0);
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [selectedGame, setSelectedGame] = useState('');
@@ -1760,19 +1759,7 @@ export default function WaitlistDesk() {
           </label>
           <button className="wl-primary" type="button" onClick={() => setShowAddGame(true)}>Add Game <Plus size={16} aria-hidden="true" /></button>
           <button className="wl-primary" type="button" onClick={() => openAddPlayer()}>Add Player <Plus size={16} aria-hidden="true" /></button>
-          <button className="wl-primary" type="button" onClick={() => setShowTableChanges(true)}>
-            Table Change{tableChangeEntries.length + qrTransferCount > 0 ? ` (${tableChangeEntries.length + qrTransferCount})` : ''} <Plus size={16} aria-hidden="true" />
-          </button>
-          {totalCalled > 0 && (
-            <button
-              type="button"
-              data-testid="desk-cascade-pager-btn"
-              disabled={Boolean(cascadeBusy || actionLock)}
-              onClick={handleRunCascadePager}
-            >
-              {cascadeBusy ? 'Paging Next...' : 'No-Show Cascade Pager'}
-            </button>
-          )}
+          <button className="wl-primary" type="button" onClick={() => setShowTableChanges(true)}>Table Change <Plus size={16} aria-hidden="true" /></button>
           <button type="button" aria-expanded={showMore} aria-controls="wl-tools" onClick={() => setShowMore(v => !v)}>More</button>
         </div>
         {showMore && (
@@ -2260,7 +2247,6 @@ export default function WaitlistDesk() {
               nowMs={nowMs}
               onToast={setToast}
               onRefresh={() => fetchData()}
-              onTransferCountChange={setQrTransferCount}
             />
           </TableChangeDrawer>
         </div>

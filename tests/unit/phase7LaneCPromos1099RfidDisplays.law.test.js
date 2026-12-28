@@ -952,10 +952,9 @@ describe('P7-17: Unwired Domain 3 Features, Display Landmarks, 320px Layout, Bro
     expect(leagueTemplates.includes('/api/commander/leagues/practice')).toBe(true);
   });
 
-  it('provides accessible landmarks across TvOrientationFrame and all 8 display/public pages with zero nested <main>', () => {
+  it('provides accessible <main> landmarks across all 8 display/public pages while keeping TvOrientationFrame neutral so child <header>/<footer> retain banner/contentinfo roles', () => {
     const tvFrame = read('src/components/commander/displays/TvOrientationFrame.jsx');
-    expect(tvFrame.includes('role="region"')).toBe(true);
-    expect(tvFrame.includes('aria-label="Club Commander TV Display"')).toBe(true);
+    expect(tvFrame.includes('role="region"')).toBe(false);
     expect(/<main[\s>]/.test(tvFrame)).toBe(false);
 
     const displayPages = [
