@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { toFloorCageRadarEntries, isEntryPayoutPaid } from '../../src/lib/commander/floorCageRadarEntries';
-import { directorOperations } from '../../src/lib/commander/directorOperations';
+import { directorOperations, directorPrizeLabel } from '../../src/lib/commander/directorOperations';
 import { evaluateFloorCageExceptions } from '../../src/lib/commander/tournamentOperationsWave3';
 
 describe('Floor-vs-Cage radar reads the real payout columns', () => {
@@ -50,5 +50,19 @@ describe('Director operations', () => {
     expect(state.payments).toEqual({ count: 3, awarded: 4720, paid: 1, pending: 1, pendingAmount: 2790, voided: 1 });
     expect(state.drawer).toBeNull();
     expect(state.delta).toBeNull();
+  });
+});
+
+describe('director prize summary', () => {
+  const floor = { tournament: {status:'completed', paying_places:1}, stats:{payment_status_visible:true}, entries:[] };
+  it('never turns the projected minimum into a recorded prize', () => {
+    expect(directorPrizeLabel(floor)).toBe('0 Cash Prizes');
+    expect(directorPrizeLabel({...floor, stats:{}})).toBe('Cash Prizes Not Verified');
+    expect(directorPrizeLabel({...floor, entries_page:{has_more:true}})).toBe('Cash Prizes Not Verified');
+    expect(directorPrizeLabel({...floor, tournament:{status:'running', paying_places:1}})).toBe('1 Paying Place');
+  });
+  it('counts uncollected awards but excludes voids and seats', () => {
+    const award = {status:'winner', payout_amount:100, payout_paid:false};
+    expect(directorPrizeLabel({...floor, entries:[award, {...award,payout_voided:true}, {...award,seat_award:true}]})).toBe('1 Cash Prize');
   });
 });

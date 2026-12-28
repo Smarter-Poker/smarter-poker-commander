@@ -450,7 +450,8 @@ test('director operations distinguishes a missing dealer from an unreadable devi
   await page.setViewportSize({ width: 390, height: 844 });
   let done = false;
   await page.route('**/floor-view', route => route.fulfill({ json: { success: true, data: {
-    tournament: { ...event, status: done ? 'completed' : 'break' },
+    tournament: { ...event, paying_places:1, status: done ? 'completed' : 'break' },
+    clock: { clock_state: { status:'running', remaining_seconds:120 } },
     stats: { total_chips: 9400, issued_chips: 10000, players_remaining: done ? 0 : 1, payment_status_visible: true },
     entries: done ? [
       { entry_id:'a', status:'winner', payout_amount:2790, payout_paid:false },
@@ -467,13 +468,32 @@ test('director operations distinguishes a missing dealer from an unreadable devi
   await expect(panel).toContainText('Need Dealer #3');
   await expect(panel).toContainText('-600');
   await expect(panel.getByRole('button',{name:/Table Tablets/})).toContainText('Not Verified');
+  await expect(page.getByRole('button',{name:'Announce Blinds'})).toBeVisible();
   done = true;
   await panel.getByRole('button',{name:'Check Again'}).click();
   await expect(panel).toContainText('Tournament Closeout');
   await expect(panel).toContainText('1 Pending');
   await expect(panel).toContainText('1 / 2 Paid');
+  await expect(page.getByText('2 Cash Prizes',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Announce Blinds'})).toHaveCount(0);
+  await expect(page.getByText('Running',{exact:true})).toHaveCount(0);
   await expect(panel).toContainText('Review Drawer');
   await expect(panel).not.toContainText('Chip Reconciliation');
   await panel.getByRole('button',{name:/Drawer Reconciliation/}).click();
   await expect(page).toHaveURL(/reports\?tab=closeout/);
+});
+
+test('closed freeroll ignores the minimum place and the last running clock snapshot', async ({ page, context, baseURL }) => {
+  await room(context,baseURL);
+  await page.route('**/floor-view', route => route.fulfill({json:{success:true,data:{
+    tournament:{...event,status:'completed',paying_places:1,prize_pool:0},
+    clock:{clock_state:{status:'running',remaining_seconds:0}},
+    stats:{payment_status_visible:true,players_remaining:0,prize_pool:0},
+    entries:[{entry_id:'a',status:'winner',payout_amount:0}],
+  }}}));
+  await page.goto(base);
+  await expect(page.getByTestId('director-operations')).toContainText('0 / 0 Paid');
+  await expect(page.getByText('0 Cash Prizes',{exact:true})).toBeVisible();
+  await expect(page.getByText('Running',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Announce Blinds'})).toHaveCount(0);
 });

@@ -10,6 +10,7 @@ import { homeHostCanOpen } from '../../../lib/home-games/hostScope';
 
 const ScannerHardwarePanel = dynamic(() => import('./ScannerHardwarePanel'), { ssr: false });
 const DistributionHealthCard = dynamic(() => import('../DistributionHealthCard'), { ssr: false });
+const VenueSnapshotsPanel = dynamic(() => import('../system/VenueSnapshotsPanel'), { ssr: false });
 
 export const RELATED_PAGES = [
   { label: 'QR Code & Poster Kit', sub: 'Printable Lobby Standees, Waitlist QR And Poker Near Me Links', href: '/commander/qr-code' },
@@ -70,6 +71,7 @@ export default function SettingsMorePanel({ router, linkGridClass, linkTileClass
         ))}
       </div>
       <DistributionHealthCard />
+      {!homeHost && <VenueSnapshotsPanel staffRole={resolvedRole} />}
       <ScannerHardwarePanel />
     </>
   );

@@ -4,10 +4,12 @@ import path from 'node:path';
 
 const ROOT = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const readClockSources = () =>
+  `${read('pages/api/tournaments/[id]/clock.js')}\n${read('src/lib/commander/tournamentClockSubHandlers.js')}`;
 
 describe('Club Commander Tournament Suite - Waves 6 to 8 Permanent Hardening Regression Locks', () => {
   it('clock.js: resolves fullNamesResolved unconditionally on GET and redacts sensitive Wave 6-8 telemetry for public callers', () => {
-    const src = read('pages/api/tournaments/[id]/clock.js');
+    const src = readClockSources();
 
     // Unconditional fullNamesResolved resolution on GET
     expect(src).toMatch(/const\s+fullNamesResolved\s*=\s*await\s+clockCallerSeesFullNames\(/);
@@ -26,7 +28,7 @@ describe('Club Commander Tournament Suite - Waves 6 to 8 Permanent Hardening Reg
   });
 
   it('clock.js: secures table-tablet TDA penalty decrement and supports all hardened Wave 6-8 POST actions', () => {
-    const src = read('pages/api/tournaments/[id]/clock.js');
+    const src = readClockSources();
 
     // record_tda_penalty serve_hand / decrement permitted for paired table tablets via resolveTableTabletCaller + denyWrongDeviceTable
     expect(src).toContain("action === 'record_tda_penalty'");

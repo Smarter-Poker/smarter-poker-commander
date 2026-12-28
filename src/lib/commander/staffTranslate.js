@@ -103,6 +103,12 @@ function templatesOf(dict) {
   return list;
 }
 
+/** Pre-compile template patterns for a loaded Spanish dictionary once in WeakMap memory. */
+export function prewarmStaffTranslatorTemplates(dict) {
+  if (!dict || typeof dict !== 'object') return 0;
+  return templatesOf(dict).length;
+}
+
 /** Translate a string through a template entry, or return null. */
 export function translateTemplate(core, dict) {
   if (!dict || typeof dict !== 'object' || core == null) return null;

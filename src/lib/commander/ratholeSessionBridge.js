@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * End-to-End Rathole Session Bridge (Phase 4 - P4-08)
  *
@@ -22,8 +23,69 @@ import {
 } from './ratholeGuard';
 
 /**
+ * @typedef {object} RecordDepartureRatholeInput
+ * @property {number | string | null} [venueId]
+ * @property {string | null} [playerId]
+ * @property {string | null} [memberId]
+ * @property {string} [playerName]
+ * @property {string} [gameType]
+ * @property {string} [stakes]
+ * @property {number | string} [departedChipsCents]
+ * @property {number | string | null} [tableNumber]
+ * @property {number | string | null} [lockMinutes]
+ * @property {number} [nowMs]
+ */
+
+/**
+ * @typedef {object} EnforceReentryRatholeInput
+ * @property {number | string | null} [venueId]
+ * @property {string | null} [playerId]
+ * @property {string | null} [memberId]
+ * @property {string} [gameType]
+ * @property {string} [stakes]
+ * @property {number | string | null} [requestedBuyinCents]
+ * @property {string | null} [overrideByStaffId]
+ * @property {string | null} [overrideReason]
+ * @property {string | null} [overrideStaffRole]
+ * @property {number | null} [tableMaxBuyinCents]
+ * @property {boolean} [capAtTableMax]
+ * @property {number} [nowMs]
+ */
+
+/**
+ * @typedef {{
+ *   ok: true,
+ *   allowed: true,
+ *   skipped?: boolean,
+ *   overridden?: boolean,
+ *   reason?: string,
+ *   code?: string,
+ *   message?: string,
+ *   required_min_buyin_cents?: number,
+ *   lock_id?: string | null,
+ *   expires_at?: string | null,
+ *   evaluation?: Record<string, any>,
+ * } | {
+ *   ok: false,
+ *   allowed: false,
+ *   overridden: false,
+ *   code: string,
+ *   message: string,
+ *   required_min_buyin_cents: number,
+ *   departing_stack_cents?: number,
+ *   shortfall_cents: number,
+ *   lock_id: string | null,
+ *   expires_at: string | null,
+ *   evaluation: Record<string, any>,
+ * }} EnforceReentryRatholeResult
+ */
+
+/**
  * Normalize a requested buy-in from either integer cents (`requested_buyin_cents`)
  * or dollar buy-in (`buyin_amount`). Returns `null` when neither is supplied.
+ *
+ * @param {Record<string, any> | null} [input]
+ * @returns {number | null}
  */
 export function extractRequestedBuyinCents(input = {}) {
   if (!input || typeof input !== 'object') return null;
@@ -47,6 +109,12 @@ export function extractRequestedBuyinCents(input = {}) {
   return null;
 }
 
+/**
+ * @param {any} sb
+ * @param {number} venueId
+ * @param {number | string | null | undefined} explicitLockMinutes
+ * @returns {Promise<number>}
+ */
 async function resolveVenueRatholeLockMinutes(sb, venueId, explicitLockMinutes) {
   if (explicitLockMinutes !== undefined && explicitLockMinutes !== null && explicitLockMinutes !== '') {
     const raw = Number(explicitLockMinutes);
@@ -69,12 +137,21 @@ async function resolveVenueRatholeLockMinutes(sb, venueId, explicitLockMinutes) 
       return clampRatholeLockMinutes(configured);
     }
     return DEFAULT_RATHOLE_LOCK_MINUTES;
-  } catch (err) {
-    console.warn('[ratholeSessionBridge] venue settings lookup exception:', err?.message || err);
-    return DEFAULT_RATHOLE_LOCK_MINUTES;
-  }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn('[ratholeSessionBridge] venue settings lookup exception:', msg);
+      return DEFAULT_RATHOLE_LOCK_MINUTES;
+    }
 }
 
+/**
+ * @param {any} sb
+ * @param {number} venueId
+ * @param {number | string | null | undefined} tableNumber
+ * @param {string} gameType
+ * @param {string} stakes
+ * @returns {Promise<{ gameType: string, stakes: string, isTournament?: boolean }>}
+ */
 async function resolveTableGameAndStakes(sb, venueId, tableNumber, gameType, stakes) {
   let resolvedGame = String(gameType || '').trim();
   let resolvedStakes = String(stakes || '').trim();
@@ -126,7 +203,8 @@ async function resolveTableGameAndStakes(sb, venueId, tableNumber, gameType, sta
       }
     }
   } catch (err) {
-    console.warn('[ratholeSessionBridge] table/game lookup exception:', err?.message || err);
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('[ratholeSessionBridge] table/game lookup exception:', msg);
   }
 
   return { gameType: resolvedGame, stakes: resolvedStakes };
@@ -135,6 +213,9 @@ async function resolveTableGameAndStakes(sb, venueId, tableNumber, gameType, sta
 /**
  * Record an active 2-hour rathole departure lock when a cash player leaves a
  * table with chips (`departedChipsCents > 0`).
+ *
+ * @param {any} sb
+ * @param {RecordDepartureRatholeInput} [options]
  */
 export async function recordDepartureRatholeLock(
   sb,
@@ -218,14 +299,19 @@ export async function recordDepartureRatholeLock(
       lock_minutes: windowInfo.lock_minutes,
     };
   } catch (err) {
-    console.warn('[ratholeSessionBridge] insert exception:', err?.message || err);
-    return { ok: false, skipped: false, error: err?.message || 'Failed To Record Rathole Lock' };
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('[ratholeSessionBridge] insert exception:', msg || 'Failed To Record Rathole Lock');
+    return { ok: false, skipped: false, error: msg || 'Failed To Record Rathole Lock' };
   }
 }
 
 /**
  * Evaluate and enforce active non-expired, non-consumed rathole locks on cash re-entry.
  * Consumes or marks override fields on the governing lock row when compliant or overridden.
+ *
+ * @param {any} sb
+ * @param {EnforceReentryRatholeInput} [options]
+ * @returns {Promise<EnforceReentryRatholeResult>}
  */
 export async function enforceReentryRatholeLock(
   sb,
@@ -262,8 +348,10 @@ export async function enforceReentryRatholeLock(
   const evalNowMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
   const nowIso = new Date(evalNowMs).toISOString();
 
+  /** @type {Record<string, any>[]} */
   let activeLocks = [];
   try {
+    /** @type {Promise<any>[]} */
     const queries = [];
     if (cleanMemberId) {
       queries.push(
@@ -303,7 +391,8 @@ export async function enforceReentryRatholeLock(
     }
     activeLocks = Array.from(dedup.values());
   } catch (err) {
-    console.warn('[ratholeSessionBridge] active locks query exception:', err?.message || err);
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('[ratholeSessionBridge] active locks query exception:', msg);
     return { ok: true, allowed: true, skipped: true, reason: 'LOCK_LOOKUP_UNAVAILABLE' };
   }
 
@@ -318,6 +407,7 @@ export async function enforceReentryRatholeLock(
     };
   }
 
+  /** @type {{ staffId: string, role: string, reason: string } | null} */
   let managerOverride = null;
   const cleanStaffId = overrideByStaffId ? String(overrideByStaffId).trim() : '';
   const cleanReason = overrideReason ? String(overrideReason).trim() : '';
@@ -337,7 +427,8 @@ export async function enforceReentryRatholeLock(
           resolvedRole = String(staffRow.role || '').trim().toLowerCase();
         }
       } catch (err) {
-        console.warn('[ratholeSessionBridge] override staff lookup exception:', err?.message || err);
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn('[ratholeSessionBridge] override staff lookup exception:', msg);
       }
     }
     if (RATHOLE_OVERRIDE_ROLES.includes(resolvedRole)) {
@@ -349,16 +440,18 @@ export async function enforceReentryRatholeLock(
     }
   }
 
-  const evaluation = evaluateRatholeBuyinAttempt({
-    activeLocks,
-    gameType,
-    stakes,
-    requestedBuyinCents: buyinCents,
-    tableMaxBuyinCents,
-    capAtTableMax,
-    managerOverride,
-    nowMs: evalNowMs,
-  });
+  const evaluation = evaluateRatholeBuyinAttempt(
+    /** @type {any} */ ({
+      activeLocks,
+      gameType,
+      stakes,
+      requestedBuyinCents: buyinCents,
+      tableMaxBuyinCents,
+      capAtTableMax,
+      managerOverride,
+      nowMs: evalNowMs,
+    }),
+  );
 
   if (!evaluation.allowed) {
     const minDollars = (evaluation.required_min_buyin_cents / 100).toFixed(2);
@@ -398,7 +491,8 @@ export async function enforceReentryRatholeLock(
         console.warn('[ratholeSessionBridge] consume update warning:', consumeErr.message || consumeErr);
       }
     } catch (err) {
-      console.warn('[ratholeSessionBridge] consume update exception:', err?.message || err);
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn('[ratholeSessionBridge] consume update exception:', msg);
     }
   }
 

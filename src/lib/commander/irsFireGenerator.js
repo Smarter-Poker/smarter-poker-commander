@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * IRS Publication 1220 FIRE Fixed-Width 750-Character Form W-2G Batch Generator (P2-25).
  *
@@ -10,8 +11,65 @@
  *   - `F` Record: End of Transmission summary
  */
 
+/**
+ * @typedef {object} IrsFireTaxEventInput
+ * @property {string | number | null} [id]
+ * @property {number | string | null} [gross_amount]
+ * @property {number | string | null} [buy_in]
+ * @property {number | string | null} [net_amount]
+ * @property {boolean} [withholding_required]
+ * @property {number | string | null} [withholding_amount]
+ * @property {string | null} [player_name]
+ * @property {string | null} [recipient_tin]
+ * @property {string | null} [tin_type]
+ * @property {string | null} [event_date]
+ * @property {string | null} [event_type]
+ * @property {string | null} [transaction_label]
+ * @property {string | null} [winner_address]
+ * @property {string | null} [winner_city]
+ * @property {string | null} [winner_state]
+ * @property {string | null} [winner_zip]
+ */
+
+/**
+ * @typedef {object} IrsFirePayerInput
+ * @property {string | null} [name]
+ * @property {string | null} [payer_name]
+ * @property {string | null} [ein]
+ * @property {string | null} [payer_ein]
+ * @property {string | null} [address]
+ * @property {string | null} [street]
+ * @property {string | null} [city]
+ * @property {string | null} [state]
+ * @property {string | null} [zip]
+ * @property {string | null} [phone]
+ * @property {string | null} [tcc]
+ */
+
+/**
+ * @typedef {object} GenerateIrsFireBatchOptions
+ * @property {ReadonlyArray<IrsFireTaxEventInput>} [events]
+ * @property {IrsFirePayerInput} [payer]
+ * @property {number | string} [taxYear]
+ * @property {boolean} [testFile]
+ */
+
+/**
+ * @typedef {object} IrsFireBatchResult
+ * @property {string} content
+ * @property {string[]} lines
+ * @property {number} recordCount
+ * @property {number} payeeCount
+ * @property {number} totalBox1Cents
+ * @property {number} totalBox4Cents
+ */
+
 export const IRS_PUB1220_RECORD_LEN = 750;
 
+/**
+ * @param {unknown} raw
+ * @returns {string}
+ */
 function asciiClean(raw) {
   return String(raw ?? '')
     .replace(/[\r\n\t]/g, ' ')
@@ -20,32 +78,58 @@ function asciiClean(raw) {
     .trim();
 }
 
+/**
+ * @param {unknown} raw
+ * @param {number} len
+ * @returns {string}
+ */
 function padRight(raw, len) {
   const s = asciiClean(raw);
   return s.length >= len ? s.slice(0, len) : s.padEnd(len, ' ');
 }
 
+/**
+ * @param {unknown} raw
+ * @param {number} len
+ * @returns {string}
+ */
 function padZero(raw, len) {
   const digits = String(raw ?? '').replace(/[^0-9]/g, '');
   return digits.length >= len ? digits.slice(-len) : digits.padStart(len, '0');
 }
 
+/**
+ * @param {unknown} amount
+ * @returns {number}
+ */
 function toCents(amount) {
   const n = Number(amount);
   if (!Number.isFinite(n) || n <= 0) return 0;
   return Math.round((n + Number.EPSILON) * 100);
 }
 
+/**
+ * @param {unknown} fullName
+ * @returns {string}
+ */
 function deriveNameControl(fullName) {
   const parts = asciiClean(fullName).toUpperCase().split(/\s+/).filter(Boolean);
   const last = parts.length > 1 ? parts[parts.length - 1] : (parts[0] || '');
   return padRight(last.replace(/[^A-Z0-9]/g, ''), 4);
 }
 
+/**
+ * @param {unknown} eventType
+ * @returns {string}
+ */
 function wagerCodeForType(eventType) {
   return String(eventType || '').toLowerCase() === 'tournament_win' ? '5' : '8';
 }
 
+/**
+ * @param {string} rawRecord
+ * @returns {string}
+ */
 function exact750(rawRecord) {
   const s = rawRecord.length > IRS_PUB1220_RECORD_LEN
     ? rawRecord.slice(0, IRS_PUB1220_RECORD_LEN)
@@ -53,6 +137,10 @@ function exact750(rawRecord) {
   return s;
 }
 
+/**
+ * @param {IrsFirePayerInput} [payer]
+ * @returns {{ street: string, city: string, state: string, zip: string }}
+ */
 function splitAddress(payer = {}) {
   if (payer.city || payer.state || payer.zip) {
     return {
@@ -78,11 +166,8 @@ function splitAddress(payer = {}) {
 /**
  * Generate IRS Publication 1220 Form W-2G FIRE fixed-width file.
  *
- * @param {object} params
- * @param {Array<object>} params.events - Tax event rows (`recipient_tin` 9-digit decrypted when available)
- * @param {object} params.payer - `{ name, ein, address, city, state, zip, phone, tcc }`
- * @param {number|string} params.taxYear - 4-digit tax year
- * @param {boolean} [params.testFile=false] - `'T'` test indicator in col 28 of T record
+ * @param {GenerateIrsFireBatchOptions} [params]
+ * @returns {IrsFireBatchResult}
  */
 export function generateIrsFireW2gBatch({
   events = [],
@@ -98,6 +183,7 @@ export function generateIrsFireW2gBatch({
   const addr = splitAddress(payer);
   const testFlag = testFile ? 'T' : ' ';
 
+  /** @type {string[]} */
   const lines = [];
   let seq = 1;
 

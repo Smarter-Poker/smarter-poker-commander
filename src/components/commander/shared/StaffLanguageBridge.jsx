@@ -4,9 +4,10 @@
  * stored choice and fires an event; this listens and starts or stops.
  * A screen with no menu (a dealer tablet) can be set with ?lang=es or ?lang=en.
  *
- * Route-Scoped Spanish Chunks (P3-06):
- * Never imports the 1.43 MB monolithic dictionary. Instead, loads
- * `staff-es-common.json` (< 120 KB) plus only the active route's domain chunk(s),
+ * Route-Scoped Spanish Chunks + Synchronous Pre-Warm Cache (P3-06 + P5-14):
+ * Never bundles the monolithic dictionary. Loads `staff-es-common.json` (< 120 KB)
+ * plus only the active route's domain chunk(s), supports full pre-warming via
+ * `preloadStaffSpanishDict()` for synchronous frame-0 translation on mount,
  * and merges destination domain chunks seamlessly on client-side navigation.
  */
 import { useEffect } from 'react';
@@ -86,6 +87,7 @@ const REPORTS_ROUTE_PREFIXES = [
   '/commander/game-types',
   '/commander/enterprise',
   '/commander/corporate-events',
+  '/commander/corporate-wallboard',
   '/commander/switchover',
 ];
 
@@ -138,6 +140,8 @@ export function resolveSpanishDomainsForPath(pathname) {
 const chunkPromises = new Map();
 const mergedSpanishDict = {};
 const loadedDomainSet = new Set();
+let cachedFullDict = null;
+let fullPreloadPromise = null;
 
 export function loadSpanishDomainChunk(domain) {
   if (chunkPromises.has(domain)) {
@@ -168,6 +172,9 @@ export function loadSpanishDomainChunk(domain) {
       const data = m?.default || m || {};
       Object.assign(mergedSpanishDict, data);
       loadedDomainSet.add(domain);
+      if (SPANISH_CHUNK_DOMAINS.every((d) => loadedDomainSet.has(d))) {
+        cachedFullDict = mergedSpanishDict;
+      }
       return data;
     })
     .catch((err) => {
@@ -192,7 +199,34 @@ export async function loadFullSpanishFallback() {
   if (missing.length > 0) {
     await Promise.all(missing.map((d) => loadSpanishDomainChunk(d)));
   }
+  cachedFullDict = mergedSpanishDict;
   return mergedSpanishDict;
+}
+
+export function getCachedStaffSpanishDict() {
+  return cachedFullDict;
+}
+
+export function preloadStaffSpanishDict() {
+  if (cachedFullDict) return Promise.resolve(cachedFullDict);
+  if (!fullPreloadPromise) {
+    fullPreloadPromise = loadFullSpanishFallback().catch((err) => {
+      fullPreloadPromise = null;
+      throw err;
+    });
+  }
+  return fullPreloadPromise;
+}
+
+/** Test-only cache reset helper to exercise cold vs warm dictionary transitions. */
+export function __resetStaffSpanishDictCacheForTests() {
+  cachedFullDict = null;
+  fullPreloadPromise = null;
+  chunkPromises.clear();
+  loadedDomainSet.clear();
+  for (const k of Object.keys(mergedSpanishDict)) {
+    delete mergedSpanishDict[k];
+  }
 }
 
 export default function StaffLanguageBridge() {
@@ -218,7 +252,13 @@ export default function StaffLanguageBridge() {
 
       const needed = resolveSpanishDomainsForPath(pathname);
       const allLoaded = needed.every((d) => loadedDomainSet.has(d));
-      if (stop && allLoaded && Object.keys(mergedSpanishDict).length === activeKeyCount) {
+      const currentCount = Object.keys(mergedSpanishDict).length;
+
+      if (allLoaded && currentCount > 0) {
+        if (stop && currentCount === activeKeyCount) return;
+        if (stop) { stop(); stop = null; }
+        activeKeyCount = currentCount;
+        stop = startStaffTranslator(mergedSpanishDict, document.body);
         return;
       }
 
@@ -229,7 +269,7 @@ export default function StaffLanguageBridge() {
           if (stop && nextCount === activeKeyCount) return;
           if (stop) { stop(); stop = null; }
           activeKeyCount = nextCount;
-          stop = startStaffTranslator({ ...dict }, document.body);
+          stop = startStaffTranslator(dict, document.body);
         })
         .catch((err) => console.warn('[staff-language] Spanish chunk could not be loaded:', err?.message || err));
     };
@@ -260,5 +300,6 @@ export default function StaffLanguageBridge() {
       if (stop) stop();
     };
   }, []);
+
   return null;
 }

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Local LAN Contingency Edge Relay - Signed Causal Event Batcher (Phase 3 - Item #20)
  *
@@ -16,6 +17,75 @@
  */
 import crypto from 'node:crypto';
 
+/**
+ * @typedef {object} LanEventInput
+ * @property {string} [event_id]
+ * @property {string} [idempotency_key]
+ * @property {number | string} [lamport_seq]
+ * @property {string} [client_ts]
+ * @property {string | null} [device_id]
+ * @property {string} [event_type]
+ * @property {Record<string, any> | null} [payload]
+ * @property {string} [event_hmac]
+ */
+
+/**
+ * @typedef {object} SignedLanEvent
+ * @property {string} event_id
+ * @property {string} idempotency_key
+ * @property {number} lamport_seq
+ * @property {string} client_ts
+ * @property {string | null} device_id
+ * @property {string} event_type
+ * @property {Record<string, any>} payload
+ * @property {string} event_hmac
+ */
+
+/**
+ * @typedef {object} LanBatchMeta
+ * @property {number | string} venue_id
+ * @property {string} batch_id
+ * @property {string} relay_node_id
+ * @property {string} outage_started_at
+ */
+
+/**
+ * @typedef {object} LanRelayJournal
+ * @property {number} venue_id
+ * @property {string} batch_id
+ * @property {string} relay_node_id
+ * @property {string} outage_started_at
+ * @property {number} last_lamport_seq
+ * @property {SignedLanEvent[]} events
+ * @property {string} manifest_sha256
+ */
+
+/**
+ * @typedef {object} CreateLanRelayJournalOptions
+ * @property {number | string} [venueId]
+ * @property {string} [relayNodeId]
+ * @property {string | null} [batchId]
+ * @property {string} [outageStartedAt]
+ * @property {string} [signingSecret]
+ */
+
+/**
+ * @typedef {object} QuarantinedLanConflict
+ * @property {string} [event_id]
+ * @property {string} [idempotency_key]
+ * @property {number | string} [lamport_seq]
+ * @property {string} event_type
+ * @property {string} [seat_key]
+ * @property {string} [existing_occupant]
+ * @property {string} [attempted_occupant]
+ * @property {string} reason
+ */
+
+/**
+ * @typedef {object} VerifyLanBatchOptions
+ * @property {Record<string, string | null | undefined>} [initialOccupiedSeats]
+ */
+
 export const SUPPORTED_LAN_EVENT_TYPES = Object.freeze([
   'waitlist_join',
   'waitlist_call',
@@ -27,6 +97,10 @@ export const SUPPORTED_LAN_EVENT_TYPES = Object.freeze([
   'table_status',
 ]);
 
+/**
+ * @param {any} value
+ * @returns {string}
+ */
 function stableJson(value) {
   if (value === null || value === undefined || typeof value !== 'object') {
     return JSON.stringify(value ?? null);
@@ -38,6 +112,11 @@ function stableJson(value) {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJson(value[k])}`).join(',')}}`;
 }
 
+/**
+ * @param {LanEventInput} event
+ * @param {string} signingSecret
+ * @returns {string}
+ */
 export function computeLanEventHmac(event, signingSecret) {
   const secret = String(signingSecret || '');
   if (!secret) throw new Error('LAN Relay Signing Secret Is Required');
@@ -53,6 +132,12 @@ export function computeLanEventHmac(event, signingSecret) {
   return crypto.createHmac('sha256', secret).update(canonical, 'utf8').digest('hex');
 }
 
+/**
+ * @param {LanBatchMeta} batchMeta
+ * @param {ReadonlyArray<LanEventInput>} events
+ * @param {string} signingSecret
+ * @returns {string}
+ */
 export function computeLanManifestSha256(batchMeta, events, signingSecret) {
   const secret = String(signingSecret || '');
   if (!secret) throw new Error('LAN Relay Signing Secret Is Required');
@@ -77,6 +162,11 @@ export function computeLanManifestSha256(batchMeta, events, signingSecret) {
   return crypto.createHmac('sha256', secret).update(canonicalManifest, 'utf8').digest('hex');
 }
 
+/**
+ * @param {LanEventInput} a
+ * @param {LanEventInput} b
+ * @returns {number}
+ */
 function compareCausalEvents(a, b) {
   const seqA = Number(a?.lamport_seq) || 0;
   const seqB = Number(b?.lamport_seq) || 0;
@@ -96,6 +186,9 @@ function compareCausalEvents(a, b) {
 
 /**
  * Create a new local LAN contingency relay journal for a venue outage window.
+ *
+ * @param {CreateLanRelayJournalOptions} [options]
+ * @returns {LanRelayJournal}
  */
 export function createLanRelayJournal({
   venueId,
@@ -117,6 +210,7 @@ export function createLanRelayJournal({
   ).trim();
   const resolvedNodeId = String(relayNodeId || 'cage-lan-primary').trim().slice(0, 64);
 
+  /** @type {LanRelayJournal} */
   const journal = {
     venue_id: parsedVenueId,
     batch_id: resolvedBatchId,
@@ -132,8 +226,13 @@ export function createLanRelayJournal({
 
 /**
  * Append and HMAC-sign a floor/desk/tablet mutation into the LAN journal.
+ *
+ * @param {LanRelayJournal} journal
+ * @param {LanEventInput} [eventInput]
+ * @param {string} [signingSecret]
+ * @returns {SignedLanEvent}
  */
-export function appendSignedLanEvent(journal, eventInput = {}, signingSecret) {
+export function appendSignedLanEvent(journal, eventInput = {}, signingSecret = '') {
   if (!journal || typeof journal !== 'object') {
     throw new Error('Valid LAN Relay Journal Is Required');
   }
@@ -177,6 +276,9 @@ export function appendSignedLanEvent(journal, eventInput = {}, signingSecret) {
 
 /**
  * Export a portable signed batch JSON object for WAN cloud replay.
+ *
+ * @param {LanRelayJournal} journal
+ * @param {string} signingSecret
  */
 export function exportSignedLanBatch(journal, signingSecret) {
   const manifest = computeLanManifestSha256(journal, journal.events, signingSecret);
@@ -191,6 +293,11 @@ export function exportSignedLanBatch(journal, signingSecret) {
   };
 }
 
+/**
+ * @param {unknown} hexA
+ * @param {unknown} hexB
+ * @returns {boolean}
+ */
 function timingSafeHexEqual(hexA, hexB) {
   if (typeof hexA !== 'string' || typeof hexB !== 'string') return false;
   const cleanA = hexA.trim().toLowerCase();
@@ -205,6 +312,10 @@ function timingSafeHexEqual(hexA, hexB) {
  * Verify HMAC-SHA256 `manifest_sha256` & per-event signatures, deduplicate
  * `idempotency_key`s, sort causally by `(lamport_seq, client_ts, event_id)`,
  * and separate seat/state conflicts into `quarantined_conflicts`.
+ *
+ * @param {Record<string, any> | null | undefined} batch
+ * @param {string} signingSecret
+ * @param {VerifyLanBatchOptions} [options]
  */
 export function verifyAndOrderLanBatch(batch, signingSecret, {
   initialOccupiedSeats = {},
@@ -232,9 +343,14 @@ export function verifyAndOrderLanBatch(batch, signingSecret, {
 
   let expectedManifest;
   try {
-    expectedManifest = computeLanManifestSha256(batch, batch.events, signingSecret);
+    expectedManifest = computeLanManifestSha256(
+      /** @type {LanBatchMeta} */ (batch),
+      batch.events,
+      signingSecret,
+    );
   } catch (err) {
-    return { valid: false, code: 'SIGNING_KEY_UNAVAILABLE', error: err?.message || 'Signing Key Unavailable' };
+    const msg = err instanceof Error ? err.message : String(err);
+    return { valid: false, code: 'SIGNING_KEY_UNAVAILABLE', error: msg || 'Signing Key Unavailable' };
   }
 
   if (!timingSafeHexEqual(String(batch.manifest_sha256 || ''), expectedManifest)) {
@@ -264,7 +380,9 @@ export function verifyAndOrderLanBatch(batch, signingSecret, {
   // Sort all verified events causally BEFORE idempotency deduplication so the earliest causal arrival wins
   const sortedAll = [...batch.events].sort(compareCausalEvents);
 
+  /** @type {Set<string>} */
   const seenIdempotencyKeys = new Set();
+  /** @type {Record<string, any>[]} */
   const uniqueCausal = [];
   let duplicatesDropped = 0;
 
@@ -279,12 +397,15 @@ export function verifyAndOrderLanBatch(batch, signingSecret, {
   }
 
   // Track seat occupancy state to quarantine conflicting double-seat mutations
+  /** @type {Map<string, string>} */
   const seatOwners = new Map();
   for (const [seatKey, occupant] of Object.entries(initialOccupiedSeats || {})) {
     if (occupant) seatOwners.set(String(seatKey), String(occupant));
   }
 
+  /** @type {Record<string, any>[]} */
   const applicableEvents = [];
+  /** @type {QuarantinedLanConflict[]} */
   const quarantinedConflicts = [];
 
   for (const ev of uniqueCausal) {

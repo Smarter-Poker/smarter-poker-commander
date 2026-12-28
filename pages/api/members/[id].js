@@ -33,6 +33,10 @@ import {
   resolveEffectiveMemberPhoto,
   validateMemberPhotoUrl,
 } from '../../../src/lib/commander/clubAccountLink';
+import {
+  dispatchWalletPassLiveNotifications,
+  loadWalletRegistrationsForPush,
+} from '../../../src/lib/commander/walletLivePush';
 
 const { guardStaff } = commanderAuth;
 const PROTECTED_STATUSES = new Set(['banned', 'self_excluded']);
@@ -797,6 +801,23 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
     }
     const safeAdjusted = withIdExpired(memberRowFor(terminalStaff, adjustedMember), await venueTodayKey(getSupabase(), existingMember.venue_id));
     const adjustedPhotoUrl = resolveEffectiveMemberPhoto(adjustedLinkedProfile?.avatar_url, safeAdjusted?.photo_url);
+    if (!replayed) {
+      try {
+        const walletTarget = await loadWalletRegistrationsForPush(getSupabase(), {
+          venueId: existingMember.venue_id,
+          member: adjustedMember || { ...existingMember, time_balance_minutes: afterMinutes },
+          memberId: id,
+        });
+        if (walletTarget.member) {
+          await dispatchWalletPassLiveNotifications({
+            registrations: walletTarget.registrations,
+            member: walletTarget.member,
+            venueId: existingMember.venue_id,
+            reason: 'member_tier_or_balance_updated',
+          });
+        }
+      } catch (_walletErr) { /* non-blocking wallet pass push */ }
+    }
     return res.status(200).json({
       success: true,
       data: {
@@ -869,6 +890,31 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
 
   const safeUpdated = withIdExpired(memberRowFor(terminalStaff, member), await venueTodayKey(getSupabase(), existingMember.venue_id));
   const effectivePhotoUrl = resolveEffectiveMemberPhoto(linked_profile?.avatar_url, safeUpdated?.photo_url);
+
+  const touchesWalletPassFields = Boolean(
+    'membership_tier' in updates
+    || 'membership_status' in updates
+    || 'membership_expires' in updates
+    || 'time_balance_minutes' in updates
+    || 'comp_balance' in updates
+  );
+  if (touchesWalletPassFields && member?.id) {
+    try {
+      const walletTarget = await loadWalletRegistrationsForPush(getSupabase(), {
+        venueId: existingMember.venue_id,
+        member,
+        memberId: member.id,
+      });
+      if (walletTarget.member) {
+        await dispatchWalletPassLiveNotifications({
+          registrations: walletTarget.registrations,
+          member: walletTarget.member,
+          venueId: existingMember.venue_id,
+          reason: 'member_tier_or_balance_updated',
+        });
+      }
+    } catch (_walletErr) { /* non-blocking wallet pass push */ }
+  }
 
   return res.status(200).json({
     success: true,

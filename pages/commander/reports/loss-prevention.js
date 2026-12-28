@@ -59,6 +59,10 @@ const CounterfeitSerialRadarBanner = dynamic(
   () => import('../../../src/components/commander/cashier/CounterfeitSerialRadarBanner'),
   { ssr: false }
 );
+const FinancialHoldsConsolePanel = dynamic(
+  () => import('../../../src/components/commander/cashier/FinancialHoldsConsolePanel'),
+  { ssr: false }
+);
 
 function fmtUsd(val) {
   const n = asNumber(val, 0);
@@ -840,6 +844,14 @@ export default function LossPreventionReportPage() {
                       <ArrowRight className="w-4 h-4" />
                     </SatinButton>
                   </SatinPanel>
+                )}
+
+                {/* 9A. Cashier Financial Holds Full Write, Offset & Dual-Custody Waive Console */}
+                {(report?.venue_id || venueId) && (
+                  <FinancialHoldsConsolePanel
+                    venueId={report?.venue_id || venueId}
+                    onChanged={() => fetchRadar(days)}
+                  />
                 )}
 
                 {/* 9. Cage Counterfeit Bill Serial-Prefix & Sister-Club Flash Radar */}

@@ -21,6 +21,9 @@ const PRECACHE_URLS = [
   '/media/tv-keepawake.mp4',
   '/media/tv-keepawake.webm',
 ];
+const ZXING_PRECACHE_URLS = [
+  '/zxing/zxing_reader.wasm',
+];
 
 function isTvDisplayShellPath(pathname) {
   if (!pathname || typeof pathname !== 'string') return false;
@@ -180,11 +183,16 @@ function buildOfflineResponse() {
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
-      .catch(() => {})
-      .then(() => self.skipWaiting())
+    Promise.all([
+      caches
+        .open(CACHE_NAME)
+        .then((cache) => cache.addAll(PRECACHE_URLS))
+        .catch(() => {}),
+      caches
+        .open(ZXING_WASM_CACHE_NAME)
+        .then((cache) => cache.addAll(ZXING_PRECACHE_URLS))
+        .catch(() => {}),
+    ]).then(() => self.skipWaiting())
   );
 });
 

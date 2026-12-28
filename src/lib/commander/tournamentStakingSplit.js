@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Verified Tournament Staking / Action-Selling Ledger + Automatic Cage & IRS Form 5754 Split
  * Phase 3 Wave 2 - Item #16
@@ -13,6 +14,126 @@
  *    Form 5754 / W-2G reportability (`recipientNetCents >= 500000` = $5,000 net of
  *    proportional buy-in basis), applying 24% federal backup withholding when
  *    reportable and TIN is missing.
+ */
+
+/**
+ * @typedef {object} StakingTournamentLike
+ * @property {string} [status]
+ * @property {boolean} [registration_closed]
+ * @property {boolean} [late_reg_closed]
+ * @property {boolean} [is_registration_open]
+ * @property {string | null} [registration_closes_at]
+ * @property {string | null} [late_reg_ends_at]
+ * @property {number | string | null} [late_reg_levels]
+ * @property {number | string | null} [current_level]
+ * @property {Record<string, any> | null} [settings]
+ */
+
+/**
+ * @typedef {object} StakingSplitRow
+ * @property {string | number | null} [id]
+ * @property {string} [status]
+ * @property {number | string} [share_bps]
+ * @property {number | string | null} [markup]
+ * @property {string | null} [backer_name]
+ * @property {string | null} [backer_member_id]
+ * @property {string | null} [backer_player_id]
+ * @property {string | null} [backer_tin_last4]
+ * @property {boolean} [tin_on_file]
+ * @property {boolean} [has_tin]
+ * @property {string | null} [tin_last4]
+ */
+
+/**
+ * @typedef {object} StakingSellerInfo
+ * @property {string | null} [member_id]
+ * @property {string | null} [seller_member_id]
+ * @property {string | null} [player_id]
+ * @property {string | null} [seller_player_id]
+ * @property {string | null} [name]
+ * @property {string | null} [seller_name]
+ * @property {boolean} [tin_on_file]
+ * @property {boolean} [has_tin]
+ * @property {string | null} [tin_last4]
+ * @property {string | null} [backer_tin_last4]
+ */
+
+/**
+ * @typedef {object} ValidateStakingSubmissionInput
+ * @property {StakingTournamentLike | null} [tournament]
+ * @property {ReadonlyArray<StakingSplitRow>} [existingSplits]
+ * @property {StakingSplitRow} [incomingSplit]
+ * @property {string | number | null} [editingSplitId]
+ * @property {number} [nowMs]
+ */
+
+/**
+ * @typedef {{
+ *   valid: true,
+ *   code: 'VALID',
+ *   share_bps: number,
+ *   markup: number,
+ *   backer_name: string,
+ *   backer_tin_last4: string | null,
+ *   total_sold_bps: number,
+ *   seller_retained_bps: number,
+ * } | {
+ *   valid: false,
+ *   code: string,
+ *   message: string,
+ *   existing_sold_bps?: number,
+ *   available_bps?: number,
+ * }} StakingValidationResult
+ */
+
+/**
+ * @typedef {object} StakingRecipientSeed
+ * @property {'seller' | 'backer'} recipient_role
+ * @property {string | number | null} split_id
+ * @property {string | null} member_id
+ * @property {string | null} player_id
+ * @property {string} recipient_name
+ * @property {number} share_bps
+ * @property {number} markup
+ * @property {boolean} has_tin
+ * @property {string | null} tin_last4
+ */
+
+/**
+ * @typedef {StakingRecipientSeed & {
+ *   share_percent: number,
+ *   gross_share_cents: number,
+ *   buyin_basis_cents: number,
+ *   net_winnings_cents: number,
+ *   w2g_reportable: boolean,
+ *   form_5754_schedule_required: boolean,
+ *   backup_withholding_applied: boolean,
+ *   withholding_rate_bps: number,
+ *   withholding_cents: number,
+ *   net_disbursed_cents: number,
+ * }} StakingRecipientAllocation
+ */
+
+/**
+ * @typedef {object} TournamentStakingPayoutInput
+ * @property {number | string} [grossPayoutCents]
+ * @property {number | string} [totalBuyinCents]
+ * @property {StakingSellerInfo} [seller]
+ * @property {ReadonlyArray<StakingSplitRow>} [splits]
+ */
+
+/**
+ * @typedef {object} TournamentStakingPayoutResult
+ * @property {number} gross_payout_cents
+ * @property {number} total_buyin_cents
+ * @property {number} total_sold_bps
+ * @property {number} seller_retained_bps
+ * @property {boolean} penny_exact_conserved
+ * @property {boolean} form_5754_required
+ * @property {number} reportable_recipient_count
+ * @property {number} total_withholding_cents
+ * @property {number} total_net_disbursed_cents
+ * @property {StakingRecipientAllocation[]} allocations
  */
 
 export const TOTAL_STAKING_BPS = 10000;
@@ -31,6 +152,10 @@ const LOCKED_TOURNAMENT_STATUSES = new Set([
 
 /**
  * Determine whether tournament registration has closed (freezing all staking splits).
+ *
+ * @param {StakingTournamentLike | null} [tournament]
+ * @param {number} [nowMs]
+ * @returns {boolean}
  */
 export function isRegistrationLocked(tournament = {}, nowMs = Date.now()) {
   if (!tournament || typeof tournament !== 'object') return false;
@@ -76,6 +201,9 @@ export function isRegistrationLocked(tournament = {}, nowMs = Date.now()) {
 
 /**
  * Validate a new or updated backer staking split against an entry's existing splits.
+ *
+ * @param {ValidateStakingSubmissionInput} [options]
+ * @returns {StakingValidationResult}
  */
 export function validateStakingSplitSubmission({
   tournament = null,
@@ -170,6 +298,11 @@ export function validateStakingSplitSubmission({
   };
 }
 
+/**
+ * @param {number} totalCents
+ * @param {ReadonlyArray<{ share_bps: number }>} recipients
+ * @returns {number[]}
+ */
 function allocateCentsLargestRemainder(totalCents, recipients) {
   const safeTotal = Math.max(0, Math.round(Number(totalCents) || 0));
   if (safeTotal === 0 || recipients.length === 0) {
@@ -200,6 +333,10 @@ function allocateCentsLargestRemainder(totalCents, recipients) {
   return out;
 }
 
+/**
+ * @param {Record<string, any> | null | undefined} recipient
+ * @returns {boolean}
+ */
 function hasValidRecipientTin(recipient) {
   if (!recipient || typeof recipient !== 'object') return false;
   if (recipient.tin_on_file === true || recipient.has_tin === true) return true;
@@ -210,6 +347,9 @@ function hasValidRecipientTin(recipient) {
 
 /**
  * Compute penny-exact Cage & IRS Form 5754 payout split across seller and all backers.
+ *
+ * @param {TournamentStakingPayoutInput} [options]
+ * @returns {TournamentStakingPayoutResult}
  */
 export function computeTournamentStakingPayoutSplit({
   grossPayoutCents = 0,
@@ -230,6 +370,7 @@ export function computeTournamentStakingPayoutSplit({
   }
 
   const sellerRetainedBps = TOTAL_STAKING_BPS - totalSoldBps;
+  /** @type {StakingRecipientSeed[]} */
   const recipients = [];
 
   if (sellerRetainedBps > 0) {

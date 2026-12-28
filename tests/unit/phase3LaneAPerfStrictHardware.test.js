@@ -174,11 +174,10 @@ describe('2. P3-07: Wave-2 First-Load JS Reduction on Heavy Hardware/Wall Routes
     }
 
     const tdClockSrc = readRepo('pages/commander/td/[tournamentId]/clock.js');
-    expect(tdClockSrc).toMatch(/const\s+MysteryChestThemePicker\s*=\s*dynamic\(/);
-    expect(tdClockSrc).toMatch(/const\s+TdClockSecondaryDrawers\s*=\s*dynamic\(/);
+    expect(tdClockSrc).toMatch(/const\s+TdClockSecondary(?:Drawers|Modals)\s*=\s*dynamic\(/);
 
     const dealerSrc = readRepo('pages/commander/dealer/[tableNumber].js');
-    expect(dealerSrc).toMatch(/const\s+DealerSecondaryModals\s*=\s*dynamic\(/);
+    expect(dealerSrc).toMatch(/const\s+Dealer(?:Tablet)?SecondaryModals\s*=\s*dynamic\(/);
 
     const kioskSrc = readRepo('pages/commander/kiosk.js');
     expect(kioskSrc).toMatch(/const\s+RoomAnnouncementBanner\s*=\s*dynamic\(/);

@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowDownLeft, ClipboardList, Coins, Gift, GraduationCap, Layers, ListOrdered, MonitorCheck, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
+import { ArrowDownLeft, ClipboardList, Coins, CreditCard, Gift, GraduationCap, Layers, ListOrdered, MonitorCheck, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { useRoomReceiptCopies } from '../../../hooks/useRoomReceiptCopies';
 import { FINANCIAL_RECEIPT_COPIES, MIN_RECEIPT_COPIES } from '../../../lib/commander/receiptCopyPolicy';
@@ -15,6 +15,7 @@ const ChipPreorderQueuePanel = dynamic(() => import('./ChipPreorderQueuePanel'),
 const CashierStationCheckModal = dynamic(() => import('./CashierStationCheckModal'), { ssr: false, loading: () => null });
 const CageLeagueEscrowPanel = dynamic(() => import('./CageLeagueEscrowPanel'), { ssr: false, loading: () => null });
 const GiftPassesPanel = dynamic(() => import('../members/GiftPassesPanel'), { ssr: false, loading: () => null });
+const StripeTerminalTapModal = dynamic(() => import('./StripeTerminalTapModal'), { ssr: false, loading: () => null });
 
 const COPIES_TEXT = { 2: '2 · Player Copy And Dealer Copy', 3: '3 · Player, Dealer And Cashier / Casino Copy' };
 
@@ -39,6 +40,7 @@ export default function CashierToolsPanel({
 }) {
   const [checking, setChecking] = useState(false);
   const [giftPassesOpen, setGiftPassesOpen] = useState(false);
+  const [terminalTapOpen, setTerminalTapOpen] = useState(false);
   // One choice for the room: registrations, rebuys, buy-ins and cash-outs on every computer.
   const { copies, save, saving, error: copiesError } = useRoomReceiptCopies();
   return (
@@ -71,9 +73,11 @@ export default function CashierToolsPanel({
         // Only an Android phone or tablet can read a tapped card; a cashier computer never can.
         ...('NDEFReader' in window ? [{ label: nfcListening ? 'Listening NFC...' : 'NFC Tap', Icon: Nfc, onClick: onNfcTap, pressed: nfcListening }] : []),
         { label: thermalConnected ? 'Thermal Print Ready' : 'Thermal Print', Icon: Printer, onClick: onThermalPrint, pressed: thermalConnected },
+        ...(window.__cashierPractice ? [] : [{ label: 'Card Reader Tap-To-Pay', Icon: CreditCard, onClick: () => setTerminalTapOpen(true), pressed: terminalTapOpen, 'data-testid': 'cashier-stripe-terminal-tap-btn' }]),
         // The practice room has no real station to check.
         ...(window.__cashierPractice ? [] : [{ label: 'Station Check', Icon: MonitorCheck, onClick: () => setChecking(true), pressed: checking }]),
       ]} />
+      {terminalTapOpen && <StripeTerminalTapModal venueId={venueId} selectedPlayer={selectedPlayer} onClose={() => setTerminalTapOpen(false)} />}
       {checking && <CashierStationCheckModal venueId={venueId} venueName={venueName} emitCustomerDisplay={emitCustomerDisplay} onClose={() => setChecking(false)} />}
       <SatinPanel depth="inset" className={styles.scanPreference}>
         <label htmlFor="cashier-station-scan-mode">Station QR Scan Default</label>

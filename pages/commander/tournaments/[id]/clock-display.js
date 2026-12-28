@@ -48,7 +48,8 @@ import useClientNow from '../../../../src/hooks/useClientNow';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { isHardwareWedgeBurstActive } from '../../../../src/lib/commander/hardwareWedgeState';
 import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
-import { normalizeSdColor } from '../../../../src/lib/commander/sdPalette';
+import { normalizeSdColor } from '../../../../src/lib/commander/sdPaletteRuntime';
+import { useTvBurnInShield } from '../../../../src/lib/commander/tvBurnInShield';
 import { normalizeClockPreset, buildClockFacts } from '../../../../src/lib/commander/clockLayout';
 import { clockScreenList, clockScreenView, hasClockScreens } from '../../../../src/lib/commander/clockScreens';
 // 2026-12-14: moment animations, per-TV layouts and portrait screens, and the blinds panel on a break.
@@ -492,6 +493,12 @@ export default function ClockDisplay() {
   });
   // Sponsor screen time (Phase 5): a paired room TV only, never a preview or a rehearsal.
   useSponsorAirtime({ venueId: resolvedVenueId, deviceId, enabled: !previewParam && !rehearsalScene });
+  const burnInShield = useTvBurnInShield({
+    enabled: !previewParam && !rehearsalScene,
+    burnInShieldConfig: (previewParam || rehearsalScene)
+      ? false
+      : deviceConfig?.config?.burn_in_shield,
+  });
   const { staleLabel, markGood, markError } = useTvScreen();
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
@@ -2428,15 +2435,17 @@ export default function ClockDisplay() {
       >
       <div
         className={clockStyles.frame}
+        data-tv-burn-in-shield={burnInShield.active ? 'active' : 'off'}
         style={{
           ...S.container,
           ...clockThemeStyle(theme),
           ...bgStyle,
           ...buildDisplayContainerStyle(displayPrefs, 0),
+          ...burnInShield.orbitStyle,
           color: theme.text,
           transform: (burnInOffset.x !== 0 || burnInOffset.y !== 0)
             ? `translate(${burnInOffset.x}px, ${burnInOffset.y}px) scale(0.995)`
-            : undefined,
+            : burnInShield.orbitStyle.transform,
         }}
         onClick={goFullscreen}
         data-clock-orientation={portraitBoard ? 'portrait' : 'landscape'}

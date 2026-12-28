@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Dynamic Off-Peak Seat-Fee & Comp-Multiplier Yield Pricing Engine (Phase 3 - Item #17)
  *
@@ -13,6 +14,71 @@
  * Rule 0: Zero U+2014 em-dashes anywhere.
  */
 
+/**
+ * @typedef {object} VenueLocalClock
+ * @property {string} timezone
+ * @property {number} dayOfWeek
+ * @property {number} hour
+ * @property {number} minute
+ * @property {number} decimalHour
+ */
+
+/**
+ * @typedef {object} YieldPricingRuleInput
+ * @property {string} [id]
+ * @property {string} [name]
+ * @property {boolean} [enabled]
+ * @property {ReadonlyArray<number | string> | number} [days_of_week]
+ * @property {number | null} [day_of_week_mask]
+ * @property {number | string} [start_hour]
+ * @property {number | string} [end_hour]
+ * @property {number | string} [max_occupancy_pct]
+ * @property {number | string} [seat_fee_discount_pct]
+ * @property {number | string} [early_bird_free_seats]
+ * @property {number | string} [comp_multiplier]
+ * @property {ReadonlyArray<string>} [game_types]
+ * @property {string | null} [badge_label]
+ */
+
+/**
+ * @typedef {object} SanitizedYieldPricingRule
+ * @property {string} id
+ * @property {string} name
+ * @property {boolean} enabled
+ * @property {number[]} days_of_week
+ * @property {number} day_of_week_mask
+ * @property {number} start_hour
+ * @property {number} end_hour
+ * @property {number} max_occupancy_pct
+ * @property {number} seat_fee_discount_pct
+ * @property {number} early_bird_free_seats
+ * @property {number} comp_multiplier
+ * @property {string[]} game_types
+ * @property {string} badge_label
+ */
+
+/**
+ * @typedef {object} EvaluateActiveYieldInput
+ * @property {ReadonlyArray<YieldPricingRuleInput>} [rules]
+ * @property {number | string} [occupancyPct]
+ * @property {string} [timezone]
+ * @property {string | null} [gameType]
+ * @property {number} [nowMs]
+ */
+
+/**
+ * @typedef {object} ResolveEffectiveSeatRateInput
+ * @property {number | string} [baseHourlyRate]
+ * @property {number | string} [baseCompRate]
+ * @property {number | string | null} [seatedOrderIndex]
+ * @property {number | string} [occupancyPct]
+ * @property {ReadonlyArray<YieldPricingRuleInput>} [rules]
+ * @property {string} [timezone]
+ * @property {string | null} [gameType]
+ * @property {number} [nowMs]
+ */
+
+/** @type {Readonly<Record<string, number>>} */
 const DAY_NAME_TO_INDEX = Object.freeze({
   sun: 0,
   mon: 1,
@@ -23,12 +89,21 @@ const DAY_NAME_TO_INDEX = Object.freeze({
   sat: 6,
 });
 
+/**
+ * @param {number | string | null | undefined} val
+ * @returns {number}
+ */
 function roundCurrency(val) {
   const n = Number(val);
   if (!Number.isFinite(n)) return 0;
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+/**
+ * @param {unknown} raw
+ * @param {string} fallback
+ * @returns {string}
+ */
 function scrubLabel(raw, fallback) {
   const cleaned = String(raw ?? '')
     .replace(/\u2014/g, '-')
@@ -41,9 +116,13 @@ function scrubLabel(raw, fallback) {
 /**
  * Normalize day-of-week specification into an array of unique `0..6` integers (`0 = Sun .. 6 = Sat`)
  * plus a 7-bit bitmask (`bit d = 1 << d`).
+ *
+ * @param {unknown} rawDays
+ * @param {number | null | undefined} [rawMask]
+ * @returns {number[]}
  */
 export function normalizeDaysOfWeek(rawDays, rawMask = null) {
-  if (Number.isInteger(rawMask) && rawMask > 0 && rawMask <= 127) {
+  if (typeof rawMask === 'number' && Number.isInteger(rawMask) && rawMask > 0 && rawMask <= 127) {
     const out = [];
     for (let d = 0; d <= 6; d += 1) {
       if ((rawMask & (1 << d)) !== 0) out.push(d);
@@ -58,6 +137,7 @@ export function normalizeDaysOfWeek(rawDays, rawMask = null) {
     return out;
   }
   if (Array.isArray(rawDays) && rawDays.length > 0) {
+    /** @type {Set<number>} */
     const set = new Set();
     for (const item of rawDays) {
       if (typeof item === 'number' && Number.isInteger(item) && item >= 0 && item <= 6) {
@@ -79,6 +159,10 @@ export function normalizeDaysOfWeek(rawDays, rawMask = null) {
   return [0, 1, 2, 3, 4, 5, 6];
 }
 
+/**
+ * @param {ReadonlyArray<number>} [days]
+ * @returns {number}
+ */
 export function daysArrayToMask(days = []) {
   let mask = 0;
   for (const d of days) {
@@ -91,6 +175,10 @@ export function daysArrayToMask(days = []) {
 
 /**
  * Extract local `{ dayOfWeek, hour, minute, decimalHour }` in the venue's IANA timezone.
+ *
+ * @param {number | string | Date} [nowMs]
+ * @param {string} [timezone]
+ * @returns {VenueLocalClock}
  */
 export function resolveVenueLocalClock(nowMs = Date.now(), timezone = 'America/Chicago') {
   const date = new Date(Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now());
@@ -115,6 +203,7 @@ export function resolveVenueLocalClock(nowMs = Date.now(), timezone = 'America/C
     }).formatToParts(date);
   }
 
+  /** @type {Record<string, string>} */
   const map = {};
   for (const p of parts) {
     map[p.type] = p.value;
@@ -139,6 +228,9 @@ export function resolveVenueLocalClock(nowMs = Date.now(), timezone = 'America/C
 
 /**
  * Sanitize and validate an array of `yield_pricing_rules` before storing on `commander_venue_settings`.
+ *
+ * @param {unknown} rawRules
+ * @returns {{ ok: true, rules: SanitizedYieldPricingRule[] } | { ok: false, error: string }}
  */
 export function sanitizeYieldPricingRules(rawRules) {
   if (!Array.isArray(rawRules)) {
@@ -148,6 +240,7 @@ export function sanitizeYieldPricingRules(rawRules) {
     return { ok: false, error: 'Maximum Of 25 Yield Pricing Rules Allowed Per Venue' };
   }
 
+  /** @type {SanitizedYieldPricingRule[]} */
   const sanitized = [];
   for (let i = 0; i < rawRules.length; i += 1) {
     const r = rawRules[i];
@@ -213,6 +306,11 @@ export function sanitizeYieldPricingRules(rawRules) {
   return { ok: true, rules: sanitized };
 }
 
+/**
+ * @param {YieldPricingRuleInput} rule
+ * @param {VenueLocalClock} clock
+ * @returns {boolean}
+ */
 function isRuleWithinLocalWindow(rule, clock) {
   const days = normalizeDaysOfWeek(rule.days_of_week, rule.day_of_week_mask);
   const start = Number(rule.start_hour ?? 0);
@@ -241,6 +339,9 @@ function isRuleWithinLocalWindow(rule, clock) {
 
 /**
  * Return all currently active yield rules for the venue's local time and floor occupancy %.
+ *
+ * @param {EvaluateActiveYieldInput} [options]
+ * @returns {{ active_rules: YieldPricingRuleInput[], local_clock: VenueLocalClock, occupancy_pct: number }}
  */
 export function evaluateActiveYieldRules({
   rules = [],
@@ -254,6 +355,7 @@ export function evaluateActiveYieldRules({
   const clock = resolveVenueLocalClock(nowMs, timezone);
   const targetGame = gameType ? String(gameType).trim().toUpperCase() : null;
 
+  /** @type {YieldPricingRuleInput[]} */
   const active = [];
   for (const raw of safeRules) {
     if (!raw || typeof raw !== 'object' || raw.enabled === false) continue;
@@ -276,6 +378,8 @@ export function evaluateActiveYieldRules({
 
 /**
  * Resolve effective hourly seat-rental rate and comp accrual rate for a seated player.
+ *
+ * @param {ResolveEffectiveSeatRateInput} [options]
  */
 export function resolveEffectiveSeatRateAndComps({
   baseHourlyRate = 12,
@@ -318,6 +422,17 @@ export function resolveEffectiveSeatRateAndComps({
   }
 
   // Pick the rule delivering the strongest combined player benefit
+  /**
+   * @type {{
+   *   benefitScore: number,
+   *   rule: YieldPricingRuleInput,
+   *   isEarlyBird: boolean,
+   *   effectiveDiscountPct: number,
+   *   mult: number,
+   *   effectiveHourly: number,
+   *   effectiveComp: number,
+   * } | null}
+   */
   let bestChoice = null;
   for (const rule of activeRules) {
     const earlyBirdLimit = Math.max(0, Math.trunc(Number(rule.early_bird_free_seats) || 0));
@@ -341,6 +456,22 @@ export function resolveEffectiveSeatRateAndComps({
         effectiveComp,
       };
     }
+  }
+
+  if (!bestChoice) {
+    return {
+      is_yield_active: false,
+      base_hourly_rate: safeBaseHourly,
+      effective_hourly_rate: safeBaseHourly,
+      base_comp_rate: safeBaseComp,
+      effective_comp_rate: safeBaseComp,
+      discount_pct_applied: 0,
+      early_bird_applied: false,
+      comp_multiplier: 1.0,
+      badge_label: null,
+      active_rule: null,
+      local_clock: localClock,
+    };
   }
 
   const chosen = bestChoice.rule;

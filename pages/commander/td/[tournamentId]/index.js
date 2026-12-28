@@ -43,6 +43,7 @@ import {
   hasSavedLocalAnnouncerVoice,
 } from '../../../../src/lib/commander/announcementVoices';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
+import { directorClosed, directorPrizeLabel } from '../../../../src/lib/commander/directorOperations';
 import { evaluateFloorCageExceptions } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCageRadarEntries';
 import { SatinPanel, SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
@@ -55,6 +56,10 @@ const BlackoutCrashBinderPanel = dynamic(
 );
 const TdMediaFeedComposerPanel = dynamic(
   () => import('../../../../src/components/commander/td/TdMediaFeedComposerPanel'),
+  { ssr: false }
+);
+const CombineFlightsModal = dynamic(
+  () => import('../../../../src/components/commander/tournaments/CombineFlightsModal'),
   { ssr: false }
 );
 
@@ -291,6 +296,7 @@ export default function TDControlCenter() {
   // 'resume' -> bring the bagged field back and redraw seats
   const [multiDayAction, setMultiDayAction] = useState(null);
   const [multiDayBusy, setMultiDayBusy] = useState(false);
+  const [combineFlightsOpen, setCombineFlightsOpen] = useState(false);
   const [pausedElapsedSeconds, setPausedElapsedSeconds] = useState(0);
   const [venueDefaultVoice, setVenueDefaultVoice] = useState('');
   const undoToastTimerRef = useRef(null);
@@ -399,6 +405,10 @@ export default function TDControlCenter() {
   const pausedAtIso = floor?.clock?.clock_state?.pause_started_at || floor?.clock?.clock_state?.pausedAt || null;
   useEffect(() => {
     if (clockTimerRef.current) clearInterval(clockTimerRef.current);
+    if (directorClosed(floor?.tournament?.status)) {
+      targetEndServerMsRef.current = null;
+      return;
+    }
     const status = floor?.clock?.clock_state?.status;
     if (status === 'running') {
       setPausedElapsedSeconds(0);
@@ -954,7 +964,7 @@ export default function TDControlCenter() {
   const isClockPaused = !isClockNotStarted && (
     clockStatus === 'paused' || tournament.status === 'paused'
   );
-  const open = !['completed', 'cancelled'].includes(tournament.status);
+  const open = !directorClosed(tournament.status);
   const canToggleClock = open && !['scheduled','registration','registering'].includes(tournament.status);
   const nextLevel = blindStructure[currentLevelIdx + 1] || clock?.next_blinds;
   const roomTables = tableSetup?.tournament_id === tournamentId ? tableSetup : null;
@@ -1086,7 +1096,7 @@ export default function TDControlCenter() {
                     the safety poll has backed off. Reconnecting means the
                     screen is running on the fast fallback poll instead, which
                     is what it always used to do. */}
-                <ConnectionPill conn={conn} />
+                {open && <ConnectionPill conn={conn} />}
               </div>
             </div>
             <div className={styles.icons}>
@@ -1263,6 +1273,7 @@ export default function TDControlCenter() {
         </div>
 
         <div className={styles.two}>
+          {open && (
           <SatinPanel className={styles.pad}>
             <SatinButton variant="card" className={styles.clock} onClick={() => navigateTo('clock')}>
                 <div className="min-w-0">
@@ -1355,6 +1366,7 @@ export default function TDControlCenter() {
               </SatinButton>
             </div>
           </SatinPanel>
+          )}
           <SatinPanel className={styles.pad}>
             <div className={styles.between}>
               <h2>Floor Controls</h2>
@@ -1602,6 +1614,13 @@ export default function TDControlCenter() {
           <SatinButton onClick={() => navigateTo('chips')}><Coins size={18}/>Chip Counts</SatinButton>
           <SatinButton onClick={() => navigateTo('color-up')}><Layers size={18}/>Color Up</SatinButton>
           <SatinButton onClick={() => navigateTo('dealers')}><ArrowRightLeft size={18}/>Dealer Rotation</SatinButton>
+          <SatinButton
+            onClick={() => setCombineFlightsOpen(true)}
+            data-testid="td-index-combine-flights-btn"
+            className="min-h-[44px]"
+          >
+            <Package size={18} />Combine Day 1 Flights
+          </SatinButton>
           <SatinButton onClick={() => router.push(`/commander/tournaments/${tournamentId}/settings`)}><Settings size={18}/>Event Settings</SatinButton>
         </div>
         {/* ===== FINAL RESULTS =====
@@ -1755,10 +1774,10 @@ export default function TDControlCenter() {
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3">
               <div className="flex items-center gap-1 mb-1">
                 <DollarSign className="w-3.5 h-3.5" style={{ color: '#F2F7FF' }} />
-                <span className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Prize Pool / Paying</span>
+                <span className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">{open ? 'Prize Pool / Paying' : 'Prize Pool'}</span>
               </div>
               <p className="text-sm font-bold text-white truncate">{formatMoney(tournament.actual_prizepool || stats.prize_pool)}</p>
-              <p className="text-xs text-[#BDD0E2] font-medium">{tournament.paying_places ? `${tournament.paying_places} Places Paid` : 'Places TBD'}</p>
+              <p className="text-xs text-[#BDD0E2] font-medium">{directorPrizeLabel(floor)}</p>
               {stats.overlay_amount > 0 && (
                 <p className="text-xs text-[#EF4444] font-medium">Overlay {formatMoney(stats.overlay_amount)}</p>
               )}
@@ -1812,8 +1831,8 @@ export default function TDControlCenter() {
             <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
               <div><dt className="text-[#BDD0E2]">Event</dt><dd className="break-words">{tournament.name}</dd></div>
               <div><dt className="text-[#BDD0E2]">Day And Flight</dt><dd>Day {tournament.current_day || 1}{tournament.flight_label ? ` · ${tournament.flight_label}` : ''}</dd></div>
-              <div><dt className="text-[#BDD0E2]">Level</dt><dd>{clock?.clock_state?.status === 'not_started' ? 'Awaiting Start' : (currentBlindRow?.is_break || alerts.on_break ? 'Break' : `Level ${displayLevel}`)}</dd></div>
-              <div><dt className="text-[#BDD0E2]">Registration</dt><dd>{stats.late_reg_open ? `Open · ${stats.levels_until_late_reg_closes ?? 0} Levels Remaining` : ['registration', 'registering'].includes(tournament.status) ? 'Open' : 'Closed'}</dd></div>
+              <div><dt className="text-[#BDD0E2]">Level</dt><dd>{!open ? statusConf.label : clock?.clock_state?.status === 'not_started' ? 'Awaiting Start' : (currentBlindRow?.is_break || alerts.on_break ? 'Break' : `Level ${displayLevel}`)}</dd></div>
+              <div><dt className="text-[#BDD0E2]">Registration</dt><dd>{open && stats.late_reg_open ? `Open · ${stats.levels_until_late_reg_closes ?? 0} Levels Remaining` : ['registration', 'registering'].includes(tournament.status) ? 'Open' : 'Closed'}</dd></div>
             </dl>
             <div>
               <p className="text-sm font-semibold">Floor Issues</p>
@@ -2134,6 +2153,18 @@ export default function TDControlCenter() {
               </SatinButton>
             </div>
           </SatinDialog>
+        )}
+
+        {combineFlightsOpen && (
+          <CombineFlightsModal
+            open={combineFlightsOpen}
+            onClose={() => setCombineFlightsOpen(false)}
+            tournamentId={tournamentId}
+            tournament={floor?.tournament || null}
+            venueId={floor?.tournament?.venue_id || null}
+            onToast={setToast}
+            onCombined={() => Promise.all([fetchFloor(), fetchTables()])}
+          />
         )}
 
       </div>
