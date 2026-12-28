@@ -14,7 +14,8 @@ const hub = 'https://smarter.poker';
 const groupsPath = hub + '/hub/commander/home-games';
 const tools = [
   ['Tournament Director','tournaments'], ['Blind Clocks','clock-setup'],
-  ['Leagues','leagues'], ['Tables','tables'], ['Waitlist','waitlist/desk'], ['Settings','settings']
+  ['Leagues','leagues'], ['Tables','tables'], ['Waitlist','waitlist/desk'],
+  ['Members','members'], ['Member Import','member-import'], ['Settings','settings']
 ];
 
 async function request(userId, path, options) {
@@ -227,6 +228,7 @@ function Workspace({group, userId, role, reload}) {
     </>}
     {tab === 'Players' && <>
       <LinkKey href={members}>Review Members And Requests</LinkKey>
+      <LinkKey href="/commander/member-import">Import Player CSV</LinkKey>
       <LinkKey href={groupsPath+'/'+id+'/roster'}>Player Roster</LinkKey>
       <LinkKey href={manage+'?tab=night'}>Best Night And Attendance</LinkKey>
       {board && <Invite url={board} name={group.name}/>}

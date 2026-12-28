@@ -27,6 +27,10 @@ const TABLECAPTAIN_SIGNATURE_HEADERS = new Set([
   'timebankminutes', 'clubcardnumber', 'staffnotes', 'membershiptype', 'mobilephone',
 ]);
 
+const CASINOTRACK_SIGNATURE_HEADERS = new Set([
+  'casinotrackid', 'ctaccountid', 'ctcardid', 'trackcomppts', 'selfexclflag', 'bancode', 'cageaccountno', 'cttiercode',
+]);
+
 const HEADER_TO_FIELD = Object.freeze({
   // First Name
   firstname: 'first_name',
@@ -46,6 +50,10 @@ const HEADER_TO_FIELD = Object.freeze({
   fullname: 'full_name',
   patronname: 'full_name',
   playername: 'full_name',
+  membername: 'full_name',
+  displayname: 'full_name',
+  guestname: 'full_name',
+  attendeename: 'full_name',
   name: 'full_name',
   // Phone
   phone: 'phone',
@@ -77,6 +85,12 @@ const HEADER_TO_FIELD = Object.freeze({
   clubcardnumber: 'member_number',
   loyaltycard: 'member_number',
   playercard: 'member_number',
+  casinotrackid: 'member_number',
+  ctaccountid: 'member_number',
+  ctcardid: 'member_number',
+  cageaccountno: 'member_number',
+  badgeid: 'member_number',
+  ticketnumber: 'member_number',
   // Date Of Birth
   dob: 'date_of_birth',
   dateofbirth: 'date_of_birth',
@@ -89,6 +103,7 @@ const HEADER_TO_FIELD = Object.freeze({
   compdollars: 'comp_balance',
   comps: 'comp_balance',
   rewardbalance: 'comp_balance',
+  trackcomppts: 'comp_balance',
   comp: 'comp_balance',
   // Time Balance (Minutes)
   timebalance: 'time_balance_minutes',
@@ -114,6 +129,7 @@ const HEADER_TO_FIELD = Object.freeze({
   membershiplevel: 'membership_tier',
   loyaltytier: 'membership_tier',
   playertier: 'membership_tier',
+  cttiercode: 'membership_tier',
   tier: 'membership_tier',
   membershipexpires: 'membership_expires',
   membershipexpiration: 'membership_expires',
@@ -126,6 +142,8 @@ const HEADER_TO_FIELD = Object.freeze({
   playerstatus: 'membership_status',
   accountstatus: 'membership_status',
   cardstatus: 'membership_status',
+  selfexclflag: 'membership_status',
+  bancode: 'membership_status',
   status: 'membership_status',
   // Notes & Address
   notes: 'notes',
@@ -149,15 +167,68 @@ const HEADER_TO_FIELD = Object.freeze({
   postalcode: 'zip',
 });
 
+function cleanInvisibleText(raw) {
+  return String(raw ?? '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ');
+}
+
 function cleanHeaderKey(raw) {
-  return String(raw || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return cleanInvisibleText(raw).toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function detectCsvDelimiter(text) {
+  let inQuotes = false;
+  let commas = 0;
+  let tabs = 0;
+  let semis = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && next === '"') { i += 1; continue; }
+      if (ch === '"') inQuotes = false;
+      continue;
+    }
+    if (ch === '"') { inQuotes = true; continue; }
+    if (ch === '\r' || ch === '\n') {
+      if (commas > 0 || tabs > 0 || semis > 0) break;
+      continue;
+    }
+    if (ch === ',') commas += 1;
+    else if (ch === '\t') tabs += 1;
+    else if (ch === ';') semis += 1;
+  }
+  if (tabs > commas && tabs >= semis) return '\t';
+  if (semis > 0 && commas === 0) return ';';
+  return ',';
+}
+
+export function splitFullNamePair(rawFull) {
+  const clean = cleanInvisibleText(rawFull).trim();
+  if (!clean) return { first_name: '', last_name: '' };
+  if (clean.includes(',')) {
+    const [last, ...rest] = clean.split(',');
+    return {
+      first_name: rest.join(' ').trim(),
+      last_name: String(last || '').trim(),
+    };
+  }
+  const parts = clean.split(/\s+/);
+  if (parts.length < 2) return { first_name: parts[0] || '', last_name: '' };
+  return {
+    first_name: parts[0],
+    last_name: parts.slice(1).join(' '),
+  };
 }
 
 /**
- * RFC-4180 compliant CSV parser handling UTF-8 BOM, quoted commas, and CRLF.
+ * RFC-4180 compliant CSV/TSV parser handling UTF-8 BOM, invisible NBSP/ZWSP,
+ * auto-detected delimiters (comma, tab, semicolon), quoted delimiters, and CRLF.
  */
 export function parseRfc4180Csv(rawText) {
-  const text = String(rawText || '').replace(/^\uFEFF/, '');
+  const text = cleanInvisibleText(rawText);
+  const delim = detectCsvDelimiter(text);
   const records = [];
   let row = [];
   let field = '';
@@ -179,7 +250,7 @@ export function parseRfc4180Csv(rawText) {
     }
     if (ch === '"') {
       inQuotes = true;
-    } else if (ch === ',') {
+    } else if (ch === delim) {
       row.push(field.trim());
       field = '';
     } else if (ch === '\r' && next === '\n') {
@@ -314,16 +385,22 @@ export function detectMigrationSource(rawText, fileName = '') {
   let bravoScore = 0;
   let atlasScore = 0;
   let captainScore = 0;
+  let casinoTrackScore = 0;
 
   for (const h of normHeaders) {
     if (BRAVO_SIGNATURE_HEADERS.has(h)) bravoScore += 2;
     if (POKERATLAS_SIGNATURE_HEADERS.has(h)) atlasScore += 2;
     if (TABLECAPTAIN_SIGNATURE_HEADERS.has(h)) captainScore += 2;
+    if (CASINOTRACK_SIGNATURE_HEADERS.has(h)) casinoTrackScore += 2;
   }
 
-  if (bravoScore >= 2 && bravoScore >= atlasScore && bravoScore >= captainScore) return 'bravo_csv';
-  if (atlasScore >= 2 && atlasScore >= captainScore) return 'pokeratlas_csv';
-  if (captainScore >= 2) return 'tablecaptain_csv';
+  const maxScore = Math.max(bravoScore, atlasScore, captainScore, casinoTrackScore);
+  if (maxScore >= 2) {
+    if (bravoScore === maxScore) return 'bravo_csv';
+    if (atlasScore === maxScore) return 'pokeratlas_csv';
+    if (captainScore === maxScore) return 'tablecaptain_csv';
+    if (casinoTrackScore === maxScore) return 'casinotrack_csv';
+  }
   return 'generic_csv';
 }
 
@@ -331,6 +408,7 @@ const SOURCE_LABELS = Object.freeze({
   bravo_csv: 'Bravo Poker Live CSV',
   pokeratlas_csv: 'PokerAtlas CSV',
   tablecaptain_csv: 'TableCaptain CSV',
+  casinotrack_csv: 'CasinoTrack CSV',
   generic_csv: 'Standard Member CSV',
   tournament_director_tdt: 'Tournament Director (.tdt)',
 });
@@ -562,10 +640,10 @@ export function parseSwitcherMigrationInput(input, { fileName = '', explicitForm
       if (val !== undefined && val !== '') obj[field] = val;
     });
     if ((!obj.first_name || !obj.last_name) && obj.full_name) {
-      const parts = String(obj.full_name).trim().split(/\s+/);
-      if (parts.length >= 2) {
-        obj.first_name = obj.first_name || parts[0];
-        obj.last_name = obj.last_name || parts.slice(1).join(' ');
+      const split = splitFullNamePair(obj.full_name);
+      if (split.first_name && split.last_name) {
+        obj.first_name = obj.first_name || split.first_name;
+        obj.last_name = obj.last_name || split.last_name;
       }
     }
     return obj;

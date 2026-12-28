@@ -23,14 +23,25 @@ import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { runInBatches } from '../../../src/lib/commander/batchAsync';
 import { readIdSecurityFromSettings, computeAgeYears } from '../../../src/lib/commander/idSecurityConfig';
 import { venueTodayKey } from '../../../src/lib/commander/memberIdExpiry';
-import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../src/lib/commander/dualCustody';
-import { evaluateMemberSelfExclusionNotes } from '../../../src/lib/commander/selfExclusionGuard';
+import {
+  resolveApprovingStaff,
+  refuseWithoutDualCustody,
+  checkSoloOwnerException,
+} from '../../../src/lib/commander/dualCustody';
+import {
+  evaluateMemberSelfExclusionNotes,
+  buildSelfExclusionNoteTag,
+} from '../../../src/lib/commander/selfExclusionGuard';
 import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 import { safeClientErrorMessage } from '../../../src/lib/commander/safeApiError';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { logAudit } from '../../../src/lib/commander/audit';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
-import { parseSwitcherMigrationInput } from '../../../src/lib/commander/migrationParsers';
+import {
+  parseSwitcherMigrationInput,
+  normalizeMigrationPhone,
+  splitFullNamePair,
+} from '../../../src/lib/commander/migrationParsers';
 
 let _supabase = null;
 function getSupabase() {
@@ -43,30 +54,70 @@ function getSupabase() {
 }
 
 const MAX_BATCH_SIZE = 250;
-const VALID_STATUSES = new Set(['active', 'suspended', 'expired', 'banned']);
-// Competitor exports (PokerAtlas, Bravo, TableCaptain) word statuses their own
-// way; the common words map onto ours, anything else is still refused below.
+const SAFE_IDEMPOTENCY_RE = /^[A-Za-z0-9._:-]{8,160}$/;
+const UUID_VALUE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VALID_STATUSES = new Set(['active', 'suspended', 'expired', 'banned', 'self_excluded']);
+// Competitor exports (PokerAtlas, Bravo, TableCaptain, CasinoTrack) word statuses
+// their own way; common words map onto ours, anything else is still refused below.
 const STATUS_ALIASES = new Map([
   ['current', 'active'], ['good standing', 'active'], ['member', 'active'], ['enabled', 'active'], ['open', 'active'],
   ['inactive', 'expired'], ['lapsed', 'expired'], ['past due', 'expired'], ['cancelled', 'expired'], ['canceled', 'expired'], ['closed', 'expired'],
   ['on hold', 'suspended'], ['hold', 'suspended'], ['paused', 'suspended'], ['frozen', 'suspended'], ['disabled', 'suspended'],
-  ['barred', 'banned'], ['trespassed', 'banned'], ['86d', 'banned'],
+  ['barred', 'banned'], ['trespassed', 'banned'], ['trespass', 'banned'], ['86d', 'banned'], ['86ed', 'banned'], ['86', 'banned'],
+  ['permanently banned', 'banned'], ['house ban', 'banned'], ['venue ban', 'banned'], ['ejected', 'banned'], ['blacklisted', 'banned'], ['ban', 'banned'],
+  ['self excluded', 'self_excluded'], ['self exclusion', 'self_excluded'], ['selfexclusion', 'self_excluded'],
+  ['voluntary exclusion', 'self_excluded'], ['responsible gaming exclusion', 'self_excluded'], ['rg excluded', 'self_excluded'],
+  ['excluded', 'self_excluded'], ['dnp', 'self_excluded'], ['do not play', 'self_excluded'],
 ]);
+
+function sanitizeImportText(raw) {
+  if (raw === undefined || raw === null) return '';
+  return String(raw)
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .trim();
+}
+
 export function normalizeImportStatus(raw) {
-  const st = String(raw ?? '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+  const st = sanitizeImportText(raw).toLowerCase().replace(/[\s_-]+/g, ' ').replace(/'/g, '');
   return STATUS_ALIASES.get(st) || st.replace(/ /g, '_');
 }
 
+const MONTH_NAME_MAP = Object.freeze({
+  jan: '01', january: '01',
+  feb: '02', february: '02',
+  mar: '03', march: '03',
+  apr: '04', april: '04',
+  may: '05',
+  jun: '06', june: '06',
+  jul: '07', july: '07',
+  aug: '08', august: '08',
+  sep: '09', sept: '09', september: '09',
+  oct: '10', october: '10',
+  nov: '11', november: '11',
+  dec: '12', december: '12',
+});
+
+function resolveTwoDigitYear(yyNum, referenceYear = new Date().getUTCFullYear()) {
+  const pivot = (referenceYear % 100) + 10;
+  return yyNum <= pivot ? 2000 + yyNum : 1900 + yyNum;
+}
+
 /**
- * Normalize YYYY-MM-DD or MM/DD/YYYY into YYYY-MM-DD, or null when empty.
+ * Normalize YYYY-MM-DD, YYYY/MM/DD, MM/DD/YYYY, M/D/YY, ISO timestamp, or
+ * named-month calendar date ("May 14, 1988" / "14 May 1988") into YYYY-MM-DD
+ * using pure timezone-free calendar math (zero UTC-to-Chicago day shifts),
+ * or null when empty.
  */
 export function normalizeImportDate(raw) {
   if (raw === undefined || raw === null) return { ok: true, value: null };
-  const s = String(raw).trim();
+  const s = sanitizeImportText(raw);
   if (!s) return { ok: true, value: null };
 
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-    if (isDateKey(s)) return { ok: true, value: s };
+  const ymd = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$/);
+  if (ymd) {
+    const iso = `${ymd[1]}-${ymd[2].padStart(2, '0')}-${ymd[3].padStart(2, '0')}`;
+    if (isDateKey(iso)) return { ok: true, value: iso };
     return { ok: false, value: null };
   }
 
@@ -82,11 +133,36 @@ export function normalizeImportDate(raw) {
     return { ok: false, value: null };
   }
 
-  const parsed = new Date(s);
-  if (!Number.isNaN(parsed.getTime())) {
-    const key = businessDateKey(parsed);
-    if (key) return { ok: true, value: key };
+  const mdy2 = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2})$/);
+  if (mdy2) {
+    const mm = mdy2[1].padStart(2, '0');
+    const dd = mdy2[2].padStart(2, '0');
+    const yyyy = String(resolveTwoDigitYear(Number(mdy2[3])));
+    const iso = `${yyyy}-${mm}-${dd}`;
+    if (isDateKey(iso)) return { ok: true, value: iso };
+    return { ok: false, value: null };
   }
+
+  const monthFirst = s.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$/);
+  if (monthFirst) {
+    const mm = MONTH_NAME_MAP[monthFirst[1].toLowerCase()];
+    if (mm) {
+      const iso = `${monthFirst[3]}-${mm}-${monthFirst[2].padStart(2, '0')}`;
+      if (isDateKey(iso)) return { ok: true, value: iso };
+    }
+    return { ok: false, value: null };
+  }
+
+  const dayFirst = s.match(/^(\d{1,2})[\s-]+([A-Za-z]{3,9})\.?[\s,-]+(\d{4})$/);
+  if (dayFirst) {
+    const mm = MONTH_NAME_MAP[dayFirst[2].toLowerCase()];
+    if (mm) {
+      const iso = `${dayFirst[3]}-${mm}-${dayFirst[1].padStart(2, '0')}`;
+      if (isDateKey(iso)) return { ok: true, value: iso };
+    }
+    return { ok: false, value: null };
+  }
+
   return { ok: false, value: null };
 }
 
@@ -167,6 +243,22 @@ function mergeImportedNotesWithComplianceTags(rawImportedNotes, existingNotes = 
 
 export function generateImportMemberQrCode(venueId) {
   return `CMD-${venueId}-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+}
+
+function readBatchIdempotencyKey(req) {
+  const raw =
+    req.headers?.['idempotency-key'] ||
+    req.headers?.['x-idempotency-key'] ||
+    req.body?.idempotency_key ||
+    '';
+  const clean = sanitizeImportText(Array.isArray(raw) ? raw[0] : raw);
+  if (!clean) return null;
+  return SAFE_IDEMPOTENCY_RE.test(clean) ? clean : '__INVALID__';
+}
+
+function isTruthyComplianceFlag(val) {
+  const s = sanitizeImportText(val).toLowerCase();
+  return s === 'true' || s === '1' || s === 'yes' || s === 'y' || s === 'active' || s === 'flagged';
 }
 
 export default async function handler(req, res) {
@@ -258,6 +350,39 @@ export default async function handler(req, res) {
     const dedupMode = on_duplicate === 'update' ? 'update' : 'skip';
     const isDryRun = Boolean(dry_run);
     const baseOffset = Math.max(0, parseInt(row_offset, 10) || 0);
+    const idemKey = readBatchIdempotencyKey(req);
+    if (idemKey === '__INVALID__') {
+      return res.status(400).json({
+        success: false,
+        error: 'Idempotency-Key Must Be 8 To 160 Safe Alphanumeric Characters',
+      });
+    }
+
+    if (!isDryRun && idemKey) {
+      try {
+        const { data: priorLogs, error: priorErr } = await getSupabase()
+          .from('commander_system_log')
+          .select('id, action, details, created_at')
+          .eq('venue_id', venueId)
+          .eq('action', 'members_csv_import_batch')
+          .order('created_at', { ascending: false })
+          .limit(50);
+        if (!priorErr && Array.isArray(priorLogs)) {
+          const hit = priorLogs.find(
+            (row) => row?.details && row.details.idempotency_key === idemKey && row.details.response_data
+          );
+          if (hit) {
+            return res.status(200).json({
+              success: true,
+              replayed: true,
+              data: hit.details.response_data,
+            });
+          }
+        }
+      } catch {
+        // Non-fatal in minimal test mocks lacking commander_system_log
+      }
+    }
 
     // Fetch existing members for this venue once (eliminates N+1 queries)
     let existingRows;
@@ -280,7 +405,7 @@ export default async function handler(req, res) {
     const [venueRes, settingsRes, todayKey] = await Promise.all([
       getSupabase()
         .from('poker_venues')
-        .select('name')
+        .select('name, home_group_id')
         .eq('id', venueId)
         .maybeSingle(),
       getSupabase()
@@ -299,11 +424,14 @@ export default async function handler(req, res) {
     const byName = new Map();
     const byEmail = new Map();
     const byNumber = new Map();
+    const byPhone = new Map();
     for (const ex of existingRows || []) {
       const nk = buildNameKey(ex.first_name, ex.last_name);
       if (nk !== '::') indexIdentity(byName, nk, ex);
-      if (ex.email) indexIdentity(byEmail, String(ex.email).trim().toLowerCase(), ex);
-      if (ex.member_number) indexIdentity(byNumber, String(ex.member_number).trim().toLowerCase(), ex);
+      if (ex.email) indexIdentity(byEmail, sanitizeImportText(ex.email).toLowerCase(), ex);
+      if (ex.member_number) indexIdentity(byNumber, sanitizeImportText(ex.member_number).toLowerCase(), ex);
+      const normExPhone = normalizeMigrationPhone(ex.phone);
+      if (normExPhone) indexIdentity(byPhone, normExPhone, ex);
     }
 
     const prefix = (venue?.name || 'CLUB')
@@ -323,14 +451,29 @@ export default async function handler(req, res) {
     const seenBatchNames = new Set();
     const seenBatchEmails = new Set();
     const seenBatchNumbers = new Set();
+    const seenBatchPhones = new Set();
     const queuedUpdateMemberIds = new Set();
+
+    // Pre-seed cross-chunk keys seen in earlier chunks of a multi-chunk dry-run
+    const priorSeen = req.body?.prior_seen && typeof req.body.prior_seen === 'object' ? req.body.prior_seen : null;
+    if (isDryRun && priorSeen) {
+      for (const k of Array.isArray(priorSeen.names) ? priorSeen.names : []) seenBatchNames.add(String(k));
+      for (const k of Array.isArray(priorSeen.emails) ? priorSeen.emails : []) seenBatchEmails.add(String(k));
+      for (const k of Array.isArray(priorSeen.numbers) ? priorSeen.numbers : []) seenBatchNumbers.add(String(k));
+      for (const k of Array.isArray(priorSeen.phones) ? priorSeen.phones : []) seenBatchPhones.add(String(k));
+    }
 
     for (let i = 0; i < rows.length; i++) {
       const rowNum = baseOffset + i + 1;
       const raw = rows[i] || {};
-      const firstName = String(raw.first_name || '').trim();
-      const lastName = String(raw.last_name || '').trim();
-      const displayName = `${firstName} ${lastName}`.trim() || `Row ${rowNum}`;
+      let firstName = sanitizeImportText(raw.first_name);
+      let lastName = sanitizeImportText(raw.last_name);
+      if ((!firstName || !lastName) && raw.full_name) {
+        const split = splitFullNamePair(raw.full_name);
+        if (!firstName && split.first_name) firstName = split.first_name;
+        if (!lastName && split.last_name) lastName = split.last_name;
+      }
+      const displayName = `${firstName} ${lastName}`.trim() || sanitizeImportText(raw.full_name) || `Row ${rowNum}`;
 
       if (!firstName || !lastName) {
         errors.push({
@@ -402,28 +545,40 @@ export default async function handler(req, res) {
         startingRewardPoints = parsedPts;
       }
 
-      // Validate status
+      // Validate status & responsible-gaming / ban flags
       let membershipStatus = 'active';
-      if (raw.membership_status !== undefined && raw.membership_status !== null && String(raw.membership_status).trim() !== '') {
-        const st = normalizeImportStatus(raw.membership_status);
+      const rawStatusStr = sanitizeImportText(raw.membership_status);
+      if (rawStatusStr !== '') {
+        const st = normalizeImportStatus(rawStatusStr);
         if (!VALID_STATUSES.has(st)) {
           errors.push({ row: rowNum, name: displayName, reason: `Invalid Status "${raw.membership_status}"`, raw });
           continue;
         }
         membershipStatus = st;
       }
+      const rawSelfExclFlag = raw.self_excluded ?? raw.self_excl_flag ?? raw.exclusion_code;
+      const rawBanFlag = raw.is_banned ?? raw.bar_flag ?? raw.ban_code;
+      if (isTruthyComplianceFlag(rawSelfExclFlag) || (rawSelfExclFlag && normalizeImportStatus(rawSelfExclFlag) === 'self_excluded')) {
+        membershipStatus = 'self_excluded';
+      } else if (membershipStatus === 'active' && (isTruthyComplianceFlag(rawBanFlag) || (rawBanFlag && normalizeImportStatus(rawBanFlag) === 'banned'))) {
+        membershipStatus = 'banned';
+      }
 
-      const email = raw.email ? String(raw.email).trim() : null;
+      const emailRaw = sanitizeImportText(raw.email);
+      const email = emailRaw ? emailRaw : null;
       if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         errors.push({ row: rowNum, name: displayName, reason: 'Invalid Email Address', raw });
         continue;
       }
-      const phone = raw.phone ? String(raw.phone).trim() : null;
-      const memberNumberRaw = raw.member_number ? String(raw.member_number).trim() : '';
+      const phoneRaw = sanitizeImportText(raw.phone);
+      const phone = phoneRaw ? phoneRaw : null;
+      const phoneKey = normalizeMigrationPhone(phone) || '';
+      const memberNumberRaw = sanitizeImportText(raw.member_number);
       // A paid plan comes across only with its expiry date; otherwise the
       // member starts with no plan (O-8: imports were given open-ended plans).
       const tier = startingMembershipTier(raw.membership_tier, memExpiry.value);
-      const rawNotesText = raw.notes ? String(raw.notes).trim() : null;
+      const rawNotesClean = sanitizeImportText(raw.notes);
+      const rawNotesText = rawNotesClean ? rawNotesClean : null;
       if (rawNotesText && /\[LAWFUL-ERASURE-TOMBSTONE:/i.test(rawNotesText)) {
         errors.push({
           row: rowNum,
@@ -433,7 +588,14 @@ export default async function handler(req, res) {
         });
         continue;
       }
-      const notes = mergeImportedNotesWithComplianceTags(rawNotesText, null);
+      if (rawNotesText && /\[SELF_EXCLUSION:[^\]]*\]/i.test(rawNotesText)) {
+        membershipStatus = 'self_excluded';
+      }
+      let notes = mergeImportedNotesWithComplianceTags(rawNotesText, null);
+      if (membershipStatus === 'self_excluded' && !/\[SELF_EXCLUSION:[^\]]*\]/i.test(String(notes || ''))) {
+        const tag = buildSelfExclusionNoteTag({ exclusionType: 'self_exclusion', expiresAt: null });
+        notes = notes ? `${notes} ${tag}`.trim() : tag;
+      }
 
       // Address handling (either object or flat street/city/state/zip)
       const addrObj = raw.address && typeof raw.address === 'object'
@@ -449,8 +611,13 @@ export default async function handler(req, res) {
       const emailKey = email ? email.toLowerCase() : '';
       const numKey = memberNumberRaw ? memberNumberRaw.toLowerCase() : '';
 
-      // Check existing DB match
-      const matchedKeys = [byNumber.get(numKey), byEmail.get(emailKey), byName.get(nameKey)].filter(Boolean);
+      // Check existing DB match across Member Number, Email, Normalized Phone, and Full Name
+      const matchedKeys = [
+        numKey ? byNumber.get(numKey) : undefined,
+        emailKey ? byEmail.get(emailKey) : undefined,
+        phoneKey ? byPhone.get(phoneKey) : undefined,
+        byName.get(nameKey),
+      ].filter(Boolean);
       let existingMatch;
       if (matchedKeys.length) {
         const allMatchedMembers = new Set();
@@ -480,10 +647,15 @@ export default async function handler(req, res) {
           continue;
         }
         [existingMatch] = candidates;
-        const numberConfirmed = byNumber.get(numKey)?.has(existingMatch);
-        const emailConfirmed = byEmail.get(emailKey)?.has(existingMatch);
-        if ((numKey && !numberConfirmed && (existingMatch.member_number || !emailConfirmed))
-          || (emailKey && !emailConfirmed && !numberConfirmed)) {
+        const numberConfirmed = Boolean(numKey && byNumber.get(numKey)?.has(existingMatch));
+        const emailConfirmed = Boolean(emailKey && byEmail.get(emailKey)?.has(existingMatch));
+        const phoneConfirmed = Boolean(phoneKey && byPhone.get(phoneKey)?.has(existingMatch));
+        const existingNormPhone = normalizeMigrationPhone(existingMatch.phone) || '';
+        if (
+          (numKey && !numberConfirmed && (existingMatch.member_number || (!emailConfirmed && !phoneConfirmed)))
+          || (emailKey && !emailConfirmed && !numberConfirmed && (!phoneConfirmed || existingMatch.email))
+          || (phoneKey && !phoneConfirmed && existingNormPhone && !numberConfirmed && !emailConfirmed)
+        ) {
           errors.push({ row: rowNum, name: displayName, reason: 'Member Identifiers Conflict With Existing Record', raw });
           continue;
         }
@@ -504,14 +676,17 @@ export default async function handler(req, res) {
       // Check intra-batch duplicate
       const isIntraBatchDup = seenBatchNames.has(nameKey)
         || (emailKey && seenBatchEmails.has(emailKey))
-        || (numKey && seenBatchNumbers.has(numKey));
+        || (numKey && seenBatchNumbers.has(numKey))
+        || (phoneKey && seenBatchPhones.has(phoneKey));
 
       if (matchedKeys.length || isIntraBatchDup) {
         const matchedBy = (numKey && (byNumber.has(numKey) || seenBatchNumbers.has(numKey)))
           ? 'Member Number'
           : (emailKey && (byEmail.has(emailKey) || seenBatchEmails.has(emailKey)))
             ? 'Email'
-            : 'Name';
+            : (phoneKey && (byPhone.has(phoneKey) || seenBatchPhones.has(phoneKey)))
+              ? 'Phone'
+              : 'Name';
 
         if (dedupMode === 'update' && existingMatch && !queuedUpdateMemberIds.has(existingMatch.id)) {
           if (isLawfullyErasedMember(existingMatch)) {
@@ -529,6 +704,7 @@ export default async function handler(req, res) {
           }
           queuedUpdateMemberIds.add(existingMatch.id);
           const nowIso = new Date().toISOString();
+          const hasExplicitStatusInput = Boolean(rawStatusStr || rawSelfExclFlag !== undefined || rawBanFlag !== undefined || (rawNotesText && /\[SELF_EXCLUSION:[^\]]*\]/i.test(rawNotesText)));
           const patch = {
             updated_at: nowIso,
             last_edited_by: staff.display_name || 'CSV Import',
@@ -540,24 +716,73 @@ export default async function handler(req, res) {
           if (phone) patch.phone = phone;
           if (email) patch.email = email;
           if (dob.value) patch.date_of_birth = dob.value;
-          if (raw.id_type && String(raw.id_type).trim()) patch.id_type = String(raw.id_type).trim();
-          if (raw.id_number && String(raw.id_number).trim()) patch.id_number = String(raw.id_number).trim();
-          if (raw.id_state && String(raw.id_state).trim()) patch.id_state = String(raw.id_state).trim();
+          if (raw.id_type && sanitizeImportText(raw.id_type)) patch.id_type = sanitizeImportText(raw.id_type);
+          if (raw.id_number && sanitizeImportText(raw.id_number)) patch.id_number = sanitizeImportText(raw.id_number);
+          if (raw.id_state && sanitizeImportText(raw.id_state)) patch.id_state = sanitizeImportText(raw.id_state);
           if (idExpiry.value) patch.id_expiry = idExpiry.value;
           if (memExpiry.value) patch.membership_expires = memExpiry.value;
           if (raw.membership_tier) patch.membership_tier = tier;
-          if (raw.membership_status) patch.membership_status = membershipStatus;
+          if (hasExplicitStatusInput) {
+            patch.membership_status = membershipStatus;
+            patch.membership_active = membershipStatus === 'active';
+          }
           if (memberNumberRaw) patch.member_number = memberNumberRaw;
-          if (rawNotesText !== null) {
-            patch.notes = mergeImportedNotesWithComplianceTags(rawNotesText, existingMatch.notes);
+          if (rawNotesText !== null || membershipStatus === 'self_excluded') {
+            let mergedNotes = mergeImportedNotesWithComplianceTags(rawNotesText, existingMatch.notes);
+            if (membershipStatus === 'self_excluded' && !/\[SELF_EXCLUSION:[^\]]*\]/i.test(String(mergedNotes || ''))) {
+              const tag = buildSelfExclusionNoteTag({ exclusionType: 'self_exclusion', expiresAt: null });
+              mergedNotes = mergedNotes ? `${mergedNotes} ${tag}`.trim() : tag;
+            }
+            patch.notes = mergedNotes;
           }
           if (Object.keys(addrObj).length > 0) patch.address = addrObj;
           if (timeBalance !== undefined) patch.time_balance_minutes = timeBalance;
           if (compBalance !== undefined) patch.comp_balance = compBalance;
 
-          toUpdate.push({ id: existingMatch.id, rowNum, name: displayName, patch, startingRewardPoints, raw });
+          toUpdate.push({
+            id: existingMatch.id,
+            rowNum,
+            name: displayName,
+            patch,
+            previousCompBalance: Number(existingMatch.comp_balance || 0),
+            previousTimeBalance: Number(existingMatch.time_balance_minutes || 0),
+            startingRewardPoints,
+            isSelfExcluded: membershipStatus === 'self_excluded',
+            raw,
+          });
           duplicates.push({ row: rowNum, name: displayName, matched_by: matchedBy, action: 'update' });
         } else {
+          // Intra-batch safety escalation: if a later duplicate row in the same CSV marks
+          // an already-queued new member as self_excluded or banned, never leave the kept row active.
+          if (isIntraBatchDup && (membershipStatus === 'self_excluded' || membershipStatus === 'banned')) {
+            const priorQueued = toInsert.find((queued) => {
+              const qName = buildNameKey(queued.payload.first_name, queued.payload.last_name);
+              const qEmail = queued.payload.email ? queued.payload.email.toLowerCase() : '';
+              const qNum = queued.payload.member_number ? queued.payload.member_number.toLowerCase() : '';
+              const qPhone = normalizeMigrationPhone(queued.payload.phone) || '';
+              return (
+                (numKey && qNum === numKey)
+                || (emailKey && qEmail === emailKey)
+                || (phoneKey && qPhone === phoneKey)
+                || qName === nameKey
+              );
+            });
+            if (priorQueued && priorQueued.payload.membership_status !== 'self_excluded') {
+              if (membershipStatus === 'self_excluded' || priorQueued.payload.membership_status === 'active') {
+                priorQueued.payload.membership_status = membershipStatus;
+                priorQueued.payload.membership_active = false;
+                if (membershipStatus === 'self_excluded') {
+                  priorQueued.isSelfExcluded = true;
+                  if (!/\[SELF_EXCLUSION:[^\]]*\]/i.test(String(priorQueued.payload.notes || ''))) {
+                    const tag = buildSelfExclusionNoteTag({ exclusionType: 'self_exclusion', expiresAt: null });
+                    priorQueued.payload.notes = priorQueued.payload.notes
+                      ? `${priorQueued.payload.notes} ${tag}`.trim()
+                      : tag;
+                  }
+                }
+              }
+            }
+          }
           skipped++;
           duplicates.push({ row: rowNum, name: displayName, matched_by: matchedBy, action: 'skip' });
         }
@@ -566,6 +791,7 @@ export default async function handler(req, res) {
 
       seenBatchNames.add(nameKey);
       if (emailKey) seenBatchEmails.add(emailKey);
+      if (phoneKey) seenBatchPhones.add(phoneKey);
 
       let finalMemberNumber = memberNumberRaw;
       if (!finalMemberNumber) {
@@ -585,13 +811,14 @@ export default async function handler(req, res) {
         email,
         phone,
         date_of_birth: dob.value,
-        id_type: raw.id_type ? String(raw.id_type).trim() : 'drivers_license',
-        id_number: raw.id_number ? String(raw.id_number).trim() : null,
-        id_state: raw.id_state ? String(raw.id_state).trim() : null,
+        id_type: raw.id_type && sanitizeImportText(raw.id_type) ? sanitizeImportText(raw.id_type) : 'drivers_license',
+        id_number: raw.id_number && sanitizeImportText(raw.id_number) ? sanitizeImportText(raw.id_number) : null,
+        id_state: raw.id_state && sanitizeImportText(raw.id_state) ? sanitizeImportText(raw.id_state) : null,
         id_expiry: idExpiry.value,
         address: addrObj,
         membership_tier: tier,
         membership_status: membershipStatus,
+        membership_active: membershipStatus === 'active',
         notes,
         created_by: staff.id || null,
       };
@@ -599,10 +826,59 @@ export default async function handler(req, res) {
       if (timeBalance !== undefined) insertPayload.time_balance_minutes = timeBalance;
       if (compBalance !== undefined) insertPayload.comp_balance = compBalance;
 
-      toInsert.push({ rowNum, name: displayName, payload: insertPayload, startingRewardPoints, raw });
+      toInsert.push({
+        rowNum,
+        name: displayName,
+        payload: insertPayload,
+        startingRewardPoints,
+        isSelfExcluded: membershipStatus === 'self_excluded',
+        raw,
+      });
+    }
+
+    let openingBalanceRowCount = 0;
+    let totalOpeningCompDollars = 0;
+    let totalOpeningTimeMinutes = 0;
+    let selfExcludedCarryOverCount = 0;
+    let bannedCarryOverCount = 0;
+    for (const item of toInsert) {
+      const cb = Number(item.payload.comp_balance || 0);
+      const tb = Number(item.payload.time_balance_minutes || 0);
+      if (cb > 0 || tb > 0) {
+        openingBalanceRowCount += 1;
+        totalOpeningCompDollars = Math.round((totalOpeningCompDollars + Math.max(0, cb)) * 100) / 100;
+        totalOpeningTimeMinutes += Math.max(0, tb);
+      }
+      if (item.payload.membership_status === 'self_excluded') selfExcludedCarryOverCount += 1;
+      if (item.payload.membership_status === 'banned') bannedCarryOverCount += 1;
+    }
+    for (const item of toUpdate) {
+      const cb = Number(item.patch.comp_balance || 0);
+      const tb = Number(item.patch.time_balance_minutes || 0);
+      const compChanged = item.patch.comp_balance !== undefined
+        && Math.abs(cb - Number(item.previousCompBalance || 0)) >= 0.01;
+      const timeChanged = item.patch.time_balance_minutes !== undefined
+        && tb !== Number(item.previousTimeBalance || 0);
+      if (cb > 0 || tb > 0 || compChanged || timeChanged) {
+        openingBalanceRowCount += 1;
+        totalOpeningCompDollars = Math.round((totalOpeningCompDollars + Math.max(0, cb, compChanged ? Math.abs(cb - Number(item.previousCompBalance || 0)) : 0)) * 100) / 100;
+        totalOpeningTimeMinutes += Math.max(0, tb, timeChanged ? Math.abs(tb - Number(item.previousTimeBalance || 0)) : 0);
+      }
+      if (item.patch.membership_status === 'self_excluded') selfExcludedCarryOverCount += 1;
+      if (item.patch.membership_status === 'banned') bannedCarryOverCount += 1;
     }
 
     if (isDryRun) {
+      let requiresDualCustody = false;
+      if (openingBalanceRowCount > 0) {
+        const resolved = await resolveApprovingStaff(req, staff);
+        if (resolved.error) {
+          requiresDualCustody = true;
+        } else {
+          const solo = await checkSoloOwnerException(getSupabase(), venueId, resolved.staff);
+          requiresDualCustody = !solo.allowed;
+        }
+      }
       return res.status(200).json({
         success: true,
         data: {
@@ -620,32 +896,22 @@ export default async function handler(req, res) {
           would_update: toUpdate.length,
           would_skip: skipped,
           invalid: errors.length,
+          opening_balance_rows: openingBalanceRowCount,
+          total_opening_comp_dollars: totalOpeningCompDollars,
+          total_opening_time_minutes: totalOpeningTimeMinutes,
+          requires_dual_custody: requiresDualCustody,
+          self_excluded_count: selfExcludedCarryOverCount,
+          banned_count: bannedCarryOverCount,
+          seen_keys: {
+            names: [...seenBatchNames],
+            emails: [...seenBatchEmails],
+            numbers: [...seenBatchNumbers],
+            phones: [...seenBatchPhones],
+          },
           duplicates: duplicates.slice(0, 50),
           errors,
         },
       });
-    }
-
-    let openingBalanceRowCount = 0;
-    let totalOpeningCompDollars = 0;
-    let totalOpeningTimeMinutes = 0;
-    for (const item of toInsert) {
-      const cb = Number(item.payload.comp_balance || 0);
-      const tb = Number(item.payload.time_balance_minutes || 0);
-      if (cb > 0 || tb > 0) {
-        openingBalanceRowCount += 1;
-        totalOpeningCompDollars = Math.round((totalOpeningCompDollars + Math.max(0, cb)) * 100) / 100;
-        totalOpeningTimeMinutes += Math.max(0, tb);
-      }
-    }
-    for (const item of toUpdate) {
-      const cb = Number(item.patch.comp_balance || 0);
-      const tb = Number(item.patch.time_balance_minutes || 0);
-      if (cb > 0 || tb > 0) {
-        openingBalanceRowCount += 1;
-        totalOpeningCompDollars = Math.round((totalOpeningCompDollars + Math.max(0, cb)) * 100) / 100;
-        totalOpeningTimeMinutes += Math.max(0, tb);
-      }
     }
 
     const openingApprovalOut = {};
@@ -673,7 +939,13 @@ export default async function handler(req, res) {
     let imported = 0;
     let updated = 0;
     let rewardPointsImported = 0;
+    let compLogsCreated = 0;
+    let selfExclusionsCreated = 0;
+    let homeGroupSynced = 0;
     const pendingPointAdjustments = [];
+    const pendingCompLogs = [];
+    const pendingSelfExclusions = [];
+    const committedRosterForHomeGroup = [];
     const staffUuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const createdByStaffId = staffUuidRe.test(String(staff.id || '')) ? staff.id : null;
     const createdByName = staff.display_name || staff.name || 'CSV Import';
@@ -690,8 +962,42 @@ export default async function handler(req, res) {
         imported = insertedRows.length;
         for (let idx = 0; idx < toInsert.length; idx++) {
           const item = toInsert[idx];
+          const newMemberId = insertedRows[idx]?.id;
+          if (!newMemberId) continue;
+          committedRosterForHomeGroup.push({
+            first_name: item.payload.first_name,
+            last_name: item.payload.last_name,
+            phone: item.payload.phone,
+            notes: item.payload.notes,
+            membership_status: item.payload.membership_status,
+          });
+          if (item.isSelfExcluded) {
+            pendingSelfExclusions.push({
+              member_id: newMemberId,
+              reason: sanitizeImportText(item.raw?.notes) || 'CSV Member Import Self-Exclusion Carry-Over',
+            });
+          }
+          const openingComp = Math.round(((Number(item.payload.comp_balance) || 0) + Number.EPSILON) * 100) / 100;
+          if (openingComp > 0) {
+            pendingCompLogs.push({
+              venue_id: venueId,
+              member_id: newMemberId,
+              amount: openingComp,
+              balance_after: openingComp,
+              type: 'award',
+              comp_category: 'csv_import_opening_balance',
+              reason: 'CSV Member Import Opening Comp Balance',
+              authorized_by: createdByName,
+              authorized_pin: Boolean(openingApprovalOut?.dual_custody_verified),
+              processed_by: createdByStaffId,
+              notes: `CSV Member Import Row #${item.rowNum}`,
+              idempotency_key: idemKey
+                ? `csv_import_comp:${venueId}:${idemKey}:${newMemberId}`
+                : `csv_import_comp:${venueId}:${newMemberId}:row_${item.rowNum}`,
+            });
+          }
           const pts = item.startingRewardPoints;
-          if (pts > 0 && insertedRows[idx]?.id) {
+          if (pts > 0) {
             pendingPointAdjustments.push({
               rowNum: item.rowNum,
               name: item.name,
@@ -699,7 +1005,7 @@ export default async function handler(req, res) {
               isUpdate: false,
               payload: {
                 venue_id: venueId,
-                member_id: insertedRows[idx].id,
+                member_id: newMemberId,
                 points_delta: pts,
                 source: 'csv_import',
                 reason: 'CSV Member Import Starting Points',
@@ -732,6 +1038,38 @@ export default async function handler(req, res) {
             throw new Error('Unconfirmed Member Insert');
           } else {
             imported++;
+            committedRosterForHomeGroup.push({
+              first_name: item.payload.first_name,
+              last_name: item.payload.last_name,
+              phone: item.payload.phone,
+              notes: item.payload.notes,
+              membership_status: item.payload.membership_status,
+            });
+            if (item.isSelfExcluded) {
+              pendingSelfExclusions.push({
+                member_id: created.id,
+                reason: sanitizeImportText(item.raw?.notes) || 'CSV Member Import Self-Exclusion Carry-Over',
+              });
+            }
+            const openingComp = Math.round(((Number(item.payload.comp_balance) || 0) + Number.EPSILON) * 100) / 100;
+            if (openingComp > 0) {
+              pendingCompLogs.push({
+                venue_id: venueId,
+                member_id: created.id,
+                amount: openingComp,
+                balance_after: openingComp,
+                type: 'award',
+                comp_category: 'csv_import_opening_balance',
+                reason: 'CSV Member Import Opening Comp Balance',
+                authorized_by: createdByName,
+                authorized_pin: Boolean(openingApprovalOut?.dual_custody_verified),
+                processed_by: createdByStaffId,
+                notes: `CSV Member Import Row #${item.rowNum}`,
+                idempotency_key: idemKey
+                  ? `csv_import_comp:${venueId}:${idemKey}:${created.id}`
+                  : `csv_import_comp:${venueId}:${created.id}:row_${item.rowNum}`,
+              });
+            }
             if (item.startingRewardPoints > 0) {
               pendingPointAdjustments.push({
                 rowNum: item.rowNum,
@@ -775,6 +1113,35 @@ export default async function handler(req, res) {
         });
       } else {
         updated++;
+        if (item.isSelfExcluded) {
+          pendingSelfExclusions.push({
+            member_id: item.id,
+            reason: sanitizeImportText(item.raw?.notes) || 'CSV Member Import Self-Exclusion Carry-Over',
+          });
+        }
+        if (item.patch.comp_balance !== undefined) {
+          const nextComp = Math.round(((Number(item.patch.comp_balance) || 0) + Number.EPSILON) * 100) / 100;
+          const prevComp = Math.round(((Number(item.previousCompBalance) || 0) + Number.EPSILON) * 100) / 100;
+          const deltaComp = Math.round(((nextComp - prevComp) + Number.EPSILON) * 100) / 100;
+          if (Math.abs(deltaComp) >= 0.01) {
+            pendingCompLogs.push({
+              venue_id: venueId,
+              member_id: item.id,
+              amount: deltaComp,
+              balance_after: nextComp,
+              type: deltaComp >= 0 ? 'award' : 'adjustment',
+              comp_category: 'csv_import_opening_balance',
+              reason: 'CSV Member Import Comp Balance Update',
+              authorized_by: createdByName,
+              authorized_pin: Boolean(openingApprovalOut?.dual_custody_verified),
+              processed_by: createdByStaffId,
+              notes: `CSV Member Import Row #${item.rowNum}`,
+              idempotency_key: idemKey
+                ? `csv_import_comp:${venueId}:${idemKey}:${item.id}`
+                : `csv_import_comp:${venueId}:${item.id}:row_${item.rowNum}`,
+            });
+          }
+        }
         if (item.startingRewardPoints > 0) {
           pendingPointAdjustments.push({
             rowNum: item.rowNum,
@@ -838,6 +1205,169 @@ export default async function handler(req, res) {
       });
     }
 
+    // Persist opening comp balance entries into `commander_member_comp_log` so Member Profile,
+    // Comps, Close-Day, and Live Arena Ledger reconcile every imported comp dollar.
+    if (pendingCompLogs.length > 0) {
+      try {
+        for (let start = 0; start < pendingCompLogs.length; start += 200) {
+          const slice = pendingCompLogs.slice(start, start + 200);
+          const { data: insertedLogs, error: compLogErr } = await getSupabase()
+            .from('commander_member_comp_log')
+            .insert(slice)
+            .select('id');
+          if (compLogErr) {
+            console.warn('[members/import] commander_member_comp_log insert warning:', compLogErr.message || compLogErr);
+          } else {
+            compLogsCreated += Array.isArray(insertedLogs) ? insertedLogs.length : slice.length;
+          }
+        }
+      } catch (compLogEx) {
+        console.warn('[members/import] commander_member_comp_log warning:', compLogEx?.message || compLogEx);
+      }
+    }
+
+    // Persist mandatory Responsible Gaming self-exclusion carry-over rows into `commander_self_exclusions`
+    if (pendingSelfExclusions.length > 0) {
+      try {
+        const targetMemberIds = [...new Set(pendingSelfExclusions.map((e) => e.member_id).filter(Boolean))];
+        let existingExclSet = new Set();
+        if (targetMemberIds.length > 0) {
+          const { data: existingExcl, error: existingExclErr } = await getSupabase()
+            .from('commander_self_exclusions')
+            .select('member_id')
+            .eq('venue_id', venueId)
+            .in('member_id', targetMemberIds)
+            .is('lifted_at', null);
+          if (existingExclErr) {
+            console.warn('[members/import] commander_self_exclusions read warning:', existingExclErr.message || existingExclErr);
+          }
+          existingExclSet = new Set((existingExcl || []).map((r) => String(r.member_id)));
+        }
+        const newExclRows = pendingSelfExclusions
+          .filter((e) => e.member_id && !existingExclSet.has(String(e.member_id)))
+          .map((e) => ({
+            venue_id: venueId,
+            member_id: e.member_id,
+            exclusion_type: 'self_exclusion',
+            exclusion_status: 'active',
+            scope: 'venue',
+            reason: String(e.reason || 'CSV Member Import Self-Exclusion Carry-Over').slice(0, 500),
+            acknowledged: true,
+          }));
+        if (newExclRows.length > 0) {
+          const { data: insExcl, error: exclErr } = await getSupabase()
+            .from('commander_self_exclusions')
+            .insert(newExclRows)
+            .select('id');
+          if (exclErr) {
+            console.warn('[members/import] commander_self_exclusions insert warning:', exclErr.message || exclErr);
+          } else {
+            selfExclusionsCreated = Array.isArray(insExcl) ? insExcl.length : newExclRows.length;
+          }
+        }
+      } catch (exclEx) {
+        console.warn('[members/import] commander_self_exclusions warning:', exclEx?.message || exclEx);
+      }
+    }
+
+    // Optional Home Game Group Roster Sync: when a Home Game venue has a linked `home_group_id`
+    // (or the signed-in host explicitly supplies an owned/administered `home_group_id`), mirror
+    // newly imported players into `commander_home_members` (`is_roster_only: true`) so both
+    // the Home Game Group Roster and Commander Waitlist/Tournaments share the imported list.
+    const requestedGroupId = sanitizeImportText(req.body?.home_group_id || venue?.home_group_id || '');
+    if (
+      req.body?.sync_home_group !== false
+      && committedRosterForHomeGroup.length > 0
+      && UUID_VALUE_RE.test(requestedGroupId)
+    ) {
+      try {
+        const callerUid = staffUuidRe.test(String(staff.user_id || staff.linked_user_id || ''))
+          ? String(staff.user_id || staff.linked_user_id)
+          : null;
+        const { data: groupRow, error: groupReadErr } = await getSupabase()
+          .from('commander_home_groups')
+          .select('id, owner_id')
+          .eq('id', requestedGroupId)
+          .maybeSingle();
+        if (groupReadErr) {
+          console.warn('[members/import] commander_home_groups read warning:', groupReadErr.message || groupReadErr);
+        }
+        let authorizedForGroup = Boolean(
+          groupRow && (
+            String(venue?.home_group_id || '') === String(groupRow.id)
+            || (callerUid && String(groupRow.owner_id || '') === callerUid)
+          )
+        );
+        if (groupRow && !authorizedForGroup && callerUid) {
+          const { data: mgrMem, error: mgrMemErr } = await getSupabase()
+            .from('commander_home_members')
+            .select('role, status')
+            .eq('group_id', requestedGroupId)
+            .eq('user_id', callerUid)
+            .in('role', ['owner', 'admin'])
+            .eq('status', 'approved')
+            .maybeSingle();
+          if (mgrMemErr) {
+            console.warn('[members/import] commander_home_members role read warning:', mgrMemErr.message || mgrMemErr);
+          }
+          authorizedForGroup = Boolean(mgrMem);
+        }
+        if (authorizedForGroup) {
+          const { rows: existingHomeMembers } = await readAllPages(
+            () => getSupabase()
+              .from('commander_home_members')
+              .select('display_name, phone')
+              .eq('group_id', requestedGroupId),
+            { maxRows: 20000 }
+          );
+          const seenHomeNames = new Set(
+            (existingHomeMembers || [])
+              .map((m) => sanitizeImportText(m?.display_name).toLowerCase())
+              .filter(Boolean)
+          );
+          const seenHomePhones = new Set(
+            (existingHomeMembers || [])
+              .map((m) => normalizeMigrationPhone(m?.phone))
+              .filter(Boolean)
+          );
+          const nowHomeIso = new Date().toISOString();
+          const homeInserts = [];
+          for (const item of committedRosterForHomeGroup) {
+            const disp = `${item.first_name} ${item.last_name}`.trim();
+            const dispKey = disp.toLowerCase();
+            const phKey = normalizeMigrationPhone(item.phone);
+            if ((dispKey && seenHomeNames.has(dispKey)) || (phKey && seenHomePhones.has(phKey))) {
+              continue;
+            }
+            if (dispKey) seenHomeNames.add(dispKey);
+            if (phKey) seenHomePhones.add(phKey);
+            homeInserts.push({
+              group_id: requestedGroupId,
+              display_name: disp.slice(0, 120),
+              phone: item.phone || null,
+              host_private_note: item.notes ? String(item.notes).slice(0, 500) : null,
+              role: 'member',
+              status: item.membership_status === 'banned' || item.membership_status === 'self_excluded' ? 'banned' : 'approved',
+              is_roster_only: true,
+              added_by_user_id: callerUid,
+              joined_at: nowHomeIso,
+            });
+          }
+          if (homeInserts.length > 0) {
+            const { data: insHome, error: homeErr } = await getSupabase()
+              .from('commander_home_members')
+              .insert(homeInserts)
+              .select('id');
+            if (!homeErr) {
+              homeGroupSynced = Array.isArray(insHome) ? insHome.length : homeInserts.length;
+            }
+          }
+        }
+      } catch (homeSyncEx) {
+        console.warn('[members/import] home group roster sync warning:', homeSyncEx?.message || homeSyncEx);
+      }
+    }
+
     if (openingBalanceRowCount > 0 && (imported > 0 || updated > 0)) {
       await logAudit({
         venueId,
@@ -877,22 +1407,59 @@ export default async function handler(req, res) {
         targetType: 'member_import',
         targetId: String(venueId),
         message: `CSV Member Import: ${imported} Imported, ${updated} Updated, ${skipped} Skipped`,
-        metadata: { imported, updated, skipped, failed: errors.length, reward_points_imported: rewardPointsImported },
+        metadata: {
+          imported,
+          updated,
+          skipped,
+          failed: errors.length,
+          reward_points_imported: rewardPointsImported,
+          comp_logs_created: compLogsCreated,
+          self_exclusions_created: selfExclusionsCreated,
+          home_group_synced: homeGroupSynced,
+        },
       }).catch(() => {});
+    }
+
+    const responseData = {
+      dry_run: false,
+      imported,
+      updated,
+      skipped,
+      failed: errors.length,
+      ...(rewardPointsImported > 0 ? { reward_points_imported: rewardPointsImported } : {}),
+      ...(compLogsCreated > 0 ? { comp_log_entries_created: compLogsCreated } : {}),
+      ...(selfExclusionsCreated > 0 ? { self_exclusion_rows_created: selfExclusionsCreated } : {}),
+      ...(homeGroupSynced > 0 ? { home_group_synced: homeGroupSynced } : {}),
+      duplicates: duplicates.slice(0, 50),
+      errors,
+    };
+
+    if (idemKey) {
+      try {
+        const { error: idemWriteErr } = await getSupabase()
+          .from('commander_system_log')
+          .insert({
+            venue_id: venueId,
+            action: 'members_csv_import_batch',
+            performed_by: createdByStaffId,
+            performed_by_name: createdByName,
+            details: {
+              idempotency_key: idemKey,
+              response_data: responseData,
+            },
+          });
+        if (idemWriteErr) {
+          console.warn('[members/import] idempotency log write warning:', idemWriteErr.message || idemWriteErr);
+        }
+      } catch {
+        // Non-fatal in minimal test mocks lacking commander_system_log
+      }
     }
 
     return res.status(200).json({
       success: true,
-      data: {
-        dry_run: false,
-        imported,
-        updated,
-        skipped,
-        failed: errors.length,
-        ...(rewardPointsImported > 0 ? { reward_points_imported: rewardPointsImported } : {}),
-        duplicates: duplicates.slice(0, 50),
-        errors,
-      },
+      replayed: false,
+      data: responseData,
     });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
