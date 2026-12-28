@@ -107,6 +107,18 @@ const TS_CHECK_MODULES = [
   'src/lib/commander/ratholeSessionBridge.js',
   'src/lib/commander/lanContingencyRelay.js',
   'src/lib/commander/irsFireGenerator.js',
+  'src/lib/commander/cageReport.js',
+  'src/lib/commander/cashier/cashierInflowGuards.js',
+  'src/lib/commander/cashier/cashierCompLedger.js',
+  'src/lib/commander/dualCustody.js',
+  'src/lib/commander/selfExclusionGuard.js',
+  'src/lib/commander/auditWitness.js',
+  'src/lib/commander/prizePoolCounts.js',
+  'src/lib/commander/seatMovePatch.js',
+  'src/lib/commander/walletLivePush.js',
+  'src/lib/commander/homeGameLocation.js',
+  'src/lib/commander/promo1099MiscAggregator.js',
+  'src/lib/commander/csvSafe.js',
 ];
 
 const PHASE5_UI_COMPONENTS = [
@@ -260,6 +272,8 @@ describe('P5-13 - Compile-Time @ts-check Type Safety Gate on Core Financial & Co
       expect(src, `${rel} must include JSDoc @param/@typedef annotations`).toMatch(/@param|@typedef/);
     }
 
+    expect(TS_CHECK_MODULES.length).toBeGreaterThanOrEqual(18);
+
     const program = ts.createProgram(absPaths, {
       allowJs: true,
       checkJs: true,
@@ -268,6 +282,10 @@ describe('P5-13 - Compile-Time @ts-check Type Safety Gate on Core Financial & Co
       module: ts.ModuleKind.ESNext,
       moduleResolution: ts.ModuleResolutionKind.Bundler,
       skipLibCheck: true,
+      baseUrl: ROOT,
+      paths: {
+        '@smarter-poker/commander-shared/*': ['vendor/commander-shared/src/*'],
+      },
     });
 
     const formattedDiagnostics = [];
@@ -810,7 +828,10 @@ describe('Phase 5 Lane A - #SMARTERDESIGN, Bundle Budget, Title Case & Spanish C
     const laneADict = fs.existsSync(path.join(ROOT, 'docs/phase5-es-lane-a.json'))
       ? JSON.parse(read('docs/phase5-es-lane-a.json'))
       : {};
-    const mergedDict = { ...baseDict, ...laneADict };
+    const lane6CDict = fs.existsSync(path.join(ROOT, 'docs/phase6-es-lane-c.json'))
+      ? JSON.parse(read('docs/phase6-es-lane-c.json'))
+      : {};
+    const mergedDict = { ...baseDict, ...laneADict, ...lane6CDict };
     const missing = missingSpanish(mergedDict, PHASE5_TOUCHED_FILES);
     expect(missing.map((m) => `${m.file}:${m.line} ${m.text}`)).toEqual([]);
   });

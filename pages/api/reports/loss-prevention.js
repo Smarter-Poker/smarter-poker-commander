@@ -332,12 +332,12 @@ export default async function handler(req, res) {
       return res.status(200).send(csv);
     }
 
-    const [cashRead, compLogRead, cardTimeRead, drawersRead, staffLookupRes, invRes] = await Promise.all([
+    const [cashRead, compLogRead, cardTimeRead, drawersRead, staffLookupRes, venueSettingsRes, invRes] = await Promise.all([
       readAllPages(
         () =>
           sb
             .from('commander_cash_transactions')
-            .select('id, venue_id, player_name, type, amount, payment_method, processed_by, notes, session_id, voided_at, voided_by, void_reason, created_at')
+            .select('id, venue_id, player_name, table_number, type, amount, payment_method, processed_by, notes, session_id, voided_at, voided_by, void_reason, created_at')
             .eq('venue_id', venueId)
             .gte('created_at', sinceIso),
         { maxRows: 50000 }
@@ -370,6 +370,7 @@ export default async function handler(req, res) {
         { maxRows: 2000 }
       ).catch(() => ({ rows: [] })),
       sb.from('commander_staff').select('id, display_name, role').eq('venue_id', venueId).limit(500),
+      sb.from('commander_venue_settings').select('nvr_camera_map').eq('venue_id', venueId).maybeSingle(),
       typeof sb.rpc === 'function'
         ? sb.rpc('commander_verify_venue_ledger_invariants', { p_venue: venueId })
         : Promise.resolve({ data: null, error: null }),
@@ -377,6 +378,9 @@ export default async function handler(req, res) {
 
     if (staffLookupRes?.error) {
       console.warn('[reports/loss-prevention] staff lookup warning:', staffLookupRes.error.message || staffLookupRes.error);
+    }
+    if (venueSettingsRes?.error && !['42P01', 'PGRST205'].includes(String(venueSettingsRes.error.code || ''))) {
+      console.warn('[reports/loss-prevention] venue settings lookup warning:', venueSettingsRes.error.message || venueSettingsRes.error);
     }
     const staffNameById = new Map((staffLookupRes?.data || []).map((s) => [String(s.id), s.display_name || String(s.id)]));
     const cashRows = cashRead.rows || [];
@@ -392,9 +396,14 @@ export default async function handler(req, res) {
       if (!tx.voided_at && String(tx.type || '').toLowerCase() !== 'void') continue;
       const rawActor = tx.voided_by || tx.processed_by;
       const actor = rawActor ? (staffNameById.get(String(rawActor)) || String(rawActor)) : 'Unknown Staff';
-      const cur = voidsByStaff.get(actor) || { actor, void_count: 0, void_amount_usd: 0 };
+      const cur = voidsByStaff.get(actor) || { actor, void_count: 0, void_amount_usd: 0, latest_at: null, table_number: null };
       cur.void_count += 1;
       cur.void_amount_usd = roundCents(cur.void_amount_usd + Math.abs(Number(tx.amount) || 0));
+      const eventAt = tx.voided_at || tx.created_at || null;
+      if (eventAt && (!cur.latest_at || String(eventAt) > String(cur.latest_at))) {
+        cur.latest_at = eventAt;
+        if (tx.table_number != null) cur.table_number = tx.table_number;
+      }
       voidsByStaff.set(actor, cur);
     }
 
@@ -402,9 +411,12 @@ export default async function handler(req, res) {
     for (const c of compRows) {
       if (String(c.type || 'award').toLowerCase() !== 'award') continue;
       const actor = String(c.authorized_by || c.processed_by || 'Unknown Staff');
-      const cur = compsByStaff.get(actor) || { actor, award_count: 0, award_amount_usd: 0 };
+      const cur = compsByStaff.get(actor) || { actor, award_count: 0, award_amount_usd: 0, latest_at: null };
       cur.award_count += 1;
       cur.award_amount_usd = roundCents(cur.award_amount_usd + Math.abs(Number(c.amount) || 0));
+      if (c.created_at && (!cur.latest_at || String(c.created_at) > String(cur.latest_at))) {
+        cur.latest_at = c.created_at;
+      }
       compsByStaff.set(actor, cur);
     }
 
@@ -480,6 +492,7 @@ export default async function handler(req, res) {
           drawer_variance_summary: drawerVarianceSummary,
         },
         drawer_variance_summary: drawerVarianceSummary,
+        nvr_camera_map: !venueSettingsRes?.error ? (venueSettingsRes?.data?.nvr_camera_map || null) : null,
         ledger_invariants: !invRes?.error ? invRes?.data || null : null,
         generated_at: new Date().toISOString(),
       },
