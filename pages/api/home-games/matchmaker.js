@@ -256,11 +256,12 @@ async function loadGroupPagesMap(groupIds) {
   const map = new Map();
   const ids = [...new Set((groupIds || []).filter(Boolean))];
   if (ids.length === 0) return map;
-  const { data: pages } = await getSupabase()
+  const { data: pages, error: pagesError } = await getSupabase()
     .from('social_pages')
     .select('linked_entity_id, is_public, metadata')
     .eq('linked_entity_type', 'home_group')
     .in('linked_entity_id', ids);
+  if (pagesError) throw pagesError;
   for (const p of pages || []) {
     if (p?.linked_entity_id) map.set(p.linked_entity_id, p);
   }

@@ -173,14 +173,16 @@ async function recentSettingsHistory(group) {
     if (error || !Array.isArray(data)) return null;
     const coHostIds = new Set();
     try {
-      const { data: adminRows } = await getSupabase()
+      const { data: adminRows, error: adminRowsErr } = await getSupabase()
         .from('commander_home_members')
         .select('user_id')
         .eq('group_id', group.id)
         .eq('status', 'approved')
         .eq('role', 'admin')
         .limit(100);
-      if (Array.isArray(adminRows)) {
+      if (adminRowsErr) {
+        console.error('[home-games/groups/[id]] co-host history lookup error:', adminRowsErr.message || adminRowsErr);
+      } else if (Array.isArray(adminRows)) {
         for (const row of adminRows) {
           if (row?.user_id) coHostIds.add(String(row.user_id));
         }

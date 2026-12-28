@@ -153,11 +153,12 @@ async function discoverGroups(req, res, options) {
   const candidateIds = (rawGroups || []).map(g => g.id).filter(Boolean);
   const pageByGroup = new Map();
   if (candidateIds.length > 0) {
-    const { data: pages } = await getSupabase()
+    const { data: pages, error: pagesError } = await getSupabase()
       .from('social_pages')
       .select('linked_entity_id, is_public, metadata')
       .eq('linked_entity_type', 'home_group')
       .in('linked_entity_id', candidateIds);
+    if (pagesError) throw pagesError;
     for (const p of pages || []) {
       if (p?.linked_entity_id) pageByGroup.set(p.linked_entity_id, p);
     }
