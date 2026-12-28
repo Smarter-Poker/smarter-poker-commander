@@ -103,7 +103,7 @@ export function homeEventInputError(body) {
 
 // This catches common accidental disclosures in public copy. Exact fields
 // stay separate and are independently excluded from every player projection.
-const streetOrMap = /\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){1,5}(?:street|st|avenue|ave|lane|ln|road|rd|drive|dr|blvd|boulevard|court|ct|way|terrace|place|pl)\b|(?:maps\.app\.goo\.gl|maps\.google\.|google\.com\/maps|maps\.apple\.com|goo\.gl\/maps|waze\.com\/)/i;
+const streetOrMap = /\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){1,5}(?:street|st|avenue|ave|lane|ln|road|rd|drive|dr|blvd|boulevard|court|ct|way|terrace|place|pl)\b|(?:maps\.app\.goo\.gl|maps\.google\.|google\.com\/maps|maps\.apple\.com|goo\.gl\/maps|waze\.com\/|openstreetmap\.org\/)|\bgeo:\s*-?\d|(?<![A-Za-z0-9])-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}\b/i;
 export function homeListingError(...values) {
   return values.some(value => typeof value === 'string' && streetOrMap.test(value))
     ? 'Keep Addresses And Map Links Private. Share Directions Directly With Players.'

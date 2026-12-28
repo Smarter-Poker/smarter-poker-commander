@@ -3,7 +3,11 @@
 export const HOME_GAME_LOCATION_FIELDS = Object.freeze(['address', 'location_notes', 'notes_for_attendees']);
 
 export function mayReadHomeGameAddress(event, userId) {
-  return Boolean(userId && event?.host_id && String(event.host_id) === String(userId));
+  if (!userId || !event) return false;
+  return Boolean(
+    (event.host_id && String(event.host_id) === String(userId)) ||
+    (event.commander_home_groups?.owner_id && String(event.commander_home_groups.owner_id) === String(userId))
+  );
 }
 
 // Match Poker Near Me's 0.005 degree cells. Legacy "approximate" values

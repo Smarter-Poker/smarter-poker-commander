@@ -1,10 +1,21 @@
 export function discoveryState(group, page, now = Date.now()) {
   if (!group.is_active) return 'Inactive';
   if (group.is_private) return 'Private';
-  if (page?.is_public === false) return 'Unlisted';
+  if (page?.is_public === false || page?.metadata?.home_listing?.paused === true) return 'Unlisted';
   const cutoff = now - 45 * 86400000;
   return Date.parse(group.last_activity_at) >= cutoff || Date.parse(group.created_at) >= cutoff ||
     Date.parse(group.visibility_override_until) > now ? 'Listed' : 'Hidden After 45 Days';
+}
+
+export function isGroupPubliclyDiscoverable(group, page = null, now = Date.now()) {
+  if (!group || group.is_active !== true || group.is_private !== false) return false;
+  if (page?.is_public === false || page?.metadata?.home_listing?.paused === true) return false;
+  const hasTimestamps = group.last_activity_at != null || group.created_at != null || group.visibility_override_until != null;
+  if (!hasTimestamps) return true;
+  const cutoff = now - 45 * 86400000;
+  return Date.parse(group.last_activity_at) >= cutoff ||
+    Date.parse(group.created_at) >= cutoff ||
+    Date.parse(group.visibility_override_until) > now;
 }
 
 export function eventSummary(event, roster) {

@@ -89,6 +89,7 @@ const GAMES_LIST = ['NLH', 'PLO', 'PLO8', 'Limit HE', 'Stud', 'Mixed', 'Tourname
 
 const SETUP_CHECKLIST = [
   { label: 'Confirm Venue Timezone & Operating Hours', href: '/commander/settings' },
+  { label: 'Import Existing Member Roster (CSV Or Spreadsheet)', href: '/commander/member-import' },
   { label: 'Review Membership Plans & Earned Rewards', href: '/commander/membership-plans' },
   { label: 'Verify Auto-Provisioned Poker Tables', href: '/commander/tables' },
   { label: 'Configure Default Game Types & Stakes', href: '/commander/game-types' },

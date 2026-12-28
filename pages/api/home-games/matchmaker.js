@@ -12,6 +12,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { addDaysToKey, businessDateKey } from '../../../src/lib/commander/businessDate';
 import { homeAdmissionClosed } from '../../../src/lib/home-games/rsvpBoundary';
+import { isGroupPubliclyDiscoverable } from '../../../src/lib/home-games/hostSummary';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { respondToHomeGamesDbError } from '../../../src/lib/home-games/homeGamesDbError';
 
@@ -251,11 +252,29 @@ export default async function handler(req, res) {
   }
 }
 
+async function loadGroupPagesMap(groupIds) {
+  const map = new Map();
+  const ids = [...new Set((groupIds || []).filter(Boolean))];
+  if (ids.length === 0) return map;
+  const { data: pages, error: pagesError } = await getSupabase()
+    .from('social_pages')
+    .select('linked_entity_id, is_public, metadata')
+    .eq('linked_entity_type', 'home_group')
+    .in('linked_entity_id', ids);
+  if (pagesError) throw pagesError;
+  for (const p of pages || []) {
+    if (p?.linked_entity_id) map.set(p.linked_entity_id, p);
+  }
+  return map;
+}
+
 async function fetchAvailableGroups({ city, state, game_type }) {
   let query = getSupabase()
     .from('commander_home_groups')
     .select(`
       id, name, description, city, state,
+      is_active, is_private,
+      created_at, last_activity_at, visibility_override_until,
       default_game_type, default_stakes,
       typical_buyin_min, typical_buyin_max,
       max_players, typical_day, typical_time,
@@ -265,7 +284,7 @@ async function fetchAvailableGroups({ city, state, game_type }) {
     .eq('is_active', true)
     .eq('is_private', false)
     .order('member_count', { ascending: false })
-    .limit(30);
+    .limit(60);
 
   if (city) query = query.ilike('city', `%${escapeIlike(city)}%`);
   if (state) query = query.eq('state', state);
@@ -276,7 +295,10 @@ async function fetchAvailableGroups({ city, state, game_type }) {
     console.warn('Fetch groups error:', error);
     return [];
   }
-  return data || [];
+  const rows = data || [];
+  const pageMap = await loadGroupPagesMap(rows.map(g => g.id));
+  const now = Date.now();
+  return rows.filter(g => isGroupPubliclyDiscoverable(g, pageMap.get(g.id), now)).slice(0, 30);
 }
 
 async function fetchUpcomingGames({ city, state, game_type }) {
@@ -295,14 +317,15 @@ async function fetchUpcomingGames({ city, state, game_type }) {
       scheduled_date, start_time, timezone,
       max_players, rsvp_yes, status, cancelled_at, rsvps_closed, rsvp_closes_at,
       commander_home_groups!inner (
-        id, name, city, state, timezone, is_private, is_active
+        id, name, city, state, timezone, is_private, is_active,
+        created_at, last_activity_at, visibility_override_until
       )
     `)
     .in('status', ['scheduled', 'confirmed'])
     .gte('scheduled_date', today)
     .lte('scheduled_date', twoWeeks)
     .order('scheduled_date', { ascending: true })
-    .limit(30);
+    .limit(60);
 
   if (game_type) query = query.eq('game_type', game_type);
 
@@ -312,11 +335,14 @@ async function fetchUpcomingGames({ city, state, game_type }) {
     return [];
   }
 
+  const rawGames = data || [];
+  const pageMap = await loadGroupPagesMap(rawGames.map(g => g.commander_home_groups?.id));
+  const now = Date.now();
+
   // A game is an independent source for suggestions, even when the
   // public group query returned nothing. Fail closed before model input.
-  let games = (data || []).filter(game =>
-    game.commander_home_groups?.is_active === true &&
-    game.commander_home_groups.is_private === false &&
+  let games = rawGames.filter(game =>
+    isGroupPubliclyDiscoverable(game.commander_home_groups, pageMap.get(game.commander_home_groups?.id), now) &&
     !homeAdmissionClosed(game)
   );
 
@@ -330,7 +356,7 @@ async function fetchUpcomingGames({ city, state, game_type }) {
   }
 
   // Only games with open seats
-  games = games.filter(g => (g.rsvp_yes || 0) < (g.max_players || 9));
+  games = games.filter(g => (g.rsvp_yes || 0) < (g.max_players || 9)).slice(0, 30);
 
   return games;
 }

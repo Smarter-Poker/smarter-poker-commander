@@ -113,7 +113,7 @@ export default async function handler(req, res) {
       // "Delivery unconfirmed" and invited a retry; it is a 429 refusal.
       if (respondToTrustDbError(res, error)) return;
       console.warn('[broadcast] RPC error:', error.message);
-      if (respondToHomeGamesDbError(res, respondToTrustDbError) || respondToHomeGamesDbError(res, error)) return;
+      if (respondToHomeGamesDbError(res, error)) return;
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
 
