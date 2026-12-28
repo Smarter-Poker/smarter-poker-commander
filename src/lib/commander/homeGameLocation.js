@@ -4,10 +4,9 @@ export const HOME_GAME_LOCATION_FIELDS = Object.freeze(['address', 'location_not
 
 export function mayReadHomeGameAddress(event, userId) {
   if (!userId || !event) return false;
-  const uid = String(userId);
   return Boolean(
-    (event.host_id && String(event.host_id) === uid) ||
-    (event.commander_home_groups?.owner_id && String(event.commander_home_groups.owner_id) === uid)
+    (event.host_id && String(event.host_id) === String(userId)) ||
+    (event.commander_home_groups?.owner_id && String(event.commander_home_groups.owner_id) === String(userId))
   );
 }
 
