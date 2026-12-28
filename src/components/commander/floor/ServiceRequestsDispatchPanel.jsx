@@ -6,9 +6,10 @@
  * Floor Calls command screen with live SLA timers and Acknowledge / Complete actions.
  */
 import { useState, useEffect, useCallback } from 'react';
-import { Bell, CheckCircle2, Clock, RefreshCw, Utensils, Coins, Layers, Sparkles } from 'lucide-react';
+import { Bell, CheckCircle2, Clock, RefreshCw, Utensils, Coins, Layers, Sparkles, ArrowRightLeft } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { extractServiceRequestRerouteBadge } from '../../../lib/commander/serviceRequestReroute';
 
 const TYPE_META = {
   chips: { label: 'Chip Runner', icon: Coins, color: '#F2F7FF' },
@@ -131,6 +132,8 @@ export default function ServiceRequestsDispatchPanel({ venueId }) {
             const status = String(req.status || 'pending').toLowerCase();
             const createdMs = req.created_at ? new Date(req.created_at).getTime() : NaN;
             const overdue = Number.isFinite(createdMs) && (nowMs - createdMs) > 8 * 60000;
+            const rerouteBadge = extractServiceRequestRerouteBadge(req);
+            const isUnseated = req.details?.unseated === true;
 
             return (
               <div
@@ -150,8 +153,12 @@ export default function ServiceRequestsDispatchPanel({ venueId }) {
                     <div>
                       <div className="text-sm font-semibold text-[#F2F7FF]">{meta.label}</div>
                       <div className="text-xs text-[#BDD0E2]">
-                        {req.details?.table_number ? `Table ${req.details.table_number}` : 'Active Table'}
-                        {req.details?.seat_number ? ` • Seat ${req.details.seat_number}` : ''}
+                        {isUnseated
+                          ? 'Unseated (Table Broke)'
+                          : req.details?.table_number
+                            ? `Table ${req.details.table_number}`
+                            : 'Active Table'}
+                        {!isUnseated && req.details?.seat_number ? ` • Seat ${req.details.seat_number}` : ''}
                       </div>
                     </div>
                   </div>
@@ -164,6 +171,16 @@ export default function ServiceRequestsDispatchPanel({ venueId }) {
                     {formatElapsed(req.created_at, nowMs)}
                   </span>
                 </div>
+
+                {rerouteBadge && (
+                  <div
+                    data-testid="service-request-rerouted-badge"
+                    className="inline-flex items-center gap-1.5 self-start px-2 py-0.5 rounded-md border border-[#1054AE] bg-[#0C55C0]/25 text-xs font-semibold text-[#F2F7FF]"
+                  >
+                    <ArrowRightLeft className="w-3 h-3 text-[#BDD0E2] shrink-0" />
+                    <span>{rerouteBadge}</span>
+                  </div>
+                )}
 
                 {(req.notes || req.details?.notes) && (
                   <p className="text-xs text-[#BDD0E2] line-clamp-2">{req.notes || req.details?.notes}</p>

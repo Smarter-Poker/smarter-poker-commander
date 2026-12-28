@@ -122,6 +122,10 @@ const MemberPageIdScan = dynamic(
   () => import('../../../src/components/commander/members/MemberPageIdScan'),
   { ssr: false },
 );
+const LawfulErasureModal = dynamic(
+  () => import('../../../src/components/commander/modals/LawfulErasureModal'),
+  { ssr: false },
+);
 
 const ID_VIEW_AUTO_HIDE_SECONDS = 60;
 
@@ -306,6 +310,7 @@ function MemberProfileView({ id, staffSession }) {
   const [timeAdjustMode, setTimeAdjustMode] = useState('add');
   const [showTimeHistory, setShowTimeHistory] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
+  const [showLawfulErasure, setShowLawfulErasure] = useState(false);
   const cardTimeHistoryRef = useRef(null);
   const deepLinkScrolledRef = useRef('');
   const [rewardsSyncSeq, setRewardsSyncSeq] = useState(0);
@@ -2265,6 +2270,19 @@ function MemberProfileView({ id, staffSession }) {
                     <Ban className="w-3.5 h-3.5" /> Ban Member
                   </SatinButton>
                 )}
+                {String(staffSession?.role || '').trim().toLowerCase() === 'owner' && (
+                  <SatinButton
+                    variant="danger"
+                    type="button"
+                    disabled={submittingAction}
+                    onClick={() => setShowLawfulErasure(true)}
+                    data-testid="member-open-lawful-erasure-btn"
+                    className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                    Lawful Data Erasure
+                  </SatinButton>
+                )}
               </div>
 
               {/* Unconfirmed Card Time Pending Operation Recovery Banner */}
@@ -3450,6 +3468,21 @@ function MemberProfileView({ id, staffSession }) {
           windowOpen={showIdCapture || showIdScannerEntry}
           onNotice={setToast}
         />
+
+        {showLawfulErasure && m && (
+          <LawfulErasureModal
+            open={showLawfulErasure}
+            onClose={() => setShowLawfulErasure(false)}
+            venueId={venueId}
+            member={m}
+            staffRole={staffSession?.role}
+            onErased={() => {
+              setToast({ type: 'success', text: 'Member PII Lawfully Redacted & Audit Tombstone Signed' });
+              fetchMember({ silent: true });
+              broadcastChange('members');
+            }}
+          />
+        )}
 
         <ConfirmDialog />
         <InlineStyle css={`

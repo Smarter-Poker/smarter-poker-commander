@@ -67,7 +67,7 @@ export async function readVenueCareer(sb, venueId, limit) {
       const { rows } = await readAllPages(
         () => sb
           .from('commander_league_standings')
-          .select('id, league_id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, final_tables, knockouts')
+          .select('id, league_id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, earnings, final_tables, knockouts')
           .in('league_id', chunk),
         { maxRows: 25000 }
       );
@@ -94,11 +94,24 @@ export async function readVenueCareer(sb, venueId, limit) {
     limit,
     shortNameFn: shortName,
   });
-  return { rows, seasonsCounted: leagueIds.length, totalChampions: hallOfFame.length };
+  const seasons = [...leagueMap.values()].map((l) => ({
+    id: l.id,
+    name: l.name || 'Poker League',
+    season: l.season || '',
+    status: l.status || 'active',
+  }));
+  return {
+    rows,
+    seasonsCounted: leagueIds.length,
+    totalChampions: hallOfFame.length,
+    hallOfFame,
+    seasons,
+  };
 }
 
 /** The public shape of one career row: shortened name, no ids. */
 export function publicCareerRow(r) {
+  const careerEarnings = Math.max(0, Math.round((Number(r.career_earnings ?? r.earnings) || 0) * 100) / 100);
   return {
     rank: r.rank,
     name: r.display_name,
@@ -106,6 +119,8 @@ export function publicCareerRow(r) {
     career_points: r.career_points,
     lifetime_points: r.career_points,
     best_season_points: r.best_season_points || 0,
+    career_earnings: careerEarnings,
+    earnings: careerEarnings,
     seasons_played: r.seasons_played,
     events_played: r.events_played,
     wins: r.wins,
@@ -116,6 +131,29 @@ export function publicCareerRow(r) {
     knockouts: r.knockouts,
     championship_titles: r.championship_titles,
     titles: r.championship_titles,
+  };
+}
+
+/** The public shape of one Hall of Fame archive entry: shortened names, no ids. */
+export function publicHallOfFameRow(h) {
+  const podium = Array.isArray(h?.podium)
+    ? h.podium.slice(0, 3).map((p, idx) => ({
+        place: Number(p?.place) || idx + 1,
+        player_name: shortName(p?.player_name || p?.name || 'Player'),
+        points: Number(p?.points) || 0,
+        prize: Math.max(0, Number(p?.prize ?? p?.amount) || 0),
+      }))
+    : [];
+  return {
+    id: h?.id || null,
+    league_id: h?.league_id || null,
+    league_name: h?.league_name || 'Poker League',
+    season_label: h?.season_label || '',
+    champion_name: shortName(h?.champion_name || 'Champion'),
+    points: Number(h?.points) || 0,
+    prize_won: Math.max(0, Number(h?.prize_won) || 0),
+    podium,
+    archived_at: h?.archived_at || null,
   };
 }
 
@@ -138,13 +176,17 @@ export default async function handler(req, res) {
       return res.status(503).json({ success: false, error: { code: 'RG_CHECK_UNAVAILABLE', message: 'Career Leaderboard Temporarily Unavailable' } });
     }
     const career = result.rows.map(publicCareerRow);
+    const hallOfFame = (result.hallOfFame || []).map(publicHallOfFameRow);
 
     const payload = {
       venue_id: venueId,
       seasons_counted: result.seasonsCounted,
       total_champions: result.totalChampions,
+      career_leaders: career,
       leaderboard: career,
       leaders: career,
+      hall_of_fame: hallOfFame,
+      seasons: result.seasons || [],
     };
     const etag = computeBoardEtag(payload);
     res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=300');

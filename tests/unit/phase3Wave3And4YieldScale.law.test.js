@@ -118,6 +118,9 @@ const {
 
 const { default: waitlistEtaHandler } = await import('../../pages/api/waitlist/eta.js');
 const { default: mediaFeedHandler } = await import('../../pages/api/tournaments/[id]/media-feed.js');
+// Imported with the others at collection, never inside a test body: its cold
+// transform took longer than the 5 s test timeout under load (Phase 6 P6-02).
+const { default: entriesHandler } = await import('../../pages/api/tournaments/[id]/entries.js');
 const { default: activeYieldHandler } = await import('../../pages/api/venues/[id]/active-yield.js');
 const { default: corporateEventsHandler } = await import('../../pages/api/venues/corporate-events.js');
 const { default: overlaySimulatorHandler } = await import('../../pages/api/tournaments/overlay-simulator.js');
@@ -393,7 +396,6 @@ describe('Item #6 - Empirical Waitlist Seat-Turnover & Confidence-Interval ETA E
 
 describe('Item #7 - Live Tournament Media Blog, PII Redaction, 15m RFID Embargo & Winner Social Cards', () => {
   it('honors anonymous results and erasure in public standings, photos and winner cards', async () => {
-    const { default: entriesHandler } = await import('../../pages/api/tournaments/[id]/entries.js');
     const winner = harness.db.tables.commander_tournament_entries[0];
     harness.db.tables.commander_tournaments[0].status = 'completed';
     winner.metadata = { anonymous_results: true };

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * What changes on a tournament entry when the Director puts it in another chair.
  *
@@ -15,10 +16,21 @@ const DEALER_CHECK_KEYS = [
   'absent_marked_at', 'absent_marked_by', 'blinded_off',
 ];
 
-const plainObject = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
+/**
+ * @param {unknown} value
+ * @returns {Record<string, any>}
+ */
+const plainObject = (value) => (value && typeof value === 'object' && !Array.isArray(value)
+  ? /** @type {Record<string, any>} */ (value)
+  : {});
 
-/** The metadata without any dealer check or absence left over from another chair. */
+/**
+ * The metadata without any dealer check or absence left over from another chair.
+ * @param {unknown} metadata
+ * @returns {Record<string, any>}
+ */
 export function withoutDealerCheck(metadata) {
+  /** @type {Record<string, any>} */
   const next = { ...plainObject(metadata) };
   for (const key of DEALER_CHECK_KEYS) delete next[key];
   delete next.incoming_move;
@@ -26,23 +38,29 @@ export function withoutDealerCheck(metadata) {
 }
 
 /**
- * @param entry      the row as read: status, table_number, seat_number, metadata
- * @param to         { table, seat }
- * @param options.actor        who moved them, shown to the dealer
- * @param options.at           ISO time of the move
- * @param options.metadata     extra keys for this path (move_reason, audit)
- * @param options.newChair     verify again even when the table is the same
- * @param options.verifiedBy   { name, staffId }: staff vouch for the player now
- * @returns { table_number, seat_number, status, metadata }
+ * @typedef {object} SeatMoveOptions
+ * @property {string | null} [actor]
+ * @property {string} [at]
+ * @property {Record<string, any>} [metadata]
+ * @property {boolean} [newChair]
+ * @property {{ name: string, staffId?: string | null } | null} [verifiedBy]
+ */
+
+/**
+ * @param {{ status?: string | null, table_number?: number | string | null, seat_number?: number | string | null, metadata?: unknown }} entry
+ * @param {{ table: number | string, seat: number | string }} to
+ * @param {SeatMoveOptions} [options]
+ * @returns {{ table_number: number, seat_number: number, status: string, metadata: Record<string, any> }}
  */
 export function seatMovePatch(entry, to, { actor = null, at = new Date().toISOString(), metadata = {}, newChair = false, verifiedBy = null } = {}) {
   const table = Number(to.table);
   const seat = Number(to.seat);
-  const fromTable = entry.table_number ?? null;
-  const fromSeat = entry.seat_number ?? null;
+  const fromTable = entry?.table_number ?? null;
+  const fromSeat = entry?.seat_number ?? null;
   const arriving = newChair || fromTable == null || Number(fromTable) !== table;
 
-  const base = arriving ? withoutDealerCheck(entry.metadata) : { ...plainObject(entry.metadata) };
+  /** @type {Record<string, any>} */
+  const base = arriving ? withoutDealerCheck(entry?.metadata) : { ...plainObject(entry?.metadata) };
   if (arriving && verifiedBy) {
     base.verified_at = at;
     base.verified_by = verifiedBy.name;

@@ -11,7 +11,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   AlertTriangle, AlertCircle, Plus, Clock, User, Check, X, Search, Loader2,
   MapPin, Shield, Flame, Zap, Edit2, RotateCcw, Printer, Download, Flag,
-  Gavel, Users, ShieldAlert, BookOpen
+  Gavel, Users, ShieldAlert, BookOpen, Video
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -30,6 +30,9 @@ import {
   isMemberCardScan,
 } from '../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
+import { resolveIncidentNvrBookmarkUrl } from '../../src/lib/commander/surveillanceBookmark';
+
+export { resolveIncidentNvrBookmarkUrl };
 
 const RulebookLookupModal = dynamic(
   () => import('../../src/components/commander/ops/RulebookLookupModal'),
@@ -103,12 +106,14 @@ function formatElapsed(createdAt, nowDate) {
   return `${Math.floor(mins / 1440)}d Ago`;
 }
 
-function IncidentCard({ incident, now, onClick }) {
+function IncidentCard({ incident, now, onClick, nvrCameraMap }) {
   const sev = SEVERITY_LEVELS.find((s) => s.value === incident.severity) || SEVERITY_LEVELS[1];
   const typeInfo = INCIDENT_TYPES.find((t) => t.value === incident.incident_type) || INCIDENT_TYPES[INCIDENT_TYPES.length - 1];
   const elapsed = formatElapsed(incident.created_at, now);
+  const cameraClipUrl = resolveIncidentNvrBookmarkUrl(nvrCameraMap, incident);
 
   return (
+    <div className="space-y-1.5">
     <SatinButton
       variant="card"
       onClick={onClick}
@@ -238,6 +243,21 @@ function IncidentCard({ incident, now, onClick }) {
         </span>
       </div>
     </SatinButton>
+    {cameraClipUrl && (
+      <div className="flex justify-end px-1">
+        <a
+          href={cameraClipUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="incident-nvr-camera-link"
+          className="min-h-[44px] px-3 py-2 rounded-lg bg-[#102238] border border-[#0C55C0] hover:bg-[#1054AE]/25 text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5"
+        >
+          <Video size={14} aria-hidden="true" />
+          Open Camera (T-30s)
+        </a>
+      </div>
+    )}
+    </div>
   );
 }
 
@@ -624,12 +644,13 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, scannedPlaye
   );
 }
 
-function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit, onBanPlayer, onClose }) {
+function IncidentDetailModal({ incident, venueName, nvrCameraMap, onResolve, onReopen, onEdit, onBanPlayer, onClose }) {
   const [resolution, setResolution] = useState('');
   const [actionTaken, setActionTaken] = useState(incident.action_taken || '');
   const [followUpRequired, setFollowUpRequired] = useState(Boolean(incident.follow_up_required));
   const [loading, setLoading] = useState(false);
   const [showRulebook, setShowRulebook] = useState(false);
+  const detailCameraClipUrl = resolveIncidentNvrBookmarkUrl(nvrCameraMap, incident);
 
   const sev = SEVERITY_LEVELS.find((s) => s.value === incident.severity) || SEVERITY_LEVELS[1];
   const typeInfo = INCIDENT_TYPES.find((t) => t.value === incident.incident_type) || INCIDENT_TYPES[5];
@@ -827,6 +848,19 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
             <p style={{ fontSize: 14, color: '#F2F7FF', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{incident.description}</p>
           </div>
 
+          {detailCameraClipUrl && (
+            <a
+              href={detailCameraClipUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="incident-detail-nvr-camera-link"
+              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#102238] border border-[#0C55C0] hover:bg-[#1054AE]/25 text-[13px] font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5"
+            >
+              <Video size={15} aria-hidden="true" />
+              Open Camera (T-30s)
+            </a>
+          )}
+
           {/* Ban / Exclusion Bridge (IN-P1-1) */}
           <SatinButton
             variant="danger"
@@ -988,6 +1022,7 @@ export default function IncidentsPage() {
   const [loadError, setLoadError] = useState('');
   const [incidents, setIncidents] = useState([]);
   const [venueTables, setVenueTables] = useState([]);
+  const [nvrCameraMap, setNvrCameraMap] = useState(null);
 
   // Filters
   const [filter, setFilter] = useState('all');
@@ -1112,13 +1147,15 @@ export default function IncidentsPage() {
     setLoading(true);
     try {
       const opts = signal instanceof AbortSignal ? { signal } : {};
-      const [incRes, tblRes] = await Promise.all([
+      const [incRes, tblRes, settingsRes] = await Promise.all([
         commanderFetch(`/api/commander/incidents?venue_id=${venueId}`, opts),
         commanderFetch(`/api/commander/tables?venue_id=${venueId}`, opts).catch(() => null),
+        commanderFetch(`/api/commander/settings?venue_id=${venueId}`, opts).catch(() => null),
       ]);
-      const [incJson, tblJson] = await Promise.all([
+      const [incJson, tblJson, settingsJson] = await Promise.all([
         readJson(incRes),
         tblRes ? readJson(tblRes) : Promise.resolve(null),
+        settingsRes ? readJson(settingsRes) : Promise.resolve(null),
       ]);
 
       if (apiFailed(incRes, incJson)) {
@@ -1131,6 +1168,11 @@ export default function IncidentsPage() {
       if (tblJson?.success) {
         const list = Array.isArray(tblJson.data) ? asArray(tblJson.data) : asArray(apiData(tblJson).tables);
         setVenueTables(list.sort((a, b) => Number(a.table_number) - Number(b.table_number)));
+      }
+      if (settingsJson?.success) {
+        const sd = apiData(settingsJson);
+        const rawMap = sd?.settings?.nvr_camera_map || sd?.nvr_camera_map || null;
+        setNvrCameraMap(rawMap && typeof rawMap === 'object' ? rawMap : null);
       }
     } catch (err) {
       if (err?.name === 'AbortError') return;
@@ -1493,6 +1535,7 @@ export default function IncidentsPage() {
                   key={incident.id}
                   incident={incident}
                   now={now}
+                  nvrCameraMap={nvrCameraMap}
                   onClick={() => setSelectedIncident(incident)}
                 />
               ))}
@@ -1544,6 +1587,7 @@ export default function IncidentsPage() {
         <IncidentDetailModal
           incident={selectedIncident}
           venueName={staff?.venue_name || ''}
+          nvrCameraMap={nvrCameraMap}
           onResolve={handleResolveIncident}
           onReopen={handleReopenIncident}
           onEdit={(inc) => setEditingIncident(inc)}

@@ -312,13 +312,14 @@ describe('LAW-RC38 (P5-08 & P5-07): Ratchet burn-downs, strict TypeScript expans
     expect(cfg.include).toContain('src/lib/commander/floorTheme.js');
   });
 
-  it('converts tournamentAutoBreak.js to a pure re-export shim and drops it from vendor-local-overrides.json', () => {
+  it('syncs commander-shared v0.1.12 tournamentAutoBreak and preserves local KDS reroute hook', () => {
     const { overrides } = JSON.parse(read('scripts/ci/vendor-local-overrides.json'));
-    expect(overrides).not.toContain('src/lib/commander/tournamentAutoBreak.js');
-    expect(overrides.length).toBeLessThanOrEqual(10);
+    expect(overrides.length).toBeLessThanOrEqual(11);
+    expect(read('vendor/commander-shared/src/lib/commander/tournamentAutoBreak.js')).toContain('buildAutoBreakMovePatch');
     expect(read('src/lib/commander/tournamentAutoBreak.js')).toContain(
       "export * from '@smarter-poker/commander-shared/lib/commander/tournamentAutoBreak';"
     );
+    expect(read('src/lib/commander/tournamentAutoBreak.js')).toContain('rerouteOpenServiceRequestsOnSeatMove');
   });
 });
 

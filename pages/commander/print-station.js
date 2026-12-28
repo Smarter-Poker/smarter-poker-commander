@@ -127,6 +127,10 @@ const PrintStationSecondaryPanels = dynamic(
   () => import('../../src/components/commander/print/PrintStationSecondaryPanels'),
   { ssr: false }
 );
+const OfflineOutboxAndPrintBridgePanel = dynamic(
+  () => import('../../src/components/commander/system/OfflineOutboxAndPrintBridgePanel'),
+  { ssr: false }
+);
 
 const POLL_INTERVAL = 15000;
 
@@ -2900,6 +2904,8 @@ export default function PrintStation() {
               desktopLanSupported={desktopLanSupported}
               onToast={setToast}
             />
+
+            <OfflineOutboxAndPrintBridgePanel venueId={venueId} compact />
 
             {/* Station Routing */}
             <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">

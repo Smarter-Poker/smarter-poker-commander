@@ -48,6 +48,10 @@ const AnomalyRadarPanel = dynamic(
   () => import('../../../src/components/commander/reports/AnomalyRadarPanel'),
   { ssr: false }
 );
+const RegulatorVerificationPanel = dynamic(
+  () => import('../../../src/components/commander/compliance/RegulatorVerificationPanel'),
+  { ssr: false }
+);
 
 const RANGES = [
   { value: 'today', label: 'Today' },
@@ -514,6 +518,13 @@ export default function ReportsHubPage() {
               customEnd={customEnd}
               rangeError={rangeError}
             />
+          </div>
+        )}
+
+        {/* Unified Gaming Inspector & Regulator Verification Surface (P6-13) */}
+        {venueId && (
+          <div id="regulator-verification-panel" className="px-4 pt-2 pb-4">
+            <RegulatorVerificationPanel venueId={venueId} />
           </div>
         )}
         {drillDown && (

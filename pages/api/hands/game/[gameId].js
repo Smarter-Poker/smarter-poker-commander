@@ -7,6 +7,10 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import {
+  isRfidHandEmbargoCleared,
+  extractEmbargoClearedShowdownCards,
+} from '../../../../src/lib/commander/rfidHandEmbargo';
 
 let _supabase = null;
 function getSupabase() {
@@ -31,6 +35,8 @@ export default async function handler(req, res) {
     }
 
     const { gameId } = req.query;
+    const sourceFilter = String(req.query.source || '').trim().toLowerCase();
+    const rfidOnly = sourceFilter === 'rfid' || sourceFilter === 'stream';
     // 2026-12-10 route audit (CMD-F): the page size came from the request with
     // no ceiling.
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
@@ -72,10 +78,14 @@ export default async function handler(req, res) {
       }
 
       // Get hands from this game
-      const { data: hands, error } = await getSupabase()
+      let handsQuery = getSupabase()
         .from('commander_hand_history')
         .select('*')
-        .eq('game_id', gameId)
+        .eq('game_id', gameId);
+      if (rfidOnly) {
+        handsQuery = handsQuery.eq('rfid_captured', true);
+      }
+      const { data: hands, error } = await handsQuery
         .order('hand_number', { ascending: false })
         .range(offset, offset + limit - 1);
 
@@ -110,8 +120,17 @@ export default async function handler(req, res) {
         }
       }
 
+      // P6-17: Never leak RFID stream hands whose anti-cheating broadcast delay
+      // (embargo_until <= now()) has not elapsed yet.
+      const nowMs = Date.now();
+      const visibleHands = (hands || []).filter((hand) => {
+        if (!isRfidHandEmbargoCleared(hand, nowMs)) return false;
+        if (rfidOnly && hand?.rfid_captured !== true) return false;
+        return true;
+      });
+
       // Format hands for player view
-      const formattedHands = hands?.map(hand => {
+      const formattedHands = visibleHands.map(hand => {
         // Determine player's seat and cards strictly from player_seat_map.
         // 2026-07-25 audit fix: never fall back to the first seat's cards -
         // that leaked other players' hole cards.
@@ -124,10 +143,24 @@ export default async function handler(req, res) {
           hand.player_seat_map[user.id] != null
         ) {
           playerSeat = hand.player_seat_map[user.id];
-          playerCards = hand.player_cards[playerSeat] || [];
+          if (Array.isArray(hand.player_cards.seats)) {
+            const matchedSeat = hand.player_cards.seats.find(
+              (s) => Number(s?.seat ?? s?.seat_number) === Number(playerSeat)
+            );
+            playerCards = Array.isArray(matchedSeat?.cards)
+              ? matchedSeat.cards
+              : Array.isArray(matchedSeat?.hole_cards)
+                ? matchedSeat.hole_cards
+                : [];
+          } else {
+            playerCards = hand.player_cards[playerSeat] || [];
+          }
         }
 
-        const winners = hand.winners || [];
+        const showdownCards = hand.rfid_captured === true
+          ? extractEmbargoClearedShowdownCards(hand, nowMs)
+          : [];
+        const winners = Array.isArray(hand.winners) ? hand.winners : [];
         const isWinner = winners.some(
           w => (playerSeat != null && w.seat === playerSeat) || w.player_id === user.id
         );
@@ -145,15 +178,19 @@ export default async function handler(req, res) {
           pot_size: hand.pot_size || 0,
           profit: profit,
           result: isWinner ? 'won' : 'lost',
+          rfid_captured: Boolean(hand.rfid_captured),
+          embargo_cleared: true,
+          has_showdown_cards: showdownCards.length > 0,
+          showdown_cards: showdownCards,
           created_at: hand.created_at
         };
-      }) || [];
+      });
 
       return res.status(200).json({
         success: true,
         data: {
           hands: formattedHands,
-          total: hands?.length || 0
+          total: formattedHands.length
         }
       });
 

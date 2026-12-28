@@ -23,6 +23,7 @@ import { requireServiceRoleKey } from '../../../../../../src/lib/commander/servi
 import { seatMovePatch } from '../../../../../../src/lib/commander/seatMovePatch';
 import { notifySeatTables } from '../../../../../../src/lib/commander/seatTableSync';
 import { denyNonDirector } from '../../../../../../src/lib/commander/tournamentRoles';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../../../src/lib/commander/serviceRequestReroute';
 
 let _supabase = null;
 function getSupabase() {
@@ -298,6 +299,20 @@ export default async function handler(req, res) {
               .maybeSingle();
             if (arrivedErr) console.error('[restore.js] arrival not marked:', arrivedErr.message || arrivedErr);
             if (arrived) Object.assign(restored, arrived);
+            if (from?.table != null) {
+              await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+                venueId: tournament.venue_id,
+                moves: [{
+                  fromTableNumber: from.table,
+                  fromSeatNumber: from.seat ?? null,
+                  toTableNumber: seat.table_number,
+                  toSeatNumber: seat.seat_number,
+                  playerId: entry.player_id || null,
+                  playerName: entry.player_name || null,
+                }],
+                reason: 'tournament_restore_entry',
+              });
+            }
           }
         }
       } catch (seatErr) {

@@ -29,6 +29,7 @@ import { isBeforeStart, readAlternates, readFloorSeats } from '../../../../../..
 import { isTableSeatPaid, unpaidSeatError } from '../../../../../../src/lib/commander/tournamentEntryPaid';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../../../../src/lib/commander/tableTabletAuth';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../../../src/lib/commander/serviceRequestReroute';
 
 let _supabase = null;
 function getSupabase() {
@@ -233,6 +234,21 @@ export default async function handler(req, res) {
       .maybeSingle();
     if (stampErr) console.warn('[promote.js] seat stamp failed:', stampErr.message || stampErr);
     promoted = stamped || promoted || { ...entry, status: 'seated', table_number: tableNumber, seat_number: seatNumber };
+
+    if (entry.table_number != null) {
+      await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+        venueId: tournament.venue_id,
+        moves: [{
+          fromTableNumber: entry.table_number,
+          fromSeatNumber: entry.seat_number ?? null,
+          toTableNumber: tableNumber,
+          toSeatNumber: seatNumber,
+          playerId: entry.player_id || null,
+          playerName: entry.player_name || null,
+        }],
+        reason: 'tournament_promote_alternate',
+      });
+    }
 
     // The tablet first: the dealer sees them before they reach the table.
     broadcastTableSync({

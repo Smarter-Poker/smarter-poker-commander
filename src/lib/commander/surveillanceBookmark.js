@@ -19,6 +19,74 @@ export {
   buildNvrClipJumpUrl,
 };
 
+function extractPromoTableNumber(record) {
+  if (!record || typeof record !== 'object') return null;
+  const direct = record.table_number ?? record.game_details?.table_number ?? record.metadata?.table_number ?? null;
+  if (direct !== null && direct !== undefined && String(direct).trim() !== '') {
+    return String(direct).trim();
+  }
+  const hay = `${record.prize_description || ''} ${record.notes || ''}`;
+  const m = hay.match(/\b(?:Table|T)\s*#?\s*(\d{1,3})\b/i);
+  return m?.[1] ? m[1] : null;
+}
+
+/**
+ * Compute `T - 30s` NVR deep-link for an incident row/detail card (`created_at` / `occurred_at` + `table_number`).
+ * Returns `null` when NVR HTTPS `base_url` is unconfigured or table/timestamp is missing.
+ */
+export function resolveIncidentNvrBookmarkUrl(nvrCameraMap, incident) {
+  if (!incident || typeof incident !== 'object') return null;
+  const eventUtc = incident.occurred_at || incident.created_at || null;
+  const tableNumber = incident.table_number ?? null;
+  if (!eventUtc || tableNumber === null || tableNumber === undefined || String(tableNumber).trim() === '') {
+    return null;
+  }
+  const parsedMs = Date.parse(String(eventUtc));
+  if (!Number.isFinite(parsedMs)) return null;
+  return buildNvrClipJumpUrl(nvrCameraMap || {}, {
+    tableNumber,
+    eventUtc,
+    preRollSeconds: 30,
+  });
+}
+
+/**
+ * Compute `T - 30s` NVR deep-link for a High-Hand, Bad-Beat, Splash-Pot, or Promotion award card.
+ * Returns `null` when NVR HTTPS `base_url` is unconfigured or table/timestamp is missing.
+ */
+export function resolvePromoNvrBookmarkUrl(nvrCameraMap, record) {
+  if (!record || typeof record !== 'object') return null;
+  const eventUtc = record.paid_at || record.verified_at || record.occurred_at || record.created_at || null;
+  const tableNumber = extractPromoTableNumber(record);
+  if (!eventUtc || !tableNumber) return null;
+  const parsedMs = Date.parse(String(eventUtc));
+  if (!Number.isFinite(parsedMs)) return null;
+  return buildNvrClipJumpUrl(nvrCameraMap || {}, {
+    tableNumber,
+    eventUtc,
+    preRollSeconds: 30,
+  });
+}
+
+/**
+ * Compute `T - 30s` NVR deep-link for a Loss-Prevention flagged void, comp, or manual card-time anomaly row.
+ * Returns `null` when NVR HTTPS `base_url` is unconfigured or timestamp is missing.
+ */
+export function resolveLossPreventionNvrBookmarkUrl(nvrCameraMap, row) {
+  if (!row || typeof row !== 'object') return null;
+  const eventUtc = row.latest_at || row.occurred_at || row.created_at || row.closed_at || row.window_end_at || null;
+  if (!eventUtc) return null;
+  const parsedMs = Date.parse(String(eventUtc));
+  if (!Number.isFinite(parsedMs)) return null;
+  const hasTable = row.table_number !== null && row.table_number !== undefined && String(row.table_number).trim() !== '';
+  return buildNvrClipJumpUrl(nvrCameraMap || {}, {
+    tableNumber: hasTable ? row.table_number : null,
+    cageWindow: hasTable ? null : 'main',
+    eventUtc,
+    preRollSeconds: 30,
+  });
+}
+
 export const DEFAULT_DISPUTE_PREROLL_SECONDS = 30;
 export const DEFAULT_DISPUTE_POSTROLL_SECONDS = 60;
 const FALLBACK_HTTPS_NVR_BASE = 'https://nvr.commander.local';
@@ -118,4 +186,7 @@ export default {
   resolveNvrCameraTarget,
   buildNvrClipJumpUrl,
   buildDisputeSurveillanceBookmark,
+  resolveIncidentNvrBookmarkUrl,
+  resolvePromoNvrBookmarkUrl,
+  resolveLossPreventionNvrBookmarkUrl,
 };
