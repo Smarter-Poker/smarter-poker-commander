@@ -283,6 +283,7 @@ export const SATIN_DIALOG_IDS = {
   'td-control-broadcast-message': 'pages/commander/td/[tournamentId]/index.js',
   'td-control-push-alert': 'pages/commander/td/[tournamentId]/index.js',
   'td-control-final-table': 'pages/commander/td/[tournamentId]/index.js',
+  'tournaments-icm-chop-modal': 'src/components/commander/tournaments/IcmChopModal.jsx',
 };
 
 /**
