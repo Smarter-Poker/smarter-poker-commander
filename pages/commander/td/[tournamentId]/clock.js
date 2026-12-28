@@ -17,10 +17,7 @@ const TdClockSecondaryModals = dynamic(
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
-const LoadError = dynamic(
-  () => import('../../../../src/components/commander/shared/LoadError'),
-  { ssr: false }
-);
+import LoadError from '../../../../src/components/commander/shared/LoadError';
 const TdClockFinalHandsPanel = dynamic(
   () => import('../../../../src/components/commander/td/TdClockFinalHandsPanel'),
   { ssr: false }

@@ -87,11 +87,14 @@ async function handleGet(req, res, staff) {
 
   if (memberId) {
     try {
-      const { data: memberRow } = await sb
+      const { data: memberRow, error: memberRowErr } = await sb
         .from('commander_members')
         .select('id, venue_id, user_id, first_name, last_name')
         .eq('id', memberId)
         .maybeSingle();
+      if (memberRowErr) {
+        console.warn('[incidents/bolo-check] member preload warning:', memberRowErr.message || memberRowErr);
+      }
       if (memberRow) {
         resolvedUserId = resolvedUserId || memberRow.user_id || null;
         resolvedName = resolvedName || [memberRow.first_name, memberRow.last_name].filter(Boolean).join(' ').trim();

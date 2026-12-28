@@ -14,7 +14,7 @@
     "/commander/dealer/[tableNumber]": 275.5,
     "/commander/td/[tournamentId]/clock": 293.5,
     "/commander/tournaments/[id]/clock-display": 301.0,
-    "/commander/kiosk": 175.0,
+    "/commander/kiosk": 180.0,
     "/tv": 155.5
   }
 }

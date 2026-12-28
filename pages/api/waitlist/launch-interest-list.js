@@ -132,12 +132,15 @@ export default async function handler(req, res) {
     if (requestedTableId || (tableNumber != null && tableNumber > 0)) {
       let tableQuery = sb.from('commander_tables').select('id, venue_id, table_number, max_seats, status').eq('venue_id', venueId);
       tableQuery = requestedTableId ? tableQuery.eq('id', requestedTableId) : tableQuery.eq('table_number', tableNumber);
-      const { data: tblRow } = await tableQuery.maybeSingle();
+      const { data: tblRow, error: tblRowErr } = await tableQuery.maybeSingle();
+      if (tblRowErr) {
+        console.warn('[waitlist/launch-interest-list] table lookup warning:', tblRowErr.message || tblRowErr);
+      }
       if (tblRow) {
         if (denyCrossVenue(res, staff, tblRow, 'Assigned Table')) return;
         resolvedTableId = tblRow.id;
         resolvedTableNumber = Number(tblRow.table_number);
-        await sb
+        const { error: tblUpdateErr } = await sb
           .from('commander_tables')
           .update({
             status: 'in_use',
@@ -147,6 +150,9 @@ export default async function handler(req, res) {
           })
           .eq('id', tblRow.id)
           .eq('venue_id', venueId);
+        if (tblUpdateErr) {
+          console.warn('[waitlist/launch-interest-list] table status update warning:', tblUpdateErr.message || tblUpdateErr);
+        }
       }
     }
 
@@ -157,14 +163,17 @@ export default async function handler(req, res) {
     // Open or activate commander_games record
     let launchedGame = null;
     if (requestedGameId) {
-      const { data: existingGame } = await sb
+      const { data: existingGame, error: existingGameErr } = await sb
         .from('commander_games')
         .select('*')
         .eq('id', requestedGameId)
         .maybeSingle();
+      if (existingGameErr) {
+        console.warn('[waitlist/launch-interest-list] existing game lookup warning:', existingGameErr.message || existingGameErr);
+      }
       if (existingGame) {
         if (denyCrossVenue(res, staff, existingGame, 'Commander Game')) return;
-        const { data: activated } = await sb
+        const { data: activated, error: activatedErr } = await sb
           .from('commander_games')
           .update({
             status: 'running',
@@ -175,6 +184,9 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .select('*')
           .maybeSingle();
+        if (activatedErr) {
+          console.warn('[waitlist/launch-interest-list] game activation warning:', activatedErr.message || activatedErr);
+        }
         launchedGame = activated || { ...existingGame, status: 'running' };
       }
     }
@@ -212,7 +224,10 @@ export default async function handler(req, res) {
     let venueName = String(body.venue_name || '').trim();
     if (!venueName) {
       try {
-        const { data: vRow } = await sb.from('poker_venues').select('name').eq('id', venueId).maybeSingle();
+        const { data: vRow, error: vRowErr } = await sb.from('poker_venues').select('name').eq('id', venueId).maybeSingle();
+        if (vRowErr) {
+          console.warn('[waitlist/launch-interest-list] venue name lookup warning:', vRowErr.message || vRowErr);
+        }
         venueName = vRow?.name || 'Poker Room';
       } catch {
         venueName = 'Poker Room';
@@ -255,7 +270,7 @@ export default async function handler(req, res) {
     for (const overflow of remainingWaiting) {
       if (String(overflow.status || '').toLowerCase() !== 'waiting') {
         try {
-          await sb
+          const { error: overflowErr } = await sb
             .from('commander_waitlist')
             .update({
               status: 'waiting',
@@ -263,6 +278,9 @@ export default async function handler(req, res) {
             })
             .eq('id', overflow.id)
             .eq('venue_id', venueId);
+          if (overflowErr) {
+            console.warn('[waitlist/launch-interest-list] overflow status update warning:', overflowErr.message || overflowErr);
+          }
         } catch {
           // Non-fatal overflow transition
         }

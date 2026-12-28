@@ -1,6 +1,6 @@
 /**
  * Cage Marker Cash-Out Intercept Precheck API (P4-11)
- * GET /api/commander/cashier/marker-intercept-check?venue_id=...&member_id=...&player_name=...&cashout_amount=...
+ * GET /api/commander/cashier/marker-intercept-check?venue_id=...&member_id=...&cashout_amount=...
  *
  * Returns open and overdue house marker balances for the selected patron plus
  * the suggested cash-out offset before chips are redeemed at the cage.
@@ -52,7 +52,6 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Marker Cash-Out Intercept Check')) return;
 
     const rawMemberId = req.query?.member_id ? String(req.query.member_id).trim() : '';
-    const rawPlayerName = req.query?.player_name ? String(req.query.player_name).trim().slice(0, 120) : '';
     const rawAmount = req.query?.cashout_amount !== undefined && req.query?.cashout_amount !== ''
       ? Number(req.query.cashout_amount)
       : 0;
@@ -79,17 +78,12 @@ export default async function handler(req, res) {
     }
 
     const { currentMarkers } = extractVaultDeskState(settingsRow);
-    let canonicalName = rawPlayerName;
-    const extraNames = [];
+    let canonicalName = '';
 
     if (rawMemberId) {
       const lookup = await fetchVenueMemberById(sb, venueId, rawMemberId);
       if (lookup.member) {
-        const full = [lookup.member.first_name, lookup.member.last_name].filter(Boolean).join(' ').trim();
-        if (full) {
-          if (rawPlayerName && rawPlayerName !== full) extraNames.push(rawPlayerName);
-          canonicalName = full;
-        }
+        canonicalName = [lookup.member.first_name, lookup.member.last_name].filter(Boolean).join(' ').trim();
       }
     }
 
@@ -97,7 +91,6 @@ export default async function handler(req, res) {
       markers: currentMarkers,
       memberId: rawMemberId || null,
       playerName: canonicalName,
-      extraNames,
       cashoutAmountUsd: rawAmount,
     });
 

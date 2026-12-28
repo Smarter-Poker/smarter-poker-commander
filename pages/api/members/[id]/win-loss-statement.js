@@ -126,8 +126,8 @@ export default async function handler(req, res) {
     }
 
     const sb = getSupabase();
-    const startIso = `${taxYear}-01-01T00:00:00.000Z`;
-    const endExclusiveIso = `${taxYear + 1}-01-01T00:00:00.000Z`;
+    const startIso = new Date(Date.UTC(taxYear, 0, 1)).toISOString();
+    const endExclusiveIso = new Date(Date.UTC(taxYear + 1, 0, 1)).toISOString();
 
     const [memberRes, venueRes] = await Promise.all([
       sb
@@ -248,12 +248,15 @@ export default async function handler(req, res) {
     const tournamentById = new Map();
     if (tournamentIds.length > 0) {
       try {
-        const { data: tRows } = await sb
+        const { data: tRows, error: tRowsErr } = await sb
           .from('commander_tournaments')
           .select('id, venue_id, name, buyin_amount, buyin_fee, rebuy_amount, addon_amount, scheduled_start, actual_start, status')
           .eq('venue_id', venueId)
           .in('id', tournamentIds.slice(0, 200))
           .limit(200);
+        if (tRowsErr) {
+          console.warn('[members/win-loss-statement] tournament metadata lookup warning:', tRowsErr.message || tRowsErr);
+        }
         for (const t of Array.isArray(tRows) ? tRows : []) {
           if (t?.id) tournamentById.set(String(t.id), t);
         }

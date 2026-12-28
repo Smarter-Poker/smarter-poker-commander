@@ -670,11 +670,14 @@ export default async function handler(req, res) {
           chop_locked_at: nowIso,
         };
         try {
-          await sb
+          const { error: stampErr } = await sb
             .from('commander_tournament_entries')
             .update({ metadata: nextMeta })
             .eq('id', entryRow.id)
             .eq('tournament_id', tournamentId);
+          if (stampErr) {
+            console.warn('[chop-agreement] entry W-2G metadata stamp warning:', stampErr.message || stampErr);
+          }
         } catch (metaErr) {
           console.warn('[chop-agreement] entry W-2G metadata stamp warning:', metaErr?.message || metaErr);
         }

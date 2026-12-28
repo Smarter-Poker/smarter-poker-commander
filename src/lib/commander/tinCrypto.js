@@ -52,6 +52,7 @@ function parseKeyMaterial32(rawValue) {
   return null;
 }
 
+/** @param {Record<string, string | undefined>} [env] */
 function requirePrimaryTinKey(env = process.env) {
   const key = parseKeyMaterial32(env?.[TIN_KEY_ENV]);
   if (!key) {
@@ -63,6 +64,7 @@ function requirePrimaryTinKey(env = process.env) {
   return key;
 }
 
+/** @param {Record<string, string | undefined>} [env] */
 function readTinKeyRing(env = process.env) {
   const primary = parseKeyMaterial32(env?.[TIN_KEY_ENV]);
   const previous = parseKeyMaterial32(env?.[TIN_KEY_PREVIOUS_ENV]);

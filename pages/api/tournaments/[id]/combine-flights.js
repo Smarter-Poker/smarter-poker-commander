@@ -244,7 +244,7 @@ export default async function handler(req, res) {
         : {};
       const dbRetiredStatus = Number(s.payout_amount) > 0 ? 'cashed' : 'eliminated';
       try {
-        await sb
+        const { error: surrUpdateErr } = await sb
           .from('commander_tournament_entries')
           .update({
             status: dbRetiredStatus,
@@ -261,6 +261,9 @@ export default async function handler(req, res) {
             },
           })
           .eq('id', s.id);
+        if (surrUpdateErr) {
+          console.warn('[combine-flights] surrendered bag update warning:', surrUpdateErr.message || surrUpdateErr);
+        }
       } catch (surrErr) {
         console.warn('[combine-flights] surrendered bag update warning:', surrErr?.message || surrErr);
       }

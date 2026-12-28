@@ -173,12 +173,15 @@ export default async function handler(req, res) {
 
     const dbExpiresMs = Date.parse(String(reservation.expires_at || ''));
     if (!Number.isFinite(dbExpiresMs) || dbExpiresMs <= nowMs) {
-      await sb
+      const { error: expErr } = await sb
         .from('commander_tournament_express_reservations')
         .update({ status: 'expired' })
         .eq('id', reservation.id)
         .eq('venue_id', venueId)
         .eq('status', 'reserved');
+      if (expErr) {
+        console.warn('[tournaments/express-redeem] expiry transition warning:', expErr.message || expErr);
+      }
       return res.status(410).json({
         success: false,
         error: { code: 'RESERVATION_EXPIRED', message: 'Express Reservation Has Expired' },
@@ -273,7 +276,7 @@ export default async function handler(req, res) {
 
     if (entryErr || !createdEntry) {
       // Roll back reservation claim if entry insertion failed
-      await sb
+      const { error: rollbackErr } = await sb
         .from('commander_tournament_express_reservations')
         .update({
           status: 'reserved',
@@ -282,6 +285,9 @@ export default async function handler(req, res) {
         })
         .eq('id', reservation.id)
         .eq('venue_id', venueId);
+      if (rollbackErr) {
+        console.warn('[tournaments/express-redeem] claim rollback warning:', rollbackErr.message || rollbackErr);
+      }
       if (entryErr) throw entryErr;
       return res.status(500).json({
         success: false,
@@ -291,13 +297,16 @@ export default async function handler(req, res) {
 
     let finalReservation = { ...claimed, tournament_entry_id: createdEntry.id };
     if (createdEntry.id) {
-      const { data: linkedRes } = await sb
+      const { data: linkedRes, error: linkErr } = await sb
         .from('commander_tournament_express_reservations')
         .update({ tournament_entry_id: createdEntry.id })
         .eq('id', reservation.id)
         .eq('venue_id', venueId)
         .select()
         .maybeSingle();
+      if (linkErr) {
+        console.warn('[tournaments/express-redeem] entry link warning:', linkErr.message || linkErr);
+      }
       if (linkedRes) finalReservation = linkedRes;
     }
 

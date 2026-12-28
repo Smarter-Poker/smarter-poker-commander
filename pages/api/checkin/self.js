@@ -118,7 +118,7 @@ export default async function handler(req, res) {
     let allowed = false;
     try {
       const counted = countedCaller(req, { limit: CHECKIN_LIMIT, roomLimit: CHECKIN_ROOM_LIMIT }, provenCallerKey(req));
-      allowed = applyRateLimit(counted.request, res, counted.limit || LIMITS.WRITE, rateLimit);
+      allowed = applyRateLimit(counted.request, res, counted.limit || LIMITS.write, rateLimit);
     } catch (rlErr) {
       console.warn('[api/checkin/self] rate limiter failed:', rlErr?.message || rlErr);
       allowed = false;

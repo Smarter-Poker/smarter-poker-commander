@@ -191,7 +191,7 @@ async function handleGet(req, res, staff) {
 
     if (wasAutoReroutedNow) {
       try {
-        await sb
+        const { error: rerouteErr } = await sb
           .from('commander_service_requests')
           .update({
             table_number: effectiveTable,
@@ -201,6 +201,9 @@ async function handleGet(req, res, staff) {
           })
           .eq('id', row.id)
           .eq('venue_id', venueId);
+        if (rerouteErr) {
+          console.warn('[services/kds] auto-reroute persistence warning:', rerouteErr.message || rerouteErr);
+        }
       } catch {
         // Non-fatal persistence best-effort on read
       }
@@ -252,7 +255,7 @@ async function handlePatch(req, res, staff) {
   if (!ticketId) {
     return res.status(400).json({
       success: false,
-      error: { code: 'VALIDATION_ERROR', message: 'Ticket id Is Required' },
+      error: { code: 'VALIDATION_ERROR', message: 'Ticket Id Is Required' },
     });
   }
 

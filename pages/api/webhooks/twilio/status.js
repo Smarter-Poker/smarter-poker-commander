@@ -54,7 +54,7 @@ export default async function handler(req, res) {
       return res.status(405).json({ error: 'Method Not Allowed' });
     }
 
-    if (!applyRateLimit(req, res, LIMITS.WEBHOOK || LIMITS.WRITE)) return;
+    if (!applyRateLimit(req, res, { max: 300, windowMs: 60_000, scope: 'twilio-webhook' })) return;
 
     // ── Twilio Signature Validation (runs BEFORE any rate limit) ──────────────
     const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN;

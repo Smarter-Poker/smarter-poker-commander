@@ -73,7 +73,7 @@ export default function TdClockFinalHandsPanel({
                 );
               }
             }}
-            className="min-h-[36px] px-3 text-xs font-bold"
+            className="min-h-[44px] px-3 text-xs font-bold"
           >
             {count}
           </SatinChip>

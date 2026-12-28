@@ -166,7 +166,7 @@ export default async function handler(req, res) {
     const entryRowById = new Map();
 
     if (tournamentId && (!sourceSeats || !destinationOpenSeats || (mode === 'balance' && !tablesPayload))) {
-      const [{ data: dbEntries }, { data: dbTables }] = await Promise.all([
+      const [{ data: dbEntries, error: dbEntriesErr }, { data: dbTables, error: dbTablesErr }] = await Promise.all([
         sb
           .from('commander_tournament_entries')
           .select('id, tournament_id, player_id, player_name, table_number, seat_number, current_chips, status, metadata')
@@ -178,6 +178,9 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .eq('tournament_id', tournamentId),
       ]);
+      if (dbEntriesErr || dbTablesErr) {
+        console.warn('[table-break-solver] tournament seat/table preload warning:', dbEntriesErr?.message || dbTablesErr?.message);
+      }
 
       const entriesList = Array.isArray(dbEntries) ? dbEntries : [];
       for (const e of entriesList) entryRowById.set(String(e.id), e);
@@ -285,11 +288,14 @@ export default async function handler(req, res) {
       if (move.entry_id) {
         let existingEntry = entryRowById.get(String(move.entry_id)) || null;
         if (!existingEntry) {
-          const { data: fetched } = await sb
+          const { data: fetched, error: fetchedErr } = await sb
             .from('commander_tournament_entries')
             .select('id, status, table_number, seat_number, metadata')
             .eq('id', move.entry_id)
             .maybeSingle();
+          if (fetchedErr) {
+            console.warn('[table-break-solver] entry fallback read warning:', fetchedErr.message || fetchedErr);
+          }
           existingEntry = fetched || {
             id: move.entry_id,
             status: 'active',
@@ -332,7 +338,7 @@ export default async function handler(req, res) {
         // Cash-table seat move fallback on commander_table_seats (composite key venue_id + table_number + seat_number)
         try {
           if (move.from_table && move.from_seat) {
-            await sb
+            const { error: cashMoveErr } = await sb
               .from('commander_table_seats')
               .update({
                 table_number: move.to_table,
@@ -341,6 +347,9 @@ export default async function handler(req, res) {
               .eq('venue_id', venueId)
               .eq('table_number', move.from_table)
               .eq('seat_number', move.from_seat);
+            if (cashMoveErr) {
+              console.warn('[table-break-solver] cash seat update warning:', cashMoveErr.message || cashMoveErr);
+            }
           }
         } catch (seatErr) {
           console.warn('[table-break-solver] cash seat update warning:', seatErr?.message || seatErr);

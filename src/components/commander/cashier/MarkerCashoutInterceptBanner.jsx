@@ -24,19 +24,19 @@ export default function MarkerCashoutInterceptBanner({
   const [intercept, setIntercept] = useState(null);
 
   const memberId = selectedPlayer?.member_id || selectedPlayer?.id || '';
-  const playerName = selectedPlayer?.player_name || selectedPlayer?.name || '';
 
   useEffect(() => {
-    if (!venueId || String(venueId) === 'practice' || (!memberId && !playerName)) {
+    if (!venueId || String(venueId) === 'practice' || !memberId) {
       setIntercept(null);
       return undefined;
     }
 
     let cancelled = false;
     const ctrl = new AbortController();
-    const qs = new URLSearchParams({ venue_id: String(venueId) });
-    if (memberId) qs.set('member_id', String(memberId));
-    if (playerName) qs.set('player_name', String(playerName));
+    const qs = new URLSearchParams({
+      venue_id: String(venueId),
+      member_id: String(memberId),
+    });
 
     commanderFetch(`/api/commander/cashier/marker-intercept-check?${qs.toString()}`, {
       signal: ctrl.signal,
@@ -57,7 +57,7 @@ export default function MarkerCashoutInterceptBanner({
       cancelled = true;
       ctrl.abort();
     };
-  }, [venueId, memberId, playerName]);
+  }, [venueId, memberId]);
 
   if (!intercept || asNumber(intercept.outstanding_usd, 0) <= 0) {
     return null;

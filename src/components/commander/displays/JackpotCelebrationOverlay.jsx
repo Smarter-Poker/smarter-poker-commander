@@ -15,17 +15,19 @@ function formatUsdAmount(value) {
 }
 
 export default function JackpotCelebrationOverlay({ celebration, onExpired }) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(0);
 
   const untilMs = celebration?.tv_celebration_until
     ? Date.parse(String(celebration.tv_celebration_until))
     : 0;
-  const remainingSeconds = Number.isFinite(untilMs) && untilMs > nowMs
+  const remainingSeconds = nowMs > 0 && Number.isFinite(untilMs) && untilMs > nowMs
     ? Math.max(0, Math.ceil((untilMs - nowMs) / 1000))
     : 0;
 
   useEffect(() => {
-    if (!Number.isFinite(untilMs) || untilMs <= Date.now()) {
+    const initialNow = Date.now();
+    setNowMs(initialNow);
+    if (!Number.isFinite(untilMs) || untilMs <= initialNow) {
       onExpired?.();
       return undefined;
     }

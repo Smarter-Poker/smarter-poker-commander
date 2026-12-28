@@ -12,23 +12,14 @@ export interface RateLimitResult {
   headers: Record<string, string>;
 }
 
-export const LIMITS: {
+export declare const LIMITS: {
   ai: RateLimitTier;
   upload: RateLimitTier;
   financial: RateLimitTier;
   auth: RateLimitTier;
   write: RateLimitTier;
   read: RateLimitTier;
-  webhook: RateLimitTier;
   default: RateLimitTier;
-  AI: RateLimitTier;
-  UPLOAD: RateLimitTier;
-  FINANCIAL: RateLimitTier;
-  AUTH: RateLimitTier;
-  WRITE: RateLimitTier;
-  READ: RateLimitTier;
-  WEBHOOK: RateLimitTier;
-  DEFAULT: RateLimitTier;
 };
 
 export function rateLimit(req: unknown, opts?: Partial<RateLimitTier>): RateLimitResult;

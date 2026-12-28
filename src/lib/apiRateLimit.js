@@ -524,14 +524,5 @@ export const LIMITS = {
   auth:      { max: 10,  windowMs: 60_000 },      // 10/min
   write:     { max: 30,  windowMs: 60_000 },      // 30/min
   read:      { max: 120, windowMs: 60_000 },      // 120/min
-  webhook:   { max: 300, windowMs: 60_000 },      // 300/min
   default:   { max: 60,  windowMs: 60_000 },      // 60/min
-  AI:        { max: 5,   windowMs: 60_000 },
-  UPLOAD:    { max: 10,  windowMs: 60_000 },
-  FINANCIAL: { max: 20,  windowMs: 60_000 },
-  AUTH:      { max: 10,  windowMs: 60_000 },
-  WRITE:     { max: 30,  windowMs: 60_000 },
-  READ:      { max: 120, windowMs: 60_000 },
-  WEBHOOK:   { max: 300, windowMs: 60_000 },
-  DEFAULT:   { max: 60,  windowMs: 60_000 },
 };

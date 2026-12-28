@@ -238,7 +238,7 @@ export default function OfflineDeskOutboxBanner({
                         onSelectCachedMember(m);
                         setLookupQuery('');
                       }}
-                      className="min-h-[38px] px-2.5 py-1 text-xs font-semibold shrink-0"
+                      className="min-h-[44px] px-2.5 py-1 text-xs font-semibold shrink-0"
                     >
                       Select
                     </SatinButton>

@@ -62,11 +62,14 @@ export default async function handler(req, res) {
     let venueName = String(body.venue_name || '').trim();
     if (!venueName) {
       try {
-        const { data: venueRow } = await sb
+        const { data: venueRow, error: venueRowErr } = await sb
           .from('poker_venues')
           .select('name')
           .eq('id', venueId)
           .maybeSingle();
+        if (venueRowErr) {
+          console.warn('[waitlist/cascade-pager] venue name lookup warning:', venueRowErr.message || venueRowErr);
+        }
         venueName = venueRow?.name || 'Poker Room';
       } catch {
         venueName = 'Poker Room';

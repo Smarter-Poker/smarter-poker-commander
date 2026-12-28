@@ -1,14 +1,5 @@
 import { readActiveReceiptVenueBrand } from '../../src/lib/commander/receiptVenueBrand';
-/**
- * End of Day Close
- * /commander/close-day
- *
- * Shift closing procedures for floor managers (lazy-loaded step panels via next/dynamic):
- * 1. Review room readiness checklist (tables, sessions, waitlist, tournaments, staff, floor calls, handoffs)
- * 2. Z-Report, Promotions & Jackpot Tie-Out, Blind Count & Cage cash variance reconciliation
- * 3. Manager / Owner 4-digit PIN sign-off
- * 4. Confirmed daily lock, printable Z-Report, GL 2300/5150 exports, and 14-day close history
- */
+/** End of Day Close (/commander/close-day) - lazy-loaded shift close, Z-Report, blind count, PIN lock & GL exports */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
