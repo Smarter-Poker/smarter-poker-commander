@@ -489,6 +489,7 @@ describe('Wave J.4 — Repo-Wide API Security, Rate-Limit, Cache-Control & Dead-
     'pages/api/og/freeroll-card/[id].js',
     'pages/api/onboarding/request.js',
     'pages/api/promotions/active.js',
+    'pages/api/public/calendar-feed.js',
     'pages/api/public/embed-feed.js',
     'pages/api/public/league-calendar.js',
     'pages/api/public/league-career.js',

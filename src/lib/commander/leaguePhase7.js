@@ -407,9 +407,14 @@ export function buildAllTimeVenueLeaderboard({
   shortNameFn = null,
 } = {}) {
   const titleByKey = new Map();
+  const prizeByKey = new Map();
   for (const h of hallOfFame || []) {
     if (!h?.champion_key) continue;
     titleByKey.set(h.champion_key, (titleByKey.get(h.champion_key) || 0) + 1);
+    const prize = Number(h.prize_won) || 0;
+    if (prize > 0) {
+      prizeByKey.set(h.champion_key, (prizeByKey.get(h.champion_key) || 0) + prize);
+    }
   }
 
   const byPlayer = new Map();
@@ -424,6 +429,7 @@ export function buildAllTimeVenueLeaderboard({
       player_name: r.player_name || 'Player',
       career_points: 0,
       best_season_points: 0,
+      career_earnings: 0,
       seasons_played: new Set(),
       events_played: 0,
       wins: 0,
@@ -435,6 +441,7 @@ export function buildAllTimeVenueLeaderboard({
     cur.player_name = cur.player_name || r.player_name || 'Player';
     cur.career_points += pts;
     if (pts > cur.best_season_points) cur.best_season_points = pts;
+    cur.career_earnings += Number(r.earnings) || 0;
     if (r.league_id) cur.seasons_played.add(String(r.league_id));
     cur.events_played += evs;
     cur.wins += Number(r.wins) || 0;
@@ -442,6 +449,13 @@ export function buildAllTimeVenueLeaderboard({
     cur.final_tables += Number(r.final_tables) || 0;
     cur.knockouts += Number(r.knockouts) || 0;
     byPlayer.set(r.player_key, cur);
+  }
+
+  for (const [key, cur] of byPlayer.entries()) {
+    const hofPrize = prizeByKey.get(key) || 0;
+    if (cur.career_earnings === 0 && hofPrize > 0) {
+      cur.career_earnings = hofPrize;
+    }
   }
 
   const ranked = [...byPlayer.values()]

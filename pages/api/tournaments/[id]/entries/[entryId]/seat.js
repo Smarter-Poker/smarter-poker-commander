@@ -18,6 +18,7 @@ import { requireServiceRoleKey } from '../../../../../../src/lib/commander/servi
 import { seatHasChanged, matchEntrySnapshot, rejectChangedEntry } from '../../../../../../src/lib/commander/tournamentTicket';
 import { seatMovePatch } from '../../../../../../src/lib/commander/seatMovePatch';
 import { notifySeatTables } from '../../../../../../src/lib/commander/seatTableSync';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../../../src/lib/commander/serviceRequestReroute';
 
 let _supabase = null;
 function getSupabase() {
@@ -188,6 +189,21 @@ export default async function handler(req, res) {
       }
 
       if (!updated) return rejectChangedEntry(res);
+
+      if (fromTable != null) {
+        await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+          venueId: tournament.venue_id,
+          moves: [{
+            fromTableNumber: fromTable,
+            fromSeatNumber: fromSeat,
+            toTableNumber: tableNum,
+            toSeatNumber: seatNum,
+            playerId: entry.player_id || null,
+            playerName: entry.player_name || null,
+          }],
+          reason: 'tournament_seat_change',
+        });
+      }
 
       notifySeatTables({
         venueId: tournament.venue_id,

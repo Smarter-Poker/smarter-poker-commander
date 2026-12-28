@@ -1,5 +1,6 @@
+// @ts-check
 /**
- * Audit Retention Policy, Lawful-Erasure Tombstones & Daily Chain Witness (Round 4 — Item #9)
+ * Audit Retention Policy, Lawful-Erasure Tombstones & Daily Chain Witness (Round 4 - Item #9)
  *
  * Zero external services, zero hardcoded secrets:
  *  - Defines explicit AUDIT_RETENTION_POLICY (7-year retention, append-only DB
@@ -31,6 +32,8 @@ export const AUDIT_RETENTION_POLICY = Object.freeze({
 /**
  * Resolve the server HMAC signing secret from environment variables.
  * Never falls back to a hardcoded string or public key.
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string | null}
  */
 export function resolveWitnessSigningSecret(env = process.env) {
   const dedicated = typeof env?.COMMANDER_PIN_SESSION_SECRET === 'string'
@@ -43,7 +46,11 @@ export function resolveWitnessSigningSecret(env = process.env) {
   return jwtSecret || null;
 }
 
-/** True when an audit row is a lawful-erasure tombstone record. */
+/**
+ * True when an audit row is a lawful-erasure tombstone record.
+ * @param {Record<string, any> | null | undefined} row
+ * @returns {boolean}
+ */
 export function isLawfulErasureTombstone(row) {
   if (!row || typeof row !== 'object') return false;
   const action = String(row.action || '').trim().toLowerCase();
@@ -56,6 +63,7 @@ export function isLawfulErasureTombstone(row) {
 /**
  * Summarize lawful-erasure tombstones present in an audit log slice so
  * auditors can distinguish lawful PII redaction from chain tampering.
+ * @param {Array<Record<string, any>>} [auditRows]
  */
 export function summarizeErasureTombstones(auditRows = []) {
   const rows = Array.isArray(auditRows) ? auditRows : [];
@@ -85,11 +93,16 @@ export function summarizeErasureTombstones(auditRows = []) {
   };
 }
 
+/**
+ * @param {any} value
+ * @returns {any}
+ */
 function canonicalize(value) {
   if (value === null || value === undefined) return value;
   if (value instanceof Date) return value.toISOString();
   if (Array.isArray(value)) return value.map((v) => (v === undefined ? null : canonicalize(v)));
   if (typeof value === 'object') {
+    /** @type {Record<string, any>} */
     const out = {};
     for (const k of Object.keys(value).sort()) {
       if (value[k] === undefined) continue;
@@ -100,10 +113,17 @@ function canonicalize(value) {
   return value;
 }
 
+/**
+ * @param {unknown} str
+ * @returns {string}
+ */
 function sha256Hex(str) {
   return createHash('sha256').update(String(str), 'utf8').digest('hex');
 }
 
+/**
+ * @param {Record<string, any> | null | undefined} anchor
+ */
 function canonicalAnchor(anchor) {
   return {
     id: anchor?.id ?? null,
@@ -119,6 +139,8 @@ function canonicalAnchor(anchor) {
 
 /**
  * Deterministic binary SHA-256 Merkle tree root over an ordered array of hex leaf hashes.
+ * @param {Array<unknown>} [leafHashes]
+ * @returns {string}
  */
 export function computeMerkleRoot(leafHashes = []) {
   const leaves = Array.isArray(leafHashes) ? leafHashes.map(String) : [];
@@ -139,6 +161,8 @@ export function computeMerkleRoot(leafHashes = []) {
 /**
  * Compute deterministic SHA-256 Merkle root and sequential chain digest over
  * all daily `commander_audit_chain_anchors` rows for a venue.
+ * @param {number | string | null | undefined} venueId
+ * @param {Array<Record<string, any>>} [anchors]
  */
 export function computeAnchorChainDigest(venueId, anchors = []) {
   const numericVenueId = Number(venueId);
@@ -188,6 +212,13 @@ export function computeAnchorChainDigest(venueId, anchors = []) {
 /**
  * Build a cryptographically signed daily audit chain witness receipt.
  * Fails closed (throws WITNESS_SECRET_REQUIRED) when `signingSecret` is missing.
+ *
+ * @param {{
+ *   venueId?: number | string | null,
+ *   anchors?: Array<Record<string, any>>,
+ *   signingSecret?: string | null,
+ *   generatedAt?: string | null,
+ * }} [params]
  */
 export function buildAuditChainWitness({
   venueId,
@@ -197,7 +228,7 @@ export function buildAuditChainWitness({
 } = {}) {
   const secret = typeof signingSecret === 'string' ? signingSecret.trim() : '';
   if (!secret) {
-    const err = new Error('Audit Chain Witness Signing Secret Is Required');
+    const err = /** @type {Error & { code?: string }} */ (new Error('Audit Chain Witness Signing Secret Is Required'));
     err.code = 'WITNESS_SECRET_REQUIRED';
     throw err;
   }
@@ -237,6 +268,8 @@ export function buildAuditChainWitness({
  * Verify a signed audit chain witness receipt against `signingSecret`.
  * Detects any tampering with anchors, digests, metadata, retention policy,
  * or HMAC signature using constant-time comparison.
+ * @param {Record<string, any> | null | undefined} witness
+ * @param {string | null | undefined} signingSecret
  */
 export function verifyAuditChainWitness(witness, signingSecret) {
   const secret = typeof signingSecret === 'string' ? signingSecret.trim() : '';
@@ -265,6 +298,7 @@ export function verifyAuditChainWitness(witness, signingSecret) {
     return { valid: false, reason: 'Anchor Count Mismatch' };
   }
 
+  /** @type {Record<string, any>} */
   const core = { ...witness };
   delete core.payload_sha256;
   delete core.signature_algorithm;
@@ -301,6 +335,9 @@ export function verifyAuditChainWitness(witness, signingSecret) {
 /**
  * Page through all daily anchors in `commander_audit_chain_anchors` for a venue
  * (never exceeding PostgREST's 1,000-row single-read cap).
+ * @param {any} supabase
+ * @param {number | string} venueId
+ * @param {{ startDate?: string | null, endDate?: string | null, maxRows?: number }} [options]
  */
 export async function readVenueAuditAnchors(supabase, venueId, { startDate = null, endDate = null, maxRows = 5000 } = {}) {
   const numericVenueId = Number(venueId);

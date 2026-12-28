@@ -15,6 +15,7 @@ import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead'
 import { executeSeatMoves } from '../../../../src/lib/commander/executeSeatMoves';
 import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 import { maybeTriggerAutomatedTvTakeover } from '../../../../src/lib/commander/tvAutoTakeover';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../src/lib/commander/serviceRequestReroute';
 
 let _supabase = null;
 function getSupabase() {
@@ -219,6 +220,38 @@ export default async function handler(req, res) {
                 pre_break_status: null,
               })
       };
+
+      const entryById = new Map(activeEntries.map((e) => [String(e.id), e]));
+      if (moves.length > 0 || unseated.length > 0) {
+        await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+          venueId: tournament.venue_id,
+          moves: [
+            ...moves.map((m) => {
+              const srcEntry = entryById.get(String(m.entry_id));
+              return {
+                fromTableNumber: m.from_table ?? srcEntry?.table_number ?? null,
+                fromSeatNumber: m.from_seat ?? srcEntry?.seat_number ?? null,
+                toTableNumber: m.to_table,
+                toSeatNumber: m.to_seat,
+                playerId: srcEntry?.player_id || null,
+                playerName: m.player_name || srcEntry?.player_name || null,
+              };
+            }),
+            ...unseated.map((u) => {
+              const srcEntry = entryById.get(String(u.entry_id));
+              return {
+                fromTableNumber: srcEntry?.table_number ?? null,
+                fromSeatNumber: srcEntry?.seat_number ?? null,
+                toTableNumber: null,
+                toSeatNumber: null,
+                playerId: srcEntry?.player_id || null,
+                playerName: u.player_name || srcEntry?.player_name || null,
+              };
+            }),
+          ],
+          reason: 'tournament_final_table',
+        });
+      }
 
       notifySeatTables({
         venueId: tournament.venue_id,

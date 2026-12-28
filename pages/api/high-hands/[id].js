@@ -405,6 +405,31 @@ async function updateHighHand(req, res, id, terminalStaff) {
         amount: finalPrize,
         paidAt: nowIso,
       });
+      if (finalPrize > 0 && (!taxCtx.reportable || req.body?.enforce_1099_misc_gate === true)) {
+        const { evaluatePromoPayout1099Gate } = await import('../../../src/lib/commander/promo1099MiscAggregator');
+        const w9Gate = await evaluatePromoPayout1099Gate(getSupabase(), {
+          venueId: existing.venue_id,
+          memberId: member_id || null,
+          playerId: resolvedPlayerId || existing.player_id || null,
+          playerName: existing.player_name || 'Winner',
+          proposedAmountUsd: finalPrize,
+          rawTin: req.body?.w9_tin || req.body?.tin || null,
+          overrideReason: req.body?.w9_override_reason || null,
+          staffId: staff.id || null,
+          staffName: staff.display_name || staff.name || null,
+          staffRole: staff.role || null,
+          targetId: existing.id,
+        });
+        if (w9Gate.blocked) {
+          await idem.fail();
+          return res.status(w9Gate.status).json({
+            success: false,
+            code: w9Gate.code,
+            error: w9Gate.error,
+            summary: w9Gate.summary,
+          });
+        }
+      }
       const signedReceipt = createSignedReceiptVerification({
         kind: 'hh',
         id: existing.id,

@@ -21,6 +21,7 @@ import { seatMovePatch } from '../../../../src/lib/commander/seatMovePatch';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
 import { collectedPrizePool, bountyPortionPerEntry } from './payout';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../src/lib/commander/serviceRequestReroute';
 
 let _supabase = null;
 function getSupabase() {
@@ -476,15 +477,35 @@ export default async function handler(req, res) {
           (r) => r && (r.table_number == null || r.seat_number == null || r.status === 'registered' || r.status === 'bagged')
         );
         const limit = Math.min(unseatedRows.length, openChairs.length);
+        const reseededMoves = [];
         for (let idx = 0; idx < limit; idx += 1) {
           const row = unseatedRows[idx];
           const chair = openChairs[idx];
+          const prevTable = row.table_number ?? row.metadata?.bagged_table ?? null;
+          const prevSeat = row.seat_number ?? row.metadata?.bagged_seat ?? null;
           const { error: seatErr } = await sb
             .from('commander_tournament_entries')
             .update(seatMovePatch(row, { table: chair.table_number, seat: chair.seat_number }, { actor: staff.id, newChair: true }))
             .eq('id', row.id)
             .eq('tournament_id', day2Id);
-          if (!seatErr) reseededSeats += 1;
+          if (!seatErr) {
+            reseededSeats += 1;
+            if (prevTable != null) {
+              reseededMoves.push({
+                fromTableNumber: prevTable,
+                fromSeatNumber: prevSeat,
+                toTableNumber: chair.table_number,
+                toSeatNumber: chair.seat_number,
+              });
+            }
+          }
+        }
+        if (reseededMoves.length > 0) {
+          await rerouteOpenServiceRequestsOnSeatMove(sb, {
+            venueId: day2.venue_id,
+            moves: reseededMoves,
+            reason: 'flights_combined_into_day2',
+          });
         }
         if (reseededSeats > 0) {
           broadcastTableSync({

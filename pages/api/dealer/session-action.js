@@ -30,6 +30,7 @@ import {
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
 import { chipCountRefusal, overrideMarker } from '../../../src/lib/commander/chipCountRefusal';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 
 const MAX_CHIPS = 2000000000;
 const MAX_CHIP_CORRECTIONS = 20;
@@ -770,6 +771,19 @@ export default async function handler(req, res) {
                           seated_at: movedSeatedAt
                       }, { onConflict: 'venue_id,table_number,seat_number' }), 'dealer/session-action:commander_table_seats.upsert');
 
+                  await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+                      venueId: venueIdVal,
+                      moves: [{
+                          fromTableNumber: fromTableNum,
+                          fromSeatNumber: parseInt(seat_number, 10),
+                          toTableNumber: targetTableNum,
+                          toSeatNumber: targetSeatNum,
+                          memberId: session.member_id || null,
+                          playerName: session.player_name || null,
+                      }],
+                      reason: 'dealer_session_move',
+                  });
+
                   broadcastTableSync({ venueId: venueIdVal, tableNumber: targetTableNum, reason: 'session_move' });
                   if (fromTableNum !== targetTableNum) {
                       broadcastTableSync({ venueId: venueIdVal, tableNumber: fromTableNum, reason: 'session_move' });
@@ -924,6 +938,17 @@ export async function moveSeatOnlyPlayer(res, supabase, { venueId, fromTable, fr
       || Number(data.from_seat) !== Number(fromSeat) || Number(data.to_table) !== targetTableNum || Number(data.to_seat) !== targetSeatNum) {
     return res.status(503).json({ success: false, error: 'The Move Could Not Be Confirmed. Refresh The Table Before Trying Again' });
   }
+  await rerouteOpenServiceRequestsOnSeatMove(supabase, {
+    venueId,
+    moves: [{
+      fromTableNumber: fromTable,
+      fromSeatNumber: fromSeat,
+      toTableNumber: targetTableNum,
+      toSeatNumber: targetSeatNum,
+      playerName: data.player_name || null,
+    }],
+    reason: 'dealer_untimed_seat_move',
+  });
   broadcastTableSync({ venueId, tableNumber: targetTableNum, reason: 'seat_move' });
   if (fromTable !== targetTableNum) broadcastTableSync({ venueId, tableNumber: fromTable, reason: 'seat_move' });
   return res.status(200).json({ success: true, data });

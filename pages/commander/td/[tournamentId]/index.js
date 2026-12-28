@@ -62,6 +62,10 @@ const CombineFlightsModal = dynamic(
   () => import('../../../../src/components/commander/tournaments/CombineFlightsModal'),
   { ssr: false }
 );
+const ResumeDayModal = dynamic(
+  () => import('../../../../src/components/commander/td/ResumeDayModal'),
+  { ssr: false }
+);
 
 function computeLateRegRemainingMinutes(structure, currentIndex, remainingSeconds, lateRegLevels) {
   if (!Array.isArray(structure) || structure.length === 0) return 0;
@@ -296,6 +300,7 @@ export default function TDControlCenter() {
   // 'resume' -> bring the bagged field back and redraw seats
   const [multiDayAction, setMultiDayAction] = useState(null);
   const [multiDayBusy, setMultiDayBusy] = useState(false);
+  const [resumeDayOpen, setResumeDayOpen] = useState(false);
   const [combineFlightsOpen, setCombineFlightsOpen] = useState(false);
   const [pausedElapsedSeconds, setPausedElapsedSeconds] = useState(0);
   const [venueDefaultVoice, setVenueDefaultVoice] = useState('');
@@ -1658,15 +1663,19 @@ export default function TDControlCenter() {
         {tournament.is_multi_day && !['completed', 'cancelled'].includes(tournament.status) && (
           <div className="min-w-0">
             {stats.players_bagged > 0 ? (
-              <SatinButton variant="primary" onClick={() => setMultiDayAction('resume')}
-                className="w-full border border-[#1054AE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#1054AE]/20 transition-colors">
+              <SatinButton
+                variant="primary"
+                onClick={() => setResumeDayOpen(true)}
+                data-testid="td-open-resume-day-btn"
+                className="w-full min-h-[44px] border border-[#1054AE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#1054AE]/20 transition-colors"
+              >
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
                     <Play className="w-5 h-5 text-[#F2F7FF]" />
                   </div>
                   <div className="flex flex-col items-start">
                     <span className="text-white font-semibold text-base">
-                      Start Day {(tournament.current_day || 1) + 1}
+                      Start Next Day (Day {(tournament.current_day || 1) + 1})
                     </span>
                     <span className="text-[#BDD0E2] text-xs text-left">
                       {stats.players_bagged.toLocaleString()} Bagged Player{stats.players_bagged === 1 ? '' : 's'} Waiting, Fresh Random Seat Draw
@@ -2164,6 +2173,26 @@ export default function TDControlCenter() {
             venueId={floor?.tournament?.venue_id || null}
             onToast={setToast}
             onCombined={() => Promise.all([fetchFloor(), fetchTables()])}
+          />
+        )}
+
+        {resumeDayOpen && (
+          <ResumeDayModal
+            open={resumeDayOpen}
+            onClose={() => setResumeDayOpen(false)}
+            tournamentId={tournamentId}
+            tournament={floor?.tournament || null}
+            stats={floor?.stats || null}
+            tableSetup={tableSetup}
+            entries={floor?.entries || []}
+            onResumed={(data, ok) => {
+              setToast({
+                type: ok ? 'success' : 'error',
+                text: data?.message || (ok ? 'Day Resumed.' : 'Day Partially Started.'),
+              });
+              Promise.all([fetchFloor(), fetchTables()]);
+              broadcastChange('tournaments');
+            }}
           />
         )}
 

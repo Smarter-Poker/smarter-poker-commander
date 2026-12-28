@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { Loader2, DollarSign, Receipt, Download } from 'lucide-react';
+import { Loader2, DollarSign, Receipt, Download, ShieldCheck } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -67,6 +67,7 @@ export function CashierTransactionLogPanel({
   formatCurrency,
   onPreviewReceipt,
   onVoidTransaction,
+  onExportDisputePacket = null,
   onLoadMore,
   loadingMore = false,
 }) {
@@ -257,6 +258,19 @@ export function CashierTransactionLogPanel({
                   >
                     <Receipt className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                   </button>
+                  {typeof onExportDisputePacket === 'function' && (
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      aria-label="Export Dispute Packet"
+                      data-testid="cashier-row-export-dispute-btn"
+                      onClick={() => onExportDisputePacket(tx)}
+                      className="min-h-[44px] px-2.5 text-[10px] font-semibold flex items-center gap-1"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#0C55C0]" aria-hidden="true" />
+                      <span>Export Dispute Packet</span>
+                    </SatinButton>
+                  )}
                   {!isVoidTx && (
                     <button
                       type="button"

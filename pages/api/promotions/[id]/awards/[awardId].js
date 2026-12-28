@@ -13,6 +13,7 @@ import { recomputePromotionTotals } from '../../../../../src/lib/commander/promo
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { canDo } from '../../../../../src/lib/commander/promotionRoles';
 import { createSignedReceiptVerification } from '../../../../../src/lib/commander/receiptVerification';
+import { evaluatePromoPayout1099Gate } from '../../../../../src/lib/commander/promo1099MiscAggregator';
 import {
   beginPromoIdempotency,
   refuseIneligiblePromoPlayer,
@@ -233,6 +234,37 @@ async function updateAward(req, res, promotionId, awardId, staff) {
         paidAt: nowIso,
       });
       w2gReportable = Boolean(taxCtx.reportable);
+
+      if (shouldRecordCage && awardAmount > 0 && (!w2gReportable || body.enforce_1099_misc_gate === true)) {
+        const w9Gate = await evaluatePromoPayout1099Gate(getSupabase(), {
+          venueId: award.venue_id,
+          memberId: existingMeta.member_id || body.member_id || null,
+          playerId: resolvedPlayerId || award.player_id || null,
+          playerName: award.player_name || 'Winner',
+          proposedAmountUsd: awardAmount,
+          rawTin: body.w9_tin || body.tin || null,
+          overrideReason: body.w9_override_reason || null,
+          staffId: staff.id || null,
+          staffName: staff.display_name || staff.name || null,
+          staffRole: staff.role || null,
+          targetId: award.id,
+        });
+        if (w9Gate.blocked) {
+          await idem.fail();
+          return res.status(w9Gate.status).json({
+            success: false,
+            code: w9Gate.code,
+            error: w9Gate.error,
+            summary: w9Gate.summary,
+          });
+        }
+        if (w9Gate.override_applied) {
+          updates.metadata = {
+            ...updates.metadata,
+            w9_override_audit_sha256: w9Gate.audit_witness_digest,
+          };
+        }
+      }
 
       const signedReceipt = createSignedReceiptVerification({
         kind: 'award',

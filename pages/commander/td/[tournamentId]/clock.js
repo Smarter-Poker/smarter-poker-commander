@@ -24,7 +24,6 @@ import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync'
 import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, Coins, Clock, RotateCcw, Keyboard, Layers, CheckCircle2, TrendingUp, BookOpen, ShieldAlert, WifiOff, Bell, Gift, Shuffle, Archive, Radio } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
-import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { apiData, asArray, readJson } from '../../../../src/lib/commander/apiShape';
 import { isHardwareWedgeBurstActive } from '../../../../src/lib/commander/hardwareWedgeState';
@@ -716,9 +715,10 @@ export default function TDClock() {
   // ── Seat Change Cards ──
   // Shared template module: identical paper on every screen and at the floor
   // print station, dealer copy + player copy, from-seat and chip count included.
-  const printAutoBreakReceipts = (autoBreakResult) => {
+  const printAutoBreakReceipts = async (autoBreakResult) => {
     const receipts = autoBreakResult?.receipts || [];
     if (receipts.length === 0) return false;
+    const { printSeatChangeCards } = await import('../../../../src/lib/commander/receiptTemplates');
     const printed = printSeatChangeCards(receipts);
     if (!printed) {
       setToast({ type: 'error', text: 'Popup Blocked. Seat Change Cards Are Waiting At The Print Station.' });

@@ -37,11 +37,9 @@ const DisplayPreviewBackButton = dynamic(() => import('../../../../src/component
 const ClockQr = dynamic(() => import('../../../../src/components/commander/displays/WaitlistQr'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
-import { calculateICM, calculateChipChop } from '../../../../src/lib/commander/icm-utils';
 import { useCommanderSync, broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import useDisplayHeartbeat from '../../../../src/hooks/useDisplayHeartbeat';
 import { useSponsorAirtime } from '../../../../src/lib/commander/useSponsorAirtime';
-import { clockRehearsal } from '../../../../src/lib/commander/clockRehearsal';
 import useWakeLock from '../../../../src/hooks/useWakeLock';
 import { createClockPulse, clockBoundary } from '../../../../src/lib/commander/clockPulse';
 import useClientNow from '../../../../src/hooks/useClientNow';
@@ -64,12 +62,8 @@ import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiSha
 import { playSoundPack, playTone, playLevelEnd } from '../../../../src/lib/commander/soundEngine';
 import { isWithinTvQuietHours, isTvSecondaryAudioMuted, resolveTvVoicePolicy } from '../../../../src/lib/commander/tvAudio';
 import { useVenueBilingualMode } from '../../../../src/lib/commander/tvBilingual';
-import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 import { PA_PRIORITY } from '../../../../src/lib/commander/paQueueArbiter';
-import { precacheVoicePack } from '../../../../src/lib/commander/offlineAudioCache';
 import { isAudioAutoplayBlocked, onAudioAutoplayBlockedChange } from '../../../../src/lib/commander/paAudioEnhancer';
-import { playDynamicBlindAnnouncement } from '../../../../src/lib/commander/blindSpeechStitcher';
-import { findDueScheduledAnnouncements } from '../../../../src/lib/commander/paScheduler';
 import { getGameVariantLabel } from '../../../../src/components/commander/tournaments/tournamentTemplates';
 import {
   getActiveMixedGame,
@@ -79,24 +73,6 @@ import {
   summarizeMysteryBountyVault,
   estimateTournamentFinishTime,
 } from '../../../../src/lib/commander/tournamentAnalytics';
-import * as announcementVoicesLib from '../../../../src/lib/commander/announcementVoices';
-import {
-  DEFAULT_ANNOUNCER_VOICE,
-  ANNOUNCER_VOICE_EVENT,
-  AUDIO_LOCK_EVENT,
-  ANNOUNCEMENT_PLAYED_EVENT,
-  normalizeAnnouncerVoice,
-  getAnnouncerVoiceMeta,
-  getNextAnnouncerVoice,
-  getSelectedAnnouncerVoice,
-  hasSavedLocalAnnouncerVoice,
-  setSelectedAnnouncerVoice,
-  getAudioUnlockState,
-  getLastAnnouncementPlayedAt,
-  armRoomAudio,
-  preloadAnnouncerVoice,
-  previewAnnouncerVoice,
-} from '../../../../src/lib/commander/announcementVoices';
 import {
   loadDisplayPrefs,
   saveDisplayPrefs,
@@ -106,12 +82,129 @@ import {
 import { confirmedClock } from '../../../../src/lib/commander/clockScreenStatus';
 import { updateServerClockOffset } from '../../../../src/lib/commander/tvClockSync';
 import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../../src/lib/commander/tvOfflineCache';
-import { announceBlindLevelChange } from '../../../../src/lib/commander/offlineBlindAudio';
 import TvDisplayShell from '../../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../../src/lib/commander/tvScreen';
 import { isFullscreenActive, requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
 import { broadcastTvSignal } from '../../../../src/lib/commander/tvRealtime';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+
+const DEFAULT_ANNOUNCER_VOICE = 'gideon';
+const ANNOUNCER_VOICE_STORAGE_KEY = 'commander_announcer_voice';
+const ANNOUNCER_VOICE_EVENT = 'commander-announcer-voice-change';
+const AUDIO_LOCK_EVENT = 'commander-audio-lock-change';
+const ANNOUNCEMENT_PLAYED_EVENT = 'commander-announcement-played';
+const CLOCK_VOICE_META = Object.freeze([
+  Object.freeze({ id: 'gideon', label: 'Gideon' }),
+  Object.freeze({ id: 'helena', label: 'Helena' }),
+  Object.freeze({ id: 'fraser', label: 'Fraser' }),
+  Object.freeze({ id: 'mateo', label: 'Mateo' }),
+]);
+const CLOCK_VOICE_ID_SET = new Set(CLOCK_VOICE_META.map((v) => v.id));
+
+let _voicesModuleCache = null;
+const loadAnnouncementVoices = () =>
+  import('../../../../src/lib/commander/announcementVoices').then((mod) => {
+    _voicesModuleCache = mod;
+    return mod;
+  });
+
+const announceCustom = (...args) =>
+  import('../../../../src/lib/commander/paAnnouncer')
+    .then((mod) => mod.announceCustom(...args))
+    .catch(() => null);
+
+function normalizeAnnouncerVoice(voiceId) {
+  const clean = String(voiceId || '').trim().toLowerCase();
+  return CLOCK_VOICE_ID_SET.has(clean) ? clean : DEFAULT_ANNOUNCER_VOICE;
+}
+
+function getAnnouncerVoiceMeta(voiceId) {
+  const id = normalizeAnnouncerVoice(voiceId);
+  return CLOCK_VOICE_META.find((v) => v.id === id) || CLOCK_VOICE_META[0];
+}
+
+function getNextAnnouncerVoice(voiceId) {
+  const current = normalizeAnnouncerVoice(voiceId);
+  const idx = CLOCK_VOICE_META.findIndex((v) => v.id === current);
+  const next = CLOCK_VOICE_META[(idx + 1) % CLOCK_VOICE_META.length];
+  return next ? next.id : DEFAULT_ANNOUNCER_VOICE;
+}
+
+function getSelectedAnnouncerVoice(fallbackVoice = DEFAULT_ANNOUNCER_VOICE) {
+  if (typeof window === 'undefined') return normalizeAnnouncerVoice(fallbackVoice);
+  try {
+    const saved = window.localStorage?.getItem(ANNOUNCER_VOICE_STORAGE_KEY);
+    if (saved && CLOCK_VOICE_ID_SET.has(String(saved).trim().toLowerCase())) {
+      return normalizeAnnouncerVoice(saved);
+    }
+    return normalizeAnnouncerVoice(fallbackVoice);
+  } catch {
+    return normalizeAnnouncerVoice(fallbackVoice);
+  }
+}
+
+function hasSavedLocalAnnouncerVoice() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const saved = window.localStorage?.getItem(ANNOUNCER_VOICE_STORAGE_KEY);
+    return Boolean(saved && CLOCK_VOICE_ID_SET.has(String(saved).trim().toLowerCase()));
+  } catch {
+    return false;
+  }
+}
+
+function setSelectedAnnouncerVoice(voiceId) {
+  const next = normalizeAnnouncerVoice(voiceId);
+  if (typeof window === 'undefined') return next;
+  try {
+    window.localStorage?.setItem(ANNOUNCER_VOICE_STORAGE_KEY, next);
+    if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(ANNOUNCER_VOICE_EVENT, { detail: { voiceId: next } }));
+    }
+  } catch { /* ignore */ }
+  return next;
+}
+
+function getAudioUnlockState() {
+  if (typeof window !== 'undefined' && window.__COMMANDER_NATIVE_TV_KIOSK__ === true) {
+    return 'armed';
+  }
+  if (_voicesModuleCache && typeof _voicesModuleCache.getAudioUnlockState === 'function') {
+    return _voicesModuleCache.getAudioUnlockState();
+  }
+  if (typeof window !== 'undefined' && window.__commanderTvTelemetry?.audio_unlocked === true) {
+    return 'armed';
+  }
+  return 'unknown';
+}
+
+function getLastAnnouncementPlayedAt() {
+  if (_voicesModuleCache && typeof _voicesModuleCache.getLastAnnouncementPlayedAt === 'function') {
+    return _voicesModuleCache.getLastAnnouncementPlayedAt();
+  }
+  if (typeof window !== 'undefined' && window.__commanderTvTelemetry?.last_announcement_at) {
+    return window.__commanderTvTelemetry.last_announcement_at;
+  }
+  return null;
+}
+
+function armRoomAudio(voiceId) {
+  return loadAnnouncementVoices()
+    .then((mod) => mod.armRoomAudio?.(voiceId))
+    .catch(() => null);
+}
+
+function preloadAnnouncerVoice(voiceId) {
+  return loadAnnouncementVoices()
+    .then((mod) => mod.preloadAnnouncerVoice?.(voiceId))
+    .catch(() => null);
+}
+
+function previewAnnouncerVoice(voiceId) {
+  return loadAnnouncementVoices()
+    .then((mod) => mod.previewAnnouncerVoice?.(voiceId))
+    .catch(() => null);
+}
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -338,7 +431,7 @@ function cleanKnownVoice(raw) {
   const clean = raw.trim().toLowerCase();
   if (!clean || ['1', '0', 'true', 'false'].includes(clean)) return null;
   if (KNOWN_VOICE_IDS.has(clean)) return clean;
-  if (Array.isArray(announcementVoicesLib.ANNOUNCER_VOICES) && announcementVoicesLib.ANNOUNCER_VOICES.some(v => v?.id === clean)) {
+  if (Array.isArray(_voicesModuleCache?.ANNOUNCER_VOICES) && _voicesModuleCache.ANNOUNCER_VOICES.some(v => v?.id === clean)) {
     return clean;
   }
   return null;
@@ -363,8 +456,8 @@ function resolveEffectiveDisplayVoice({
   venueDefaultVoice,
   localVoice,
 }) {
-  if (typeof announcementVoicesLib.resolveEffectiveAnnouncerVoice === 'function') {
-    const routed = announcementVoicesLib.resolveEffectiveAnnouncerVoice({
+  if (typeof _voicesModuleCache?.resolveEffectiveAnnouncerVoice === 'function') {
+    const routed = _voicesModuleCache.resolveEffectiveAnnouncerVoice({
       overrideVoice,
       queryVoice: cleanKnownVoice(queryVoiceId) || cleanKnownVoice(queryVoice),
       zone: deviceConfig?.config?.wall_zone || deviceConfig?.config?.zone || null,
@@ -481,6 +574,20 @@ export default function ClockDisplay() {
   const [isPublicMode, setIsPublicMode] = useState(false);
   const [canDirectClock, setCanDirectClock] = useState(false);
   const [actionError, setActionError] = useState(null);
+  const [icmMath, setIcmMath] = useState(null);
+
+  useEffect(() => {
+    if (activeScreen !== SCREENS.ICM || icmMath) return;
+    let cancelled = false;
+    import('../../../../src/lib/commander/icm-utils')
+      .then((mod) => {
+        if (!cancelled) setIcmMath(mod);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeScreen, icmMath]);
 
   const resolvedVenueId = venueId || router.query.venue_id || router.query.venue || null;
   const roomBrand = useVenueDisplayBrand(resolvedVenueId);
@@ -640,11 +747,18 @@ export default function ClockDisplay() {
     });
     announcerVoiceRef.current = resolvedVoice;
     if (voiceEnabledRef.current) {
-      preloadAnnouncerVoice(resolvedVoice).catch(() => {});
+      Promise.all([
+        loadAnnouncementVoices(),
+        import('../../../../src/lib/commander/offlineAudioCache'),
+      ])
+        .then(([voicesMod, cacheMod]) => {
+          voicesMod.preloadAnnouncerVoice?.(resolvedVoice)?.catch?.(() => {});
+          const clipKeys = Object.keys(voicesMod.ANNOUNCEMENT_CLIPS || {});
+          const voiceUrls = clipKeys.map((k) => `/audio/announcements/${resolvedVoice}/${k}.mp3`);
+          return cacheMod.precacheVoicePack(resolvedVoice, voiceUrls);
+        })
+        .catch(() => {});
     }
-    const clipKeys = Object.keys(announcementVoicesLib.ANNOUNCEMENT_CLIPS || {});
-    const voiceUrls = clipKeys.map((k) => `/audio/announcements/${resolvedVoice}/${k}.mp3`);
-    Promise.resolve(precacheVoicePack(resolvedVoice, voiceUrls)).catch(() => {});
     if (typeof window !== 'undefined') {
       const unlockState = getAudioUnlockState();
       window.__commanderTvTelemetry = {
@@ -913,6 +1027,7 @@ export default function ClockDisplay() {
         appliedRead.current = readNumber;
         const event = apiData(result).tournament;
         const now = Date.now();
+        const { clockRehearsal } = await import('../../../../src/lib/commander/clockRehearsal');
         const preview = event && clockRehearsal(event, rehearsalScene, now);
         if (!preview) {
           setData(null);
@@ -1198,29 +1313,29 @@ export default function ClockDisplay() {
           const blindSpeech = bbVal > 0 ? ` Blinds Are Now ${sbVal} And ${bbVal}${anteVoice}.` : '';
           // Voice policy already applies the device volume.
           const effectivePaVolume = voicePolicy.volume ?? 1;
-          let dynamicPlayed = false;
-          try {
-            const dynamicRes = playDynamicBlindAnnouncement({
-              level: dispLevel,
-              smallBlind: sbVal,
-              bigBlind: bbVal,
-              ante: anteVal,
-              isBigBlindAnte: Boolean(bbVal > 0 && anteVal === bbVal),
-              voiceId: announcerVoiceRef.current,
-              locale: isSpanishLocale ? 'es' : 'en',
-              bilingual: bilingualEsRef.current,
-              chimePreset: playedChime ? 'none' : paChimePresetRef.current,
-              delayMs: playedChime ? 450 : 0,
-              eqPreset: paEqPresetRef.current,
-              volume: effectivePaVolume,
-            });
-            dynamicPlayed = Boolean(dynamicRes?.played);
-          } catch {
-            dynamicPlayed = false;
-          }
-          if (!dynamicPlayed) {
-            try {
-              const annRes = announceCustom(`Level ${dispLevel}.${blindSpeech}`, {
+          import('../../../../src/lib/commander/blindSpeechStitcher')
+            .then(({ playDynamicBlindAnnouncement }) =>
+              Promise.resolve(
+                playDynamicBlindAnnouncement({
+                  level: dispLevel,
+                  smallBlind: sbVal,
+                  bigBlind: bbVal,
+                  ante: anteVal,
+                  isBigBlindAnte: Boolean(bbVal > 0 && anteVal === bbVal),
+                  voiceId: announcerVoiceRef.current,
+                  locale: isSpanishLocale ? 'es' : 'en',
+                  bilingual: bilingualEsRef.current,
+                  chimePreset: playedChime ? 'none' : paChimePresetRef.current,
+                  delayMs: playedChime ? 450 : 0,
+                  eqPreset: paEqPresetRef.current,
+                  volume: effectivePaVolume,
+                })
+              )
+            )
+            .catch(() => ({ played: false }))
+            .then((dynamicRes) => {
+              if (dynamicRes?.played) return null;
+              return announceCustom(`Level ${dispLevel}.${blindSpeech}`, {
                 force: true,
                 playChime: false,
                 delayMs: playedChime ? 450 : 0,
@@ -1231,13 +1346,10 @@ export default function ClockDisplay() {
                 recordedOnly: true,
                 dedupeKey: `clock:${id}:level:${currentLevel}`,
               });
-              if (annRes && typeof annRes.catch === 'function') {
-                annRes.catch(() => { playLocalWebAudioBlindChimeFallback(); });
-              }
-            } catch {
+            })
+            .catch(() => {
               playLocalWebAudioBlindChimeFallback();
-            }
-          }
+            });
         }
       }
       if (breakKey && breakKey !== lastBreakAlertKeyRef.current) {
@@ -1485,28 +1597,34 @@ export default function ClockDisplay() {
     if (!isPrimaryPaTv) return undefined;
     const runSchedulerCheck = () => {
       if (!voiceEnabledRef.current || mutedRef.current) return;
-      const nowDate = new Date(Date.now() + serverOffsetRef.current);
-      const due = findDueScheduledAnnouncements(
-        paScheduledAnnouncements,
-        nowDate,
-        deviceConfig?.time_zone || null,
-        firedScheduledIdsRef.current
-      );
-      for (const item of asArray(due)) {
-        const key = item.fireKey || `${item.id || item.label}:${Math.floor(nowDate.getTime() / 60000)}`;
-        if (firedScheduledIdsRef.current.has(key)) continue;
-        firedScheduledIdsRef.current.add(key);
-        if (item?.message || item?.clip_key) {
-          announceCustom(item.message || item.label || 'Room Announcement', {
-            force: true,
-            preferClip: Boolean(item.clip_key),
-            ...(item.clip_key ? { clipKey: item.clip_key } : {}),
-            priority: PA_PRIORITY.PROMO,
-            voiceId: announcerVoiceRef.current,
-            dedupeKey: `pa_sched:${key}`,
-          });
-        }
-      }
+      if (!Array.isArray(paScheduledAnnouncements) || paScheduledAnnouncements.length === 0) return;
+      import('../../../../src/lib/commander/paScheduler')
+        .then(({ findDueScheduledAnnouncements }) => {
+          if (!voiceEnabledRef.current || mutedRef.current) return;
+          const nowDate = new Date(Date.now() + serverOffsetRef.current);
+          const due = findDueScheduledAnnouncements(
+            paScheduledAnnouncements,
+            nowDate,
+            deviceConfig?.time_zone || null,
+            firedScheduledIdsRef.current
+          );
+          for (const item of asArray(due)) {
+            const key = item.fireKey || `${item.id || item.label}:${Math.floor(nowDate.getTime() / 60000)}`;
+            if (firedScheduledIdsRef.current.has(key)) continue;
+            firedScheduledIdsRef.current.add(key);
+            if (item?.message || item?.clip_key) {
+              announceCustom(item.message || item.label || 'Room Announcement', {
+                force: true,
+                preferClip: Boolean(item.clip_key),
+                ...(item.clip_key ? { clipKey: item.clip_key } : {}),
+                priority: PA_PRIORITY.PROMO,
+                voiceId: announcerVoiceRef.current,
+                dedupeKey: `pa_sched:${key}`,
+              });
+            }
+          }
+        })
+        .catch(() => {});
     };
     runSchedulerCheck();
     const timer = setInterval(runSchedulerCheck, 20000);
@@ -2671,14 +2789,18 @@ export default function ClockDisplay() {
                   const next = !effectiveVoiceOn;
                   setVoiceOverride(next);
                   if (next && currentRow && currentVoicePolicy.allowed) {
-                    announceBlindLevelChange(currentRow, {
-                      voiceEnabled: true,
-                      muted: effectiveMuted,
-                      voiceId: effectiveAnnouncerVoice,
-                      volume: currentVoicePolicy.volume,
-                      recordedOnly: true,
-                      dedupeKey: `clock:${id}:toggle-voice:${currentLevelIdx}`,
-                    });
+                    import('../../../../src/lib/commander/offlineBlindAudio')
+                      .then(({ announceBlindLevelChange }) =>
+                        announceBlindLevelChange(currentRow, {
+                          voiceEnabled: true,
+                          muted: effectiveMuted,
+                          voiceId: effectiveAnnouncerVoice,
+                          volume: currentVoicePolicy.volume,
+                          recordedOnly: true,
+                          dedupeKey: `clock:${id}:toggle-voice:${currentLevelIdx}`,
+                        })
+                      )
+                      .catch(() => {});
                   }
                 }}
                 showVoiceToggle={true}
@@ -3314,8 +3436,8 @@ export default function ClockDisplay() {
                 {(() => {
                   const stacks = editableStacks.map(p => p.chips).filter(c => c > 0);
                   const activePrizes = prizeAmounts.slice(0, stacks.length);
-                  const icm = stacks.length > 1 ? calculateICM(stacks, activePrizes) : [];
-                  const chipChop = stacks.length > 1 ? calculateChipChop(stacks, activePrizes) : [];
+                  const icm = stacks.length > 1 && icmMath?.calculateICM ? icmMath.calculateICM(stacks, activePrizes) : [];
+                  const chipChop = stacks.length > 1 && icmMath?.calculateChipChop ? icmMath.calculateChipChop(stacks, activePrizes) : [];
                   let icmIdx = 0;
 
                   return editableStacks.map((player, i) => {

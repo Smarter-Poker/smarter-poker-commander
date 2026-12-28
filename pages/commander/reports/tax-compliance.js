@@ -47,6 +47,10 @@ const PaperlessW2gFirePanel = dynamic(
   () => import('../../../src/components/commander/tax/PaperlessW2gFirePanel'),
   { ssr: false }
 );
+const Promo1099MiscPanel = dynamic(
+  () => import('../../../src/components/commander/tax/Promo1099MiscPanel'),
+  { ssr: false }
+);
 
 const EVENT_TYPE_OPTIONS = [
   { value: 'tournament_win', label: 'Tournament Win' },
@@ -125,6 +129,7 @@ export default function TaxCompliance() {
 
   const [events, setEvents] = useState([]);
   const [ytdPlayers, setYtdPlayers] = useState([]);
+  const [promo1099Misc, setPromo1099Misc] = useState(null);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -241,6 +246,7 @@ export default function TaxCompliance() {
         setEvents([]);
         setSummary(null);
         setYtdPlayers([]);
+        setPromo1099Misc(null);
         setLoadError(apiError(res, json, 'Taxable Events'));
         return;
       }
@@ -251,6 +257,7 @@ export default function TaxCompliance() {
       setEvents(list);
       setSummary(asObject(payload.summary));
       setYtdPlayers(asArray(payload.ytd_by_player));
+      setPromo1099Misc(payload.promo_1099_misc ? asObject(payload.promo_1099_misc) : null);
 
       // L-01: Seed payer info strictly from server API response (never cache plaintext EIN in localStorage)
       try { localStorage.removeItem(`commander_payer_ein_${staff.venue_id}`); } catch { /* ignore */ }
@@ -1377,6 +1384,16 @@ export default function TaxCompliance() {
             payerEin={payerEin}
             payerAddress={payerAddress}
             onRefresh={() => fetchEvents()}
+            onToast={setToast}
+          />
+
+          <Promo1099MiscPanel
+            venueId={staff?.venue_id}
+            year={year || currentYear}
+            report={promo1099Misc}
+            payerName={payerName}
+            payerEin={payerEin}
+            search={search}
             onToast={setToast}
           />
 

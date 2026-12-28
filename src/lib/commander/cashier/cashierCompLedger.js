@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Comps spent at the cashier, on the comp ledger (2026-12-23).
  *
@@ -16,14 +17,31 @@ const MEMBER_TAG_PARSE_RE = /\[MEMBER:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 // The Comps page's own name for chips given on comps.
 const COMP_CATEGORY = 'free_chips';
 
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
 const cents = (value) => {
   const n = Number(value);
   return Number.isFinite(n) ? Math.round((n + Number.EPSILON) * 100) / 100 : 0;
 };
-const refusal = (status, code, error) => ({ ok: false, status, body: { success: false, code, error } });
 
-/** One keyed ledger call. The key makes asking a second time after a lost answer safe. */
+/**
+ * @param {number} status
+ * @param {string} code
+ * @param {string} error
+ * @returns {{ ok: false, status: number, body: { success: false, code: string, error: string } }}
+ */
+const refusal = (status, code, error) => ({ ok: /** @type {const} */ (false), status, body: { success: /** @type {const} */ (false), code, error } });
+
+/**
+ * One keyed ledger call. The key makes asking a second time after a lost answer safe.
+ * @param {any} supabase
+ * @param {Record<string, any>} args
+ * @returns {Promise<{ data?: any, error?: any }>}
+ */
 async function compLedger(supabase, args) {
+  /** @type {any} */
   let result = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
@@ -41,6 +59,9 @@ async function compLedger(supabase, args) {
 /**
  * Takes `amount` off the member's comps for the cash row `txId`, before that row
  * is written. The key is the row's id, so a later try (a new row) pays again.
+ *
+ * @param {any} supabase
+ * @param {{ venueId: number | string, memberId: string | null | undefined, amount: number | string, txId: string, actor?: Record<string, any> | null }} params
  */
 export async function redeemMemberComp(supabase, { venueId, memberId, amount, txId, actor }) {
   const value = cents(amount);
@@ -69,12 +90,17 @@ export async function redeemMemberComp(supabase, { venueId, memberId, amount, tx
     return refusal(503, 'COMP_LEDGER_UNAVAILABLE', 'Could Not Redeem The Comps, Try Again');
   }
   return {
-    ok: true, deductedAmount: value, logId: data.transaction.id, memberId, txId,
+    ok: /** @type {const} */ (true), deductedAmount: value, logId: data.transaction.id, memberId, txId,
     newBalance: cents(data.member?.comp_balance),
   };
 }
 
-/** The paired entry of one redemption. However often it runs, it lands once. */
+/**
+ * The paired entry of one redemption. However often it runs, it lands once.
+ * @param {any} supabase
+ * @param {{ venueId: number | string, memberId: string, amount: number, logId: string, actor?: Record<string, any> | null, reason: string }} params
+ * @returns {Promise<{ ok: true, memberId: string, restoredAmount: number, newBalance: number } | { ok: false, error: any }>}
+ */
 async function returnRedemption(supabase, { venueId, memberId, amount, logId, actor, reason }) {
   const { data, error } = await compLedger(supabase, {
     p_member_id: memberId,
@@ -93,17 +119,23 @@ async function returnRedemption(supabase, { venueId, memberId, amount, logId, ac
     p_notes: `VOID-REF:${logId} | ${reason}`,
     p_idempotency_key: `void:${logId}`,
   });
-  return error ? { ok: false, error } : { ok: true, memberId, restoredAmount: amount, newBalance: cents(data.member?.comp_balance) };
+  return error
+    ? { ok: /** @type {const} */ (false), error }
+    : { ok: /** @type {const} */ (true), memberId, restoredAmount: amount, newBalance: cents(data.member?.comp_balance) };
 }
 
-/** The cash row was not written after all: its redemption goes back. */
+/**
+ * The cash row was not written after all: its redemption goes back.
+ * @param {any} supabase
+ * @param {{ venueId: number | string, redemption?: Record<string, any> | null, actor?: Record<string, any> | null }} params
+ */
 export async function undoCompRedemption(supabase, { venueId, redemption, actor }) {
   if (!redemption?.logId) return;
   const result = await returnRedemption(supabase, {
     venueId, memberId: redemption.memberId, amount: redemption.deductedAmount, logId: redemption.logId, actor,
     reason: 'Cashier Transaction Was Not Recorded',
   });
-  if (result.ok) return;
+  if (result.ok === true) return;
   await recordFinancialRollbackFailure(supabase, {
     route: 'cashier', action: 'cashier_comp_rollback_failed', venueId, staffId: actor?.id || null,
     actorName: actor?.display_name || null, memberId: redemption.memberId, amount: redemption.deductedAmount,
@@ -116,6 +148,11 @@ export async function undoCompRedemption(supabase, { venueId, redemption, actor 
  * `{ ok, memberId, newBalance }`. Runs BEFORE the row is marked void, so a
  * return that fails stops the void instead of being reported as a success, and
  * a second try repeats it without crediting twice.
+ *
+ * @param {any} supabase
+ * @param {Record<string, any> | null | undefined} row
+ * @param {{ actor?: Record<string, any> | null, reason: string }} params
+ * @returns {Promise<{ ok: true, memberId: string, restoredAmount: number, newBalance: number } | { ok: false, error: any } | null>}
  */
 async function restoreCompForVoid(supabase, row, { actor, reason }) {
   if (!row || (row.type !== 'buy_in' && row.type !== 'add_on')) return null;
@@ -132,7 +169,7 @@ async function restoreCompForVoid(supabase, row, { actor, reason }) {
     .select('id, member_id, amount')
     .eq('idempotency_key', `cashier_comp:${row.id}`)
     .maybeSingle();
-  if (lookupErr) return { ok: false, error: lookupErr };
+  if (lookupErr) return { ok: /** @type {const} */ (false), error: lookupErr };
   if (redeemed) {
     return returnRedemption(supabase, {
       venueId: row.venue_id, memberId: redeemed.member_id, amount: Math.abs(cents(redeemed.amount)), logId: redeemed.id, actor, reason,
@@ -159,16 +196,21 @@ async function restoreCompForVoid(supabase, row, { actor, reason }) {
     p_notes: `Cashier Transaction ${row.id} | ${reason}`,
     p_idempotency_key: `void:cashier_comp:${row.id}`,
   });
-  return error ? { ok: false, error } : { ok: true, memberId, restoredAmount: amount, newBalance: cents(data.member?.comp_balance) };
+  return error
+    ? { ok: /** @type {const} */ (false), error }
+    : { ok: /** @type {const} */ (true), memberId, restoredAmount: amount, newBalance: cents(data.member?.comp_balance) };
 }
 
 /**
  * Voids any other cage row. The comps go back first, under their own key: if
  * they cannot, nothing is voided and the cashier is told so.
+ *
+ * @param {any} supabase
+ * @param {{ row: Record<string, any>, actor: Record<string, any>, reason: string }} params
  */
 export async function voidLedgerRow(supabase, { row, actor, reason }) {
   const comp = await restoreCompForVoid(supabase, row, { actor, reason });
-  if (comp && !comp.ok) {
+  if (comp && comp.ok === false) {
     console.error('[cashier] comp return failed, void stopped:', comp.error?.message || comp.error);
     return refusal(503, 'COMP_RESTORE_FAILED', 'The Comps Could Not Be Returned. The Transaction Was Not Voided, Try Again');
   }
@@ -184,19 +226,28 @@ export async function voidLedgerRow(supabase, { row, actor, reason }) {
   if (error) throw error;
   if (!data) return refusal(409, 'ALREADY_VOIDED', 'Transaction Already Voided');
   return {
-    ok: true,
+    ok: /** @type {const} */ (true),
     transaction: data,
-    extras: comp ? { comp_restored_member_id: comp.memberId, comp_restored_balance: comp.newBalance } : {},
+    extras: comp && comp.ok === true
+      ? { comp_restored_member_id: comp.memberId, comp_restored_balance: comp.newBalance }
+      : {},
   };
 }
 
-/** The cash row of a tournament rebuy or add-on. */
+/**
+ * The cash row of a tournament rebuy or add-on.
+ * @param {Record<string, any> | null | undefined} row
+ * @returns {boolean}
+ */
 export const isTournamentCharge = (row) => row?.type === 'buy_in' && Boolean(row.tournament_id)
   && /^Tournament (Rebuy|Add-?on):/i.test(noteBody(row.notes));
 
 /**
  * Voids a rebuy or an add-on: the money, and the seat, the chips and the finishing
  * place that came with it, in one transaction or not at all (2026-12-24).
+ *
+ * @param {any} supabase
+ * @param {{ row: Record<string, any>, actor: Record<string, any>, reason: string }} params
  */
 export async function voidTournamentCharge(supabase, { row, actor, reason }) {
   const { data, error } = await supabase.rpc('commander_void_tournament_charge', { p_venue: row.venue_id, p_tx: row.id, p_actor: actor.id, p_reason: reason });
@@ -216,13 +267,20 @@ export async function voidTournamentCharge(supabase, { row, actor, reason }) {
   };
 }
 
-/** A Time Billing payment row (payment.js claims its key as tb_pay:...). */
+/**
+ * A Time Billing payment row (payment.js claims its key as tb_pay:...).
+ * @param {Record<string, any> | null | undefined} row
+ * @returns {boolean}
+ */
 export const isSessionPayment = (row) => row?.type === 'time_purchase' && Boolean(row.session_id)
   && String(row.idempotency_key || '').startsWith('tb_pay:');
 
 /**
  * Voids a Time Billing payment: the row, the amount on the session, and the
  * comps or prepaid minutes it took, all in one transaction or not at all.
+ *
+ * @param {any} supabase
+ * @param {{ row: Record<string, any>, actor: Record<string, any>, reason: string }} params
  */
 export async function voidSessionPayment(supabase, { row, actor, reason }) {
   const { data, error } = await supabase.rpc('commander_void_session_payment', {

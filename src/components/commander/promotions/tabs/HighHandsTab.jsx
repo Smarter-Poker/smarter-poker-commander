@@ -4,7 +4,8 @@
  * page keeps the state and the handlers and passes them in `ctx`; nothing in
  * the tab's behaviour changed.
  */
-import { Award, Camera, Loader2, Printer, Trophy, CheckCircle, DollarSign } from 'lucide-react';
+import { Award, Camera, Loader2, Printer, Trophy, CheckCircle, DollarSign, Video } from 'lucide-react';
+import { buildNvrClipJumpUrl } from '../../../../lib/commander/surveillanceBookmark';
 import LoadError from '../../shared/LoadError';
 import { SatinButton } from '../../shared/Satin';
 import HighHandDisplay from '../HighHandDisplay';
@@ -15,9 +16,17 @@ import { makeIdempotencyKey, printPromoPayoutSlip } from '../../../../lib/comman
 import { reasonFor } from '../../../../lib/commander/promotionRoles';
 import { extractError, formatHandRankLabel } from './promotionsShared';
 
-function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, busy = false, canPay = true, canVerify = true }) {
+function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, nvrCameraMap, renderPromoCameraLink, busy = false, canPay = true, canVerify = true }) {
   const rankLabel = formatHandRankLabel(highHand.hand_rank);
   const description = highHand.hand_description || highHand.notes || rankLabel;
+  const eventUtc = highHand.paid_at || highHand.verified_at || highHand.created_at || null;
+  const fallbackClipUrl = !renderPromoCameraLink && eventUtc && highHand.table_number
+    ? buildNvrClipJumpUrl(nvrCameraMap || {}, {
+        tableNumber: highHand.table_number,
+        eventUtc,
+        preRollSeconds: 30,
+      })
+    : null;
 
   return (
     <div className="cmd-panel p-4">
@@ -141,6 +150,20 @@ function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, busy = false,
             Felt Proof
           </SatinButton>
         )}
+        {renderPromoCameraLink
+          ? renderPromoCameraLink(highHand, 'high-hand-nvr-camera-link')
+          : fallbackClipUrl && (
+              <a
+                href={fallbackClipUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="high-hand-nvr-camera-link"
+                className="min-h-[44px] px-3 py-2 rounded-lg bg-[#102238] border border-[#0C55C0] hover:bg-[#1054AE]/25 text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5"
+              >
+                <Video className="w-3.5 h-3.5" aria-hidden="true" />
+                Open Camera (T-30s)
+              </a>
+            )}
       </div>
     </div>
   );
@@ -150,7 +173,7 @@ export default function HighHandsTab({ ctx }) {
   const {
     canPayHighHand, canPayPromotions, canVerifyHighHand = true, currentHighHand, fetchHighHands,
     handlePayHighHand, handleVerifyHighHand, highHandBusyId, highHandPromo, highHands, highHandsError,
-    loading, onPreviewPhoto, setShowHighHandModal, setToast, venueId,
+    loading, nvrCameraMap, onPreviewPhoto, renderPromoCameraLink, setShowHighHandModal, setToast, venueId,
   } = ctx;
   const resolvedCanPayHighHand = canPayHighHand !== undefined ? canPayHighHand : canPayPromotions;
   // Pass pre-formatted rank labels into shared HighHandDisplay so 7-digit evaluator scores
@@ -243,6 +266,8 @@ export default function HighHandsTab({ ctx }) {
                 onVerify={handleVerifyHighHand}
                 onPay={handlePayHighHand}
                 onPreviewPhoto={onPreviewPhoto}
+                nvrCameraMap={nvrCameraMap}
+                renderPromoCameraLink={renderPromoCameraLink}
                 canPay={resolvedCanPayHighHand}
                 canVerify={canVerifyHighHand}
                 busy={highHandBusyId === hh.id}
