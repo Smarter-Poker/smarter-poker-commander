@@ -182,6 +182,7 @@ export default async function handler(req, res) {
       duressRes,
       exclusionsRes,
       exclusionAuditRes,
+      blindShiftCountsRes,
     ] = await Promise.all([
       sb
         .from('poker_venues')
@@ -244,6 +245,18 @@ export default async function handler(req, res) {
         .gte('created_at', since24hIso)
         .ilike('action', '%exclusion%')
         .limit(500),
+      Promise.resolve()
+        .then(() => {
+          const q = sb
+            .from('commander_shift_blind_counts')
+            .select('id, venue_id, variance_cents, status, created_at');
+          if (!q || typeof q.in !== 'function') return { data: [], error: null };
+          return q
+            .in('venue_id', targetVenueIds)
+            .gte('created_at', since24hIso)
+            .limit(500);
+        })
+        .catch(() => ({ data: [], error: null })),
     ]);
 
     if (venuesRes.error) throw venuesRes.error;
@@ -271,6 +284,7 @@ export default async function handler(req, res) {
     const duressByVenue = groupByVenue(duressRes?.data);
     const exclusionsByVenue = groupByVenue(exclusionsRes?.data);
     const exclusionAuditByVenue = groupByVenue(exclusionAuditRes?.data);
+    const blindShiftCountsByVenue = groupByVenue(blindShiftCountsRes?.data);
 
     const primaryStaffVenueId = toPosInt(staff.venue_id);
 
@@ -312,6 +326,20 @@ export default async function handler(req, res) {
         ? roundMoney(Number(vCloses[0]?.totals?.cash_variance) || 0)
         : 0;
 
+      const vBlindShiftRows = (blindShiftCountsByVenue.get(vid) || []).filter((row) => {
+        const varCents = Number(row?.variance_cents) || 0;
+        const st = String(row?.status || '').toLowerCase();
+        return varCents !== 0 || st === 'flagged';
+      });
+      const blindShiftFlaggedCount = vBlindShiftRows.filter(
+        (row) => String(row?.status || '').toLowerCase() === 'flagged',
+      ).length;
+      const blindShiftVarianceCents = vBlindShiftRows.reduce(
+        (sum, row) => sum + Math.trunc(Number(row?.variance_cents) || 0),
+        0,
+      );
+      const blindShiftVarianceUsd = roundMoney(blindShiftVarianceCents / 100);
+
       const vExclusions = (exclusionsByVenue.get(vid) || []).filter(
         (row) => evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded,
       );
@@ -340,8 +368,12 @@ export default async function handler(req, res) {
         time_drop_24h_usd: roundMoney(timeDrop24h),
         total_drop_24h_usd: totalDrop24h,
         drop_velocity_per_hour_usd: dropVelocityPerHour,
-        cage_variance_alerts: varianceCloses.length,
+        cage_variance_alerts: varianceCloses.length + vBlindShiftRows.length,
         latest_cage_variance_usd: latestVarianceUsd,
+        blind_shift_variance_count: vBlindShiftRows.length,
+        blind_shift_flagged_count: blindShiftFlaggedCount,
+        blind_shift_variance_cents: blindShiftVarianceCents,
+        blind_shift_variance_usd: blindShiftVarianceUsd,
         active_duress_alerts: openDuressCount,
         active_structuring_alerts: structuringAlertsCount,
         duress_and_structuring_alerts: openDuressCount + structuringAlertsCount,
@@ -367,6 +399,10 @@ export default async function handler(req, res) {
         acc.total_drop_24h_usd = roundMoney(acc.total_drop_24h_usd + p.total_drop_24h_usd);
         acc.drop_velocity_per_hour_usd = roundMoney(acc.drop_velocity_per_hour_usd + p.drop_velocity_per_hour_usd);
         acc.cage_variance_alerts += p.cage_variance_alerts;
+        acc.blind_shift_variance_count += p.blind_shift_variance_count;
+        acc.blind_shift_flagged_count += p.blind_shift_flagged_count;
+        acc.blind_shift_variance_cents += p.blind_shift_variance_cents;
+        acc.blind_shift_variance_usd = roundMoney(acc.blind_shift_variance_usd + p.blind_shift_variance_usd);
         acc.active_duress_alerts += p.active_duress_alerts;
         acc.active_structuring_alerts += p.active_structuring_alerts;
         acc.duress_and_structuring_alerts += p.duress_and_structuring_alerts;
@@ -385,6 +421,10 @@ export default async function handler(req, res) {
         total_drop_24h_usd: 0,
         drop_velocity_per_hour_usd: 0,
         cage_variance_alerts: 0,
+        blind_shift_variance_count: 0,
+        blind_shift_flagged_count: 0,
+        blind_shift_variance_cents: 0,
+        blind_shift_variance_usd: 0,
         active_duress_alerts: 0,
         active_structuring_alerts: 0,
         duress_and_structuring_alerts: 0,

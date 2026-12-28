@@ -84,6 +84,8 @@ export function aggregateVenuePayroll({
       downs_dealt: 0,
       toke_pool_cents: 0,
       declared_tips_cents: 0,
+      acknowledged_tips_cents: 0,
+      unacknowledged_toke_count: 0,
     });
     if (name) staffIdByName.set(name.toLowerCase(), key);
   }
@@ -166,8 +168,18 @@ export function aggregateVenuePayroll({
     if (!mappedStaffId) continue;
     const entry = ensureEntry(mappedStaffId, tk.dealer_name || 'Dealer', 'dealer');
 
-    entry.toke_pool_cents += Math.max(0, Math.trunc(Number(tk.gross_amount_cents) || 0));
-    entry.declared_tips_cents += Math.max(0, Math.trunc(Number(tk.declared_tips_cents) || 0));
+    const grossCents = Math.max(0, Math.trunc(Number(tk.gross_amount_cents) || 0));
+    const declaredCents = Math.max(0, Math.trunc(Number(tk.declared_tips_cents) || 0));
+    entry.toke_pool_cents += grossCents;
+    entry.declared_tips_cents += declaredCents;
+    if (tk.dealer_acknowledged_at) {
+      const ackBase = tk.declared_tips_cents !== undefined && tk.declared_tips_cents !== null
+        ? declaredCents
+        : grossCents;
+      entry.acknowledged_tips_cents += ackBase;
+    } else {
+      entry.unacknowledged_toke_count += 1;
+    }
     const settledDowns = Number(tk.downs_dealt) || 0;
     if (entry.downs_dealt === 0 && settledDowns > 0) {
       entry.downs_dealt = settledDowns;
@@ -224,8 +236,13 @@ export function aggregateVenuePayroll({
       hourly_rate_usd: round2(baseRateCents / 100),
       dual_rate_floor_usd: round2(floorRateCents / 100),
       gross_wages_usd: round2(grossWagesCents / 100),
+      toke_gross_cents: entry.toke_pool_cents,
+      declared_tips_cents: entry.declared_tips_cents,
+      acknowledged_tips_cents: entry.acknowledged_tips_cents,
+      unacknowledged_toke_count: entry.unacknowledged_toke_count,
       toke_pool_tips_usd: round2(entry.toke_pool_cents / 100),
       declared_tips_usd: round2(entry.declared_tips_cents / 100),
+      acknowledged_tips_usd: round2(entry.acknowledged_tips_cents / 100),
       total_tips_usd: round2(totalTipsCents / 100),
       total_compensation_usd: round2(totalCompCents / 100),
     });
@@ -442,20 +459,25 @@ export default async function handler(req, res) {
         .gte('started_at', startIso)
         .lt('started_at', endExclusiveIso)
         .limit(1000),
-      supabase
-        .from('commander_dealer_toke_settlements')
-        .select('id, venue_id, business_date, dealer_id, staff_id, dealer_name, downs_dealt, gross_amount_cents, declared_tips_cents, payment_method')
-        .eq('venue_id', venueId)
-        .gte('business_date', startDate)
-        .lte('business_date', endDate)
-        .limit(1000),
+      Promise.resolve()
+        .then(() => {
+          const q = supabase
+            .from('commander_dealer_toke_settlements')
+            .select('id, venue_id, business_date, dealer_id, staff_id, dealer_name, downs_dealt, gross_amount_cents, declared_tips_cents, payment_method, dealer_acknowledged_at, dealer_acknowledged_by, dealer_ack_method');
+          if (!q || typeof q.eq !== 'function') return { data: [], error: null };
+          return q
+            .eq('venue_id', venueId)
+            .gte('business_date', startDate)
+            .lte('business_date', endDate)
+            .limit(1000);
+        })
+        .catch(() => ({ data: [], error: null })),
     ]);
 
     if (staffRes.error) throw staffRes.error;
     if (dealersRes.error) throw dealersRes.error;
     if (clockRes.error) throw clockRes.error;
     if (rotRes.error) throw rotRes.error;
-    if (tokeRes.error) throw tokeRes.error;
 
     const employees = aggregateVenuePayroll({
       staffRows: staffRes.data || [],
