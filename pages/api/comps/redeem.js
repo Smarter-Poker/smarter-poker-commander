@@ -15,6 +15,10 @@ import { checkActiveFinancialHold, enforceFinancialHoldGate } from '../../../src
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 import { canDo, denyUnless } from '../../../src/lib/commander/promotionRoles';
 import { checkDeviceCredential, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
+import {
+  dispatchWalletPassLiveNotifications,
+  loadWalletRegistrationsForPush,
+} from '../../../src/lib/commander/walletLivePush';
 
 export const MAX_REDEEM_AMOUNT = 10000;
 
@@ -333,6 +337,27 @@ async function redeemComps(req, res) {
         })
         : null;
 
+      if (!isReplayed) {
+        try {
+          const walletTarget = await loadWalletRegistrationsForPush(getSupabase(), {
+            venueId: member.venue_id,
+            member: {
+              ...member,
+              comp_balance: newBalance,
+              time_balance_minutes: newTimeBalance,
+            },
+          });
+          if (walletTarget.member) {
+            await dispatchWalletPassLiveNotifications({
+              registrations: walletTarget.registrations,
+              member: walletTarget.member,
+              venueId: member.venue_id,
+              reason: 'comp_balance_updated',
+            });
+          }
+        } catch (_walletErr) { /* non-blocking wallet pass push */ }
+      }
+
       return res.status(200).json({
         success: true,
         data: {
@@ -486,6 +511,27 @@ async function redeemComps(req, res) {
       .eq('player_id', player_id)
       .maybeSingle();
     if (balanceErr) console.error('[comps/redeem] balance lookup failed:', balanceErr.message || balanceErr);
+
+    try {
+      const walletTarget = await loadWalletRegistrationsForPush(getSupabase(), {
+        venueId: venue_id,
+        member: linkedMember?.id
+          ? {
+              ...linkedMember,
+              ...(balance?.current_balance !== undefined ? { comp_balance: balance.current_balance } : {}),
+            }
+          : null,
+        playerId: player_id,
+      });
+      if (walletTarget.member) {
+        await dispatchWalletPassLiveNotifications({
+          registrations: walletTarget.registrations,
+          member: walletTarget.member,
+          venueId: venue_id,
+          reason: 'comp_balance_updated',
+        });
+      }
+    } catch (_walletErr) { /* non-blocking wallet pass push */ }
 
     return res.status(200).json({
       success: true,

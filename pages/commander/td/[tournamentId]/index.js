@@ -58,6 +58,10 @@ const TdMediaFeedComposerPanel = dynamic(
   () => import('../../../../src/components/commander/td/TdMediaFeedComposerPanel'),
   { ssr: false }
 );
+const CombineFlightsModal = dynamic(
+  () => import('../../../../src/components/commander/tournaments/CombineFlightsModal'),
+  { ssr: false }
+);
 
 function computeLateRegRemainingMinutes(structure, currentIndex, remainingSeconds, lateRegLevels) {
   if (!Array.isArray(structure) || structure.length === 0) return 0;
@@ -292,6 +296,7 @@ export default function TDControlCenter() {
   // 'resume' -> bring the bagged field back and redraw seats
   const [multiDayAction, setMultiDayAction] = useState(null);
   const [multiDayBusy, setMultiDayBusy] = useState(false);
+  const [combineFlightsOpen, setCombineFlightsOpen] = useState(false);
   const [pausedElapsedSeconds, setPausedElapsedSeconds] = useState(0);
   const [venueDefaultVoice, setVenueDefaultVoice] = useState('');
   const undoToastTimerRef = useRef(null);
@@ -1609,6 +1614,13 @@ export default function TDControlCenter() {
           <SatinButton onClick={() => navigateTo('chips')}><Coins size={18}/>Chip Counts</SatinButton>
           <SatinButton onClick={() => navigateTo('color-up')}><Layers size={18}/>Color Up</SatinButton>
           <SatinButton onClick={() => navigateTo('dealers')}><ArrowRightLeft size={18}/>Dealer Rotation</SatinButton>
+          <SatinButton
+            onClick={() => setCombineFlightsOpen(true)}
+            data-testid="td-index-combine-flights-btn"
+            className="min-h-[44px]"
+          >
+            <Package size={18} />Combine Day 1 Flights
+          </SatinButton>
           <SatinButton onClick={() => router.push(`/commander/tournaments/${tournamentId}/settings`)}><Settings size={18}/>Event Settings</SatinButton>
         </div>
         {/* ===== FINAL RESULTS =====
@@ -2141,6 +2153,18 @@ export default function TDControlCenter() {
               </SatinButton>
             </div>
           </SatinDialog>
+        )}
+
+        {combineFlightsOpen && (
+          <CombineFlightsModal
+            open={combineFlightsOpen}
+            onClose={() => setCombineFlightsOpen(false)}
+            tournamentId={tournamentId}
+            tournament={floor?.tournament || null}
+            venueId={floor?.tournament?.venue_id || null}
+            onToast={setToast}
+            onCombined={() => Promise.all([fetchFloor(), fetchTables()])}
+          />
         )}
 
       </div>

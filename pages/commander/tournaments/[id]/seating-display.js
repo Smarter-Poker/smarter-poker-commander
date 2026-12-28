@@ -30,6 +30,7 @@ import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { generateQrSvg } from '../../../../src/lib/commander/qrSvg';
 import { computeTableBreakingOrder } from '../../../../src/lib/commander/tournamentAnalytics';
+import { useTvBurnInShield } from '../../../../src/lib/commander/tvBurnInShield';
 
 const SEATED_LIVE_STATUSES = ['active', 'seated', 'playing', 'registered'];
 const TABLES_PER_PAGE = 6;
@@ -96,6 +97,10 @@ export default function SeatingDisplay() {
   const venueId = tournament?.venue_id || router.query.venue_id || router.query.venue || getVenueId() || null;
   useWakeLock();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'seating', tournamentId: id || null, disabled: isPreview });
+  const burnInShield = useTvBurnInShield({
+    enabled: !isPreview,
+    burnInShieldConfig: isPreview ? false : deviceConfig?.config?.burn_in_shield,
+  });
   const { staleLabel } = useTvScreen();
 
   // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
@@ -383,7 +388,11 @@ export default function SeatingDisplay() {
         staleLabel={staleLabel}
         isPreview={isPreview}
       >
-      <div className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col">
+      <div
+        className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col"
+        data-tv-burn-in-shield={burnInShield.active ? 'active' : 'off'}
+        style={burnInShield.orbitStyle}
+      >
 
         {/* Header */}
         <div className="cmd-device-band bg-[#0C55C0] px-6 py-3 flex items-center justify-between gap-4 flex-shrink-0">

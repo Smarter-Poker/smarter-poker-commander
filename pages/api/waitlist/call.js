@@ -21,6 +21,10 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { signSeatReadyPassToken, resolveReceiptPublicOrigin } from '../../../src/lib/commander/receiptVerification';
 import { formatLocalizedSeatCallSms, normalizeKioskLocale } from '@smarter-poker/commander-shared/lib/commander/kioskI18n';
+import {
+  dispatchWalletPassLiveNotifications,
+  loadWalletRegistrationsForPush,
+} from '../../../src/lib/commander/walletLivePush';
 
 const NON_ENGLISH_SEAT_CALL_LOCALES = new Set(['es', 'zh', 'vi', 'pt']);
 
@@ -247,6 +251,24 @@ export default async function handler(req, res) {
           req
         });
       } catch { /* audit non-blocking */ }
+
+      if (entry.member_id || entry.player_id) {
+        try {
+          const walletTarget = await loadWalletRegistrationsForPush(getSupabase(), {
+            venueId: entry.venue_id,
+            memberId: entry.member_id || null,
+            playerId: entry.player_id || null,
+          });
+          if (walletTarget.member) {
+            await dispatchWalletPassLiveNotifications({
+              registrations: walletTarget.registrations,
+              member: walletTarget.member,
+              venueId: entry.venue_id,
+              reason: 'waitlist_seat_called',
+            });
+          }
+        } catch (_walletErr) { /* non-blocking wallet pass push */ }
+      }
 
       return res.status(200).json({
         success: true,

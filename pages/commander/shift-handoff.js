@@ -69,6 +69,10 @@ const RoomIntegritySelfAuditPanel = dynamic(
   () => import('../../src/components/commander/shared/RoomIntegritySelfAuditPanel'),
   { ssr: false }
 );
+const ShiftSafetyCustodyChecklist = dynamic(
+  () => import('../../src/components/commander/shift-handoff/ShiftSafetyCustodyChecklist'),
+  { ssr: false }
+);
 
 export default function ShiftHandoff() {
   const [now] = useClientNow({ intervalMs: 30000 });
@@ -558,6 +562,17 @@ export default function ShiftHandoff() {
                 devicePending={devicePending}
                 onOpenCashier={() => router.push('/commander/cashier')}
                 onPrintThermalZTape={handlePrintThermalZTape}
+              />
+            )}
+
+            {staff?.venue_id && !loadError && (mode === 'menu' || mode === 'create') && (
+              <ShiftSafetyCustodyChecklist
+                venueId={staff.venue_id}
+                onAppendSummary={(summaryText) => {
+                  setNotes((prev) => [prev.trim(), summaryText].filter(Boolean).join('\n\n'));
+                  if (mode !== 'create') setMode('create');
+                  setToast({ type: 'success', msg: 'Custody Summary Appended To Handoff Notes' });
+                }}
               />
             )}
 

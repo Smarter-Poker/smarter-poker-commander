@@ -176,9 +176,13 @@ export async function dispatchWalletPassLiveNotifications({
   registrations = [],
   member,
   venueId,
+  reason = 'pass_updated',
   env = process.env,
   fetchImpl = globalThis.fetch,
 }) {
+  const safeReason = typeof reason === 'string' && reason.trim()
+    ? reason.trim().slice(0, 80)
+    : 'pass_updated';
   const apnsRelayUrl = typeof env?.APPLE_WALLET_APNS_WEBHOOK_URL === 'string'
     ? env.APPLE_WALLET_APNS_WEBHOOK_URL.trim()
     : '';
@@ -189,8 +193,9 @@ export async function dispatchWalletPassLiveNotifications({
     ? env.WALLET_PUSH_RELAY_SECRET.trim()
     : '';
 
-  const appleRegs = registrations.filter((r) => r && r.platform === 'apple' && r.push_token);
-  const googleRegs = registrations.filter((r) => r && r.platform === 'google');
+  const regList = Array.isArray(registrations) ? registrations : [];
+  const appleRegs = regList.filter((r) => r && r.platform === 'apple' && r.push_token);
+  const googleRegs = regList.filter((r) => r && r.platform === 'google');
 
   let appleDispatched = 0;
   let googleDispatched = 0;
@@ -212,6 +217,7 @@ export async function dispatchWalletPassLiveNotifications({
               passTypeIdentifier: reg.pass_type_identifier,
               serialNumber: reg.serial_number,
               topic: reg.pass_type_identifier,
+              reason: safeReason,
               payload: {},
             }),
           });
@@ -242,6 +248,7 @@ export async function dispatchWalletPassLiveNotifications({
             comp_balance: Number(member?.comp_balance) || 0,
             time_balance_minutes: Number(member?.time_balance_minutes) || 0,
             card_version: Number(member?.card_version) || 1,
+            reason: safeReason,
           }),
         });
         if (resp && resp.ok) googleDispatched = Math.max(1, googleRegs.length);
@@ -255,12 +262,78 @@ export async function dispatchWalletPassLiveNotifications({
   }
 
   return {
+    reason: safeReason,
     apple_registered: appleRegs.length,
     apple_dispatched: appleDispatched,
     apple_queued: appleQueued,
     google_registered: googleRegs.length,
     google_dispatched: googleDispatched,
     google_queued: googleQueued,
-    total_registrations: registrations.length,
+    total_registrations: regList.length,
   };
+}
+
+/**
+ * Load active Apple/Google Wallet registrations for a member (or user_id at venue),
+ * record `last_pushed_at` only when registrations exist, and invoke
+ * `dispatchWalletPassLiveNotifications` non-blockingly.
+ */
+export async function loadWalletRegistrationsForPush(supabase, { venueId, member = null, memberId = null, playerId = null }) {
+  if (!supabase || typeof supabase.from !== 'function' || !venueId) {
+    return { member: null, registrations: [] };
+  }
+  let targetMember = member && member.id ? member : null;
+  if (!targetMember && memberId) {
+    const { data, error: memberByIdErr } = await supabase
+      .from('commander_members')
+      .select('id, venue_id, membership_tier, comp_balance, time_balance_minutes, card_version')
+      .eq('venue_id', venueId)
+      .eq('id', memberId)
+      .maybeSingle();
+    if (memberByIdErr) {
+      console.warn('[walletLivePush] Member lookup by id failed:', memberByIdErr.message || memberByIdErr);
+    } else if (data?.id) {
+      targetMember = data;
+    }
+  }
+  if (!targetMember && playerId) {
+    const { data, error: memberByUserErr } = await supabase
+      .from('commander_members')
+      .select('id, venue_id, membership_tier, comp_balance, time_balance_minutes, card_version')
+      .eq('venue_id', venueId)
+      .eq('user_id', playerId)
+      .limit(1)
+      .maybeSingle();
+    if (memberByUserErr) {
+      console.warn('[walletLivePush] Member lookup by user_id failed:', memberByUserErr.message || memberByUserErr);
+    } else if (data?.id) {
+      targetMember = data;
+    }
+  }
+  if (!targetMember?.id) {
+    return { member: null, registrations: [] };
+  }
+  const { data: regs, error: regsErr } = await supabase
+    .from('commander_wallet_pass_registrations')
+    .select('id, venue_id, member_id, platform, pass_type_identifier, serial_number, push_token')
+    .eq('venue_id', venueId)
+    .eq('member_id', targetMember.id)
+    .limit(50);
+  if (regsErr) {
+    console.warn('[walletLivePush] Wallet registrations lookup failed:', regsErr.message || regsErr);
+    return { member: targetMember, registrations: [] };
+  }
+  const regRows = Array.isArray(regs) ? regs : [];
+  if (regRows.length > 0) {
+    const nowIso = new Date().toISOString();
+    const { error: touchErr } = await supabase
+      .from('commander_wallet_pass_registrations')
+      .update({ last_pushed_at: nowIso, updated_at: nowIso })
+      .eq('venue_id', venueId)
+      .eq('member_id', targetMember.id);
+    if (touchErr) {
+      console.warn('[walletLivePush] Wallet last_pushed_at update failed:', touchErr.message || touchErr);
+    }
+  }
+  return { member: targetMember, registrations: regRows };
 }

@@ -10,6 +10,7 @@ const GlobalFloorCallOverlay = dynamic(() => import('./GlobalFloorCallOverlay'),
 // VIP arrival and tier-up alerts for Floor, Brush and Host staff (2026-12-14).
 const HostAlertsBar = dynamic(() => import('./HostAlertsBar'), { ssr: false });
 const CommanderAccountMenu = dynamic(() => import('./CommanderAccountMenu'), { ssr: false });
+const PinLockoutHeaderPill = dynamic(() => import('../staff/PinLockoutHeaderPill'), { ssr: false });
 
 export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboardOpenTools: _unusedOpen, dashboardVenueName, dashboardHelp, homeHost = false, ...props }) {
   const [openRequest, setOpenRequest] = useState(0);
@@ -24,7 +25,7 @@ export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboar
     <>
       {!homeHost && <GlobalFloorCallOverlay positionMode="sticky" />}
       {!homeHost && <HostAlertsBar />}
-      <SharedCommanderLayout {...props} renderGlobalHeader={headerProps => <GlobalHeader {...headerProps} dashboardVenueName={dashboardVenueName} dashboardHelp={dashboardHelp} />} renderAccountMenu={renderAccountMenu} />
+      <SharedCommanderLayout {...props} PinLockoutHeaderPill={PinLockoutHeaderPill} renderGlobalHeader={headerProps => <GlobalHeader {...headerProps} dashboardVenueName={dashboardVenueName} dashboardHelp={dashboardHelp} />} renderAccountMenu={renderAccountMenu} />
       <StaffTwoFactorPrompt openRequest={openRequest} />
     </>
   );

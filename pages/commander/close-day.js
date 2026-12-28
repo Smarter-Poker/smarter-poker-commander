@@ -76,6 +76,7 @@ const CloseDayHistoryModal = dynamic(() => import('../../src/components/commande
 const CloseDayLockAndAdjustments = dynamic(() => import('../../src/components/commander/close-day/CloseDayHistoryModal').then((m) => m.CloseDayLockAndAdjustments), { ssr: false });
 const CloseDayExecutiveAndAccountingPanel = dynamic(() => import('../../src/components/commander/close-day/CloseDayExecutiveAndAccountingPanel'), { ssr: false });
 const CloseDayAuditAnchorAndChipCard = dynamic(() => import('../../src/components/commander/close-day/CloseDayAuditAnchorAndChipCard'), { ssr: false });
+const CloseDayPreflightCard = dynamic(() => import('../../src/components/commander/ops/CloseDayPreflightCard'), { ssr: false });
 
 export default function CloseDay() {
   const [now] = useClientNow();
@@ -801,6 +802,9 @@ export default function CloseDay() {
             </SatinButton>
           </SatinPanel>
           <CloseDayLockAndAdjustments ctx={stepCtx} />
+          {!loadError && venueId && (
+            <CloseDayPreflightCard venueId={venueId} staffRole={staff?.role} />
+          )}
 
           {!loadError && step === 1 && <CloseDayStep1Tables ctx={stepCtx} />}
           {!loadError && step === 2 && <CloseDayStep2ZReport ctx={stepCtx} />}

@@ -1,30 +1,4 @@
 {
   "$comment": "Every vendor/commander-shared/src file allowed to differ from Smarter-Poker/commander-shared main. Read scripts/check-vendor-upstream-sync.mjs. This list may only SHRINK: removing an entry means the file is identical again. Adding one is a reviewed decision - say why and which direction the fix goes.",
-  "allowed": {
-    "components/commander/shared/CommanderLayout.jsx": {
-      "kind": "differs",
-      "reason": "upstream carries the #ClubButtons surface the hub uses; vendor does not ship club-buttons/. Vendor-only since 2026-11-28: the global header art is a <picture> with WebP sources (public/images/global-header/*.webp exist only in Commander; the hub has no WebP copy, so upstream keeps the plain PNG). The dashboard-only Club Page reminder (2026-12-06) is in both copies (upstream #106). Direction: reconcile by vendoring club-buttons, then UPSTREAM -> vendor, keeping the WebP <picture>.",
-      "since": "2026-09-04"
-    },
-    "components/club-buttons/ClubButtons.jsx": {
-      "kind": "upstream-only",
-      "reason": "upstream-only: #ClubButtons surface (hub). Direction: UPSTREAM -> vendor together with CommanderLayout.",
-      "since": "2026-09-04"
-    },
-    "components/club-buttons/club-buttons.css": {
-      "kind": "upstream-only",
-      "reason": "upstream-only: #ClubButtons surface (hub). Direction: UPSTREAM -> vendor together with CommanderLayout.",
-      "since": "2026-09-04"
-    },
-    "components/club-buttons/index.js": {
-      "kind": "upstream-only",
-      "reason": "upstream-only: #ClubButtons surface (hub). Direction: UPSTREAM -> vendor together with CommanderLayout.",
-      "since": "2026-09-04"
-    },
-    "lib/supabaseServerClient.js": {
-      "kind": "differs",
-      "reason": "vendor: JWT-decode fallback patches. Direction: VENDOR -> upstream (review).",
-      "since": "2026-09-04"
-    }
-  }
+  "allowed": {}
 }

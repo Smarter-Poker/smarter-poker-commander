@@ -48,6 +48,7 @@ export function createRealtimeTabMultiplexer({
   onLeaderDisconnect,
   onRemoteEntityEvent,
   onRemoteStatus,
+  onLeaderOutboundPulse,
 } = {}) {
   const bc = (() => {
     try {
@@ -262,6 +263,13 @@ export function createRealtimeTabMultiplexer({
         entry.lastEventAt = Number(msg.lastEventAt) || 0;
         onRemoteStatus?.(venueKey, { status: entry.lastStatus, lastEventAt: entry.lastEventAt });
       }
+      return;
+    }
+
+    if (msg.type === 'follower-outbound-pulse') {
+      if (entry.role === 'leader' && msg.entity) {
+        onLeaderOutboundPulse?.(venueKey, String(msg.entity), String(msg.originTabId || msg.senderId || ''));
+      }
     }
   }
 
@@ -405,6 +413,23 @@ export function createRealtimeTabMultiplexer({
 
     getVenueRole(venueId) {
       return venues.get(String(venueId))?.role || null;
+    },
+
+    requestLeaderPulse(venueId, entity, originTabId = tabId) {
+      const venueKey = String(venueId);
+      const entry = venues.get(venueKey);
+      if (!entry || !entity) return false;
+      if (entry.role === 'leader') {
+        onLeaderOutboundPulse?.(venueKey, String(entity), String(originTabId || tabId));
+        return true;
+      }
+      post({
+        type: 'follower-outbound-pulse',
+        venueKey,
+        entity: String(entity),
+        originTabId: String(originTabId || tabId),
+      });
+      return true;
     },
 
     destroy() {

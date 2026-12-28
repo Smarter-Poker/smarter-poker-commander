@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Cashier Cage Compliance (OFAC SDN Realtime Hold) & Pit Rathole Session Gates (Phase 4)
  *
@@ -15,8 +16,58 @@ import {
   enforceReentryRatholeLock,
 } from '../ratholeSessionBridge';
 
+/**
+ * @typedef {object} CashierTxRow
+ * @property {string} [type]
+ * @property {string} [effective_type]
+ * @property {string | null} [notes]
+ * @property {number | string} [amount]
+ * @property {string | null} [payment_method]
+ * @property {string | null} [voided_at]
+ */
+
+/**
+ * @typedef {object} CashierOfacGateContext
+ * @property {string} type
+ * @property {boolean} [cageDown]
+ * @property {number} parsedAmount
+ * @property {number | string} venueId
+ * @property {string} playerName
+ * @property {string | null} [memberId]
+ * @property {string | null} [userId]
+ * @property {Record<string, any> | null} [actorStaff]
+ * @property {Record<string, any> | null} [reqBody]
+ */
+
+/**
+ * @typedef {object} CashierRatholeBuyInContext
+ * @property {string} type
+ * @property {boolean} [cageDown]
+ * @property {number | string} venueId
+ * @property {string | null} [linkedMemberId]
+ * @property {Record<string, any> | null} [reqBody]
+ * @property {number} parsedAmount
+ * @property {Record<string, any>} actorStaff
+ */
+
+/**
+ * @typedef {object} CashierDepartureRatholeContext
+ * @property {string} type
+ * @property {boolean} [cageDown]
+ * @property {number} parsedAmount
+ * @property {number | string} venueId
+ * @property {string | null} [linkedMemberId]
+ * @property {Record<string, any> | null} [reqBody]
+ * @property {string} playerName
+ * @property {number | string | null} [tableNumber]
+ */
+
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_.:-]{8,200}$/;
 
+/**
+ * @param {Record<string, any> | null | undefined} req
+ * @returns {string | null}
+ */
 export function readCashierIdempotencyKey(req) {
   const raw =
     req?.headers?.['x-idempotency-key'] ??
@@ -28,10 +79,19 @@ export function readCashierIdempotencyKey(req) {
   return IDEMPOTENCY_KEY_PATTERN.test(trimmed) ? trimmed : null;
 }
 
+/**
+ * @param {number | string} venueId
+ * @param {string} clientKey
+ * @returns {string}
+ */
 export function storedCashierIdempotencyKey(venueId, clientKey) {
   return `cashier:${venueId}:${clientKey}`;
 }
 
+/**
+ * @param {CashierTxRow | null | undefined} tx
+ * @returns {string}
+ */
 export function classifyCashTxType(tx) {
   if (!tx) return 'buy_in';
   if (tx.type === 'chip_fill' || tx.type === 'table_credit') return tx.type;
@@ -42,6 +102,10 @@ export function classifyCashTxType(tx) {
   return tx.type || 'buy_in';
 }
 
+/**
+ * @param {CashierTxRow & Record<string, any>} tx
+ * @returns {CashierTxRow & Record<string, any> & { type: string, effective_type: string }}
+ */
 export function normalizeCashierRow(tx) {
   const effectiveType = classifyCashTxType(tx);
   return {
@@ -51,10 +115,20 @@ export function normalizeCashierRow(tx) {
   };
 }
 
+/**
+ * @param {ReadonlyArray<CashierTxRow & Record<string, any>> | null | undefined} rawTransactions
+ * @returns {ReturnType<typeof buildDailySummary>}
+ */
 export function summarizeCashierDay(rawTransactions) {
   return buildDailySummary((rawTransactions || []).map(normalizeCashierRow));
 }
 
+/**
+ * @param {any} sb
+ * @param {any} res
+ * @param {CashierOfacGateContext} context
+ * @returns {Promise<boolean>}
+ */
 export async function gateCashierOfacPayout(
   sb,
   res,
@@ -88,6 +162,12 @@ export async function gateCashierOfacPayout(
   return false;
 }
 
+/**
+ * @param {any} sb
+ * @param {any} res
+ * @param {CashierRatholeBuyInContext} context
+ * @returns {Promise<boolean>}
+ */
 export async function gateCashierReentryRatholeBuyIn(
   sb,
   res,
@@ -135,6 +215,11 @@ export async function gateCashierReentryRatholeBuyIn(
   return false;
 }
 
+/**
+ * @param {any} sb
+ * @param {CashierDepartureRatholeContext} context
+ * @returns {Promise<void>}
+ */
 export async function recordCashierDepartureRathole(
   sb,
   {

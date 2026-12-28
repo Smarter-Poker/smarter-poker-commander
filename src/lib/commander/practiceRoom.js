@@ -42,6 +42,7 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
   let openingBank = 2000;
   const ledger = [];
   const drawers = [];
+  const financialHolds = [];
   const done = new Set(); // the tasks PracticeCashier.jsx ticks off
   const bonusDone = new Set(); // and its compliance drills
   const set = setUpRoom({ newId, at });
@@ -178,6 +179,67 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
       lockers: [],
       recent_access_log: [],
     }),
+    'GET cashier/financial-holds': ({ query }) => {
+      const status = String(query?.status || 'active').trim().toLowerCase();
+      const filtered = status && status !== 'all'
+        ? financialHolds.filter((h) => h.status === status)
+        : financialHolds;
+      return ok({
+        holds: filtered,
+        active_count: financialHolds.filter((h) => h.status === 'active').length,
+      });
+    },
+    'POST cashier/financial-holds': ({ body }) => {
+      const created = {
+        id: newId(),
+        venue_id: Number(PRACTICE_VENUE_ID) || 0,
+        member_id: body.member_id || null,
+        player_id: body.player_id || null,
+        hold_type: String(body.hold_type || 'overdue_marker'),
+        amount_cents: body.amount_cents !== undefined
+          ? Math.max(0, Math.round(Number(body.amount_cents) || 0))
+          : Math.max(0, Math.round((Number(body.amount) || 0) * 100)),
+        status: 'active',
+        source_ref: body.source_ref || null,
+        reason: String(body.reason || 'Practice Financial Hold').slice(0, 500),
+        created_at: at(),
+        resolved_at: null,
+        resolution_notes: null,
+      };
+      financialHolds.unshift(created);
+      return ok({ hold: created, member_payment_hold: Boolean(created.member_id) }, {}, 201);
+    },
+    'PATCH cashier/financial-holds': ({ body }) => {
+      const holdId = String(body.hold_id || body.id || '');
+      const found = financialHolds.find((h) => h.id === holdId);
+      if (!found) return refuseCoded(404, 'NOT_FOUND', 'Financial Hold Not Found');
+      found.status = String(body.status || 'settled');
+      found.resolution_notes = body.resolution_notes ? String(body.resolution_notes).slice(0, 1000) : null;
+      found.resolved_at = at();
+      return ok({
+        hold: found,
+        remaining_active_holds: financialHolds.filter((h) => h.status === 'active').length,
+        member_payment_hold_cleared: true,
+      });
+    },
+    'POST cashier/terminal-intent': ({ body }) => {
+      const act = String(body.action || '').trim().toLowerCase();
+      if (act === 'connection_token') {
+        return ok({ secret: 'pst_practice_terminal_secret', venue_id: Number(PRACTICE_VENUE_ID) || 0 });
+      }
+      const cents = body.amount_cents !== undefined
+        ? Math.round(Number(body.amount_cents) || 0)
+        : Math.round((Number(body.amount) || 0) * 100);
+      if (cents < 50) return refuseCoded(400, 'INVALID_AMOUNT', 'Terminal Payment Amount Must Be Between $0.50 And $50,000.00');
+      return ok({
+        payment_intent_id: `pi_practice_${newId().slice(-8)}`,
+        client_secret: 'pi_practice_secret',
+        amount_cents: cents,
+        currency: 'usd',
+        status: 'requires_payment_method',
+        purpose: String(body.purpose || 'cage_sale'),
+      }, {}, 201);
+    },
     'GET custody/abandoned-chip-bags': () => ok({
       venue_id: Number(PRACTICE_VENUE_ID) || 0,
       summary: {

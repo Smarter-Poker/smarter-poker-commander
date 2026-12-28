@@ -35,6 +35,14 @@ const LanRelayReplayPanel = dynamic(
   () => import('./LanRelayReplayPanel'),
   { ssr: false }
 );
+const VenueSnapshotsPanel = dynamic(
+  () => import('./VenueSnapshotsPanel'),
+  { ssr: false }
+);
+const CredentialExpiryRadarCard = dynamic(
+  () => import('./CredentialExpiryRadarCard'),
+  { ssr: false }
+);
 function safeFormatDateTime(raw, options) {
   if (!raw) return 'Unavailable';
   const d = new Date(raw);
@@ -420,6 +428,15 @@ export default function SystemInfoDetails({
       <GoLiveReadinessCard venueId={staff?.venue_id} />
 
       <SystemHealthOpsPanel venueId={staff?.venue_id} />
+
+      {isOwner && <CredentialExpiryRadarCard />}
+
+      {(info?.venue?.id || staff?.venue_id) && (
+        <VenueSnapshotsPanel
+          venueId={info?.venue?.id || staff?.venue_id}
+          staffRole={staffRoleLower}
+        />
+      )}
 
       {isManagerOrOwner && (info?.venue?.id || staff?.venue_id) && (
         <LanRelayReplayPanel venueId={info?.venue?.id || staff?.venue_id} />
