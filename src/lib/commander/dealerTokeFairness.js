@@ -10,12 +10,17 @@
 const HIGH_STAKES_MIN_BB = 5;
 const HIGH_STAKES_KEYWORDS = ['high', 'vip', 'nosebleed', 'big bet'];
 
+/** @param {unknown} dollars */
 function toCents(dollars) {
   const n = Number(dollars);
   if (!Number.isFinite(n) || n <= 0) return 0;
   return Math.round((n + Number.EPSILON) * 100);
 }
 
+/**
+ * @param {number} val
+ * @param {number} [decimals]
+ */
 function roundTo(val, decimals = 4) {
   if (!Number.isFinite(val)) return 0;
   const factor = 10 ** decimals;
@@ -24,6 +29,7 @@ function roundTo(val, decimals = 4) {
 
 /**
  * Classify whether a dealer rotation down was dealt at a high-stakes table.
+ * @param {any} rotation
  */
 export function isHighStakesRotation(rotation) {
   if (!rotation || typeof rotation !== 'object') return false;
@@ -59,6 +65,7 @@ export function isHighStakesRotation(rotation) {
   return false;
 }
 
+/** @param {any} rotation */
 function computeRotationMinutes(rotation) {
   const explicit = Number(rotation?.duration_minutes);
   if (Number.isFinite(explicit) && explicit > 0) return Math.round(explicit);
@@ -75,10 +82,10 @@ function computeRotationMinutes(rotation) {
 /**
  * Compute dealer down fairness metrics and cents-exact pro-rata toke split.
  *
- * @param {object} params
- * @param {Array<object>} [params.rotations]
- * @param {Array<object>} [params.tokeSeals]
- * @param {Array<object>} [params.dealers]
+ * @param {object} [params]
+ * @param {Array<any>} [params.rotations]
+ * @param {Array<any>} [params.tokeSeals]
+ * @param {Array<any>} [params.dealers]
  */
 export function computeDealerTokeFairness({ rotations = [], tokeSeals = [], dealers = [] } = {}) {
   const safeRotations = Array.isArray(rotations) ? rotations : [];

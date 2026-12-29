@@ -1768,11 +1768,14 @@ export default function TournamentSettingsPage() {
 
             {/* ── Configurable Launch Event Modal (P1-04) ── */}
             {launchTemplate && (
-                <div
-                    className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-                    onClick={() => !creating && setLaunchTemplate(null)}
+                <SatinDialog
+                    id="tournament-launch-event"
+                    onDismiss={() => !creating && setLaunchTemplate(null)}
+                    disableEscape={creating}
+                    labelledBy="setup-title"
+                    className="z-50 bg-black/70"
+                    sheetClassName="cmd-panel w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 space-y-4"
                 >
-                    <div role="dialog" aria-modal="true" aria-labelledby="setup-title" className="cmd-panel w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 space-y-4" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-between">
                             <h2 id="setup-title" className="text-base font-bold text-white">{review ? 'Review Tournament Setup' : 'Set Up Tournament'}</h2>
                             <SatinButton variant="secondary"
@@ -2012,8 +2015,7 @@ export default function TournamentSettingsPage() {
                                 {creating ? 'Saving…' : createdEvent ? 'Retry Screen Assignment' : review ? 'Schedule Tournament' : 'Review Tournament'}
                             </SatinButton>
                         </div>
-                    </div>
-                </div>
+                </SatinDialog>
             )}
 
             {/* ── Venue Template Create / Edit Modal (P1-04 CRUD) ── */}

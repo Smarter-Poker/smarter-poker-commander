@@ -30,6 +30,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
 import { displayPlayerName } from '../../src/lib/commander/displayPrivacy';
@@ -240,17 +241,17 @@ export default function LobbyDisplay() {
   useEffect(() => {
     const controller = new AbortController();
     fetchData(controller.signal);
-    const poll = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      fetchData(controller.signal);
-    }, 30000);
     const clock = setInterval(() => setNow(new Date()), 1000);
     return () => {
       controller.abort();
-      clearInterval(poll);
       clearInterval(clock);
     };
   }, [fetchData, setNow]);
+
+  useVisibilityPolling(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    fetchData();
+  }, 30000);
 
   useCommanderSync(venueId, () => fetchData(), {
     entities: ['tables', 'waitlist', 'games', 'tournaments', 'high_hands', 'promotions']

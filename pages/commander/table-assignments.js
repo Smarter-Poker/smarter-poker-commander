@@ -32,7 +32,7 @@ import FloorDataStatus from '../../src/components/commander/shared/FloorDataStat
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
 import { TABLE_MODE_LABELS, planBulkAssignment, describeBulkPlan, parseChangedTables, changedTablesNotice } from '../../src/lib/commander/floorLabels';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import {
   useFloorWriteRecovery,
   FloorWriteRecoveryBanner,
@@ -918,14 +918,13 @@ export default function TableAssignments() {
 
         {/* Assignment Modal */}
         {selectedTable && (
-          <div className="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setSelectedTable(null)}>
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="table-assignment-title"
-              className={styles.dialog}
-              onClick={e => e.stopPropagation()}
-            >
+          <SatinDialog
+            id="table-assignments-edit"
+            onDismiss={() => setSelectedTable(null)}
+            labelledBy="table-assignment-title"
+            className="z-50 bg-black/70 items-end sm:items-center p-0 sm:p-4"
+            sheetClassName={`${styles.dialog} p-0`}
+          >
               <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-5 py-4 flex items-center justify-between z-10">
                 <div>
                   <h3 id="table-assignment-title" className="text-lg font-bold text-white">Assign Table {selectedTable.table_number}</h3>
@@ -1115,8 +1114,7 @@ export default function TableAssignments() {
                   </SatinButton>
                 </div>
               </div>
-            </div>
-          </div>
+          </SatinDialog>
         )}
       </div>
 

@@ -16,6 +16,7 @@ const MS_PER_DAY = 86_400_000;
 const CTR_STATUTORY_DAYS = 15;
 const TAX_CALENDAR_WINDOW_DAYS = 21;
 
+/** @param {unknown} input */
 function toUtcMidnightMs(input) {
   if (input instanceof Date) {
     if (Number.isNaN(input.getTime())) return null;
@@ -35,6 +36,7 @@ function toUtcMidnightMs(input) {
   return null;
 }
 
+/** @param {number} ms */
 function formatUtcDate(ms) {
   const d = new Date(ms);
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
@@ -43,15 +45,16 @@ function formatUtcDate(ms) {
 /**
  * Evaluate unfiled FinCEN CTR deadlines and upcoming annual IRS tax calendar deadlines.
  *
- * @param {object} params
- * @param {Array<object>} [params.ctrFilings]
+ * @param {object} [params]
+ * @param {Array<any>} [params.ctrFilings]
  * @param {Date | string} [params.now]
  */
 export function evaluateComplianceDeadlines({ ctrFilings = [], now = new Date() } = {}) {
   const nowDate = now instanceof Date ? now : new Date(now);
-  const nowMidnightMs = toUtcMidnightMs(nowDate) ?? toUtcMidnightMs(new Date());
+  const nowMidnightMs = /** @type {number} */ (toUtcMidnightMs(nowDate) ?? toUtcMidnightMs(new Date()) ?? Date.now());
   const safeFilings = Array.isArray(ctrFilings) ? ctrFilings : [];
 
+  /** @type {Array<any>} */
   const ctrAlerts = [];
   const seenKeys = new Set();
 
@@ -118,6 +121,7 @@ export function evaluateComplianceDeadlines({ ctrFilings = [], now = new Date() 
   }
 
   // Annual IRS Tax Calendar Deadlines: W-2G (Jan 31) and Form 8027 (Feb 28) within 21 days
+  /** @type {Array<any>} */
   const taxCalendarAlerts = [];
   const currentYear = new Date(nowMidnightMs).getUTCFullYear();
   const candidateYears = [currentYear, currentYear + 1];

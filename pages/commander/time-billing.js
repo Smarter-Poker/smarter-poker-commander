@@ -44,7 +44,7 @@ import { hasRole, CASHIER_ROLES, MANAGER_ROLES } from '../../src/lib/commander/r
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import StaffPinModal from '../../src/components/commander/shared/StaffPinModal';
 import { billableElapsedMs, liveSessionCharge } from '../../src/lib/commander/prepaidSession';
 import { ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts } from '../../src/lib/commander/moneyAttempt';
@@ -1648,11 +1648,14 @@ export default function TimeBilling() {
 
       {/* PAYMENT MODAL */}
       {payModal && (
-        <div
-          className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/60 p-4"
-          onClick={() => { if (!paying) { setPayModal(null); setPayAmount(''); } }}
+        <SatinDialog
+          id="time-billing-payment"
+          onDismiss={() => { if (!paying) { setPayModal(null); setPayAmount(''); } }}
+          disableEscape={paying}
+          labelledBy="time-payment-title"
+          className="z-[9998] bg-black/60"
+          sheetClassName="bg-[#0A1829] rounded-2xl border border-[#445E77] p-5 w-full max-w-sm"
         >
-          <div role="dialog" aria-modal="true" aria-labelledby="time-payment-title" className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-5 w-full max-w-sm" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-2 mb-4">
               <CreditCard className="w-5 h-5 text-[#F2F7FF]" />
               <h3 id="time-payment-title" className="text-base font-bold text-white flex-1">Record Payment</h3>
@@ -1706,8 +1709,7 @@ export default function TimeBilling() {
               {paying && <Loader2 className="w-4 h-4 animate-spin" />}
               {paying ? 'Processing...' : 'Confirm Payment'}
             </SatinButton>
-          </div>
-        </div>
+        </SatinDialog>
       )}
 
       {/* UNIFIED 4-DIGIT STAFF PIN MODAL */}

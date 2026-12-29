@@ -28,6 +28,7 @@ const TdTournamentRealtimeBridge = dynamic(
   { ssr: false }
 );
 import useClientNow from '../../../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../../../src/hooks/useVisibilityPolling';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, Coins, Clock, RotateCcw, Keyboard, Layers, CheckCircle2, TrendingUp, BookOpen, ShieldAlert, WifiOff, Bell, Gift, Shuffle, Archive, Radio } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
@@ -605,16 +606,9 @@ export default function TDClock() {
     return () => { controller.abort(); };
   }, [fetchFloor, fetchHandForHand]);
 
-  // Fast 5-second synchronization poll while Hand-For-Hand mode is active
+  // Fast 5-second visibility-aware synchronization poll while Hand-For-Hand mode is active
   const isH4hActiveClock = Boolean(floor?.alerts?.hand_for_hand || h4hState?.active);
-  useEffect(() => {
-    if (!tournamentId || !isH4hActiveClock) return;
-    const poll = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      fetchHandForHand();
-    }, 5000);
-    return () => clearInterval(poll);
-  }, [tournamentId, isH4hActiveClock, fetchHandForHand]);
+  useVisibilityPolling(() => fetchHandForHand(), 5000, { enabled: Boolean(tournamentId && isH4hActiveClock) });
 
   // Server-drift-corrected countdown anchored to serverOffsetRef
   useEffect(() => {

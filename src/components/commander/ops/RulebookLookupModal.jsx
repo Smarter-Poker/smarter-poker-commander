@@ -14,6 +14,7 @@ import {
   searchTdaRules,
   formatRuleCitation,
 } from '../../../lib/commander/tdaRules';
+import { SatinDialog } from '../shared/Satin';
 
 async function copyTextSafe(text) {
   try {
@@ -69,19 +70,6 @@ export default function RulebookLookupModal({
     return () => clearTimeout(focusTimer);
   }, [isOpen, initialQuery, initialCategory]);
 
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        if (typeof onClose === 'function') onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen, onClose]);
-
   useEffect(() => () => {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
   }, []);
@@ -126,24 +114,20 @@ export default function RulebookLookupModal({
   if (!isOpen) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-5 print:hidden"
-      style={{ background: 'rgba(4, 13, 24, 0.82)', backdropFilter: 'blur(4px)' }}
-      onClick={() => typeof onClose === 'function' && onClose()}
+    <SatinDialog
+      id="ops-rulebook-lookup-modal"
+      open={Boolean(isOpen)}
+      onDismiss={() => typeof onClose === 'function' && onClose()}
+      label="Poker TDA Rulebook Lookup"
+      data-testid="tda-rulebook-modal"
+      className="z-[90] p-3 sm:p-5 print:hidden"
+      sheetClassName="w-full max-w-3xl max-h-[88vh] p-0 flex flex-col rounded-2xl overflow-hidden shadow-2xl"
+      style={{
+        background: '#0A1829',
+        border: '1px solid #445E77',
+        color: '#FFFFFF',
+      }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Poker TDA Rulebook Lookup"
-        data-testid="tda-rulebook-modal"
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl overflow-hidden shadow-2xl"
-        style={{
-          background: '#0A1829',
-          border: '1px solid #445E77',
-          color: '#FFFFFF',
-        }}
-      >
         {/* Header */}
         <div
           className="flex items-center justify-between gap-3 px-5 py-4 shrink-0"
@@ -444,7 +428,6 @@ export default function RulebookLookupModal({
             Close
           </button>
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

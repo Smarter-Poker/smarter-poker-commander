@@ -34,7 +34,7 @@ import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
-import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import {
   announcementScheduleError, blankAnnouncementForm, rerunAnnouncementForm, announcementPhase, announcementCountLabel,
   ANNOUNCEMENT_DURATIONS, scheduleChoiceFor, resolveAnnouncementSchedule,
@@ -961,8 +961,13 @@ export default function AnnouncementsDisplay() {
 
       {/* CREATE / EDIT SHEET */}
       {showForm && (
-        <div onClick={(e) => e.stopPropagation()} className={ann.scrim}>
-          <div role="dialog" aria-modal="true" aria-labelledby="announcement-form-title" className={`cmd-device-sheet cmd-device-form-sheet ${ann.sheet}`}>
+        <SatinDialog
+          id="displays-announcements-form"
+          onDismiss={closeForm}
+          labelledBy="announcement-form-title"
+          className={ann.scrim}
+          sheetClassName={`cmd-device-sheet cmd-device-form-sheet ${ann.sheet}`}
+        >
             <div className={ann.sheetHead}>
               <h2 id="announcement-form-title">
                 {editingAnnouncement ? 'Edit Announcement' : 'New Announcement'}
@@ -1127,8 +1132,7 @@ export default function AnnouncementsDisplay() {
                 {editingAnnouncement ? 'Save Changes' : (schedule.start === 'later' ? 'Schedule It' : 'Put It On The Screens')}
               </SatinButton>
             </div>
-          </div>
-        </div>
+        </SatinDialog>
       )}
 
       {/* TOAST */}

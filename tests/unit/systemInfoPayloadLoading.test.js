@@ -33,6 +33,7 @@ const dependencies = {
   clientAuth: { getStaffSession: () => JSON.stringify({ venue_id: 72, venue_name: 'Fixture Room', role: 'owner' }) },
   commanderFetch: { commanderFetchJSON: (...args) => fixture.fetch(...args) },
   useCommanderSync: { useCommanderSync: vi.fn() },
+  useVisibilityPolling: { default: vi.fn(), useVisibilityPolling: vi.fn() },
   DeviceActions: { default: () => h('div', {}, 'Device Tools') },
   TestBatchReview: { default: () => h('div', {}, 'Owner Tools') },
 };

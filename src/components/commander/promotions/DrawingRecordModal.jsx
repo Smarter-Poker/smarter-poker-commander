@@ -3,8 +3,8 @@
  * tickets and ticket ranges, the method, the seed and the receipt, with a
  * printable copy. A draw made before records were kept says so.
  */
-import { useEffect } from 'react';
 import { X, Printer } from 'lucide-react';
+import { SatinDialog } from '../shared/Satin';
 
 function money(v) {
   const n = Number(v) || 0;
@@ -38,12 +38,6 @@ td,th{border:1px solid #999;padding:4px 6px;font-size:12px;text-align:left}p{fon
 }
 
 export default function DrawingRecordModal({ draw, promotionName, onClose }) {
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   if (!draw) return null;
   const r = draw.record;
   const check = draw.record_check || {};
@@ -60,11 +54,15 @@ export default function DrawingRecordModal({ draw, promotionName, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/70" role="dialog" aria-modal="true" aria-label="Drawing Record">
-      <div
-        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl p-4 text-[#F2F7FF]"
-        style={{ background: 'var(--sd-navy)', boxShadow: 'var(--sd-panel-depth)', border: '1px solid var(--sd-line)' }}
-      >
+    <SatinDialog
+      id="promotions-drawing-record-modal"
+      open={Boolean(draw)}
+      onDismiss={onClose}
+      label="Drawing Record"
+      className="z-50 p-3"
+      sheetClassName="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl p-4 text-[#F2F7FF]"
+      style={{ background: 'var(--sd-navy)', boxShadow: 'var(--sd-panel-depth)', border: '1px solid var(--sd-line)' }}
+    >
         <div className="flex items-start justify-between gap-2 mb-3">
           <div>
             <h2 className="text-lg font-bold">Drawing Record</h2>
@@ -122,7 +120,6 @@ export default function DrawingRecordModal({ draw, promotionName, onClose }) {
           </button>
           <button type="button" onClick={onClose} className="cmd-btn min-h-[44px] px-4 text-sm">Close</button>
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

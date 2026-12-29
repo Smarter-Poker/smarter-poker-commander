@@ -74,6 +74,7 @@ export const ID_EXPIRED_OVERRIDE_AUDIT_ACTION = Object.freeze({ action: 'id_expi
 /**
  * @param {any} supabase
  * @param {Record<string, any>} [opts]
+ * @returns {Promise<{ ok: boolean, override?: { reason: string | undefined, manager: any, memberId: string } | null, alreadyRecorded?: boolean, status?: number, code?: string, message?: string }>}
  */
 export async function checkExpiredIdStop(supabase, {
   venueId = null, memberId = null, type = '', paymentMethods = undefined, notes = null, body = null, approvingStaff = null, now = new Date(),
@@ -94,7 +95,7 @@ export async function checkExpiredIdStop(supabase, {
     if (error) throw error;
     member = data || null;
   } catch (err) {
-    console.error('[expiredIdStop] member lookup failed:', err?.message || err);
+    console.error('[expiredIdStop] member lookup failed:', /** @type {any} */ (err)?.message || err);
     return {
       ok: false, status: 503, code: 'ID_EXPIRY_CHECK_UNAVAILABLE',
       message: 'Could Not Check The Member\'s ID Expiry, Try Again',
@@ -119,7 +120,12 @@ export async function checkExpiredIdStop(supabase, {
   if (verdict.action === 'override') {
     return { ok: true, override: { reason: verdict.reason, manager: verdict.manager, memberId: cleanMemberId } };
   }
-  const refusal = { ok: false, status: verdict.status, code: verdict.code, message: verdict.message };
+  const refusal = {
+    ok: /** @type {const} */ (false),
+    status: verdict.status ?? 409,
+    code: verdict.code ?? ID_EXPIRED_STOP_CODE,
+    message: verdict.message ?? 'Expired ID',
+  };
   if (!recordedKey) return refusal;
   try {
     let q = supabase.from('commander_cash_transactions').select('id').eq('idempotency_key', String(recordedKey));
@@ -128,7 +134,7 @@ export async function checkExpiredIdStop(supabase, {
     if (error) throw error;
     if (Array.isArray(data) ? data.length > 0 : Boolean(data)) return { ok: true, override: null, alreadyRecorded: true };
   } catch (err) {
-    console.error('[expiredIdStop] recorded-key lookup failed:', err?.message || err);
+    console.error('[expiredIdStop] recorded-key lookup failed:', /** @type {any} */ (err)?.message || err);
     return {
       ok: false, status: 503, code: 'ID_EXPIRY_CHECK_UNAVAILABLE',
       message: 'Could Not Check Whether This Was Already Recorded, Try Again',
@@ -142,10 +148,12 @@ export async function checkExpiredIdStop(supabase, {
  * manager). Returns true when the audit row was written. The caller refuses
  * the transaction when this returns false: an override nobody can find later
  * is not an override.
+ * @param {any} override
+ * @param {Record<string, any>} [opts]
  */
 export async function recordExpiredIdOverride(override, {
   venueId = null, amount = 0, type = '', operationKey = null, route = null, req = null,
-} = {}) {
+} = /** @type {any} */ ({})) {
   if (!override || !override.memberId || !override.manager) return false;
   const manager = override.manager;
   try {
@@ -169,7 +177,7 @@ export async function recordExpiredIdOverride(override, {
     });
     return Boolean(written);
   } catch (err) {
-    console.error('[expiredIdStop] override audit failed:', err?.message || err);
+    console.error('[expiredIdStop] override audit failed:', /** @type {any} */ (err)?.message || err);
     return false;
   }
 }
@@ -190,12 +198,16 @@ export const OVERRIDE_NOT_RECORDED = Object.freeze({
  * message } } shape and returns true when it refused; false to carry on.
  * The database function writes the note, so the override marker cannot be
  * placed on these rows; the audit row (with the operation key) records it.
+ * @param {any} supabase
+ * @param {any} req
+ * @param {any} res
+ * @param {Record<string, any>} [opts]
  */
 export async function refuseTournamentChargeIfIdExpired(supabase, req, res, {
   venueId = null, entry = null, staff = null, type = '', amount = 0, paymentMethod = 'cash', operationKey = null, route = null,
-} = {}) {
+} = /** @type {any} */ ({})) {
   if (!(Number(amount) > 0)) return false;
-  const send = (status, code, message) => {
+  const send = (/** @type {number} */ status, /** @type {string} */ code, /** @type {string} */ message) => {
     res.status(status).json({ success: false, error: { code, message } });
     return true;
   };
@@ -206,7 +218,7 @@ export async function refuseTournamentChargeIfIdExpired(supabase, req, res, {
       playerId: entry?.player_id ?? null,
     });
   } catch (err) {
-    console.error('[expiredIdStop] member tag lookup failed:', err?.message || err);
+    console.error('[expiredIdStop] member tag lookup failed:', /** @type {any} */ (err)?.message || err);
     return send(503, 'ID_EXPIRY_CHECK_UNAVAILABLE', 'Could Not Check The Member\'s ID Expiry, Try Again');
   }
   const memberId = memberTagOf(tag);
@@ -219,7 +231,7 @@ export async function refuseTournamentChargeIfIdExpired(supabase, req, res, {
     // Callers skip this on a replay too (isReplay); the charge key is the ledger key.
     recordedKey: operationKey,
   });
-  if (!stop.ok) return send(stop.status, stop.code, stop.message);
+  if (!stop.ok) return send(stop.status || 409, stop.code || ID_EXPIRED_STOP_CODE, stop.message || 'Expired ID');
   if (stop.override && !(await recordExpiredIdOverride(stop.override, { venueId, amount, type, operationKey, route, req }))) {
     return send(OVERRIDE_NOT_RECORDED.status, OVERRIDE_NOT_RECORDED.code, OVERRIDE_NOT_RECORDED.message);
   }
@@ -245,16 +257,19 @@ export default {
  * slip row, money that already changed hands), ID_EXPIRED_STOP_CODE when the
  * stop would have refused, so the row is written with its member and flagged.
  * Any other refusal (a check that cannot run, a bad override) still refuses.
+ * @param {any} supabase
+ * @param {Record<string, any>} [opts]
  */
 export async function gateCashierRowOnExpiredId(supabase, {
   req, venueId, memberId, type, notes, amount, approvingStaff, recordedKey, paymentMethods, afterTheFact = false, maxNotesLength,
-} = {}) {
+} = /** @type {any} */ ({})) {
+  /** @type {any} */
   const stop = await checkExpiredIdStop(supabase, {
     venueId, memberId, type, notes, body: req?.body, approvingStaff, paymentMethods,
     recordedKey,
   });
   const flag = afterTheFact && !stop.ok && stop.code === ID_EXPIRED_STOP_CODE ? ID_EXPIRED_STOP_CODE : null;
-  if (!stop.ok && !flag) return { refuse: { status: stop.status, body: { success: false, code: stop.code, error: stop.message } } };
+  if (!stop.ok && !flag) return { refuse: { status: stop.status ?? 409, body: { success: false, code: stop.code ?? ID_EXPIRED_STOP_CODE, error: stop.message ?? 'Expired ID' } } };
   if (stop.override && !(await recordExpiredIdOverride(stop.override, { venueId, amount, type, operationKey: recordedKey, route: 'cashier', req }))) {
     return { refuse: { status: OVERRIDE_NOT_RECORDED.status, body: { success: false, code: OVERRIDE_NOT_RECORDED.code, error: OVERRIDE_NOT_RECORDED.message } } };
   }

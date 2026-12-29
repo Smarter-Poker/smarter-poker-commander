@@ -457,7 +457,7 @@ export default function CommanderDashboard() {
     };
   }, [staff?.venue_id, fetchHardStop]);
 
-  useVisibilityPolling(() => { fetchHardStop(); }, 60000, { enabled: Boolean(staff?.venue_id) });
+  useVisibilityPolling(() => fetchHardStop(), 60000, { enabled: Boolean(staff?.venue_id) });
 
   // Unified Real-Time Sync via Singleton WebSocket
   useCommanderSync(staff?.venue_id || null, () => fetchHardStop(), { entities: ['settings'] });

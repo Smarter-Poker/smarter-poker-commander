@@ -19,12 +19,12 @@ import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { tableDisplayName } from '../../src/lib/commander/tableLabel';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
-import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { fallbackPlayerAvatar, resolvePlayerAvatar } from '../../src/lib/commander/playerAvatar';
 
 const SeatActionDrawer = dynamic(() => import('../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });

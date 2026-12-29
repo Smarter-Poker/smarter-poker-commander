@@ -7,6 +7,7 @@ import { X, ShieldCheck, Lock, Loader2, CheckCircle2, Ban, CalendarClock } from 
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
 import { tableDisplayName } from '../../../lib/commander/tableLabel';
+import { SatinDialog } from '../shared/Satin';
 
 const STATUS_BADGE = {
   reserved: { bg: 'rgba(16, 84, 174, 0.14)', border: '#1054AE', text: '#1054AE', label: 'Escrow Held' },
@@ -218,24 +219,15 @@ export default function PrivateTableBookingModal({
   const totalHeld = Number(summary.total_escrow_held || 0);
 
   return (
-    <div
-      style={{
-        position: 'fixed', inset: 0, background: 'rgba(10, 24, 41, 0.82)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        zIndex: 100, padding: '16px',
-      }}
-      onClick={onClose}
+    <SatinDialog
+      id="tables-private-table-booking-modal"
+      open
+      onDismiss={onClose}
+      label="Private Table Escrow Booking"
+      className="z-[100] p-4"
+      sheetClassName="w-full max-w-[560px] max-h-[90vh] overflow-y-auto p-0 rounded-[14px]"
+      style={{ background: '#0A1829', border: '1px solid #445E77' }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Private Table Escrow Booking"
-        style={{
-          background: '#0A1829', border: '1px solid #445E77', borderRadius: '14px',
-          width: '100%', maxWidth: '560px', maxHeight: '90vh', overflowY: 'auto',
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Header */}
         <div style={{
           padding: '16px 20px', borderBottom: '1px solid #1E3A5F',
@@ -611,7 +603,6 @@ export default function PrivateTableBookingModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

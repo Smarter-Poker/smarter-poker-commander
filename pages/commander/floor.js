@@ -920,7 +920,7 @@ export default function FloorMap() {
     };
   }, [venueId, readMap, fetchAll]);
 
-  useVisibilityPolling(() => { fetchAll(); }, 30000, { enabled: Boolean(venueId) });
+  useVisibilityPolling(fetchAll, 30000, { enabled: Boolean(venueId) });
 
   useCommanderSync(venueId, fetchAll, { entities: ['tables', 'games', 'floor_calls', 'dealers', 'waitlist'] });
   useDealerRotationSignal(venueId, fetchAll);

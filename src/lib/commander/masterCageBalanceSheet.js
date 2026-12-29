@@ -12,12 +12,14 @@
  */
 import crypto from 'node:crypto';
 
+/** @param {unknown} val */
 function toCents(val) {
   const n = Number(val);
   if (!Number.isFinite(n)) return 0;
   return Math.round((n + Number.EPSILON) * 100);
 }
 
+/** @param {number} cents */
 function fromCents(cents) {
   return Math.round(cents) / 100;
 }

@@ -616,7 +616,7 @@ export default function WaitlistDesk() {
     };
   }, [fetchData]);
 
-  useVisibilityPolling(() => { fetchData(); }, 30000);
+  useVisibilityPolling(() => fetchData(), 30000);
 
   const [venueId] = useState(() => getVenueId());
   const tierBadges = useEarnedTierBadges(venueId, waitlists.map((w) => w?.player_id), updatedAt);

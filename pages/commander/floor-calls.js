@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import FloorPhoneAlerts from '../../src/components/commander/floor/FloorPhoneAlerts';
-import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinPanel, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { resilientWrite, createIdempotencyKey, isOfflineNetworkError } from '../../src/lib/commander/resilientWrite';
@@ -1583,36 +1583,45 @@ export default function FloorCalls() {
 
         {/* ── New Call Modal (Body Lazy-Loaded) ────────── */}
         {showNewCall && (
-          <div style={overlayStyle} onClick={() => setShowNewCall(false)}>
-            <div style={modalStyle} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
-              <FloorCallsSecondaryPanels
-                mode="new_call"
-                pickerTables={pickerTables}
-                roomCategories={roomCategoryLabels}
-                priorityConfig={PRIORITY_CONFIG}
-                reasonCfg={reasonCfg}
-                newTable={newTable}
-                setNewTable={setNewTable}
-                newReason={newReason}
-                setNewReason={setNewReason}
-                newPriority={newPriority}
-                setNewPriority={setNewPriority}
-                newDesc={newDesc}
-                setNewDesc={setNewDesc}
-                submitting={submitting}
-                onClose={() => setShowNewCall(false)}
-                onCreateCall={() => createCall()}
-                onOpenRulebook={() => setRulebookMode('new')}
-              />
-            </div>
-          </div>
+          <SatinDialog
+            id="floor-calls-new-call"
+            onDismiss={() => setShowNewCall(false)}
+            label="New Floor Call"
+            className="items-end p-0 z-50"
+            style={modalStyle}
+          >
+            <FloorCallsSecondaryPanels
+              mode="new_call"
+              pickerTables={pickerTables}
+              roomCategories={roomCategoryLabels}
+              priorityConfig={PRIORITY_CONFIG}
+              reasonCfg={reasonCfg}
+              newTable={newTable}
+              setNewTable={setNewTable}
+              newReason={newReason}
+              setNewReason={setNewReason}
+              newPriority={newPriority}
+              setNewPriority={setNewPriority}
+              newDesc={newDesc}
+              setNewDesc={setNewDesc}
+              submitting={submitting}
+              onClose={() => setShowNewCall(false)}
+              onCreateCall={() => createCall()}
+              onOpenRulebook={() => setRulebookMode('new')}
+            />
+          </SatinDialog>
         )}
 
         {/* ── Resolve Modal ────────────────────────────── */}
         {resolveModal && (
-          <div style={overlayStyle} onClick={() => setResolveModal(null)}>
-            <div style={modalStyle} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
-              <h3 style={{ fontSize: 18, fontWeight: 800, color: '#fff', margin: '0 0 4px' }}>Resolve Call</h3>
+          <SatinDialog
+            id="floor-calls-resolve"
+            onDismiss={() => setResolveModal(null)}
+            labelledBy="floor-calls-resolve-title"
+            className="items-end p-0 z-50"
+            style={modalStyle}
+          >
+            <h3 id="floor-calls-resolve-title" style={{ fontSize: 18, fontWeight: 800, color: '#fff', margin: '0 0 4px' }}>Resolve Call</h3>
               <p style={{ fontSize: 13, color: '#9FB3C8', margin: '0 0 16px' }}>
                 Table {resolveModal.table_number}, {reasonCfg(resolveModal.reason).label}
               </p>
@@ -1668,8 +1677,7 @@ export default function FloorCalls() {
                   Resolve
                 </button>
               </div>
-            </div>
-          </div>
+          </SatinDialog>
         )}
       </div>
 
@@ -1872,12 +1880,6 @@ const actionBtnStyle = {
   flex: 1, minHeight: 44, padding: '12px 8px', fontSize: 13, fontWeight: 600,
   background: 'transparent', border: 'none', cursor: 'pointer',
   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-};
-
-const overlayStyle = {
-  position: 'fixed', inset: 0, zIndex: 50,
-  background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(4px)',
-  display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
 };
 
 const modalStyle = {

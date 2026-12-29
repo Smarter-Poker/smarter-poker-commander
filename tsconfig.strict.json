@@ -63,7 +63,17 @@
     "src/lib/commander/chipDenomMatrix.js",
     "src/lib/commander/partnerWebhookDispatch.js",
     "src/lib/commander/roomLaunchReadiness.js",
-    "src/lib/commander/apiSloTracker.js"
+    "src/lib/commander/apiSloTracker.js",
+    "src/lib/commander/dealerTokeFairness.js",
+    "src/lib/commander/masterCageBalanceSheet.js",
+    "src/lib/commander/complianceDeadlineEvaluator.js",
+    "src/lib/commander/tournamentLateRegGuard.js",
+    "src/lib/commander/useIdlePrivacyClear.js",
+    "src/lib/commander/accountingJournalBuilder.js",
+    "src/lib/commander/chopDealW2gEngine.js",
+    "src/lib/commander/csvSafe.js",
+    "src/lib/commander/counterfeitSerialAlert.js",
+    "src/lib/commander/expiredIdStop.js"
   ],
   "exclude": [
     "node_modules"

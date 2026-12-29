@@ -35,7 +35,7 @@ import {
   asObject,
   readJson,
 } from '../../../lib/commander/apiShape';
-import { SatinButton, SatinPanel } from '../shared/Satin';
+import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 
 const WIZARD_STEPS = [
   { id: 1, title: '1. Opening Cage Bank', shortTitle: '1. Cage Bank', Icon: DollarSign },
@@ -504,16 +504,6 @@ export default function OpenRoomWizardModal({
     return () => ctrl.abort();
   }, [fetchChecklist, fetchDealerReadiness]);
 
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape' && !submitting) {
-        onClose?.();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, submitting]);
-
   const readiness = useMemo(
     () =>
       evaluateOpenReadiness({
@@ -750,19 +740,15 @@ export default function OpenRoomWizardModal({
   const currentStepMeta = WIZARD_STEPS[step - 1] || WIZARD_STEPS[0];
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040D18]/80 backdrop-blur-sm"
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !submitting) onClose?.();
-      }}
+    <SatinDialog
+      id="ops-open-room-wizard-modal"
+      open
+      onDismiss={() => { if (!submitting) onClose?.(); }}
+      disableEscape={submitting}
+      labelledBy="open-room-wizard-title"
+      className="z-50 p-4"
+      sheetClassName="w-full max-w-2xl max-h-[92vh] p-0 flex flex-col rounded-2xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] shadow-2xl overflow-hidden"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="open-room-wizard-title"
-        className="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-2xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] shadow-2xl overflow-hidden"
-      >
         {/* Header */}
         <div className="px-5 py-4 bg-[#0D192E] border-b border-[#1E3A5F] flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -1690,7 +1676,6 @@ export default function OpenRoomWizardModal({
             </>
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
