@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Player Certified Annual Win/Loss & W-2G Tax Statement API (#27)
  * GET /api/commander/player/tax-statement
@@ -29,6 +30,8 @@ import {
   decodeKeysetCursor,
   paginateWithKeysetCursor,
 } from '../../../src/lib/commander/keysetCursorPagination';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { csvSafeCell as encodeFormulaSafeCsvCell } from '../../../src/lib/commander/csvSafe';
 import { aggregatePlayerPromo1099MiscYtd } from '../../../src/lib/commander/promo1099MiscAggregator';
 
 export const TAX_VERIFY_PREFIX = 'VER-TAX-';
@@ -38,8 +41,8 @@ const INTERNAL_CAGE_RE = /^\s*\[(CHIP FILL|TABLE CREDIT|PROMO PAYOUT)\]/i;
 const CASH_BUYIN_TYPES = new Set(['buy_in', 'add_on', 'time_purchase']);
 const CASH_OUT_TYPES = new Set(['cash_out']);
 const CANCELLED_ENTRY_STATUSES = new Set(['cancelled', 'voided', 'refunded']);
-const FORMULA_LEAD_RE = /^[=+\-@\t\r]/;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -112,20 +115,12 @@ export function verifyTaxStatementCode({ verifyCode, playerId, year, netCents })
  * Formula-safe CSV cell encoder preventing spreadsheet formula injection (`=`, `+`, `-`, `@`, `\t`, `\r`).
  * Signed finite numbers are emitted directly as numeric cells; strings starting with formula triggers
  * are prefixed with a literal single quote `'`.
+ *
+ * @param {unknown} value
+ * @returns {string}
  */
 export function csvSafeCell(value) {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? String(value) : '0';
-  }
-  let str = String(value);
-  if (FORMULA_LEAD_RE.test(str)) {
-    str = `'${str}`;
-  }
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
+  return encodeFormulaSafeCsvCell(value);
 }
 
 function centsToFixedUsd(cents) {
@@ -411,28 +406,31 @@ export default async function handler(req, res) {
     const memberIdSet = new Set(memberIds.map((id) => id.toLowerCase()));
 
     // 2. Load cash sessions, cash transactions, tournament entries, W-2G events, and active satellite vouchers
-    const [sessionsRes, entriesByPlayerRes, taxEventsRes, satByPlayerRes, satByMemberRes] = await Promise.all([
+    const [sessionsPages, entriesByPlayerPages, taxEventsPages, satByPlayerRes, satByMemberRes] = await Promise.all([
       memberIds.length > 0
-        ? supabase
-            .from('commander_table_sessions')
-            .select('id, venue_id, member_id, started_at, ended_at, duration_minutes, amount_paid, total_charge, status')
-            .in('member_id', memberIds)
-            .gte('started_at', startIso)
-            .lte('started_at', endIso)
-            .limit(1000)
-        : Promise.resolve({ data: [], error: null }),
-      supabase
-        .from('commander_tournament_entries')
-        .select('id, tournament_id, player_id, status, rebuy_count, rebuy_fees, addon_taken, total_invested, payout_amount, bounty_winnings, finish_position, registered_at, metadata')
-        .eq('player_id', user.id)
-        .limit(1000),
-      supabase
-        .from('commander_tax_events')
-        .select('id, venue_id, player_id, event_type, event_date, gross_amount, buy_in, net_amount, withholding_amount, w2g_generated, tin_status, tin_status_at, player_acknowledged, acknowledged_at')
-        .eq('player_id', user.id)
-        .gte('event_date', startDate)
-        .lte('event_date', endDate)
-        .limit(1000),
+        ? readAllPages(() =>
+            supabase
+              .from('commander_table_sessions')
+              .select('id, venue_id, member_id, started_at, ended_at, duration_minutes, amount_paid, total_charge, status')
+              .in('member_id', memberIds)
+              .gte('started_at', startIso)
+              .lte('started_at', endIso),
+          )
+        : Promise.resolve({ rows: [], truncated: false, pages: 0 }),
+      readAllPages(() =>
+        supabase
+          .from('commander_tournament_entries')
+          .select('id, tournament_id, player_id, status, rebuy_count, rebuy_fees, addon_taken, total_invested, payout_amount, bounty_winnings, finish_position, registered_at, metadata')
+          .eq('player_id', user.id),
+      ),
+      readAllPages(() =>
+        supabase
+          .from('commander_tax_events')
+          .select('id, venue_id, player_id, event_type, event_date, gross_amount, buy_in, net_amount, withholding_amount, w2g_generated, tin_status, tin_status_at, player_acknowledged, acknowledged_at')
+          .eq('player_id', user.id)
+          .gte('event_date', startDate)
+          .lte('event_date', endDate),
+      ),
       supabase
         .from('commander_satellite_tickets')
         .select('id, venue_id, target_tournament_id, member_id, player_id, voucher_code, holder_name, ticket_value_cents, status, issued_at, redeemed_at, metadata')
@@ -449,61 +447,76 @@ export default async function handler(req, res) {
         : Promise.resolve({ data: [], error: null }),
     ]);
 
+    let anySourceTruncated = Boolean(
+      sessionsPages.truncated || entriesByPlayerPages.truncated || taxEventsPages.truncated,
+    );
+
     // Also fetch member-card-attributed tournament entries (where player_id was null at cage)
-    let entriesByMember = [];
+    /** @type {Record<string, any>[]} */
+    const entriesByMember = [];
     if (memberIds.length > 0) {
       const perMemberEntries = await Promise.all(
         memberIds.map((mid) =>
-          supabase
-            .from('commander_tournament_entries')
-            .select('id, tournament_id, player_id, status, rebuy_count, rebuy_fees, addon_taken, total_invested, payout_amount, bounty_winnings, finish_position, registered_at, metadata')
-            .eq('metadata->>member_id', mid)
-            .limit(500)
-        )
+          readAllPages(() =>
+            supabase
+              .from('commander_tournament_entries')
+              .select('id, tournament_id, player_id, status, rebuy_count, rebuy_fees, addon_taken, total_invested, payout_amount, bounty_winnings, finish_position, registered_at, metadata')
+              .eq('metadata->>member_id', mid),
+          ).catch(() => ({ rows: [], truncated: false, pages: 0 })),
+        ),
       );
       for (const r of perMemberEntries) {
-        if (!r.error && Array.isArray(r.data)) entriesByMember.push(...r.data);
+        if (r.truncated) anySourceTruncated = true;
+        if (Array.isArray(r.rows)) entriesByMember.push(...r.rows);
       }
     }
 
     // Fetch cash transactions per linked membership using canonical [MEMBER:<uuid>] tag & session_id
-    const sessions = Array.isArray(sessionsRes.data) ? sessionsRes.data : [];
+    const sessions = Array.isArray(sessionsPages.rows) ? sessionsPages.rows : [];
     const sessionIds = sessions.map((s) => s.id).filter(Boolean);
     const seenTxIds = new Set();
+    /** @type {Record<string, any>[]} */
     const cashTransactions = [];
 
     if (memberships.length > 0) {
       const txQueries = memberships.map(async (m) => {
         try {
           const tag = memberTagFor(m.id);
-          const { data, error: txErr } = await supabase
-            .from('commander_cash_transactions')
-            .select('id, venue_id, session_id, tournament_id, type, amount, payment_method, notes, voided_at, created_at')
-            .eq('venue_id', m.venue_id)
-            .is('voided_at', null)
-            .gte('created_at', startIso)
-            .lte('created_at', endIso)
-            .ilike('notes', `%${tag}%`)
-            .limit(1000);
-          if (txErr) console.warn('[player/tax-statement] cash tx query warning:', txErr.message);
-          return Array.isArray(data) ? data : [];
+          const pageRes = await readAllPages(() =>
+            supabase
+              .from('commander_cash_transactions')
+              .select('id, venue_id, session_id, tournament_id, type, amount, payment_method, notes, voided_at, created_at')
+              .eq('venue_id', m.venue_id)
+              .is('voided_at', null)
+              .gte('created_at', startIso)
+              .lte('created_at', endIso)
+              .ilike('notes', `%${tag}%`),
+          );
+          if (pageRes.truncated) anySourceTruncated = true;
+          return Array.isArray(pageRes.rows) ? pageRes.rows : [];
         } catch {
+          /* fallback when cash transactions table omitted in mock */
           return [];
         }
       });
 
-      if (sessionIds.length > 0) {
+      for (let i = 0; i < sessionIds.length; i += 200) {
+        const sessionChunk = sessionIds.slice(i, i + 200);
         txQueries.push(
-          supabase
-            .from('commander_cash_transactions')
-            .select('id, venue_id, session_id, tournament_id, type, amount, payment_method, notes, voided_at, created_at')
-            .in('session_id', sessionIds.slice(0, 200))
-            .is('voided_at', null)
-            .gte('created_at', startIso)
-            .lte('created_at', endIso)
-            .limit(1000)
-            .then((r) => (Array.isArray(r.data) ? r.data : []))
-            .catch(() => [])
+          readAllPages(() =>
+            supabase
+              .from('commander_cash_transactions')
+              .select('id, venue_id, session_id, tournament_id, type, amount, payment_method, notes, voided_at, created_at')
+              .in('session_id', sessionChunk)
+              .is('voided_at', null)
+              .gte('created_at', startIso)
+              .lte('created_at', endIso),
+          )
+            .then((r) => {
+              if (r.truncated) anySourceTruncated = true;
+              return Array.isArray(r.rows) ? r.rows : [];
+            })
+            .catch(() => []),
         );
       }
 
@@ -525,7 +538,7 @@ export default async function handler(req, res) {
 
     // Deduplicate tournament entries across player_id and metadata.member_id
     const entryById = new Map();
-    for (const e of [...(Array.isArray(entriesByPlayerRes.data) ? entriesByPlayerRes.data : []), ...entriesByMember]) {
+    for (const e of [...(Array.isArray(entriesByPlayerPages.rows) ? entriesByPlayerPages.rows : []), ...entriesByMember]) {
       if (!e || !e.id) continue;
       if (CANCELLED_ENTRY_STATUSES.has(String(e.status || '').toLowerCase())) continue;
       entryById.set(String(e.id), e);
@@ -568,7 +581,7 @@ export default async function handler(req, res) {
     }
     const activeVouchersRaw = Array.from(voucherById.values());
 
-    const w2gRaw = Array.isArray(taxEventsRes.data) ? taxEventsRes.data : [];
+    const w2gRaw = Array.isArray(taxEventsPages.rows) ? taxEventsPages.rows : [];
 
     // Collect all touched venue IDs to enrich venue names & locations
     const venueIdSet = new Set();
@@ -817,11 +830,11 @@ export default async function handler(req, res) {
       generated_at: new Date().toISOString(),
       verify_code: verifyCode,
       verification_query: `?verify_code=${encodeURIComponent(verifyCode)}&player_id=${encodeURIComponent(user.id)}&year=${year}&net_cents=${totals.net_cents}`,
-      truncated: sqlAnnualRollup ? false : cashTransactions.length >= 1000,
+      truncated: sqlAnnualRollup ? false : anySourceTruncated,
       rollup_source: sqlAnnualRollup ? 'sql_rpc' : 'js_fallback',
       totals: {
         ...totals,
-        truncated: sqlAnnualRollup ? false : cashTransactions.length >= 1000,
+        truncated: sqlAnnualRollup ? false : anySourceTruncated,
         net_usd: Math.round(totals.net_cents) / 100,
       },
       promo_1099_misc_ytd: promo1099MiscYtd,
@@ -847,7 +860,7 @@ export default async function handler(req, res) {
       success: true,
       data: statement,
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch (_e) { /* non-fatal */ }
     console.warn('[player/tax-statement] error:', err?.message || err);
     if (!res.headersSent) {

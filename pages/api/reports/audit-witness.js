@@ -1,5 +1,6 @@
+// @ts-check
 /**
- * Cryptographic Daily Audit Chain Witness API (Round 4 — Item #9)
+ * Cryptographic Daily Audit Chain Witness API (Round 4 - Item #9)
  * GET /api/commander/reports/audit-witness?venue_id=X&startDate=YYYY-MM-DD&endDate=YYYY-MM-DD&download=1
  *
  * Reads the venue's daily `commander_audit_chain_anchors` rows, computes a
@@ -27,6 +28,7 @@ import {
 } from '../../../src/lib/commander/auditWitness';
 import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -163,7 +165,7 @@ export default async function handler(req, res) {
         business_today: todayKey,
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch { /* non-fatal */ }
     console.warn('[API Error /reports/audit-witness]', err?.message || err);
     if (!res.headersSent) {

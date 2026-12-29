@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Chip-count Playback - GET /api/commander/tournaments/[id]/chip-history
  *
@@ -20,6 +21,7 @@ import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { buildChipPlayback } from '../../../../src/lib/commander/chipPlayback';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -86,7 +88,7 @@ export default async function handler(req, res) {
 
     const playback = buildChipPlayback(histRows, entRows, names, { top });
     return res.status(200).json({ success: true, data: playback });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     console.warn('[chip-history] failed:', err?.message || err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
   }

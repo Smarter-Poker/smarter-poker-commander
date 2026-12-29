@@ -1,16 +1,20 @@
 /**
- * Surveillance DVR / NVR NTP Timecode Bookmarking & VMS Clip Pull-Sheet Panel (#20)
+ * Surveillance DVR / NVR NTP Timecode Bookmarking & VMS Clip Pull-Sheet Panel (#20 / P9-09)
  *
  * Expandable SatinPanel (zero raw <button>, zero native dialog tags) wired to:
  *  - GET  /api/commander/surveillance/bookmarks
  *  - GET  /api/commander/surveillance/bookmarks?format=csv
  *  - POST /api/commander/surveillance/bookmarks
+ *  - Unified NvrCameraBookmarkLink (T-30s) & 1-tap timecode copy action on each row
  */
 import { useState, useEffect, useCallback } from 'react';
-import { Video, ChevronDown, ChevronUp, Download, ExternalLink, PlusCircle, RefreshCw } from 'lucide-react';
+import { Video, ChevronDown, ChevronUp, Download, Copy, Check, PlusCircle, RefreshCw } from 'lucide-react';
 import { SatinPanel, SatinButton, SatinChip } from '../shared/Satin';
+import NvrCameraBookmarkLink from '../shared/NvrCameraBookmarkLink';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+import { buildDisputeSurveillanceBookmark } from '../../../lib/commander/surveillanceBookmark';
+import { copyText } from '../../../lib/commander/copyText';
 
 const EVENT_TYPES = [
   { value: 'hand_dispute', label: 'Hand Dispute' },
@@ -33,6 +37,7 @@ export default function SurveillanceBookmarksPanel({ venueId, onNotify }) {
   const [vmsProvider, setVmsProvider] = useState('unifi_protect');
   const [notes, setNotes] = useState('');
   const [statusMsg, setStatusMsg] = useState(null);
+  const [copiedId, setCopiedId] = useState(null);
 
   const report = useCallback((type, text) => {
     setStatusMsg({ type, text });
@@ -118,6 +123,19 @@ export default function SurveillanceBookmarksPanel({ venueId, onNotify }) {
       report('success', 'VMS Clip Pull-Sheet CSV Exported');
     } catch {
       report('error', 'Could Not Download VMS Pull-Sheet CSV');
+    }
+  };
+
+  const handleCopyBookmark = async (bm, clipUrl) => {
+    const payload = clipUrl || `${bm.camera_channel || 'CAM'} @ ${bm.event_utc || ''}`;
+    const ok = await copyText(payload);
+    if (ok) {
+      setCopiedId(bm.id);
+      setTimeout(() => {
+        setCopiedId((cur) => (cur === bm.id ? null : cur));
+      }, 2000);
+    } else {
+      report('error', 'Could Not Copy NVR Timecode Link');
     }
   };
 
@@ -255,36 +273,57 @@ export default function SurveillanceBookmarksPanel({ venueId, onNotify }) {
               >
                 <PlusCircle className="w-3.5 h-3.5" /> {submitting ? 'Tagging...' : 'Bookmark Now'}
               </SatinButton>
-              <SatinButton variant="secondary" size="sm" onClick={loadBookmarks} disabled={loading} className="min-h-[44px] px-2">
+              <SatinButton variant="secondary" size="sm" onClick={loadBookmarks} disabled={loading} aria-label="Refresh Surveillance Bookmarks" className="min-h-[44px] px-2">
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               </SatinButton>
             </div>
           </form>
 
           {bookmarks.length > 0 && (
-            <div className="space-y-1.5 max-h-52 overflow-y-auto">
-              {bookmarks.slice(0, 15).map((bm) => (
-                <SatinPanel key={bm.id} depth="row" className="rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div>
-                    <strong className="text-[#F2F7FF] font-mono">{bm.camera_channel}</strong>
-                    <span className="text-[#BDD0E2]">
-                      {' · '}
-                      {bm.event_type} · {new Date(bm.event_utc).toLocaleString()}
-                      {bm.notes ? ` · ${bm.notes}` : ''}
-                    </span>
-                  </div>
-                  {bm.clip_jump_url && (
-                    <a
-                      href={bm.clip_jump_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[#F2F7FF] font-semibold underline"
-                    >
-                      Open VMS Clip <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
-                </SatinPanel>
-              ))}
+            <div className="space-y-1.5 max-h-60 overflow-y-auto">
+              {bookmarks.slice(0, 15).map((bm) => {
+                const directUrl = typeof bm.clip_jump_url === 'string' && bm.clip_jump_url.startsWith('https://')
+                  ? bm.clip_jump_url
+                  : null;
+                const resolvedClipUrl = directUrl || buildDisputeSurveillanceBookmark({
+                  nvrCameraMap: bm.vms_provider ? { provider: bm.vms_provider } : {},
+                  tableNumber: bm.table_number ?? null,
+                  cageWindow: bm.cage_window || 'main',
+                  explicitChannel: bm.camera_channel || null,
+                  eventUtc: bm.event_utc || null,
+                }).clip_jump_url;
+
+                return (
+                  <SatinPanel key={bm.id} depth="row" className="rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <strong className="text-[#F2F7FF] font-mono">{bm.camera_channel}</strong>
+                      <span className="text-[#BDD0E2]">
+                        {bm.table_number ? ` · Table ${bm.table_number}` : ''}
+                        {' · '}
+                        {bm.event_type} · {new Date(bm.event_utc).toLocaleString()}
+                        {bm.notes ? ` · ${bm.notes}` : ''}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <NvrCameraBookmarkLink
+                        clipUrl={resolvedClipUrl}
+                        testId={`surveillance-nvr-link-${bm.id}`}
+                      />
+                      <SatinButton
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        data-testid={`surveillance-copy-link-${bm.id}`}
+                        onClick={() => handleCopyBookmark(bm, resolvedClipUrl)}
+                        className="min-h-[44px] px-2.5 text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        {copiedId === bm.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedId === bm.id ? 'Copied' : 'Copy Timecode'}
+                      </SatinButton>
+                    </div>
+                  </SatinPanel>
+                );
+              })}
             </div>
           )}
         </div>

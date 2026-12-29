@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * POST /api/commander/tournaments/[id]/checkin-lookup  { code }
  *
@@ -16,6 +17,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { verifyCheckinCode, isEntryPaid } from '../../../../src/lib/commander/checkinCode';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -46,7 +48,7 @@ export default async function handler(req, res) {
       .from('commander_tournaments').select('id, venue_id, name').eq('id', tournamentId).maybeSingle();
     if (tErr) throw tErr;
     if (!tournament) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-    if (denyCrossVenue(res, staff, tournament)) return;
+    if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
 
     const { data: originalEntry, error: eErr } = await getSupabase()
       .from('commander_tournament_entries')
@@ -90,7 +92,7 @@ export default async function handler(req, res) {
       },
     };
     return res.status(200).json(body);
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch { /* logging only */ }
     console.warn('[checkin-lookup] error:', err?.message || err);
     return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Could Not Look Up That Check-In Code' } });

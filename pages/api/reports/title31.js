@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Title 31 Currency Reports for one business day.
  * GET /api/commander/reports/title31?venue_id=...&date=YYYY-MM-DD|today
@@ -33,6 +34,7 @@ import {
   TITLE31_CTR_DUE_DAYS,
 } from '../../../src/lib/commander/complianceGuard';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -83,11 +85,14 @@ export default async function handler(req, res) {
 
     // Record every CTR player for the day (idempotent). A failure here does not
     // hide the flags: the response says tracking is unavailable.
+    /** @type {{ ok: boolean, filings: Array<Record<string, any>>, error?: string }} */
     let ctrTracking = { ok: true, filings: [] };
     try {
       const data = await recordCtrsForDay(supabase, { venueId, businessDate, day });
-      ctrTracking.filings = data.map((r) => shapeCtrFiling(r, todayKey)).filter(Boolean);
-    } catch (err) {
+      ctrTracking.filings = /** @type {Array<Record<string, any>>} */ (
+        data.map((/** @type {any} */ r) => shapeCtrFiling(r, todayKey)).filter(Boolean)
+      );
+    } catch (/** @type {any} */ err) {
       console.warn('[API Error /reports/title31] CTR tracking:', err?.message || err);
       ctrTracking = { ok: false, filings: [], error: 'CTR Tracking Unavailable' };
     }
@@ -135,7 +140,7 @@ export default async function handler(req, res) {
         ctr_tracking: ctrTracking,
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch { /* non-fatal */ }
     console.warn('[API Error /reports/title31]', err?.message || err);
     if (!res.headersSent) {

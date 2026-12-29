@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Currency Transaction Report (CTR) filing tracker.
  *
@@ -35,13 +36,17 @@ import {
   validateCtrBatchFilings,
   buildFincenCtrCsv,
 } from '../../../src/lib/commander/fincenExport';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
+
+export { csvSafeCell };
 
 const STATUSES = ['open', 'overdue', 'filed', 'all'];
 const EXPORT_FORMATS = ['json', 'fincen-csv'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BSA_ID_RE = /^[A-Za-z0-9-]{1,40}$/;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -107,20 +112,22 @@ export default async function handler(req, res) {
       });
       const data = sortRows(rawRows || [], [['due_date', 'asc'], ['id', 'asc']]);
 
-      const filings = data
-        .map((r) => {
-          const shaped = shapeCtrFiling(r, todayKey);
-          if (!shaped) return null;
-          const esc = classifyCtrDeadline(shaped.due_date, shaped.filed_at, todayKey);
-          return {
-            ...shaped,
-            escalation_status: esc.escalation_status,
-            days_until_due: esc.days_until_due,
-            days_overdue: esc.days_overdue,
-            due_today: esc.due_today,
-          };
-        })
-        .filter(Boolean);
+      const filings = /** @type {Array<Record<string, any>>} */ (
+        data
+          .map((r) => {
+            const shaped = shapeCtrFiling(r, todayKey);
+            if (!shaped) return null;
+            const esc = classifyCtrDeadline(shaped.due_date, shaped.filed_at, todayKey);
+            return {
+              ...shaped,
+              escalation_status: esc.escalation_status,
+              days_until_due: esc.days_until_due,
+              days_overdue: esc.days_overdue,
+              due_today: esc.due_today,
+            };
+          })
+          .filter(Boolean)
+      );
 
       const validation = validateCtrBatchFilings(filings);
       const warningCount = filings.filter((f) => f.escalation_status === 'warning_day_12').length;
@@ -227,7 +234,7 @@ export default async function handler(req, res) {
     }
 
     const parsed = parseCtrFilingBody(req.body);
-    if (parsed.error) return res.status(400).json({ success: false, error: parsed.error });
+    if (parsed.error || !parsed.value) return res.status(400).json({ success: false, error: parsed.error });
     const { id, bsaId, notes } = parsed.value;
     const { data, error } = await supabase.rpc('commander_record_ctr_filing', {
       p_venue_id: Number(venueId),
@@ -255,7 +262,7 @@ export default async function handler(req, res) {
       detail: `Business Day ${row.business_date}, BSA ID ${row.bsa_id}`,
     });
     return res.status(200).json({ success: true, data: { filing: shapeCtrFiling(row, todayKey) } });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch { /* non-fatal */ }
     console.warn('[API Error /reports/ctr-filings]', err?.message || err);
     if (!res.headersSent) {

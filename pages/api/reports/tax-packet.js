@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * IRS W-2G & Annual Win/Loss Tax Packet API
  * GET /api/commander/reports/tax-packet?year=YYYY&tournamentId=...&memberId=...&format=json|csv
@@ -23,6 +24,7 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 
 const ID_CHUNK = 100;
 function chunks(list) {
@@ -34,7 +36,9 @@ function chunks(list) {
 import { POKER_TOURNAMENT_NET_THRESHOLD, isReportable, minimumReportingAmount } from '../../../src/lib/commander/w2gRules';
 
 export const W2G_NET_WIN_THRESHOLD = POKER_TOURNAMENT_NET_THRESHOLD;
+export const CSV_FORMULA_PREFIX_RE = /^\s*[=+\-@\t\r]/;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -95,19 +99,13 @@ function playerBucketKey(playerId, playerName) {
 
 /**
  * Formula-safe CSV cell escaping (RFC 4180 + spreadsheet injection guard).
- * Prefixes leading =, +, -, @, \t, \r with a single quote.
+ * Prefixes leading `=`, `+`, `-`, `@`, `\t`, `\r` with a single quote while preserving numeric cells.
+ *
+ * @param {unknown} val
+ * @returns {string}
  */
 export function escapeCsvCell(val) {
-  if (val === null || val === undefined) return '';
-  const raw = String(val);
-  let safe = raw;
-  if (/^\s*[=+\-@\t\r]/.test(safe)) {
-    safe = `'${safe}`;
-  }
-  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== raw) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
+  return csvSafeCell(val);
 }
 
 function resolveEventDateKey(raw, timeZone = DEFAULT_TIME_ZONE, rolloverHour = 0) {
@@ -123,11 +121,19 @@ function resolveEventDateKey(raw, timeZone = DEFAULT_TIME_ZONE, rolloverHour = 0
 /**
  * Pure aggregation helper for IRS W-2G reportable wins and Annual Win/Loss statements.
  * Flags poker tournament wins where net_win (payout minus buy-in) >= $5,000 per IRC 3402(q).
+ *
+ * @param {{
+ *   taxEvents?: Array<Record<string, any>>,
+ *   entries?: Array<Record<string, any>>,
+ *   year?: number | string | null,
+ *   timeZone?: string,
+ *   rolloverHour?: number,
+ * }} [params]
  */
 export function buildTaxPacketSummary({
   taxEvents = [],
   entries = [],
-  year,
+  year = null,
   timeZone = DEFAULT_TIME_ZONE,
   rolloverHour = 0,
 } = {}) {
@@ -326,7 +332,10 @@ export function buildTaxPacketSummary({
   };
 }
 
-function buildTaxPacketCsv({ venue, year, tournamentName, summary }) {
+/**
+ * @param {{ venue: Record<string, any>, year: number | string | null, tournamentName?: string, summary: Record<string, any> }} params
+ */
+export function buildTaxPacketCsv({ venue, year, tournamentName, summary }) {
   const rows = [
     ['IRS Form W-2G & Annual Win/Loss Tax Packet'],
     ['Venue Name', venue.name || ''],
@@ -574,6 +583,7 @@ export default async function handler(req, res) {
     const tournamentIds = tournaments.map((t) => t.id);
 
     // 5. Load commander_tournament_entries for scoped tournaments
+    /** @type {Array<Record<string, any>>} */
     let entries = [];
     for (const chunk of chunks(tournamentIds)) {
       try {
@@ -608,6 +618,7 @@ export default async function handler(req, res) {
         ].filter(Boolean)
       ),
     ];
+    /** @type {Record<string, string>} */
     const profileMap = {};
     for (const chunk of chunks(profileIds)) {
       // A name lookup that fails fails the packet: a W-2G worksheet with
@@ -631,6 +642,7 @@ export default async function handler(req, res) {
       tournament_name: evt.tournament_id ? (tournamentById.get(String(evt.tournament_id))?.name || '') : '',
     }));
 
+    /** @type {Array<Record<string, any>>} */
     let enrichedEntries = entries.map((en) => {
       const tourney = tournamentById.get(String(en.tournament_id)) || null;
       return {
@@ -726,10 +738,10 @@ export default async function handler(req, res) {
         player_statements: summary.player_statements,
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try {
       reportApiError(err, req);
-    } catch (_loggingErr) {
+    } catch (/** @type {any} */ _loggingErr) {
       console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
     }
     console.warn('[API Error] reports/tax-packet:', err);

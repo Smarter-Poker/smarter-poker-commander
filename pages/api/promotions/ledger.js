@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Promotions Ledger and Daily Report (2026-12-11, lane 3)
  * GET /api/commander/promotions/ledger?venue_id=...&from=YYYY-MM-DD&to=YYYY-MM-DD
@@ -24,6 +25,7 @@ import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 const MAX_DAYS = 93;
 const ROW_CAP = 50000;
+/** @type {Record<string, string>} */
 const POOL_LABELS = {
   primary_bbj: 'Primary Bad Beat',
   backup_bbj: 'Backup Seed Pool',
@@ -31,6 +33,7 @@ const POOL_LABELS = {
   splash_pot_pool: 'Splash Pot Fund',
 };
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -59,7 +62,7 @@ export default async function handler(req, res) {
     if (!canDo(staff, 'ledger.view')) {
       return res.status(403).json({ success: false, code: 'FORBIDDEN', error: reasonFor('ledger.view') });
     }
-    const venueId = req.query.venue_id || (staff && staff !== true ? staff.venue_id : null);
+    const venueId = req.query.venue_id || staff.venue_id || null;
     if (!venueId) return res.status(400).json({ success: false, error: 'Venue ID Required' });
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Promotions Ledger')) return undefined;
 
@@ -72,9 +75,15 @@ export default async function handler(req, res) {
     if (diffDaysKeys(from, to) >= MAX_DAYS) {
       return res.status(400).json({ success: false, error: `Choose ${MAX_DAYS} Days Or Fewer` });
     }
-    const startIso = businessDayRange(from, timeZone, rolloverHour).start;
-    const endIso = businessDayRange(to, timeZone, rolloverHour).end;
+    const rangeBounds = businessDayRange(from, timeZone, rolloverHour);
+    const endRangeBounds = businessDayRange(to, timeZone, rolloverHour);
+    const startIso = rangeBounds ? rangeBounds.start : new Date(0).toISOString();
+    const endIso = endRangeBounds ? endRangeBounds.end : new Date().toISOString();
 
+    /**
+     * @param {() => any} buildQuery
+     * @param {Array<[string, 'asc' | 'desc']> | null} [sortKeys]
+     */
     const paged = (buildQuery, sortKeys = null) => readAllPages(buildQuery, { maxRows: ROW_CAP })
       .then(
         (r) => ({ data: sortKeys ? sortRows(r.rows, sortKeys) : r.rows, truncated: r.truncated, error: null }),
@@ -121,6 +130,7 @@ export default async function handler(req, res) {
     const desk = settings.data?.desk_customization && typeof settings.data.desk_customization === 'object' ? settings.data.desk_customization : {};
     const jsonPools = desk.tc_config?.jackpot_pools && typeof desk.tc_config.jackpot_pools === 'object' ? desk.tc_config.jackpot_pools : {};
     const jsonEntries = Array.isArray(jsonPools.entries) ? jsonPools.entries : [];
+    /** @type {Record<string, number>} */
     const pools = {};
     for (const key of Object.keys(POOL_LABELS)) {
       const v = Number((jsonPools.pools || jsonPools)[key]);
@@ -158,7 +168,7 @@ export default async function handler(req, res) {
       const { data: staffRows, error: staffErr } = await sb.from('commander_staff').select('id, display_name').in('id', staffIds).limit(500);
       // Names are a convenience; the ledger still loads without them.
       if (staffErr) console.warn('[promotions/ledger] staff names failed:', staffErr.message || staffErr);
-      staffNames = new Map((staffRows || []).map((s) => [s.id, s.display_name || 'Staff']));
+      staffNames = new Map((staffRows || []).map((/** @type {any} */ s) => [s.id, s.display_name || 'Staff']));
     }
 
     const built = buildPromotionsLedger({
@@ -171,7 +181,7 @@ export default async function handler(req, res) {
       jackpots: okOrMissing(jackpots),
       pools,
       staffNames,
-      promoNames: new Map(okOrMissing(promos).map((p) => [p.id, p.name])),
+      promoNames: new Map(okOrMissing(promos).map((/** @type {any} */ p) => [p.id, p.name])),
       progressiveEntries: okOrMissing(progressiveRead),
       taxEvents: okOrMissing(taxEventsRead),
       itemizedSince: (() => {
@@ -191,7 +201,7 @@ export default async function handler(req, res) {
         capped: [awardsCreated, awardsPaid, awardsTouched, payoutsMade, payoutsVoided, hands, progressiveRead, taxEventsRead].some((r) => r.truncated),
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch (_e) { console.warn('[promotions/ledger] report failed'); }
     console.warn('[promotions/ledger] error:', err?.message || err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Could Not Load The Promotions Ledger' });

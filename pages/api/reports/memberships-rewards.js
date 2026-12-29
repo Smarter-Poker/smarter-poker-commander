@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Rewards Economics & Membership report (2026-12-14, Phase 5)
  *
@@ -28,6 +29,7 @@ import { getPeriodKeys, getDateRange } from './summary';
 
 const EXPIRY_SCAN_DAYS = 35;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -78,11 +80,11 @@ export default async function handler(req, res) {
     }
 
     const sinceIso = new Date(Math.max(Date.parse(window.start), nowMs - EXPIRY_SCAN_DAYS * 24 * 3600 * 1000)).toISOString();
-    await detectExpiredMemberships(sb, venueId, { sinceIso, nowIso: new Date(nowMs).toISOString() });
+    await detectExpiredMemberships(sb, venueId, /** @type {any} */ ({ sinceIso, nowIso: new Date(nowMs).toISOString() }));
 
     return sendOk(res, { ...report, period });
-  } catch (err) {
-    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ err) {
+    try { reportApiError(err, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error] reports/memberships-rewards:', err?.code || err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Memberships And Rewards Report Unavailable' });
   }

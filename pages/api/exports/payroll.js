@@ -20,7 +20,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
+import { csvSafeCell as escapeCsvCell } from '../../../src/lib/commander/csvSafe';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { logAudit } from '../../../src/lib/commander/audit';

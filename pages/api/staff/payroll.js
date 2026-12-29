@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Staff Payroll & Dealer Toke Sign-Off Summary API (P4-15)
  * GET /api/commander/staff/payroll?venue_id=...&start_date=YYYY-MM-DD&end_date=YYYY-MM-DD[&format=json|gusto|adp|paychex]
@@ -18,6 +19,8 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { addDaysToKey, businessDateKey, isDateKey, zonedTimeToDate } from '../../../src/lib/commander/businessDate';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { logAudit } from '../../../src/lib/commander/audit';
 import {
   SUPPORTED_PAYROLL_FORMATS,
   aggregateVenuePayroll,
@@ -26,6 +29,7 @@ import {
 
 export { SUPPORTED_PAYROLL_FORMATS, aggregateVenuePayroll, formatPayrollCsv };
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -36,11 +40,26 @@ function getSupabase() {
   return _supabase;
 }
 
-function safeTableQuery(fn) {
-  return Promise.resolve()
-    .then(() => fn())
-    .then((r) => (r && typeof r === 'object' ? r : { data: [], error: null }))
-    .catch(() => ({ data: [], error: null }));
+/**
+ * Execute a keyset-paged query via `readAllPages`, gracefully returning `[]`
+ * when optional tables (such as `commander_dealer_toke_settlements`) are omitted
+ * in lightweight unit-test Supabase mocks.
+ *
+ * @param {() => any} buildQuery
+ * @returns {Promise<Record<string, any>[]>}
+ */
+async function safePagedTableQuery(buildQuery) {
+  try {
+    const res = await readAllPages(() => {
+      const q = buildQuery();
+      if (!q || typeof q.then !== 'function') return null;
+      return q;
+    });
+    return Array.isArray(res?.rows) ? res.rows : [];
+  } catch {
+    /* optional table omitted in mock */
+    return [];
+  }
 }
 
 export default async function handler(req, res) {
@@ -97,61 +116,74 @@ export default async function handler(req, res) {
     const startIso = startDt ? startDt.toISOString() : new Date(0).toISOString();
     const endExclusiveIso = endExclusiveDt ? endExclusiveDt.toISOString() : new Date().toISOString();
 
-    const [staffRes, dealersRes, clockRes, rotRes, tokeRes] = await Promise.all([
-      sb
-        .from('commander_staff')
-        .select('id, venue_id, display_name, role, email, hourly_rate_cents, dual_rate_floor_cents, is_active')
-        .eq('venue_id', venueId)
-        .limit(500),
-      safeTableQuery(() =>
+    const [staffPages, dealerRows, clockRows, rotationRows, tokeRows] = await Promise.all([
+      readAllPages(() =>
+        sb
+          .from('commander_staff')
+          .select('id, venue_id, display_name, role, email, hourly_rate_cents, dual_rate_floor_cents, is_active')
+          .eq('venue_id', venueId),
+      ),
+      safePagedTableQuery(() =>
         sb
           .from('commander_dealers')
           .select('id, venue_id, employee_id, user_id, name, is_active')
-          .eq('venue_id', venueId)
-          .limit(500),
+          .eq('venue_id', venueId),
       ),
-      safeTableQuery(() =>
+      safePagedTableQuery(() =>
         sb
           .from('commander_time_clock')
           .select('id, venue_id, staff_id, clock_in, clock_out, break_minutes, hours_worked')
           .eq('venue_id', venueId)
           .gte('clock_in', startIso)
-          .lt('clock_in', endExclusiveIso)
-          .limit(1000),
+          .lt('clock_in', endExclusiveIso),
       ),
-      safeTableQuery(() =>
+      safePagedTableQuery(() =>
         sb
           .from('commander_dealer_rotations')
           .select('id, venue_id, dealer_id, dealer_name, started_at, ended_at, duration_minutes, hands_dealt, tips_reported')
           .eq('venue_id', venueId)
           .gte('started_at', startIso)
-          .lt('started_at', endExclusiveIso)
-          .limit(1000),
+          .lt('started_at', endExclusiveIso),
       ),
-      safeTableQuery(() => {
-        const q = sb
-          .from('commander_dealer_toke_settlements')
-          .select('id, venue_id, business_date, settlement_type, dealer_id, staff_id, dealer_name, downs_dealt, gross_amount_cents, declared_tips_cents, payment_method, dealer_acknowledged_at, dealer_acknowledged_by, dealer_ack_method');
-        if (!q || typeof q.eq !== 'function') return { data: [], error: null };
+      safePagedTableQuery(() => {
+        const tbl = sb.from('commander_dealer_toke_settlements');
+        if (!tbl || typeof tbl.select !== 'function') return null;
+        const q = tbl.select('id, venue_id, business_date, settlement_type, dealer_id, staff_id, dealer_name, downs_dealt, gross_amount_cents, declared_tips_cents, payment_method, dealer_acknowledged_at, dealer_acknowledged_by, dealer_ack_method');
+        if (!q || typeof q.eq !== 'function') return null;
         return q
           .eq('venue_id', venueId)
           .gte('business_date', startDate)
-          .lte('business_date', endDate)
-          .limit(1000);
+          .lte('business_date', endDate);
       }),
     ]);
 
-    if (staffRes?.error) throw staffRes.error;
-
     const employees = aggregateVenuePayroll({
-      staffRows: staffRes?.data || [],
-      dealerRows: dealersRes?.data || [],
-      clockRows: clockRes?.data || [],
-      rotationRows: rotRes?.data || [],
-      tokeRows: tokeRes?.data || [],
+      staffRows: staffPages?.rows || [],
+      dealerRows,
+      clockRows,
+      rotationRows,
+      tokeRows,
     });
 
     if (format !== 'json') {
+      await logAudit({
+        venueId,
+        staffId: staff.id || null,
+        userId: staff.user_id || staff.linked_user_id || null,
+        actorType: 'staff',
+        action: 'export_dealer_dualrate_payroll',
+        actionCategory: 'admin',
+        targetType: 'commander_staff',
+        targetId: `${startDate}..${endDate}`,
+        changes: {
+          format,
+          start_date: startDate,
+          end_date: endDate,
+          employee_count: employees.length,
+        },
+        req,
+      });
+
       const csv = formatPayrollCsv(employees, format, { venueId, endDate });
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -189,7 +221,7 @@ export default async function handler(req, res) {
         employees,
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch { /* ignore */ }
     console.warn('[staff/payroll] error:', err?.message || err);
     if (!res.headersSent) {

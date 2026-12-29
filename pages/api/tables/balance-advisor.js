@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Table Balance & Must-Move Advisor API
  * GET /api/commander/tables/balance-advisor?mode=cash|tournament&tournament_id=<uuid>
@@ -17,6 +18,9 @@ import { computeTableBalancePlan } from '../../../src/lib/commander/tableBalance
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -61,6 +65,13 @@ export default async function handler(req, res) {
 
     const mode = String(req.query?.mode || (req.query?.tournament_id ? 'tournament' : 'cash')).trim().toLowerCase();
     const tournamentId = typeof req.query?.tournament_id === 'string' ? req.query.tournament_id.trim() : '';
+    if (tournamentId && !UUID_RE.test(tournamentId)) {
+      timer.flush();
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_TOURNAMENT_ID', message: 'Valid Tournament UUID Is Required' },
+      });
+    }
     const supabase = getSupabase();
 
     if (mode === 'tournament') {
@@ -69,6 +80,13 @@ export default async function handler(req, res) {
         return res.status(400).json({
           success: false,
           error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Is Required For Tournament Balance Mode' },
+        });
+      }
+      if (!UUID_RE.test(tournamentId)) {
+        timer.flush();
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_TOURNAMENT_ID', message: 'Valid Tournament UUID Is Required' },
         });
       }
 
@@ -188,8 +206,8 @@ export default async function handler(req, res) {
         ...plan,
       },
     });
-  } catch (err) {
-    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[tables/balance-advisor] Error reporting failed:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ err) {
+    try { reportApiError(err, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[tables/balance-advisor] Error reporting failed:', _loggingErr?.message || _loggingErr); }
     timer.flush();
     return res.status(500).json({
       success: false,

@@ -6,6 +6,7 @@
  * #SMARTERDESIGN theme
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -61,9 +62,16 @@ import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import useDebounce from '../../src/hooks/useDebounce';
 import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 import { announcementCountLabel } from '../../src/lib/commander/announcementForm';
-import TestPushPanel from '../../src/components/commander/notifications/TestPushPanel';
-import DeliverabilityHealthPanel from '../../src/components/commander/notifications/DeliverabilityHealthPanel';
 import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
+
+const TestPushPanel = dynamic(
+  () => import('../../src/components/commander/notifications/TestPushPanel'),
+  { ssr: false }
+);
+const DeliverabilityHealthPanel = dynamic(
+  () => import('../../src/components/commander/notifications/DeliverabilityHealthPanel'),
+  { ssr: false }
+);
 
 const TYPE_CONFIG = {
   seat_available: { icon: Users, color: '#F2F7FF', label: 'Seat Available' },

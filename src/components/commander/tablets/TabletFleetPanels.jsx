@@ -1886,7 +1886,7 @@ export default function TabletFleetPanels({
       </div>
 
       {/* Per-Table Fleet Rows */}
-      <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 10 }}>
+      <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 320px), 1fr))', gap: 10 }}>
         {tables.map((table) => {
           const tNum = table.table_number || table.number;
           const devices = displayStatus?.[tNum] || [];
@@ -1917,6 +1917,7 @@ export default function TabletFleetPanels({
               id={table.id ? `tablet-row-${table.id}` : `tablet-row-table-num-${tNum}`}
               aria-current={isFocused ? 'true' : undefined}
               style={{
+                minWidth: 0,
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 10,

@@ -336,7 +336,7 @@ export default function DealerRotationDisplay() {
         staleLabel={tr(staleLabel) || offlineSnapLabel}
         isPreview={isPreview}
       >
-      <div
+      <main
         onClick={goFullscreen}
         className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
       >
@@ -562,7 +562,7 @@ export default function DealerRotationDisplay() {
           <p className="text-lg text-[#BDD0E2]">{tr('Rotation Schedule Managed From Floor Manager Tablet')}</p>
           <p className="text-[#9FB3C8] text-lg tracking-wider">{tr('Powered By Smarter.Poker')}</p>
         </div>
-      </div>
+      </main>
       </TvDisplayShell>
     </>
   );

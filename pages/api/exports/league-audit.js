@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * League Season & Restricted Escrow Audit Package Export API
  * GET /api/commander/exports/league-audit?venue_id=<id>[&league_id=<uuid>&format=csv|json]
@@ -16,6 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 import { parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { sortStandingsByTiebreakers } from '../../../src/lib/commander/leagueStandings';
 import {
@@ -31,9 +33,12 @@ import {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export { csvSafeCell };
+
 const STANDINGS_EXPORT_COLUMNS =
   'id, league_id, player_key, player_name, points, events_played, cashes, wins, knockouts, final_tables, previous_rank, best_finish, team_name, updated_at';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -286,7 +291,7 @@ export default async function handler(req, res) {
         sheets: bundle.sheets,
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch (_e) { /* ignore */ }
     console.error('[exports/league-audit] export failed:', err?.message || err);
     if (!res.headersSent) {

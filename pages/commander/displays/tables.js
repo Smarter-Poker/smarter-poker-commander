@@ -1021,7 +1021,7 @@ export default function TablesDisplay() {
           noindex={true}
         />
         <InlineStyle css={overlayGlobalCss} />
-        <div
+        <main
           data-overlay-theme={overlayTheme.id}
           style={{
             position: 'fixed',
@@ -1161,7 +1161,7 @@ export default function TablesDisplay() {
               </div>
             )}
           </div>
-        </div>
+        </main>
       </>
     );
   }
@@ -1218,7 +1218,7 @@ export default function TablesDisplay() {
           staleLabel={tr(staleLabel) || (offlineSnapshotAt ? formatSnapshotAgeLabel(offlineSnapshotAt) : '')}
           isPreview={isPreview}
         >
-        <div style={{
+        <main style={{
           position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column',
           background: 'radial-gradient(ellipse at 50% 45%, #081321 0%, #081321 25%, #081321 50%, #050808 75%, #020303 100%)',
           color: '#F2F7FF', fontFamily: 'Inter, sans-serif', overflow: 'hidden', zIndex: 50,
@@ -1632,7 +1632,7 @@ export default function TablesDisplay() {
               </div>
             </div>
           )}
-        </div>
+        </main>
         </TvDisplayShell>
       </>
     );
@@ -1657,7 +1657,7 @@ export default function TablesDisplay() {
         staleLabel={tr(staleLabel) || (offlineSnapshotAt ? formatSnapshotAgeLabel(offlineSnapshotAt) : '')}
         isPreview={isPreview}
       >
-      <div
+      <main
         onClick={goFullscreen}
         className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
       >
@@ -1877,7 +1877,7 @@ export default function TablesDisplay() {
           <p className="text-lg text-[#BDD0E2]">{tr('See The Front Desk Or Join The Waitlist For An Open Seat')}</p>
           <p className="text-[#9FB3C8] text-lg tracking-wider">{tr('Powered By Smarter.Poker')}</p>
         </div>
-      </div>
+      </main>
       </TvDisplayShell>
     </>
   );

@@ -58,13 +58,6 @@ import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCo
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { hasRole, PRINT_QUEUE_ROLES, MANAGER_ROLES, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
-import {
-  autoPrintMemberCard,
-  getMemberCardPrintPrefs,
-  hydrateMemberCardPrefsFromSettings,
-  getCardCr80PhotoPref,
-  resolvePrintableCardPhotoUrl,
-} from '../../src/lib/commander/memberCardPrint';
 import { getMemberCardQrPayload } from '../../src/lib/commander/memberCardQr';
 import TestDataFilter from '../../src/components/commander/shared/TestDataFilter';
 import { identifyScannedMember, ID_LOOKUP_FAILED } from '../../src/lib/commander/identifyScannedMember';
@@ -984,6 +977,11 @@ export default function MembersPage() {
     }
     setBatchPrintingCards(true);
     try {
+      const {
+        getMemberCardPrintPrefs,
+        getCardCr80PhotoPref,
+        resolvePrintableCardPhotoUrl,
+      } = await import('../../src/lib/commander/memberCardPrint');
       const prefs = getMemberCardPrintPrefs();
       const includePhoto = getCardCr80PhotoPref();
       const resolvedVenue = venueName || staff?.venue_name || 'Club Commander';
@@ -1343,7 +1341,64 @@ export default function MembersPage() {
   }, []);
 
   useEffect(() => {
-    setCardPrintPrefs(getMemberCardPrintPrefs());
+    const readLocalCardPrefs = () => {
+      const base = { format: '80mm', mode: 'auto', theme: 'light', density: 'crisp', copies: 1, autoPrintOnEnroll: true };
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return base;
+        const raw = window.localStorage.getItem('commander_card_print_prefs');
+        if (!raw) return base;
+        const parsed = JSON.parse(raw);
+        const rawTheme = String(parsed?.theme || '').trim().toLowerCase();
+        const rawDensity = String(parsed?.density || '').trim().toLowerCase();
+        const copiesNum = Number(parsed?.copies);
+        return {
+          format: String(parsed?.format || '').trim().toLowerCase() === 'cr80' ? 'cr80' : '80mm',
+          mode: parsed?.mode === 'print_station' || parsed?.mode === 'browser' ? parsed.mode : 'auto',
+          theme: rawTheme === 'dark' || rawTheme === 'by_tier' ? rawTheme : 'light',
+          density: rawDensity === 'normal' || rawDensity === 'bold' ? rawDensity : 'crisp',
+          copies: Number.isFinite(copiesNum) ? Math.max(1, Math.min(5, Math.round(copiesNum))) : 1,
+          autoPrintOnEnroll: parsed?.autoPrintOnEnroll !== false,
+        };
+      } catch { /* ignore storage parse errors */
+        return base;
+      }
+    };
+
+    const hydrateLocalCardPrefs = (settingsData) => {
+      const current = readLocalCardPrefs();
+      if (!settingsData || typeof settingsData !== 'object') return current;
+      const next = { ...current };
+      let changed = false;
+      if (settingsData.member_card_theme !== undefined && settingsData.member_card_theme !== null) {
+        const t = String(settingsData.member_card_theme).trim().toLowerCase();
+        next.theme = t === 'dark' || t === 'by_tier' ? t : 'light';
+        changed = true;
+      }
+      if (settingsData.member_card_density !== undefined && settingsData.member_card_density !== null) {
+        const d = String(settingsData.member_card_density).trim().toLowerCase();
+        next.density = d === 'normal' || d === 'bold' ? d : 'crisp';
+        changed = true;
+      }
+      if (settingsData.member_card_default_copies !== undefined && settingsData.member_card_default_copies !== null) {
+        const n = Number(settingsData.member_card_default_copies);
+        next.copies = Number.isFinite(n) ? Math.max(1, Math.min(5, Math.round(n))) : 1;
+        changed = true;
+      }
+      if (typeof settingsData.member_card_auto_print_on_enroll === 'boolean') {
+        next.autoPrintOnEnroll = settingsData.member_card_auto_print_on_enroll;
+        changed = true;
+      }
+      if (changed) {
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem('commander_card_print_prefs', JSON.stringify(next));
+          }
+        } catch { /* ignore storage quota/privacy errors */ }
+      }
+      return next;
+    };
+
+    setCardPrintPrefs(readLocalCardPrefs());
     if (!venueId) return undefined;
     let active = true;
     commanderFetch('/api/commander/settings')
@@ -1351,7 +1406,7 @@ export default function MembersPage() {
       .then((json) => {
         const settingsData = apiData(json);
         if (active && settingsData && Object.keys(settingsData).length > 0) {
-          setCardPrintPrefs(hydrateMemberCardPrefsFromSettings(settingsData));
+          setCardPrintPrefs(hydrateLocalCardPrefs(settingsData));
           setMinimumAge(readIdSecurityFromSettings(settingsData).minimum_age);
         }
       })
@@ -2669,6 +2724,10 @@ export default function MembersPage() {
             onReplaceLostCard={canCreateMember ? handleReplaceLostCard : undefined}
             onPrintCard={async (m, opts) => {
               try {
+                const {
+                  autoPrintMemberCard,
+                  getMemberCardPrintPrefs,
+                } = await import('../../src/lib/commander/memberCardPrint');
                 const prefs = getMemberCardPrintPrefs();
                 const res = await autoPrintMemberCard(m, {
                   venueName,

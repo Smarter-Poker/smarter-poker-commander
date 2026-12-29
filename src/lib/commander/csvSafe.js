@@ -9,7 +9,7 @@
  * Rule 0: Zero em-dashes, zero en-dashes, zero emojis.
  */
 
-const FORMULA_TRIGGER_RE = /^[\s]*[=+\-@]|^[\t\r]/;
+const FORMULA_TRIGGER_RE = /^[\s]*[=+\-@\t\r]/;
 
 /**
  * Escape a single CSV cell value against RFC 4180 delimiters and spreadsheet formula injection.
@@ -61,8 +61,46 @@ export function encodeSafeCsvRows(rows, options = {}) {
 
 export const csvSafeCell = csvEscape;
 
+/**
+ * Build a formula-safe RFC 4180 CSV export for Staff Incident Management (`/commander/incidents`).
+ *
+ * @param {Array<Record<string, any>>} [incidentsList]
+ * @returns {string}
+ */
+export function buildIncidentsExportCsv(incidentsList = []) {
+  const headers = [
+    'ID', 'Created At', 'Status', 'Severity', 'Type', 'Table', 'Players Involved',
+    'Floor Ruling', 'Witnesses', 'Follow-Up', 'Reported By', 'Description', 'Resolution', 'Resolved At',
+  ];
+  const rows = Array.isArray(incidentsList) ? incidentsList : [];
+  const lines = [
+    headers.map(csvSafeCell).join(','),
+    ...rows.map((i) => {
+      const players = Array.isArray(i?.players_involved) ? i.players_involved : [];
+      return [
+        i?.id ?? '',
+        i?.created_at || '',
+        i?.resolved ? 'Resolved' : 'Open',
+        i?.severity || '',
+        i?.incident_type || '',
+        i?.table_number ? `T${i.table_number}` : '',
+        players.join('; '),
+        i?.action_taken || '',
+        i?.witnesses || '',
+        i?.follow_up_required ? 'Yes' : 'No',
+        i?.reported_by_name || '',
+        i?.description || '',
+        i?.resolution || '',
+        i?.resolved_at || '',
+      ].map(csvSafeCell).join(',');
+    }),
+  ];
+  return lines.join('\n');
+}
+
 export default {
   csvEscape,
   csvSafeCell,
   encodeSafeCsvRows,
+  buildIncidentsExportCsv,
 };

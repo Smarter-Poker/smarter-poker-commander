@@ -317,19 +317,20 @@ export default function ExportsHub() {
     [exportsList]
   );
 
-  const activePollSeqRef = useRef(0);
+  const exportPollGenRef = useRef(0);
   useEffect(() => {
-    activePollSeqRef.current += 1;
+    exportPollGenRef.current += 1;
     return () => {
-      activePollSeqRef.current += 1;
+      exportPollGenRef.current += 1;
     };
   }, [venueId, activePollIdsKey]);
 
-  const pollOnce = useCallback(async () => {
+  const pollActiveExportJobs = useCallback(async () => {
     if (!venueId || !activePollIdsKey) return;
     const ids = activePollIdsKey.split(',').filter(Boolean);
     if (ids.length === 0) return;
-    const seq = activePollSeqRef.current;
+    const gen = exportPollGenRef.current;
+
     const updates = await Promise.all(
       ids.map(async (jobId) => {
         try {
@@ -339,18 +340,20 @@ export default function ExportsHub() {
           const json = await readJson(res);
           if (!res.ok || apiFailed(res, json)) return null;
           return apiData(json).job || apiData(json).export || json?.job || null;
-        } catch {
+        } catch { /* ignore transient export poll error */
           return null;
         }
       })
     );
-    if (seq !== activePollSeqRef.current) return;
+    if (gen !== exportPollGenRef.current) return;
     const byId = new Map(updates.filter((j) => j?.id).map((j) => [j.id, j]));
     if (byId.size === 0) return;
     setExportsList((prev) => prev.map((row) => (byId.has(row.id) ? { ...row, ...byId.get(row.id) } : row)));
   }, [venueId, activePollIdsKey]);
 
-  useVisibilityPolling(pollOnce, 2000, { enabled: Boolean(venueId && activePollIdsKey) });
+  useVisibilityPolling(pollActiveExportJobs, 2000, {
+    enabled: Boolean(venueId && activePollIdsKey),
+  });
 
   const closeOptions = useCallback(() => {
     setShowOptions(null);

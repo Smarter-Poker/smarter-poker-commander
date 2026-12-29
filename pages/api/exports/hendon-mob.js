@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Hendon Mob Tournament Export API
  * Reference: IMPLEMENTATION_PHASES.md - Phase 6
@@ -16,7 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { withRateLimit } from '../../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
-import { escapeCsvCell as escapeCSV } from '../../../src/lib/commander/reportExport';
+import { csvSafeCell as escapeCSV } from '../../../src/lib/commander/csvSafe';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
@@ -32,6 +33,7 @@ export function hendonMobFileName(id, ext) {
   return `hendon_mob_${safeId}.${ext === 'json' ? 'json' : 'csv'}`;
 }
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -151,8 +153,8 @@ async function handler(req, res) {
     res.setHeader('Content-Disposition', `attachment; filename="${hendonMobFileName(tournament.id, 'csv')}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.status(200).send(csv);
-  } catch (error) {
-    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ error) {
+    try { reportApiError(error, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Hendon Mob export error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
@@ -229,7 +231,7 @@ export function buildHendonMobCSV(tournament, entries = []) {
       escapeCSV(country),
       escapeCSV(city),
       escapeCSV(state),
-      playerId,
+      escapeCSV(playerId),
     ].join(','));
   }
 

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Commander Member Card API
  * GET: Returns member data needed for card generation (client-side rendering)
@@ -16,6 +17,7 @@ import { resolveEffectiveMemberPhoto } from '../../../src/lib/commander/clubAcco
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -69,7 +71,7 @@ export default async function handler(req, res) {
       return;
     }
 
-    // Strictly encode qr_code or member_number — NEVER fall back to raw member.id UUID
+    // Strictly encode qr_code or member_number -- NEVER fall back to raw member.id UUID
     const qrValue = getMemberCardQrPayload(member);
     if (!qrValue) {
       return res.status(400).json({
@@ -125,7 +127,7 @@ export default async function handler(req, res) {
           memberCardAutoPrintOnEnroll = false;
         }
       }
-    } catch (_settingsErr) {
+    } catch (/** @type {any} */ _settingsErr) {
       console.warn('[members/card] venue theme lookup warning:', _settingsErr?.message || 'unknown');
     }
 
@@ -147,8 +149,8 @@ export default async function handler(req, res) {
         member_card_auto_print_on_enroll: memberCardAutoPrintOnEnroll,
       },
     });
-  } catch (err) {
-    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ err) {
+    try { reportApiError(err, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

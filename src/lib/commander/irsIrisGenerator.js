@@ -5,6 +5,8 @@
  * Pure XML & CSV compliance generators. Never logs or retains plaintext TINs.
  */
 
+import { csvSafeCell } from './csvSafe';
+
 export const FORM_1099_MISC_THRESHOLD_USD = 600;
 export const FORM_8027_TIP_ALLOCATION_RATE = 0.08;
 
@@ -344,9 +346,7 @@ export function generateForm8027TokeReport({
 
 /** @param {any} v */
 function csvCell(v) {
-  const s = String(v == null ? '' : v);
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
+  return csvSafeCell(v);
 }
 
 /**

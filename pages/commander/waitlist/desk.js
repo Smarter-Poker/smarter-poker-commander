@@ -609,6 +609,7 @@ export default function WaitlistDesk() {
     window.addEventListener('online', onNetwork);
     window.addEventListener('offline', onNetwork);
     return () => {
+      requestNumber.current += 1;
       controller.abort();
       window.removeEventListener('online', onNetwork);
       window.removeEventListener('offline', onNetwork);

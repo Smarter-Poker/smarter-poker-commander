@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Promotion Results (2026-12-11, lane 3)
  * GET /api/commander/promotions/results?venue_id=...&weeks=4
@@ -23,6 +24,7 @@ import { promotionResult, sessionIntervals, waitIntervals } from '../../../src/l
 const ROW_CAP = 20000;
 const PAGE = 1000;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -33,8 +35,12 @@ function getSupabase() {
   return _supabase;
 }
 
-/** Reads up to ROW_CAP rows a page at a time. { rows, capped, missing } */
+/**
+ * Reads up to ROW_CAP rows a page at a time. { rows, capped, missing }
+ * @param {() => any} build
+ */
 async function readPaged(build) {
+  /** @type {Record<string, any>[]} */
   const rows = [];
   for (let from = 0; from < ROW_CAP; from += PAGE) {
     const { data, error } = await build().range(from, from + PAGE - 1);
@@ -61,11 +67,11 @@ export default async function handler(req, res) {
     if (!canDo(staff, 'promotions.results')) {
       return res.status(403).json({ success: false, code: 'FORBIDDEN', error: reasonFor('promotions.results') });
     }
-    const venueId = req.query.venue_id || (staff && staff !== true ? staff.venue_id : null);
+    const venueId = req.query.venue_id || staff.venue_id || null;
     if (!venueId) return res.status(400).json({ success: false, error: 'Venue ID Required' });
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Promotion Results')) return undefined;
 
-    const weeks = Math.min(Math.max(parseInt(req.query.weeks, 10) || 4, 1), 8);
+    const weeks = Math.min(Math.max(parseInt(String(req.query.weeks || ''), 10) || 4, 1), 8);
     const sb = getSupabase();
     const now = new Date();
     const timeZone = await fetchVenueTimeZone(sb, venueId);
@@ -76,7 +82,7 @@ export default async function handler(req, res) {
       .eq('venue_id', venueId)
       .limit(500);
     if (promoErr) throw promoErr;
-    const windowed = (promoRows || []).filter((p) => !WINDOW_EXEMPT_TYPES.includes(p.promotion_type) && hasTimeWindow(p) && p.status !== 'draft');
+    const windowed = (promoRows || []).filter((/** @type {any} */ p) => !WINDOW_EXEMPT_TYPES.includes(p.promotion_type) && hasTimeWindow(p) && p.status !== 'draft');
     if (windowed.length === 0) {
       return res.status(200).json({ success: true, data: { weeks, results: [], sources: {}, note: 'No Promotion Has Hours Or Weekdays To Compare' } });
     }
@@ -93,7 +99,7 @@ export default async function handler(req, res) {
     const nowMs = now.getTime();
     const sessionIv = sessionIntervals(sessions.rows, nowMs);
     const waitIv = waitIntervals(history.rows, live.rows, nowMs);
-    const results = windowed.map((p) => promotionResult(p, { sessions: sessionIv, waits: waitIv, now, timeZone, weeks }));
+    const results = windowed.map((/** @type {any} */ p) => promotionResult(p, { sessions: sessionIv, waits: waitIv, now, timeZone, weeks }));
 
     return res.status(200).json({
       success: true,
@@ -108,7 +114,7 @@ export default async function handler(req, res) {
         },
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch (_e) { console.warn('[promotions/results] report failed'); }
     console.warn('[promotions/results] error:', err?.message || err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Could Not Load Promotion Results' });

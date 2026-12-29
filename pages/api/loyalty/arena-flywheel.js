@@ -1,5 +1,6 @@
+// @ts-check
 /**
- * Unified Online-To-Live Club Arena <-> Club Commander Loyalty & Comp Tier Flywheel API (P3-24)
+ * Unified Online-To-Live Club Arena <-> Club Commander Loyalty & Comp Tier Flywheel API (P3-24 / P9-07)
  * GET /api/commander/loyalty/arena-flywheel
  *
  * Supports dual authentication:
@@ -7,6 +8,7 @@
  *   2. Venue Staff session (`guardStaff` + `denyCrossVenue` with `?member_id=...` or `?user_id=...`)
  *
  * Aggregates live `commander_table_sessions` hours across partnered venues (`1 live hour = 25 pts`)
+ * via paged reads (`readAllPages`) so prolific players with > 1,000 lifetime sessions never lose points,
  * plus linked online `profiles` volume metrics (falling back cleanly to `0` if none exist),
  * computes unified VIP Tier (`Bronze` 0+, `Silver` 250+, `Gold` 1000+, `Platinum` 2500+, `Diamond` 5000+),
  * lists unlocked cross-platform benefits, and hard-enforces strict venue real-money ring-fencing.
@@ -19,6 +21,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 export const RING_FENCE_NOTICE =
   'VIP Tier Progression Only: Real-Money Cage Funds Remain Strictly Ring-Fenced Per Venue';
@@ -81,7 +84,11 @@ export const FLYWHEEL_VIP_TIERS = Object.freeze([
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** @type {any} */
 let _supabase = null;
+/**
+ * @returns {any}
+ */
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
@@ -91,12 +98,19 @@ function getSupabase() {
   return _supabase;
 }
 
+/**
+ * @param {unknown} val
+ * @returns {number}
+ */
 function round2(val) {
   const n = Number(val);
   if (!Number.isFinite(n) || n <= 0) return 0;
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+/**
+ * @param {{ liveHours?: number, onlineHandsPlayed?: number, onlineBonusPoints?: number }} [params]
+ */
 export function computeArenaFlywheelTier({
   liveHours = 0,
   onlineHandsPlayed = 0,
@@ -150,6 +164,10 @@ export function computeArenaFlywheelTier({
   };
 }
 
+/**
+ * @param {Record<string, any> | null | undefined} sessionRow
+ * @returns {number}
+ */
 function computeSessionMinutes(sessionRow) {
   if (!sessionRow || typeof sessionRow !== 'object') return 0;
   const direct = Number(sessionRow.duration_minutes);
@@ -166,6 +184,10 @@ function computeSessionMinutes(sessionRow) {
   return 0;
 }
 
+/**
+ * @param {import('next').NextApiRequest} req
+ * @param {import('next').NextApiResponse} res
+ */
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   try {
@@ -183,8 +205,11 @@ export default async function handler(req, res) {
     const hasStaffHeader = Boolean(req.headers?.['x-staff-session'] || extractCommanderApiKey(req));
 
     let authMode = 'player';
+    /** @type {string | null} */
     let targetUserId = null;
+    /** @type {number | null} */
     let scopedVenueId = null;
+    /** @type {Array<Record<string, any>>} */
     let memberRows = [];
 
     if (hasStaffHeader) {
@@ -238,7 +263,7 @@ export default async function handler(req, res) {
             error: { code: 'MEMBER_NOT_FOUND', message: 'Member Not Found At This Venue' },
           });
         }
-        targetUserId = venueMember.user_id || queryUserId || null;
+        targetUserId = venueMember.user_id ? String(venueMember.user_id) : (queryUserId || null);
         memberRows = [venueMember];
       } else {
         const { data: linkedAtVenue, error: lvErr } = await sb
@@ -297,15 +322,24 @@ export default async function handler(req, res) {
     }
 
     const memberIds = [...new Set(memberRows.map((m) => m?.id).filter(Boolean))];
+    /** @type {Array<Record<string, any>>} */
     let sessionRows = [];
     if (memberIds.length > 0) {
-      const { data: sessionsData, error: sessErr } = await sb
-        .from('commander_table_sessions')
-        .select('id, venue_id, member_id, duration_minutes, started_at, ended_at, status')
-        .in('member_id', memberIds)
-        .limit(1000);
-      if (!sessErr && Array.isArray(sessionsData)) {
-        sessionRows = sessionsData;
+      try {
+        const paged = await readAllPages(
+          () =>
+            sb
+              .from('commander_table_sessions')
+              .select('id, venue_id, member_id, duration_minutes, started_at, ended_at, status')
+              .in('member_id', memberIds),
+          { keyColumn: 'id' },
+        );
+        if (Array.isArray(paged?.rows)) {
+          sessionRows = paged.rows;
+        }
+      } catch (_sessErr) {
+        /* Fallback to memberRecordedHours if paged session read encounters an unexpected query error */
+        sessionRows = [];
       }
     }
 
@@ -324,6 +358,7 @@ export default async function handler(req, res) {
     ];
 
     let onlineHandsPlayed = 0;
+    /** @type {string | null} */
     let onlineProfileTier = null;
     if (targetUserId && UUID_RE.test(String(targetUserId))) {
       const { data: profileRow, error: profErr } = await sb
@@ -360,8 +395,9 @@ export default async function handler(req, res) {
       },
     });
   } catch (err) {
-    try { reportApiError(err, req); } catch { /* ignore */ }
-    console.warn('[loyalty/arena-flywheel] error:', err?.message || err);
+    try { reportApiError(err, req); } catch { /* ignore telemetry reporting error */ }
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('[loyalty/arena-flywheel] error:', msg);
     if (!res.headersSent) {
       return res.status(500).json({
         success: false,

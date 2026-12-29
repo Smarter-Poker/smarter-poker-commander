@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * TDA Rule 55 Automated Color-Up / Chip-Race Planner & Vault Swap Worksheet API
  * Phase 3 Wave 2 - Item #13
@@ -18,6 +19,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { planTournamentColorUpWorksheet } from '../../../../src/lib/commander/tdaChipRacePlanner';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -186,7 +188,7 @@ export default async function handler(req, res) {
         worksheet,
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch { /* ignore */ }
     console.warn('[api/tournaments/[id]/color-up-plan] error:', err?.message || err);
     if (!res.headersSent) {

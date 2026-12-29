@@ -604,7 +604,7 @@ export default function AnnouncementsDisplay() {
         isPreview={showPreviewControls}
         disabled={isManageQuery}
       >
-      <div
+      <main
         onClick={goFullscreen}
         data-ann-staff={showManageControls ? 'true' : undefined}
         style={{
@@ -956,7 +956,7 @@ export default function AnnouncementsDisplay() {
             </div>
           )}
         </div>
-      </div>
+      </main>
       </TvDisplayShell>
 
       {/* CREATE / EDIT SHEET */}

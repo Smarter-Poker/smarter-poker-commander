@@ -46,6 +46,9 @@ import {
   aggregateVenuePromo1099Misc,
   buildVenue1099MiscCsv,
 } from '../../../src/lib/commander/promo1099MiscAggregator';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
+
+export { csvSafeCell };
 
 const W2G_WRITE_ROLES = Object.freeze(['owner', 'manager', 'admin', 'gm']);
 const W2G_READ_ROLES = Object.freeze([...MANAGER_ROLES, 'gm', 'cashier']);

@@ -16,7 +16,7 @@
  *
  * Rule 0: Zero U+2014 em-dashes anywhere.
  */
-import { escapeCsvCell } from './reportExport';
+import { csvSafeCell as escapeCsvCell } from './csvSafe';
 import { businessDateKey, venueTimeZone } from './businessDate';
 
 const TOMBSTONE_OR_EXCLUSION_RE = /\[LAWFUL-ERASURE-TOMBSTONE:|\[SELF_EXCLUSION:/i;

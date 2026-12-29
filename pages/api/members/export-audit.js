@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Member Roster CSV Export Audit API
  * POST /api/members/export-audit
@@ -14,8 +15,10 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 const ALLOWED_FORMATS = new Set(['csv', 'json', 'xlsx']);
 
+/** @param {unknown} raw @returns {Record<string, string | number | boolean>} */
 function sanitizeFilters(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  /** @type {Record<string, string | number | boolean>} */
   const out = {};
   for (const [k, v] of Object.entries(raw).slice(0, 15)) {
     const key = String(k || '').trim().slice(0, 40);
@@ -83,8 +86,8 @@ export default async function handler(req, res) {
         format,
       },
     });
-  } catch (err) {
-    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ err) {
+    try { reportApiError(err, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error] members/export-audit:', err);
     if (!res.headersSent) {
       return res.status(500).json({ success: false, error: 'Internal Server Error' });

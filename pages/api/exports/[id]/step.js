@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Chunked Async Export Stepping API
  * POST /api/commander/exports/[id]/step
@@ -37,6 +38,7 @@ import {
   processExport,
 } from '../index';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -136,7 +138,7 @@ export default async function handler(req, res) {
         if (!probeErr && Array.isArray(probeRows)) {
           initialRowsProcessed = probeRows.length;
         }
-      } catch (probeErr) {
+      } catch (/** @type {any} */ probeErr) {
         console.warn('[exports/step] initial chunk probe warning:', probeErr?.message || probeErr);
       }
 
@@ -178,7 +180,7 @@ export default async function handler(req, res) {
 
     try {
       await purgeExpiredExportObjects(sb, { venueId: job.venue_id, limit: 25 });
-    } catch (purgeErr) {
+    } catch (/** @type {any} */ purgeErr) {
       console.warn('[exports/step] expired file purge skipped:', purgeErr?.message || purgeErr);
     }
 
@@ -201,8 +203,8 @@ export default async function handler(req, res) {
       export: safeJob,
       ...(failed ? { error: safeJob.error_message || 'Export Processing Failed' } : {}),
     });
-  } catch (error) {
-    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ error) {
+    try { reportApiError(error, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error] exports/[id]/step:', error);
     if (!res.headersSent) {
       return res.status(500).json({

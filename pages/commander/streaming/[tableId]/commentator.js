@@ -202,7 +202,7 @@ export default function DelayLockedCommentatorBooth() {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))',
             gap: 18,
           }}
         >
@@ -210,6 +210,7 @@ export default function DelayLockedCommentatorBooth() {
           <section
             aria-label="Released Broadcast Hands"
             style={{
+              minWidth: 0,
               background: '#0A1829',
               border: '1px solid #445E77',
               borderRadius: 14,
@@ -315,6 +316,7 @@ export default function DelayLockedCommentatorBooth() {
           <section
             aria-label="Released Player VPIP And Stack Trends"
             style={{
+              minWidth: 0,
               background: '#0A1829',
               border: '1px solid #445E77',
               borderRadius: 14,

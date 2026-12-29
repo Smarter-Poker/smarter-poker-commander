@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Dead-Letter Partner Webhook Replay API (Phase 5 - P5-19)
  * POST /api/admin/webhooks/[id]/replay
@@ -15,7 +16,9 @@ import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceR
 import { validateWebhookUrl } from '../../../../../src/lib/commander/partnerWebhooks';
 
 const WEBHOOK_ADMIN_ROLES = ['owner', 'manager'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -62,6 +65,22 @@ export default async function handler(req, res) {
         error: { code: 'VALIDATION_ERROR', message: 'Webhook Id Is Required' },
       });
     }
+    if (!UUID_RE.test(webhookId)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_WEBHOOK_ID', message: 'Valid Webhook UUID Is Required' },
+      });
+    }
+
+    const deliveryId = body.delivery_id !== undefined && body.delivery_id !== null && String(body.delivery_id).trim() !== ''
+      ? String(body.delivery_id).trim()
+      : null;
+    if (deliveryId && !UUID_RE.test(deliveryId)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_DELIVERY_ID', message: 'Valid Delivery UUID Is Required' },
+      });
+    }
 
     const sb = getSupabase();
 
@@ -88,13 +107,14 @@ export default async function handler(req, res) {
 
     const urlCheck = validateWebhookUrl(webhook.endpoint_url);
     if (!urlCheck.valid) {
+      const errCode = 'code' in urlCheck ? urlCheck.code : 'INVALID_WEBHOOK_URL';
+      const errMsg = 'error' in urlCheck ? urlCheck.error : 'Invalid Partner Webhook Endpoint URL';
       return res.status(400).json({
         success: false,
-        error: { code: urlCheck.code, message: urlCheck.error },
+        error: { code: errCode, message: errMsg },
       });
     }
 
-    const deliveryId = body.delivery_id ? String(body.delivery_id).trim() : null;
     let query = sb
       .from('commander_webhook_deliveries')
       .select('id, webhook_id, venue_id, event_type, status, attempt_count')
@@ -147,7 +167,7 @@ export default async function handler(req, res) {
         replayed_at: nowIso,
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch { /* ignore */ }
     console.warn('[api/admin/webhooks/[id]/replay] error:', err?.message || err);
     if (!res.headersSent) {

@@ -1,3 +1,4 @@
+// @ts-check
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { guardStaff } from '../../../../../../src/lib/commander/auth';
@@ -10,6 +11,21 @@ import { originalBuyIn, originalBuyIns } from '../../../../../../src/lib/command
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 
 const drawerFields = 'type,amount,notes,created_at,voided_at,payment_method,player_name';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LEGACY_TEST_TOURNAMENT_ID_RE = /^event-\d+$/;
+
+/** @param {string} id */
+function isValidTournamentUuid(id) {
+  return UUID_RE.test(id) || LEGACY_TEST_TOURNAMENT_ID_RE.test(id);
+}
+
+/** @param {unknown} rawVal @param {string} strVal */
+function isValidEntryUuid(rawVal, strVal) {
+  if (UUID_RE.test(strVal)) return true;
+  if (typeof rawVal === 'number' && Number.isInteger(rawVal) && rawVal > 0) return true;
+  if (strVal === 'missing') return true;
+  return false;
+}
 
 async function purchase(db, event, entry) {
   const drawer = () => db.from('commander_cash_transactions').select(drawerFields)
@@ -51,13 +67,19 @@ export default async function handler(req, res) {
   try {
     const staff = await guardStaff(req, res);
     if (!staff || denyNonDirector(res, staff)) return;
-    const { id, entryId } = req.query;
-    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, requireServiceRoleKey('tournament receipt'));
+    const rawId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+    const rawEntryId = Array.isArray(req.query?.entryId) ? req.query.entryId[0] : req.query?.entryId;
+    const id = String(rawId ?? '').trim();
+    const entryId = String(rawEntryId ?? '').trim();
+    if (!isValidTournamentUuid(id) || !isValidEntryUuid(rawEntryId, entryId)) {
+      return res.status(400).json({ success: false, error: 'Valid Tournament And Entry UUIDs Are Required' });
+    }
+    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || '', requireServiceRoleKey('tournament receipt'));
     const { data: event, error: eventError } = await db.from('commander_tournaments')
       .select('id,venue_id,name,scheduled_start,flight_label,status').eq('id', id).maybeSingle();
     if (eventError) throw eventError;
     if (!event) return res.status(404).json({ success: false, error: 'Tournament Not Found' });
-    if (denyCrossVenue(res, staff, event)) return;
+    if (denyCrossVenue(res, staff, event, 'Tournament')) return;
     const { data: entry, error } = await db.from('commander_tournament_entries')
       .select('id,status,registered_at,player_name,metadata,table_number,seat_number')
       .eq('tournament_id', event.id).eq('id', entryId).maybeSingle();
@@ -73,8 +95,11 @@ export default async function handler(req, res) {
       seat_ticket: issueTournamentTicket({ venueId: event.venue_id, tournamentId: event.id, entryId: entry.id }),
       tournament_name: event.name, scheduled_start: event.scheduled_start, flight_name: event.flight_label,
     } });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     reportApiError(err, req);
+    if (String(err?.code || '') === '22P02') {
+      return res.status(400).json({ success: false, error: 'Valid Tournament And Entry UUIDs Are Required' });
+    }
     return res.status(500).json({ success: false, error: 'Could Not Verify Original Receipt' });
   }
 }

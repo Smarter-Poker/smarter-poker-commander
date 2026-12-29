@@ -352,7 +352,7 @@ export default function SportsLBarDisplay() {
         }}
       >
         {/* Top Row: 78% height = 76% Sports Cutout + 24% Right Poker Rail */}
-        <div style={{ display: 'flex', width: '100%', height: '78%', minHeight: 0, overflow: 'hidden' }}>
+        <main style={{ display: 'flex', width: '100%', height: '78%', minHeight: 0, overflow: 'hidden' }}>
           {/* Top-Left 16:9 Live Sports Cutout (76% width x 78% height) */}
           <div
             data-tv-lbar-cutout="1"
@@ -525,7 +525,7 @@ export default function SportsLBarDisplay() {
               </p>
             </div>
           </aside>
-        </div>
+        </main>
 
         {/* Bottom Ticker Strip (100% width x 22% height) */}
         <footer
