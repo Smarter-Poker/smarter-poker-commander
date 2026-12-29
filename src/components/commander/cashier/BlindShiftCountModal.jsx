@@ -7,12 +7,15 @@
  * Manager Override PIN (or explicit flagged escalation) when blind variance !== 0.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, ShieldCheck, Users, X } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { AlertTriangle, Calculator, CheckCircle2, Loader2, RefreshCw, ShieldCheck, Users, X } from 'lucide-react';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import { SatinInput, SatinSelect, SatinTextarea } from '../shared/SatinForms';
 import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asNumber, readJson } from '../../../lib/commander/apiShape';
+
+const ChipDenomMatrixModal = dynamic(() => import('./ChipDenomMatrixModal'), { ssr: false });
 
 function fmtCentsUsd(cents) {
   const usd = asNumber(cents, 0) / 100;
@@ -32,6 +35,8 @@ export default function BlindShiftCountModal({
   const [blindChipsUsd, setBlindChipsUsd] = useState('0');
   const [incomingPin, setIncomingPin] = useState('');
   const [notes, setNotes] = useState('');
+  const [showDenomMatrix, setShowDenomMatrix] = useState(false);
+  const [denominationBreakdown, setDenominationBreakdown] = useState(null);
 
   const [variancePrompt, setVariancePrompt] = useState(false);
   const [managerPin, setManagerPin] = useState('');
@@ -107,6 +112,7 @@ export default function BlindShiftCountModal({
         blind_cash_cents: Math.round((cashNum + Number.EPSILON) * 100),
         blind_chips_cents: Math.round((chipsNum + Number.EPSILON) * 100),
         incoming_pin: incomingPin.trim(),
+        ...(denominationBreakdown ? { denomination_breakdown: denominationBreakdown } : {}),
         ...(notes.trim() ? { notes: notes.trim() } : {}),
         ...(managerPin.trim() ? { manager_pin: managerPin.trim() } : {}),
         ...(allowFlagged ? { allow_flagged_escalation: true } : {}),
@@ -135,6 +141,7 @@ export default function BlindShiftCountModal({
       setVariancePrompt(false);
       setIncomingPin('');
       setManagerPin('');
+      setDenominationBreakdown(null);
       broadcastChange('cashier');
       onNotify?.({
         type: 'success',
@@ -245,6 +252,25 @@ export default function BlindShiftCountModal({
           </div>
         )}
 
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SatinButton
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="open-chip-denom-matrix"
+            onClick={() => setShowDenomMatrix(true)}
+            className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Calculator className="w-4 h-4" aria-hidden="true" />
+            Chip-Tray &amp; Bill Matrix
+          </SatinButton>
+          {denominationBreakdown && (
+            <span className="text-xs font-semibold text-[#BDD0E2]" data-testid="denom-matrix-applied-badge">
+              Denomination Breakdown Attached
+            </span>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <div className="space-y-1">
             <label htmlFor="blind-shift-cash-usd" className="block font-bold text-[#BDD0E2]">
@@ -256,8 +282,12 @@ export default function BlindShiftCountModal({
               min="0"
               step="0.01"
               value={blindCashUsd}
-              onChange={(e) => setBlindCashUsd(e.target.value)}
+              onChange={(e) => {
+                setBlindCashUsd(e.target.value);
+                setDenominationBreakdown(null);
+              }}
               placeholder="0.00"
+              aria-label="Blind Physical Cash Dollars"
               className="w-full min-h-[44px] px-3 py-2 text-sm font-mono font-bold"
             />
           </div>
@@ -271,8 +301,12 @@ export default function BlindShiftCountModal({
               min="0"
               step="0.01"
               value={blindChipsUsd}
-              onChange={(e) => setBlindChipsUsd(e.target.value)}
+              onChange={(e) => {
+                setBlindChipsUsd(e.target.value);
+                setDenominationBreakdown(null);
+              }}
               placeholder="0.00"
+              aria-label="Blind Chip Racks Dollars"
               className="w-full min-h-[44px] px-3 py-2 text-sm font-mono font-bold"
             />
           </div>
@@ -383,6 +417,19 @@ export default function BlindShiftCountModal({
             ))}
           </div>
         </div>
+      )}
+      {showDenomMatrix && (
+        <ChipDenomMatrixModal
+          initialChips={denominationBreakdown?.chips || null}
+          initialBills={denominationBreakdown?.bills || null}
+          onApply={(matrix) => {
+            setDenominationBreakdown({ chips: matrix.chips, bills: matrix.bills });
+            setBlindCashUsd(Number(matrix.bills_total_dollars || 0).toFixed(2));
+            setBlindChipsUsd(Number(matrix.chips_total_dollars || 0).toFixed(2));
+            setShowDenomMatrix(false);
+          }}
+          onClose={() => setShowDenomMatrix(false)}
+        />
       )}
     </SatinPanel>
   );

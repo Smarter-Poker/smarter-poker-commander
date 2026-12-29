@@ -11,6 +11,7 @@ export const CASH_BILL_DENOMS = Object.freeze([1, 5, 10, 20, 50, 100]);
 
 const MAX_DENOM_COUNT = 1_000_000;
 
+/** @param {unknown} dollars */
 function toCents(dollars) {
   return Math.round((Number(dollars) || 0) * 100);
 }
@@ -18,9 +19,15 @@ function toCents(dollars) {
 /**
  * Validate a raw count map for a fixed denomination ladder.
  * Keys may be numeric strings ("500") or dollar-prefixed ("$500").
+ *
+ * @param {any} rawCounts
+ * @param {readonly number[]} allowedDenoms
+ * @param {string} [label]
  */
 export function validateDenomCounts(rawCounts, allowedDenoms, label = 'Denomination') {
+  /** @type {Record<string, number>} */
   const counts = {};
+  /** @type {string[]} */
   const errors = [];
   const allowedSet = new Set(allowedDenoms.map((d) => String(d)));
 
@@ -61,6 +68,12 @@ export function validateDenomCounts(rawCounts, allowedDenoms, label = 'Denominat
   return { ok: errors.length === 0, counts, errors };
 }
 
+/**
+ * @param {readonly number[]} denoms
+ * @param {Record<string, number>} actualCounts
+ * @param {Record<string, number> | null} expectedCounts
+ * @param {'chip' | 'bill'} kind
+ */
 function buildLadderRows(denoms, actualCounts, expectedCounts, kind) {
   const rows = [];
   let totalDollars = 0;
@@ -75,12 +88,12 @@ function buildLadderRows(denoms, actualCounts, expectedCounts, kind) {
     totalDollars += subtotalDollars;
 
     const hasExpected = expectedCounts !== null;
-    const expectedCount = hasExpected ? Number(expectedCounts[key] || 0) : null;
-    const expectedDollars = hasExpected ? expectedCount * denom : null;
-    const varianceCount = hasExpected ? count - expectedCount : 0;
-    const varianceDollars = hasExpected ? subtotalDollars - expectedDollars : 0;
+    const expectedCount = expectedCounts !== null ? Number(expectedCounts[key] || 0) : null;
+    const expectedDollars = expectedCount !== null ? expectedCount * denom : null;
+    const varianceCount = expectedCount !== null ? count - expectedCount : 0;
+    const varianceDollars = expectedDollars !== null ? subtotalDollars - expectedDollars : 0;
 
-    if (hasExpected) {
+    if (expectedDollars !== null) {
       expectedTotalDollars += expectedDollars;
       if (varianceCount !== 0) {
         hasVariance = true;

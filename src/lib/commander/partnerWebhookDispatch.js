@@ -15,11 +15,12 @@ import {
  * Dispatch an operational venue event to all active subscribed partner webhooks.
  * Guaranteed non-throwing so live floor and cage mutations are never blocked.
  *
- * @param {object} supabase - Supabase service-role client
- * @param {{ venueId: number|string, eventType: string, payload?: object }} params
+ * @param {any} supabase - Supabase service-role client
+ * @param {{ venueId?: number|string, eventType?: string, payload?: object }} [params]
  * @returns {Promise<{ ok: boolean, queued: number, skipped: number, deliveryIds: string[], errors: string[] }>}
  */
 export async function dispatchPartnerWebhook(supabase, { venueId, eventType, payload = {} } = {}) {
+  /** @type {{ ok: boolean, queued: number, skipped: number, deliveryIds: string[], errors: string[] }} */
   const result = { ok: true, queued: 0, skipped: 0, deliveryIds: [], errors: [] };
   try {
     const numericVenueId = Number(venueId);
@@ -73,7 +74,7 @@ export async function dispatchPartnerWebhook(supabase, { venueId, eventType, pay
           });
           signatureHeader = signWebhookPayload(plaintextSecret, timestampSec, JSON.stringify(envelope));
         } catch (sigErr) {
-          result.errors.push(`Signature Warning (${hook.id}): ${sigErr?.message || 'Unable To Sign'}`);
+          result.errors.push(`Signature Warning (${hook.id}): ${/** @type {any} */ (sigErr)?.message || 'Unable To Sign'}`);
         }
       }
 
@@ -111,7 +112,7 @@ export async function dispatchPartnerWebhook(supabase, { venueId, eventType, pay
     return result;
   } catch (err) {
     result.ok = false;
-    result.errors.push(err?.message || 'Partner Webhook Dispatch Error');
+    result.errors.push(/** @type {any} */ (err)?.message || 'Partner Webhook Dispatch Error');
     return result;
   }
 }

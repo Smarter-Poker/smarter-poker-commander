@@ -24,6 +24,7 @@ import { computeChipDenomMatrix } from '../../../src/lib/commander/chipDenomMatr
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_STATUSES = new Set(['verified', 'disputed', 'settled']);
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -34,10 +35,15 @@ function getSupabase() {
   return _supabase;
 }
 
+/** @param {unknown} val */
 function cleanSeal(val) {
   return String(val || '').trim().slice(0, 80);
 }
 
+/**
+ * @param {any} req
+ * @param {any} res
+ */
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -217,7 +223,7 @@ export default async function handler(req, res) {
         ? Number(body.counted_amount_dollars)
         : matrixTotalDollars;
 
-    if (!Number.isFinite(rawAmount) || rawAmount < 0 || rawAmount > 10_000_000) {
+    if (rawAmount === null || !Number.isFinite(rawAmount) || rawAmount < 0 || rawAmount > 10_000_000) {
       return res.status(400).json({
         success: false,
         error: { code: 'INVALID_COUNTED_AMOUNT', message: 'Counted Amount Dollars Must Be Non-Negative' },

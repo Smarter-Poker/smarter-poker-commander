@@ -27,6 +27,13 @@ declare module '@smarter-poker/commander-shared/lib/commander/twilio' {
   export function sendSms(params: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
+declare module '@smarter-poker/commander-shared/lib/commander/audit' {
+  export function logAudit(params: Record<string, unknown>): Promise<unknown>;
+  export function logAction(auditAction: Record<string, unknown>, params: Record<string, unknown>): Promise<unknown>;
+  export function calculateChanges(oldObj: unknown, newObj: unknown, fields?: string[] | null): Record<string, unknown>;
+  export const AUDIT_ACTIONS: Record<string, Record<string, string>>;
+}
+
 declare module '@smarter-poker/commander-shared/lib/commander/businessDate' {
   export const DEFAULT_TIME_ZONE: string;
   export const US_STATE_TIME_ZONES: Readonly<Record<string, string>>;

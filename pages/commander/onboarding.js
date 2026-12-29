@@ -11,10 +11,16 @@
  *  - Standardized SEOHead + responsive stepper grid
  */
 import { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import { AsYouType } from 'libphonenumber-js';
 import SEOHead from '../../src/components/seo/SEOHead';
+
+const LaunchReadinessChecklist = dynamic(
+  () => import('../../src/components/commander/LaunchReadinessChecklist'),
+  { ssr: false }
+);
 import {
   Building2, MapPin, Phone, Mail, User, Check, Loader2, ArrowRight,
   ChevronLeft, Clock, Users, BarChart3, Shield, Smartphone, Zap, Tag, Rocket, Layers,
@@ -953,6 +959,10 @@ export default function VenueOnboardingPage() {
                     Launch Training Simulator
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </Link>
+                </div>
+
+                <div className="mt-6">
+                  <LaunchReadinessChecklist compact={true} />
                 </div>
               </div>
             </div>

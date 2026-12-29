@@ -34,7 +34,11 @@ const deps = {
   tabletBroadcastClient: { ...broadcasts, subscribeTableSync: (_, __, ___, notify) => { broadcast = notify; } },
   tabletOfflineQueue: { clearTabletOfflineQueue: nothing }, offlineQueue: { clearOfflineQueue: nothing },
   tabletKioskGuard: { useTabletKioskGuard: () => ({}) }, TabletStatusStrip: { ...strip, default: nothing },
-  Satin: { SatinButton: 'button' }, staffPinRules: { STAFF_PIN_ENTRY_MAX: 4 },
+  useIdlePrivacyClear: { useIdlePrivacyClear: nothing, DEFAULT_IDLE_PRIVACY_MS: 45000 },
+  Satin: {
+    SatinButton: 'button',
+    SatinDialog: ({ open, children, ariaLabel }) => (open ? React.createElement('div', { role: 'dialog', 'aria-label': ariaLabel }, children) : null),
+  }, staffPinRules: { STAFF_PIN_ENTRY_MAX: 4 },
   PlayerTableLeaguesDrawer: { default: nothing },
   supabase: { supabase: { channel: () => channel, removeChannel: nothing } },
 };

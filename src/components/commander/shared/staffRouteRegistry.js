@@ -58,6 +58,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/my-promos': 'Authenticated Player Promos, Comps & Rewards Portal, Not A Staff Page',
   '/commander/rewards/[venueId]': 'Public Self-Service Member Rewards Lookup Page, Not A Staff Page',
   '/commander/verify-receipt': 'Public Player And Regulator Receipt Verification Page, Not A Staff Page',
+  '/commander/status': 'Public Read-Only System Status Page Querying /api/health, Not A Staff Page',
   '/commander/pass/[token]': 'Public Signed Digital Member Pass On Player Phone, Not A Staff Page',
   '/commander/prefill': 'Public Player Mobile Lobby Counter Pre-Fill Page, Not A Staff Page',
   '/commander/waitlist/status/[id]': 'Public Player Waitlist Status On The Player Phone',
@@ -119,6 +120,7 @@ export function routeForPageFile(file) {
  */
 export const SATIN_DIALOG_IDS = {
   'cashier-chip-denom-matrix': 'src/components/commander/cashier/ChipDenomMatrixModal.jsx',
+  'cashier-master-balance-sheet': 'src/components/commander/cashier/MasterCageBalanceSheetModal.jsx',
   'tournament-manager-details': 'pages/commander/tournaments/index.js',
   'league-season-console': 'src/components/commander/leagues/LeagueSeasonConsole.jsx',
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',
@@ -139,6 +141,13 @@ export const SATIN_DIALOG_IDS = {
   'dealer-td-notice': 'pages/commander/dealer/[tableNumber].js',
   'dealer-restore-confirm': 'pages/commander/dealer/[tableNumber].js',
   'dealer-chip-entry': 'pages/commander/dealer/[tableNumber].js',
+  'dealer-pin-modal': 'pages/commander/dealer/[tableNumber].js',
+  'dealer-qr-scanner': 'pages/commander/dealer/[tableNumber].js',
+  'dealer-cash-seat-actions': 'pages/commander/dealer/[tableNumber].js',
+  'dealer-tournament-seat-actions': 'pages/commander/dealer/[tableNumber].js',
+  'player-seat-info': 'pages/commander/player/[tableNumber].js',
+  'player-table-service-order': 'pages/commander/player/[tableNumber].js',
+  'player-pin-modal': 'pages/commander/player/[tableNumber].js',
   'wave6-chip-race-wizard': 'src/components/commander/tablets/TabletWave5Drawer.jsx',
   'fullscreen-bag-photo-proof': 'src/components/commander/tablets/TabletWave5Drawer.jsx',
   'tournament-template-diff': 'pages/commander/tournament-settings.js',
@@ -312,14 +321,12 @@ export const SATIN_DIALOG_IDS = {
  * shrink: migrate a file to SatinDialog, then lower or delete its entry.
  */
 export const LEGACY_POPUPS = [
-  { id: 'page-dealer-table-number', file: 'pages/commander/dealer/[tableNumber].js', count: 4 },
   { id: 'page-dealers', file: 'pages/commander/dealers.js', count: 2 },
   { id: 'page-displays-announcements', file: 'pages/commander/displays/announcements.js', count: 1 },
   { id: 'page-floor-calls', file: 'pages/commander/floor-calls.js', count: 2 },
   { id: 'page-index', file: 'pages/commander/index.js', count: 1 },
   { id: 'page-kiosk', file: 'pages/commander/kiosk.js', count: 1 },
   { id: 'page-notifications', file: 'pages/commander/notifications.js', count: 2 },
-  { id: 'page-player-table-number', file: 'pages/commander/player/[tableNumber].js', count: 3 },
   { id: 'page-poker-room', file: 'pages/commander/poker-room.js', count: 1 },
   { id: 'page-register', file: 'pages/commander/register.js', count: 1 },
   { id: 'page-table-assignments', file: 'pages/commander/table-assignments.js', count: 1 },

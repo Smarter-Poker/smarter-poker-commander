@@ -22,6 +22,10 @@ const HardwareFleetWidget = dynamic(
   () => import('../../src/components/commander/HardwareFleetWidget'),
   { ssr: false }
 );
+const LaunchReadinessChecklist = dynamic(
+  () => import('../../src/components/commander/LaunchReadinessChecklist'),
+  { ssr: false }
+);
 const EmergencyPaperSheet = dynamic(
   () => import('../../src/components/commander/EmergencyPaperSheet'),
   { ssr: false }
@@ -249,6 +253,7 @@ export default function SystemInfoPage() {
               <ProbeHealthStrip />
             )}
             {staff && showEmergencyPaper && <EmergencyPaperSheet venueId={staff.venue_id} />}
+            {staff && <LaunchReadinessChecklist venueId={staff.venue_id} />}
             {staff && <HardwareFleetWidget venueId={staff.venue_id} />}
             {staff && <BlackoutCrashBinderPanel venueId={staff.venue_id} venueName={venueName} />}
             {staff && <VenueScannerHealthDashboard venueId={staff.venue_id} />}

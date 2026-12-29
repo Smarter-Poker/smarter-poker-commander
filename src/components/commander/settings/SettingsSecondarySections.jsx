@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2, ChevronRight, X as XIcon, Shield, Send, Plus, Activity } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
-import { asArray } from '../../../lib/commander/apiShape';
+import { apiData, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { FLOOR_ALERT_SWITCHES } from '../../../lib/commander/floorAttentionConfig';
 import s from './SettingsPage.module.css';
@@ -763,6 +764,32 @@ export function SettingsSecuritySection({
   toggleSaving,
   venueId,
 }) {
+  const [downloadingPosturePacket, setDownloadingPosturePacket] = useState(false);
+
+  const handleDownloadCompliancePosturePacket = async () => {
+    if (!venueId || downloadingPosturePacket) return;
+    setDownloadingPosturePacket(true);
+    try {
+      const res = await commanderFetch(`/api/reports/compliance-posture-packet?venue_id=${encodeURIComponent(String(venueId))}`);
+      const json = await readJson(res);
+      if (apiFailed(res, json)) return;
+      const packet = apiData(json);
+      const blob = new Blob([JSON.stringify(packet, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `compliance-posture-packet-venue-${venueId}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore transient network failure
+    } finally {
+      setDownloadingPosturePacket(false);
+    }
+  };
+
   return (
     <>
             {/* Staff two-factor (2026-12-11): enrol an authenticator and confirm
@@ -827,20 +854,38 @@ export function SettingsSecuritySection({
                       </p>
                     </div>
                   </div>
-                  <SatinButton
-                    variant="primary"
-                    size="sm"
-                    disabled={downloadingAuditPack || !venueId}
-                    onClick={handleDownloadRegulatoryAuditPack}
-                    className="min-h-[44px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
-                  >
-                    {downloadingAuditPack ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F2F7FF]" aria-hidden="true" />
-                    ) : (
-                      <Shield className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-                    )}
-                    Download Regulatory Audit Pack
-                  </SatinButton>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      disabled={downloadingAuditPack || !venueId}
+                      onClick={handleDownloadRegulatoryAuditPack}
+                      className="min-h-[44px] px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      {downloadingAuditPack ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F2F7FF]" aria-hidden="true" />
+                      ) : (
+                        <Shield className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                      )}
+                      Download Regulatory Audit Pack
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      data-testid="download-compliance-posture-packet"
+                      disabled={downloadingPosturePacket || !venueId}
+                      onClick={handleDownloadCompliancePosturePacket}
+                      className="min-h-[44px] px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      {downloadingPosturePacket ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F2F7FF]" aria-hidden="true" />
+                      ) : (
+                        <Shield className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                      )}
+                      Download Compliance Posture Packet
+                    </SatinButton>
+                  </div>
                 </div>
               </div>
               <div className="divide-y divide-[#445E77]">
