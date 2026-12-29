@@ -42,6 +42,75 @@ function cleanText(raw) {
   return String(raw).replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\u00A0/g, ' ').trim();
 }
 
+function foldNamePart(raw) {
+  return cleanText(raw)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Diacritic-folded, lowercase, whitespace-collapsed name key (`first|last`)
+ * for exact duplicate detection across accented and unaccented spellings.
+ */
+export function foldImportNameKey(first, last) {
+  return `${foldNamePart(first)}|${foldNamePart(last)}`;
+}
+
+/**
+ * Normalize a US or international phone number.
+ * - US numbers (`+1` + 10 digits, `1` + 10 digits, or 10 digits) return 10 digits.
+ * - International E.164 numbers (`+` followed by 7-15 digits, excluding `+1` + 10)
+ *   return `+<digits>`.
+ * - Empty or invalid values return null.
+ */
+export function normalizeInternationalPhone(raw) {
+  const text = cleanText(raw);
+  if (!text) return null;
+  const digits = text.replace(/\D/g, '');
+  if (text.startsWith('+')) {
+    if (digits.length === 11 && digits.startsWith('1')) return digits.slice(1);
+    if (digits.length >= 7 && digits.length <= 15) return `+${digits}`;
+    return null;
+  }
+  if (digits.length === 10) return digits;
+  if (digits.length === 11 && digits.startsWith('1')) return digits.slice(1);
+  return null;
+}
+
+/**
+ * Canonical phone lookup key for exact duplicate detection:
+ * 10-digit US string, E.164 `+<digits>`, or null when invalid/empty.
+ */
+export function phoneDuplicateKey(raw) {
+  return normalizeInternationalPhone(raw);
+}
+
+/**
+ * Evaluate ID expiration and minimum age compliance flags against a YYYY-MM-DD date.
+ * Returns { expired_id, underage, age_years }.
+ */
+export function evaluateImportComplianceFlags({ date_of_birth, id_expiry, todayKey, minAge = 18 } = {}) {
+  const today = isDateKey(todayKey) ? todayKey : new Date().toISOString().slice(0, 10);
+  const expiry = cleanText(id_expiry);
+  const expired_id = Boolean(isDateKey(expiry) && expiry < today);
+
+  const dob = cleanText(date_of_birth);
+  let age_years = null;
+  if (isDateKey(dob)) {
+    const [ty, tm, td] = today.split('-').map(Number);
+    const [by, bm, bd] = dob.split('-').map(Number);
+    let age = ty - by;
+    if (tm < bm || (tm === bm && td < bd)) age -= 1;
+    age_years = age;
+  }
+  const threshold = Number(minAge || 18);
+  const underage = age_years !== null && age_years < threshold;
+  return { expired_id, underage, age_years };
+}
+
 function tierKey(raw) {
   return cleanText(raw).toLowerCase().replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim();
 }

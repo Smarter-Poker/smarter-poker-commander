@@ -59,7 +59,7 @@ export function TierRemapPanel({ unknownTiers, remap, onChange }) {
   );
 }
 
-export function NearDuplicatePanel({ matches, rowLabel, excludedRows, onToggleRow }) {
+export function NearDuplicatePanel({ matches, rowLabel, excludedRows, onToggleRow, mergeTargets = {}, onToggleMerge }) {
   if (!Array.isArray(matches) || matches.length === 0) return null;
   return (
     <div data-testid="near-duplicate-panel" className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-2.5">
@@ -68,11 +68,12 @@ export function NearDuplicatePanel({ matches, rowLabel, excludedRows, onToggleRo
         <p className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">Possible Existing Members ({matches.length})</p>
       </div>
       <p className="text-xs text-[#BDD0E2]">
-        These New Rows Look Like Players Already On Your Roster. Skip A Row To Keep One Record, Or Import It And Merge Later From Members.
+        These New Rows Look Like Players Already On Your Roster. Skip A Row, Merge It Into The Existing Member, Or Keep It Separate.
       </p>
-      <div className="max-h-56 overflow-y-auto space-y-1.5">
+      <div className="max-h-60 overflow-y-auto space-y-1.5">
         {matches.map((m, i) => {
           const skipped = excludedRows.has(m.row);
+          const mergedIntoThis = mergeTargets[m.row] === m.member_id;
           return (
             <div key={`${m.row}-${m.member_id}-${i}`} className="flex flex-wrap items-center gap-2 bg-[#132A42] rounded-lg px-3 py-2">
               <div className="flex-1 min-w-[160px]">
@@ -89,11 +90,25 @@ export function NearDuplicatePanel({ matches, rowLabel, excludedRows, onToggleRo
               >
                 Open Member
               </a>
+              {typeof onToggleMerge === 'function' && (
+                <SatinButton
+                  variant={mergedIntoThis ? 'primary' : 'secondary'}
+                  size="sm"
+                  type="button"
+                  pressed={mergedIntoThis}
+                  data-testid={`near-dup-merge-${m.row}`}
+                  onClick={() => onToggleMerge(m.row, mergedIntoThis ? null : m.member_id)}
+                  className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-semibold"
+                >
+                  {mergedIntoThis ? 'Will Merge Into Existing' : 'Merge Into Existing'}
+                </SatinButton>
+              )}
               <SatinButton
                 variant={skipped ? 'primary' : 'secondary'}
                 size="sm"
                 type="button"
                 pressed={skipped}
+                data-testid={`near-dup-skip-${m.row}`}
                 onClick={() => onToggleRow(m.row)}
                 className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-semibold"
               >

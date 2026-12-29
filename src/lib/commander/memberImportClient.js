@@ -16,6 +16,21 @@
  *    Idempotency-Key for a chunk whose answer was lost.
  */
 
+import { csvEscape } from './csvSafe';
+
+export const IMPORT_FILE_WARN_BYTES = 15 * 1024 * 1024;
+export const IMPORT_ROW_WARN_COUNT = 10000;
+
+/** Realistic positive integer duration estimate (seconds) for chunked member import. */
+export function estimateImportDurationSeconds(rowCount, batchSize = 500) {
+  const count = Math.max(0, Math.floor(Number(rowCount) || 0));
+  const size = Math.max(1, Math.floor(Number(batchSize) || 500));
+  if (count === 0) return 2;
+  const chunks = Math.ceil(count / size);
+  const rateEstimate = Math.ceil(count / 220);
+  return Math.max(2, rateEstimate, chunks);
+}
+
 export const MEMBER_IMPORT_FIELDS = Object.freeze([
   { key: 'first_name', label: 'First Name (Required)' },
   { key: 'last_name', label: 'Last Name (Required)' },
@@ -155,8 +170,15 @@ export function mappingToSaved(headers, mapping) {
   return out;
 }
 
+const FORMULA_TRIGGER_RE = /^[\s]*[=+\-@]|^[\t\r]/;
+
 function csvCell(value, escape) {
-  return escape(value === undefined || value === null ? '' : value);
+  const raw = value === undefined || value === null ? '' : value;
+  const esc = typeof escape === 'function' ? escape : csvEscape;
+  if (esc === csvEscape) return csvEscape(raw);
+  const str = String(raw);
+  const neutralized = FORMULA_TRIGGER_RE.test(str) ? `'${str}` : raw;
+  return esc(neutralized);
 }
 
 /**
@@ -165,7 +187,7 @@ function csvCell(value, escape) {
  * data-row number in the file. Rows with no source (a whole batch that never
  * ran) still appear with their reason.
  */
-export function buildErrorReportCsv(headers, rows, errors, escape) {
+export function buildErrorReportCsv(headers, rows, errors, escape = csvEscape) {
   const h = Array.isArray(headers) ? headers : [];
   const lines = [[...h, 'Error Reason'].map((c) => csvCell(c, escape)).join(',')];
   const seen = new Set();

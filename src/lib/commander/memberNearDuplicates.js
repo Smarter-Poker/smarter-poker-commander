@@ -228,19 +228,27 @@ export function jaroWinkler(a, b) {
 }
 
 /**
- * Digits of a phone number, reduced to its last 10 digits.
+ * Digits of a phone number. US 10-digit and 1+10-digit numbers reduce to 10
+ * digits; international E.164 numbers (11-15 digits starting with '+' or a
+ * non-'1' country code) keep their full digit string (up to 15 digits).
  * @param {string|number|null|undefined} raw
- * @returns {string} 10 digits, or '' when fewer than 10 digits are present
+ * @returns {string} normalized digits, or '' when fewer than 10 digits are present
  */
 export function phoneDigits(raw) {
   if (raw === null || raw === undefined) return '';
-  const digits = String(raw).replace(/\D/g, '');
-  return digits.length >= 10 ? digits.slice(-10) : '';
+  const text = String(raw).trim();
+  const digits = text.replace(/\D/g, '');
+  if (digits.length < 10) return '';
+  if (digits.length === 10) return digits;
+  if (digits.length === 11 && digits.startsWith('1')) return digits.slice(1);
+  if (digits.length <= 15) return digits;
+  return text.startsWith('+') ? digits.slice(0, 15) : digits.slice(-10);
 }
 
 /**
- * True when both phones have 10 digits and differ by exactly one substituted
- * digit or by one swap of two adjacent digits. Equal phones return false.
+ * True when both phones have the same normalized length (10-15 digits) and
+ * differ by exactly one substituted digit or by one swap of two adjacent
+ * digits. Equal phones return false.
  * @param {string|number|null|undefined} a
  * @param {string|number|null|undefined} b
  * @returns {boolean}
@@ -248,7 +256,7 @@ export function phoneDigits(raw) {
 export function phonesNearlyEqual(a, b) {
   const p = phoneDigits(a);
   const q = phoneDigits(b);
-  return nearPhone10(p, q);
+  return nearPhone(p, q);
 }
 
 const SOUNDEX_CODES = {
@@ -335,14 +343,15 @@ function features(person, ctx) {
   };
 }
 
-/** Bucket keys for a 10-digit phone: one digit masked, or one adjacent pair sorted. */
+/** Bucket keys for a normalized phone: one digit masked, or one adjacent pair sorted. */
 function phoneKeys(phone) {
   const keys = [];
   if (!phone) return keys;
-  for (let i = 0; i < 10; i += 1) {
+  const len = phone.length;
+  for (let i = 0; i < len; i += 1) {
     keys.push(`m${i}:${phone.slice(0, i)}${phone.slice(i + 1)}`);
   }
-  for (let i = 0; i < 9; i += 1) {
+  for (let i = 0; i < len - 1; i += 1) {
     const x = phone[i];
     const y = phone[i + 1];
     if (x === y) continue;
@@ -352,12 +361,12 @@ function phoneKeys(phone) {
   return keys;
 }
 
-/** phonesNearlyEqual for two already reduced 10-digit strings (or ''). */
-function nearPhone10(p, q) {
-  if (!p || !q || p === q) return false;
+/** phonesNearlyEqual for two already normalized digit strings (or ''). */
+function nearPhone(p, q) {
+  if (!p || !q || p === q || p.length !== q.length) return false;
   let d1 = -1;
   let d2 = -1;
-  for (let i = 0; i < 10; i += 1) {
+  for (let i = 0; i < p.length; i += 1) {
     if (p.charCodeAt(i) !== q.charCodeAt(i)) {
       if (d1 < 0) d1 = i;
       else if (d2 < 0) d2 = i;
@@ -460,7 +469,7 @@ function scorePair(a, b, ctx) {
   if (a.dob && b.dob) dobKind = a.dob === b.dob ? 1 : -1;
   if (dobKind === 1) score += W_DOB;
   else if (dobKind === -1) score -= P_DOB_DIFFERS;
-  const phoneNear = nearPhone10(a.phone, b.phone);
+  const phoneNear = nearPhone(a.phone, b.phone);
   if (phoneNear) score += W_PHONE;
   const canFirst = Boolean(a.firstId && b.firstId);
   const canEmail = Boolean(a.local && b.local);
