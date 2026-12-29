@@ -132,6 +132,8 @@ export function SettingsScheduleSection({
 }
 
 export function SettingsAlertsSection({
+  EmergencyKillSwitchPanel,
+  PartnerWebhooksPanel,
   ScheduledReportsPanel,
   SettingNumber,
   SettingToggle,
@@ -149,6 +151,7 @@ export function SettingsAlertsSection({
   testSmsPhone,
   toggleSaving,
   validation,
+  venueId,
   weeklyResult,
   weeklySending,
 }) {
