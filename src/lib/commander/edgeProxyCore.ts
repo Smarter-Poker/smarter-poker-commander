@@ -109,6 +109,9 @@ export async function evaluateAdminEdgeGate({
       status: 401,
       body: { error: 'Admin PIN Required' },
       headers: buildAdminNoStoreHeaders({
+        // This refusal precedes staff authentication. Tell the requesting
+        // panel which credential is missing without changing the 401 gate.
+        'X-Commander-Admin-Pin': 'required',
         'Content-Type': 'application/json',
       }),
     };
