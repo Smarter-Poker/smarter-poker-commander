@@ -118,6 +118,7 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
       id="dashboard-room-tools"
       open={true}
       onDismiss={onClose}
+      pauseFocusTrap={true}
       labelledBy="dashboard-tools-title"
       sheetClassName="!p-0 !max-w-none !w-auto !bg-transparent !border-0 !shadow-none !overflow-visible"
       style={{ padding: 0, maxWidth: 'none', width: 'auto', background: 'transparent', border: 0, boxShadow: 'none', overflow: 'visible' }}
