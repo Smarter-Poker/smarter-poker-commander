@@ -22,6 +22,10 @@ const ActiveFreerollTicker = dynamic(
   () => import('../../../src/components/commander/freerolls/ActiveFreerollTicker'),
   { ssr: false }
 );
+const FloorPaController = dynamic(
+  () => import('../../../src/components/commander/FloorPaController'),
+  { ssr: false }
+);
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import useCommanderSync from '../../../src/lib/commander/useCommanderSync';
@@ -237,6 +241,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       : (asArray(d.entries).length > 0 ? asArray(d.entries) : asArray(wlJson.data));
   });
   const [cashExcludedKeys, setCashExcludedKeys] = useState([]);
+  const [showFloorPa, setShowFloorPa] = useState(false);
   // The room's game names and feeder lists: with the lists on a paired TV, one extra read on a staff screen.
   const [gameCatalog, setGameCatalog] = useState([]);
   const [feederLists, setFeederLists] = useState([]);
@@ -1138,8 +1143,30 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           </div>
           <div className={styles.bottomBar} data-tv-bottom-bar="1">
             <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} inline />
+            <button
+              type="button"
+              data-testid="waitlist-display-pa-toggle"
+              onClick={e => { e.stopPropagation(); setShowFloorPa(v => !v); }}
+              style={{
+                background: '#132A42',
+                color: '#F2F7FF',
+                border: '1px solid #445E77',
+                borderRadius: '6px',
+                padding: '4px 10px',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              {showFloorPa ? 'Hide Floor PA' : 'Floor PA'}
+            </button>
             <span className={styles.poweredBy} data-tv-powered-by="1">Powered By Smarter.Poker</span>
           </div>
+          {(showFloorPa || router.query.pa === '1') && (
+            <div onClick={e => e.stopPropagation()} style={{ padding: '8px 0 0' }} data-testid="waitlist-display-floor-pa">
+              <FloorPaController />
+            </div>
+          )}
         </footer>
       </main>
       </TvDisplayShell>

@@ -24,22 +24,26 @@ export function escapeXml(value) {
     .replace(/'/g, '&apos;');
 }
 
+/** @param {any} v @param {number} [maxLen] */
 function digitsOnly(v, maxLen = 9) {
   return String(v || '').replace(/\D+/g, '').slice(0, maxLen);
 }
 
+/** @param {any} v */
 function moneyStr(v) {
   const n = Number(v);
   if (!Number.isFinite(n)) return '0.00';
   return (Math.round(n * 100) / 100).toFixed(2);
 }
 
+/** @param {any} v @param {number} fallbackYear */
 function isoDate(v, fallbackYear) {
   const s = String(v || '').trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
   return `${fallbackYear}-01-01`;
 }
 
+/** @param {Record<string, any>} [payer] */
 function buildPayerBlock(payer = {}) {
   const ein = digitsOnly(payer.ein || payer.tin, 9);
   return [
@@ -199,6 +203,16 @@ export function generateIrsIris1099MiscXml({ taxYear, transmitter = {}, payer = 
 /**
  * Computes IRS Form 8027 & GITCA (Gaming Industry Tip Compliance Agreement)
  * dealer toke-pool payroll report from dealer toke settlements and rotation hours.
+ *
+ * @param {{
+ *   venue?: Record<string, any>,
+ *   periodStart?: string | null,
+ *   periodEnd?: string | null,
+ *   grossReceipts?: number,
+ *   settlements?: Array<Record<string, any>>,
+ *   rotations?: Array<Record<string, any>>,
+ *   gitcaHourlyRateUsd?: number | null,
+ * }} params
  */
 export function generateForm8027TokeReport({
   venue = {},
@@ -209,9 +223,12 @@ export function generateForm8027TokeReport({
   rotations = [],
   gitcaHourlyRateUsd = null,
 }) {
+  /** @param {any} n */
   const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  /** @type {Map<string, any>} */
   const dealerMap = new Map();
 
+  /** @param {string} key @param {string} [name] */
   const ensureDealer = (key, name) => {
     if (!dealerMap.has(key)) {
       dealerMap.set(key, {
@@ -325,6 +342,7 @@ export function generateForm8027TokeReport({
   };
 }
 
+/** @param {any} v */
 function csvCell(v) {
   const s = String(v == null ? '' : v);
   if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
@@ -333,6 +351,8 @@ function csvCell(v) {
 
 /**
  * Formats a Form 8027 / GITCA report as RFC 4180 CSV for payroll & tax filing.
+ *
+ * @param {{ dealers?: Array<Record<string, any>> }} report
  */
 export function formatForm8027Csv(report) {
   const header = [
@@ -347,7 +367,7 @@ export function formatForm8027Csv(report) {
     'GITCA Allocated Tokes (USD)',
   ].join(',');
 
-  const rows = (report?.dealers || []).map((d) => [
+  const rows = (report?.dealers || []).map((/** @type {Record<string, any>} */ d) => [
     csvCell(d.dealerId),
     csvCell(d.dealerName),
     csvCell(d.downsDealt),

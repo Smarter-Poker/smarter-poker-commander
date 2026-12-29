@@ -88,6 +88,8 @@ const BlindShiftCountModal = dynamic(() => import('../../src/components/commande
 const OfflineDeskOutboxBanner = dynamic(() => import('../../src/components/commander/shared/OfflineDeskOutboxBanner'), { ssr: false, loading: () => null });
 const DisputeEvidenceExportButton = dynamic(() => import('../../src/components/commander/cashier/DisputeEvidenceExportButton'), { ssr: false });
 const DisputeEvidencePacketModal = dynamic(() => import('../../src/components/commander/cashier/DisputeEvidencePacketModal'), { ssr: false });
+const ChipRunnerPanel = dynamic(() => import('../../src/components/commander/cashier/ChipRunnerPanel'), { ssr: false });
+const FrontMoneyPanel = dynamic(() => import('../../src/components/commander/cashier/FrontMoneyPanel'), { ssr: false });
 
 const QUICK_AMOUNTS = [50, 100, 200, 300, 500, 1000];
 
@@ -184,6 +186,7 @@ export default function Cashier() {
   const [showVaultMarkersDrawer, setShowVaultMarkersDrawer] = useState(false);
   const [showLeagueEscrowPanel, setShowLeagueEscrowPanel] = useState(false);
   const [showBlindShiftCount, setShowBlindShiftCount] = useState(false);
+  const [activeCageSubPanel, setActiveCageSubPanel] = useState(null); // null | 'chip_runner' | 'front_money'
   const [nfcListening, setNfcListening] = useState(false);
   const stopNfcRef = useRef(null);
 
@@ -968,6 +971,39 @@ export default function Cashier() {
                 onOpenRunnerFills={() => setShowChipFillsDrawer(true)}
                 onOpenTitle31={() => setShowComplianceDrawer(true)}
               />
+            )}
+
+            {venueId && !practiceMode && (
+              <div className="mt-3 space-y-3" data-testid="cashier-phase6-subpanels">
+                <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Cage Sub-Ledgers">
+                  <SatinButton
+                    variant={activeCageSubPanel === 'chip_runner' ? 'primary' : 'secondary'}
+                    size="sm"
+                    role="tab"
+                    aria-selected={activeCageSubPanel === 'chip_runner'}
+                    data-testid="cashier-tab-chip-runner"
+                    onClick={() => setActiveCageSubPanel((cur) => (cur === 'chip_runner' ? null : 'chip_runner'))}
+                    className="min-h-[44px] px-3.5 text-xs font-semibold"
+                  >
+                    Chip-Runner Custody
+                  </SatinButton>
+                  <SatinButton
+                    variant={activeCageSubPanel === 'front_money' ? 'primary' : 'secondary'}
+                    size="sm"
+                    role="tab"
+                    aria-selected={activeCageSubPanel === 'front_money'}
+                    data-testid="cashier-tab-front-money"
+                    onClick={() => setActiveCageSubPanel((cur) => (cur === 'front_money' ? null : 'front_money'))}
+                    className="min-h-[44px] px-3.5 text-xs font-semibold"
+                  >
+                    Front-Money &amp; FX
+                  </SatinButton>
+                </div>
+                {activeCageSubPanel === 'chip_runner' && <ChipRunnerPanel venueId={venueId} />}
+                {activeCageSubPanel === 'front_money' && (
+                  <FrontMoneyPanel venueId={venueId} selectedMemberId={selectedPlayer?.id || ''} />
+                )}
+              </div>
             )}
 
             <CashierMoreTools expanded={showMoreTools} onToggle={() => { setToolsOpened(true); setShowMoreTools(value => !value); }} alertCount={title31AlertCount}>

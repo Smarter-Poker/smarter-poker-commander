@@ -931,6 +931,29 @@ export default function VenueOnboardingPage() {
                     By Submitting, You Agree To Be Contacted About Club Commander.
                   </p>
                 </form>
+
+                <div
+                  data-testid="onboarding-training-simulator-card"
+                  className="mt-6 rounded-xl border border-[#445E77] bg-[#0A1829] p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3">
+                    <PlayCircle className="w-5 h-5 text-[#F2F7FF] shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                      <h3 className="text-sm font-bold text-white">Staff Training Simulator</h3>
+                      <p className="text-xs text-[#BDD0E2]">
+                        Practice Waitlist Seating, Cage Buy-Ins, And Tournament Payouts In An Isolated Sandbox Before Going Live.
+                      </p>
+                    </div>
+                  </div>
+                  <Link
+                    href="/commander/training-simulator"
+                    data-testid="onboarding-training-simulator-link"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#1054AE] hover:bg-[#0A4AA8] px-4 py-2.5 text-xs font-semibold text-[#F2F7FF] shrink-0"
+                  >
+                    Launch Training Simulator
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </Link>
+                </div>
               </div>
             </div>
           )}

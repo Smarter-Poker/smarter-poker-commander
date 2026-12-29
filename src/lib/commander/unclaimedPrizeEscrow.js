@@ -11,6 +11,7 @@
 
 export const ESCROW_STATUSES = Object.freeze(['escrowed', 'claimed', 'escheated', 'voided']);
 
+/** @param {any} n */
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 /**
@@ -86,7 +87,7 @@ export function reconcileCloseoutWithEscrow({
  * Evaluates whether a tournament can cleanly complete closeout without leaving
  * un-disbursed AND un-escrowed winning payouts dangling.
  *
- * @param {{ entries: Array<Record<string, any>>, escrowRows?: Array<Record<string, any>> }} params
+ * @param {{ entries?: Array<Record<string, any>>, escrowRows?: Array<Record<string, any>> }} [params]
  */
 export function evaluateCloseoutEscrowGate({ entries = [], escrowRows = [] } = {}) {
   const summary = summarizeEscrowLiability(escrowRows);

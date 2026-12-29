@@ -619,6 +619,29 @@ export default function TabletDisplay() {
     const batteryRef = useRef({ batteryPct: null, isCharging: null, cameraPermission: 'unknown' });
     batteryRef.current = { batteryPct, isCharging, cameraPermission };
 
+    // Phase 6 (P6-03): 60s hardware fleet telemetry heartbeat for Table Tablet
+    useEffect(() => {
+        if (preview || !venueId || !tableNumber) return undefined;
+        let stop = () => {};
+        let cancelled = false;
+        import('../../../src/lib/commander/hardwareFleetReporter')
+            .then(({ startHardwareFleetReporter }) => {
+                if (cancelled) return;
+                stop = startHardwareFleetReporter({
+                    venueId,
+                    deviceKey: `table-tablet-${tableNumber}`,
+                    label: `Table ${tableNumber} Tablet`,
+                    deviceType: 'table_tablet',
+                    printerStatus: 'ready',
+                });
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+            stop();
+        };
+    }, [preview, venueId, tableNumber]);
+
     const {
         revokedState,
         inspectResponse: inspectRevocation,

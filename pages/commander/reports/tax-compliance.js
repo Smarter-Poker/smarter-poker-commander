@@ -175,6 +175,10 @@ export default function TaxCompliance() {
   const [exportingPacketFormat, setExportingPacketFormat] = useState(null);
   const [exportingAuditPackFormat, setExportingAuditPackFormat] = useState(null);
   const [exportingEfileFormat, setExportingEfileFormat] = useState(null);
+  const [irisFormType, setIrisFormType] = useState('W-2G');
+  const [irisApproverPin, setIrisApproverPin] = useState('');
+  const [exportingIrisXml, setExportingIrisXml] = useState(false);
+  const [exportingForm8027, setExportingForm8027] = useState(false);
   const [downloadingRegulatoryFormat, setDownloadingRegulatoryFormat] = useState('');
   const [downloadingWitness, setDownloadingWitness] = useState(false);
   const [witnessSummary, setWitnessSummary] = useState(null);
@@ -522,6 +526,90 @@ export default function TaxCompliance() {
       setToast({ type: 'error', msg: 'Could Not Download IRS W-2G Batch File' });
     } finally {
       setExportingEfileFormat(null);
+    }
+  };
+
+  const handleDownloadIrisXml = async () => {
+    if (!staff?.venue_id || exportingIrisXml) return;
+    const targetYear = year || currentYear;
+    const pin = irisApproverPin.trim();
+    setExportingIrisXml(true);
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (pin) headers['x-approver-pin'] = pin;
+      const res = await commanderFetch('/api/tax/iris-export', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          venue_id: staff.venue_id,
+          year: targetYear,
+          form_type: irisFormType,
+          ...(pin ? { approver_pin: pin } : {}),
+        }),
+      });
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setToast({
+          type: 'error',
+          msg: extractErrorMessage(errJson, `Failed To Export IRS IRIS ${irisFormType} XML (${res.status})`),
+        });
+        return;
+      }
+      const xmlText = await res.text();
+      const blob = new Blob([xmlText], { type: 'application/xml;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `irs-iris-${irisFormType.toLowerCase()}-${staff.venue_id}-${targetYear}.xml`;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+      setIrisApproverPin('');
+      setToast({ type: 'success', msg: `IRS IRIS ${irisFormType} XML Downloaded For ${targetYear}` });
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Export IRS IRIS XML' });
+    } finally {
+      setExportingIrisXml(false);
+    }
+  };
+
+  const handleDownloadForm8027Csv = async () => {
+    if (!staff?.venue_id || exportingForm8027) return;
+    const targetYear = year || currentYear;
+    setExportingForm8027(true);
+    try {
+      const qs = new URLSearchParams({
+        venue_id: String(staff.venue_id),
+        year: String(targetYear),
+        format: 'csv',
+      });
+      const res = await commanderFetch(`/api/tax/form-8027?${qs.toString()}`);
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setToast({
+          type: 'error',
+          msg: extractErrorMessage(errJson, `Failed To Export Form 8027 / GITCA CSV (${res.status})`),
+        });
+        return;
+      }
+      const csvText = await res.text();
+      const blob = new Blob([`\uFEFF${csvText}`], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `form-8027-gitca-${staff.venue_id}-${targetYear}.csv`;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+      setToast({ type: 'success', msg: `Form 8027 / GITCA CSV Downloaded For ${targetYear}` });
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Export Form 8027 / GITCA CSV' });
+    } finally {
+      setExportingForm8027(false);
     }
   };
 
@@ -1294,6 +1382,70 @@ export default function TaxCompliance() {
                   <Download className="w-4 h-4" aria-hidden="true" />
                 )}
                 Download IRS FIRE (.txt)
+              </SatinButton>
+            </div>
+          </div>
+
+          {/* Phase 6 (P6-07): Dual-Custody IRS IRIS XML (W-2G / 1099-MISC) & Form 8027 / GITCA Toke Export */}
+          <div
+            data-testid="irs-iris-xml-and-8027-bar"
+            className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-[#F2F7FF]">Dual-Custody IRS IRIS XML &amp; Form 8027 / GITCA</div>
+              <p className="text-xs text-[#BDD0E2] mt-0.5">
+                Export Decrypted IRS IRIS XML (W-2G Or 1099-MISC) With Two-Person Co-Sign, Or Download Form 8027 / GITCA Dealer Toke Allocation CSV.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="IRS IRIS Form Type"
+                data-testid="iris-xml-form-type"
+                value={irisFormType}
+                onChange={(e) => setIrisFormType(e.target.value)}
+                className="min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] px-3 py-2 text-xs font-semibold text-[#F2F7FF]"
+              >
+                <option value="W-2G">W-2G (Gaming)</option>
+                <option value="1099-MISC">1099-MISC (Promotions)</option>
+              </select>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                aria-label="Co-Sign Manager PIN"
+                data-testid="iris-xml-approver-pin"
+                placeholder="Co-Sign Manager PIN"
+                value={irisApproverPin}
+                onChange={(e) => setIrisApproverPin(e.target.value)}
+                className="min-h-[44px] w-40 rounded-lg bg-[#132A42] border border-[#445E77] px-3 py-2 text-xs text-[#F2F7FF]"
+              />
+              <SatinButton
+                variant="primary"
+                disabled={exportingIrisXml}
+                data-testid="export-irs-iris-xml"
+                onClick={handleDownloadIrisXml}
+                className="min-h-[44px] px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+              >
+                {exportingIrisXml ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                )}
+                Export IRS IRIS XML
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                disabled={exportingForm8027}
+                data-testid="export-form-8027-csv"
+                onClick={handleDownloadForm8027Csv}
+                className="min-h-[44px] px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+              >
+                {exportingForm8027 ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                )}
+                Export Form 8027 / GITCA CSV
               </SatinButton>
             </div>
           </div>
