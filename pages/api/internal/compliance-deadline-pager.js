@@ -16,6 +16,7 @@
  */
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { evaluateComplianceDeadlines } from '../../../src/lib/commander/complianceDeadlineEvaluator';
@@ -60,7 +61,7 @@ async function logPagerExecution(supabase, { startedAt, status, result, error = 
   if (!supabase || typeof supabase.from !== 'function') return;
   try {
     const completedAt = Date.now();
-    await supabase.from('cron_execution_log').insert({
+    const { error: insertErr } = await supabase.from('cron_execution_log').insert({
       job_name: CRON_JOB_NAME,
       status,
       started_at: new Date(startedAt).toISOString(),
@@ -69,6 +70,9 @@ async function logPagerExecution(supabase, { startedAt, status, result, error = 
       result,
       error,
     });
+    if (insertErr) {
+      console.warn('[compliance-deadline-pager] cron_execution_log insert warning:', insertErr.message || insertErr);
+    }
   } catch {
     // Non-fatal telemetry failure
   }
@@ -86,6 +90,8 @@ export default async function handler(req, res) {
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
       });
     }
+
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
 
     const auth = verifyCronSecretBearer(req, process.env);
     if (!auth.configured) {

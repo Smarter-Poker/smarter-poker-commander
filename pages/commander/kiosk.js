@@ -90,7 +90,7 @@ import { attachHidScannerWedge, flushOfflineHidOutbox } from '../../src/lib/comm
 import { computeAdaptivePollIntervalMs } from '../../src/lib/commander/pulsePollBackoff';
 import { useIdlePrivacyClear, DEFAULT_IDLE_PRIVACY_MS } from '../../src/lib/commander/useIdlePrivacyClear';
 
-const IDLE_RESET_MS = DEFAULT_IDLE_PRIVACY_MS; // 45s PII auto-reset on interactive screens
+const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive kiosk screens
 const SUCCESS_RESET_MS = 12 * 1000; // 12s auto-reset on success screen
 
 function isKioskTournamentLateRegOpen(tourney) {

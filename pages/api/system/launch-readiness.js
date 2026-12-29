@@ -106,7 +106,7 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId),
       ),
       safeQuery(
-        sb.from('commander_vault_transactions')
+        sb.from('commander_cash_transactions')
           .select('id', { count: 'exact', head: true })
           .eq('venue_id', venueId),
       ),
@@ -117,7 +117,7 @@ export default async function handler(req, res) {
           .limit(100),
       ),
       safeQuery(
-        sb.from('commander_tablet_devices')
+        sb.from('commander_table_displays')
           .select('id', { count: 'exact', head: true })
           .eq('venue_id', venueId),
       ),

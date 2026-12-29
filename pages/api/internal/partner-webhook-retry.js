@@ -108,31 +108,15 @@ export default async function handler(req, res) {
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
 
-    // Load due failed/retry deliveries from commander_partner_webhook_deliveries (falling back
-    // to commander_webhook_deliveries if the alias table is absent in an environment).
-    let deliveryTable = 'commander_partner_webhook_deliveries';
-    let { data: deliveries, error: loadErr } = await sb
+    const deliveryTable = 'commander_webhook_deliveries';
+    const { data: deliveries, error: loadErr } = await sb
       .from(deliveryTable)
-      .select('id, webhook_id, venue_id, event_type, payload, status, attempts, attempt_count, next_retry_at')
+      .select('id, webhook_id, venue_id, event_type, payload, status, attempt_count, next_retry_at')
       .in('status', ['failed', 'retry_scheduled', 'pending'])
-      .lt('attempts', MAX_RETRY_ATTEMPTS)
+      .lt('attempt_count', MAX_RETRY_ATTEMPTS)
       .or(`next_retry_at.is.null,next_retry_at.lte.${nowIso}`)
       .order('next_retry_at', { ascending: true, nullsFirst: true })
       .limit(DEFAULT_BATCH_LIMIT);
-
-    if (loadErr) {
-      deliveryTable = 'commander_webhook_deliveries';
-      const fallback = await sb
-        .from(deliveryTable)
-        .select('id, webhook_id, venue_id, event_type, payload, status, attempt_count, next_retry_at')
-        .in('status', ['failed', 'retry_scheduled', 'pending'])
-        .lt('attempt_count', MAX_RETRY_ATTEMPTS)
-        .or(`next_retry_at.is.null,next_retry_at.lte.${nowIso}`)
-        .order('next_retry_at', { ascending: true, nullsFirst: true })
-        .limit(DEFAULT_BATCH_LIMIT);
-      deliveries = fallback.data;
-      loadErr = fallback.error;
-    }
 
     if (loadErr) {
       return res.status(500).json({
@@ -146,10 +130,13 @@ export default async function handler(req, res) {
     const webhooksById = new Map();
 
     if (webhookIds.length > 0) {
-      const { data: hooks } = await sb
+      const { data: hooks, error: hooksErr } = await sb
         .from('commander_partner_webhooks')
         .select('id, venue_id, endpoint_url, signing_secret_encrypted, is_active')
         .in('id', webhookIds);
+      if (hooksErr) {
+        console.warn('[partner-webhook-retry] webhook lookup warning:', hooksErr.message || hooksErr);
+      }
       for (const h of Array.isArray(hooks) ? hooks : []) {
         webhooksById.set(h.id, h);
       }
@@ -172,14 +159,16 @@ export default async function handler(req, res) {
 
       const urlCheck = validateWebhookUrl(hook.endpoint_url);
       if (!urlCheck.valid) {
-        await sb
+        const { error: ssrfUpdateErr } = await sb
           .from(deliveryTable)
           .update({
             status: 'dead_letter',
             last_error: `SSRF Guard Blocked: ${urlCheck.code}`,
-            updated_at: nowIso,
           })
           .eq('id', item.id);
+        if (ssrfUpdateErr) {
+          console.warn('[partner-webhook-retry] dead_letter update warning:', ssrfUpdateErr.message || ssrfUpdateErr);
+        }
         deadLettered += 1;
         continue;
       }
@@ -202,14 +191,16 @@ export default async function handler(req, res) {
           });
           headers['X-Commander-Signature'] = signWebhookPayload(plaintextSecret, timestampSec, bodyString);
         } catch (sigErr) {
-          await sb
+          const { error: sigUpdateErr } = await sb
             .from(deliveryTable)
             .update({
               status: 'dead_letter',
               last_error: `Signing Secret Unreadable: ${sigErr?.message || 'Error'}`,
-              updated_at: nowIso,
             })
             .eq('id', item.id);
+          if (sigUpdateErr) {
+            console.warn('[partner-webhook-retry] sig dead_letter update warning:', sigUpdateErr.message || sigUpdateErr);
+          }
           deadLettered += 1;
           continue;
         }
@@ -236,12 +227,10 @@ export default async function handler(req, res) {
         lastError = String(err?.message || err || 'Network Delivery Failure').slice(0, 300);
       }
 
-      const attemptCol = deliveryTable === 'commander_partner_webhook_deliveries'
-        ? { attempts: nextAttempts }
-        : { attempt_count: nextAttempts };
+      const attemptCol = { attempt_count: nextAttempts };
 
       if (ok) {
-        await sb
+        const { error: delivErr } = await sb
           .from(deliveryTable)
           .update({
             ...attemptCol,
@@ -252,9 +241,12 @@ export default async function handler(req, res) {
             next_retry_at: null,
           })
           .eq('id', item.id);
+        if (delivErr) {
+          console.warn('[partner-webhook-retry] delivered update warning:', delivErr.message || delivErr);
+        }
         delivered += 1;
       } else if (nextAttempts >= MAX_RETRY_ATTEMPTS) {
-        await sb
+        const { error: dlErr } = await sb
           .from(deliveryTable)
           .update({
             ...attemptCol,
@@ -264,11 +256,14 @@ export default async function handler(req, res) {
             next_retry_at: null,
           })
           .eq('id', item.id);
+        if (dlErr) {
+          console.warn('[partner-webhook-retry] dead_letter update warning:', dlErr.message || dlErr);
+        }
         deadLettered += 1;
       } else {
         const backoffSec = computeExponentialBackoffSeconds(nextAttempts);
         const nextRetryAt = new Date(Date.now() + backoffSec * 1000).toISOString();
-        await sb
+        const { error: schedErr } = await sb
           .from(deliveryTable)
           .update({
             ...attemptCol,
@@ -278,6 +273,9 @@ export default async function handler(req, res) {
             next_retry_at: nextRetryAt,
           })
           .eq('id', item.id);
+        if (schedErr) {
+          console.warn('[partner-webhook-retry] retry_scheduled update warning:', schedErr.message || schedErr);
+        }
         rescheduled += 1;
       }
     }

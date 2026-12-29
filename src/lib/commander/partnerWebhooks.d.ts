@@ -1,8 +1,8 @@
-export const WEBHOOK_KEY_ENV: string;
-export const WEBHOOK_KEY_PREVIOUS_ENV: string;
-export const MAX_WEBHOOK_ATTEMPTS: number;
-export const RETRY_BACKOFF_DELAYS_MS: readonly number[];
-export const SUPPORTED_WEBHOOK_EVENTS: readonly string[];
+export declare const WEBHOOK_KEY_ENV: string;
+export declare const WEBHOOK_KEY_PREVIOUS_ENV: string;
+export declare const MAX_WEBHOOK_ATTEMPTS: number;
+export declare const RETRY_BACKOFF_DELAYS_MS: readonly number[];
+export declare const SUPPORTED_WEBHOOK_EVENTS: readonly string[];
 
 export class PartnerWebhookError extends Error {
   code: string;
