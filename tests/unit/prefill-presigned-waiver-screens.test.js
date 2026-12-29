@@ -32,6 +32,7 @@ const pageImports = {
   '../../src/lib/commander/apiShape': await import('../../src/lib/commander/apiShape'),
   '../../src/components/commander/shared/Satin': await import('../../src/components/commander/shared/Satin'),
   '../../src/lib/commander/prefillWaiver': await import('../../src/lib/commander/prefillWaiver'),
+  '../../src/hooks/useVisibilityPolling': await import('../../src/hooks/useVisibilityPolling'),
 };
 function loadPage(file) {
   const code = ts.transpileModule(readFileSync(file, 'utf8'), {

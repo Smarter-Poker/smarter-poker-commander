@@ -20,14 +20,17 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import { getMemberCardQrPayload } from '../../../../src/lib/commander/memberCardQr';
-import { getToken } from '../../../../src/lib/commander/clientAuth';
 import { apiData, readJson } from '../../../../src/lib/commander/apiShape';
 import { deadlineElapsed } from '../../../../src/lib/commander/waitlistDeadline';
 import useClientNow from '../../../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../../../src/hooks/useVisibilityPolling';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 // Keep non-critical widgets and multi-language dictionaries off the mobile first load.
-const WaitlistQr = dynamic(() => import('../../../../src/components/commander/displays/WaitlistQr'), { ssr: false });
+const WaitlistStatusSecondaryPanels = dynamic(
+  () => import('../../../../src/components/commander/waitlist/WaitlistStatusSecondaryPanels'),
+  { ssr: false }
+);
 const ActiveFreerollTicker = dynamic(
   () => import('../../../../src/components/commander/freerolls/ActiveFreerollTicker'),
   { ssr: false }
@@ -76,7 +79,7 @@ function readPlayerToken() {
         if (typeof p?.access_token === 'string' && p.access_token.trim()) return p.access_token.trim();
       } catch { /* ignore malformed entry */ }
     }
-    const legacy = window.localStorage.getItem('commander_token');
+    const legacy = window.localStorage.getItem('commander_auth_token') || window.localStorage.getItem('commander_token');
     if (typeof legacy === 'string' && legacy.trim()) return legacy.trim();
   } catch { /* ignore storage restrictions */ }
   return '';
@@ -343,7 +346,7 @@ function PersonalStatus({ router, id }) {
   }, [router.isReady, id, selfKey]);
 
   useEffect(() => {
-    if (!router.isReady || !id) return;
+    if (!router.isReady || !id) return undefined;
     const ctrl = new AbortController();
     setEntry(null);
     setPosition(null);
@@ -351,40 +354,37 @@ function PersonalStatus({ router, id }) {
     setLoading(true);
     prevStatusRef.current = null;
     fetchStatus(ctrl.signal);
-    const poll = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      fetchStatus(ctrl.signal);
-    }, 15000);
-    const handleVisibilityChange = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        fetchStatus(ctrl.signal);
-      }
-    };
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', handleVisibilityChange);
-    }
     return () => {
       statusRead.current++;
       ctrl.abort();
-      clearInterval(poll);
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', handleVisibilityChange);
-      }
     };
   }, [router.isReady, id, fetchStatus]);
 
-  // Check existing Notification permission on client mount
+  useVisibilityPolling(() => fetchStatus(), 15000, {
+    enabled: Boolean(router.isReady && id),
+  });
+
+  // Check existing Notification permission on client mount and when returning from device settings
   useEffect(() => {
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      setAlertsEnabled(true);
-    }
+    if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
+    const syncPermission = () => {
+      if (document.visibilityState === 'hidden') return;
+      if ('Notification' in window && Notification.permission === 'granted') {
+        setAlertsEnabled(true);
+      }
+    };
+    syncPermission();
+    document.addEventListener('visibilitychange', syncPermission);
+    return () => {
+      document.removeEventListener('visibilitychange', syncPermission);
+    };
   }, []);
 
   // Automatically post authenticated seat-call acknowledgment once per call cycle so Brush Desk lights up "Push Seen" and cancels 45s SMS failover
   useEffect(() => {
     const isCalledActive = entry?.status === 'called' && !(nowMs && deadlineElapsed(entry, nowMs));
     if (!isCalledActive || entry?.webpush_ack_at || !id || !entry?.venue_id) return undefined;
-    const token = getToken() || readPlayerToken();
+    const token = readPlayerToken();
     if (!token) return undefined;
     const callCycleKey = `${id}:${entry.call_count || 1}:${entry.last_called_at || ''}`;
     if (ackSentForCallRef.current === callCycleKey) return undefined;
@@ -890,28 +890,15 @@ function PersonalStatus({ router, id }) {
                   <LogOut className="w-4 h-4" /> {t(lang, 'leaveWaitlist', 'Leave Waitlist')}
                 </SatinButton>
               ) : (
-                <div className="bg-[#0A1829] border border-red-500/50 rounded-xl p-4 space-y-3">
-                  <p className="text-sm text-white font-semibold text-center">Remove Yourself From {gameHeader}?</p>
-                  <div className="flex gap-2.5">
-                    <SatinButton variant="primary"
-                      type="button"
-                      onClick={() => setConfirmLeave(false)}
-                      disabled={actionBusy !== ''}
-                      className="flex-1 py-2.5 rounded-lg text-[#F2F7FF] text-sm font-semibold active:bg-[#07377E]"
-                    >
-                      {t(lang, 'keepMySpot', 'Keep My Spot')}
-                    </SatinButton>
-                    <SatinButton variant="danger"
-                      type="button"
-                      onClick={handleLeaveWaitlist}
-                      disabled={actionBusy === 'leave'}
-                      className="flex-1 py-2.5 rounded-lg border border-red-500/60 text-red-400 text-sm font-semibold active:bg-red-950 disabled:opacity-50 flex items-center justify-center gap-1.5"
-                    >
-                      {actionBusy === 'leave' ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                      {t(lang, 'confirmLeave', 'Confirm Leave')}
-                    </SatinButton>
-                  </div>
-                </div>
+                <WaitlistStatusSecondaryPanels
+                  mode="confirm_leave"
+                  gameHeader={gameHeader}
+                  actionBusy={actionBusy}
+                  onCancelLeave={() => setConfirmLeave(false)}
+                  onConfirmLeave={handleLeaveWaitlist}
+                  keepMySpotLabel={t(lang, 'keepMySpot', 'Keep My Spot')}
+                  confirmLeaveLabel={t(lang, 'confirmLeave', 'Confirm Leave')}
+                />
               ))}
             </div>
           )}
@@ -1004,25 +991,12 @@ function PersonalStatus({ router, id }) {
             </button>
 
             {passOpen && (
-              <div className="px-4 pb-4 pt-2 border-t border-[#445E77]/60 space-y-3">
-                <div className="rounded-xl bg-[#F2F7FF] p-3 flex flex-col items-center justify-center">
-                  <WaitlistQr target={passCode} />
-                  <p className="font-mono text-sm font-bold tracking-widest text-[#040D18] mt-1.5">
-                    {passCode}
-                  </p>
-                </div>
-
-                <div className="flex items-center justify-between text-xs px-1">
-                  <span className="text-[#BDD0E2] flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#F2F7FF]" />
-                    {entry?.player_name || 'Guest Player'}
-                  </span>
-                  <span className="text-[#F2F7FF] font-semibold">{tierLabel}</span>
-                </div>
-                <p className="text-center text-xs text-[#7F97B0]">
-                  Show This Pass Code At The Front Desk Or Check-In Kiosk.
-                </p>
-              </div>
+              <WaitlistStatusSecondaryPanels
+                mode="digital_pass"
+                passCode={passCode}
+                playerName={entry?.player_name}
+                tierLabel={tierLabel}
+              />
             )}
           </section>}
 

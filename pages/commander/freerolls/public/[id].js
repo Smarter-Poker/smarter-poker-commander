@@ -44,6 +44,7 @@ import {
 } from '../../../../src/lib/commander/freerollTemplates';
 import { normalizeFreerollLang, tFreeroll } from '../../../../src/lib/commander/freerollBilingual';
 import useClientNow, { formatClientDateTime } from '../../../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../../../src/hooks/useVisibilityPolling';
 
 function formatMoney(val) {
   const n = Math.max(0, Number(val) || 0);
@@ -476,14 +477,16 @@ export default function PublicFreerollStandingsPage() {
     }
     const controller = new AbortController();
     fetchStandings(controller.signal);
-    const poll = setInterval(() => fetchStandings(controller.signal), 60000);
     const clock = setInterval(() => setNow(new Date()), 1000);
     return () => {
       controller.abort();
-      clearInterval(poll);
       clearInterval(clock);
     };
   }, [router.isReady, freerollId, fetchStandings, setNow]);
+
+  useVisibilityPolling(() => fetchStandings(), 60000, {
+    enabled: Boolean(router.isReady && freerollId),
+  });
 
   // Lightweight cross-device Supabase Realtime refresh subscription
   useEffect(() => {

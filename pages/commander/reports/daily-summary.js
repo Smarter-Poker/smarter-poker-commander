@@ -627,6 +627,16 @@ export default function DailySummaryReport() {
               Xero GL CSV
             </SatinButton>
             <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => window.print()}
+              data-no-print=""
+              style={{ minHeight: 44 }}
+              className="print:hidden min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Printer className="w-4 h-4" aria-hidden="true" /> Print Report
+            </SatinButton>
+            <SatinButton
               variant="primary"
               size="sm"
               onClick={handlePrint}
@@ -700,7 +710,7 @@ export default function DailySummaryReport() {
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchAll()} />
         ) : (
-          <div className="px-4 pb-8 space-y-4">
+          <div className="px-4 pb-8 space-y-4" data-print-unclip="">
             {/* Top Z-Report KPIs */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <StatCard
@@ -864,7 +874,7 @@ export default function DailySummaryReport() {
                 <span className="text-xs text-[#93A9C0]">{shiftLabel}</span>
               </div>
               {cashier.transactions.length > 0 ? (
-                <div className="space-y-1 max-h-96 overflow-y-auto">
+                <div className="space-y-1 max-h-96 overflow-y-auto" data-print-unclip="">
                   {cashier.transactions.map((tx) => {
                     const voided = isVoidCashTransaction(tx);
                     const isOut = tx.type === 'cash_out';

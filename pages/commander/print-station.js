@@ -88,28 +88,15 @@ import {
 } from '../../src/lib/commander/escposPrinter';
 const PageHelp = dynamic(() => import('../../src/components/commander/shared/PageHelp'), { ssr: false });
 import useClientNow from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../src/hooks/useEscapeToClose';
-import {
-  buildPrintableSatelliteVoucherHtml,
-  buildPrintableVaultBagManifestHtml,
-  buildPrintableStructureSheetHtml,
-  buildPrintableTaxForms5754Html,
-  buildPrintableWristbandSlipHtml,
-  buildPrintableExpressPayoutPassHtml,
-  buildPrintableFinalTableDealReceiptHtml,
-  buildPrintableFastTrackPreRegTicketHtml,
-  buildPrintableAnnualWinLossHtml,
-  buildPrintableWinnerPressResultsHtml,
-} from '../../src/lib/commander/printStructureSheet';
-import {
-  buildTaxComplianceFormsSummary,
-  translatePublicTournamentLabel,
-} from '../../src/lib/commander/tournamentAnalytics';
-import { generateQrSvg } from '../../src/lib/commander/qrSvg';
 import { routeThermalPrintJobWithFailover } from '../../src/lib/commander/tournamentOperationsWave6';
 import { evaluatePrinterFleetHealth } from '../../src/lib/commander/tournamentOperationsWave8';
 import { isReportable } from '../../src/lib/commander/w2gRules';
+
+const loadPrintStructureSheet = () => import('../../src/lib/commander/printStructureSheet');
+const loadTournamentAnalytics = () => import('../../src/lib/commander/tournamentAnalytics');
 
 const PrintStationPosControls = dynamic(
   () => import('../../src/components/commander/print/PrintStationPosControls'),
@@ -620,10 +607,7 @@ export default function PrintStation() {
     return () => clearTimeout(t);
   }, [flash]);
 
-  useEffect(() => {
-    const t = setInterval(() => setNowTick(Date.now()), 30000);
-    return () => clearInterval(t);
-  }, [setNowTick]);
+  useVisibilityPolling(() => setNowTick(Date.now()), 30000);
 
   // Wake lock
   useEffect(() => {
@@ -731,9 +715,10 @@ export default function PrintStation() {
   useEffect(() => {
     const controller = new AbortController();
     fetchJobs(controller.signal);
-    const poll = setInterval(() => fetchJobs(controller.signal), POLL_INTERVAL);
-    return () => { controller.abort(); clearInterval(poll); };
+    return () => { controller.abort(); };
   }, [fetchJobs]);
+
+  useVisibilityPolling(() => fetchJobs(), POLL_INTERVAL);
 
   useCommanderSync(venueId, () => fetchJobs(), { entities: ['print_jobs', 'tables'] });
 
@@ -1650,6 +1635,24 @@ export default function PrintStation() {
 
   const handlePrintTournamentThermalSlip = async (slipKind, e) => {
     e?.preventDefault?.();
+    const [
+      {
+        buildPrintableSatelliteVoucherHtml,
+        buildPrintableVaultBagManifestHtml,
+        buildPrintableStructureSheetHtml,
+        buildPrintableTaxForms5754Html,
+        buildPrintableWristbandSlipHtml,
+        buildPrintableExpressPayoutPassHtml,
+        buildPrintableFinalTableDealReceiptHtml,
+        buildPrintableFastTrackPreRegTicketHtml,
+        buildPrintableAnnualWinLossHtml,
+        buildPrintableWinnerPressResultsHtml,
+      },
+      {
+        buildTaxComplianceFormsSummary,
+        translatePublicTournamentLabel,
+      },
+    ] = await Promise.all([loadPrintStructureSheet(), loadTournamentAnalytics()]);
     const shared = {
       venue_name: venueName || 'Poker Room',
       venue_logo_url: receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : '',

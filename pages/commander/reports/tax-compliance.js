@@ -1129,6 +1129,16 @@ export default function TaxCompliance() {
               <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" /> 1096 / W-2G CSV
             </SatinButton>
             <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => window.print()}
+              data-no-print=""
+              style={{ minHeight: 44 }}
+              className="print:hidden min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Printer className="w-4 h-4" aria-hidden="true" /> Print Report
+            </SatinButton>
+            <SatinButton
               variant="primary"
               size="sm"
               onClick={handlePrintLedger}
@@ -1199,7 +1209,7 @@ export default function TaxCompliance() {
           </div>
         )}
 
-        <div className="p-4 space-y-4">
+        <div className="p-4 space-y-4" data-print-unclip="">
           {/* Controls Strip */}
           <CobaltSection title="Tax Year & Event Filters" data-report-filters="">
           <div className="flex flex-wrap items-center gap-3">
@@ -1746,8 +1756,8 @@ export default function TaxCompliance() {
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchEvents()} />
           ) : viewMode === 'ytd' ? (
-            <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden">
-              <div className="overflow-x-auto">
+            <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden" data-print-unclip="">
+              <div className="overflow-x-auto" data-print-unclip="">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-[#132A42] text-[#BDD0E2] uppercase">
@@ -1808,7 +1818,7 @@ export default function TaxCompliance() {
               />
             )
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-2.5" data-print-unclip="">
               {filteredEvents.map((evt) => {
                 const isExpanded = expandedId === evt.id;
                 const isPending = !evt.w2g_generated;

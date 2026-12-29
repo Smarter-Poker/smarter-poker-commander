@@ -106,3 +106,4 @@ tests/e2e/phase7-cage-td-and-readiness.spec.ts
 tests/e2e/phase8-operational-consoles.spec.ts
 tests/e2e/phase9-landmarks-and-responsive.spec.ts
 tests/e2e/phase10-dialogs-and-visibility-polling.spec.ts
+tests/e2e/phase11-dialogs-print-and-outbox.spec.ts

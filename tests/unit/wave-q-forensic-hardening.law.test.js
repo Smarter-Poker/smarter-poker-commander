@@ -34,8 +34,9 @@
  * Changelog: docs/changelog/2026-12-02-commander-wave-q-forensic-root-cause-hardening.md
  */
 process.env.COMMANDER_STAFF_SESSION_SECRET = process.env.COMMANDER_STAFF_SESSION_SECRET || 'unit-test-staff-session-secret-0123456789abcdef';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { readFile as readFileAsync } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -55,8 +56,6 @@ import { signWaitlistSelfToken } from '../../src/lib/commander/auth';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..', '..');
 const API_DIR = join(ROOT, 'pages', 'api');
-
-const read = (relPath) => readFileSync(join(ROOT, relPath), 'utf8');
 
 function walkFiles(dir, exts, out = []) {
   if (!existsSync(dir)) return out;
@@ -81,11 +80,67 @@ const ALL_API_JS_FILES = walkFiles(API_DIR, ['.js']).sort();
 const ALL_API_ROUTE_REL_FILES = walkFiles(API_DIR, ['.js', '.ts'])
   .map((f) => relative(API_DIR, f).split(sep).join('/'))
   .sort();
+const ALL_API_ROUTE_REL_SET = new Set(ALL_API_ROUTE_REL_FILES);
+
+const PARSED_DYNAMIC_API_ROUTES = ALL_API_ROUTE_REL_FILES
+  .filter((af) => af.includes('['))
+  .map((af) => {
+    const noExt = af.replace(/\.(js|ts)$/, '');
+    const routeSegs = noExt.split('/');
+    if (routeSegs[routeSegs.length - 1] === 'index') routeSegs.pop();
+    const catchAllIdx = routeSegs.findIndex((s) => s.startsWith('[...'));
+    return { af, routeSegs, catchAllIdx };
+  });
 
 const ALL_COMMANDER_UI_FILES = [
   ...walkFiles(join(ROOT, 'pages', 'commander'), ['.js', '.jsx', '.ts', '.tsx']),
   ...walkFiles(join(ROOT, 'src', 'components', 'commander'), ['.js', '.jsx', '.ts', '.tsx']),
 ].sort();
+
+const FILE_CACHE = new Map();
+
+function cacheFileContent(fullPath, raw) {
+  const entry = {
+    rel: relative(ROOT, fullPath),
+    raw,
+    clean: stripComments(raw),
+  };
+  FILE_CACHE.set(fullPath, entry);
+  return entry;
+}
+
+function getFileEntry(fullPath) {
+  const cached = FILE_CACHE.get(fullPath);
+  if (cached) return cached;
+  return cacheFileContent(fullPath, readFileSync(fullPath, 'utf8'));
+}
+
+const read = (relPath) => getFileEntry(join(ROOT, relPath)).raw;
+const readClean = (relPath) => getFileEntry(join(ROOT, relPath)).clean;
+
+beforeAll(async () => {
+  const uniquePaths = Array.from(
+    new Set([
+      ...ALL_API_JS_FILES,
+      ...ALL_COMMANDER_UI_FILES,
+      join(ROOT, 'pages/api/admin/pin-logout.js'),
+      join(ROOT, 'pages/api/waitlist/[id]/self-action.js'),
+      join(ROOT, 'src/components/commander/floor/TableConciergeQueuePanel.jsx'),
+      join(ROOT, 'src/lib/commander/offlineQueue.js'),
+    ])
+  ).filter((p) => !FILE_CACHE.has(p) && existsSync(p));
+
+  const BATCH_SIZE = 64;
+  for (let i = 0; i < uniquePaths.length; i += BATCH_SIZE) {
+    const slice = uniquePaths.slice(i, i + BATCH_SIZE);
+    const contents = await Promise.all(slice.map((p) => readFileAsync(p, 'utf8')));
+    for (let j = 0; j < slice.length; j += 1) {
+      cacheFileContent(slice[j], contents[j]);
+    }
+  }
+});
+
+const RESOLVED_API_URL_CACHE = new Map();
 
 /**
  * Resolves an `/api/commander/...` or `/api/...` URL path to a real file in `pages/api/**`,
@@ -93,6 +148,11 @@ const ALL_COMMANDER_UI_FILES = [
  */
 function resolveApiUrlToFile(apiUrl, { staticOnly = false } = {}) {
   const clean = String(apiUrl || '').split('?')[0].replace(/\/+$/, '');
+  const cacheKey = `${staticOnly ? '1' : '0'}:${clean}`;
+  if (RESOLVED_API_URL_CACHE.has(cacheKey)) {
+    return RESOLVED_API_URL_CACHE.get(cacheKey);
+  }
+
   const candidates = [];
   if (clean.startsWith('/api/commander/')) {
     candidates.push(clean.replace(/^\/api\/commander\//, ''));
@@ -100,6 +160,7 @@ function resolveApiUrlToFile(apiUrl, { staticOnly = false } = {}) {
   } else if (clean.startsWith('/api/')) {
     candidates.push(clean.replace(/^\/api\//, ''));
   } else {
+    RESOLVED_API_URL_CACHE.set(cacheKey, null);
     return null;
   }
 
@@ -107,29 +168,31 @@ function resolveApiUrlToFile(apiUrl, { staticOnly = false } = {}) {
   for (const rel of candidates) {
     for (const suffix of ['.js', '.ts', '/index.js', '/index.ts']) {
       const target = `${rel}${suffix}`;
-      if (ALL_API_ROUTE_REL_FILES.includes(target)) {
-        return `pages/api/${target}`;
+      if (ALL_API_ROUTE_REL_SET.has(target)) {
+        const found = `pages/api/${target}`;
+        RESOLVED_API_URL_CACHE.set(cacheKey, found);
+        return found;
       }
     }
   }
 
-  if (staticOnly) return null;
+  if (staticOnly) {
+    RESOLVED_API_URL_CACHE.set(cacheKey, null);
+    return null;
+  }
 
   // 2. Dynamic `[param]` and catch-all `[...slug]` segment match
   for (const rel of candidates) {
     const segs = rel.split('/').filter(Boolean);
-    for (const af of ALL_API_ROUTE_REL_FILES) {
-      const noExt = af.replace(/\.(js|ts)$/, '');
-      const routeSegs = noExt.split('/');
-      if (routeSegs[routeSegs.length - 1] === 'index') routeSegs.pop();
-
-      const catchAllIdx = routeSegs.findIndex((s) => s.startsWith('[...'));
+    for (const { af, routeSegs, catchAllIdx } of PARSED_DYNAMIC_API_ROUTES) {
       if (catchAllIdx !== -1) {
         const prefixMatches = routeSegs
           .slice(0, catchAllIdx)
           .every((rs, idx) => rs === segs[idx] || (rs.startsWith('[') && rs.endsWith(']')));
         if (segs.length >= catchAllIdx && prefixMatches) {
-          return `pages/api/${af}`;
+          const found = `pages/api/${af}`;
+          RESOLVED_API_URL_CACHE.set(cacheKey, found);
+          return found;
         }
         continue;
       }
@@ -138,10 +201,15 @@ function resolveApiUrlToFile(apiUrl, { staticOnly = false } = {}) {
       const matches = routeSegs.every(
         (rs, idx) => rs === segs[idx] || (rs.startsWith('[') && rs.endsWith(']'))
       );
-      if (matches) return `pages/api/${af}`;
+      if (matches) {
+        const found = `pages/api/${af}`;
+        RESOLVED_API_URL_CACHE.set(cacheKey, found);
+        return found;
+      }
     }
   }
 
+  RESOLVED_API_URL_CACHE.set(cacheKey, null);
   return null;
 }
 
@@ -277,8 +345,7 @@ describe('LAW Q.1 — Zero Bare req.body Destructuring Across ALL pages/api/** R
     const violations = [];
 
     for (const fullPath of ALL_API_JS_FILES) {
-      const rel = relative(ROOT, fullPath);
-      const clean = stripComments(readFileSync(fullPath, 'utf8'));
+      const { rel, clean } = getFileEntry(fullPath);
       for (const m of clean.matchAll(BARE_CONST_REQ_BODY_RE)) {
         violations.push(`${rel}: ${m[0].replace(/\s+/g, ' ').slice(0, 120)}`);
       }
@@ -303,7 +370,7 @@ describe('LAW Q.1 — Zero Bare req.body Destructuring Across ALL pages/api/** R
     ];
 
     for (const rel of hardenedRoutes) {
-      const clean = stripComments(read(rel));
+      const clean = readClean(rel);
       expect(clean, `${rel} must guard req.body with || {} or ?? {}`).toMatch(/req\.body\s*(?:\|\||\?\?)\s*\{\}/);
       expect([...clean.matchAll(BARE_CONST_REQ_BODY_RE)], `${rel} must have zero bare req.body`).toEqual([]);
     }
@@ -319,8 +386,7 @@ describe('LAW Q.2 — Every API Route Enforces try/catch AND Explicit req.method
     const missingMethod = [];
 
     for (const fullPath of ALL_API_JS_FILES) {
-      const rel = relative(ROOT, fullPath);
-      const clean = stripComments(readFileSync(fullPath, 'utf8'));
+      const { rel, clean } = getFileEntry(fullPath);
       if (!/\btry\s*\{/.test(clean)) missingTry.push(rel);
       if (!/\breq\.method\b/.test(clean)) missingMethod.push(rel);
     }
@@ -344,7 +410,7 @@ describe('LAW Q.2 — Every API Route Enforces try/catch AND Explicit req.method
   });
 
   it('pages/api/admin/pin-logout.js wraps its handler in try/catch with reportApiError and no-store cache control', () => {
-    const src = stripComments(read('pages/api/admin/pin-logout.js'));
+    const src = readClean('pages/api/admin/pin-logout.js');
     expect(src).toMatch(/\btry\s*\{/);
     expect(src).toMatch(/\bcatch\s*\(/);
     expect(src).toContain('reportApiError');
@@ -687,9 +753,9 @@ describe('LAW Q.5 — Repo-Wide Structural Hygiene Guards Across All Commander P
     const leaks = [];
 
     for (const fullPath of ALL_COMMANDER_UI_FILES) {
-      const clean = stripComments(readFileSync(fullPath, 'utf8'));
+      const { rel, clean } = getFileEntry(fullPath);
       if (/\bsetInterval\s*\(/.test(clean) && !/\bclearInterval\s*\(/.test(clean)) {
-        leaks.push(relative(ROOT, fullPath));
+        leaks.push(rel);
       }
     }
 
@@ -700,9 +766,9 @@ describe('LAW Q.5 — Repo-Wide Structural Hygiene Guards Across All Commander P
     const leaks = [];
 
     for (const fullPath of ALL_COMMANDER_UI_FILES) {
-      const clean = stripComments(readFileSync(fullPath, 'utf8'));
+      const { rel, clean } = getFileEntry(fullPath);
       if (/\baddEventListener\s*\(/.test(clean) && !/\bremoveEventListener\s*\(/.test(clean)) {
-        leaks.push(relative(ROOT, fullPath));
+        leaks.push(rel);
       }
     }
 
@@ -716,9 +782,7 @@ describe('LAW Q.5 — Repo-Wide Structural Hygiene Guards Across All Commander P
     const EMPTY_CATCH_RE = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g;
 
     for (const fullPath of ALL_COMMANDER_UI_FILES) {
-      const rel = relative(ROOT, fullPath);
-      const raw = readFileSync(fullPath, 'utf8');
-      const clean = stripComments(raw);
+      const { rel, raw, clean } = getFileEntry(fullPath);
 
       if (NOOP_CLICK_RE.test(clean)) {
         noopClicks.push(rel);
@@ -740,8 +804,7 @@ describe('LAW Q.5 — Repo-Wide Structural Hygiene Guards Across All Commander P
     let checkedCount = 0;
 
     for (const fullPath of ALL_COMMANDER_UI_FILES) {
-      const rel = relative(ROOT, fullPath);
-      const clean = stripComments(readFileSync(fullPath, 'utf8'));
+      const { rel, clean } = getFileEntry(fullPath);
       for (const m of clean.matchAll(STATIC_COMMANDER_URL_RE)) {
         checkedCount += 1;
         const urlPath = m[1];

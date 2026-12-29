@@ -19,7 +19,6 @@ import { tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
 import { seatOccupantKey, timersForSeated } from '../../../src/lib/commander/seatAwayTimer';
 import { classifyDown, formatDownClock } from '../../../src/lib/commander/dealerDownAlerts';
 import { sameCashSitting } from '../../../src/lib/commander/tabletPlayerIdentity';
-import { saveCashChipCount } from '../../../src/lib/commander/saveCashChipCount';
 import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
 import { tabletTournamentTitle } from '../../../src/lib/commander/tabletTournamentTitle';
 import { useTabletClockFeedback } from '../../../src/components/commander/tablets/TabletClockDial';
@@ -94,7 +93,13 @@ import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import { PIN_PAD_KEYS, usePinPadKeys } from '../../../src/lib/commander/usePinPadKeys';
-import { clearDeviceCredential, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
+import {
+  clearDeviceCredential,
+  deviceCredentialHeaders,
+  getDeviceCredential,
+  pairDevice,
+  storeDeviceCredential,
+} from '../../../src/lib/commander/tabletCredentialClient';
 import {
   useTabletBatteryTelemetry,
   useTabletPingAlert,
@@ -1228,9 +1233,12 @@ export default function DealerTablet() {
     let resolvedVenueForUrl = queryVenue || '';
     (async () => {
       try {
-        const res = await fetch('/api/commander/dealer/device-token', {
+        const res = await commanderFetch('/api/commander/dealer/device-token', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...deviceCredentialHeaders(queryVenue || effectiveVenueIdRef.current || venueId, tableNumber),
+          },
           body: JSON.stringify({
             action: 'redeem_pairing_code',
             pairing_code: rawPairCode,
@@ -2583,6 +2591,7 @@ export default function DealerTablet() {
   const updateCashChipCount = async (player, chipCount) => {
     if (isPreview) throw new Error('Chip Counts Cannot Be Changed In Preview');
     try {
+      const { saveCashChipCount } = await import('../../../src/lib/commander/saveCashChipCount');
       const saved = await saveCashChipCount(createDealerFetch(), { venueId: effectiveVenueId, tableNumber, player, chipCount });
       const updateSamePlayer = (rows) => rows.map((candidate) => sameCashSitting(candidate, player) ? { ...candidate, current_chips: saved.current_chips, last_chip_count_at: saved.last_chip_count_at } : candidate);
       setSeatedPlayers(updateSamePlayer);
@@ -3074,10 +3083,13 @@ export default function DealerTablet() {
     setUnlockPinBusy(true);
     setUnlockPinError('');
     try {
-      const headers = { 'Content-Type': 'application/json' };
+      const headers = {
+        'Content-Type': 'application/json',
+        ...deviceCredentialHeaders(vid, tableNumber),
+      };
       const staffSess = getStaffSession();
       if (staffSess) headers['x-staff-session'] = staffSess;
-      const res = await fetch('/api/commander/staff/verify-pin', {
+      const res = await commanderFetch('/api/commander/staff/verify-pin', {
         method: 'POST',
         headers,
         body: JSON.stringify({

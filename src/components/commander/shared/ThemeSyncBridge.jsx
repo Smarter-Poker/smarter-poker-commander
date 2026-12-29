@@ -14,6 +14,7 @@
  *  - first-party window.__SP_THEME_DIAGNOSTICS__ snapshot
  */
 import { useEffect, useRef } from 'react';
+import Router from 'next/router';
 import {
   HIGH_CONTRAST_STORAGE_KEY,
   NIGHT_DIM_STORAGE_KEY,
@@ -274,6 +275,7 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
       installVersionSkewRecovery({
         currentVersion: process.env.NEXT_PUBLIC_COMMANDER_VERSION || 'local',
         disablePolling: isDisplayRoute,
+        routerEvents: Router.events,
       }),
     [isDisplayRoute]
   );

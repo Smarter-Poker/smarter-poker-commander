@@ -20,9 +20,11 @@ import { Tv, Wifi, CheckCircle2, RefreshCw, AlertTriangle, Maximize2, ArrowRight
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { qrSymbol } from '../../../src/lib/commander/qrSymbol';
 import { apiData } from '../../../src/lib/commander/apiShape';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import {
   setTvCredential,
   getTvCredential,
+  getTvCredentialHeaders,
   clearAllTvCredentials,
 } from '../../../src/lib/commander/deviceCredentialClient';
 import {
@@ -170,9 +172,9 @@ export default function TvPairReceiverPage() {
       };
       if (venueParam) payload.venue_id = venueParam;
 
-      const res = await fetch('/api/commander/displays/pair', {
+      const res = await commanderFetch('/api/commander/displays/pair', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getTvCredentialHeaders() },
         body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => null);
@@ -218,9 +220,9 @@ export default function TvPairReceiverPage() {
       setPhase('redeeming');
       setErrorMsg('');
       const currentMetrics = readScreenMetrics();
-      fetch('/api/commander/displays/pair', {
+      commanderFetch('/api/commander/displays/pair', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getTvCredentialHeaders() },
         body: JSON.stringify({
           action: 'redeem_invite',
           invite_token: rawInvite,
@@ -266,9 +268,9 @@ export default function TvPairReceiverPage() {
     pollInFlightRef.current = true;
     try {
       const currentMetrics = readScreenMetrics();
-      const res = await fetch('/api/commander/displays/pair', {
+      const res = await commanderFetch('/api/commander/displays/pair', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getTvCredentialHeaders() },
         body: JSON.stringify({
           action: 'poll',
           code: active.code,
