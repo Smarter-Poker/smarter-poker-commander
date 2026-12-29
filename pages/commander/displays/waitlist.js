@@ -1150,7 +1150,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
               size="sm"
               data-testid="waitlist-display-pa-toggle"
               onClick={e => { e.stopPropagation(); setShowFloorPa(v => !v); }}
-              className="min-h-[44px] px-3 py-1.5 text-xs font-semibold"
+              className="min-h-[44px] px-4 py-2 text-[18px] font-semibold"
             >
               {showFloorPa ? 'Hide Floor PA' : 'Floor PA'}
             </SatinButton>
