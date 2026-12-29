@@ -31,7 +31,7 @@ export function resolveBoundaryLang(explicit) {
   if (explicit === 'es' || explicit === 'en') return explicit;
   try {
     if (typeof window !== 'undefined' && window.localStorage?.getItem(STAFF_LANG_KEY) === 'es') return 'es';
-  } catch {}
+  } catch { /* sandboxed storage */ }
   return 'en';
 }
 
@@ -71,7 +71,7 @@ export default class CommanderErrorBoundary extends Component {
       pathname: typeof window !== 'undefined' ? window.location?.pathname || null : null,
       componentStack: info?.componentStack || null,
     });
-    try { this.props.onError?.(error, info); } catch {}
+    try { this.props.onError?.(error, info); } catch { /* callback error ignored */ }
   }
 
   onSt = (e) => { if (!e || e.key === STAFF_LANG_KEY) this.sync(); };
