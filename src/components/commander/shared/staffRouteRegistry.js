@@ -334,6 +334,18 @@ export const SATIN_DIALOG_IDS = {
   'tournaments-copy-day-modal': 'src/components/commander/tournaments/CopyDayModal.jsx',
   'waitlist-add-player-modal': 'src/components/commander/waitlist/AddPlayerModal.jsx',
   'conflict-resolution-drawer': 'src/components/commander/ConflictResolutionDrawer.jsx',
+  'commander-landing-walkthrough': 'pages/commander/index.js',
+  'kiosk-unlock-pin': 'pages/commander/kiosk.js',
+  'poker-room-closeout': 'pages/commander/poker-room.js',
+  'register-phone-verify': 'pages/commander/register.js',
+  'tablet-qr-concierge': 'pages/commander/tablet/[tableNumber].js',
+  'sandbox-guided-preview': 'src/components/commander/SandboxPreviewModal.jsx',
+  'login-auth-modal': 'src/components/commander/auth/LoginAuthModals.jsx',
+  'dashboard-room-tools': 'src/components/commander/dashboard/DashboardToolsDialog.jsx',
+  'dashboard-upgrade-required': 'src/components/commander/dashboard/DashboardUpgradeModal.jsx',
+  'security-second-factor': 'src/components/commander/security/SecondFactorDialog.jsx',
+  'power-host-command-palette': 'src/components/commander/shared/CommanderPowerHost.jsx',
+  'power-host-keyboard-shortcuts': 'src/components/commander/shared/CommanderPowerHost.jsx',
 };
 
 /**
@@ -342,18 +354,6 @@ export const SATIN_DIALOG_IDS = {
  * shrink: migrate a file to SatinDialog, then lower or delete its entry.
  */
 export const LEGACY_POPUPS = [
-  { id: 'page-index', file: 'pages/commander/index.js', count: 1 },
-  { id: 'page-kiosk', file: 'pages/commander/kiosk.js', count: 1 },
-  { id: 'page-poker-room', file: 'pages/commander/poker-room.js', count: 1 },
-  { id: 'page-register', file: 'pages/commander/register.js', count: 1 },
-  { id: 'page-tablet-table-number', file: 'pages/commander/tablet/[tableNumber].js', count: 1 },
-  { id: 'page-waitlist-desk', file: 'pages/commander/waitlist/desk.js', count: 1 },
-  { id: 'sandbox-preview-modal', file: 'src/components/commander/SandboxPreviewModal.jsx', count: 1 },
-  { id: 'auth-login-auth-modals', file: 'src/components/commander/auth/LoginAuthModals.jsx', count: 1 },
-  { id: 'dashboard-dashboard-tools-dialog', file: 'src/components/commander/dashboard/DashboardToolsDialog.jsx', count: 1 },
-  { id: 'dashboard-dashboard-upgrade-modal', file: 'src/components/commander/dashboard/DashboardUpgradeModal.jsx', count: 1 },
-  { id: 'security-second-factor-dialog', file: 'src/components/commander/security/SecondFactorDialog.jsx', count: 1 },
-  { id: 'shared-commander-power-host', file: 'src/components/commander/shared/CommanderPowerHost.jsx', count: 2 },
   { id: 'shared-page-help', file: 'src/components/commander/shared/PageHelp.jsx', count: 2 },
   { id: 'tables-seat-action-drawer', file: 'src/components/commander/tables/SeatActionDrawer.jsx', count: 1 },
   { id: 'tables-table-rule-tags-drawer', file: 'src/components/commander/tables/TableRuleTagsDrawer.jsx', count: 1 },

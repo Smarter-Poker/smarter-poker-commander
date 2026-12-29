@@ -17,7 +17,7 @@ import {
   Wifi, WifiOff, ArrowRightLeft, AlertTriangle, Zap, Trophy, Bell, X, Check, Play,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 const SkeletonDark = dynamic(() => import('../../src/components/ui/SkeletonDark'), { ssr: false });
 const OpenRoomWizardModal = dynamic(() => import('../../src/components/commander/ops/OpenRoomWizardModal'), { ssr: false });
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -715,14 +715,14 @@ export default function PokerRoomFunctions() {
       </div>
 
       {/* End-Of-Night Closeout Modal */}
-      {showCloseoutModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setShowCloseoutModal(false)}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md p-5 space-y-4"
-            onClick={e => e.stopPropagation()}
-          >
+      <SatinDialog
+        id="poker-room-closeout"
+        open={showCloseoutModal}
+        onDismiss={() => setShowCloseoutModal(false)}
+        label="End-Of-Night Room Closeout"
+        className="z-50 bg-black/75 p-4"
+        sheetClassName="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md p-5 space-y-4"
+      >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <PowerOff className="w-5 h-5 text-[#EF4444]" />
@@ -788,9 +788,7 @@ export default function PokerRoomFunctions() {
                 Cancel
               </SatinButton>
             </div>
-          </div>
-        </div>
-      )}
+      </SatinDialog>
 
       {/* Fixed Toast */}
       {toast && (

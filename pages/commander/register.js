@@ -36,7 +36,7 @@ import {
   displayTierTrialTagline,
 } from '../../src/lib/commander/tierConfig';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 import {
   DEFAULT_MEMBERSHIP_PLAN_PRICES,
   buildRewardRulesFromTemplate,
@@ -1953,9 +1953,14 @@ export default function RegisterPage() {
       </div>
 
       {/* Phone Verification Modal */}
-      {step === 1 && phoneVerificationHash && !phoneVerified && (
-        <div className="fixed inset-0 h-[100dvh] bg-black/80 backdrop-blur-sm z-[1100] flex items-center justify-center p-4">
-          <div role="dialog" aria-modal="true" aria-labelledby="registration-phone-title" className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl bg-[#0A1829] border border-[#1054AE] p-6 sm:p-8 text-center shadow-2xl">
+      <SatinDialog
+        id="register-phone-verify"
+        open={Boolean(step === 1 && phoneVerificationHash && !phoneVerified)}
+        onDismiss={prevStep}
+        labelledBy="registration-phone-title"
+        className="h-[100dvh] bg-black/80 backdrop-blur-sm z-[1100] p-4"
+        sheetClassName="w-full max-w-md max-h-full overflow-y-auto rounded-2xl bg-[#0A1829] border border-[#1054AE] p-6 sm:p-8 text-center shadow-2xl"
+      >
             <h2 id="registration-phone-title" className="text-xl font-bold text-[#F2F7FF] mb-2">Verify Phone Number</h2>
             <p className="text-sm text-[#BDD0E2] mb-5">
               We Sent A 6-Digit Code To <strong className="text-white">{ownerPhone}</strong>.
@@ -2000,9 +2005,7 @@ export default function RegisterPage() {
                 {isVerifyingPhone ? 'Checking...' : 'Verify'}
               </SatinButton>
             </div>
-          </div>
-        </div>
-      )}
+      </SatinDialog>
     </main>
   );
 }

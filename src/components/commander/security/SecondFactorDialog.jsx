@@ -21,6 +21,7 @@ import {
   startTotpEnrolment,
   verifyTotpCode,
 } from '../../../lib/commander/secondFactor';
+import { SatinDialog } from '../shared/Satin';
 import s from './SecondFactor.module.css';
 
 export default function SecondFactorDialog({ mfa, purpose = 'step-up', hasSession = true, notLinked = false, onDone }) {
@@ -104,14 +105,19 @@ export default function SecondFactorDialog({ mfa, purpose = 'step-up', hasSessio
   else if (stage.kind === 'failed') primary = { label: 'Try Again', onClick: load, disabled: busy };
 
   return (
-    <div className={s.overlay}>
+    <SatinDialog
+      id="security-second-factor"
+      open={true}
+      onDismiss={() => { if (!busy) finish(null); }}
+      disableEscape={busy}
+      labelledBy="cmd-second-factor-title"
+      className={s.overlay}
+      sheetClassName={`sd-panel ${s.dialog}`}
+    >
       <div
-        className={`sd-panel ${s.dialog}`}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="cmd-second-factor-title"
         aria-busy={busy || stage.kind === 'loading' || undefined}
         data-stage={stage.kind}
+        className="grid gap-3"
       >
         <div className={s.head}>
           <h2 id="cmd-second-factor-title" className={`sd-section-title ${s.title}`}>{title}</h2>
@@ -179,6 +185,6 @@ export default function SecondFactorDialog({ mfa, purpose = 'step-up', hasSessio
           )}
         </div>
       </div>
-    </div>
+    </SatinDialog>
   );
 }
