@@ -2,6 +2,7 @@
  "$comment": "Every UPPER_CODE a Home Games database function raises, read 2026-12-18 from World Hub supabase/migrations (Home Games files) and production pg_get_functiondef of every public/smarter_private function that is Home Games by name or touches commander_home_*; plus the codes the round three database lane adds (FEATURE_PAUSED, HOST_VERIFICATION_REQUIRED, AGE_REVIEW_PENDING). World Hub __tests__/home-games-refusal-codes.law.test.mjs re-reads its migrations and fails when a code is missing here.",
  "codes": [
   "ACTION_NOT_ALLOWED",
+  "ACTIVE_LEGACY_OFFERS",
   "ADDRESS_TOO_LONG",
   "ADMIN_CANNOT_MODIFY_PEER",
   "ADMIN_ONLY",
