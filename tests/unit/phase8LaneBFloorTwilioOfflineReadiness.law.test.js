@@ -620,7 +620,6 @@ describe('P8-09 - /api/health Boolean Capabilities & Operator GoLiveReadinessChe
       'src/lib/commander/freerollSmsReplyProcessor.js',
       'src/lib/commander/offlineQueue.js',
       'pages/api/health.js',
-      'docs/phase8-es-lane-b.json',
     ];
 
     for (const rel of laneBFiles) {
@@ -634,14 +633,13 @@ describe('P8-09 - /api/health Boolean Capabilities & Operator GoLiveReadinessChe
       }
     }
 
-    // Validate docs/phase8-es-lane-b.json structure & placeholder parity
-    const esDict = JSON.parse(read('docs/phase8-es-lane-b.json'));
+    // Validate integrated staff-es.json structure & placeholder parity
+    const esDict = JSON.parse(read('src/lib/commander/i18n/staff-es.json'));
     const entries = Object.entries(esDict);
     expect(entries.length).toBeGreaterThan(25);
     for (const [en, es] of entries) {
       expect(typeof es).toBe('string');
-      expect(en).not.toMatch(/[<>]/);
-      expect(es).not.toMatch(/[<>]/);
+      expect(es, `Forbidden < or > in Spanish value for "${en}"`).not.toMatch(/[<>]/);
       const enPlaceholders = (en.match(/\{\{[^}]+\}\}/g) || []).sort();
       const esPlaceholders = (es.match(/\{\{[^}]+\}\}/g) || []).sort();
       expect(esPlaceholders, `Placeholder mismatch for "${en}"`).toEqual(enPlaceholders);

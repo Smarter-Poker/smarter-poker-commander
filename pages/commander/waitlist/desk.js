@@ -1892,17 +1892,19 @@ export default function WaitlistDesk() {
             </label>
             <button
               type="button"
+              className="cmd-btn-primary"
               data-testid="desk-confirm-launch-interest-btn"
               disabled={launchInterestBusy || allGames.length === 0}
               onClick={() => handleLaunchInterestList(launchInterestLabel || allGames[0]?.[0] || '')}
-              style={{ minHeight: '40px', padding: '0 14px', borderRadius: '8px', background: '#1054AE', color: '#F2F7FF', border: 'none', fontWeight: 700, cursor: 'pointer' }}
+              style={{ minHeight: '44px', padding: '0 14px', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}
             >
               {launchInterestBusy ? 'Launching...' : '1-Tap Launch & Call Top 9'}
             </button>
             <button
               type="button"
+              className="cmd-btn-primary"
               onClick={() => setShowLaunchInterest(false)}
-              style={{ minHeight: '40px', padding: '0 12px', borderRadius: '8px', background: '#132A42', color: '#BDD0E2', border: '1px solid #445E77', cursor: 'pointer' }}
+              style={{ minHeight: '44px', padding: '0 12px', borderRadius: '8px', cursor: 'pointer' }}
             >
               Close
             </button>

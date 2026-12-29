@@ -107,7 +107,7 @@ export function buildDailyChart({ timeByDay = {}, membershipByDay = {}, tourneyF
  * @param {() => any} buildQuery
  * @returns {Promise<Array<Record<string, any>>>}
  */
-async function readPagedRows(buildQuery) {
+async function readSnapshotRows(buildQuery) {
   const out = await readAllPages(buildQuery);
   return Array.isArray(out?.rows) ? out.rows : [];
 }
@@ -146,27 +146,27 @@ export default async function handler(req, res) {
     // 1. Cashier revenue transactions: time_purchase + membership (exclude voided)
     // Cash, sessions and comps are read page by page via readAllPages to the last row.
     const [cashRows, sessionRows, tournamentsRes, compRows, adjustmentsSummary] = await Promise.all([
-      readPagedRows(() => getSupabase()
+      readSnapshotRows(() => getSupabase()
         .from('commander_cash_transactions')
         .select('id, type, amount, payment_method, created_at, voided_at')
         .eq('venue_id', venueId)
         .in('type', ['time_purchase', 'membership'])
         .gte('created_at', start)
         .lt('created_at', end)),
-      readPagedRows(() => getSupabase()
+      readSnapshotRows(() => getSupabase()
         .from('commander_table_sessions')
         .select('id, time_allocated_minutes, time_added_minutes, duration_minutes, started_at, ended_at, status')
         .eq('venue_id', venueId)
         .gte('started_at', start)
         .lt('started_at', end)),
-      readPagedRows(() => getSupabase()
+      readSnapshotRows(() => getSupabase()
         .from('commander_tournaments')
         .select('id, name, buyin_amount, buyin_fee, rebuy_amount, addon_amount, status, scheduled_start, actual_start')
         .eq('venue_id', venueId)
         .gte('scheduled_start', start)
         .lt('scheduled_start', end))
         .then((rows) => ({ data: rows, error: null }), (error) => ({ data: null, error })),
-      readPagedRows(() => getSupabase()
+      readSnapshotRows(() => getSupabase()
         .from('commander_member_comp_log')
         .select('id, type, amount, comp_category, created_at, notes')
         .eq('venue_id', venueId)
@@ -221,7 +221,7 @@ export default async function handler(req, res) {
     if (tournamentIds.length > 0) {
       for (let i = 0; i < tournamentIds.length; i += 100) {
         const chunk = tournamentIds.slice(i, i + 100);
-        allEntries.push(...await readPagedRows(() => getSupabase()
+        allEntries.push(...await readSnapshotRows(() => getSupabase()
           .from('commander_tournament_entries')
           .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
           .in('tournament_id', chunk)));

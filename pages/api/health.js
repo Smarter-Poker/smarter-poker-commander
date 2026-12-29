@@ -170,7 +170,7 @@ export default async function handler(req, res) {
     environment: process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? 'development',
     timestamp: new Date().toISOString(),
     // Presence only: never expose VAPID or provider key values.
-    webpush_configured: webpushConfigured,
+    webpush_configured: Boolean(process.env.VAPID_PRIVATE_KEY && process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY),
     capabilities,
     // Public: one boolean. Per-secret presence only for the probe (above).
     auth,

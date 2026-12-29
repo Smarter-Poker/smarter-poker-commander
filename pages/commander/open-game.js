@@ -1394,7 +1394,7 @@ export default function OpenGame() {
                               size="sm"
                               type="button"
                               onClick={() => quickPickInterestList(item)}
-                              className="min-h-[40px] px-3 text-xs font-semibold"
+                              className="min-h-[44px] px-3 text-xs font-semibold"
                             >
                               Configure Step-By-Step
                             </SatinButton>
@@ -1405,7 +1405,7 @@ export default function OpenGame() {
                               disabled={isLaunchingList || !thresholdMet}
                               data-testid={`one-tap-launch-interest-${item.key}`}
                               onClick={() => handleOneTapLaunchInterestList(item)}
-                              className="min-h-[40px] px-3.5 text-xs font-bold flex items-center gap-1.5"
+                              className="min-h-[44px] px-3.5 text-xs font-bold flex items-center gap-1.5"
                             >
                               {isLaunchingList ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                               {thresholdMet ? '1-Tap Launch From Interest List' : `Need ${Math.max(0, interestMinPlayers - item.count)} More`}

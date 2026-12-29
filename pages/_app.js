@@ -23,7 +23,7 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Rajdhani } from 'next/font/google';
 import GlobalHeader from '../src/components/commander/shared/GlobalHeader';
-import CommanderErrorBoundary from '../src/components/commander/shared/CommanderErrorBoundary';
+import CommanderErrorBoundary from '../src/components/commander/shared/CommanderRootErrorBoundary';
 import { PageHelpHost } from '../src/components/commander/shared/PageHelpHost';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { installAuthFlowMonitor } from '../src/lib/authFlowMonitor';

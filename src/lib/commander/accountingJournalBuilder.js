@@ -22,6 +22,7 @@
  *   - Rule 0: Zero em-dashes, zero en-dashes, zero emojis.
  */
 import { PROMO_PAYOUT_PREFIX } from './cageTags';
+import { stripMemberTags } from './cashMemberTag';
 import { csvSafeCell } from './csvSafe';
 
 export const GL_CHART_OF_ACCOUNTS = Object.freeze({
@@ -135,7 +136,7 @@ function appendBalancedPair(lines, {
  */
 function isPromoCagePayout(tx) {
   if (!tx) return false;
-  const notes = String(tx.notes || '').trim();
+  const notes = stripMemberTags(String(tx.notes || '')).trim();
   return notes.startsWith(PROMO_PAYOUT_PREFIX) || notes.startsWith(PROMO_PAYOUT_UNDERSCORE_PREFIX);
 }
 
@@ -146,8 +147,8 @@ function isPromoCagePayout(tx) {
 function isTournamentCageTx(tx) {
   if (!tx) return false;
   if (tx.tournament_id) return true;
-  const notes = String(tx.notes || '');
-  return /^Tournament:/i.test(notes) || /\[TOURNAMENT/i.test(notes);
+  const cleaned = stripMemberTags(String(tx.notes || '')).trim();
+  return cleaned.toLowerCase().startsWith('tournament:') || /\[TOURNAMENT/i.test(cleaned);
 }
 
 /**

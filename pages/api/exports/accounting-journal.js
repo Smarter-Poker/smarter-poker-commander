@@ -102,7 +102,7 @@ export default async function handler(req, res) {
     if (!SUPPORTED_JOURNAL_FORMATS.includes(rawFormat)) {
       return res.status(400).json({
         success: false,
-        error: { code: 'INVALID_FORMAT', message: 'Format Must Be json, quickbooks_csv, Or xero_csv' },
+        error: { code: 'INVALID_FORMAT', message: 'Format Must Be Json, quickbooks_csv, Or xero_csv' },
       });
     }
 
@@ -122,7 +122,7 @@ export default async function handler(req, res) {
     if (!isDateKey(startDate) || !isDateKey(endDate) || startDate > endDate) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Valid YYYY-MM-DD date Or start_date/end_date Range Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Valid YYYY-MM-DD Date Or start_date/end_date Range Required' },
       });
     }
 

@@ -71,10 +71,14 @@ export const ID_EXPIRED_OVERRIDE_AUDIT_ACTION = Object.freeze({ action: 'id_expi
  *         { ok: false, status, code, message } to refuse (nothing written).
  * A member record that cannot be read is a refusal (503), never a pass.
  */
+/**
+ * @param {any} supabase
+ * @param {Record<string, any>} [opts]
+ */
 export async function checkExpiredIdStop(supabase, {
   venueId = null, memberId = null, type = '', paymentMethods = undefined, notes = null, body = null, approvingStaff = null, now = new Date(),
-  recordedKey = undefined,
-} = {}) {
+  recordedKey,
+} = /** @type {any} */ ({})) {
   if (recordedKey === undefined) throw new Error('checkExpiredIdStop: recordedKey is required (null only where the route answers a repeat first)');
   const cleanMemberId = normalizeMemberId(typeof memberId === 'string' ? memberId : (memberId == null ? '' : String(memberId)));
   const counts = countsTowardTitle31({ type, paymentMethods, notes });

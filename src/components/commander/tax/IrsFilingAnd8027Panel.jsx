@@ -310,7 +310,7 @@ export default function IrsFilingAnd8027Panel({
           </SatinPanel>
           <SatinPanel depth="inset" className="p-3 rounded-lg bg-[#040D18] border border-[#1E3A5F]">
             <div className="text-xs text-[#BDD0E2]">8% Threshold Allocation Status</div>
-            <div className={`text-sm font-bold mt-1 flex items-center gap-1.5 ${meetsSafeHarbor ? 'text-[#10B981]' : 'text-[#F59E0B]'}`}>
+            <div className={`text-sm font-bold mt-1 flex items-center gap-1.5 ${meetsSafeHarbor ? 'text-[#F2F7FF]' : 'text-[#1054AE]'}`}>
               {meetsSafeHarbor ? (
                 <>
                   <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />

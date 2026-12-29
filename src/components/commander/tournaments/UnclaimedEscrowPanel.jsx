@@ -334,7 +334,7 @@ export default function UnclaimedEscrowPanel({
             </SatinPanel>
             <SatinPanel depth="inset" className="p-3 rounded-lg bg-[#040D18] border border-[#1E3A5F]">
               <div className="text-xs text-[#BDD0E2]">Claimed At Cage</div>
-              <div className="text-lg font-bold text-[#10B981] mt-0.5">
+              <div className="text-lg font-bold text-[#F2F7FF] mt-0.5">
                 {formatUsd(safeSummary.claimed_total)}
               </div>
               <div className="text-[11px] text-[#BDD0E2]">
@@ -343,7 +343,7 @@ export default function UnclaimedEscrowPanel({
             </SatinPanel>
             <SatinPanel depth="inset" className="p-3 rounded-lg bg-[#040D18] border border-[#1E3A5F]">
               <div className="text-xs text-[#BDD0E2]">Closeout Escrow Gate</div>
-              <div className={`text-sm font-bold mt-1 flex items-center gap-1.5 ${canComplete ? 'text-[#10B981]' : 'text-[#F59E0B]'}`}>
+              <div className={`text-sm font-bold mt-1 flex items-center gap-1.5 ${canComplete ? 'text-[#F2F7FF]' : 'text-[#1054AE]'}`}>
                 {canComplete ? (
                   <>
                     <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -420,7 +420,7 @@ export default function UnclaimedEscrowPanel({
                           className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${
                             isEscrowed
                               ? 'bg-[#1054AE]/25 border border-[#0C55C0] text-[#F2F7FF]'
-                              : 'bg-[#10B981]/20 border border-[#10B981] text-[#10B981]'
+                              : 'bg-[#1054AE]/20 border border-[#1054AE] text-[#F2F7FF]'
                           }`}
                         >
                           {isEscrowed ? 'Escrowed' : 'Claimed'}

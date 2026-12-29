@@ -32,11 +32,13 @@ import ts from 'typescript';
 import CommanderErrorBoundary, {
   ERROR_BOUNDARY_COPY,
   resolveBoundaryLang,
-} from '../../src/components/commander/shared/CommanderErrorBoundary.jsx';
+} from '../../src/components/commander/shared/CommanderRootErrorBoundary.jsx';
 import useVisibilityPolling, {
   DEFAULT_VISIBILITY_CATCHUP_GAP_MS,
 } from '../../src/hooks/useVisibilityPolling.js';
 import { STAFF_LANG_KEY, STAFF_LANG_EVENT } from '../../src/lib/commander/staffTranslate.js';
+import { PAGE_HEADERS } from '../../src/components/commander/shared/pageHeaders.js';
+import { PAGE_HEADER_ROUTES } from '../../src/components/commander/shared/pageHeaderRoutes.js';
 import { scan as scanTitleCase } from '../../scripts/title-case-scan.mjs';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -217,16 +219,17 @@ describe('P8-10: Global #SMARTERDESIGN Cobalt CommanderErrorBoundary & pages/_ap
 
   it('wraps pages/_app.js render tree with <CommanderErrorBoundary resetKey={router.asPath}> and zero external telemetry SDKs', () => {
     const appSrc = read('pages/_app.js');
-    expect(appSrc).toContain("import CommanderErrorBoundary from '../src/components/commander/shared/CommanderErrorBoundary';");
+    expect(appSrc).toContain("import CommanderErrorBoundary from '../src/components/commander/shared/CommanderRootErrorBoundary';");
     expect(appSrc).toContain('<CommanderErrorBoundary resetKey={router.asPath}>');
 
-    const boundarySrc = read('src/components/commander/shared/CommanderErrorBoundary.jsx');
+    const boundarySrc = read('src/components/commander/shared/CommanderRootErrorBoundary.jsx');
+    expect([...PAGE_HEADER_ROUTES].sort()).toEqual(Object.keys(PAGE_HEADERS).sort());
     expect(boundarySrc).not.toMatch(/sentry|bugsnag|datadog|logrocket|errorMonitoring/i);
     expect(boundarySrc).toContain('#040D18');
     expect(boundarySrc).toContain('#0A1628');
     expect(boundarySrc).toContain('#1054AE');
 
-    const esDict = JSON.parse(read('docs/phase8-es-lane-c.json'));
+    const esDict = JSON.parse(read('src/lib/commander/i18n/staff-es.json'));
     for (const enPhrase of Object.values(ERROR_BOUNDARY_COPY.en)) {
       const esPhrase = esDict[enPhrase];
       expect(typeof esPhrase, `Missing Spanish entry for: ${enPhrase}`).toBe('string');
@@ -496,7 +499,7 @@ describe('P8-13 & P8-14: PWA Standard PNG Icons, Shortcuts, ASCII Dash Hygiene &
 
     // House Title Case & ASCII dash check across new/modified Lane C files
     const touchedUiFiles = [
-      'src/components/commander/shared/CommanderErrorBoundary.jsx',
+      'src/components/commander/shared/CommanderRootErrorBoundary.jsx',
       'src/hooks/useVisibilityPolling.js',
       'pages/_app.js',
       'pages/commander/tournaments/[id]/public.js',
@@ -504,7 +507,7 @@ describe('P8-13 & P8-14: PWA Standard PNG Icons, Shortcuts, ASCII Dash Hygiene &
       'pages/commander/tournaments/[id]/settings.js',
       ...LANE_C_POLLING_PAGES,
     ];
-    for (const rel of ['src/components/commander/shared/CommanderErrorBoundary.jsx', 'src/hooks/useVisibilityPolling.js']) {
+    for (const rel of ['src/components/commander/shared/CommanderRootErrorBoundary.jsx', 'src/hooks/useVisibilityPolling.js']) {
       expect(read(rel)).not.toMatch(/[\u2013\u2014]/);
       expect(read(rel)).not.toContain('window.open(');
     }

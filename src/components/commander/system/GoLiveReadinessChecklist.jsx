@@ -221,7 +221,7 @@ export default function GoLiveReadinessChecklist({ venueId, compact = false }) {
           size="sm"
           disabled={loading}
           onClick={() => loadChecklist()}
-          className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+          className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
         >
           <RefreshCw className={`w-3.5 h-3.5 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
           Re-Check Readiness

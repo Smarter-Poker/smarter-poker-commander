@@ -283,7 +283,7 @@ export default function OutboundWebhooksPanel({ venueId }) {
                   key={ev}
                   selected={selectedEvents.includes(ev)}
                   onClick={() => toggleEventChoice(ev)}
-                  className="min-h-[36px] px-2.5 text-[11px] font-mono"
+                  className="min-h-[44px] px-2.5 text-[11px] font-mono"
                 >
                   {ev}
                 </SatinChip>
@@ -317,7 +317,7 @@ export default function OutboundWebhooksPanel({ venueId }) {
                 variant="secondary"
                 size="sm"
                 onClick={handleCopySecret}
-                className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
               >
                 {copiedSecret ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedSecret ? 'Copied' : 'Copy Secret'}
@@ -393,7 +393,7 @@ export default function OutboundWebhooksPanel({ venueId }) {
                           disabled={busy}
                           data-testid={`replay-webhook-btn-${hook.id}`}
                           onClick={() => handleReplayDeadLetters(hook)}
-                          className="min-h-[40px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                          className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           Replay Failed
@@ -404,7 +404,7 @@ export default function OutboundWebhooksPanel({ venueId }) {
                           disabled={busy}
                           data-testid={`toggle-webhook-btn-${hook.id}`}
                           onClick={() => handleToggleActive(hook)}
-                          className="min-h-[40px] px-3 text-xs font-semibold"
+                          className="min-h-[44px] px-3 text-xs font-semibold"
                         >
                           {hook.is_active ? 'Pause' : 'Enable'}
                         </SatinButton>
@@ -415,7 +415,7 @@ export default function OutboundWebhooksPanel({ venueId }) {
                           data-testid={`delete-webhook-btn-${hook.id}`}
                           onClick={() => handleDeleteWebhook(hook)}
                           aria-label={`Delete ${hook.name || 'Webhook'}`}
-                          className="min-h-[40px] px-2.5 text-xs font-semibold flex items-center gap-1"
+                          className="min-h-[44px] px-2.5 text-xs font-semibold flex items-center gap-1"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           Delete

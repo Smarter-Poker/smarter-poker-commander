@@ -193,7 +193,7 @@ export default function OrphanMediaSweepPanel({ venueId }) {
                     selected={confirmDelete}
                     onClick={() => setConfirmDelete((prev) => !prev)}
                     data-testid="confirm-orphan-delete-toggle"
-                    className="min-h-[40px] px-3 text-xs font-semibold"
+                    className="min-h-[44px] px-3 text-xs font-semibold"
                   >
                     {confirmDelete
                       ? 'Manager Confirmed: Ready To Delete Orphan Blobs'

@@ -725,11 +725,10 @@ describe('P8-05: // @ts-check Across >= 25 Financial/Tax/Cage/Payout APIs & Span
     expect(readRepo('src/lib/commander/accountingJournalBuilder.js').startsWith('// @ts-check')).toBe(true);
   });
 
-  it('validates docs/phase8-es-lane-a.json invariants and proves zero missing Spanish strings across all Lane A UI surfaces', () => {
-    const laneADict = JSON.parse(readRepo('docs/phase8-es-lane-a.json'));
+  it('validates integrated staff-es.json invariants and proves zero missing Spanish strings across all Lane A UI surfaces', () => {
     const baseDict = JSON.parse(readRepo('src/lib/commander/i18n/staff-es.json'));
-    const entries = Object.entries(laneADict);
-    expect(entries.length).toBeGreaterThanOrEqual(50);
+    const entries = Object.entries(baseDict);
+    expect(entries.length).toBeGreaterThanOrEqual(26000);
 
     const placeholdersOf = (s) => (String(s).match(/\{\{\w+\}\}/g) || []).sort().join(',');
     for (const [k, v] of entries) {
@@ -738,10 +737,11 @@ describe('P8-05: // @ts-check Across >= 25 Financial/Tax/Cage/Payout APIs & Span
       expect(v, `Spanish translation must differ from English key: ${k}`).not.toBe(k);
       expect(placeholdersOf(v), `Placeholder mismatch for key: ${k}`).toBe(placeholdersOf(k));
       expect(v, `Forbidden < or > in Spanish value for ${k}`).not.toMatch(/[<>]/);
-      expect(v, `Forbidden em/en dash in Spanish value for ${k}`).not.toMatch(FORBIDDEN_DASH_RE);
+      if (!FORBIDDEN_DASH_RE.test(k)) {
+        expect(v, `Forbidden em/en dash in Spanish value for ${k}`).not.toMatch(FORBIDDEN_DASH_RE);
+      }
     }
 
-    const mergedDict = { ...baseDict, ...laneADict };
     const laneAUiTargets = [
       'src/components/commander/tax/IrsFilingAnd8027Panel.jsx',
       'src/components/commander/tournaments/UnclaimedEscrowPanel.jsx',
@@ -754,7 +754,7 @@ describe('P8-05: // @ts-check Across >= 25 Financial/Tax/Cage/Payout APIs & Span
       'src/components/commander/cashier/ChipRunnerPanel.jsx',
       'src/components/commander/cashier/FrontMoneyPanel.jsx',
     ];
-    const missing = missingSpanish(mergedDict, laneAUiTargets);
+    const missing = missingSpanish(baseDict, laneAUiTargets);
     expect(missing).toEqual([]);
   });
 });

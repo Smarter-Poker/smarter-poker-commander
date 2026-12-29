@@ -7,14 +7,14 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
-import { pageHeaderFor } from './pageHeaders';
+import { hasPageHeader } from './pageHeaderRoutes';
 
 export const PageHelpHostContext = createContext(null);
 
 /** Wraps the whole page so the header and the page's PageHelp can meet. */
 export function PageHelpHost({ children }) {
   const router = useRouter();
-  const header = pageHeaderFor(router && router.pathname);
+  const hasHeader = hasPageHeader(router && router.pathname);
   const [registered, setRegistered] = useState(null);
   const pathname = router && router.pathname;
   // A new page starts with its own help, never the previous page's.
@@ -33,8 +33,8 @@ export function PageHelpHost({ children }) {
     });
   }, []);
   const value = useMemo(
-    () => ({ hasHeader: !!header, registered, register }),
-    [header, registered, register],
+    () => ({ hasHeader, registered, register }),
+    [hasHeader, registered, register],
   );
   return <PageHelpHostContext.Provider value={value}>{children}</PageHelpHostContext.Provider>;
 }
