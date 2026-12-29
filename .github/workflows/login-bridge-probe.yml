@@ -80,6 +80,7 @@ on:
       - 'src/lib/commander/venueTimeZone.js'
       - 'pages/api/reports/daily.js'
       - '.github/workflows/login-bridge-probe.yml'
+      - '.github/scripts/wait-for-commander-production.sh'
 
 permissions:
   contents: read
@@ -97,16 +98,21 @@ jobs:
     concurrency:
       group: login-bridge-probe-http
       cancel-in-progress: false
-    # 10 -> 30 (2026-11-28): the push-only wait below is bounded at 10-25 min
-    # (60 tries x up to 25 s) and is MEANT to run out when Vercel skips the
-    # build (docs/tests/workflow-only merges), then probe what is live. With a
-    # 10-minute job limit the job was cancelled inside the wait instead, so
-    # the probe never ran and the run ended "cancelled" (run 46126200298).
+    # Leave time to probe even when production parity cannot be established.
+    # Test-only pushes can use a healthy ancestor with identical runtime inputs.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 5
         with:
-          fetch-depth: 25
+          # Only pushes need deployment ancestry. Cone mode includes root
+          # manifests and the files directly inside each parent directory.
+          fetch-depth: ${{ github.event_name == 'push' && 25 || 1 }}
+          sparse-checkout-cone-mode: true
+          sparse-checkout: |
+            .github/scripts
+            scripts/ci
+            src/lib/probe
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
@@ -116,21 +122,7 @@ jobs:
         # after the merge that added /api/staff-session/renew, the build was
         # still going, the route 404'd and a false incident was filed. Wait for
         # /api/health to report THIS commit (or a newer commit containing it) instead.
-        run: |
-          want="${GITHUB_SHA:0:8}"
-          for i in $(seq 1 60); do
-            got=$(curl -s --max-time 15 https://commander.smarter.poker/api/health | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
-            if [ "$got" = "$want" ]; then echo "production serves $got"; exit 0; fi
-            if [ -n "$got" ] && [ "$got" != "local" ]; then
-              git fetch --quiet --depth=25 origin main 2>/dev/null || true
-              if git merge-base --is-ancestor "$want" "$got" 2>/dev/null; then
-                echo "production already serves newer commit $got containing $want"
-                exit 0
-              fi
-            fi
-            sleep 10
-          done
-          echo "::warning::production still serves ${got:-?} after 10 min (wanted $want) - probing what is live"
+        run: bash .github/scripts/wait-for-commander-production.sh
       - name: Probe
         id: probe
         continue-on-error: true
@@ -280,8 +272,19 @@ jobs:
     if: always() && needs.probe.outputs.credentials_blocked != 'true'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 5
         with:
-          fetch-depth: 25
+          # Only pushes need deployment ancestry. Cone mode includes root
+          # manifests and the files directly inside each parent directory.
+          fetch-depth: ${{ github.event_name == 'push' && 25 || 1 }}
+          sparse-checkout-cone-mode: true
+          sparse-checkout: |
+            .github/scripts
+            scripts/ci
+            src/lib/probe
+            tests/e2e
+            vendor/commander-shared
+            src/components/commander/shared
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
@@ -291,21 +294,7 @@ jobs:
         run: npx playwright install --with-deps chromium webkit
       - name: Wait for the production deploy to settle (push trigger only)
         if: github.event_name == 'push'
-        run: |
-          want="${GITHUB_SHA:0:8}"
-          for i in $(seq 1 60); do
-            got=$(curl -s --max-time 15 https://commander.smarter.poker/api/health | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
-            if [ "$got" = "$want" ]; then echo "production serves $got"; exit 0; fi
-            if [ -n "$got" ] && [ "$got" != "local" ]; then
-              git fetch --quiet --depth=25 origin main 2>/dev/null || true
-              if git merge-base --is-ancestor "$want" "$got" 2>/dev/null; then
-                echo "production already serves newer commit $got containing $want"
-                exit 0
-              fi
-            fi
-            sleep 10
-          done
-          echo "::warning::production still serves ${got:-?} after 10 min (wanted $want) - probing what is live"
+        run: bash .github/scripts/wait-for-commander-production.sh
       - name: Playwright - tests/e2e/login-bridge.spec.ts against production
         id: bridge
         env:
@@ -404,8 +393,18 @@ jobs:
     if: always() && needs.probe.outputs.credentials_blocked != 'true'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 5
         with:
-          fetch-depth: 25
+          # Only pushes need deployment ancestry. Cone mode includes root
+          # manifests and the files directly inside each parent directory.
+          fetch-depth: ${{ github.event_name == 'push' && 25 || 1 }}
+          sparse-checkout-cone-mode: true
+          sparse-checkout: |
+            .github/scripts
+            scripts/ci
+            src/lib/probe
+            tests/e2e
+            vendor/commander-shared
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
@@ -415,21 +414,7 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Wait for the production deploy to settle (push trigger only)
         if: github.event_name == 'push'
-        run: |
-          want="${GITHUB_SHA:0:8}"
-          for i in $(seq 1 60); do
-            got=$(curl -s --max-time 15 https://commander.smarter.poker/api/health | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
-            if [ "$got" = "$want" ]; then echo "production serves $got"; exit 0; fi
-            if [ -n "$got" ] && [ "$got" != "local" ]; then
-              git fetch --quiet --depth=25 origin main 2>/dev/null || true
-              if git merge-base --is-ancestor "$want" "$got" 2>/dev/null; then
-                echo "production already serves newer commit $got containing $want"
-                exit 0
-              fi
-            fi
-            sleep 10
-          done
-          echo "::warning::production still serves ${got:-?} after 10 min (wanted $want) - probing what is live"
+        run: bash .github/scripts/wait-for-commander-production.sh
       # 2026-11-28: the World Hub player pages (pages/hub/commander/**, read
       # from the hub source checked out here, so a new page is covered on the
       # next run) signed in as the probe at 393px and 1280px, and the venue
@@ -440,6 +425,7 @@ jobs:
       - name: Check out the World Hub player page list
         if: ${{ !cancelled() }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 5
         with:
           repository: Smarter-Poker/Smarter-Poker-World-Hub
           ref: main
