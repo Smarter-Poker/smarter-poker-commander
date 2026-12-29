@@ -497,6 +497,10 @@ describe('P8-13 & P8-14: PWA Standard PNG Icons, Shortcuts, ASCII Dash Hygiene &
     expect(specSrc).toContain("page.goto('/commander/kds')");
     expect(specSrc).toContain("page.goto('/commander/choose-club')");
 
+    const simViewSrc = read('src/components/commander/TrainingSimulatorView.jsx');
+    expect(simViewSrc).toContain('minmax(min(100%,');
+    expect(simViewSrc).not.toContain('minmax(320px,');
+
     // House Title Case & ASCII dash check across new/modified Lane C files
     const touchedUiFiles = [
       'src/components/commander/shared/CommanderRootErrorBoundary.jsx',
