@@ -24,15 +24,15 @@
  *
  * @param {object} supabase  service-role client
  * @param {object} job
- * @param {number} job.venueId
+ * @param {number | string} job.venueId
  * @param {string} [job.tournamentId]
  * @param {string} job.jobType      seat_change | table_break | buyin | rebuy | addon | payout | chip_race | custom
- * @param {Array}  job.receipts     array of card payloads
+ * @param {Array<any>}  job.receipts     array of card payloads
  * @param {string} [job.title]
  * @param {string} [job.source]     which surface triggered it (td_console, table_tablet, auto_break, ...)
- * @param {number} [job.tableNumber]
- * @param {string} [job.createdBy]  staff id
- * @param {object} [job.meta]       extra payload fields
+ * @param {number | null} [job.tableNumber]
+ * @param {string | number | null} [job.createdBy]  staff id
+ * @param {Record<string, any>} [job.meta]       extra payload fields
  */
 export async function enqueuePrintJob(supabase, job) {
   try {

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Proactive Encrypted Form W-9 Taxpayer ID Attestation Endpoint (P7-14)
  * POST /api/commander/tax/w9-tin

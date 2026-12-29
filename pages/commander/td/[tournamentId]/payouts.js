@@ -37,6 +37,10 @@ const IcmChopButton = dynamic(
     () => import('../../../../src/components/commander/tournaments/IcmChopModal').then((m) => m.IcmChopButton),
     { ssr: false }
 );
+const UnclaimedEscrowPanel = dynamic(
+    () => import('../../../../src/components/commander/tournaments/UnclaimedEscrowPanel'),
+    { ssr: false }
+);
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
@@ -1084,6 +1088,17 @@ export default function TDPayouts() {
                         setToast={setToast}
                         onRefresh={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
                     />
+
+                    {/* Unclaimed Prize Escrow Closeout Gate & Disbursement */}
+                    {tournamentId && (
+                        <UnclaimedEscrowPanel
+                            venueId={tournamentInfo?.venue_id || getVenueId()}
+                            tournamentId={tournamentId}
+                            tournamentName={tournamentInfo?.name || ''}
+                            onRefresh={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
+                            onToast={setToast}
+                        />
+                    )}
 
                     {/* IRS W-2G & Annual Win/Loss Tax Packet Export */}
                     <div className="bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex flex-wrap items-center justify-between gap-3">

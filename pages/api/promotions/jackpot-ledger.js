@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Promotional Drop & Jackpot Pool Ledger API
  * GET  /api/commander/promotions/jackpot-ledger?venue_id=...

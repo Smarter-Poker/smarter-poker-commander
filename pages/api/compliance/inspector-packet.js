@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Statutory Jurisdiction Zero-Rake & Charity Cap Inspector Compliance Packet API (#12)
  * GET /api/commander/compliance/inspector-packet?venue_id=...&start_date=YYYY-MM-DD&end_date=YYYY-MM-DD&format=json|csv
@@ -21,7 +22,9 @@ import {
   decodeKeysetCursor,
   paginateWithKeysetCursor,
 } from '../../../src/lib/commander/keysetCursorPagination';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -109,6 +112,12 @@ export default async function handler(req, res) {
 
     const startRange = businessDayRange(startKey, timeZone, rolloverHour);
     const endRange = businessDayRange(endKey, timeZone, rolloverHour);
+    if (!startRange || !endRange) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_DATE_RANGE', message: 'Could Not Resolve Business Date Window' },
+      });
+    }
 
     const rawCursor = req.query?.cursor !== undefined ? String(req.query.cursor).trim() : '';
     const decodedCursor = rawCursor ? decodeKeysetCursor(rawCursor) : null;
@@ -146,39 +155,51 @@ export default async function handler(req, res) {
       }
     }
 
-    const [venueRes, settingsRes, gameTypesRes, activeGamesRes, tournamentsRes, cashTxRes] = await Promise.all([
+    const [venueRes, settingsRes, gameTypesPages, activeGamesPages, tournamentsPages, cashTxPages] = await Promise.all([
       sb.from('poker_venues').select('id, name, city, state').eq('id', rawVenueId).maybeSingle(),
       sb.from('commander_venue_settings').select('venue_id, texas_compliance_mode, charity_max_buyin').eq('venue_id', rawVenueId).maybeSingle(),
-      sb.from('commander_game_types').select('id, name, short_code, stakes, rake_type, rake_percent, rake_cap, time_rate, is_active').eq('venue_id', rawVenueId).eq('is_active', true).limit(200),
-      sb.from('commander_games').select('id, game_type, stakes, status, settings').eq('venue_id', rawVenueId).in('status', ['waiting', 'running']).limit(200),
-      sb.from('commander_tournaments').select('id, name, status, buyin_amount, buyin_fee, rebuy_amount, addon_amount, guaranteed_pool, actual_prizepool, current_entries, scheduled_start').eq('venue_id', rawVenueId).neq('status', 'cancelled').gte('scheduled_start', startRange.start).lt('scheduled_start', endRange.end).limit(200),
-      sb.from('commander_cash_transactions').select('id, type, amount, payment_method, voided_at, notes, created_at').eq('venue_id', rawVenueId).gte('created_at', startRange.start).lt('created_at', endRange.end).limit(1000),
+      readAllPages(() =>
+        sb.from('commander_game_types').select('id, name, short_code, stakes, rake_type, rake_percent, rake_cap, time_rate, is_active').eq('venue_id', rawVenueId).eq('is_active', true)
+      ),
+      readAllPages(() =>
+        sb.from('commander_games').select('id, game_type, stakes, status, settings').eq('venue_id', rawVenueId).in('status', ['waiting', 'running'])
+      ),
+      readAllPages(() =>
+        sb.from('commander_tournaments').select('id, name, status, buyin_amount, buyin_fee, rebuy_amount, addon_amount, guaranteed_pool, actual_prizepool, current_entries, scheduled_start').eq('venue_id', rawVenueId).neq('status', 'cancelled').gte('scheduled_start', startRange.start).lt('scheduled_start', endRange.end)
+      ),
+      readAllPages(() =>
+        sb.from('commander_cash_transactions').select('id, type, amount, payment_method, voided_at, notes, created_at').eq('venue_id', rawVenueId).gte('created_at', startRange.start).lt('created_at', endRange.end)
+      ),
     ]);
 
     if (venueRes.error) throw venueRes.error;
 
-    const tournaments = Array.isArray(tournamentsRes.data) ? tournamentsRes.data : [];
+    const tournaments = Array.isArray(tournamentsPages?.rows) ? tournamentsPages.rows : [];
+    /** @type {Array<Record<string, any>>} */
     let tournamentEntries = [];
     if (tournaments.length > 0) {
       const tIds = tournaments.map((t) => t.id).filter(Boolean);
-      if (tIds.length > 0) {
-        const entriesRes = await sb
-          .from('commander_tournament_entries')
-          .select('id, tournament_id, status, rebuy_count, rebuy_fees, addon_taken')
-          .in('tournament_id', tIds)
-          .limit(1000);
-        if (!entriesRes.error && Array.isArray(entriesRes.data)) {
-          tournamentEntries = entriesRes.data;
+      for (let i = 0; i < tIds.length; i += 200) {
+        const idChunk = tIds.slice(i, i + 200);
+        const entriesPages = await readAllPages(() =>
+          sb
+            .from('commander_tournament_entries')
+            .select('id, tournament_id, status, rebuy_count, rebuy_fees, addon_taken')
+            .in('tournament_id', idChunk)
+        ).catch(() => ({ rows: [], truncated: false, pages: 0 }));
+        if (Array.isArray(entriesPages.rows)) {
+          tournamentEntries.push(...entriesPages.rows);
         }
       }
     }
 
-    const rawCashRows = Array.isArray(cashTxRes.data) ? cashTxRes.data : [];
+    const rawCashRows = Array.isArray(cashTxPages?.rows) ? cashTxPages.rows : [];
+    /** @type {Record<string, any>} */
     const packet = buildStatutoryInspectorPacket({
       venue: venueRes.data || { id: rawVenueId, name: 'Club Commander Poker Room', state: 'TX' },
       settings: settingsRes.data || { venue_id: rawVenueId, texas_compliance_mode: false, charity_max_buyin: null },
-      gameTypes: gameTypesRes.data || [],
-      activeGames: activeGamesRes.data || [],
+      gameTypes: gameTypesPages?.rows || [],
+      activeGames: activeGamesPages?.rows || [],
       tournaments,
       tournamentEntries,
       cashTransactions: rawCashRows,
@@ -186,11 +207,11 @@ export default async function handler(req, res) {
       endDate: endKey,
     });
 
-    const cashTransactionsPage = paginateWithKeysetCursor(rawCashRows, pageLimit, {
+    const cashTransactionsPage = paginateWithKeysetCursor(/** @type {any} */ (rawCashRows), pageLimit, {
       cursor: decodedCursor,
     });
 
-    packet.truncated = sqlFinancialRollup ? false : rawCashRows.length >= 1000;
+    packet.truncated = sqlFinancialRollup ? false : Boolean(cashTxPages?.truncated);
     packet.rollup_source = sqlFinancialRollup ? 'sql_rpc' : 'js_fallback';
     packet.sql_financial_rollup = sqlFinancialRollup
       ? {

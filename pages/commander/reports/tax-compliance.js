@@ -51,6 +51,10 @@ const Promo1099MiscPanel = dynamic(
   () => import('../../../src/components/commander/tax/Promo1099MiscPanel'),
   { ssr: false }
 );
+const IrsFilingAnd8027Panel = dynamic(
+  () => import('../../../src/components/commander/tax/IrsFilingAnd8027Panel'),
+  { ssr: false }
+);
 
 const EVENT_TYPE_OPTIONS = [
   { value: 'tournament_win', label: 'Tournament Win' },
@@ -1394,6 +1398,13 @@ export default function TaxCompliance() {
             payerName={payerName}
             payerEin={payerEin}
             search={search}
+            onToast={setToast}
+          />
+
+          <IrsFilingAnd8027Panel
+            venueId={staff?.venue_id}
+            year={year || currentYear}
+            payerEin={payerEin}
             onToast={setToast}
           />
 

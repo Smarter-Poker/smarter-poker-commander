@@ -499,6 +499,7 @@ export function finalizeIssuedMarkerRecord({
 
 export function buildNewMarkerObject({
   venue_id,
+  member_id = null,
   memberIdField,
   memberLinkField,
   playerName,
@@ -518,7 +519,7 @@ export function buildNewMarkerObject({
     id: crypto.randomUUID(),
     marker_number: buildMarkerNumber(),
     venue_id,
-    member_id: memberIdField,
+    member_id: memberIdField ?? member_id,
     member_link: memberLinkField,
     player_name: playerName,
     member_limit_usd: evaluation.memberLimitUsd,

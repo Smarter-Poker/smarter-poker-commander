@@ -38,9 +38,10 @@ export function formatSafeLockerNumber(numOrLabel) {
 
 /**
  * Generate a contiguous bank of physical lockers (e.g. `Box #1` through `Box #50`, capped at 200).
+ * @param {Record<string, any>} [opts]
  */
 export function buildProvisionedLockerBank({
-  venueId,
+  venueId = null,
   startNumber = 1,
   count = 25,
   tierSize = 'standard',
@@ -73,8 +74,10 @@ export function buildProvisionedLockerBank({
 
 /**
  * Evaluate >90-day inactivity dormancy and billing delinquency on a locker row.
+ * @param {any} locker
+ * @param {Record<string, any>} [opts]
  */
-export function evaluateSafeLockerDormancy(locker, { now = new Date(), timeZone } = {}) {
+export function evaluateSafeLockerDormancy(locker, { now = new Date(), timeZone = undefined } = {}) {
   if (!locker || typeof locker !== 'object') {
     return { is_dormant: false, days_since_access: 0, is_billing_due: false };
   }
@@ -108,10 +111,11 @@ export function evaluateSafeLockerDormancy(locker, { now = new Date(), timeZone 
  *  - Requires EITHER:
  *      (a) Two distinct staff members (`staffId !== witnessStaffId`), OR
  *      (b) Verified patron QR scan + active non-expired government ID (`patronQrVerified && patronIdActive`).
+ * @param {Record<string, any>} [opts]
  */
 export function validateDualKeyLockerAccess({
-  locker,
-  staffId,
+  locker = null,
+  staffId = null,
   witnessStaffId = null,
   patronVerifiedMethod = 'qr_and_id',
   patronQrVerified = false,
@@ -176,8 +180,10 @@ export function validateDualKeyLockerAccess({
 
 /**
  * Advance a locker's `next_billing_date` by 30 calendar days from current cycle (or today).
+ * @param {string | null} [currentBillingDate]
+ * @param {Record<string, any>} [opts]
  */
-export function computeNextLockerBillingDate(currentBillingDate = null, { now = new Date(), timeZone } = {}) {
+export function computeNextLockerBillingDate(currentBillingDate = null, { now = new Date(), timeZone = undefined } = {}) {
   const todayKey = businessDateKey(now, timeZone);
   const baseKey = isDateKey(currentBillingDate) && currentBillingDate >= todayKey
     ? currentBillingDate

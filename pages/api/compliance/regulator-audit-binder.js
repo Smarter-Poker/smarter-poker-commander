@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 1-Click State Gaming / Charity Poker Regulator Inspection Binder API (P3-30)
  * GET /api/commander/compliance/regulator-audit-binder?venue_id=...&from=YYYY-MM-DD&to=YYYY-MM-DD
@@ -36,9 +37,11 @@ import {
 } from '../../../src/lib/commander/auditWitness';
 import { evaluateMemberExclusionRecord } from '../../../src/lib/commander/selfExclusionGuard';
 import { tournamentMoney } from '../../../src/lib/commander/tournamentMoney';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 export const REGULATOR_BINDER_SCHEMA = 'commander.regulator_audit_binder.v1';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -77,7 +80,7 @@ function canonicalize(value) {
 export function signRegulatorAuditBinder(coreBinder, signingSecret) {
   const secret = typeof signingSecret === 'string' ? signingSecret.trim() : '';
   if (!secret) {
-    const err = new Error('Regulator Audit Binder Signing Secret Is Unavailable');
+    const err = /** @type {Error & { code?: string }} */ (new Error('Regulator Audit Binder Signing Secret Is Unavailable'));
     err.code = 'SIGNING_SECRET_UNAVAILABLE';
     throw err;
   }
@@ -186,21 +189,21 @@ export default async function handler(req, res) {
     const startIso = fromBounds.start;
     const endIso = toBounds.end;
 
-    // Fetch strictly PII-free / TIN-free / narrative-free columns across all domains
+    // Fetch strictly PII-free / TIN-free / narrative-free columns across all domains via readAllPages
     const [
       venueRes,
       settingsRes,
-      dayClosesRes,
+      dayClosesPages,
       anchorsOut,
-      gameTypesRes,
-      activeGamesRes,
-      selfExclusionsRes,
-      excludedMembersRes,
-      rgAuditRes,
-      taxEventsRes,
-      ctrFilingsRes,
-      sarCasesRes,
-      tournamentsRes,
+      gameTypesPages,
+      activeGamesPages,
+      selfExclusionsPages,
+      excludedMembersPages,
+      rgAuditPages,
+      taxEventsPages,
+      ctrFilingsPages,
+      sarCasesPages,
+      tournamentsPages,
     ] = await Promise.all([
       sb
         .from('poker_venues')
@@ -212,82 +215,89 @@ export default async function handler(req, res) {
         .select('venue_id, jurisdiction_preset, texas_compliance_mode, charity_max_buyin, time_billing_rate, hard_stop_enabled, hard_stop_time')
         .eq('venue_id', venueId)
         .maybeSingle(),
-      sb
-        .from('commander_day_closes')
-        .select('id, venue_id, close_date, closed_by, totals, created_at')
-        .eq('venue_id', venueId)
-        .gte('close_date', fromKey)
-        .lte('close_date', toKey)
-        .order('close_date', { ascending: true })
-        .limit(400),
+      readAllPages(() =>
+        sb
+          .from('commander_day_closes')
+          .select('id, venue_id, close_date, closed_by, totals, created_at')
+          .eq('venue_id', venueId)
+          .gte('close_date', fromKey)
+          .lte('close_date', toKey)
+      ),
       readVenueAuditAnchors(sb, venueId, { startDate: fromKey, endDate: toKey })
         .catch(() => ({ rows: [], truncated: false })),
-      sb
-        .from('commander_game_types')
-        .select('id, name, stakes, rake_type, rake_percent, rake_cap, time_rate, is_active')
-        .eq('venue_id', venueId)
-        .eq('is_active', true)
-        .limit(200),
-      sb
-        .from('commander_games')
-        .select('id, game_type, stakes, status, settings')
-        .eq('venue_id', venueId)
-        .in('status', ['waiting', 'running'])
-        .limit(200),
-      sb
-        .from('commander_self_exclusions')
-        .select('id, exclusion_type, exclusion_status, scope, duration_days, expires_at, lifted_at, created_at')
-        .eq('venue_id', venueId)
-        .is('lifted_at', null)
-        .limit(500),
-      sb
-        .from('commander_members')
-        .select('id, membership_status')
-        .eq('venue_id', venueId)
-        .in('membership_status', ['self_excluded', 'banned', 'suspended'])
-        .limit(500),
-      sb
-        .from('commander_audit_logs')
-        .select('id, action, action_category, status, created_at')
-        .eq('venue_id', venueId)
-        .gte('created_at', startIso)
-        .lt('created_at', endIso)
-        .ilike('action', '%exclusion%')
-        .limit(500),
-      sb
-        .from('commander_tax_events')
-        .select('id, event_date, event_type, gross_amount, buy_in, net_amount, withholding_required, withholding_amount, w2g_generated')
-        .eq('venue_id', venueId)
-        .gte('event_date', fromKey)
-        .lte('event_date', toKey)
-        .limit(1000),
-      sb
-        .from('commander_ctr_filings')
-        .select('id, business_date, due_date, filed_at, total_cash_in, total_cash_out')
-        .eq('venue_id', venueId)
-        .gte('business_date', fromKey)
-        .lte('business_date', toKey)
-        .limit(1000),
-      sb
-        .from('commander_fincen_sar_cases')
-        .select('id, status, detected_at, filed_at')
-        .eq('venue_id', venueId)
-        .gte('detected_at', startIso)
-        .lt('detected_at', endIso)
-        .limit(500),
-      sb
-        .from('commander_tournaments')
-        .select('id, name, status, buyin_amount, buyin_fee, rebuy_amount, addon_amount, bounty_amount, is_pko, pko_starting_bounty, guaranteed_pool, actual_prizepool, final_payouts, current_entries, scheduled_start, ended_at')
-        .eq('venue_id', venueId)
-        .eq('status', 'completed')
-        .gte('scheduled_start', startIso)
-        .lt('scheduled_start', endIso)
-        .order('scheduled_start', { ascending: false })
-        .limit(500),
+      readAllPages(() =>
+        sb
+          .from('commander_game_types')
+          .select('id, name, stakes, rake_type, rake_percent, rake_cap, time_rate, is_active')
+          .eq('venue_id', venueId)
+          .eq('is_active', true)
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_games')
+          .select('id, game_type, stakes, status, settings')
+          .eq('venue_id', venueId)
+          .in('status', ['waiting', 'running'])
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_self_exclusions')
+          .select('id, exclusion_type, exclusion_status, scope, duration_days, expires_at, lifted_at, created_at')
+          .eq('venue_id', venueId)
+          .is('lifted_at', null)
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_members')
+          .select('id, membership_status')
+          .eq('venue_id', venueId)
+          .in('membership_status', ['self_excluded', 'banned', 'suspended'])
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_audit_logs')
+          .select('id, action, action_category, status, created_at')
+          .eq('venue_id', venueId)
+          .gte('created_at', startIso)
+          .lt('created_at', endIso)
+          .ilike('action', '%exclusion%')
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_tax_events')
+          .select('id, event_date, event_type, gross_amount, buy_in, net_amount, withholding_required, withholding_amount, w2g_generated')
+          .eq('venue_id', venueId)
+          .gte('event_date', fromKey)
+          .lte('event_date', toKey)
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_ctr_filings')
+          .select('id, business_date, due_date, filed_at, total_cash_in, total_cash_out')
+          .eq('venue_id', venueId)
+          .gte('business_date', fromKey)
+          .lte('business_date', toKey)
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_fincen_sar_cases')
+          .select('id, status, detected_at, filed_at')
+          .eq('venue_id', venueId)
+          .gte('detected_at', startIso)
+          .lt('detected_at', endIso)
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_tournaments')
+          .select('id, name, status, buyin_amount, buyin_fee, rebuy_amount, addon_amount, bounty_amount, is_pko, pko_starting_bounty, guaranteed_pool, actual_prizepool, final_payouts, current_entries, scheduled_start, ended_at')
+          .eq('venue_id', venueId)
+          .eq('status', 'completed')
+          .gte('scheduled_start', startIso)
+          .lt('scheduled_start', endIso)
+      ),
     ]);
 
     if (venueRes.error) throw venueRes.error;
-    if (dayClosesRes.error) throw dayClosesRes.error;
 
     // 1. Close-Day Seals & Shift Reconciliation Summaries
     const anchorByDate = new Map(
@@ -296,7 +306,7 @@ export default async function handler(req, res) {
         .map((a) => [String(a.anchor_date).slice(0, 10), a]),
     );
 
-    const closeRows = Array.isArray(dayClosesRes.data) ? dayClosesRes.data : [];
+    const closeRows = sortRows([...(dayClosesPages?.rows || [])], [['close_date', 'asc']]);
     const dailySeals = closeRows.map((c) => {
       const totals = c?.totals && typeof c.totals === 'object' ? c.totals : {};
       const dateKey = String(c.close_date || '').slice(0, 10);
@@ -341,8 +351,8 @@ export default async function handler(req, res) {
       time_billing_rate: null,
     };
     const presetName = resolveJurisdictionPresetLabel(settingsRow);
-    const gameTypes = Array.isArray(gameTypesRes?.data) ? gameTypesRes.data : [];
-    const activeGames = Array.isArray(activeGamesRes?.data) ? activeGamesRes.data : [];
+    const gameTypes = Array.isArray(gameTypesPages?.rows) ? gameTypesPages.rows : [];
+    const activeGames = Array.isArray(activeGamesPages?.rows) ? activeGamesPages.rows : [];
     const jurisdictionViolations = [];
 
     for (const gt of gameTypes) {
@@ -351,7 +361,7 @@ export default async function handler(req, res) {
         jurisdictionViolations.push({
           entity_type: 'game_type',
           entity_id: gt.id,
-          code: verdict.code,
+          code: 'code' in verdict ? verdict.code : 'VIOLATION',
         });
       }
     }
@@ -361,7 +371,7 @@ export default async function handler(req, res) {
         jurisdictionViolations.push({
           entity_type: 'cash_game',
           entity_id: g.id,
-          code: verdict.code,
+          code: 'code' in verdict ? verdict.code : 'VIOLATION',
         });
       }
     }
@@ -382,11 +392,11 @@ export default async function handler(req, res) {
 
     // 3. Responsible Gaming Proof (Zero Patron PII)
     const nowMs = Date.now();
-    const openExclusions = (Array.isArray(selfExclusionsRes?.data) ? selfExclusionsRes.data : []).filter(
+    const openExclusions = (Array.isArray(selfExclusionsPages?.rows) ? selfExclusionsPages.rows : []).filter(
       (row) => evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded,
     );
-    const restrictedMemberCount = Array.isArray(excludedMembersRes?.data) ? excludedMembersRes.data.length : 0;
-    const rgAuditRows = Array.isArray(rgAuditRes?.data) ? rgAuditRes.data : [];
+    const restrictedMemberCount = Array.isArray(excludedMembersPages?.rows) ? excludedMembersPages.rows.length : 0;
+    const rgAuditRows = Array.isArray(rgAuditPages?.rows) ? rgAuditPages.rows : [];
 
     const responsibleGamingProof = {
       active_self_exclusion_roster_count: openExclusions.length,
@@ -399,9 +409,9 @@ export default async function handler(req, res) {
     };
 
     // 4. Anonymized Statutory Tax & AML Summary (Zero Raw TINs, SSNs, Or SAR Narratives)
-    const taxRows = Array.isArray(taxEventsRes?.data) ? taxEventsRes.data : [];
-    const ctrRows = Array.isArray(ctrFilingsRes?.data) ? ctrFilingsRes.data : [];
-    const sarRows = Array.isArray(sarCasesRes?.data) ? sarCasesRes.data : [];
+    const taxRows = Array.isArray(taxEventsPages?.rows) ? taxEventsPages.rows : [];
+    const ctrRows = Array.isArray(ctrFilingsPages?.rows) ? ctrFilingsPages.rows : [];
+    const sarRows = Array.isArray(sarCasesPages?.rows) ? sarCasesPages.rows : [];
 
     const statutoryTaxAndAmlSummary = {
       w2g_event_count: taxRows.length,
@@ -438,18 +448,21 @@ export default async function handler(req, res) {
     };
 
     // 5. Tournament Prize Conservation
-    const completedTournaments = Array.isArray(tournamentsRes?.data) ? tournamentsRes.data : [];
+    const completedTournaments = sortRows([...(tournamentsPages?.rows || [])], [['scheduled_start', 'desc']]);
+    /** @type {Array<Record<string, any>>} */
     let tournamentEntries = [];
     if (completedTournaments.length > 0) {
       const tIds = completedTournaments.map((t) => t.id).filter(Boolean);
-      if (tIds.length > 0) {
-        const entriesRes = await sb
-          .from('commander_tournament_entries')
-          .select('id, tournament_id, status, rebuy_count, rebuy_fees, addon_taken, payout_amount, bounty_winnings')
-          .in('tournament_id', tIds)
-          .limit(1000);
-        if (!entriesRes.error && Array.isArray(entriesRes.data)) {
-          tournamentEntries = entriesRes.data;
+      for (let i = 0; i < tIds.length; i += 200) {
+        const idChunk = tIds.slice(i, i + 200);
+        const entriesPages = await readAllPages(() =>
+          sb
+            .from('commander_tournament_entries')
+            .select('id, tournament_id, status, rebuy_count, rebuy_fees, addon_taken, payout_amount, bounty_winnings')
+            .in('tournament_id', idChunk)
+        ).catch(() => ({ rows: [], truncated: false, pages: 0 }));
+        if (Array.isArray(entriesPages.rows)) {
+          tournamentEntries.push(...entriesPages.rows);
         }
       }
     }

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 1-Click IRS W-2G Pending-TIN & Filing Batch Export Queue API
  *

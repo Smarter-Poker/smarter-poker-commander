@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Blind Dual-Cashier Shift-Handoff Drawer Count & Variance Attestation API (P4-12)
  * GET  /api/commander/cashier/blind-shift-count?venue_id=...

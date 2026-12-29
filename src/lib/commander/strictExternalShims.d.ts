@@ -66,3 +66,27 @@ declare module '@smarter-poker/commander-shared/lib/commander/businessDate' {
   export function toDateTimeLocalValue(value: unknown): string;
   export function reportRangeStartISO(range: string, timeZone?: string, now?: Date, rolloverHour?: number): string | null;
 }
+
+declare module '@smarter-poker/commander-shared/lib/commander/venueRealtimePulse' {
+  export const VENUE_PULSE_TOPIC_PREFIX: string;
+  export const VENUE_PULSE_EVENT: string;
+  export function buildVenuePulseTopic(venueId: unknown): string;
+  export function normalizePulsePayload(payload?: unknown): Record<string, unknown>;
+  export function emitServerVenuePulse(venueId: unknown, payload?: unknown, options?: Record<string, unknown>): Promise<boolean>;
+  export function emitServerVenuePulses(venueIds: unknown[], payload?: unknown, options?: Record<string, unknown>): Promise<number>;
+  export function fireServerVenuePulse(venueId: unknown, payload?: unknown, options?: Record<string, unknown>): void;
+}
+
+declare module '@smarter-poker/commander-shared/lib/commander/audit.js' {
+  export const AuditActions: Record<string, any>;
+  export function calculateChanges(oldData: unknown, newData: unknown): Record<string, any> | null;
+  export function logAudit(params?: Record<string, any>): Promise<any>;
+  export function logAction(auditAction: unknown, params?: Record<string, any>): Promise<any>;
+}
+
+declare module '@smarter-poker/commander-shared/lib/commander/audit' {
+  export const AuditActions: Record<string, any>;
+  export function calculateChanges(oldData: unknown, newData: unknown): Record<string, any> | null;
+  export function logAudit(params?: Record<string, any>): Promise<any>;
+  export function logAction(auditAction: unknown, params?: Record<string, any>): Promise<any>;
+}

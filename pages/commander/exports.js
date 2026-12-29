@@ -189,6 +189,7 @@ export default function ExportsHub() {
   const [downloadingExportId, setDownloadingExportId] = useState(null);
   const [downloadingTournamentKey, setDownloadingTournamentKey] = useState(null);
   const [exportingAccounting, setExportingAccounting] = useState(null);
+  const [downloadingServerGlFormat, setDownloadingServerGlFormat] = useState('');
   const [downloadingSnapshot, setDownloadingSnapshot] = useState(false);
   const [downloadingLeagueAudit, setDownloadingLeagueAudit] = useState(null);
   const [downloadingRegulatorBinder, setDownloadingRegulatorBinder] = useState(false);
@@ -643,6 +644,42 @@ export default function ExportsHub() {
       });
     } finally {
       setExportingAccounting(null);
+    }
+  };
+
+  const handleDownloadServerAccountingJournal = async (glFormat) => {
+    if (!venueId || downloadingServerGlFormat) return;
+    const safeFmt = glFormat === 'xero_csv' ? 'xero_csv' : 'quickbooks_csv';
+    setDownloadingServerGlFormat(safeFmt);
+    try {
+      const dateSlug = businessToday || businessDateKey(new Date(), venueTimeZone);
+      const qs = new URLSearchParams({
+        venue_id: String(venueId),
+        date: String(dateSlug),
+        format: safeFmt,
+      });
+      const res = await commanderFetch(`/api/commander/exports/accounting-journal?${qs.toString()}`);
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setMessage({
+          type: 'error',
+          text: extractErrorMsg(errJson, `Export Failed (${res.status})`),
+        });
+        return;
+      }
+      const csvText = await res.text();
+      const filename = safeFmt === 'xero_csv'
+        ? `commander-xero-gl-${venueId}-${dateSlug}.csv`
+        : `commander-quickbooks-gl-${venueId}-${dateSlug}.csv`;
+      triggerTextDownload(filename, csvText, 'text/csv;charset=utf-8;');
+      setMessage({
+        type: 'success',
+        text: safeFmt === 'xero_csv' ? 'Xero GL CSV Downloaded' : 'QuickBooks GL CSV Downloaded',
+      });
+    } catch {
+      setMessage({ type: 'error', text: 'Network Error Exporting Accounting Journal CSV' });
+    } finally {
+      setDownloadingServerGlFormat('');
     }
   };
 
@@ -1115,6 +1152,39 @@ export default function ExportsHub() {
                 </button>
               </div>
               <div className={styles.rows} data-testid="league-audit-export-card">
+                <div className={styles.row} data-testid="server-gl-journal-export-card">
+                  <ExportArt art="reports-revenue" small />
+                  <div className="min-w-0">
+                    <p className={styles.rowName}>Audited Double-Entry General Ledger Journal</p>
+                    <p className={styles.rowMeta}>
+                      Server-Verified Cage Cash, Chip Liability, Time Revenue, Promotions, Escrow &amp; Toke Pool (CSV)
+                    </p>
+                  </div>
+                  <div className={styles.rowActions}>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() => handleDownloadServerAccountingJournal('quickbooks_csv')}
+                      disabled={Boolean(downloadingServerGlFormat)}
+                      data-testid="exports-quickbooks-gl-csv-btn"
+                      className="min-h-[44px] px-4 text-sm font-semibold flex items-center gap-1.5"
+                    >
+                      {downloadingServerGlFormat === 'quickbooks_csv' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                      QuickBooks GL CSV
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => handleDownloadServerAccountingJournal('xero_csv')}
+                      disabled={Boolean(downloadingServerGlFormat)}
+                      data-testid="exports-xero-gl-csv-btn"
+                      className="min-h-[44px] px-4 text-sm font-semibold flex items-center gap-1.5"
+                    >
+                      {downloadingServerGlFormat === 'xero_csv' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                      Xero GL CSV
+                    </SatinButton>
+                  </div>
+                </div>
                 <div className={styles.row}>
                   <ExportArt art="tournaments" small />
                   <div className="min-w-0">

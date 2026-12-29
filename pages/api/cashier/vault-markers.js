@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Cage Vault Chip Inventory, Drop-Box Reconciliation & VIP Player Marker API
  * GET  /api/commander/cashier/vault-markers?venue_id=...
@@ -503,6 +504,7 @@ export default async function handler(req, res) {
     const cleanNote = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
     const managerPinInput = body.manager_pin ?? body.co_sign_pin ?? '';
 
+    /** @type {Record<string, any>} */
     let nextVaultState = { ...currentVaultState };
     let nextDrops = [...currentDrops];
     let nextMarkers = [...currentMarkers];

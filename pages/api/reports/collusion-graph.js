@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Co-Seating Collusion & Bum-Hunt Graph Analytics API (P2-13 & P2-14)
  * GET /api/commander/reports/collusion-graph?venue_id=X&days=30
@@ -20,7 +21,9 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { buildNvrClipJumpUrl } from '../../../src/lib/commander/nvrDeepLink';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -264,31 +267,34 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Collusion Graph Report')) return;
 
-    const rawDays = parseInt(req.query?.days, 10);
+    const rawDays = parseInt(String(req.query?.days ?? ''), 10);
     const days = Number.isFinite(rawDays) ? Math.min(90, Math.max(7, rawDays)) : 30;
     const sinceIso = new Date(Date.now() - days * 86_400_000).toISOString();
 
     const supabase = getSupabase();
-    const [tableSessRes, playerSessRes, wlChangesRes, settingsRes] = await Promise.all([
-      supabase
-        .from('commander_table_sessions')
-        .select('id, venue_id, member_id, player_name, table_number, seat_number, started_at, ended_at, status')
-        .eq('venue_id', venueId)
-        .gte('started_at', sinceIso)
-        .limit(1000),
-      supabase
-        .from('commander_player_sessions')
-        .select('id, venue_id, player_id, player_name, check_in_at, check_out_at, total_time_minutes')
-        .eq('venue_id', venueId)
-        .gte('check_in_at', sinceIso)
-        .limit(1000),
-      supabase
-        .from('commander_waitlist')
-        .select('id, venue_id, player_id, player_name, signup_method, notes, created_at, seated_at')
-        .eq('venue_id', venueId)
-        .ilike('notes', '%table%change%')
-        .gte('created_at', sinceIso)
-        .limit(500),
+    const [tableSessPages, playerSessPages, wlChangesPages, settingsRes] = await Promise.all([
+      readAllPages(() =>
+        supabase
+          .from('commander_table_sessions')
+          .select('id, venue_id, member_id, player_name, table_number, seat_number, started_at, ended_at, status')
+          .eq('venue_id', venueId)
+          .gte('started_at', sinceIso)
+      ),
+      readAllPages(() =>
+        supabase
+          .from('commander_player_sessions')
+          .select('id, venue_id, player_id, player_name, check_in_at, check_out_at, total_time_minutes')
+          .eq('venue_id', venueId)
+          .gte('check_in_at', sinceIso)
+      ),
+      readAllPages(() =>
+        supabase
+          .from('commander_waitlist')
+          .select('id, venue_id, player_id, player_name, signup_method, notes, created_at, seated_at')
+          .eq('venue_id', venueId)
+          .ilike('notes', '%table%change%')
+          .gte('created_at', sinceIso)
+      ),
       supabase
         .from('commander_venue_settings')
         .select('nvr_camera_map, desk_customization')
@@ -296,9 +302,6 @@ export default async function handler(req, res) {
         .maybeSingle(),
     ]);
 
-    if (tableSessRes.error) throw tableSessRes.error;
-    if (playerSessRes.error) throw playerSessRes.error;
-    if (wlChangesRes.error) throw wlChangesRes.error;
     if (settingsRes.error) throw settingsRes.error;
 
     const tcQueue = Array.isArray(settingsRes.data?.desk_customization?.tc_config?.table_changes)
@@ -307,9 +310,9 @@ export default async function handler(req, res) {
     const nvrCameraMap = settingsRes.data?.nvr_camera_map || {};
 
     const analysis = analyzeCoSeatingCollusionGraph({
-      tableSessions: tableSessRes.data || [],
-      playerSessions: playerSessRes.data || [],
-      tableChanges: [...(wlChangesRes.data || []), ...tcQueue],
+      tableSessions: tableSessPages.rows || [],
+      playerSessions: playerSessPages.rows || [],
+      tableChanges: [...(wlChangesPages.rows || []), ...tcQueue],
       nvrCameraMap,
     });
 

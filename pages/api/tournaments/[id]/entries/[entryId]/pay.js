@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Mark A Tournament Payout Paid (And Void A Mis-Click)
  * POST /api/commander/tournaments/[id]/entries/[entryId]/pay
@@ -218,18 +219,19 @@ export default async function handler(req, res) {
     const action = String(req.body?.action || 'pay').toLowerCase();
     const ticket = action === 'ticket_pay';
     const loaded = await loadContext(tournamentId, entryId, staff, ticket ? 'pay' : action);
-    if (loaded.error) {
-      return res.status(loaded.status).json({ success: false, error: loaded.error });
+    if (loaded.error || !loaded.tournament || !loaded.entry) {
+      return res.status(loaded.status || 404).json({ success: false, error: loaded.error });
     }
+    const ctx = { tournament: loaded.tournament, entry: loaded.entry };
 
     if (action === 'ticket_status') {
-      const { rows, error } = await loadPayRows(loaded.tournament.id, loaded.entry.id);
+      const { rows, error } = await loadPayRows(ctx.tournament.id, ctx.entry.id);
       if (error) return res.status(503).json({ success: false, error: { code: 'LEDGER_UNAVAILABLE' } });
-      return res.status(200).json({ success: true, data: { spent: ticketSpent(loaded.entry, rows) } });
+      return res.status(200).json({ success: true, data: { spent: ticketSpent(ctx.entry, rows) } });
     }
-    if (action === 'receipt') return readPaidReceipt(res, loaded);
+    if (action === 'receipt') return readPaidReceipt(res, ctx);
     if (action === 'void') {
-      return voidPayment(req, res, loaded, staff);
+      return voidPayment(req, res, ctx, staff);
     }
     if (!ticket && action !== 'pay') {
       return res.status(400).json({
@@ -237,7 +239,7 @@ export default async function handler(req, res) {
         error: { code: 'VALIDATION_ERROR', message: "action Must Be 'pay', 'void', Or 'receipt'" }
       });
     }
-    return payEntry(req, res, loaded, staff, ticket);
+    return payEntry(req, res, ctx, staff, ticket);
 
   } catch (err) {
     try { reportApiError(err, req); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
