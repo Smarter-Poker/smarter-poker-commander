@@ -34,9 +34,10 @@ import { useConfirmAction } from '../../../src/components/commander/shared/Confi
 import { takeoverMsLeft } from '../../../src/lib/commander/takeoverExpiry';
 import LiveTvHome from '../../../src/components/commander/displays/LiveTvHome';
 import { fleetStatus } from '../../../src/lib/commander/tvFleetStatus';
-import { SendToTvControl, modeLabel } from '../../../src/components/commander/displays/TvDeviceControls';
+import { modeLabel } from '../../../src/components/commander/displays/TvDeviceControls';
 import { isTvDevice } from '../../../src/lib/commander/tvSchedule';
 import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { DISPLAY_ROLES, MANAGER_ROLES, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles';
@@ -55,7 +56,15 @@ import { BILINGUAL_TV_OPTIONS, normalizeBilingualTvMode } from '../../../src/lib
 import { COMMANDER_HEALTH_PATH, extractVerifiedHealthVersion } from '../../../src/lib/commander/versionSkew';
 import { parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
-import TvReadinessBanner from '../../../src/components/commander/displays/TvReadinessBanner';
+
+const TvReadinessBanner = dynamic(
+  () => import('../../../src/components/commander/displays/TvReadinessBanner'),
+  { ssr: false }
+);
+const SendToTvControl = dynamic(
+  () => import('../../../src/components/commander/displays/TvDeviceControls').then((m) => m.SendToTvControl),
+  { ssr: false }
+);
 
 const TvFleetCards = dynamic(
   () => import('../../../src/components/commander/displays/TvFleetCards'),
@@ -481,12 +490,15 @@ export default function DisplayManagement() {
   }, [venueId]);
 
   useEffect(() => {
-    if (!venueId) return;
+    if (!venueId) return undefined;
     const _c = new AbortController();
     fetchData(_c.signal);
-    const poll = setInterval(() => fetchData(_c.signal), 30000);
-    return () => { _c.abort(); clearInterval(poll); };
+    return () => { _c.abort(); };
   }, [venueId, fetchData]);
+
+  useVisibilityPolling(() => fetchData(), 30000, {
+    enabled: Boolean(venueId),
+  });
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['tournaments', 'tables', 'displays', 'settings'] });
 

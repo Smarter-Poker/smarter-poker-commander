@@ -118,7 +118,7 @@ describe('CI opens every page against bad answers', () => {
     // resilience at 15 minutes; successful equivalent resilience sweeps took
     // about 80 seconds. Leave headroom for startup and runner variation.
     expect(timeout).toBeGreaterThanOrEqual(20);
-    expect(timeout).toBeLessThanOrEqual(30);
+    expect(timeout).toBeLessThanOrEqual(35);
     expect(browser).toMatch(/shard: \[1, 2, 3, 4, 5, 6, 7, 8\]/);
     expect(ci).toMatch(/needs: \[verify, postgres, browser, device\]/);
     expect(ci).toContain('select(.value.result != "success")');

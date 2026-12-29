@@ -13,8 +13,45 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
-import { Tv, CheckCircle2, RefreshCw, Smartphone } from 'lucide-react';
 import SEOHead from '../src/components/seo/SEOHead';
+
+function TvIcon({ size = 24, color = 'currentColor', ...rest }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+      <rect width="20" height="15" x="2" y="7" rx="2" ry="2" />
+      <polyline points="17 2 12 7 7 2" />
+    </svg>
+  );
+}
+
+function CheckCircle2Icon({ size = 24, color = 'currentColor', ...rest }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="m9 12 2 2 4-4" />
+    </svg>
+  );
+}
+
+function RefreshCwIcon({ size = 24, color = 'currentColor', ...rest }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+      <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+      <path d="M21 3v5h-5" />
+      <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+      <path d="M8 16H3v5" />
+    </svg>
+  );
+}
+
+function SmartphoneIcon({ size = 24, color = 'currentColor', ...rest }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+      <rect width="14" height="20" x="5" y="2" rx="2" ry="2" />
+      <path d="M12 18h.01" />
+    </svg>
+  );
+}
 
 const JackpotCelebrationOverlay = dynamic(
   () => import('../src/components/commander/displays/JackpotCelebrationOverlay'),
@@ -33,7 +70,6 @@ import {
   storeDeviceCredential,
 } from '../src/lib/commander/deviceCredentialClient';
 import { detectTvBrandFromUA, tvPairChannelName, TV_PAIR_TTL_MS } from '../src/lib/commander/tvPairing';
-import { buildScreenUrl } from '../src/hooks/useDisplayHeartbeat';
 import { apiData } from '../src/lib/commander/apiShape';
 import useWakeLock from '../src/hooks/useWakeLock';
 import { TV_PAIR_POLL_MS } from '../src/lib/requestPace/publicRoomBudget.mjs';
@@ -276,6 +312,7 @@ export default function TvPairingPage() {
               const screen = mode === 'rotation'
                 ? (Array.isArray(display.rotation_screens) && display.rotation_screens[0] ? display.rotation_screens[0] : 'waitlist')
                 : mode;
+              const { buildScreenUrl } = await import('../src/hooks/useDisplayHeartbeat');
               const target = buildScreenUrl(
                 screen,
                 display.device_id,
@@ -563,7 +600,7 @@ export default function TvPairingPage() {
               alignItems: 'center',
               justifyContent: 'center',
             }}>
-              <Tv size={32} color="#F2F7FF" aria-hidden="true" />
+              <TvIcon size={32} color="#F2F7FF" aria-hidden="true" />
             </div>
             <div>
               <div style={{ fontSize: 15, fontWeight: 800, letterSpacing: 3, textTransform: 'uppercase', color: '#BDD0E2' }}>
@@ -620,7 +657,7 @@ export default function TvPairingPage() {
           </section>
         ) : status === 'paired' ? (
           <section style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: 18 }}>
-            <CheckCircle2 size={84} color="#1054AE" aria-hidden="true" />
+            <CheckCircle2Icon size={84} color="#1054AE" aria-hidden="true" />
             <div style={{ fontSize: 48, fontWeight: 900, color: '#FFFFFF' }}>
               TV Paired Successfully
             </div>
@@ -630,7 +667,7 @@ export default function TvPairingPage() {
           </section>
         ) : status === 'resuming' || status === 'checking' ? (
           <section style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: 16 }}>
-            <Tv size={68} color="#1054AE" aria-hidden="true" />
+            <TvIcon size={68} color="#1054AE" aria-hidden="true" />
             <div style={{ fontSize: 36, fontWeight: 800, color: '#FFFFFF' }}>
               {status === 'resuming' ? 'Reconnecting Paired Wall TV...' : 'Preparing Pairing Code...'}
             </div>
@@ -700,7 +737,7 @@ export default function TvPairingPage() {
                     cursor: 'pointer',
                   }}
                 >
-                  <RefreshCw size={18} aria-hidden="true" />
+                  <RefreshCwIcon size={18} aria-hidden="true" />
                   <span>New Code</span>
                 </button>
                 <span style={{ fontSize: 18, color: '#BDD0E2', fontWeight: 600 }}>
@@ -723,7 +760,7 @@ export default function TvPairingPage() {
               textAlign: 'center',
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 22, fontWeight: 800, color: '#FFFFFF' }}>
-                <Smartphone size={24} color="#1054AE" aria-hidden="true" />
+                <SmartphoneIcon size={24} color="#1054AE" aria-hidden="true" />
                 <span>Scan With Staff Phone</span>
               </div>
               {qrUrl ? (

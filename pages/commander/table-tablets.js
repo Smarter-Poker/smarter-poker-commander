@@ -30,7 +30,10 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import BackgroundPicker, { useTabletBackground } from '../../src/components/commander/tablets/BackgroundPicker';
 import { tabletRoomStyle } from '../../src/lib/commander/tabletBackground';
 import { tabletTheme } from '../../src/lib/commander/tabletTheme';
-import TabletFeltIdentity from '../../src/components/commander/tablets/TabletFeltIdentity';
+const TabletFeltIdentity = dynamic(
+    () => import('../../src/components/commander/tablets/TabletFeltIdentity'),
+    { ssr: false }
+);
 import useTabletPlayerPress from '../../src/hooks/useTabletPlayerPress';
 import SeatPortrait from '../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../src/components/commander/tablets/landscapeSeats';
@@ -49,9 +52,12 @@ import { alternatesWaitingNotice } from '../../src/lib/commander/alternatesNotic
 import { tournamentChargeBody } from '../../src/lib/commander/tournamentChargeKey';
 import {
     useFloorWriteRecovery,
-    FloorWriteRecoveryBanner,
     isNetworkInterruptionError,
 } from '../../src/lib/commander/floorReconnectRecovery';
+const FloorWriteRecoveryBanner = dynamic(
+    () => import('../../src/lib/commander/floorReconnectRecovery').then((m) => m.FloorWriteRecoveryBanner),
+    { ssr: false }
+);
 import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
 import { cameraFailureText, hardwareSeatScan } from '../../src/lib/commander/seatScanInput';
 import {
@@ -76,8 +82,8 @@ import {
     triggerTabletScanFeedback,
     writeTabletDimLevel,
 } from '../../src/lib/commander/tabletKioskGuards';
-import { startNfcBadgeListener } from '../../src/lib/commander/nfcBadgeReader';
 import TabletKioskErrorBoundary from '../../src/components/commander/tablets/TabletKioskErrorBoundary';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { listPendingActions, removePendingAction, retryPendingAction } from '../../src/lib/commander/offlineActionQueue';
 import {
     acquireTabletCameraStream,
@@ -557,13 +563,17 @@ export default function TableTabletsPage() {
     }, [venueId, callFloorId]);
 
     useEffect(() => {
-        if (!callFloorId) return;
+        if (!callFloorId) return undefined;
         const controller = new AbortController();
-        const refresh = () => { if (!document.hidden) syncCall(controller.signal); };
-        refresh();
-        const poll = setInterval(refresh, 15000);
-        return () => { controller.abort(); clearInterval(poll); };
+        if (typeof document === 'undefined' || !document.hidden) {
+            syncCall(controller.signal);
+        }
+        return () => controller.abort();
     }, [callFloorId, syncCall]);
+
+    useVisibilityPolling(() => syncCall(), 15000, {
+        enabled: Boolean(venueId && callFloorId),
+    });
 
     // Tournament Clock overlay - SAFEGUARD: lockedTournamentId is the ONLY source
     // for the iframe URL. It is captured at button-click time and validated as a UUID.
@@ -786,38 +796,43 @@ export default function TableTabletsPage() {
     }, []);
 
     // Keep paired tablet marked Online in the Fleet Registry while locked
+    const sendHeartbeat = useCallback(async () => {
+        if (!lockedTable || !venueId) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        const token = getDeviceCredential(venueId, lockedTable);
+        if (!token) return;
+        try {
+            const res = await fetch('/api/commander/dealer/device-token', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    [DEVICE_CREDENTIAL_HEADER]: token,
+                },
+                body: JSON.stringify({
+                    action: 'heartbeat',
+                    table_number: Number(lockedTable),
+                    telemetry: collectTabletTelemetry({ syncMode: 'live', wakeLock: true }),
+                }),
+            });
+            if (res.status === 401) {
+                const j = await res.json().catch(() => null);
+                const code = j?.error?.code;
+                if (code === 'DEVICE_CREDENTIAL_REVOKED' || code === 'DEVICE_CREDENTIAL_INVALID') {
+                    clearDeviceCredential(venueId, lockedTable);
+                }
+            }
+        } catch { /* non-fatal periodic heartbeat */ }
+    }, [lockedTable, venueId]);
+
     useEffect(() => {
         if (!lockedTable || !venueId) return undefined;
-        const sendHeartbeat = async () => {
-            if (typeof document !== 'undefined' && document.hidden) return;
-            const token = getDeviceCredential(venueId, lockedTable);
-            if (!token) return;
-            try {
-                const res = await fetch('/api/commander/dealer/device-token', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        [DEVICE_CREDENTIAL_HEADER]: token,
-                    },
-                    body: JSON.stringify({
-                        action: 'heartbeat',
-                        table_number: Number(lockedTable),
-                        telemetry: collectTabletTelemetry({ syncMode: 'live', wakeLock: true }),
-                    }),
-                });
-                if (res.status === 401) {
-                    const j = await res.json().catch(() => null);
-                    const code = j?.error?.code;
-                    if (code === 'DEVICE_CREDENTIAL_REVOKED' || code === 'DEVICE_CREDENTIAL_INVALID') {
-                        clearDeviceCredential(venueId, lockedTable);
-                    }
-                }
-            } catch { /* non-fatal periodic heartbeat */ }
-        };
         sendHeartbeat();
-        const timer = setInterval(sendHeartbeat, 45000);
-        return () => clearInterval(timer);
-    }, [lockedTable, venueId]);
+        return undefined;
+    }, [lockedTable, venueId, sendHeartbeat]);
+
+    useVisibilityPolling(sendHeartbeat, 45000, {
+        enabled: Boolean(lockedTable && venueId),
+    });
 
     const onUnlockCleanupRef = useRef(null);
     const onUnlockCleanup = (verifiedManagerStaff) => {
@@ -1341,22 +1356,21 @@ export default function TableTabletsPage() {
     }, [showAssignPanel, focusTableId, tables]);
 
     useEffect(() => {
-        if (!venueId) return;
+        if (!venueId) return undefined;
         const controller = new AbortController();
         fetchAll(controller.signal);
         setDisplayStatus(null);
         fetchDisplayStatus(controller.signal);
         fetchDirectives(controller.signal);
-        const statusPoll = setInterval(() => {
-            if (typeof document !== 'undefined' && document.hidden) return;
-            fetchDisplayStatus(controller.signal);
-            fetchDirectives(controller.signal);
-        }, 30000);
         return () => {
             controller.abort();
-            clearInterval(statusPoll);
         };
     }, [venueId, fetchAll, fetchDisplayStatus, fetchDirectives]);
+
+    useVisibilityPolling(() => {
+        fetchDisplayStatus();
+        fetchDirectives();
+    }, 30000, { enabled: Boolean(venueId) });
 
     // Fleet revocation, ping, directive, and reassignment actions (Wave 2 & Wave 3)
     const unpairAllTablets = async () => {
@@ -1775,26 +1789,33 @@ export default function TableTabletsPage() {
     }, []);
 
     // Track offline action queue count for visible indicator on locked kiosk view
+    const syncOfflineQueueCount = useCallback(() => {
+        if (!venueId || typeof window === 'undefined') {
+            setOfflineQueueCount(0);
+            return;
+        }
+        try {
+            const list = listPendingActions(venueId);
+            setOfflineQueueCount(Array.isArray(list) ? list.length : 0);
+        } catch {
+            setOfflineQueueCount(0);
+        }
+    }, [venueId]);
+
     useEffect(() => {
         if (!venueId || typeof window === 'undefined') { setOfflineQueueCount(0); return undefined; }
-        const syncCount = () => {
-            try {
-                const list = listPendingActions(venueId);
-                setOfflineQueueCount(Array.isArray(list) ? list.length : 0);
-            } catch {
-                setOfflineQueueCount(0);
-            }
-        };
-        syncCount();
-        const timer = setInterval(syncCount, 8000);
-        window.addEventListener('online', syncCount);
-        window.addEventListener('offline', syncCount);
+        syncOfflineQueueCount();
+        window.addEventListener('online', syncOfflineQueueCount);
+        window.addEventListener('offline', syncOfflineQueueCount);
         return () => {
-            clearInterval(timer);
-            window.removeEventListener('online', syncCount);
-            window.removeEventListener('offline', syncCount);
+            window.removeEventListener('online', syncOfflineQueueCount);
+            window.removeEventListener('offline', syncOfflineQueueCount);
         };
-    }, [venueId]);
+    }, [venueId, syncOfflineQueueCount]);
+
+    useVisibilityPolling(syncOfflineQueueCount, 8000, {
+        enabled: Boolean(venueId),
+    });
 
     // Memoized modal callbacks so 1-second timer ticks never reset modal effects
     const closeReadinessModal = useCallback(() => setShowReadinessModal(false), []);
@@ -3433,20 +3454,32 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
             }
         };
         window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        let cancelledNfc = false;
         let nfcStop = () => {};
-        startNfcBadgeListener({
-            onScan: (code) => {
-                if (typeof window !== 'undefined' && code) {
-                    window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, {
-                        detail: { kind: 'staff_badge', code, raw: code, source: 'web_nfc' },
-                    }));
+        import('../../src/lib/commander/nfcBadgeReader')
+            .then(({ startNfcBadgeListener }) => {
+                if (cancelledNfc) return null;
+                return startNfcBadgeListener({
+                    onScan: (code) => {
+                        if (typeof window !== 'undefined' && code) {
+                            window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, {
+                                detail: { kind: 'staff_badge', code, raw: code, source: 'web_nfc' },
+                            }));
+                        }
+                    },
+                });
+            })
+            .then((handle) => {
+                if (cancelledNfc) {
+                    handle?.stop?.();
+                    return;
                 }
-            },
-        }).then((handle) => {
-            if (handle?.supported) setNfcReady(true);
-            if (typeof handle?.stop === 'function') nfcStop = handle.stop;
-        }).catch(() => {});
+                if (handle?.supported) setNfcReady(true);
+                if (typeof handle?.stop === 'function') nfcStop = handle.stop;
+            })
+            .catch(() => {});
         return () => {
+            cancelledNfc = true;
             window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
             nfcStop();
         };

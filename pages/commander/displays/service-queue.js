@@ -32,6 +32,7 @@ import {
 } from '../../../src/components/commander/shared/Satin';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import { getStaffData, getStaffSession, getVenueId } from '../../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { tvCredentialHeaders } from '../../../src/lib/commander/deviceCredentialClient';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
@@ -184,7 +185,7 @@ export default function ServiceQueueKdsDisplay() {
     }
     try {
       const headers = buildKdsAuthHeaders(deviceId, venueId);
-      const res = await fetch(
+      const res = await commanderFetch(
         `/api/commander/services?venue_id=${encodeURIComponent(String(venueId))}&status=pending,acknowledged,in_progress&limit=100`,
         { headers, ...(signal ? { signal } : {}) }
       );
@@ -251,7 +252,7 @@ export default function ServiceQueueKdsDisplay() {
     setBusyId(orderId);
     try {
       const headers = buildKdsAuthHeaders(deviceId, venueId);
-      const res = await fetch(`/api/commander/services/${encodeURIComponent(String(orderId))}`, {
+      const res = await commanderFetch(`/api/commander/services/${encodeURIComponent(String(orderId))}`, {
         method: 'PATCH',
         headers,
         body: JSON.stringify({ kds_status: nextKdsStatus }),
@@ -279,7 +280,7 @@ export default function ServiceQueueKdsDisplay() {
         ? { action: 'settle_tab', mark_delivered: true, use_comps: true }
         : { kds_status: 'delivered' };
 
-      const res = await fetch(`/api/commander/services/${encodeURIComponent(String(order.id))}`, {
+      const res = await commanderFetch(`/api/commander/services/${encodeURIComponent(String(order.id))}`, {
         method: 'PATCH',
         headers,
         body: JSON.stringify(payload),

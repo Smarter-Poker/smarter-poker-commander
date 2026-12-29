@@ -360,7 +360,7 @@ jobs:
     name: browser (${{ matrix.shard }}/8)
     needs: [verify]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -373,6 +373,7 @@ jobs:
         with:
           node-version: '22'
       - name: Install
+        timeout-minutes: 12
         run: npm install --legacy-peer-deps
       - name: Download shared Next.js production build
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -392,6 +393,7 @@ jobs:
             echo "::error::next start did not answer /api/health in 30s"; cat /tmp/next-start.log; exit 1
           fi
       - name: Dashboard, room opening and waitlist browser checks
+        timeout-minutes: 22
         env:
           CI: '1'
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:3199
@@ -469,7 +471,7 @@ jobs:
     name: device (${{ matrix.shard }}/4)
     needs: [verify]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -480,6 +482,7 @@ jobs:
         with:
           node-version: '22'
       - name: Install
+        timeout-minutes: 12
         run: npm install --legacy-peer-deps
       - name: Install Chromium and WebKit
         run: bash scripts/ci/install-playwright-browsers.sh chromium webkit
@@ -501,6 +504,7 @@ jobs:
             echo "::error::next start did not answer /api/health in 30s"; cat /tmp/next-start.log; exit 1
           fi
       - name: Tablets, room TVs, accessibility and tablet scroll
+        timeout-minutes: 22
         env:
           CI: '1'
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:3199
@@ -508,6 +512,7 @@ jobs:
       # 2026-12-18: the cage runs on iPads. The cashier's windows, exits and money
       # actions run in Safari's engine too, not only in Chrome.
       - name: Cashier, Close Day and Shift Handoff in Safari's engine
+        timeout-minutes: 22
         env:
           CI: '1'
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:3199

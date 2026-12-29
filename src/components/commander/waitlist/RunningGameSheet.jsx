@@ -199,7 +199,7 @@ export default function RunningGameSheet({
         .wl-tv-seal { flex:none; display:grid; place-items:center; width:44px; height:44px; border-radius:50%; color:#f2f7ff;
           border:1px solid #6e93b8; background-color:#0e2236; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth), 0 0 18px #1672e655; }
         .wl-tv-keys, .wl-tv-row, .wl-tv-move-keys { display:flex; flex-wrap:wrap; gap:8px; }
-        .wl-tv-tables { display:grid; grid-template-columns:repeat(auto-fit, minmax(270px, 1fr)); gap:12px; align-items:start; }
+        .wl-tv-tables { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap:12px; align-items:start; }
         .wl-tv-table { min-width:0; border:1px solid var(--wtv-edge); border-radius:12px; overflow:hidden; background-color:var(--sd-surface, #0a1829); background-image:var(--sd-navy); box-shadow:var(--sd-panel-depth); }
         .wl-tv-table[data-role="Main"] { border-color:#8fc0ff; box-shadow:var(--sd-panel-depth), 0 0 18px #1672e644; }
         .wl-tv-table > header { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; background-image:var(--sd-cobalt); background-color:#1054ae; border-bottom:1px solid #46627d; }

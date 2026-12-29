@@ -24,6 +24,7 @@ import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { PREFILL_WAIVER_MAX_DATA_URL, isPrefillSignatureShapeOk } from '../../src/lib/commander/prefillWaiver';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const MIN_SIGNATURE_STROKE_PX = 24;
@@ -210,6 +211,46 @@ export default function LobbyMemberPrefillPage() {
   // Signature captured at the last submit, reused by "Generate New Code".
   const signedWaiverRef = useRef(null);
 
+  const fetchVenuePrefillConfig = useCallback(async (signal, { silent = false } = {}) => {
+    if (!router.isReady || !venueId) return;
+    if (!silent) {
+      setLoadingVenue(true);
+      setVenueError('');
+      setCanRetry(false);
+    }
+    try {
+      const res = await fetch(`/api/commander/public/member-prefill?venue=${encodeURIComponent(venueId)}`, {
+        cache: 'no-store',
+        ...(signal ? { signal } : {}),
+      });
+      const json = await readJson(res);
+      if (signal?.aborted) return;
+      if (!res.ok || !json?.success) {
+        if (!silent) {
+          setCanRetry(res.status >= 500 || res.status === 429 || res.status === 0);
+          setVenueError(extractErrText(json, 'Club Not Found Or Not Enabled For Lobby Pre-Fill.'));
+        }
+        return;
+      }
+      const d = apiData(json);
+      setVenueName(d.venue_name || 'Club Commander');
+      const w = d.waiver && typeof d.waiver === 'object' ? d.waiver : null;
+      const nextWaiver = w && typeof w.version === 'string' && typeof w.text === 'string'
+        ? { version: w.version, text: w.text }
+        : null;
+      setWaiver((prev) => {
+        if (prev?.version === nextWaiver?.version && prev?.text === nextWaiver?.text) return prev;
+        return nextWaiver;
+      });
+    } catch (err) {
+      if (signal?.aborted || err?.name === 'AbortError' || silent) return;
+      setCanRetry(true);
+      setVenueError('Could Not Reach Club Registration Server. Please Try Again.');
+    } finally {
+      if (!silent && !signal?.aborted) setLoadingVenue(false);
+    }
+  }, [router.isReady, venueId]);
+
   useEffect(() => {
     if (!router.isReady) return undefined;
     if (!venueId) {
@@ -218,42 +259,18 @@ export default function LobbyMemberPrefillPage() {
       setVenueError('Missing Or Invalid Club Link. Scan The Front Desk QR Code To Start.');
       return undefined;
     }
-    let active = true;
     const controller = new AbortController();
-    setLoadingVenue(true);
-    setVenueError('');
-    setCanRetry(false);
-    fetch(`/api/commander/public/member-prefill?venue=${encodeURIComponent(venueId)}`, {
-      cache: 'no-store',
-      signal: controller.signal,
-    })
-      .then(async (res) => ({ ok: res.ok, status: res.status, json: await readJson(res) }))
-      .then(({ ok, status, json }) => {
-        if (!active) return;
-        if (!ok || !json?.success) {
-          setCanRetry(status >= 500 || status === 429 || status === 0);
-          setVenueError(extractErrText(json, 'Club Not Found Or Not Enabled For Lobby Pre-Fill.'));
-          return;
-        }
-        const d = apiData(json);
-        setVenueName(d.venue_name || 'Club Commander');
-        const w = d.waiver && typeof d.waiver === 'object' ? d.waiver : null;
-        setWaiver(w && typeof w.version === 'string' && typeof w.text === 'string' ? { version: w.version, text: w.text } : null);
-      })
-      .catch((err) => {
-        if (!active || err?.name === 'AbortError') return;
-        setCanRetry(true);
-        setVenueError('Could Not Reach Club Registration Server. Please Try Again.');
-      })
-      .finally(() => {
-        if (active) setLoadingVenue(false);
-      });
-
+    fetchVenuePrefillConfig(controller.signal, { silent: false });
     return () => {
-      active = false;
       controller.abort();
     };
-  }, [router.isReady, venueId, venueRetryNonce]);
+  }, [router.isReady, venueId, venueRetryNonce, fetchVenuePrefillConfig]);
+
+  useVisibilityPolling(
+    () => fetchVenuePrefillConfig(undefined, { silent: true }),
+    60000,
+    { enabled: Boolean(router.isReady && venueId && !result && !venueError) }
+  );
 
   // Live 1-second wall-clock countdown driven by result.expiresAt
   useEffect(() => {

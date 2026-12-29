@@ -28,6 +28,7 @@ import {
 import { registerBreakAlert } from '../../../../src/lib/commander/breakAlertClient';
 import { browserPushSubscription } from '../../../../src/lib/commander/webPushClient';
 import { formatClockChips, formatClockMoney } from '../../../../src/lib/commander/clockLayout';
+import useVisibilityPolling from '../../../../src/hooks/useVisibilityPolling';
 import styles from '../../../../styles/ClockPhone.module.css';
 
 export const PHONE_POLL_MS = 10000;
@@ -193,11 +194,12 @@ export default function TournamentClockPhone() {
     if (!id) return undefined;
     const controller = new AbortController();
     load(controller.signal);
-    const timer = setInterval(() => load(controller.signal), PHONE_POLL_MS);
-    const onVisible = () => { if (document.visibilityState === 'visible') load(controller.signal); };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => { controller.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+    return () => { controller.abort(); };
   }, [id, load]);
+
+  useVisibilityPolling(() => load(), PHONE_POLL_MS, {
+    enabled: Boolean(id),
+  });
 
   useEffect(() => {
     const syncWallClock = () => setNow(Date.now());
