@@ -37,7 +37,7 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
 import { addDaysToKey, browserTimeZone, businessDateKey, zonedParts } from '../../src/lib/commander/businessDate';
 import useClientNow from '../../src/hooks/useClientNow';
@@ -1477,14 +1477,13 @@ function EditTimecardModal({ entry, onClose, onSave }) {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="edit-timecard-title"
-        className="cmd-panel cmd-corner-lights w-full max-w-md"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <SatinDialog
+      id="time-clock-edit-timecard"
+      onDismiss={onClose}
+      labelledBy="edit-timecard-title"
+      className="bg-black/70 z-50"
+      sheetClassName="cmd-panel cmd-corner-lights w-full max-w-md p-0"
+    >
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <h2 id="edit-timecard-title" className="text-lg font-semibold text-white">
             Edit Timecard - {entry.staff_name}
@@ -1559,7 +1558,6 @@ function EditTimecardModal({ entry, onClose, onSave }) {
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

@@ -313,6 +313,17 @@ export const SATIN_DIALOG_IDS = {
   'print-station-cash-seat': 'src/components/commander/print/PrintStationQuickModals.jsx',
   'print-station-member-card': 'src/components/commander/print/PrintStationQuickModals.jsx',
   'print-station-w2g': 'src/components/commander/print/PrintStationQuickModals.jsx',
+  'dealers-form-modal': 'pages/commander/dealers.js',
+  'dealers-rotate-modal': 'pages/commander/dealers.js',
+  'floor-calls-new-call': 'pages/commander/floor-calls.js',
+  'floor-calls-resolve': 'pages/commander/floor-calls.js',
+  'notifications-broadcast-composer': 'pages/commander/notifications.js',
+  'notifications-announcement-form': 'pages/commander/notifications.js',
+  'time-billing-payment': 'pages/commander/time-billing.js',
+  'time-clock-edit-timecard': 'pages/commander/time-clock.js',
+  'table-assignments-edit': 'pages/commander/table-assignments.js',
+  'tournament-launch-event': 'pages/commander/tournament-settings.js',
+  'displays-announcements-form': 'pages/commander/displays/announcements.js',
 };
 
 /**
@@ -321,19 +332,11 @@ export const SATIN_DIALOG_IDS = {
  * shrink: migrate a file to SatinDialog, then lower or delete its entry.
  */
 export const LEGACY_POPUPS = [
-  { id: 'page-dealers', file: 'pages/commander/dealers.js', count: 2 },
-  { id: 'page-displays-announcements', file: 'pages/commander/displays/announcements.js', count: 1 },
-  { id: 'page-floor-calls', file: 'pages/commander/floor-calls.js', count: 2 },
   { id: 'page-index', file: 'pages/commander/index.js', count: 1 },
   { id: 'page-kiosk', file: 'pages/commander/kiosk.js', count: 1 },
-  { id: 'page-notifications', file: 'pages/commander/notifications.js', count: 2 },
   { id: 'page-poker-room', file: 'pages/commander/poker-room.js', count: 1 },
   { id: 'page-register', file: 'pages/commander/register.js', count: 1 },
-  { id: 'page-table-assignments', file: 'pages/commander/table-assignments.js', count: 1 },
   { id: 'page-tablet-table-number', file: 'pages/commander/tablet/[tableNumber].js', count: 1 },
-  { id: 'page-time-billing', file: 'pages/commander/time-billing.js', count: 1 },
-  { id: 'page-time-clock', file: 'pages/commander/time-clock.js', count: 1 },
-  { id: 'page-tournament-settings', file: 'pages/commander/tournament-settings.js', count: 1 },
   { id: 'page-waitlist-desk', file: 'pages/commander/waitlist/desk.js', count: 1 },
   { id: 'conflict-resolution-drawer', file: 'src/components/commander/ConflictResolutionDrawer.jsx', count: 1 },
   { id: 'sandbox-preview-modal', file: 'src/components/commander/SandboxPreviewModal.jsx', count: 1 },
