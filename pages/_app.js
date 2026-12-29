@@ -23,6 +23,7 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Rajdhani } from 'next/font/google';
 import GlobalHeader from '../src/components/commander/shared/GlobalHeader';
+import CommanderErrorBoundary from '../src/components/commander/shared/CommanderErrorBoundary';
 import { PageHelpHost } from '../src/components/commander/shared/PageHelpHost';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { installAuthFlowMonitor } from '../src/lib/authFlowMonitor';
@@ -280,33 +281,35 @@ export default function CommanderApp({ Component, pageProps }) {
   }, []);
 
   return (
-    <PageHelpHost>
-      <PageHeaderSlotContext.Provider value={renderPageHeader}>
-        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${usePublicStage ? ' commander-public-screen' : ''}${showPublicHeader ? ' commander-public-screen--with-header' : ''}${useTvViewportStage && !showPublicHeader ? ' commander-public-screen--tv-stage' : ''}`} data-commander-sd="" data-commander-route={router.pathname} data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
-          {needsAppHeader && <StandaloneGlobalHeader />}
-          {/* Standalone staff routes do not render CommanderLayout, so the
-              image header comes from here (no entry = no header). */}
-          {needsAppHeader && <CommanderImageHeader />}
-          {showPublicHeader && <GlobalHeader publicScreen />}
-          {useTvViewportStage ? (
-            <>
-              <div data-tv-stage-viewport={showPublicHeader ? 'below-header' : 'active'}>
-                <div data-tv-stage-canvas="native">
-                  <Component {...pageProps} />
+    <CommanderErrorBoundary resetKey={router.asPath}>
+      <PageHelpHost>
+        <PageHeaderSlotContext.Provider value={renderPageHeader}>
+          <div className={`smarterdesign cmd-sd ${rajdhani.variable}${usePublicStage ? ' commander-public-screen' : ''}${showPublicHeader ? ' commander-public-screen--with-header' : ''}${useTvViewportStage && !showPublicHeader ? ' commander-public-screen--tv-stage' : ''}`} data-commander-sd="" data-commander-route={router.pathname} data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
+            {needsAppHeader && <StandaloneGlobalHeader />}
+            {/* Standalone staff routes do not render CommanderLayout, so the
+                image header comes from here (no entry = no header). */}
+            {needsAppHeader && <CommanderImageHeader />}
+            {showPublicHeader && <GlobalHeader publicScreen />}
+            {useTvViewportStage ? (
+              <>
+                <div data-tv-stage-viewport={showPublicHeader ? 'below-header' : 'active'}>
+                  <div data-tv-stage-canvas="native">
+                    <Component {...pageProps} />
+                  </div>
                 </div>
-              </div>
-              <TvViewportFitController query={router.query} pathname={router.pathname} />
-            </>
-          ) : (
-            <Component {...pageProps} />
-          )}
-          {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
-          <FieldFocusBridge />
-          <ThemeSyncBridge pathname={router.pathname} asPath={router.asPath} isOutputOnly={isOutputOnlyScreen(router.pathname, router.query)} isDisplayRoute={isDisplayRoute} />
-          {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
-          {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}
-        </div>
-      </PageHeaderSlotContext.Provider>
-    </PageHelpHost>
+                <TvViewportFitController query={router.query} pathname={router.pathname} />
+              </>
+            ) : (
+              <Component {...pageProps} />
+            )}
+            {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
+            <FieldFocusBridge />
+            <ThemeSyncBridge pathname={router.pathname} asPath={router.asPath} isOutputOnly={isOutputOnlyScreen(router.pathname, router.query)} isDisplayRoute={isDisplayRoute} />
+            {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
+            {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}
+          </div>
+        </PageHeaderSlotContext.Provider>
+      </PageHelpHost>
+    </CommanderErrorBoundary>
   );
 }

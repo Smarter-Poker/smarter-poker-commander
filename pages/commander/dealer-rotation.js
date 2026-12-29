@@ -44,6 +44,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { pickIncomingDealer } from '../../src/lib/commander/dealerString';
 import { DEALER_PUSH_DUE_MINUTES } from '../../src/lib/commander/floorAttention';
 import {
@@ -334,14 +335,13 @@ export default function DealerRotation() {
     if (!venueId) return;
     const controller = new AbortController();
     fetchData(controller.signal);
-    const poll = setInterval(() => fetchData(controller.signal), 30000);
-    const clock = setInterval(() => setNow(Date.now()), 15000);
     return () => {
       controller.abort();
-      clearInterval(poll);
-      clearInterval(clock);
     };
-  }, [venueId, fetchData, setNow]);
+  }, [venueId, fetchData]);
+
+  useVisibilityPolling(() => { fetchData(); }, 30000, { enabled: Boolean(venueId) });
+  useVisibilityPolling(() => setNow(Date.now()), 15000, { enabled: Boolean(venueId) });
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['dealers', 'tables', 'games'] });
   useDealerRotationSignal(venueId, () => {

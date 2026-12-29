@@ -100,3 +100,4 @@ tests/e2e/phone-waiver-bundle-and-renew.spec.ts
 tests/e2e/tv-phase2-burnin-4k-portrait.spec.ts
 tests/e2e/tv-soak-d.spec.ts
 tests/e2e/phase4-enterprise-surfaces.spec.ts
+tests/e2e/phase8-operational-consoles.spec.ts

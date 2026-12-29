@@ -41,6 +41,7 @@ import { SatinButton, SatinChip } from '../../src/components/commander/shared/Sa
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
 import { addDaysToKey, browserTimeZone, businessDateKey, zonedParts } from '../../src/lib/commander/businessDate';
 import useClientNow from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import {
@@ -112,7 +113,7 @@ export default function TimeClock() {
   const router = useRouter();
   useEffect(() => { busEmit.sessionStart('commander-time-clock'); }, []);
 
-  const [nowMs] = useClientNow({ asNumber: true, intervalMs: 30000 });
+  const [nowMs, setNowMs] = useClientNow({ asNumber: true });
   const { today, timeZone } = useBusinessDate();
 
   const [staff, setStaff] = useState(null);
@@ -262,6 +263,8 @@ export default function TimeClock() {
   }, [venueId, fetchEntries]);
 
   useCommanderSync(venueId, () => fetchEntries(), { entities: ['staff'] });
+  useVisibilityPolling(() => { fetchEntries(); }, 30000, { enabled: Boolean(venueId) });
+  useVisibilityPolling(() => setNowMs(Date.now()), 30000, { enabled: Boolean(venueId) });
 
   // Stop camera & clear interval
   const stopCamera = useCallback(() => {

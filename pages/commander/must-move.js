@@ -32,6 +32,7 @@ import { useConfirmAction } from '../../src/components/commander/shared/ConfirmM
 import { apiData } from '../../src/lib/commander/apiShape';
 import { planMustMoveChain, describeChainStep, chainRequestSteps, diffChainPlans } from '../../src/lib/commander/mustMoveChain';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
 import {
   useFloorWriteRecovery,
@@ -167,9 +168,8 @@ export default function MustMoveManager() {
   // Hydration-safe 1-second live timer for elapsed seated minutes & grace countdowns
   useEffect(() => {
     setNowMs(Date.now());
-    const iv = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(iv);
   }, []);
+  useVisibilityPolling(() => setNowMs(Date.now()), 1000);
 
   // Auth guard: never spin forever if unauthenticated
   useEffect(() => {
@@ -256,12 +256,7 @@ export default function MustMoveManager() {
   }, [venueId, fetchData]);
 
   // Silent 15-second background refresh (preserves scroll position, never flashes spinner)
-  useEffect(() => {
-    if (!venueId) return;
-    const controller = new AbortController();
-    const iv = setInterval(() => fetchData(controller.signal, true), 15000);
-    return () => { controller.abort(); clearInterval(iv); };
-  }, [venueId, fetchData]);
+  useVisibilityPolling(() => { fetchData(undefined, true); }, 15000, { enabled: Boolean(venueId) });
 
   // Cross-tab + cross-device real-time sync (wrapped callback so entity string never reaches signal)
   useCommanderSync(venueId, () => fetchData(undefined, true), { entities: ['games', 'tables'] });

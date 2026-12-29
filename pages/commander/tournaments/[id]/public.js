@@ -17,6 +17,7 @@
  */
 import { isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { Users, DollarSign, Trophy, Loader2, ChevronDown, ChevronUp, Share2, CheckCircle2, Copy, Search, Clock, Printer, QrCode, X } from 'lucide-react';
@@ -28,8 +29,11 @@ import useTrainingBus from '../../../../src/hooks/useTrainingBus';
 import { getAuthData } from '../../../../src/lib/getAuthToken';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
-import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
 import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+const ChipPlaybackChart = dynamic(
+  () => import('../../../../src/components/commander/tournaments/ChipPlaybackChart'),
+  { ssr: false }
+);
 import { getGameVariantLabel } from '../../../../src/components/commander/tournaments/tournamentTemplates';
 import {
   simulateTournamentRun,
@@ -58,8 +62,11 @@ import {
   buildLiveMediaUpdateEntry,
 } from '../../../../src/lib/commander/tournamentOperationsWave8';
 import { buildTournamentWinnerShareCard } from '../../../../src/lib/commander/tournamentMediaFeed';
-import TournamentStory from '../../../../src/components/commander/tournaments/TournamentStory';
 import { qrSymbol } from '../../../../src/lib/commander/qrSymbol';
+const TournamentStory = dynamic(
+  () => import('../../../../src/components/commander/tournaments/TournamentStory'),
+  { ssr: false }
+);
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;

@@ -14,6 +14,7 @@
  * NO EMOJIS (per /no-emoji-commander)
  */
 import { useState, useEffect, useRef, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -58,21 +59,35 @@ import {
   clearResumeState,
   chunkIdempotencyKey,
 } from '../../src/lib/commander/memberImportClient';
-import {
-  readXlsxWorkbook,
-  xlsxSheetToCsvText,
-  parseVcf,
-  parseRosterText,
-  looksLikeDelimitedTable,
-} from '../../src/lib/commander/memberImportReaders';
-import {
-  TierRemapPanel,
-  NearDuplicatePanel,
-  ScreeningPanel,
-  FixRowsPanel,
-} from '../../src/components/commander/memberImport/ImportReviewPanels';
-import { ImportHistoryPanel, ImportSafetyPanel } from '../../src/components/commander/memberImport/ImportSidePanels';
-import ImportLaunchpad from '../../src/components/commander/memberImport/ImportLaunchpad';
+
+const TierRemapPanel = dynamic(
+  () => import('../../src/components/commander/memberImport/ImportReviewPanels').then((m) => m.TierRemapPanel),
+  { ssr: false }
+);
+const NearDuplicatePanel = dynamic(
+  () => import('../../src/components/commander/memberImport/ImportReviewPanels').then((m) => m.NearDuplicatePanel),
+  { ssr: false }
+);
+const ScreeningPanel = dynamic(
+  () => import('../../src/components/commander/memberImport/ImportReviewPanels').then((m) => m.ScreeningPanel),
+  { ssr: false }
+);
+const FixRowsPanel = dynamic(
+  () => import('../../src/components/commander/memberImport/ImportReviewPanels').then((m) => m.FixRowsPanel),
+  { ssr: false }
+);
+const ImportHistoryPanel = dynamic(
+  () => import('../../src/components/commander/memberImport/ImportSidePanels').then((m) => m.ImportHistoryPanel),
+  { ssr: false }
+);
+const ImportSafetyPanel = dynamic(
+  () => import('../../src/components/commander/memberImport/ImportSidePanels').then((m) => m.ImportSafetyPanel),
+  { ssr: false }
+);
+const ImportLaunchpad = dynamic(
+  () => import('../../src/components/commander/memberImport/ImportLaunchpad'),
+  { ssr: false }
+);
 
 const VENDOR_PRESET_LIST = Object.values(MIGRATION_VENDOR_PRESETS);
 
@@ -461,7 +476,10 @@ export default function MemberImport() {
     setFileError('');
     try {
       if (lower.endsWith('.xlsx')) {
-        const buffer = await readFileAs(file, 'buffer');
+        const [{ readXlsxWorkbook, xlsxSheetToCsvText }, buffer] = await Promise.all([
+          import('../../src/lib/commander/memberImportReaders'),
+          readFileAs(file, 'buffer'),
+        ]);
         const workbook = await readXlsxWorkbook(buffer);
         const sheets = (workbook.sheets || []).filter((s) => Array.isArray(s.rows) && s.rows.length > 1);
         if (sheets.length === 0) {
@@ -482,6 +500,7 @@ export default function MemberImport() {
       }
       const text = String(await readFileAs(file, 'text') || '');
       if (lower.endsWith('.vcf') || /^\s*BEGIN:VCARD/i.test(text)) {
+        const { parseVcf, xlsxSheetToCsvText } = await import('../../src/lib/commander/memberImportReaders');
         const cards = parseVcf(text);
         if (!cards.rows.length) {
           setFileError('No Contacts With Names Were Found In That Contact File');
@@ -496,17 +515,19 @@ export default function MemberImport() {
     }
   };
 
-  const pickXlsxSheet = (sheet) => {
+  const pickXlsxSheet = async (sheet) => {
     setXlsxSheets(null);
+    const { xlsxSheetToCsvText } = await import('../../src/lib/commander/memberImportReaders');
     loadRawImportText(xlsxSheetToCsvText(sheet.rows), `${xlsxFileName} (${sheet.name})`);
   };
 
-  const handleLoadPastedSpreadsheet = () => {
+  const handleLoadPastedSpreadsheet = async () => {
     if (!pasteText.trim()) {
       setFileError('Paste Header And Player Rows From Your Spreadsheet First');
       return;
     }
     setPasteNotice('');
+    const { looksLikeDelimitedTable, parseRosterText, xlsxSheetToCsvText } = await import('../../src/lib/commander/memberImportReaders');
     if (!looksLikeDelimitedTable(pasteText)) {
       // A group-chat RSVP list or a plain list of names and numbers.
       const roster = parseRosterText(pasteText);
