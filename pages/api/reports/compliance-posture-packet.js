@@ -86,14 +86,14 @@ export default async function handler(req, res) {
       ),
       safeQuery(
         sb.from('commander_venue_settings')
-          .select('dual_approval_thresholds, security_gate_enabled, manual_time_manager_threshold_minutes')
+          .select('desk_customization, security_gate_enabled, manual_time_manager_threshold_minutes')
           .eq('venue_id', venueId)
           .maybeSingle(),
       ),
       safeQuery(
         sb.from('commander_audit_chain_anchors')
-          .select('id, anchor_date, chain_tip_seq, chain_tip_hash, created_at')
-          .eq('venue_id', venueId)
+          .select('id, anchor_date, head_seq, head_hash, anchored_at, verified')
+          .eq('venue_key', String(venueId))
           .order('anchor_date', { ascending: false })
           .limit(1)
           .maybeSingle(),
@@ -125,9 +125,10 @@ export default async function handler(req, res) {
         latest_anchor: latestAnchor
           ? {
               anchor_date: latestAnchor.anchor_date || null,
-              chain_tip_seq: latestAnchor.chain_tip_seq ?? null,
-              chain_tip_hash: latestAnchor.chain_tip_hash || null,
-              anchored_at: latestAnchor.created_at || null,
+              chain_tip_seq: latestAnchor.head_seq ?? null,
+              chain_tip_hash: latestAnchor.head_hash || null,
+              anchored_at: latestAnchor.anchored_at || null,
+              verified: latestAnchor.verified ?? null,
             }
           : null,
         witness_status: latestAnchor ? 'anchored' : 'ready_no_anchors_yet',
@@ -143,7 +144,7 @@ export default async function handler(req, res) {
       },
       dual_custody_policies: {
         security_gate_enabled: settings.security_gate_enabled !== false,
-        dual_approval_thresholds: settings.dual_approval_thresholds || {
+        dual_approval_thresholds: settings.desk_customization?.dual_approval_thresholds || {
           cage_fill_usd: 1000,
           payout_usd: 2500,
           comp_award_usd: 100,

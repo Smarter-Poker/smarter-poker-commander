@@ -72,7 +72,7 @@ export function useIdlePrivacyClear({
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     if (!enabled) return undefined;
-    return attachIdlePrivacyTimer({
+    const cleanup = attachIdlePrivacyTimer({
       target: window,
       timeoutMs,
       onIdleClear: () => {
@@ -81,6 +81,9 @@ export function useIdlePrivacyClear({
         }
       },
     });
+    return () => {
+      cleanup();
+    };
   }, [enabled, timeoutMs]);
 }
 

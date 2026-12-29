@@ -12,6 +12,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { isTwilioConfigured } from '../../../src/lib/commander/twilio';
 import { evaluateRoomLaunchReadiness } from '../../../src/lib/commander/roomLaunchReadiness';
 
 const ALLOWED_ROLES = ['owner', 'manager', 'floor'];
@@ -74,6 +75,7 @@ export default async function handler(req, res) {
       vaultRes,
       hardwareRes,
       displaysRes,
+      subsRes,
     ] = await Promise.all([
       safeQuery(
         sb.from('poker_venues')
@@ -83,7 +85,7 @@ export default async function handler(req, res) {
       ),
       safeQuery(
         sb.from('commander_venue_settings')
-          .select('venue_id, sms_notifications_enabled, email_reports_enabled, opening_bank_cents, billing_status')
+          .select('venue_id, sms_notifications_enabled, desk_customization')
           .eq('venue_id', venueId)
           .maybeSingle(),
       ),
@@ -121,6 +123,12 @@ export default async function handler(req, res) {
           .select('id', { count: 'exact', head: true })
           .eq('venue_id', venueId),
       ),
+      safeQuery(
+        sb.from('commander_subscriptions')
+          .select('status')
+          .eq('venue_id', venueId)
+          .limit(5),
+      ),
     ]);
 
     const hardwareRows = Array.isArray(hardwareRes.data) ? hardwareRes.data : [];
@@ -129,19 +137,24 @@ export default async function handler(req, res) {
     ).length;
 
     const settingsRow = settingsRes.data && typeof settingsRes.data === 'object' ? settingsRes.data : {};
+    const deskConfig = settingsRow.desk_customization && typeof settingsRow.desk_customization === 'object'
+      ? settingsRow.desk_customization
+      : {};
+    const subRows = Array.isArray(subsRes.data) ? subsRes.data : [];
+    const hasActiveSub = subRows.some((r) => ['active', 'trialing'].includes(String(r?.status || '').toLowerCase()));
+
     const snapshot = {
       venue: venueRes.data || null,
       staff_with_pin_count: Number(pinStaffRes.count) || 0,
       active_tables_count: Number(tablesRes.count) || 0,
       active_games_count: Number(gamesRes.count) || 0,
-      opening_bank_cents: Number(settingsRow.opening_bank_cents) || 0,
+      opening_bank_cents: Number(deskConfig.opening_bank_cents) || 0,
       cage_vault_configured: (Number(vaultRes.count) || 0) > 0,
       printers_online_count: printersOnlineCount,
       displays_paired_count: Number(displaysRes.count) || 0,
-      twilio_configured: Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN)
-        || settingsRow.sms_notifications_enabled === true,
-      email_configured: Boolean(process.env.RESEND_API_KEY) || settingsRow.email_reports_enabled === true,
-      billing_active: String(settingsRow.billing_status || '').toLowerCase() === 'active',
+      twilio_configured: isTwilioConfigured() || settingsRow.sms_notifications_enabled === true,
+      email_configured: Boolean(process.env.RESEND_API_KEY) || deskConfig.email_reports_enabled === true,
+      billing_active: hasActiveSub || String(deskConfig.billing_status || '').toLowerCase() === 'active',
     };
 
     const evaluation = evaluateRoomLaunchReadiness(snapshot);
