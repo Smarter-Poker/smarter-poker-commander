@@ -19,7 +19,7 @@
  *    numbers and member ids only, never names, phones, emails or ID numbers.
  */
 
-import { isDateKey } from './businessDate';
+import { isDateKey, businessDateKey } from './businessDate';
 
 export const VALID_MEMBERSHIP_TIERS = Object.freeze([
   'standard', 'gold', 'platinum', 'vip', 'daily', 'weekly', 'monthly', 'yearly',
@@ -93,7 +93,7 @@ export function phoneDuplicateKey(raw) {
  * Returns { expired_id, underage, age_years }.
  */
 export function evaluateImportComplianceFlags({ date_of_birth, id_expiry, todayKey, minAge = 18 } = {}) {
-  const today = isDateKey(todayKey) ? todayKey : new Date().toISOString().slice(0, 10);
+  const today = isDateKey(todayKey) ? todayKey : businessDateKey();
   const expiry = cleanText(id_expiry);
   const expired_id = Boolean(isDateKey(expiry) && expiry < today);
 

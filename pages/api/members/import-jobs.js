@@ -173,13 +173,14 @@ export default async function handler(req, res) {
       try {
         const { error: notifyErr } = await sb.from('commander_notifications').insert({
           venue_id: venueId,
-          notification_type: 'member_import_approval_requested',
+          notification_type: 'custom',
           channel: 'in_app',
           title: 'Member Import Waiting For Owner Approval',
           message: `${actorName} Staged "${job.file_name}" (${job.valid_rows} Rows, $${job.opening_comp_dollars.toFixed(2)} Opening Comps, ${job.opening_time_minutes} Opening Minutes).`,
           status: 'sent',
           sent_at: new Date().toISOString(),
           metadata: {
+            alert_kind: 'member_import_approval_requested',
             job_id: job.job_id,
             file_sha256: job.file_sha256,
             opening_comp_dollars: job.opening_comp_dollars,

@@ -210,7 +210,7 @@ export function CompliancePreFlightPanel({
           type="button"
           data-testid="download-preflight-summary-btn"
           onClick={onDownloadPreFlightSummary}
-          className="min-h-[36px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+          className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
         >
           <Download className="w-3.5 h-3.5" /> Download Pre-Flight Summary
         </SatinButton>
@@ -340,7 +340,7 @@ export function RosterSyncPanel({
               disabled={!confirmed || syncing}
               data-testid="roster-sync-execute-btn"
               onClick={onExpireMissing}
-              className="min-h-[40px] px-3 text-xs font-semibold"
+              className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold"
             >
               {syncing ? 'Expiring Members...' : `Mark ${count} Missing Members Expired`}
             </SatinButton>
@@ -390,7 +390,7 @@ export function StagedJobsPanel({
             disabled={staging}
             data-testid="stage-for-owner-approval-btn"
             onClick={onStageCurrent}
-            className="min-h-[36px] px-3 text-xs font-semibold"
+            className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-semibold"
           >
             {staging ? 'Staging...' : 'Stage For Owner Approval'}
           </SatinButton>
@@ -437,7 +437,7 @@ export function StagedJobsPanel({
                       disabled={busyJobId === job.job_id}
                       data-testid={`staged-job-approve-${job.job_id}`}
                       onClick={() => onApproveJob(job.job_id, pinByJob[job.job_id] || '')}
-                      className="min-h-[36px] px-3 text-xs font-semibold inline-flex items-center gap-1"
+                      className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-semibold inline-flex items-center gap-1"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" /> Approve
                     </SatinButton>
@@ -447,7 +447,7 @@ export function StagedJobsPanel({
                       type="button"
                       disabled={busyJobId === job.job_id}
                       onClick={() => onRejectJob(job.job_id)}
-                      className="min-h-[36px] px-3 text-xs font-semibold inline-flex items-center gap-1"
+                      className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-semibold inline-flex items-center gap-1"
                     >
                       <XCircle className="w-3.5 h-3.5" /> Reject
                     </SatinButton>
@@ -457,7 +457,7 @@ export function StagedJobsPanel({
                       type="button"
                       disabled={busyJobId === job.job_id}
                       onClick={() => onCancelJob(job.job_id)}
-                      className="min-h-[36px] px-2 text-xs"
+                      className="min-h-[44px] sm:min-h-[36px] px-2 text-xs"
                     >
                       Remove
                     </SatinButton>
@@ -477,7 +477,7 @@ export function StagedJobsPanel({
                         pressed={isSelected}
                         data-testid={`staged-job-use-${job.job_id}`}
                         onClick={() => onSelectApprovedJob(isSelected ? null : job)}
-                        className="min-h-[36px] px-3 text-xs font-semibold"
+                        className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-semibold"
                       >
                         {isSelected ? 'Using Owner Approval' : 'Use This Approval'}
                       </SatinButton>
