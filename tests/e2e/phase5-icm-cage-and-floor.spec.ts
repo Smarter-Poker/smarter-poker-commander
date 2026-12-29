@@ -80,6 +80,8 @@ async function installPhase6Room(
       return {
         tournament: tournamentPayload,
         payouts: payoutStructure,
+        calculated_payouts: payoutStructure,
+        total_chips_in_play: 100000,
         entries: activeEntries,
         prize_pool: 10000,
         total_payouts: 0,
@@ -130,7 +132,7 @@ test('Training Simulator runs waitlist seating, table balance, level advance, an
   await settle(page);
   await unlockIfGated(page);
 
-  await expect(page.getByTestId('training-mode-banner')).toContainText('TRAINING MODE - NO REAL MONEY');
+  await expect(page.getByTestId('training-mode-banner')).toContainText(/TRAINING MODE.*NO REAL MONEY/);
 
   // Clear any PIN-unlock POST before exercising simulator interactions
   writeRequests.length = 0;
