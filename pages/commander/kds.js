@@ -260,7 +260,7 @@ export default function CommanderKdsPage() {
         description="Real-time F&B and Chip-Runner bump screen with automatic seat-move rerouting."
         noindex={true}
       />
-      <div
+      <main
         data-testid="commander-kds-screen"
         style={{ background: '#040D18', color: '#F2F7FF', minHeight: 'calc(100vh - 64px)' }}
         className="px-4 py-4 space-y-4 max-w-[1600px] mx-auto"
@@ -489,7 +489,7 @@ export default function CommanderKdsPage() {
             })}
           </div>
         )}
-      </div>
+      </main>
     </CommanderLayout>
   );
 }

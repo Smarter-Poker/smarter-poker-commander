@@ -500,6 +500,7 @@ describe('P8-13 & P8-14: PWA Standard PNG Icons, Shortcuts, ASCII Dash Hygiene &
     const simViewSrc = read('src/components/commander/TrainingSimulatorView.jsx');
     expect(simViewSrc).toContain('minmax(min(100%,');
     expect(simViewSrc).not.toContain('minmax(320px,');
+    expect(read('pages/commander/kds.js')).toMatch(/<main[\s\S]*data-testid="commander-kds-screen"/);
 
     // House Title Case & ASCII dash check across new/modified Lane C files
     const touchedUiFiles = [
