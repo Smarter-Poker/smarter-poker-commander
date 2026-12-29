@@ -13,6 +13,7 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { History, X, RefreshCw, Loader2, RotateCcw, Combine, Crown, Undo2, ArrowRightLeft } from 'lucide-react';
+import { SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { CLUB_CHANGED } from '../../../lib/commander/clubConfirmation';
 import { titleCase } from '../../../lib/commander/formatters';
@@ -120,13 +121,14 @@ export default function WaitlistHistoryDrawer({ isOpen, onClose, venueId, onRest
   if (!isOpen) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Waitlist History"
-      className="fixed inset-0 z-[80] bg-black/70 flex justify-end"
+    <SatinDialog
+      id="waitlist-history-drawer"
+      open={Boolean(isOpen)}
+      onDismiss={onClose}
+      label="Waitlist History"
+      className="!items-stretch !justify-end !p-0"
+      sheetClassName="w-full !max-w-lg border-l border-[#445E77] h-full !max-h-none !rounded-none !p-0 flex flex-col"
     >
-      <div className="w-full max-w-lg bg-[#0A1829] border-l border-[#445E77] h-full flex flex-col">
         <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <History className="w-5 h-5 text-[#F2F7FF]" />
@@ -231,7 +233,6 @@ export default function WaitlistHistoryDrawer({ isOpen, onClose, venueId, onRest
             </div>
           ))}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

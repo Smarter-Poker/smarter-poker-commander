@@ -6,6 +6,7 @@ import { waitlistGameKey } from '../../../lib/commander/waitlistGameChoices';
  */
 import { useState, useEffect, useCallback } from 'react';
 import { ArrowRightLeft, X, Armchair, PhoneCall, Trash2, Plus, ArrowUp, ArrowDown, Clock, QrCode, Loader2 } from 'lucide-react';
+import { SatinDialog } from '../shared/Satin';
 import { titleCase } from '../../../lib/commander/formatters';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
@@ -30,6 +31,7 @@ function formatWaitMins(createdAt, nowMs) {
 }
 
 export default function TableChangeDrawer({
+  open = true,
   children,
   venueId = null,
   tables = [],
@@ -139,23 +141,15 @@ export default function TableChangeDrawer({
   const text = custom.textColor || '#F2F7FF';
 
   return (
-    <div
-      style={{
-        position: 'fixed', inset: 0, zIndex: 55, background: 'rgba(4,13,24,0.8)',
-        display: 'flex', justifyContent: 'flex-end'
-      }}
-      onClick={onClose}
+    <SatinDialog
+      id="waitlist-table-change-drawer"
+      open={Boolean(open)}
+      onDismiss={onClose}
+      label="Table Change Queue"
+      className="!items-stretch !justify-end !p-0"
+      sheetClassName="w-full !max-w-[460px] h-full !max-h-none !rounded-none !p-0 flex flex-col overflow-y-auto"
+      style={{ borderLeft: `2px solid ${border}` }}
     >
-      <div
-        role="dialog"
-        aria-label="Table Change Queue"
-        style={{
-          width: '100%', maxWidth: '460px', height: '100%', background: '#0A1829',
-          borderLeft: `2px solid ${border}`, display: 'flex', flexDirection: 'column',
-          overflowY: 'auto'
-        }}
-        onClick={e => e.stopPropagation()}
-      >
         {/* Header */}
         <div style={{
           padding: '16px 20px', borderBottom: `1px solid ${border}`,
@@ -464,7 +458,6 @@ export default function TableChangeDrawer({
             );
           })}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

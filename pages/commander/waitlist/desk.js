@@ -40,7 +40,8 @@ import { isSamePlayer } from '../../../src/lib/commander/playerIdentity';
 import { averageWaitMinutes } from '../../../src/lib/commander/waitEstimateClient';
 import useEarnedTierBadges, { badgeForId } from '../../../src/lib/commander/useEarnedTierBadges';
 const HostAlertsBar = dynamic(() => import('../../../src/components/commander/shared/HostAlertsBar'), { ssr: false });
-import EarnedTierBadge from '../../../src/components/commander/shared/EarnedTierBadge';
+const EarnedTierBadge = dynamic(() => import('../../../src/components/commander/shared/EarnedTierBadge'), { ssr: false });
+import { SatinDialog } from '../../../src/components/commander/shared/Satin';
 
 const WaitlistDeskBanners = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistDeskBanners'), { ssr: false });
 const WaitlistMustMoveColumns = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistMustMoveColumns'), { ssr: false });
@@ -299,7 +300,7 @@ export default function WaitlistDesk() {
   const searchInputRef = useRef(null);
   const initialCustomRef = useRef(null);
   const waitlistsRef = useRef({ desktop: [], mobile: [] });
-  const modalOpen = Boolean(priorityMove || seatModal || showAddWalkIn || showAddGame || closeGame || mergeGame || tableView || splitGame || breakFeeder || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
+  const modalOpen = Boolean(priorityMove || seatModal || showAddWalkIn || showAddGame || closeGame || mergeGame || tableView || splitGame || breakFeeder || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer || showLaunchInterest);
   const handleCallRef = useRef(null);
 
   useEffect(() => {
@@ -821,7 +822,7 @@ export default function WaitlistDesk() {
         setShowMore(false);
         return;
       }
-      if (accessDenied || modalOpen || e.target?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
+      if (accessDenied || modalOpen || e.target?.closest?.('[data-satin-dialog], [aria-modal="true"]')) return;
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
       if (pendingShortcutTimer !== null) {
         cancelPendingShortcut();
@@ -1846,18 +1847,27 @@ export default function WaitlistDesk() {
             <FloorPaController />
           </div>
         )}
-        {showLaunchInterest && (
+        <SatinDialog
+          id="waitlist-desk-launch-interest"
+          open={showLaunchInterest}
+          onDismiss={() => {
+            if (!launchInterestBusy) setShowLaunchInterest(false);
+          }}
+          disableEscape={launchInterestBusy}
+          label="Launch Interest List Table"
+          sheetClassName="w-full max-w-lg p-5 space-y-3"
+        >
           <section
             aria-label="Launch Interest List Table"
             data-testid="desk-launch-interest-panel"
-            style={{ padding: '12px 16px', background: '#0A1829', borderBottom: `1px solid ${c.borderColor}55`, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}
+            style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}
           >
-            <strong style={{ fontSize: '13px', color: '#F2F7FF' }}>Launch Interest List Table:</strong>
+            <strong style={{ fontSize: '14px', color: '#F2F7FF', width: '100%' }}>Launch Interest List Table</strong>
             <select
               aria-label="Interest List Game"
               value={launchInterestLabel || allGames[0]?.[0] || ''}
               onChange={(e) => setLaunchInterestLabel(e.target.value)}
-              style={{ minHeight: '40px', padding: '0 10px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77' }}
+              style={{ minHeight: '44px', padding: '0 10px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77', flex: '1 1 180px' }}
             >
               {allGames.length === 0 && <option value="">No Interest Lists Yet</option>}
               {allGames.map(([label, list]) => (
@@ -1870,7 +1880,7 @@ export default function WaitlistDesk() {
               aria-label="Assign Open Table"
               value={launchInterestTableNum}
               onChange={(e) => setLaunchInterestTableNum(e.target.value)}
-              style={{ minHeight: '40px', padding: '0 10px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77' }}
+              style={{ minHeight: '44px', padding: '0 10px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77', flex: '1 1 160px' }}
             >
               <option value="">Auto / Unassigned Table</option>
               {tables
@@ -1889,29 +1899,32 @@ export default function WaitlistDesk() {
                 max={20}
                 value={launchInterestMinPlayers}
                 onChange={(e) => setLaunchInterestMinPlayers(Number(e.target.value) || 6)}
-                style={{ width: '58px', minHeight: '40px', padding: '0 8px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77' }}
+                style={{ width: '64px', minHeight: '44px', padding: '0 8px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77' }}
               />
             </label>
-            <button
-              type="button"
-              className="cmd-btn-primary"
-              data-testid="desk-confirm-launch-interest-btn"
-              disabled={launchInterestBusy || allGames.length === 0}
-              onClick={() => handleLaunchInterestList(launchInterestLabel || allGames[0]?.[0] || '')}
-              style={{ minHeight: '44px', padding: '0 14px', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}
-            >
-              {launchInterestBusy ? 'Launching...' : '1-Tap Launch & Call Top 9'}
-            </button>
-            <button
-              type="button"
-              className="cmd-btn-primary"
-              onClick={() => setShowLaunchInterest(false)}
-              style={{ minHeight: '44px', padding: '0 12px', borderRadius: '8px', cursor: 'pointer' }}
-            >
-              Close
-            </button>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', width: '100%', paddingTop: '4px' }}>
+              <button
+                type="button"
+                className="cmd-btn-primary"
+                onClick={() => setShowLaunchInterest(false)}
+                disabled={launchInterestBusy}
+                style={{ minHeight: '44px', padding: '0 12px', borderRadius: '8px', cursor: 'pointer' }}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                className="cmd-btn-primary"
+                data-testid="desk-confirm-launch-interest-btn"
+                disabled={launchInterestBusy || allGames.length === 0}
+                onClick={() => handleLaunchInterestList(launchInterestLabel || allGames[0]?.[0] || '')}
+                style={{ minHeight: '44px', padding: '0 14px', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                {launchInterestBusy ? 'Launching...' : '1-Tap Launch & Call Top 9'}
+              </button>
+            </div>
           </section>
-        )}
+        </SatinDialog>
         {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
         {showDemandAdvisor && venueId && (
           <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: `1px solid ${c.borderColor}33` }}>
@@ -2354,8 +2367,9 @@ export default function WaitlistDesk() {
         />
 
         {/* ═══ LAZY-LOADED TABLE CHANGE QUEUE DRAWER ═══ */}
-        <div hidden={!showTableChanges}>
+        {showTableChanges && (
           <TableChangeDrawer
+            open={showTableChanges}
             venueId={venueId}
             tables={tables}
             entries={tableChangeEntries}
@@ -2382,7 +2396,7 @@ export default function WaitlistDesk() {
               onRefresh={() => fetchData()}
             />
           </TableChangeDrawer>
-        </div>
+        )}
 
         {/* ═══ LAZY-LOADED SECONDARY MODALS (Edit Game, Add Game, Desk Customization) ═══ */}
         {priorityMove && <WaitlistPriorityDialog move={priorityMove} venueId={venueId} club={club}

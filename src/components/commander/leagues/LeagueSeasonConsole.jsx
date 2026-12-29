@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
 import { SatinInput, SatinSelect, SatinTextarea } from '../shared/SatinForms';
+import { useConfirmAction } from '../shared/ConfirmModal';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { parseLeagueConfig, EVENT_MULTIPLIERS, computeLockedRulesDigest } from '../../../lib/commander/leagueConfig';
@@ -110,7 +111,9 @@ function getStandingStreakBadges(s, cfg) {
   return badges;
 }
 
-export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZone, onClose, onChanged, onTemplateSaved, showToast, confirm }) {
+export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZone, onClose, onChanged, onTemplateSaved, showToast, confirm: confirmProp }) {
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
+  const askConfirm = confirmProp || requestConfirm;
   const [tab, setTab] = useState('standings');
   const [board, setBoard] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -214,14 +217,15 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
           <>
             {tab === 'standings' && <StandingsTab board={board} revision={revision} cfg={cfg} act={act} busy={busy} view={view} isManager={isManager} onRecalculate={() => loadBoard(true)} otherLeagues={leagues.filter(l => l.id !== league.id && l.status === 'active')} />}
             {tab === 'events' && <EventsTab league={league} cfg={cfg} act={act} busy={busy} view={view} staff={staff} timeZone={timeZone} showToast={showToast} />}
-            {tab === 'players' && <PlayersTab league={league} staff={staff} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} showToast={showToast} />}
+            {tab === 'players' && <PlayersTab league={league} staff={staff} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} askConfirm={askConfirm} showToast={showToast} />}
             {tab === 'championship' && <ChampionshipTab league={league} cfg={cfg} board={board} revision={revision} act={act} busy={busy} staff={staff} />}
-            {tab === 'season' && <SeasonTab league={league} cfg={cfg} board={board} revision={revision} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} showToast={showToast} staff={staff} onTemplateSaved={onTemplateSaved} />}
-            {tab === 'integrity' && <IntegrityTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} />}
+            {tab === 'season' && <SeasonTab league={league} cfg={cfg} board={board} revision={revision} act={act} busy={busy} view={view} isManager={isManager} askConfirm={askConfirm} showToast={showToast} staff={staff} onTemplateSaved={onTemplateSaved} />}
+            {tab === 'integrity' && <IntegrityTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} askConfirm={askConfirm} />}
             {tab === 'audit' && <AuditTab view={view} />}
           </>
         ) : null}
       </div>
+      {!confirmProp && <ConfirmDialog />}
     </SatinDialog>
   );
 }
@@ -787,7 +791,7 @@ function OfflineFinishSheetPanel({ act, busy, onDone }) {
 
 // ─────────────────────────────────────────────────────────── Players ──
 
-function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, confirm, showToast }) {
+function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, askConfirm, showToast }) {
   const [members, setMembers] = useState(null);
   const [adjustments, setAdjustments] = useState([]);
   const [rosterRequests, setRosterRequests] = useState([]);
@@ -926,7 +930,7 @@ function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, con
                 ))}
                 {m.enrolled && (
                   <SatinButton size="sm" disabled={busy} onClick={async () => {
-                    const ok = confirm ? await confirm(`Remove ${m.player_name || 'This Player'} From The Roster?`) : true;
+                    const ok = await askConfirm(`Remove ${m.player_name || 'This Player'} From The Roster?`);
                     if (!ok) return;
                     const r = await act({ action: 'unenroll', player_key: m.player_key, player_name: m.player_name }, { success: 'Player Removed From Roster' });
                     if (r.ok) load();
@@ -1193,7 +1197,7 @@ function ChampionshipTab({ league, cfg, board, revision, act, busy, staff }) {
 
 // ──────────────────────────────────────────────────────────── Season ──
 
-function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, confirm, showToast, staff, onTemplateSaved }) {
+function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, askConfirm, showToast, staff, onTemplateSaved }) {
   const [insights, setInsights] = useState(null);
   const [payouts, setPayouts] = useState(null);
   const [pin, setPin] = useState('');
@@ -1730,7 +1734,7 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
             <span className="flex-1 text-[#F2F7FF]">#{p.place} {p.player_name || 'TBD'} · {p.pct}% · {money(p.amount)}</span>
             {p.paid ? <Badge tone="green">Paid {new Date(p.paid.paid_at).toLocaleDateString()}</Badge> : payouts?.season_completed && isManager && p.amount > 0 && p.player_name && (
               <SatinButton size="sm" variant="primary" disabled={busy} onClick={async () => {
-                const ok = confirm ? await confirm(`Pay ${money(p.amount)} To ${p.player_name} From The Cage? It Is Logged On Today's Cage Ledger And Tax Records.`) : true;
+                const ok = await askConfirm(`Pay ${money(p.amount)} To ${p.player_name} From The Cage? It Is Logged On Today's Cage Ledger And Tax Records.`);
                 if (!ok) return;
                 await executePaySeasonPlace();
               }}>Pay Through Cage</SatinButton>
@@ -1797,7 +1801,7 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
           </SatinButton>
           <div className="pt-2 border-t border-[#1B3753]">
             <SatinButton size="sm" variant="primary" disabled={busy || !isManager} onClick={async () => {
-              const ok = confirm ? await confirm('Archive This Season To The Hall Of Fame? The Champion, Podium And Final Standings Are Locked Forever And The League Is Marked Completed.') : true;
+              const ok = await askConfirm('Archive This Season To The Hall Of Fame? The Champion, Podium And Final Standings Are Locked Forever And The League Is Marked Completed.');
               if (!ok) return;
               await act({ action: 'archive_season' }, { success: 'Season Archived To The Hall Of Fame' });
               loadPayouts();
@@ -1868,7 +1872,7 @@ function NoShowPanel({ tid, revision, act, busy }) {
 
 // ───────────────────────────────────────────────────────── Integrity ──
 
-function IntegrityTab({ league, cfg, board, act, busy, view, isManager, confirm }) {
+function IntegrityTab({ league, cfg, board, act, busy, view, isManager, askConfirm }) {
   const [data, setData] = useState(null);
   const [reason, setReason] = useState('');
   const [answers, setAnswers] = useState({});
@@ -1894,7 +1898,7 @@ function IntegrityTab({ league, cfg, board, act, busy, view, isManager, confirm 
         )}
         <div className="flex gap-2 flex-wrap items-end">
           {!fin.finalized && <SatinButton variant="primary" disabled={busy || !isManager} onClick={async () => {
-            const ok = confirm ? await confirm('Publish The Final Standings For Player Review? Prizes Are Paid In This Order Once The Review Ends.') : true;
+            const ok = await askConfirm('Publish The Final Standings For Player Review? Prizes Are Paid In This Order Once The Review Ends.');
             if (ok) run({ action: 'finalize_standings' }, 'Final Standings Published For Review');
           }}>Publish Final Standings</SatinButton>}
           {fin.finalized && isManager && (

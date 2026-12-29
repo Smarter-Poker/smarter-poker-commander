@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { parsePayoutStructure, displayPlayLevelNumber } from '../../../lib/parseBlindStructure';
@@ -58,9 +59,7 @@ async function loadArray(url, key, signal) {
 }
 
 export default function TournamentReadiness({ event, onClose }) {
-  const ref = useRef(null);
   const [resources, setResources] = useState(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
   useEffect(() => {
     const controller = new AbortController();
     const opts = controller.signal;
@@ -72,12 +71,21 @@ export default function TournamentReadiness({ event, onClose }) {
       .catch((err) => { if (err?.name === 'AbortError') return; });
     return () => controller.abort();
   }, [event.id, event.venue_id]);
-  return <dialog ref={ref} onCancel={onClose} aria-labelledby="readiness-title" className="w-[min(94vw,34rem)] max-h-[85vh] rounded-xl border border-slate-600 bg-slate-950 p-5 text-slate-100 backdrop:bg-black/70">
-    <div className="flex items-center justify-between gap-4"><h2 id="readiness-title" className="text-lg font-bold">Event Readiness</h2>
-      <button type="button" className="cmd-btn px-3 py-2" onClick={onClose}>Close</button></div>
-    <p className="mt-2">{event.name}</p>
-    <ul className="mt-4 divide-y divide-slate-700">{readinessRows(event, resources?.tables, resources?.screens).map(([name, value, href]) =>
-      <li key={name}><Link href={href} className="block py-3"><span className="block text-sm text-slate-300">{name}</span>
-        <span className="text-[#F2F7FF]">{!resources && ['Seating', 'Clock Screen'].includes(name) ? 'Checking…' : value}</span></Link></li>)}</ul>
-  </dialog>;
+  return (
+    <SatinDialog
+      id="tournaments-event-readiness"
+      open
+      onDismiss={onClose}
+      labelledBy="readiness-title"
+      className="!items-center !p-4"
+      sheetClassName="w-[min(94vw,34rem)] !max-w-[34rem] !max-h-[85vh] !p-5"
+    >
+      <div className="flex items-center justify-between gap-4"><h2 id="readiness-title" className="text-lg font-bold">Event Readiness</h2>
+        <button type="button" className="cmd-btn px-3 py-2" onClick={onClose}>Close</button></div>
+      <p className="mt-2">{event.name}</p>
+      <ul className="mt-4 divide-y divide-slate-700">{readinessRows(event, resources?.tables, resources?.screens).map(([name, value, href]) =>
+        <li key={name}><Link href={href} className="block py-3"><span className="block text-sm text-slate-300">{name}</span>
+          <span className="text-[#F2F7FF]">{!resources && ['Seating', 'Clock Screen'].includes(name) ? 'Checking…' : value}</span></Link></li>)}</ul>
+    </SatinDialog>
+  );
 }

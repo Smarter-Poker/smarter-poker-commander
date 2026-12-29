@@ -40,7 +40,7 @@ import {
   AlertTriangle, Plus, X, Timer, QrCode, Camera, ArrowLeft, Delete, MessageSquare, CreditCard,
   Nfc
 } from 'lucide-react';
-import { SatinButton, SatinBadge } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinBadge, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useWakeLock from '../../src/hooks/useWakeLock';
 import { KioskAction, KioskIcon } from '../../src/components/commander/kiosk/KioskChrome';
@@ -1806,33 +1806,43 @@ export default function MembershipKiosk() {
       >
         {isNonEnKiosk ? kioskLocale.toUpperCase() : ''}
       </div>
-      {kioskLocked && unlockPrompt && (
-        <div role="dialog" aria-modal="true" aria-label="Unlock Kiosk" className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4">
-          <form
-            className="w-full max-w-xs rounded-2xl border border-[#2A4560] bg-[#0A1829] p-5 text-center"
-            onSubmit={(e) => { e.preventDefault(); if (unlockPin) tryUnlock(unlockPin); }}
-          >
-            <p className="text-lg font-bold text-white mb-1">Unlock Kiosk</p>
-            <p className="text-sm text-[#BDD0E2] mb-3">Enter The Kiosk Exit PIN Set In Settings</p>
-            <input
-              type="password"
-              inputMode="numeric"
-              autoComplete="off"
-              maxLength={8}
-              value={unlockPin}
-              onChange={(e) => setUnlockPin(e.target.value.replace(/\D/g, ''))}
-              aria-label="Kiosk Exit PIN"
-              className="cmd-input w-full text-center text-xl tracking-widest mb-2"
-              autoFocus
-            />
-            {unlockError && <p className="text-sm text-[#EF4444] mb-2" role="alert">{unlockError}</p>}
-            <div className="flex gap-2">
-              <button type="button" onClick={() => { setUnlockPrompt(false); setUnlockPin(''); setUnlockError(''); }} className="flex-1 h-11 rounded-xl border border-[#2A4560] text-[#BDD0E2] font-semibold">Cancel</button>
-              <SatinButton variant="primary" type="submit" disabled={unlockBusy || unlockPin.length < 4} className="flex-1 h-11 rounded-xl text-white font-semibold disabled:opacity-50">Unlock</SatinButton>
-            </div>
-          </form>
-        </div>
-      )}
+      <SatinDialog
+        id="kiosk-unlock-exit-pin"
+        open={Boolean(kioskLocked && unlockPrompt)}
+        onDismiss={() => {
+          if (!unlockBusy) {
+            setUnlockPrompt(false);
+            setUnlockPin('');
+            setUnlockError('');
+          }
+        }}
+        disableEscape={unlockBusy}
+        label="Unlock Kiosk"
+        sheetClassName="w-full max-w-xs p-5 text-center"
+      >
+        <form
+          onSubmit={(e) => { e.preventDefault(); if (unlockPin) tryUnlock(unlockPin); }}
+        >
+          <p className="text-lg font-bold text-white mb-1">Unlock Kiosk</p>
+          <p className="text-sm text-[#BDD0E2] mb-3">Enter The Kiosk Exit PIN Set In Settings</p>
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={8}
+            value={unlockPin}
+            onChange={(e) => setUnlockPin(e.target.value.replace(/\D/g, ''))}
+            aria-label="Kiosk Exit PIN"
+            className="cmd-input w-full text-center text-xl tracking-widest mb-2"
+            autoFocus
+          />
+          {unlockError && <p className="text-sm text-[#EF4444] mb-2" role="alert">{unlockError}</p>}
+          <div className="flex gap-2">
+            <SatinButton variant="secondary" type="button" onClick={() => { setUnlockPrompt(false); setUnlockPin(''); setUnlockError(''); }} className="flex-1 h-11 rounded-xl font-semibold">Cancel</SatinButton>
+            <SatinButton variant="primary" type="submit" disabled={unlockBusy || unlockPin.length < 4} className="flex-1 h-11 rounded-xl text-white font-semibold disabled:opacity-50">Unlock</SatinButton>
+          </div>
+        </form>
+      </SatinDialog>
       <SEOHead
         title={displayVenueName ? `${displayVenueName} - Player Kiosk | Club Commander` : 'Player Kiosk | Club Commander'}
         description="Self-Service Player Check-In, Waiting List, Account Balances And Registration."

@@ -10,7 +10,7 @@
  *  - Factual COMMANDER_FREE_MODE-aware CTA copy (no invented room counts)
  *  - Interactive Demo Modal with product module tabs, Escape & backdrop close
  */
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import SEOHead from '../../src/components/seo/SEOHead';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
@@ -21,7 +21,7 @@ import {
 import { COMMANDER_FREE_MODE, COMMANDER_FREE_TAGLINE } from '../../src/lib/commander/tierConfig';
 import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
 import entryStyles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 
 const FEATURES = [
   { icon: Users, title: 'Digital Waitlist', description: 'Players Join From Their Phone. Staff Manage Everything From One Screen. No More Paper Lists.' },
@@ -249,13 +249,6 @@ export default function CommanderLanding() {
   const [showDemo, setShowDemo] = useState(false);
   const [demoTab, setDemoTab] = useState('waitlist');
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (!showDemo) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') setShowDemo(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [showDemo]);
 
   function handleGetStarted() {
     router.push('/commander/register');
@@ -519,101 +512,94 @@ export default function CommanderLanding() {
         </footer>
 
         {/* Interactive Walkthrough Modal */}
-        {showDemo && (
-          <div
-            className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4"
-            onClick={() => setShowDemo(false)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="commander-walkthrough-title"
-              className="cmd-panel cmd-corner-lights cmd-device-form-sheet w-full max-w-4xl overflow-x-hidden"
-              onClick={(e) => e.stopPropagation()}
+        <SatinDialog
+          id="marketing-interactive-walkthrough"
+          open={showDemo}
+          onDismiss={() => setShowDemo(false)}
+          labelledBy="commander-walkthrough-title"
+          sheetClassName="cmd-panel cmd-corner-lights cmd-device-form-sheet w-full max-w-4xl !p-0 overflow-x-hidden"
+        >
+          <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+            <h3 id="commander-walkthrough-title" className="text-lg font-semibold text-white">Club Commander Interactive Walkthrough</h3>
+            <button
+              type="button"
+              aria-label="Close Demo"
+              onClick={() => setShowDemo(false)}
+              className="p-2 hover:bg-[#132A42] rounded-lg text-[#BDD0E2]"
             >
-              <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-                <h3 id="commander-walkthrough-title" className="text-lg font-semibold text-white">Club Commander Interactive Walkthrough</h3>
-                <button
-                  type="button"
-                  aria-label="Close Demo"
-                  onClick={() => setShowDemo(false)}
-                  className="p-2 hover:bg-[#132A42] rounded-lg text-[#BDD0E2]"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="p-6 space-y-6">
-                <div className="flex gap-2 overflow-x-auto pb-1">
-                  {DEMO_TABS.map((tab) => {
-                    const Icon = tab.icon;
-                    const active = demoTab === tab.id;
-                    return (
-                      <SatinButton variant={active ? 'primary' : 'secondary'}
-                        type="button"
-                        key={tab.id}
-                        onClick={() => setDemoTab(tab.id)}
-                        aria-pressed={active}
-                        className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 whitespace-nowrap border transition-colors ${
-                          active
-                            ? 'border-[#1054AE] text-white'
-                            : 'border-[#445E77] text-[#BDD0E2] hover:text-white'
-                        }`}
-                      >
-                        <Icon className="w-4 h-4" />
-                        {tab.label}
-                      </SatinButton>
-                    );
-                  })}
-                </div>
-
-                <div className="cmd-device-sheet p-5 rounded-xl border border-[#445E77] space-y-4">
-                  <div className="flex items-center gap-3">
-                    {(() => {
-                      const ActiveIcon = activeDemo.icon;
-                      return (
-                        <div className="w-11 h-11 rounded-xl bg-[#0C55C0]/20 flex items-center justify-center">
-                          <ActiveIcon className="w-6 h-6 text-[#F2F7FF]" />
-                        </div>
-                      );
-                    })()}
-                    <h4 className="text-lg font-bold text-white">{activeDemo.headline}</h4>
-                  </div>
-                  <ul className="space-y-2.5">
-                    {activeDemo.bullets.map((bullet, idx) => (
-                      <li key={idx} className="flex items-start gap-2.5 text-sm text-[#BDD0E2]">
-                        <Check className="w-4 h-4 text-[#F2F7FF] shrink-0 mt-0.5" />
-                        <span>{bullet}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-                  <button
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          <div className="p-6 space-y-6">
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {DEMO_TABS.map((tab) => {
+                const Icon = tab.icon;
+                const active = demoTab === tab.id;
+                return (
+                  <SatinButton variant={active ? 'primary' : 'secondary'}
                     type="button"
-                    onClick={() => {
-                      setShowDemo(false);
-                      handleGetStarted();
-                    }}
-                    className="cmd-btn cmd-btn-primary w-full sm:w-auto"
+                    key={tab.id}
+                    onClick={() => setDemoTab(tab.id)}
+                    aria-pressed={active}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 whitespace-nowrap border transition-colors ${
+                      active
+                        ? 'border-[#1054AE] text-white'
+                        : 'border-[#445E77] text-[#BDD0E2] hover:text-white'
+                    }`}
                   >
-                    {COMMANDER_FREE_MODE ? 'Get Started Free' : 'Get Started - First Month $1'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowDemo(false);
-                      handleRequestDemo();
-                    }}
-                    className="cmd-btn cmd-btn-secondary w-full sm:w-auto"
-                  >
-                    Schedule Live Demo
-                  </button>
-                </div>
+                    <Icon className="w-4 h-4" />
+                    {tab.label}
+                  </SatinButton>
+                );
+              })}
+            </div>
+
+            <div className="cmd-device-sheet p-5 rounded-xl border border-[#445E77] space-y-4">
+              <div className="flex items-center gap-3">
+                {(() => {
+                  const ActiveIcon = activeDemo.icon;
+                  return (
+                    <div className="w-11 h-11 rounded-xl bg-[#0C55C0]/20 flex items-center justify-center">
+                      <ActiveIcon className="w-6 h-6 text-[#F2F7FF]" />
+                    </div>
+                  );
+                })()}
+                <h4 className="text-lg font-bold text-white">{activeDemo.headline}</h4>
               </div>
+              <ul className="space-y-2.5">
+                {activeDemo.bullets.map((bullet, idx) => (
+                  <li key={idx} className="flex items-start gap-2.5 text-sm text-[#BDD0E2]">
+                    <Check className="w-4 h-4 text-[#F2F7FF] shrink-0 mt-0.5" />
+                    <span>{bullet}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDemo(false);
+                  handleGetStarted();
+                }}
+                className="cmd-btn cmd-btn-primary w-full sm:w-auto"
+              >
+                {COMMANDER_FREE_MODE ? 'Get Started Free' : 'Get Started - First Month $1'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDemo(false);
+                  handleRequestDemo();
+                }}
+                className="cmd-btn cmd-btn-secondary w-full sm:w-auto"
+              >
+                Schedule Live Demo
+              </button>
             </div>
           </div>
-        )}
+        </SatinDialog>
       </div>
     </>
   );

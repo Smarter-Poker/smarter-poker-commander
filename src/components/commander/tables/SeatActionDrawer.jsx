@@ -19,7 +19,7 @@ import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { playSuccess } from '../../../lib/commander/soundEngine';
 import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
 import { parseCardPayload } from '../../../lib/commander/nfcReader';
-import { SatinButton } from '../shared/Satin';
+import { SatinButton, SatinDialog } from '../shared/Satin';
 
 export function extractApiError(json, fallback = 'Action Failed. Please Try Again.') {
   if (!json) return fallback;
@@ -766,28 +766,17 @@ export default function SeatActionDrawer({
   const timerLabel = session?.time_remaining != null && !isTournament ? formatTimer(session.time_remaining) : null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Table ${tableNum} Seat ${seatNumber} Actions`}
-      onClick={onClose}
+    <SatinDialog
+      id="tables-seat-action-drawer"
+      open={Boolean(open)}
+      onDismiss={onClose}
+      label={`Table ${tableNum} Seat ${seatNumber} Actions`}
+      className="!items-end !p-3"
+      sheetClassName="w-full !max-w-[480px] !max-h-[86vh] overflow-y-auto !p-[18px]"
       style={{
-        position: 'fixed', inset: 0, zIndex: 120,
-        background: 'rgba(4, 13, 24, 0.78)',
-        display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
-        padding: 12,
+        fontFamily: 'Inter, sans-serif',
       }}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: '100%', maxWidth: 480, maxHeight: '86vh', overflowY: 'auto',
-          background: '#0A1829', border: '1px solid #445E77',
-          borderRadius: 16, padding: 18,
-          boxShadow: '0 -12px 40px rgba(0, 0, 0, 0.6)',
-          color: '#F2F7FF', fontFamily: 'Inter, sans-serif',
-        }}
-      >
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
@@ -1441,8 +1430,7 @@ export default function SeatActionDrawer({
             )}
           </div>
         )}
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
 
