@@ -60,8 +60,8 @@ export function classifyKdsSlaBadge(ageMinutes) {
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
-    if (req.method !== 'GET' && req.method !== 'PATCH') {
-      res.setHeader('Allow', ['GET', 'PATCH']);
+    if (req.method !== 'GET' && req.method !== 'PATCH' && req.method !== 'POST') {
+      res.setHeader('Allow', ['GET', 'PATCH', 'POST']);
       return res.status(405).json({
         success: false,
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
@@ -379,9 +379,26 @@ async function handlePatch(req, res, staff) {
     });
   }
 
-  const requestedStage = body.kds_status
+  let requestedStage = body.kds_status
     ? String(body.kds_status).trim().toLowerCase()
-    : NEXT_KDS_STAGE[currentStage];
+    : '';
+
+  if (!requestedStage && body.status) {
+    const rawStatus = String(body.status).trim().toLowerCase();
+    if (rawStatus === 'completed' || rawStatus === 'delivered') {
+      requestedStage = 'delivered';
+    } else if (rawStatus === 'dispatched') {
+      requestedStage = 'dispatched';
+    } else if (rawStatus === 'preparing') {
+      requestedStage = 'preparing';
+    } else if (rawStatus === 'in_progress') {
+      requestedStage = currentStage === 'queued' ? 'preparing' : (NEXT_KDS_STAGE[currentStage] || currentStage);
+    }
+  }
+
+  if (!requestedStage) {
+    requestedStage = NEXT_KDS_STAGE[currentStage];
+  }
 
   if (!KDS_STAGE_ORDER.includes(requestedStage)) {
     return res.status(400).json({

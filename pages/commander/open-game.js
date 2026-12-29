@@ -183,6 +183,9 @@ export default function OpenGame() {
   const [interestPools, setInterestPools] = useState([]);
   const [poolTableById, setPoolTableById] = useState({});
   const [launchingPoolId, setLaunchingPoolId] = useState(null);
+  const [launchingInterestKey, setLaunchingInterestKey] = useState(null);
+  const [interestTableByKey, setInterestTableByKey] = useState({});
+  const [interestMinPlayers, setInterestMinPlayers] = useState(6);
   const [showSavePresetForm, setShowSavePresetForm] = useState(false);
   const [presetName, setPresetName] = useState('');
   const [presetMinBuyin, setPresetMinBuyin] = useState('');
@@ -335,6 +338,49 @@ export default function OpenGame() {
       setToast({ type: 'error', text: 'Connection Error Launching Interest Pool Table' });
     } finally {
       setLaunchingPoolId(null);
+    }
+  };
+
+  const handleOneTapLaunchInterestList = async (item) => {
+    if (!item?.type || !venueId || launchingInterestKey) return;
+    setLaunchingInterestKey(item.key);
+    try {
+      const chosenTableId = interestTableByKey[item.key] || availableTables[0]?.id || null;
+      const chosenTable = availableTables.find((tbl) => String(tbl.id) === String(chosenTableId)) || null;
+      const chosenTableNum = chosenTable ? (chosenTable.table_number ?? chosenTable.number ?? null) : null;
+      const res = await commanderFetch('/api/commander/waitlist/launch-interest-list', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          game_type: item.type,
+          stakes: item.stakes || '',
+          min_players: Math.max(2, Math.min(20, Number(interestMinPlayers) || 6)),
+          table_id: chosenTable?.id || null,
+          table_number: chosenTableNum != null ? Number(chosenTableNum) : null,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({
+          type: 'error',
+          text: extractError(json, 'Could Not Launch Game From Interest List'),
+        });
+        return;
+      }
+      const d = apiData(json);
+      broadcastChange('games');
+      broadcastChange('tables');
+      broadcastChange('waitlist');
+      setToast({
+        type: 'success',
+        text: `Launched ${item.type} ${item.stakes} Table${d.table_number ? ` ${d.table_number}` : ''} - Called Top ${d.called_count || 0} Patron(s) With ${d.hold_minutes || 15}m Hold`,
+      });
+      await Promise.all([fetchRoomState(), fetchInterestPools()]);
+    } catch {
+      setToast({ type: 'error', text: 'Connection Error Launching Interest List Table' });
+    } finally {
+      setLaunchingInterestKey(null);
     }
   };
 
@@ -1287,31 +1333,87 @@ export default function OpenGame() {
                   ))}
                 </section>
               )}
-              {/* Live Interest Lists Quick-Pick Strip */}
+              {/* Live Interest Lists Quick-Pick & 1-Tap Threshold Launch Strip */}
               {interestLists.length > 0 && (
-                <div className="bg-[#0A1829] border border-[#1054AE]/40 rounded-2xl p-4 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                <div className="bg-[#0A1829] border border-[#1054AE]/40 rounded-2xl p-4 space-y-3" data-testid="live-interest-lists-panel">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Users className="w-4 h-4 text-[#F2F7FF]" />
-                      <h2 className="text-sm font-bold text-white">Live Interest Lists & Waitlists</h2>
+                      <h2 className="text-sm font-bold text-white">Live Interest Lists &amp; 1-Tap Table Launch</h2>
                     </div>
-                    <span className="text-xs text-[#F2F7FF] font-semibold">Tap To Open</span>
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-[#BDD0E2]">
+                      <span>Min Threshold</span>
+                      <input
+                        type="number"
+                        min={2}
+                        max={20}
+                        aria-label="Interest List Minimum Players"
+                        value={interestMinPlayers}
+                        onChange={(e) => setInterestMinPlayers(Math.max(2, Math.min(20, Number(e.target.value) || 6)))}
+                        className="w-14 min-h-[36px] rounded-lg border border-[#445E77] bg-[#040D18] px-2 text-xs text-[#F2F7FF]"
+                      />
+                    </label>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {interestLists.map(item => (
-                      <SatinButton variant="primary"
-                        key={item.key}
-                        type="button"
-                        onClick={() => quickPickInterestList(item)}
-                        className="px-3.5 py-2.5 rounded-xl border border-[#1054AE]/40 hover:border-[#1054AE] text-left flex items-center gap-2.5 transition-colors"
-                      >
-                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: item.color }} />
-                        <span className="text-sm font-bold text-white">{item.type} {item.stakes}</span>
-                        <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#1054AE]/20 text-[#F2F7FF]">
-                          {item.count} Waiting
-                        </span>
-                      </SatinButton>
-                    ))}
+                  <div className="space-y-2">
+                    {interestLists.map((item) => {
+                      const chosenTableId = interestTableByKey[item.key] ?? (availableTables[0]?.id || '');
+                      const thresholdMet = item.count >= Math.max(2, Number(interestMinPlayers) || 6);
+                      const isLaunchingList = launchingInterestKey === item.key;
+                      return (
+                        <div
+                          key={item.key}
+                          className="rounded-xl border border-[#2A4560] bg-[#040D18] p-3 flex flex-wrap items-center justify-between gap-2.5"
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: item.color }} />
+                            <span className="text-sm font-bold text-white">{item.type} {item.stakes}</span>
+                            <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#1054AE]/20 text-[#F2F7FF]">
+                              {item.count} Waiting
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {availableTables.length > 0 && (
+                              <select
+                                aria-label={`Table For ${item.type} ${item.stakes}`}
+                                value={chosenTableId}
+                                onChange={(e) => setInterestTableByKey((prev) => ({ ...prev, [item.key]: e.target.value }))}
+                                className="min-h-[40px] rounded-xl border border-[#445E77] bg-[#0A1829] px-2.5 text-xs font-semibold text-[#F2F7FF]"
+                              >
+                                {availableTables.map((tbl) => {
+                                  const tNum = tbl.table_number ?? tbl.number;
+                                  return (
+                                    <option key={tbl.id} value={tbl.id}>
+                                      Table {tNum}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            )}
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
+                              type="button"
+                              onClick={() => quickPickInterestList(item)}
+                              className="min-h-[40px] px-3 text-xs font-semibold"
+                            >
+                              Configure Step-By-Step
+                            </SatinButton>
+                            <SatinButton
+                              variant="primary"
+                              size="sm"
+                              type="button"
+                              disabled={isLaunchingList || !thresholdMet}
+                              data-testid={`one-tap-launch-interest-${item.key}`}
+                              onClick={() => handleOneTapLaunchInterestList(item)}
+                              className="min-h-[40px] px-3.5 text-xs font-bold flex items-center gap-1.5"
+                            >
+                              {isLaunchingList ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                              {thresholdMet ? '1-Tap Launch From Interest List' : `Need ${Math.max(0, interestMinPlayers - item.count)} More`}
+                            </SatinButton>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

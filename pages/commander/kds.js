@@ -23,6 +23,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { getVenueId } from '../../src/lib/commander/clientAuth';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { enqueueOfflineWrite, replayOfflineQueue } from '../../src/lib/commander/offlineQueue';
 
 const STATION_TABS = [
   { key: 'all', label: 'All Active Tickets' },
@@ -42,6 +43,13 @@ const STAGE_TITLES = {
   dispatched: 'Dispatched',
   delivered: 'Delivered',
 };
+
+function resolveNextKdsStage(stage) {
+  const s = String(stage || 'queued').toLowerCase();
+  if (s === 'queued') return 'preparing';
+  if (s === 'preparing') return 'dispatched';
+  return 'delivered';
+}
 
 function formatCentsUsd(cents) {
   const num = Number(cents);
@@ -72,6 +80,7 @@ export default function CommanderKdsPage() {
   const [bumpingId, setBumpingId] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [searchFilter, setSearchFilter] = useState('');
+  const [queuedOfflineById, setQueuedOfflineById] = useState({});
 
   useEffect(() => {
     const resolved = getVenueId();
@@ -108,6 +117,21 @@ export default function CommanderKdsPage() {
 
   useCommanderSync(venueId, fetchTickets, { entities: ['services', 'tables'] });
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleOnline = async () => {
+      try {
+        await replayOfflineQueue();
+        setQueuedOfflineById({});
+        await fetchTickets();
+      } catch {
+        // Queue retains items if network drops again mid-replay
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [fetchTickets]);
+
   const visibleTickets = useMemo(() => {
     const query = searchFilter.trim().toLowerCase();
     if (!query) return tickets;
@@ -124,24 +148,84 @@ export default function CommanderKdsPage() {
 
   const bumpTicket = useCallback(async (ticket) => {
     if (!ticket?.id || bumpingId) return;
-    setBumpingId(String(ticket.id));
+    const ticketIdStr = String(ticket.id);
+    const currentStage = String(ticket.kds_status || 'queued').toLowerCase();
+    const nextStage = resolveNextKdsStage(currentStage);
+    const nextServiceStatus = nextStage === 'delivered' ? 'delivered' : 'in_progress';
+    const attemptKey = `kds_bump:${ticketIdStr}:${currentStage}:${nextStage}`;
+
+    const queueBumpOffline = async () => {
+      const queued = await enqueueOfflineWrite({
+        id: attemptKey,
+        attempt_key: attemptKey,
+        idempotency_key: attemptKey,
+        action_type: 'kds_ticket_bump',
+        method: 'PATCH',
+        entity_key: `kds:${ticketIdStr}`,
+        label: `Bump KDS Ticket ${ticketIdStr} To ${nextStage}`,
+        body: {
+          id: ticket.id,
+          request_id: ticket.id,
+          venue_id: ticket.venue_id || venueId,
+          kds_status: nextStage,
+          status: nextServiceStatus,
+          attempt_key: attemptKey,
+        },
+      });
+      if (queued) {
+        setQueuedOfflineById((prev) => ({
+          ...prev,
+          [ticketIdStr]: { nextStage, status: nextServiceStatus, attemptKey },
+        }));
+        setErrorMsg('');
+      } else {
+        setErrorMsg('Offline Queue Full Or Unavailable - Could Not Queue Ticket Bump');
+      }
+    };
+
+    setBumpingId(ticketIdStr);
     try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await queueBumpOffline();
+        return;
+      }
       const res = await commanderFetch('/api/commander/services/kds', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Idempotency-Key': attemptKey,
+        },
         body: JSON.stringify({
           id: ticket.id,
+          request_id: ticket.id,
           venue_id: ticket.venue_id || venueId,
+          kds_status: nextStage,
+          status: nextServiceStatus,
+          attempt_key: attemptKey,
         }),
       });
       const json = await readJson(res);
       if (res.ok && json?.success) {
+        setQueuedOfflineById((prev) => {
+          if (!prev[ticketIdStr]) return prev;
+          const next = { ...prev };
+          delete next[ticketIdStr];
+          return next;
+        });
         await fetchTickets();
       } else {
         setErrorMsg(json?.error?.message || 'Could Not Bump Ticket');
       }
-    } catch {
-      setErrorMsg('Network Error Advancing Ticket');
+    } catch (err) {
+      const isNetworkOffline =
+        (typeof navigator !== 'undefined' && navigator.onLine === false)
+        || err?.name === 'TypeError'
+        || /failed to fetch|network/i.test(String(err?.message || ''));
+      if (isNetworkOffline) {
+        await queueBumpOffline();
+      } else {
+        setErrorMsg('Network Error Advancing Ticket');
+      }
     } finally {
       setBumpingId('');
     }
@@ -267,6 +351,7 @@ export default function CommanderKdsPage() {
               const cashDue = formatCentsUsd(ticket.cash_due_cents);
               const compUsed = formatCentsUsd(ticket.comp_deducted_cents);
               const hotkeyNum = index < 9 ? index + 1 : null;
+              const queuedOffline = queuedOfflineById[String(ticket.id)] || null;
 
               return (
                 <SatinPanel
@@ -329,6 +414,18 @@ export default function CommanderKdsPage() {
                     </div>
 
                     {/* Automatic Seat-Move Reroute Banner */}
+                    {queuedOffline && (
+                      <div
+                        role="status"
+                        data-testid="kds-queued-offline-badge"
+                        style={{ background: '#0D192E', border: '1px solid #0C55C0', color: '#F2F7FF' }}
+                        className="px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2"
+                      >
+                        <span>Queued Offline (Will Sync)</span>
+                        <span className="text-[#BDD0E2] capitalize">{queuedOffline.nextStage}</span>
+                      </div>
+                    )}
+
                     {showRerouted && (
                       <div
                         data-testid="kds-rerouted-banner"

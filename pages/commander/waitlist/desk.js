@@ -73,6 +73,10 @@ const OfflineOutboxAndPrintBridgePanel = dynamic(
   () => import('../../../src/components/commander/system/OfflineOutboxAndPrintBridgePanel'),
   { ssr: false }
 );
+const FloorPaController = dynamic(
+  () => import('../../../src/components/commander/FloorPaController'),
+  { ssr: false }
+);
 
 const playSeatCall = () => {
   import('../../../src/lib/commander/soundEngine')
@@ -233,6 +237,12 @@ export default function WaitlistDesk() {
   const [showHistory, setShowHistory] = useState(false);
   const [showRuleTagsDrawer, setShowRuleTagsDrawer] = useState(false);
   const [showOutboxBridge, setShowOutboxBridge] = useState(false);
+  const [showFloorPa, setShowFloorPa] = useState(false);
+  const [showLaunchInterest, setShowLaunchInterest] = useState(false);
+  const [launchInterestLabel, setLaunchInterestLabel] = useState('');
+  const [launchInterestTableNum, setLaunchInterestTableNum] = useState('');
+  const [launchInterestMinPlayers, setLaunchInterestMinPlayers] = useState(6);
+  const [launchInterestBusy, setLaunchInterestBusy] = useState(false);
   const [failoverBusyId, setFailoverBusyId] = useState(null);
   const [cascadeBusy, setCascadeBusy] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState(null);
@@ -646,6 +656,54 @@ export default function WaitlistDesk() {
       setFailoverBusyId(null);
     }
   }, [venueId, failoverBusyId, showBanner, fetchData]);
+
+  const handleLaunchInterestList = useCallback(async (rawGameLabel) => {
+    if (!venueId || launchInterestBusy || actionLockRef.current) return;
+    const chosenLabel = String(rawGameLabel || launchInterestLabel || '').trim();
+    const parsed = parseGameLabel(chosenLabel);
+    if (!parsed.gameType) {
+      showBanner('failed', 'Choose An Interest List Game Before Launching A Table');
+      return;
+    }
+    setLaunchInterestBusy(true);
+    try {
+      const tblNum = launchInterestTableNum ? Number(launchInterestTableNum) : null;
+      const tblObj = tblNum ? tables.find((t) => Number(t?.table_number ?? t?.number) === tblNum) : null;
+      const res = await commanderFetch('/api/commander/waitlist/launch-interest-list', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          game_type: parsed.gameType,
+          stakes: parsed.stakes || '',
+          min_players: Number(launchInterestMinPlayers) || 6,
+          ...(tblObj?.id ? { table_id: tblObj.id } : {}),
+          ...(tblNum ? { table_number: tblNum } : {}),
+          ...(holdMinutes ? { hold_minutes: holdMinutes } : {}),
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        showBanner('failed', extractApiError(json, 'Could Not Launch Interest List Table'));
+        return;
+      }
+      const d = apiData(json);
+      const calledCount = Number(d?.called_count) || 0;
+      showBanner(
+        'sent',
+        `Interest List Table Launched: Called Top ${calledCount} Patron(s) With ${d?.hold_minutes || 15}m Seat Hold`
+      );
+      setShowLaunchInterest(false);
+      await fetchData();
+      broadcastChange('waitlist');
+      broadcastChange('tables');
+      broadcastChange('games');
+    } catch {
+      showBanner('failed', 'Network Error Launching Interest List Table');
+    } finally {
+      setLaunchInterestBusy(false);
+    }
+  }, [venueId, launchInterestBusy, launchInterestLabel, launchInterestTableNum, launchInterestMinPlayers, tables, holdMinutes, showBanner, fetchData]);
 
   const handleRunCascadePager = useCallback(async () => {
     if (!venueId || cascadeBusy || actionLockRef.current) return;
@@ -1765,6 +1823,8 @@ export default function WaitlistDesk() {
         {showMore && (
           <div id="wl-tools" className="wl-tools">
             {[
+              ['Launch Interest List Table', () => setShowLaunchInterest(v => !v)],
+              ['Floor PA Announcer', () => setShowFloorPa(v => !v)],
               ['No-Show Cascade Pager', () => handleRunCascadePager()],
               ['Demand', () => setShowDemandAdvisor(v => !v)],
               ['Rules', () => setShowRuleTagsDrawer(true)],
@@ -1779,6 +1839,75 @@ export default function WaitlistDesk() {
           </div>
         )}
         <main className="wl-main" style={{ flex: 1, minWidth: 0 }}>
+        {showFloorPa && (
+          <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: `1px solid ${c.borderColor}33` }}>
+            <FloorPaController />
+          </div>
+        )}
+        {showLaunchInterest && (
+          <section
+            aria-label="Launch Interest List Table"
+            data-testid="desk-launch-interest-panel"
+            style={{ padding: '12px 16px', background: '#0A1829', borderBottom: `1px solid ${c.borderColor}55`, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}
+          >
+            <strong style={{ fontSize: '13px', color: '#F2F7FF' }}>Launch Interest List Table:</strong>
+            <select
+              aria-label="Interest List Game"
+              value={launchInterestLabel || allGames[0]?.[0] || ''}
+              onChange={(e) => setLaunchInterestLabel(e.target.value)}
+              style={{ minHeight: '40px', padding: '0 10px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77' }}
+            >
+              {allGames.length === 0 && <option value="">No Interest Lists Yet</option>}
+              {allGames.map(([label, list]) => (
+                <option key={label} value={label}>
+                  {(gameTitles.get(label) || label).replace('::', ' ').trim()} ({list.length})
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Assign Open Table"
+              value={launchInterestTableNum}
+              onChange={(e) => setLaunchInterestTableNum(e.target.value)}
+              style={{ minHeight: '40px', padding: '0 10px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77' }}
+            >
+              <option value="">Auto / Unassigned Table</option>
+              {tables
+                .filter((t) => t && t.status === 'available' && t.mode !== 'tournament')
+                .map((t) => (
+                  <option key={t.id || t.table_number} value={String(t.table_number)}>
+                    Table {t.table_number}
+                  </option>
+                ))}
+            </select>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#BDD0E2' }}>
+              Min Players
+              <input
+                type="number"
+                min={2}
+                max={20}
+                value={launchInterestMinPlayers}
+                onChange={(e) => setLaunchInterestMinPlayers(Number(e.target.value) || 6)}
+                style={{ width: '58px', minHeight: '40px', padding: '0 8px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77' }}
+              />
+            </label>
+            <button
+              type="button"
+              data-testid="desk-confirm-launch-interest-btn"
+              disabled={launchInterestBusy || allGames.length === 0}
+              onClick={() => handleLaunchInterestList(launchInterestLabel || allGames[0]?.[0] || '')}
+              style={{ minHeight: '40px', padding: '0 14px', borderRadius: '8px', background: '#1054AE', color: '#F2F7FF', border: 'none', fontWeight: 700, cursor: 'pointer' }}
+            >
+              {launchInterestBusy ? 'Launching...' : '1-Tap Launch & Call Top 9'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowLaunchInterest(false)}
+              style={{ minHeight: '40px', padding: '0 12px', borderRadius: '8px', background: '#132A42', color: '#BDD0E2', border: '1px solid #445E77', cursor: 'pointer' }}
+            >
+              Close
+            </button>
+          </section>
+        )}
         {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
         {showDemandAdvisor && venueId && (
           <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: `1px solid ${c.borderColor}33` }}>

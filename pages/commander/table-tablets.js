@@ -133,6 +133,10 @@ const TabletOfflineQueueDrawer = dynamic(
     () => import('../../src/components/commander/tablets/TabletOfflineQueueDrawer'),
     { ssr: false }
 );
+const HardwareFleetWidget = dynamic(
+    () => import('../../src/components/commander/HardwareFleetWidget'),
+    { ssr: false }
+);
 
 import {
     STATUS_BADGE,
@@ -431,6 +435,7 @@ export default function TableTabletsPage() {
     const [tickCounter, setTickCounter] = useState(0);
     // Tablet assignment & fleet controls
     const [showAssignPanel, setShowAssignPanel] = useState(false);
+    const [showHardwareFleet, setShowHardwareFleet] = useState(false);
     const [showReadinessModal, setShowReadinessModal] = useState(false);
     const [showPairingQrSheet, setShowPairingQrSheet] = useState(false);
     const [quickPairMode, setQuickPairMode] = useState(null); // null | 'pick' | 'qr'
@@ -4530,6 +4535,16 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                             >
                                 Test Floor Readiness
                             </SatinButton>
+                            <SatinButton
+                                variant={showHardwareFleet ? 'primary' : 'secondary'}
+                                size="md"
+                                aria-expanded={showHardwareFleet}
+                                data-testid="toggle-hardware-fleet-btn"
+                                onClick={() => setShowHardwareFleet((prev) => !prev)}
+                                style={{ minHeight: 44 }}
+                            >
+                                {showHardwareFleet ? 'Hide Hardware Fleet' : 'Hardware Fleet'}
+                            </SatinButton>
                             {canUnpair && !lockedTable && (
                                 <SatinButton variant={showBackgrounds ? 'primary' : 'secondary'} size="lg"
                                     aria-expanded={showBackgrounds} onClick={() => setShowBackgrounds(!showBackgrounds)}>
@@ -4716,6 +4731,12 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                     />
                     {loadError && (
                         <LoadError message={loadError} onRetry={() => fetchAll()} />
+                    )}
+
+                    {showHardwareFleet && venueId && (
+                        <div style={{ marginBottom: 16 }}>
+                            <HardwareFleetWidget venueId={venueId} />
+                        </div>
                     )}
 
                     {/* ── Tablet Assignment & Fleet Panel (lazy body via TabletFleetPanels) ── */}

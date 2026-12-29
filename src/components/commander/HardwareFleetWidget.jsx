@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { apiData, asArray, asObject } from '../../lib/commander/apiShape';
+import { commanderFetch } from '../../lib/commander/commanderFetch';
 
 /**
  * Unified Floor Hardware Fleet Watchdog Widget (Phase 5 - P5-17)
@@ -28,8 +29,8 @@ export default function HardwareFleetWidget({
       setError('');
       try {
         const qs = venueId ? `?venue_id=${encodeURIComponent(String(venueId))}` : '';
-        const requester = fetchFn || fetch;
-        const response = await requester(`/api/system/hardware-fleet${qs}`, {
+        const requester = fetchFn || commanderFetch;
+        const response = await requester(`/api/commander/system/hardware-fleet${qs}`, {
           credentials: 'same-origin',
         });
         const payload = await response.json();

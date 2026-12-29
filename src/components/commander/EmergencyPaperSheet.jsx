@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { apiData, asArray, asObject } from '../../lib/commander/apiShape';
+import { commanderFetch } from '../../lib/commander/commanderFetch';
 import { loadEmergencySnapshot, saveEmergencySnapshot } from '../../lib/commander/emergencyPaperCache';
 
 function formatDollars(cents) {
@@ -43,7 +44,7 @@ export default function EmergencyPaperSheet({
     setLoading(true);
     setStatusMsg('');
     try {
-      const response = await fetch('/api/compliance/room-snapshot', {
+      const response = await commanderFetch('/api/commander/compliance/room-snapshot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',

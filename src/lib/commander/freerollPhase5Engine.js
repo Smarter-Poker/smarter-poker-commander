@@ -20,9 +20,46 @@ import {
   computeProgressivePool,
 } from './freerollOperations';
 
-const CONFIRM_TOKENS = new Set(['YES', 'Y', 'CONFIRM', 'CONFIRMED', 'IN', 'COUNT ME IN']);
-const DECLINE_TOKENS = new Set(['NO', 'N', 'DECLINE', 'DECLINED', 'OUT', 'DROP', 'CANCEL']);
-const DEFER_TOKENS = new Set(['DEFER', 'NEXT', 'POSTPONE', 'ROLLOVER', 'SKIP']);
+const CONFIRM_TOKENS = new Set([
+  'YES',
+  'Y',
+  'CONFIRM',
+  'CONFIRMED',
+  'IN',
+  'COUNT ME IN',
+  'RSVP',
+  'FREEROLL',
+  'CONFIRM FREEROLL',
+  'CONFIRM RSVP',
+  'RSVP YES',
+  'FREEROLL YES',
+]);
+const DECLINE_TOKENS = new Set([
+  'NO',
+  'N',
+  'DECLINE',
+  'DECLINED',
+  'OUT',
+  'DROP',
+  'CANCEL',
+  'PASS',
+  'DECLINE FREEROLL',
+  'CANCEL FREEROLL',
+  'CANCEL RSVP',
+  'DECLINE RSVP',
+  'RSVP NO',
+  'FREEROLL NO',
+]);
+const DEFER_TOKENS = new Set([
+  'DEFER',
+  'NEXT',
+  'POSTPONE',
+  'ROLLOVER',
+  'SKIP',
+  'DEFER FREEROLL',
+  'FREEROLL DEFER',
+  'RSVP DEFER',
+]);
 const STOP_TOKENS = new Set(['STOP', 'UNSUBSCRIBE', 'QUIT', 'END', 'OPT OUT', 'OPTOUT']);
 const START_TOKENS = new Set(['START', 'UNSTOP', 'SUBSCRIBE', 'RESUBSCRIBE', 'OPT IN', 'OPTIN']);
 
@@ -68,14 +105,23 @@ export function parseFreerollSmsReply(bodyText) {
   if (START_TOKENS.has(normalized) || START_TOKENS.has(firstToken)) {
     return { command: 'start', raw };
   }
-  if (CONFIRM_TOKENS.has(normalized) || CONFIRM_TOKENS.has(firstToken)) {
-    return { command: 'confirmed', raw };
-  }
-  if (DECLINE_TOKENS.has(normalized) || DECLINE_TOKENS.has(firstToken)) {
+  if (DECLINE_TOKENS.has(normalized)) {
     return { command: 'declined', raw };
   }
-  if (DEFER_TOKENS.has(normalized) || DEFER_TOKENS.has(firstToken)) {
+  if (DEFER_TOKENS.has(normalized)) {
     return { command: 'defer', raw };
+  }
+  if (CONFIRM_TOKENS.has(normalized)) {
+    return { command: 'confirmed', raw };
+  }
+  if (DECLINE_TOKENS.has(firstToken)) {
+    return { command: 'declined', raw };
+  }
+  if (DEFER_TOKENS.has(firstToken)) {
+    return { command: 'defer', raw };
+  }
+  if (CONFIRM_TOKENS.has(firstToken)) {
+    return { command: 'confirmed', raw };
   }
 
   return { command: 'unknown', raw };
