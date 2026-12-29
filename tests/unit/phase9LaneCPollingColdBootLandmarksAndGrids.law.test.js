@@ -246,6 +246,11 @@ describe('P9-12: 100% WCAG <main> Landmark Seal Across Standalone Display & Tour
 
       expect(openCount, `${rel} expected ${expectedCount} <main> opening tag(s)`).toBe(expectedCount);
       expect(closeCount, `${rel} expected ${expectedCount} </main> closing tag(s)`).toBe(expectedCount);
+
+      // W3C HTML-AAM §4.3 Law: <footer> loses its implicit role="contentinfo" if nested inside <main>.
+      for (const mainBlock of clean.match(/<main\b[\s\S]*?<\/main>/g) || []) {
+        expect(mainBlock, `${rel} must keep <footer> as a sibling of <main> so role="contentinfo" is preserved`).not.toMatch(/<footer\b/);
+      }
     }
 
     // Also verify SplitClockDisplay (early return branch of displays/combined.js?layout=split) renders <main>

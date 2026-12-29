@@ -514,7 +514,7 @@ export default function PromotionsDisplay() {
         staleLabel={tr(staleLabel) || offlineSnapLabel}
         isPreview={isPreview}
       >
-      <main
+      <div
         onClick={goFullscreen}
         className={`h-screen relative bg-black text-white font-sans select-none overflow-hidden flex flex-col ${portrait.preview}`}
       >
@@ -604,7 +604,7 @@ export default function PromotionsDisplay() {
         )}
 
         {/* FULL-SCREEN PROMOTION / HIGH HAND DISPLAY */}
-        <div className={`flex-1 flex items-center justify-center min-h-0 ${portrait.promotionsMain}`} style={{ padding: 'var(--cobalt-preview-main-padding, 24px 32px)' }}>
+        <main className={`flex-1 flex items-center justify-center min-h-0 ${portrait.promotionsMain}`} style={{ padding: 'var(--cobalt-preview-main-padding, 24px 32px)' }}>
           {loading ? (
             <div className="text-center">
               <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin mx-auto" />
@@ -726,7 +726,7 @@ export default function PromotionsDisplay() {
           ) : currentSlide?.kind === 'rewards_ladder' && currentSlide?.ladder ? (
             <TvRewardsLadderSlide key={currentSlide.id} ladder={currentSlide.ladder} />
           ) : null}
-        </div>
+        </main>
 
         {/* Slide position: a click selects that slide, the live one fills over its time */}
         <BoardDots
@@ -760,7 +760,7 @@ export default function PromotionsDisplay() {
             </a>
           )}
         </footer>
-      </main>
+      </div>
       </TvDisplayShell>
     </>
   );
