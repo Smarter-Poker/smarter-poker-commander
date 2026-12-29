@@ -118,6 +118,7 @@ export function routeForPageFile(file) {
  * The id is the SatinDialog `id` prop, rendered as data-satin-dialog.
  */
 export const SATIN_DIALOG_IDS = {
+  'cashier-chip-denom-matrix': 'src/components/commander/cashier/ChipDenomMatrixModal.jsx',
   'tournament-manager-details': 'pages/commander/tournaments/index.js',
   'league-season-console': 'src/components/commander/leagues/LeagueSeasonConsole.jsx',
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',
@@ -131,6 +132,13 @@ export const SATIN_DIALOG_IDS = {
   'dealer-shot-clock': 'pages/commander/dealer/[tableNumber].js',
   'dealer-color-up-raceoff': 'pages/commander/dealer/[tableNumber].js',
   'dealer-bag-photo-proof': 'pages/commander/dealer/[tableNumber].js',
+  'dealer-confirm-remove-all': 'pages/commander/dealer/[tableNumber].js',
+  'dealer-cash-move-seat': 'pages/commander/dealer/[tableNumber].js',
+  'dealer-high-hand-alert': 'pages/commander/dealer/[tableNumber].js',
+  'dealer-tournament-move-seat': 'pages/commander/dealer/[tableNumber].js',
+  'dealer-td-notice': 'pages/commander/dealer/[tableNumber].js',
+  'dealer-restore-confirm': 'pages/commander/dealer/[tableNumber].js',
+  'dealer-chip-entry': 'pages/commander/dealer/[tableNumber].js',
   'wave6-chip-race-wizard': 'src/components/commander/tablets/TabletWave5Drawer.jsx',
   'fullscreen-bag-photo-proof': 'src/components/commander/tablets/TabletWave5Drawer.jsx',
   'tournament-template-diff': 'pages/commander/tournament-settings.js',
@@ -304,7 +312,7 @@ export const SATIN_DIALOG_IDS = {
  * shrink: migrate a file to SatinDialog, then lower or delete its entry.
  */
 export const LEGACY_POPUPS = [
-  { id: 'page-dealer-table-number', file: 'pages/commander/dealer/[tableNumber].js', count: 11 },
+  { id: 'page-dealer-table-number', file: 'pages/commander/dealer/[tableNumber].js', count: 4 },
   { id: 'page-dealers', file: 'pages/commander/dealers.js', count: 2 },
   { id: 'page-displays-announcements', file: 'pages/commander/displays/announcements.js', count: 1 },
   { id: 'page-floor-calls', file: 'pages/commander/floor-calls.js', count: 2 },

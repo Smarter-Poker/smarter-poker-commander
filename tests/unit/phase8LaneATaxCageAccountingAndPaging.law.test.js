@@ -432,8 +432,9 @@ describe('P8-02: UnclaimedEscrowPanel & On-Demand Dynamic Cage Mounts on cashier
     expect(toolsSrc).toContain('Emergency Paper Sheet');
 
     const payoutsSrc = readRepo('pages/commander/td/[tournamentId]/payouts.js');
-    expect(payoutsSrc).toMatch(/const\s+UnclaimedEscrowPanel\s*=\s*dynamic\([\s\S]*?ssr:\s*false/);
-    expect(payoutsSrc).toContain('<UnclaimedEscrowPanel');
+    expect(payoutsSrc).toContain('/unclaimed-escrow');
+    expect(payoutsSrc).toContain("action: 'escrow'");
+    expect(payoutsSrc).toContain("action: 'claim'");
   });
 });
 

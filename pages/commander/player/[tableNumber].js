@@ -51,6 +51,10 @@ const PlayerTableLeaguesDrawer = dynamic(
   () => import('../../../src/components/commander/player/PlayerTableLeaguesDrawer'),
   { ssr: false }
 );
+const TableRulesCard = dynamic(
+  () => import('../../../src/components/commander/tablets/TableRulesCard'),
+  { ssr: false }
+);
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined) return '--:--';
@@ -1174,6 +1178,12 @@ function PlayerTable() {
               </div>
             )}
           </div>
+
+          {table && !table.tournament_id && (
+            <div className="w-full">
+              <TableRulesCard table={table} compact />
+            </div>
+          )}
 
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap w-full lg:w-auto items-stretch gap-2">
             {lockedPlaqueSeat && (

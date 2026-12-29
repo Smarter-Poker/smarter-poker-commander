@@ -50,6 +50,8 @@ const TabletFeederPanel = dynamic(() => import('../../../src/components/commande
 const TabletLivePitAlertsBanner = dynamic(() => import('../../../src/components/commander/tablets/TabletLivePitAlertsBanner'), { ssr: false });
 const CashChipCountEditor = dynamic(() => import('../../../src/components/commander/tablets/CashChipCountEditor'), { ssr: false });
 const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
+const PrePushPacingBanner = dynamic(() => import('../../../src/components/commander/dealer/PrePushPacingBanner'), { ssr: false });
+const TableRulesCard = dynamic(() => import('../../../src/components/commander/tablets/TableRulesCard'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { Plus, Users, AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare, Delete, Printer } from 'lucide-react';
@@ -4171,6 +4173,36 @@ export default function DealerTablet() {
         {/* Room announcements published to TVs, Kiosk & Dealer Tablets (QA wave 2 A23) */}
         {effectiveVenueId && <RoomAnnouncementBanner venueId={effectiveVenueId} compact />}
 
+        {/* Phase 6: Silent 3-Minute Pre-Push Pacing Banner & Active Table Rules Strip */}
+        {currentDealer?.started_at && (
+          <div className="px-3 pt-2 flex-shrink-0">
+            <PrePushPacingBanner
+              downStartedAt={currentDealer.started_at}
+              downDurationMin={Number(currentDealer.down_minutes) || 30}
+              tableNumber={tableNumber}
+              dealerName={currentDealer.name || ''}
+            />
+          </div>
+        )}
+        {table && !tournamentMode && (
+          <div className="px-3 pt-2 flex items-center gap-2 flex-shrink-0">
+            <div className="flex-1 min-w-0">
+              <TableRulesCard table={table} compact />
+            </div>
+            <SatinButton
+              variant="primary"
+              type="button"
+              data-testid="dealer-quick-chip-runner-btn"
+              onClick={() => sendQuickFloorCall('chip_fill')}
+              disabled={isPreview || quickCallBusy !== ''}
+              className="px-3.5 py-2.5 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+            >
+              <Coins className="w-4 h-4" aria-hidden="true" />
+              Quick Chip Runner
+            </SatinButton>
+          </div>
+        )}
+
         {/* Floor-To-Table Directives Banner */}
         {visibleDirectives.length > 0 && (
           <div
@@ -5696,7 +5728,13 @@ export default function DealerTablet() {
 
         {/* ===== REMOVE ALL CONFIRMATION ===== */}
         {confirmRemoveAll && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setConfirmRemoveAll(false)}>
+          <SatinDialog
+            id="dealer-confirm-remove-all"
+            open
+            label="Confirm Remove All Players"
+            onDismiss={() => setConfirmRemoveAll(false)}
+            sheetClassName="w-full max-w-md rounded-2xl p-0 bg-transparent border-0 shadow-none"
+          >
             <DealerTabletSecondaryModals
               section="confirm_remove_all"
               seatedCount={seatedPlayers.length}
@@ -5705,7 +5743,7 @@ export default function DealerTablet() {
               onCancel={() => setConfirmRemoveAll(false)}
               onConfirm={removeAllPlayers}
             />
-          </div>
+          </SatinDialog>
         )}
 
         {/* QR SCANNER MODAL */}
@@ -6005,7 +6043,13 @@ export default function DealerTablet() {
 
         {/* CASH MOVE SEAT MODAL */}
         {cashMoveSeatFor && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center" onClick={() => setCashMoveSeatFor(null)}>
+          <SatinDialog
+            id="dealer-cash-move-seat"
+            open
+            label="Move Player Seat"
+            onDismiss={() => setCashMoveSeatFor(null)}
+            sheetClassName="w-full max-w-lg rounded-2xl p-0 bg-transparent border-0 shadow-none"
+          >
             <DealerTabletSecondaryModals
               section="cash_move_seat"
               player={cashMoveSeatFor}
@@ -6016,12 +6060,18 @@ export default function DealerTablet() {
               onMoveToSeat={(s) => handleCashSessionAction(cashMoveSeatFor, 'move', { target_seat: s })}
               onClose={() => setCashMoveSeatFor(null)}
             />
-          </div>
+          </SatinDialog>
         )}
 
         {/* HIGH HAND ALERT MODAL */}
         {highHandModal && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setHighHandModal(false)}>
+          <SatinDialog
+            id="dealer-high-hand-alert"
+            open
+            label="High Hand Alert"
+            onDismiss={() => setHighHandModal(false)}
+            sheetClassName="w-full max-w-md rounded-2xl p-0 bg-transparent border-0 shadow-none"
+          >
             <DealerTabletSecondaryModals
               section="high_hand"
               hhPlayerName={hhPlayerName}
@@ -6032,7 +6082,7 @@ export default function DealerTablet() {
               onSubmit={submitHighHandAlert}
               onClose={() => setHighHandModal(false)}
             />
-          </div>
+          </SatinDialog>
         )}
 
         {/* TOURNAMENT ACTION MODAL - the full Tournament Director action set */}
@@ -6264,7 +6314,13 @@ export default function DealerTablet() {
 
         {/* MOVE PLAYER - seat picker built from the floor-view table list */}
         {tournamentMode && movePlayerFor && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setMovePlayerFor(null)}>
+          <SatinDialog
+            id="dealer-tournament-move-seat"
+            open
+            label="Move Tournament Player"
+            onDismiss={() => setMovePlayerFor(null)}
+            sheetClassName="w-full max-w-lg rounded-2xl p-0 bg-transparent border-0 shadow-none"
+          >
             <DealerTabletSecondaryModals
               section="tournament_move_seat"
               player={movePlayerFor}
@@ -6274,13 +6330,19 @@ export default function DealerTablet() {
               onMovePlayerToSeat={movePlayerToSeat}
               onClose={() => setMovePlayerFor(null)}
             />
-          </div>
+          </SatinDialog>
         )}
 
         {/* TOURNAMENT NOTICE - auto-break, promoted alternate, restore result */}
         {tdNotice && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setTdNotice(null)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6" onClick={e => e.stopPropagation()}>
+          <SatinDialog
+            id="dealer-td-notice"
+            open
+            label={tdNotice.title || 'Tournament Notice'}
+            onDismiss={() => setTdNotice(null)}
+            sheetClassName="w-full max-w-sm rounded-2xl p-6 bg-[#0A1829] border border-[#445E77]"
+          >
+            <div onClick={e => e.stopPropagation()}>
               <h3 className="text-lg font-bold text-white mb-3">{tdNotice.title}</h3>
               <div className="space-y-1.5 mb-5">
                 {(tdNotice.lines || []).map((line, i) => (
@@ -6351,12 +6413,18 @@ export default function DealerTablet() {
                 </SatinButton>
               </div>
             </div>
-          </div>
+          </SatinDialog>
         )}
 
         {/* UNDO BUST CONFIRMATION - 409 PAYOUT_RECORDED, confirm then force */}
         {restoreConfirm && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setRestoreConfirm(null)}>
+          <SatinDialog
+            id="dealer-restore-confirm"
+            open
+            label="Confirm Undo Bust"
+            onDismiss={() => setRestoreConfirm(null)}
+            sheetClassName="w-full max-w-md rounded-2xl p-0 bg-transparent border-0 shadow-none"
+          >
             <DealerTabletSecondaryModals
               section="restore_confirm"
               restoreConfirm={restoreConfirm}
@@ -6364,12 +6432,18 @@ export default function DealerTablet() {
               onCancel={() => setRestoreConfirm(null)}
               onConfirm={() => restoreEntry(restoreConfirm.entry_id, restoreConfirm.player_name, true)}
             />
-          </div>
+          </SatinDialog>
         )}
 
         {/* CHIP ENTRY MODAL - Tournament mode */}
         {chipEntryPlayer && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setChipEntryPlayer(null)}>
+          <SatinDialog
+            id="dealer-chip-entry"
+            open
+            label="Enter Player Chip Count"
+            onDismiss={() => setChipEntryPlayer(null)}
+            sheetClassName="w-full max-w-lg rounded-2xl p-0 bg-transparent border-0 shadow-none"
+          >
             <DealerTabletSecondaryModals
               section="chip_entry"
               player={chipEntryPlayer}
@@ -6380,7 +6454,7 @@ export default function DealerTablet() {
               onSave={updatePlayerChips}
               onCancel={() => { setChipEntryPlayer(null); setChipEntryValue(''); }}
             />
-          </div>
+          </SatinDialog>
         )}
         {/* LAZY WAVE 4: BATCH VERIFY TABLE ROSTER MODAL */}
         {batchVerifyOpen && tournamentMode && !isPreview && (

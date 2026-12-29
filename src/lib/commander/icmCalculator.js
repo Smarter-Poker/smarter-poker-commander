@@ -89,8 +89,15 @@ function solveMalmuthHarville(stacks, prizes) {
   // Wait: simpler & faster top-down recursion over bitmask of ALREADY-PLACED players:
   // popcount(mask) = depth = next place to award.
   // For each mask, returns Float64Array(n) of expected prizes for every player given `mask` placed.
+  /** @type {Map<number, Float64Array>} */
   const memo = new Map();
 
+  /**
+   * @param {number} placedMask
+   * @param {number} depth
+   * @param {number} remainingChips
+   * @returns {Float64Array}
+   */
   function solve(placedMask, depth, remainingChips) {
     if (depth >= n) {
       return new Float64Array(n);
@@ -156,7 +163,7 @@ function solveMalmuthHarville(stacks, prizes) {
 /**
  * Validates that entered chip stacks reconcile with expected chips in play.
  *
- * @param {{ enteredStacks: number[], expectedTotalChips: number, tolerancePct?: number }} params
+ * @param {{ enteredStacks?: number[], expectedTotalChips?: number, tolerancePct?: number }} [params]
  */
 export function validateChipsInPlay({ enteredStacks = [], expectedTotalChips = 0, tolerancePct = 2 } = {}) {
   const stacks = Array.isArray(enteredStacks) ? enteredStacks.map((v) => Number(v)) : [];
@@ -212,6 +219,9 @@ export function validateChipsInPlay({ enteredStacks = [], expectedTotalChips = 0
   };
 }
 
+/**
+ * @param {{ players: Array<Record<string, any>>, remainingPrizes: number[], saveForFirst?: number, precision?: 'dollars' | 'cents' | string }} params
+ */
 function normalizeInputs({ players, remainingPrizes, saveForFirst = 0, precision = 'dollars' }) {
   if (!Array.isArray(players) || players.length < MIN_ICM_PLAYERS || players.length > MAX_ICM_PLAYERS) {
     throw new Error(`ICM Requires Between ${MIN_ICM_PLAYERS} And ${MAX_ICM_PLAYERS} Remaining Players.`);
@@ -252,6 +262,15 @@ function normalizeInputs({ players, remainingPrizes, saveForFirst = 0, precision
   return { scale, stacks, totalChips, activePrizes, adjustedPrizes, totalPrizePool, save, distributablePool };
 }
 
+/**
+ * @param {Record<string, any>} player
+ * @param {number} idx
+ * @param {number} payout
+ * @param {number} exactEquity
+ * @param {number} chipSharePct
+ * @param {number} totalChips
+ * @param {number | null} [firstPlaceProb]
+ */
 function decoratePlayerResult(player, idx, payout, exactEquity, chipSharePct, totalChips, firstPlaceProb = null) {
   const buyIn = Math.max(0, Number(player?.buyIn ?? player?.buy_in ?? player?.total_invested ?? 0) || 0);
   const netWin = Math.round((payout - buyIn) * 100) / 100;
@@ -277,6 +296,8 @@ function decoratePlayerResult(player, idx, payout, exactEquity, chipSharePct, to
 /**
  * Computes exact Malmuth-Harville ICM payouts with guaranteed pool conservation:
  * `sum(payouts) + saveForFirst === sum(remainingPrizes)`.
+ *
+ * @param {{ players: Array<Record<string, any>>, remainingPrizes: number[], saveForFirst?: number, precision?: 'dollars' | 'cents' | string }} params
  */
 export function computeIcmPayouts({ players, remainingPrizes, saveForFirst = 0, precision = 'dollars' }) {
   const {
@@ -315,6 +336,8 @@ export function computeIcmPayouts({ players, remainingPrizes, saveForFirst = 0, 
  * Computes Chip-Chop payouts (each player receives last-place floor + proportional
  * share of remaining distributable pool) with guaranteed pool conservation:
  * `sum(payouts) + saveForFirst === sum(remainingPrizes)`.
+ *
+ * @param {{ players: Array<Record<string, any>>, remainingPrizes: number[], saveForFirst?: number, precision?: 'dollars' | 'cents' | string }} params
  */
 export function computeChipChopPayouts({ players, remainingPrizes, saveForFirst = 0, precision = 'dollars' }) {
   const {

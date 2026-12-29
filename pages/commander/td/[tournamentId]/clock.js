@@ -1782,7 +1782,18 @@ export default function TDClock() {
                 remainingPrizes={Array.isArray(tournament.payout_structure) ? tournament.payout_structure.map((p) => Number(p?.amount ?? p) || 0).filter((v) => v > 0) : []}
                 expectedTotalChips={Number(totalChipsInPlay || 0)}
                 buyinAmount={Number(tournament.buyin_amount ?? 0)}
-                players={[]}
+                players={asArray(floor?.entries)
+                  .filter((e) => {
+                    const st = String(e?.status || '').toLowerCase();
+                    return st !== 'eliminated' && st !== 'busted' && st !== 'cancelled' && st !== 'refunded';
+                  })
+                  .map((e) => ({
+                    entry_id: e.id ?? e.entry_id,
+                    member_id: e.member_id ?? e.player_id ?? null,
+                    player_name: e.player_name || e.name || 'Player',
+                    current_chips: Number(e.current_chips ?? e.chips ?? 0) || 0,
+                    seat_number: e.seat_number ?? null,
+                  }))}
               />
               <button onClick={toggleFullscreen} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Fullscreen">
                 <Maximize className="w-5 h-5 text-[#BDD0E2]" />

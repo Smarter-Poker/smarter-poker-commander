@@ -12,6 +12,8 @@ export const TITLE31_CTR_THRESHOLD_USD = 10000;
 /**
  * Sanity bounds for USD-per-unit FX rates (1 unit of foreign currency = X USD)
  * so a cashier typo (e.g. typing 72 instead of 0.72) is rejected fail-closed.
+ *
+ * @type {Readonly<Record<string, { min: number, max: number }>>}
  */
 export const FX_RATE_BOUNDS = Object.freeze({
   USD: { min: 1.0, max: 1.0 },
@@ -24,7 +26,7 @@ export const FX_RATE_BOUNDS = Object.freeze({
  * Validates currency code and locked FX rate.
  *
  * @param {string} currency
- * @param {number} [fxRate]
+ * @param {number | string | null} [fxRate]
  */
 export function validateFxRate(currency, fxRate) {
   const code = String(currency || 'USD').trim().toUpperCase();
@@ -83,8 +85,8 @@ export function convertToUsd(amount, currency = 'USD', fxRate = 1) {
     throw new Error('Amount Must Be A Non-Negative Finite Number.');
   }
   const check = validateFxRate(currency, fxRate);
-  if (!check.ok) {
-    throw new Error(check.error);
+  if (!check.ok || check.rate === null) {
+    throw new Error(check.error || 'Invalid FX Rate.');
   }
   return Math.round(numAmount * check.rate * 100) / 100;
 }
@@ -93,7 +95,7 @@ export function convertToUsd(amount, currency = 'USD', fxRate = 1) {
  * Aggregates USD-equivalent totals across front-money / FX ledger entries
  * for BSA Title 31 CTR ($10,000+ / >$10,000) monitoring.
  *
- * @param {Array<{ amount_usd?: number, usd_equivalent?: number, counts_toward_title31?: boolean }>} entries
+ * @param {Array<{ amount_usd?: number, usd_amount?: number, usd_equivalent?: number, counts_toward_title31?: boolean }>} entries
  */
 export function aggregateTitle31Usd(entries = []) {
   let totalUsd = 0;

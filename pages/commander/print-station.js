@@ -437,6 +437,29 @@ export default function PrintStation() {
     return () => { mountedRef.current = false; };
   }, []);
 
+  // Phase 6 (P6-03): 60s hardware fleet telemetry heartbeat for Print Station + CloudPRNT/thermal status
+  useEffect(() => {
+    if (!venueId) return undefined;
+    let stop = () => {};
+    let cancelled = false;
+    import('../../src/lib/commander/hardwareFleetReporter')
+      .then(({ startHardwareFleetReporter }) => {
+        if (cancelled) return;
+        stop = startHardwareFleetReporter({
+          venueId,
+          deviceKey: `print-station-${stationRef.current?.id || 'primary'}`,
+          label: stationRef.current?.name || 'Floor Print Station',
+          deviceType: 'print_station',
+          printerStatus: () => (thermalConnectedRef.current ? 'ready' : 'offline'),
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, [venueId]);
+
   // Load live/scheduled venue tournaments for Bilingual Structure & Fast-Track Pre-Reg modals
   useEffect(() => {
     if (!venueId) return undefined;

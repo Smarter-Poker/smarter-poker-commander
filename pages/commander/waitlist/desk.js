@@ -1840,7 +1840,7 @@ export default function WaitlistDesk() {
         )}
         <main className="wl-main" style={{ flex: 1, minWidth: 0 }}>
         {showFloorPa && (
-          <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: `1px solid ${c.borderColor}33` }}>
+          <div data-testid="waitlist-desk-floor-pa" style={{ padding: '10px 16px', background: '#040D18', borderBottom: `1px solid ${c.borderColor}33` }}>
             <FloorPaController />
           </div>
         )}

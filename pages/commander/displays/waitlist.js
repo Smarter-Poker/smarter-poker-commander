@@ -22,6 +22,10 @@ const ActiveFreerollTicker = dynamic(
   () => import('../../../src/components/commander/freerolls/ActiveFreerollTicker'),
   { ssr: false }
 );
+const FloorPaController = dynamic(
+  () => import('../../../src/components/commander/FloorPaController'),
+  { ssr: false }
+);
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import useCommanderSync from '../../../src/lib/commander/useCommanderSync';
@@ -39,6 +43,7 @@ import { titleCase } from '../../../src/lib/commander/formatters';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import FloorStatusStrip from '../../../src/components/commander/displays/FloorStatusStrip';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import WaitlistAnnouncementTicker from '../../../src/components/commander/displays/WaitlistAnnouncementTicker';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { getSyncedServerNowMs } from '../../../src/lib/commander/tvClockSync';
@@ -237,6 +242,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       : (asArray(d.entries).length > 0 ? asArray(d.entries) : asArray(wlJson.data));
   });
   const [cashExcludedKeys, setCashExcludedKeys] = useState([]);
+  const [showFloorPa, setShowFloorPa] = useState(false);
   // The room's game names and feeder lists: with the lists on a paired TV, one extra read on a staff screen.
   const [gameCatalog, setGameCatalog] = useState([]);
   const [feederLists, setFeederLists] = useState([]);
@@ -1138,8 +1144,23 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           </div>
           <div className={styles.bottomBar} data-tv-bottom-bar="1">
             <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} inline />
+            <SatinButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="waitlist-display-pa-toggle"
+              onClick={e => { e.stopPropagation(); setShowFloorPa(v => !v); }}
+              className="min-h-[44px] px-4 py-2 text-[18px] font-semibold"
+            >
+              {showFloorPa ? 'Hide Floor PA' : 'Floor PA'}
+            </SatinButton>
             <span className={styles.poweredBy} data-tv-powered-by="1">Powered By Smarter.Poker</span>
           </div>
+          {(showFloorPa || router.query.pa === '1') && (
+            <div onClick={e => e.stopPropagation()} style={{ padding: '8px 0 0' }} data-testid="waitlist-display-floor-pa">
+              <FloorPaController />
+            </div>
+          )}
         </footer>
       </main>
       </TvDisplayShell>

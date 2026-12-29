@@ -37,10 +37,6 @@ const IcmChopButton = dynamic(
     () => import('../../../../src/components/commander/tournaments/IcmChopModal').then((m) => m.IcmChopButton),
     { ssr: false }
 );
-const UnclaimedEscrowPanel = dynamic(
-    () => import('../../../../src/components/commander/tournaments/UnclaimedEscrowPanel'),
-    { ssr: false }
-);
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
@@ -136,6 +132,10 @@ export default function TDPayouts() {
     const [downloadingTaxPacket, setDownloadingTaxPacket] = useState(false);
     const [clockPaused, setClockPaused] = useState(false);
     const [clockToggleBusy, setClockToggleBusy] = useState(false);
+    const [escrowRecords, setEscrowRecords] = useState([]);
+    const [escrowSummary, setEscrowSummary] = useState(null);
+    const [escrowBusyId, setEscrowBusyId] = useState('');
+    const [claimTxByEscrowId, setClaimTxByEscrowId] = useState({});
 
     const [toast, setToast] = useState(null);
     const [scannedPayoutEntryId, setScannedPayoutEntryId] = useState(null);
@@ -152,19 +152,27 @@ export default function TDPayouts() {
         const safeOpts = signal instanceof AbortSignal ? { signal } : {};
         try {
             const denomParam = denomination === null ? '' : `&denomination=${denomination}`;
-            const [payoutRes, tournamentRes, entriesRes, clockRes] = await Promise.all([
+            const [payoutRes, tournamentRes, entriesRes, clockRes, escrowRes] = await Promise.all([
                 commanderFetch(`/api/commander/tournaments/${tournamentId}/payout?mode=calculate${denomParam}`, safeOpts),
                 commanderFetch(`/api/commander/tournaments/${tournamentId}`, safeOpts).catch(() => null),
                 commanderFetch(`/api/commander/tournaments/${tournamentId}/entries`, safeOpts).catch(() => null),
                 commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, safeOpts).catch(() => null),
+                commanderFetch(`/api/tournaments/${encodeURIComponent(tournamentId)}/unclaimed-escrow`, safeOpts).catch(() => null),
             ]);
 
-            const [json, tJson, entriesJson, clockJson] = await Promise.all([
+            const [json, tJson, entriesJson, clockJson, escrowJson] = await Promise.all([
                 readJson(payoutRes),
                 tournamentRes ? readJson(tournamentRes) : Promise.resolve(null),
                 entriesRes ? readJson(entriesRes) : Promise.resolve(null),
                 clockRes ? readJson(clockRes) : Promise.resolve(null),
+                escrowRes ? readJson(escrowRes) : Promise.resolve(null),
             ]);
+
+            if (escrowJson && escrowRes?.ok && escrowJson?.success !== false) {
+                const eData = apiData(escrowJson);
+                setEscrowRecords(asArray(eData.records));
+                setEscrowSummary(asObject(eData.summary));
+            }
 
             let loadedStatus = null;
             if (tJson && !apiFailed(tournamentRes, tJson)) {
@@ -215,6 +223,68 @@ export default function TDPayouts() {
             if (!signal?.aborted) setLoading(false);
         }
     }, [tournamentId, denomination]);
+
+    const handleMoveUnpaidToEscrow = async (entryIds) => {
+        if (!tournamentId || escrowBusyId) return;
+        const ids = Array.isArray(entryIds) ? entryIds.filter(Boolean) : [entryIds].filter(Boolean);
+        setEscrowBusyId(ids.length === 1 ? String(ids[0]) : 'bulk');
+        try {
+            const res = await commanderFetch(`/api/tournaments/${encodeURIComponent(tournamentId)}/unclaimed-escrow`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'escrow',
+                    ...(ids.length === 1 ? { entry_id: ids[0] } : ids.length > 1 ? { entry_ids: ids } : {}),
+                }),
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', msg: extractError(json, 'Could Not Move Unpaid Winner To Escrow') });
+                return;
+            }
+            setToast({ type: 'success', msg: 'Unpaid Winner Moved To Unclaimed Prize Escrow' });
+            await fetchPayouts();
+            broadcastChange('tournaments');
+        } catch {
+            setToast({ type: 'error', msg: 'Network Error Moving Unpaid Winner To Escrow' });
+        } finally {
+            setEscrowBusyId('');
+        }
+    };
+
+    const handleClaimEscrowedPrize = async (escrowId) => {
+        if (!tournamentId || !escrowId || escrowBusyId) return;
+        const payoutTxId = String(claimTxByEscrowId[escrowId] || '').trim();
+        if (!payoutTxId) {
+            setToast({ type: 'error', msg: 'Enter Cage Payout Transaction ID Before Claiming Escrowed Prize' });
+            return;
+        }
+        setEscrowBusyId(String(escrowId));
+        try {
+            const res = await commanderFetch(`/api/tournaments/${encodeURIComponent(tournamentId)}/unclaimed-escrow`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'claim',
+                    escrow_id: escrowId,
+                    payout_transaction_id: payoutTxId,
+                }),
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', msg: extractError(json, 'Could Not Claim Escrowed Prize') });
+                return;
+            }
+            setClaimTxByEscrowId((prev) => ({ ...prev, [escrowId]: '' }));
+            setToast({ type: 'success', msg: 'Escrowed Prize Marked As Claimed' });
+            await fetchPayouts();
+            broadcastChange('tournaments');
+        } catch {
+            setToast({ type: 'error', msg: 'Network Error Claiming Escrowed Prize' });
+        } finally {
+            setEscrowBusyId('');
+        }
+    };
 
     useTournamentRealtime(tournamentId, () => fetchPayouts());
     useEffect(() => {
@@ -1089,16 +1159,84 @@ export default function TDPayouts() {
                         onRefresh={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
                     />
 
-                    {/* Unclaimed Prize Escrow Closeout Gate & Disbursement */}
-                    {tournamentId && (
-                        <UnclaimedEscrowPanel
-                            venueId={tournamentInfo?.venue_id || getVenueId()}
-                            tournamentId={tournamentId}
-                            tournamentName={tournamentInfo?.name || ''}
-                            onRefresh={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
-                            onToast={setToast}
-                        />
-                    )}
+                    {/* Phase 6 (P6-09): Unclaimed Prize Escrow Closeout Gate */}
+                    <div
+                        data-testid="unclaimed-prize-escrow-panel"
+                        className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3"
+                    >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="min-w-0">
+                                <p className="text-sm font-bold text-[#F2F7FF]">Unclaimed Prize Escrow</p>
+                                <p className="text-xs text-[#BDD0E2]">
+                                    Transfer Departed Unpaid Winners Into Escrow Before Tournament Closeout, And Claim Escrowed Prizes At The Cage.
+                                </p>
+                            </div>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                data-testid="move-unpaid-to-escrow"
+                                disabled={Boolean(escrowBusyId)}
+                                onClick={() => handleMoveUnpaidToEscrow(
+                                    cageRows
+                                        .filter((r) => !r.paid && !escrowRecords.some((er) => String(er.entry_id) === String(r.entry_id) && er.status !== 'voided'))
+                                        .map((r) => r.entry_id)
+                                )}
+                                className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold"
+                            >
+                                Move Unpaid Winner To Escrow
+                            </SatinButton>
+                        </div>
+
+                        {escrowSummary && (
+                            <div className="flex flex-wrap items-center gap-4 text-xs text-[#BDD0E2]">
+                                <span>Escrowed Liability: <strong className="text-[#F2F7FF]">{formatMoney(escrowSummary.escrowed_total || 0)}</strong> ({Number(escrowSummary.escrowed_count || 0)})</span>
+                                <span>Claimed Total: <strong className="text-[#F2F7FF]">{formatMoney(escrowSummary.claimed_total || 0)}</strong> ({Number(escrowSummary.claimed_count || 0)})</span>
+                            </div>
+                        )}
+
+                        {escrowRecords.length > 0 && (
+                            <div className="space-y-2">
+                                {escrowRecords.map((rec) => (
+                                    <div
+                                        key={rec.id}
+                                        className="rounded-lg border border-[#445E77]/60 bg-[#0F2236] p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                    >
+                                        <div>
+                                            <div className="font-semibold text-[#F2F7FF]">
+                                                {rec.finish_position ? `${ordinal(rec.finish_position)} · ` : ''}{rec.player_name || 'Winner'} - {formatMoney(rec.amount_dollars)}
+                                            </div>
+                                            <div className="text-[#9FB3C8]">
+                                                Status: {String(rec.status || 'escrowed').toUpperCase()}
+                                                {rec.payout_transaction_id ? ` · Cage Tx: ${rec.payout_transaction_id}` : ''}
+                                            </div>
+                                        </div>
+                                        {rec.status === 'escrowed' && (
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <input
+                                                    type="text"
+                                                    aria-label={`Cage Payout Transaction ID For ${rec.player_name || 'Winner'}`}
+                                                    placeholder="Cage Payout Tx ID"
+                                                    value={claimTxByEscrowId[rec.id] || ''}
+                                                    onChange={(e) => setClaimTxByEscrowId((prev) => ({ ...prev, [rec.id]: e.target.value }))}
+                                                    className="min-h-[38px] rounded bg-[#132A42] border border-[#445E77] px-2.5 py-1 text-xs text-[#F2F7FF]"
+                                                />
+                                                <SatinButton
+                                                    variant="primary"
+                                                    type="button"
+                                                    data-testid="claim-escrowed-prize"
+                                                    disabled={escrowBusyId === String(rec.id)}
+                                                    onClick={() => handleClaimEscrowedPrize(rec.id)}
+                                                    className="min-h-[44px] px-3 py-2 text-xs font-bold"
+                                                >
+                                                    Claim Escrowed Prize
+                                                </SatinButton>
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
 
                     {/* IRS W-2G & Annual Win/Loss Tax Packet Export */}
                     <div className="bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
