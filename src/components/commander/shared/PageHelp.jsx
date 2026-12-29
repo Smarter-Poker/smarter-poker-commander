@@ -23,12 +23,14 @@
  *
  * Copy rules: Title Case on every word, no em dashes, no emoji.
  */
+import dynamic from 'next/dynamic';
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/compat/router';
-import { SatinDialog } from './Satin';
 import { usePageHelpHost } from './PageHelpHost';
 import { SD_HEADER_HELP_ICON } from './sdHeaderHelp';
+
+const SatinDialog = dynamic(() => import('./Satin').then((m) => m.SatinDialog), { ssr: false });
 
 export const FOCUS_ATTR = 'data-tutorial-focus';
 const MAX_SECTION_STEPS = 6;

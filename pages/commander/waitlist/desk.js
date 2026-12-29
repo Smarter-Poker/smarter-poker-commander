@@ -41,7 +41,10 @@ import { averageWaitMinutes } from '../../../src/lib/commander/waitEstimateClien
 import useEarnedTierBadges, { badgeForId } from '../../../src/lib/commander/useEarnedTierBadges';
 const HostAlertsBar = dynamic(() => import('../../../src/components/commander/shared/HostAlertsBar'), { ssr: false });
 const EarnedTierBadge = dynamic(() => import('../../../src/components/commander/shared/EarnedTierBadge'), { ssr: false });
-import { SatinDialog } from '../../../src/components/commander/shared/Satin';
+const SatinDialog = dynamic(
+  () => import('../../../src/components/commander/shared/Satin').then((m) => m.SatinDialog),
+  { ssr: false }
+);
 
 const WaitlistDeskBanners = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistDeskBanners'), { ssr: false });
 const WaitlistMustMoveColumns = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistMustMoveColumns'), { ssr: false });
@@ -1847,84 +1850,86 @@ export default function WaitlistDesk() {
             <FloorPaController />
           </div>
         )}
-        <SatinDialog
-          id="waitlist-desk-launch-interest"
-          open={showLaunchInterest}
-          onDismiss={() => {
-            if (!launchInterestBusy) setShowLaunchInterest(false);
-          }}
-          disableEscape={launchInterestBusy}
-          label="Launch Interest List Table"
-          sheetClassName="w-full max-w-lg p-5 space-y-3"
-        >
-          <section
-            aria-label="Launch Interest List Table"
-            data-testid="desk-launch-interest-panel"
-            style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}
+        {showLaunchInterest && (
+          <SatinDialog
+            id="waitlist-desk-launch-interest"
+            open={showLaunchInterest}
+            onDismiss={() => {
+              if (!launchInterestBusy) setShowLaunchInterest(false);
+            }}
+            disableEscape={launchInterestBusy}
+            label="Launch Interest List Table"
+            sheetClassName="w-full max-w-lg p-5 space-y-3"
           >
-            <strong style={{ fontSize: '14px', color: '#F2F7FF', width: '100%' }}>Launch Interest List Table</strong>
-            <select
-              aria-label="Interest List Game"
-              value={launchInterestLabel || allGames[0]?.[0] || ''}
-              onChange={(e) => setLaunchInterestLabel(e.target.value)}
-              style={{ minHeight: '44px', padding: '0 10px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77', flex: '1 1 180px' }}
+            <section
+              aria-label="Launch Interest List Table"
+              data-testid="desk-launch-interest-panel"
+              style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}
             >
-              {allGames.length === 0 && <option value="">No Interest Lists Yet</option>}
-              {allGames.map(([label, list]) => (
-                <option key={label} value={label}>
-                  {(gameTitles.get(label) || label).replace('::', ' ').trim()} ({list.length})
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Assign Open Table"
-              value={launchInterestTableNum}
-              onChange={(e) => setLaunchInterestTableNum(e.target.value)}
-              style={{ minHeight: '44px', padding: '0 10px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77', flex: '1 1 160px' }}
-            >
-              <option value="">Auto / Unassigned Table</option>
-              {tables
-                .filter((t) => t && t.status === 'available' && t.mode !== 'tournament')
-                .map((t) => (
-                  <option key={t.id || t.table_number} value={String(t.table_number)}>
-                    Table {t.table_number}
+              <strong style={{ fontSize: '14px', color: '#F2F7FF', width: '100%' }}>Launch Interest List Table</strong>
+              <select
+                aria-label="Interest List Game"
+                value={launchInterestLabel || allGames[0]?.[0] || ''}
+                onChange={(e) => setLaunchInterestLabel(e.target.value)}
+                style={{ minHeight: '44px', padding: '0 10px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77', flex: '1 1 180px' }}
+              >
+                {allGames.length === 0 && <option value="">No Interest Lists Yet</option>}
+                {allGames.map(([label, list]) => (
+                  <option key={label} value={label}>
+                    {(gameTitles.get(label) || label).replace('::', ' ').trim()} ({list.length})
                   </option>
                 ))}
-            </select>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#BDD0E2' }}>
-              Min Players
-              <input
-                type="number"
-                min={2}
-                max={20}
-                value={launchInterestMinPlayers}
-                onChange={(e) => setLaunchInterestMinPlayers(Number(e.target.value) || 6)}
-                style={{ width: '64px', minHeight: '44px', padding: '0 8px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77' }}
-              />
-            </label>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', width: '100%', paddingTop: '4px' }}>
-              <button
-                type="button"
-                className="cmd-btn-primary"
-                onClick={() => setShowLaunchInterest(false)}
-                disabled={launchInterestBusy}
-                style={{ minHeight: '44px', padding: '0 12px', borderRadius: '8px', cursor: 'pointer' }}
+              </select>
+              <select
+                aria-label="Assign Open Table"
+                value={launchInterestTableNum}
+                onChange={(e) => setLaunchInterestTableNum(e.target.value)}
+                style={{ minHeight: '44px', padding: '0 10px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77', flex: '1 1 160px' }}
               >
-                Close
-              </button>
-              <button
-                type="button"
-                className="cmd-btn-primary"
-                data-testid="desk-confirm-launch-interest-btn"
-                disabled={launchInterestBusy || allGames.length === 0}
-                onClick={() => handleLaunchInterestList(launchInterestLabel || allGames[0]?.[0] || '')}
-                style={{ minHeight: '44px', padding: '0 14px', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}
-              >
-                {launchInterestBusy ? 'Launching...' : '1-Tap Launch & Call Top 9'}
-              </button>
-            </div>
-          </section>
-        </SatinDialog>
+                <option value="">Auto / Unassigned Table</option>
+                {tables
+                  .filter((t) => t && t.status === 'available' && t.mode !== 'tournament')
+                  .map((t) => (
+                    <option key={t.id || t.table_number} value={String(t.table_number)}>
+                      Table {t.table_number}
+                    </option>
+                  ))}
+              </select>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#BDD0E2' }}>
+                Min Players
+                <input
+                  type="number"
+                  min={2}
+                  max={20}
+                  value={launchInterestMinPlayers}
+                  onChange={(e) => setLaunchInterestMinPlayers(Number(e.target.value) || 6)}
+                  style={{ width: '64px', minHeight: '44px', padding: '0 8px', borderRadius: '8px', background: '#040D18', color: '#F2F7FF', border: '1px solid #445E77' }}
+                />
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', width: '100%', paddingTop: '4px' }}>
+                <button
+                  type="button"
+                  className="cmd-btn-primary"
+                  onClick={() => setShowLaunchInterest(false)}
+                  disabled={launchInterestBusy}
+                  style={{ minHeight: '44px', padding: '0 12px', borderRadius: '8px', cursor: 'pointer' }}
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  className="cmd-btn-primary"
+                  data-testid="desk-confirm-launch-interest-btn"
+                  disabled={launchInterestBusy || allGames.length === 0}
+                  onClick={() => handleLaunchInterestList(launchInterestLabel || allGames[0]?.[0] || '')}
+                  style={{ minHeight: '44px', padding: '0 14px', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  {launchInterestBusy ? 'Launching...' : '1-Tap Launch & Call Top 9'}
+                </button>
+              </div>
+            </section>
+          </SatinDialog>
+        )}
         {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
         {showDemandAdvisor && venueId && (
           <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: `1px solid ${c.borderColor}33` }}>

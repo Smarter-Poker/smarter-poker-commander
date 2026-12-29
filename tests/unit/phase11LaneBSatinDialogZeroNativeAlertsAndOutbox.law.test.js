@@ -124,7 +124,7 @@ describe('P11-06: Complete LEGACY_POPUPS -> [] WCAG SatinDialog migration & regi
       expect(SATIN_DIALOG_IDS[dialogId], `${dialogId} must point to ${expectedFile}`).toBe(expectedFile);
       const src = read(expectedFile);
       expect(src, `${expectedFile} must import SatinDialog`).toMatch(
-        /import\s*\{[^}]*\bSatinDialog\b[^}]*\}\s*from\s*['"][^'"]*Satin['"]/,
+        /(?:import\s*\{[^}]*\bSatinDialog\b[^}]*\}\s*from\s*['"][^'"]*Satin['"]|const\s+SatinDialog\s*=\s*dynamic\s*\([\s\S]{0,200}?Satin['"]\s*\)\.then\s*\(\s*\(?[\w$]+\)?\s*=>\s*[\w$]+\.SatinDialog\s*\))/,
       );
       expect(
         src,
