@@ -19,6 +19,15 @@ const CMD = 'https://commander.example';
 const HUB = 'https://hub.example';
 const SUPA = 'https://supabase.example';
 
+const PHASE56_CANARY_PATHS = new Set([
+  '/api/commander/tournaments/00000000-0000-0000-0000-000000000000/icm-chop',
+  '/api/commander/cashier/chip-runner',
+  '/api/commander/cashier/front-money',
+  '/api/commander/admin/probe-health',
+  '/api/commander/system/hardware-fleet',
+  '/api/commander/admin/webhooks',
+]);
+
 function healthyCanaryFetch(overrides = {}) {
   return vi.fn(async (url, init) => {
     const u = new URL(url);
@@ -29,6 +38,12 @@ function healthyCanaryFetch(overrides = {}) {
       return Response.json(
         { success: true, data: { valid: false, staff: null, permissions: null } },
         { status: 200 },
+      );
+    }
+    if (PHASE56_CANARY_PATHS.has(u.pathname)) {
+      return Response.json(
+        { success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' } },
+        { status: 401, headers: { 'cache-control': 'private, no-store' } },
       );
     }
     if (
@@ -55,7 +70,8 @@ function healthyStructuralFetch(canaryOverrides = {}) {
       u.pathname === '/api/commander/cashier/prepaid' ||
       u.pathname === '/api/commander/members/00000000-0000-0000-0000-000000000000' ||
       u.pathname === '/api/commander/staff/pin-lockouts' ||
-      u.pathname === '/api/commander/reports/card-time-adjustments'
+      u.pathname === '/api/commander/reports/card-time-adjustments' ||
+      PHASE56_CANARY_PATHS.has(u.pathname)
     ) {
       return canaryFetch(url, init);
     }
@@ -236,10 +252,10 @@ describe('runCriticalApiCanaryChecks', () => {
     expect(report.ok).toBe(true);
     expect(report.failures).toEqual([]);
     expect(report.warnings).toEqual([]);
-    expect(report.results).toHaveLength(5);
+    expect(report.results).toHaveLength(11);
     expect(report.results.every((row) => row.ok && row.warnOnly === false)).toBe(true);
 
-    expect(fetchImpl).toHaveBeenCalledTimes(5);
+    expect(fetchImpl).toHaveBeenCalledTimes(11);
     const [pinCall, prepaidCall, memberCall, lockoutsCall, adjustmentsCall] = fetchImpl.mock.calls;
 
     expect(pinCall[0]).toBe(`${CMD}/api/commander/staff/verify-pin`);
@@ -282,7 +298,7 @@ describe('runCriticalApiCanaryChecks', () => {
     });
     const report = await runCriticalApiCanaryChecks({ commander: CMD, fetchImpl, timeoutMs: 5000 });
     expect(report.ok).toBe(true);
-    expect(report.results).toHaveLength(5);
+    expect(report.results).toHaveLength(11);
     expect(report.results.every((row) => row.ok)).toBe(true);
   });
 
@@ -305,7 +321,7 @@ describe('runCriticalApiCanaryChecks', () => {
       detail: expect.stringContaining('HTTP 500'),
     });
     const passing = report.results.filter((row) => row.ok);
-    expect(passing).toHaveLength(4);
+    expect(passing).toHaveLength(10);
   });
 
   it('fails the new GET auth-refusal canaries on HTTP 500 or unauthenticated HTTP 200', async () => {
@@ -506,7 +522,7 @@ describe('runCriticalApiCanaryChecks', () => {
     });
 
     expect(report.ok).toBe(false);
-    expect(report.results).toHaveLength(5);
+    expect(report.results).toHaveLength(11);
     expect(report.failures).toHaveLength(2);
     expect(report.failures[0]).toMatchObject({
       code: 'commander_canary_verify_pin',

@@ -268,7 +268,13 @@ export default function PrintMemberCardModal({
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ member_card_theme: theme }),
-      }).catch(() => {});
+      })
+        .then((res) => {
+          if (!res.ok) {
+            onNotify?.({ type: 'warning', text: 'Card Theme Saved Locally Only' });
+          }
+        })
+        .catch(() => {});
     }
   };
 
@@ -280,7 +286,13 @@ export default function PrintMemberCardModal({
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ member_card_default_copies: copies }),
-      }).catch(() => {});
+      })
+        .then((res) => {
+          if (!res.ok) {
+            onNotify?.({ type: 'warning', text: 'Default Copies Saved Locally Only' });
+          }
+        })
+        .catch(() => {});
     }
   };
 
@@ -398,7 +410,13 @@ export default function PrintMemberCardModal({
               format: printPrefs.format,
               method: res.method || '',
             }),
-          }).catch(() => {});
+          })
+            .then((auditRes) => {
+              if (!auditRes.ok) {
+                console.warn('[PrintMemberCardModal] card print audit log returned status', auditRes.status);
+              }
+            })
+            .catch(() => {});
         }
         const printedCopies = printPrefs.copies || 1;
         onNotify?.({

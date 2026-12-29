@@ -118,6 +118,7 @@ export function routeForPageFile(file) {
  * The id is the SatinDialog `id` prop, rendered as data-satin-dialog.
  */
 export const SATIN_DIALOG_IDS = {
+  'cashier-chip-denom-matrix': 'src/components/commander/cashier/ChipDenomMatrixModal.jsx',
   'tournament-manager-details': 'pages/commander/tournaments/index.js',
   'league-season-console': 'src/components/commander/leagues/LeagueSeasonConsole.jsx',
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',

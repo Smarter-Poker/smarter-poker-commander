@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-28",
-  "tableCount": 217,
+  "tableCount": 219,
   "rpcCount": 178,
   "tables": {
     "club_arena_audit_logs": {
@@ -2883,6 +2883,22 @@
       "purchased_by": "string | null",
       "venue_id": "number | null"
     },
+    "commander_toke_drop_seals": {
+      "business_date": "string",
+      "counted_amount_dollars": "number",
+      "counted_by": "string",
+      "created_at": "string",
+      "denomination_breakdown": "Json",
+      "id": "string",
+      "notes": "string | null",
+      "removed_seal_number": "string",
+      "replacement_seal_number": "string",
+      "status": "string",
+      "table_number": "number | null",
+      "updated_at": "string",
+      "venue_id": "number",
+      "verified_by": "string"
+    },
     "commander_tournament_chip_history": {
       "chips": "number",
       "entry_id": "string",
@@ -2904,6 +2920,21 @@
       "payout_vector": "Json",
       "player_consents": "Json",
       "status": "string",
+      "tournament_id": "string",
+      "venue_id": "number"
+    },
+    "commander_tournament_dead_stacks": {
+      "blinded_off_chips": "number",
+      "created_at": "string",
+      "entry_id": "string | null",
+      "id": "string",
+      "notes": "string | null",
+      "player_name": "string",
+      "reason": "string",
+      "recorded_by": "string",
+      "remaining_chips_after": "number",
+      "seat_number": "number | null",
+      "table_number": "number | null",
       "tournament_id": "string",
       "venue_id": "number"
     },
