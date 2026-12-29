@@ -245,15 +245,16 @@ export default function ChipDenomMatrixModal({
         </div>
 
         <div className="flex items-center justify-end gap-2 pt-2">
-          <SatinButton variant="ghost" size="sm" onClick={handleReset}>
+          <SatinButton variant="ghost" size="sm" className="px-3 py-2" onClick={handleReset}>
             Clear Counts
           </SatinButton>
-          <SatinButton variant="secondary" size="sm" onClick={onClose}>
+          <SatinButton variant="secondary" size="sm" className="px-3 py-2" onClick={onClose}>
             Cancel
           </SatinButton>
           <SatinButton
             variant="primary"
             size="md"
+            className="px-4 py-2"
             disabled={!matrix.ok}
             onClick={handleConfirm}
           >

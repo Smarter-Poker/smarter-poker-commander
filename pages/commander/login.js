@@ -81,7 +81,7 @@ function SpinnerIcon({ className }) {
 const HUB_ORIGIN = process.env.NEXT_PUBLIC_MAIN_HUB_URL || 'https://smarter.poker';
 
 function loadSupabase() {
-  return loadLoginHelpers().then((m) => m.loadSupabaseClient());
+  return import('../../src/lib/supabase').then((m) => m.supabase);
 }
 
 function isHubOrigin() {

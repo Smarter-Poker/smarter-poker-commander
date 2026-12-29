@@ -7,6 +7,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { ShieldOff, Lock, UserX, AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { SatinButton } from '../shared/Satin';
 
 export default function EmergencyKillSwitchPanel({ venueId, disabled = false }) {
@@ -23,9 +24,10 @@ export default function EmergencyKillSwitchPanel({ venueId, disabled = false }) 
     try {
       const res = await commanderFetch(`/api/commander/staff?venue_id=${encodeURIComponent(venueId)}`);
       const json = await res.json().catch(() => null);
-      const rows = Array.isArray(json?.data?.staff)
-        ? json.data.staff
-        : (Array.isArray(json?.data) ? json.data : []);
+      const payload = apiData(json);
+      const rows = Array.isArray(payload.staff)
+        ? payload.staff
+        : asArray(json?.data);
       setStaffList(rows);
     } catch {
       /* ignore non-fatal staff dropdown load error */
@@ -62,11 +64,12 @@ export default function EmergencyKillSwitchPanel({ venueId, disabled = false }) 
         setError(json?.error?.message || 'Emergency Revocation Failed');
         return;
       }
+      const payload = apiData(json);
       if (mode === 'revoke_staff_sessions') {
-        const who = json?.data?.staff_name || selectedStaffId;
+        const who = payload.staff_name || selectedStaffId;
         setNotice(`Revoked All Active Sessions For ${who}`);
       } else {
-        const ver = json?.data?.device_credential_version;
+        const ver = payload.device_credential_version;
         setNotice(`All Floor Tablets Locked (Credential Version ${ver || 'Rotated'}). Re-Pairing Required.`);
         setConfirmLockAll(false);
       }
@@ -102,7 +105,7 @@ export default function EmergencyKillSwitchPanel({ venueId, disabled = false }) 
         )}
         {notice && (
           <div role="status" className="p-3 rounded-lg bg-[#132A42] border border-[#1054AE] text-xs font-semibold text-[#F2F7FF] flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#34D399]" aria-hidden="true" />
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
             <span>{notice}</span>
           </div>
         )}

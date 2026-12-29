@@ -8,6 +8,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Webhook, Plus, Trash2, RefreshCw, Copy, CheckCircle2, AlertTriangle, Loader2 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData } from '../../../lib/commander/apiShape';
 import { SatinButton } from '../shared/Satin';
 
 const WEBHOOK_EVENT_OPTIONS = [
@@ -48,7 +49,8 @@ export default function PartnerWebhooksPanel({ venueId, disabled = false }) {
         setError(json?.error?.message || 'Unable To Load Partner Webhooks');
         return;
       }
-      setWebhooks(Array.isArray(json?.data?.webhooks) ? json.data.webhooks : []);
+      const payload = apiData(json);
+      setWebhooks(Array.isArray(payload.webhooks) ? payload.webhooks : []);
     } catch {
       setError('Network Error Loading Partner Webhooks');
     } finally {
@@ -89,8 +91,9 @@ export default function PartnerWebhooksPanel({ venueId, disabled = false }) {
       }
       setNewName('');
       setNewUrl('');
-      if (json?.data?.signing_secret) {
-        setRevealedSecret(json.data.signing_secret);
+      const created = apiData(json);
+      if (created.signing_secret) {
+        setRevealedSecret(created.signing_secret);
       }
       setNotice('Partner Webhook Created. Copy The Signing Secret Now.');
       await loadWebhooks();
@@ -221,7 +224,7 @@ export default function PartnerWebhooksPanel({ venueId, disabled = false }) {
         )}
         {notice && (
           <div role="status" className="p-3 rounded-lg bg-[#132A42] border border-[#1054AE] text-xs font-semibold text-[#F2F7FF] flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#34D399]" aria-hidden="true" />
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
             <span>{notice}</span>
           </div>
         )}

@@ -43,6 +43,7 @@ import { titleCase } from '../../../src/lib/commander/formatters';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import FloorStatusStrip from '../../../src/components/commander/displays/FloorStatusStrip';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import WaitlistAnnouncementTicker from '../../../src/components/commander/displays/WaitlistAnnouncementTicker';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { getSyncedServerNowMs } from '../../../src/lib/commander/tvClockSync';
@@ -1143,23 +1144,16 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           </div>
           <div className={styles.bottomBar} data-tv-bottom-bar="1">
             <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} inline />
-            <button
+            <SatinButton
               type="button"
+              variant="secondary"
+              size="sm"
               data-testid="waitlist-display-pa-toggle"
               onClick={e => { e.stopPropagation(); setShowFloorPa(v => !v); }}
-              style={{
-                background: '#132A42',
-                color: '#F2F7FF',
-                border: '1px solid #445E77',
-                borderRadius: '6px',
-                padding: '4px 10px',
-                fontSize: '12px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
+              className="min-h-[44px] px-3 py-1.5 text-xs font-semibold"
             >
               {showFloorPa ? 'Hide Floor PA' : 'Floor PA'}
-            </button>
+            </SatinButton>
             <span className={styles.poweredBy} data-tv-powered-by="1">Powered By Smarter.Poker</span>
           </div>
           {(showFloorPa || router.query.pa === '1') && (

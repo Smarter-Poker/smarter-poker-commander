@@ -13,14 +13,14 @@
  *    writes a critical audit record via `logAudit`.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaff, invalidateCommanderStaffCache } from '../../../src/lib/commander/auth';
 import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { logAudit } from '../../../src/lib/commander/audit';
-import { deviceCredentialVersionOf } from '../../../src/lib/commander/deviceCredential';
+import { deviceCredentialVersionOf, invalidateDeviceRevocationCache } from '../../../src/lib/commander/deviceCredential';
 
 const KILL_SWITCH_ROLES = ['owner', 'manager'];
 
@@ -119,6 +119,8 @@ export default async function handler(req, res) {
         });
       }
 
+      invalidateCommanderStaffCache({ staffId: targetStaffId, venueId });
+
       const { data: revokedCreds, error: credErr } = await sb
         .from('commander_staff_webauthn_credentials')
         .update({ is_active: false })
@@ -214,6 +216,8 @@ export default async function handler(req, res) {
         error: { code: 'DATABASE_ERROR', message: 'Could Not Rotate Floor Tablet Credential Version' },
       });
     }
+
+    invalidateDeviceRevocationCache(venueId);
 
     const { data: lockedDisplays, error: displayErr } = await sb
       .from('commander_table_displays')

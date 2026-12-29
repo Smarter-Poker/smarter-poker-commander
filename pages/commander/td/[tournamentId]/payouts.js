@@ -1226,7 +1226,7 @@ export default function TDPayouts() {
                                                     data-testid="claim-escrowed-prize"
                                                     disabled={escrowBusyId === String(rec.id)}
                                                     onClick={() => handleClaimEscrowedPrize(rec.id)}
-                                                    className="min-h-[38px] px-3 py-1.5 text-xs font-bold"
+                                                    className="min-h-[44px] px-3 py-2 text-xs font-bold"
                                                 >
                                                     Claim Escrowed Prize
                                                 </SatinButton>
