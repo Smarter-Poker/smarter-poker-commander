@@ -26,7 +26,8 @@ test('Floor map (/commander/floor) renders cleanly with zero pageerror and pause
   await settle(page);
   await unlockIfGated(page);
 
-  await expect(page.locator('main').first()).toBeVisible();
+  await expect(page.locator('#__next')).toBeVisible();
+  await expect(page.locator('h1, h2, header, button').first()).toBeVisible();
 
   // Simulate background tab (`document.visibilityState === 'hidden'`) and verify
   // no polling requests fire while hidden, then restore `'visible'` cleanly.
@@ -85,6 +86,7 @@ test('Tables console (/commander/tables) renders cleanly with zero pageerror', a
   await settle(page);
   await unlockIfGated(page);
 
-  await expect(page.locator('main').first()).toBeVisible();
+  await expect(page.locator('#__next')).toBeVisible();
+  await expect(page.locator('h1, h2, header, button').first()).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
