@@ -1,0 +1,34 @@
+export declare const DEFAULT_DUAL_CUSTODY_PROMO_THRESHOLD: number;
+export declare const MAX_FELT_PHOTO_BYTES: number;
+export declare const MAX_FELT_PHOTO_URL_LENGTH: number;
+export declare const MAX_BIG_WIN_ALERT_RECIPIENTS: number;
+export declare const RESERVE_POOL_KEYS: readonly string[];
+export declare const DUAL_CUSTODY_THRESHOLD_PATH: string[];
+export declare const BIG_WIN_PLAYER_ALERTS_PATH: string[];
+export declare const BACKUP_JACKPOT_MAP_PATH: string[];
+
+export function computePromoFundSolvency(...args: any[]): any;
+export function readPromoComplianceSettings(desk: any): any;
+export function validateFeltPhotoProof(rawInput: any): any;
+export function checkPromoPlayerEligibility(supabase: any, opts?: Record<string, any>): Promise<any>;
+export function refuseIneligiblePromoPlayer(supabase: any, res: any, opts?: Record<string, any>): Promise<any>;
+export function getIneligibleDrawingEntryKeys(supabase: any, venueId: any, entries?: any[]): Promise<any>;
+export function readIdempotencyKey(req: any): string;
+export function normalizeIdempotencyUuid(rawKey: any, operation?: string): string;
+export function beginPromoIdempotency(supabase: any, req: any, res: any, opts: Record<string, any>): Promise<any>;
+export function verifyPromoStaffPin(supabase: any, res: any, opts: Record<string, any>): Promise<any>;
+export function refuseLoweringPromoDualCustodyThreshold(supabase: any, req: any, res: any, opts: Record<string, any>): Promise<any>;
+export function refuseCompSelfDealing(supabase: any, req: any, res: any, opts: Record<string, any>): Promise<any>;
+export function enforcePromoDualCustody(supabase: any, req: any, res: any, opts: Record<string, any>): Promise<any>;
+export function resolveMemberUserId(supabase: any, venueId: any, memberId: any, playerId: any): Promise<any>;
+export function resolvePromoTaxContext(supabase: any, opts: Record<string, any>): Promise<any>;
+export function draftPromoW2gTaxEvent(supabase: any, opts: Record<string, any>): Promise<any>;
+export function voidPromoW2gTaxEvents(supabase: any, opts?: Record<string, any>): Promise<any>;
+export function buildPromoPayoutSlipPayload(opts: Record<string, any>): any;
+export function enqueuePromoPayoutSlip(supabase: any, opts: Record<string, any>): Promise<any>;
+export function sendWinnerDigitalReceipt(supabase: any, opts: Record<string, any>): Promise<any>;
+export function sendOptedInBigWinRoomAlerts(supabase: any, opts: Record<string, any>): Promise<any>;
+export function executeProgressiveBackupAutoSeed(supabase: any, opts: Record<string, any>): Promise<any>;
+
+declare const _default: Record<string, any>;
+export default _default;

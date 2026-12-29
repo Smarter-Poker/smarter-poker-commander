@@ -37,6 +37,7 @@ import { fleetStatus } from '../../../src/lib/commander/tvFleetStatus';
 import { SendToTvControl, modeLabel } from '../../../src/components/commander/displays/TvDeviceControls';
 import { isTvDevice } from '../../../src/lib/commander/tvSchedule';
 import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { DISPLAY_ROLES, MANAGER_ROLES, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles';
@@ -484,9 +485,12 @@ export default function DisplayManagement() {
     if (!venueId) return;
     const _c = new AbortController();
     fetchData(_c.signal);
-    const poll = setInterval(() => fetchData(_c.signal), 30000);
-    return () => { _c.abort(); clearInterval(poll); };
+    return () => { _c.abort(); };
   }, [venueId, fetchData]);
+
+  useVisibilityPolling(() => {
+    fetchData();
+  }, 30000, { enabled: Boolean(venueId) });
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['tournaments', 'tables', 'displays', 'settings'] });
 

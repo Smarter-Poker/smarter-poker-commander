@@ -40,6 +40,7 @@ import { playClockWarning } from '../../../src/lib/commander/soundEngine';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
@@ -606,14 +607,16 @@ export default function FreerollsDisplay() {
     }
     const controller = new AbortController();
     fetchData(controller.signal);
-    const poll = setInterval(() => fetchData(controller.signal), 30000);
     const clock = setInterval(() => setNow(new Date()), 1000);
     return () => {
       controller.abort();
-      clearInterval(poll);
       clearInterval(clock);
     };
   }, [venueId, fetchData, setNow]);
+
+  useVisibilityPolling(() => {
+    fetchData();
+  }, 30000, { enabled: Boolean(venueId) });
 
   // Layer 1: Commander cross-device / cross-tab hook
   useCommanderSync(venueId, () => fetchData(), {

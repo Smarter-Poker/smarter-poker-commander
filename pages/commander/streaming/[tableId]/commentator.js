@@ -15,6 +15,7 @@ import { useRouter } from 'next/router';
 import { ShieldCheck, Lock, Clock, RefreshCw, Activity } from 'lucide-react';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { computeCommentatorBoothStats } from '../../../../src/lib/commander/broadcastStreamStats';
+import useVisibilityPolling from '../../../../src/hooks/useVisibilityPolling';
 
 export { computeCommentatorBoothStats };
 
@@ -72,12 +73,14 @@ export default function DelayLockedCommentatorBooth() {
   useEffect(() => {
     const ctrl = new AbortController();
     loadBoothFeed(ctrl.signal);
-    const timer = setInterval(() => loadBoothFeed(ctrl.signal), 4000);
     return () => {
       ctrl.abort();
-      clearInterval(timer);
     };
   }, [loadBoothFeed]);
+
+  useVisibilityPolling(() => {
+    loadBoothFeed();
+  }, 4000, { enabled: Boolean(tableId && venueId) });
 
   const releasedHands = useMemo(
     () => (Array.isArray(feed?.released_rfid_hands) ? feed.released_rfid_hands : []),

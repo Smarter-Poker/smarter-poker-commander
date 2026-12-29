@@ -63,14 +63,17 @@ const DEFER_TOKENS = new Set([
 const STOP_TOKENS = new Set(['STOP', 'UNSUBSCRIBE', 'QUIT', 'END', 'OPT OUT', 'OPTOUT']);
 const START_TOKENS = new Set(['START', 'UNSTOP', 'SUBSCRIBE', 'RESUBSCRIBE', 'OPT IN', 'OPTIN']);
 
+/** @param {unknown} n */
 function round1(n) {
   return Math.round((Number(n) || 0) * 10) / 10;
 }
 
+/** @param {unknown} n */
 function round2(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
 
+/** @param {any} dateInput */
 function formatUtcDate(dateInput) {
   if (!dateInput) return '';
   const d = new Date(dateInput);
@@ -84,6 +87,7 @@ function formatUtcDate(dateInput) {
 /**
  * Parses an inbound player SMS reply into a normalized freeroll RSVP command.
  * Returns { command: 'confirmed' | 'declined' | 'defer' | 'stop' | 'unknown', raw }.
+ * @param {unknown} bodyText
  */
 export function parseFreerollSmsReply(bodyText) {
   const raw = String(bodyText ?? '').trim();
@@ -130,6 +134,7 @@ export function parseFreerollSmsReply(bodyText) {
 /**
  * Computes Bring-a-Friend Referral Bonus chips and Consecutive-Week Ironman Streak chips
  * for a single player's qualification row.
+ * @param {Record<string, any>} [opts]
  */
 export function computeReferralAndIronmanBonuses({
   qualificationRow = null,
@@ -261,6 +266,7 @@ export function computeReferralAndIronmanBonuses({
   };
 }
 
+/** @param {any} freeroll */
 function buildSampleCohort(freeroll) {
   const threshold = Math.max(4, Number(freeroll?.qualification_threshold) || 20);
   const multipliers = [
@@ -291,9 +297,11 @@ function buildSampleCohort(freeroll) {
  * Re-evaluates qualifications with optional overrides (or generates a realistic
  * 24-player sample cohort if rows is empty) and forecasts staffing, payouts,
  * tax flags, total chips in play, and projected ROI.
+ * @param {Record<string, any>} [opts]
  */
 export function simulateFreerollEventDay({ freeroll = {}, rows = [], overrides = {} } = {}) {
   const baseSettings = normalizeFreerollSettings(freeroll?.settings);
+  /** @type {Record<string, any>} */
   const ov = overrides && typeof overrides === 'object' ? overrides : {};
 
   const resolvedThreshold =
@@ -458,6 +466,7 @@ export function simulateFreerollEventDay({ freeroll = {}, rows = [], overrides =
  * (falling back to 92%/55% with calibrated: false when < 2 past events exist), projects
  * expected turnout/tables/dealers, and evaluates -20%, current, +20% (+ optional custom)
  * qualification threshold scenarios for cash hours and ROI.
+ * @param {Record<string, any>} [opts]
  */
 export function computeHistoricalTurnoutAndOptimizer({
   freeroll = {},
@@ -481,7 +490,7 @@ export function computeHistoricalTurnoutAndOptimizer({
     const roster = Array.isArray(snap.roster_snapshot) ? snap.roster_snapshot : [];
     const qualCount =
       Number(snap.qualified_count) ||
-      roster.filter((r) => r && r.is_qualified && !r.is_alternate).length;
+      roster.filter((/** @type {any} */ r) => r && r.is_qualified && !r.is_alternate).length;
     if (qualCount <= 0) continue;
 
     let checkedIn = 0;
@@ -671,7 +680,7 @@ export function computeHistoricalTurnoutAndOptimizer({
 
   const viable = scenarios.filter((s) => s.projected_qualifiers > 0);
   const recommendedScenario =
-    (viable.length > 0 ? viable : scenarios).reduce((best, cur) => {
+    (viable.length > 0 ? viable : scenarios).reduce((/** @type {any} */ best, cur) => {
       if (!best) return cur;
       const bestScore = best.projected_roi_ratio ?? best.projected_total_hours;
       const curScore = cur.projected_roi_ratio ?? cur.projected_total_hours;
@@ -706,6 +715,7 @@ export function computeHistoricalTurnoutAndOptimizer({
 
 /**
  * Builds a structured post-event Winner Spotlight & Social Recap payload.
+ * @param {Record<string, any>} [opts]
  */
 export function buildWinnerSpotlightRecap({
   freeroll = {},

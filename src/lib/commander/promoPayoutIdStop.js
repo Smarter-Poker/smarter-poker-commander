@@ -29,11 +29,20 @@ export const ID_OVERRIDE_PIN_FIELD = 'id_override_pin';
  * Whether paying an award writes a cash row in the cage. High hand and bad beat
  * awards are paid at their own routes; a non-cash prize moves no cage cash.
  * The award routes decide their cage row and their expired-ID stop with this.
+ * @param {any} kind
+ * @param {any} prizeType
  */
 export function awardPaysCageCash(kind, prizeType) {
   return !['high_hand', 'bad_beat'].includes(kind) && (!prizeType || prizeType === 'cash');
 }
 
+/**
+ * @param {any} res
+ * @param {any} status
+ * @param {any} code
+ * @param {any} error
+ * @param {Record<string, any>} [extra]
+ */
 const send = (res, status, code, error, extra = {}) => {
   res.status(status).json({ success: false, code, error, ...extra });
   return { ok: false };
@@ -45,6 +54,10 @@ const send = (res, status, code, error, extra = {}) => {
  * `winners` is one or more { memberId, playerId, amount }; each named winner
  * paid cash is judged. `recordedKey` is the cage key the route writes (null only
  * where the route answers a repeat before this, with a comment).
+ * @param {any} supabase
+ * @param {any} req
+ * @param {any} res
+ * @param {Record<string, any>} [opts]
  */
 export async function refusePromoPayoutIfIdExpired(supabase, req, res, {
   venueId = null, winners = [], actorStaff = null, recordedKey = undefined, route = null, verifyPinFn = verifyPin,
@@ -72,7 +85,7 @@ export async function refusePromoPayoutIfIdExpired(supabase, req, res, {
     try {
       tag = await resolveMemberCashTag(supabase, venueId, { memberId: w.memberId || null, playerId: w.playerId || null });
     } catch (err) {
-      console.error('[promoPayoutIdStop] member lookup failed:', err?.message || err);
+      console.error('[promoPayoutIdStop] member lookup failed:', /** @type {any} */ (err)?.message || err);
       return send(res, 503, 'ID_EXPIRY_CHECK_UNAVAILABLE', 'Could Not Check The Member\'s ID Expiry, Try Again');
     }
     const memberId = memberTagOf(tag);

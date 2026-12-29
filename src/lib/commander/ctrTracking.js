@@ -24,7 +24,11 @@ export const NIGHTLY_CTR_DAYS = 3;
 
 const FILING_COLUMNS = 'id, venue_id, business_date, player_key, player_name, total_cash_in, total_cash_out, due_date, filed_at, filed_by_name, bsa_id, notes';
 
-/** Public shape of one CTR tracking row. */
+/**
+ * Public shape of one CTR tracking row.
+ * @param {any} row
+ * @param {string | null | undefined} todayKey
+ */
 export function shapeCtrFiling(row, todayKey) {
   if (!row || !row.id) return null;
   const due = row.due_date || ctrDueDate(row.business_date);
@@ -45,7 +49,11 @@ export function shapeCtrFiling(row, todayKey) {
   };
 }
 
-/** The day's cash per player with its Title 31 flags. Throws when the ledger cannot be read whole. */
+/**
+ * The day's cash per player with its Title 31 flags. Throws when the ledger cannot be read whole.
+ * @param {any} db
+ * @param {{ venueId: any, bounds: any }} params
+ */
 export async function readTitle31Day(db, { venueId, bounds }) {
   const rows = await readSnapshotRows(() => db
     .from('commander_cash_transactions')
@@ -57,12 +65,16 @@ export async function readTitle31Day(db, { venueId, bounds }) {
   return evaluateTitle31DailyCash(rows);
 }
 
-/** Writes the day's CTR players and returns every record for that venue and day. Throws on failure. */
+/**
+ * Writes the day's CTR players and returns every record for that venue and day. Throws on failure.
+ * @param {any} db
+ * @param {{ venueId: any, businessDate: any, day: any }} params
+ */
 export async function recordCtrsForDay(db, { venueId, businessDate, day }) {
   const { data, error } = await db.rpc('commander_record_ctr_candidates', {
     p_venue_id: Number(venueId),
     p_business_date: businessDate,
-    p_candidates: day.ctr_entries.map((p) => ({
+    p_candidates: day.ctr_entries.map((/** @type {any} */ p) => ({
       player_key: p.player_key,
       player_name: p.player_name,
       total_cash_in: p.cash_in_usd,
@@ -76,6 +88,8 @@ export async function recordCtrsForDay(db, { venueId, businessDate, day }) {
 /**
  * Logs one incident for each open CTR that has reached day 12 or passed day
  * 15 and has none for that stage. Throws on a failed read or write.
+ * @param {any} db
+ * @param {{ venueId: any, todayKey: any, reportedBy?: any }} params
  */
 export async function escalateCtrDeadlines(db, { venueId, todayKey, reportedBy = null }) {
   const { rows: rawOpenRows } = await readAllPages(() => db
@@ -93,6 +107,7 @@ export async function escalateCtrDeadlines(db, { venueId, todayKey, reportedBy =
   const overdue = classified.filter((f) => f.escalation_status === 'overdue_day_15');
   const actionable = [...overdue, ...warnings];
 
+  /** @type {string[]} */
   let existing = [];
   if (actionable.length > 0) {
     const { rows } = await readAllPages(() => db
@@ -146,9 +161,17 @@ export async function escalateCtrDeadlines(db, { venueId, todayKey, reportedBy =
  * cash activity, then chase every venue that has an open CTR. Never throws.
  * A venue that could not be read is in `errors`, which fails the run: a day
  * that was not checked is not a day without a CTR.
+ * @param {any} db
+ * @param {{ now?: Date, days?: number }} [opts]
  */
 export async function runNightlyCtrTracking(db, { now = new Date(), days = NIGHTLY_CTR_DAYS } = {}) {
+  /** @type {{ venues: number, days_checked: number, ctrs_recorded: number, alerts_logged: number, open_overdue: number, errors: Array<{ venue_id: any, error: string }> }} */
   const result = { venues: 0, days_checked: 0, ctrs_recorded: 0, alerts_logged: 0, open_overdue: 0, errors: [] };
+  /**
+   * @param {any} venueId
+   * @param {string} step
+   * @param {any} err
+   */
   const fail = (venueId, step, err) => {
     result.errors.push({ venue_id: venueId, error: `CTR ${step}: ${String(err?.message || err).slice(0, 200)}` });
   };

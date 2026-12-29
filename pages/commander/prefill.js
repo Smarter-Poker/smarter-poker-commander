@@ -24,6 +24,7 @@ import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { PREFILL_WAIVER_MAX_DATA_URL, isPrefillSignatureShapeOk } from '../../src/lib/commander/prefillWaiver';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const MIN_SIGNATURE_STROKE_PX = 24;
@@ -255,27 +256,33 @@ export default function LobbyMemberPrefillPage() {
     };
   }, [router.isReady, venueId, venueRetryNonce]);
 
-  // Live 1-second wall-clock countdown driven by result.expiresAt
-  useEffect(() => {
-    if (!result) {
-      setSecondsLeft(null);
-      return undefined;
-    }
+  // Live 1-second wall-clock countdown driven by result.expiresAt (visibility-aware with immediate catch-up)
+  const deadlineMs = useMemo(() => {
+    if (!result) return null;
     const parsedExpiry = result.expiresAt ? Date.parse(result.expiresAt) : NaN;
-    const deadlineMs = Number.isFinite(parsedExpiry)
+    return Number.isFinite(parsedExpiry)
       ? parsedExpiry
       : (result.createdAtMs || Date.now()) + 15 * 60 * 1000;
-    const syncRemaining = () => {
-      const remaining = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
-      setSecondsLeft(remaining);
-      return remaining;
-    };
-    if (syncRemaining() <= 0) return undefined;
-    const timer = setInterval(() => {
-      if (syncRemaining() <= 0) clearInterval(timer);
-    }, 1000);
-    return () => clearInterval(timer);
   }, [result]);
+
+  const syncRemaining = useCallback(() => {
+    if (deadlineMs == null) {
+      setSecondsLeft(null);
+      return 0;
+    }
+    const remaining = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+    setSecondsLeft(remaining);
+    return remaining;
+  }, [deadlineMs]);
+
+  useEffect(() => {
+    syncRemaining();
+  }, [syncRemaining]);
+
+  useVisibilityPolling(syncRemaining, 1000, {
+    enabled: Boolean(result && (secondsLeft === null || secondsLeft > 0)),
+    minCatchUpGapMs: 0,
+  });
 
   const emailSuggestion = useMemo(() => suggestEmailCorrection(email), [email]);
   const phoneDigitsLen = phone.replace(/\D/g, '').length;

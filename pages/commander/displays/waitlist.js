@@ -62,6 +62,7 @@ import {
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import useClientNow from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat, { buildScreenUrl } from '../../../src/hooks/useDisplayHeartbeat';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import { entrySource } from '../../../src/lib/commander/remoteHold';
 import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
@@ -409,12 +410,13 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     setPublicProfile(null);
     setShowNames(false);
     fetchSettings(controller.signal);
-    const settingsInterval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      fetchSettings(controller.signal);
-    }, 30000);
-    return () => { latestSettingsRequest.current++; controller.abort(); clearInterval(settingsInterval); };
+    return () => { latestSettingsRequest.current++; controller.abort(); };
   }, [fetchSettings]);
+
+  useVisibilityPolling(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    fetchSettings();
+  }, 30000, { enabled: Boolean(venueId) });
 
   const fetchData = useCallback(async (signal) => {
     const vid = venueId;
@@ -681,12 +683,13 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     if (!venueId) return;
     const controller = new AbortController();
     fetchData(controller.signal);
-    const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      fetchData(controller.signal);
-    }, refreshMs);
-    return () => { latestBoardRequest.current++; controller.abort(); clearInterval(interval); };
-  }, [venueId, fetchData, refreshMs]);
+    return () => { latestBoardRequest.current++; controller.abort(); };
+  }, [venueId, fetchData]);
+
+  useVisibilityPolling(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    fetchData();
+  }, refreshMs, { enabled: Boolean(venueId) });
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['waitlist', 'tables', 'games', 'announcements', 'promotions', 'high_hands'] });
   useTvRealtime(venueId, () => fetchData(), {
@@ -701,42 +704,42 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   }, { entities: ['settings'] });
 
   // Lightweight fail-silent freeroll multiplier summary for Earn Faster cash-game badges
+  const loadFreerollMultipliers = useCallback(async (signal) => {
+    if (!venueId) return;
+    try {
+      const res = await commanderFetch(
+        `/api/commander/freerolls/public?venue_id=${encodeURIComponent(String(venueId))}`,
+        signal ? { signal } : {}
+      );
+      if (signal?.aborted || !res?.ok) return;
+      const json = await res.json().catch(() => null);
+      if (signal?.aborted || !json || json.success === false) return;
+      const d = apiData(json);
+      const list = asArray(d.freerolls).length > 0
+        ? asArray(d.freerolls)
+        : (d.freeroll && typeof d.freeroll === 'object' ? [d.freeroll] : asArray(json.data));
+      setActiveFreerolls(list.filter((item) => item && typeof item === 'object'));
+    } catch {
+      // Fail-silent by contract
+    }
+  }, [venueId]);
+
   useEffect(() => {
     if (!venueId) {
       setActiveFreerolls([]);
       return undefined;
     }
-    let alive = true;
     const controller = new AbortController();
-    const loadFreerollMultipliers = async () => {
-      try {
-        const res = await commanderFetch(
-          `/api/commander/freerolls/public?venue_id=${encodeURIComponent(String(venueId))}`,
-          { signal: controller.signal }
-        );
-        if (!alive || !res?.ok) return;
-        const json = await res.json().catch(() => null);
-        if (!alive || !json || json.success === false) return;
-        const d = apiData(json);
-        const list = asArray(d.freerolls).length > 0
-          ? asArray(d.freerolls)
-          : (d.freeroll && typeof d.freeroll === 'object' ? [d.freeroll] : asArray(json.data));
-        setActiveFreerolls(list.filter((item) => item && typeof item === 'object'));
-      } catch {
-        // Fail-silent by contract
-      }
-    };
-    loadFreerollMultipliers();
-    const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      loadFreerollMultipliers();
-    }, 60000);
+    loadFreerollMultipliers(controller.signal);
     return () => {
-      alive = false;
       controller.abort();
-      clearInterval(timer);
     };
-  }, [venueId]);
+  }, [venueId, loadFreerollMultipliers]);
+
+  useVisibilityPolling(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    loadFreerollMultipliers();
+  }, 60000, { enabled: Boolean(venueId) });
 
   const cashBoard = useMemo(() => cashWaitlistProjection({ tables, waitlist: waitlists, gameTypes: custom.gameTypes, excludedGameKeys: cashExcludedKeys }), [tables, waitlists, custom.gameTypes, cashExcludedKeys]);
 

@@ -52,6 +52,7 @@ const GENERIC_CONFIRM_FALLBACK = new Set(['CONFIRM', 'YES', 'Y']);
 const GENERIC_DECLINE_FALLBACK = new Set(['DECLINE', 'NO', 'N', 'PASS']);
 const GENERIC_DEFER_FALLBACK = new Set(['DEFER']);
 
+/** @param {unknown} rawBody */
 function stripClubAndLocalePrefixes(rawBody) {
   let text = String(rawBody ?? '').trim();
   if (!text) return { cleaned: '', explicitLocale: null };
@@ -88,6 +89,7 @@ function stripClubAndLocalePrefixes(rawBody) {
  *  - an explicit Freeroll RSVP keyword (`RSVP`, `FREEROLL`, `CONFIRM FREEROLL`, `DECLINE FREEROLL`, `CANCEL RSVP`), or
  *  - a generic `CONFIRM`/`YES`/`Y` or `DECLINE`/`NO`/`N`/`PASS` command eligible for freeroll fallback
  *    when the sender has NO active waitlist entry.
+ * @param {unknown} bodyText
  */
 export function classifyInboundFreerollSms(bodyText) {
   const { cleaned, explicitLocale } = stripClubAndLocalePrefixes(bodyText);
@@ -166,6 +168,7 @@ export function classifyInboundFreerollSms(bodyText) {
   };
 }
 
+/** @type {Record<string, { confirmed: (name: string) => string, declined: (name: string) => string, deferred: (from: string, to: string) => string, not_found: () => string }>} */
 const LOCALIZED_FREEROLL_LINES = {
   es: {
     confirmed: (name) => `Asiento Confirmado Para ${name}. Su Stack Inicial Esta Reservado.`,
@@ -193,6 +196,10 @@ const LOCALIZED_FREEROLL_LINES = {
   },
 };
 
+/**
+ * @param {string} englishReply
+ * @param {{ locale?: string, outcome?: string, freerollName?: string, nextFreerollName?: string }} [opts]
+ */
 export function formatLocalizedFreerollReply(englishReply, {
   locale = 'en',
   outcome = 'not_found',
@@ -213,6 +220,7 @@ export function formatLocalizedFreerollReply(englishReply, {
 
 /**
  * Processes an authenticated/verified inbound Freeroll RSVP reply (`confirmed`, `declined`, `defer`).
+ * @param {Record<string, any>} params
  */
 export async function processFreerollSmsReply({
   supabase,
@@ -264,7 +272,7 @@ export async function processFreerollSmsReply({
       };
     }
     matchedMembers = (memberCandidates || []).filter(
-      (m) => m && m.user_id && normalizePhoneDigits(m.phone) === digits,
+      (/** @type {any} */ m) => m && m.user_id && normalizePhoneDigits(m.phone) === digits,
     );
   }
 
@@ -284,7 +292,7 @@ export async function processFreerollSmsReply({
     };
   }
 
-  const playerIds = Array.from(new Set(matchedMembers.map((m) => String(m.user_id))));
+  const playerIds = Array.from(new Set(matchedMembers.map((/** @type {any} */ m) => String(m.user_id))));
 
   // Look up active/invited freeroll qualifications for this player
   const { data: qualRows, error: qualErr } = await supabase
@@ -305,7 +313,7 @@ export async function processFreerollSmsReply({
     };
   }
 
-  const activeQuals = (qualRows || []).filter((q) => q && q.freeroll_id);
+  const activeQuals = (qualRows || []).filter((/** @type {any} */ q) => q && q.freeroll_id);
   if (activeQuals.length === 0) {
     const reply = 'No Active Free Roll Qualification Found For Your Account.';
     return {
@@ -317,7 +325,7 @@ export async function processFreerollSmsReply({
     };
   }
 
-  const freerollIds = Array.from(new Set(activeQuals.map((q) => String(q.freeroll_id))));
+  const freerollIds = Array.from(new Set(activeQuals.map((/** @type {any} */ q) => String(q.freeroll_id))));
   let frQuery = supabase
     .from('commander_freerolls')
     .select('id, venue_id, name, status, scheduled_date, settings')
@@ -353,7 +361,7 @@ export async function processFreerollSmsReply({
     };
   }
 
-  const qual = activeQuals.find((q) => String(q.freeroll_id) === String(freeroll.id));
+  const qual = activeQuals.find((/** @type {any} */ q) => String(q.freeroll_id) === String(freeroll.id));
   if (!qual) {
     const reply = 'No Active Free Roll Seat Found For This Event.';
     return {
@@ -447,7 +455,7 @@ export async function processFreerollSmsReply({
         const excludedIds = await getExcludedPlayerIdsForVenue(supabase, freeroll.venue_id);
         excludedSet = new Set((excludedIds || []).map((id) => String(id)));
       } catch (exErr) {
-        console.warn('[freerollSmsReplyProcessor] self-exclusion check unavailable during alternate promotion:', exErr?.message || exErr);
+        console.warn('[freerollSmsReplyProcessor] self-exclusion check unavailable during alternate promotion:', /** @type {any} */ (exErr)?.message || exErr);
       }
     }
 
@@ -466,7 +474,7 @@ export async function processFreerollSmsReply({
         console.error('[freerollSmsReplyProcessor] Alternate lookup error:', altErr.message || altErr);
       } else {
         const topAlt = (altRows || []).find(
-          (a) =>
+          (/** @type {any} */ a) =>
             a
             && a.id !== qual.id
             && !['declined', 'no_show'].includes(String(a.rsvp_status || '').toLowerCase())
@@ -527,7 +535,7 @@ export async function processFreerollSmsReply({
                   { pushTag: 'freeroll-promoted' },
                 );
               } catch (notifErr) {
-                console.warn('[freerollSmsReplyProcessor] Alternate promotion notification warning:', notifErr?.message || notifErr);
+                console.warn('[freerollSmsReplyProcessor] Alternate promotion notification warning:', /** @type {any} */ (notifErr)?.message || notifErr);
               }
             }
           }
