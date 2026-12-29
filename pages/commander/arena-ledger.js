@@ -20,6 +20,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import {
   apiData, asArray, asNumber, asObject, apiFailed, apiError, readJson
 } from '../../src/lib/commander/apiShape';
@@ -306,13 +307,7 @@ export default function ArenaLedgerPage() {
   }, [venueId, fetchLedger]);
 
   // Background poll every 30s without loading flicker (AL-P0-4)
-  useEffect(() => {
-    if (!venueId) return;
-    const timer = setInterval(() => {
-      fetchLedger({ silent: true });
-    }, 30000);
-    return () => clearInterval(timer);
-  }, [venueId, fetchLedger]);
+  useVisibilityPolling(() => { fetchLedger({ silent: true }); }, 30000, { enabled: Boolean(venueId) });
 
   useCommanderSync(venueId || '', () => fetchLedger({ silent: true }), { entities: ['members', 'tables'] });
 

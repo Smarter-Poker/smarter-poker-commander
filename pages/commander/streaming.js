@@ -34,6 +34,7 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { apiData, asArray, asObject, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import useClientNow from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { startStreamBody } from '../../src/lib/commander/streamSettings';
 import {
   extractApiError,
@@ -88,7 +89,7 @@ export default function StreamingPage() {
   useEffect(() => { busEmit.sessionStart('commander-streaming'); }, []);
   const router = useRouter();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
-  const [nowMs] = useClientNow({ asNumber: true, intervalMs: 1000 });
+  const [nowMs, setNowMs] = useClientNow({ asNumber: true });
 
   const [staff, setStaff] = useState(null);
   const [venueId, setVenueId] = useState(null);
@@ -231,8 +232,9 @@ export default function StreamingPage() {
 
   useCommanderSync(venueId || '', () => fetchStreams(null, true), {
     entities: ['streaming'],
-    poll: { fastMs: 15000 },
   });
+  useVisibilityPolling(() => fetchStreams(null, true), 15000, { enabled: Boolean(venueId) });
+  useVisibilityPolling(() => setNowMs(Date.now()), 1000, { enabled: Boolean(venueId) });
 
   async function handleStartStream(stream) {
     if (busyRef.current) return;

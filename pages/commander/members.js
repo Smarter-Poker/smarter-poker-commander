@@ -46,6 +46,7 @@ const MemberWalletAndSeatPrefsModal = dynamic(() => import('../../src/components
 // Register the lazy WASM QR decoder before the Scan button can open its camera.
 import '../../src/lib/commander/registerQrFallback';
 import useDebounce from '../../src/hooks/useDebounce';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import Pagination from '../../src/components/commander/shared/Pagination';
 const MemberDetailPanel = dynamic(() => import('../../src/components/commander/members/MemberDetailPanel'), { ssr: false });
 // Managers only, loaded when opened: the duplicate scan reads the whole roster.
@@ -758,18 +759,19 @@ export default function MembersPage() {
   const [batchPrinting, setBatchPrinting] = useState(false);
 
   // Keep a fresh 15-minute brief-outage offline QR verification snapshot synced
-  useEffect(() => {
-    if (!venueId) return undefined;
-    let active = true;
-    const sync = () => {
-      import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache')
-        .then((mod) => { if (active) return mod.syncOfflineQrCache(venueId, commanderFetch); })
-        .catch(() => {});
-    };
-    sync();
-    const timer = setInterval(sync, 10 * 60 * 1000);
-    return () => { active = false; clearInterval(timer); };
+  const syncOfflineQrSnapshot = useCallback(() => {
+    if (!venueId) return;
+    import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache')
+      .then((mod) => mod.syncOfflineQrCache(venueId, commanderFetch))
+      .catch(() => {});
   }, [venueId]);
+
+  useEffect(() => {
+    if (!venueId) return;
+    syncOfflineQrSnapshot();
+  }, [venueId, syncOfflineQrSnapshot]);
+
+  useVisibilityPolling(syncOfflineQrSnapshot, 10 * 60 * 1000, { enabled: Boolean(venueId) });
 
   const handleBatchPrintCards = useCallback(async () => {
     const memberList = Array.isArray(members) ? members : [];

@@ -31,6 +31,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import useClientNow, { formatClientTime, formatClientDate } from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { HARDWARE_SCAN_EVENT, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
@@ -773,12 +774,13 @@ export default function DealersPage() {
     if (!venueId) return;
     const controller = new AbortController();
     fetchAll(controller.signal);
-    const clock = setInterval(() => setNow(Date.now()), 15000);
     return () => {
       controller.abort();
-      clearInterval(clock);
     };
-  }, [venueId, fetchAll, setNow]);
+  }, [venueId, fetchAll]);
+
+  useVisibilityPolling(() => { fetchAll(); }, 30000, { enabled: Boolean(venueId) });
+  useVisibilityPolling(() => setNow(Date.now()), 15000, { enabled: Boolean(venueId) });
 
   useCommanderSync(venueId, () => fetchAll(), { entities: ['dealers', 'tables'] });
   useDealerRotationSignal(venueId, () => fetchAll());

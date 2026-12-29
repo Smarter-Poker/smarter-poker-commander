@@ -29,6 +29,7 @@ import { computeIntervalCountdown } from '../../src/lib/commander/highHandCountd
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { minimumReportingAmount } from '../../src/lib/commander/w2gRules';
 import useClientNow from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { apiData, asArray, readJson, apiFailed, apiError } from '../../src/lib/commander/apiShape';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
@@ -72,7 +73,7 @@ const EMPTY_FORM = {
 export default function HighHands() {
   const router = useRouter();
   const { timeZone: venueTimeZone, today } = useBusinessDate();
-  const [now] = useClientNow({ intervalMs: 1000 });
+  const [now, setNow] = useClientNow();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   useEffect(() => { busEmit.sessionStart('commander-high-hands'); }, []);
@@ -178,7 +179,9 @@ export default function HighHands() {
     return () => c.abort();
   }, [venueId, fetchData]);
 
-  useCommanderSync(venueId, () => fetchData(), { tables: ['commander_high_hands', 'commander_promotions'], poll: { fastMs: 15000 } });
+  useCommanderSync(venueId, () => fetchData(), { tables: ['commander_high_hands', 'commander_promotions'] });
+  useVisibilityPolling(() => fetchData(), 15000, { enabled: Boolean(venueId) });
+  useVisibilityPolling(() => setNow(new Date()), 1000, { enabled: Boolean(venueId) });
 
   // 2-Scan High Hand Qualification: Player QR pre-fills name + active table/seat; Supervisor STAFF- badge attaches verification sign-off
   useEffect(() => {

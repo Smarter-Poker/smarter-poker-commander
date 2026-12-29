@@ -29,6 +29,7 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import useClientNow, { formatClientDateTime } from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { apiData, apiError, apiFailed, asArray, asObject, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import FloorAttention from '../../src/components/commander/floor/FloorAttention';
 import { currentClubOfflineActions, OFFLINE_QUEUE_EVENT } from '../../src/lib/commander/offlineQueue';
@@ -79,7 +80,7 @@ const ShiftHandoverPanel = dynamic(
 );
 
 export default function ShiftHandoff() {
-  const [now] = useClientNow({ intervalMs: 30000 });
+  const [now, setNow] = useClientNow();
   const router = useRouter();
   useEffect(() => { busEmit.sessionStart('commander-shift-handoff'); }, []);
 
@@ -189,10 +190,10 @@ export default function ShiftHandoff() {
   }, [staff?.venue_id, syncTier]);
 
   const latestRead = useRef(0);
-  const fetchHandoffs = useCallback(async (signal) => {
+  const fetchHandoffs = useCallback(async (signal, silent = false) => {
     if (!staff?.venue_id) return;
     const request = ++latestRead.current;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const opts = signal instanceof AbortSignal ? { signal } : {};
       const res = await commanderFetch(
@@ -232,9 +233,11 @@ export default function ShiftHandoff() {
     return () => ctrl.abort();
   }, [staff, fetchHandoffs]);
 
-  useCommanderSync(staff?.venue_id || '', () => fetchHandoffs(), {
+  useCommanderSync(staff?.venue_id || '', () => fetchHandoffs(undefined, true), {
     entities: ['staff', 'cashier', 'tables', 'tournaments', 'floor_calls', 'settings'],
   });
+  useVisibilityPolling(() => { fetchHandoffs(undefined, true); }, 30000, { enabled: Boolean(staff?.venue_id) });
+  useVisibilityPolling(() => setNow(new Date()), 30000);
 
   const liveCage = asObject(livePreview?.cage_summary);
   const liveCardTime = cardTimeAdjustments || livePreview?.card_time_adjustments || null;
