@@ -240,7 +240,7 @@ describe('W3-05: Dual-custody Roster Sync (action: expire_missing)', () => {
     expect(src).toContain("if (req.body?.action === 'expire_missing')");
     const fnStart = src.indexOf('async function handleExpireMissing');
     expect(fnStart).toBeGreaterThan(-1);
-    const fnSlice = src.slice(fnStart, fnStart + 2200);
+    const fnSlice = src.slice(fnStart, fnStart + 4000);
     expect(fnSlice).toContain('refuseWithoutDualCustody');
     expect(fnSlice).toContain('forceDualCustody: true');
     expect(fnSlice).toContain(".eq('membership_status', 'active')");

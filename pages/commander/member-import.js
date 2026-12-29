@@ -331,6 +331,19 @@ export default function MemberImport() {
   // Wave 3 (2026-12-28): multi-file join, merge-into-existing, compliance gate, roster sync, staged jobs, ETA & OCR preview
   const [fileSizeWarn, setFileSizeWarn] = useState('');
   const [ocrPreviewUrl, setOcrPreviewUrl] = useState('');
+  const ocrPreviewUrlRef = useRef('');
+  const clearOcrPreview = () => {
+    if (ocrPreviewUrlRef.current && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try { URL.revokeObjectURL(ocrPreviewUrlRef.current); } catch { /* ignore */ }
+    }
+    ocrPreviewUrlRef.current = '';
+    setOcrPreviewUrl('');
+  };
+  useEffect(() => () => {
+    if (ocrPreviewUrlRef.current && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try { URL.revokeObjectURL(ocrPreviewUrlRef.current); } catch { /* ignore */ }
+    }
+  }, []);
   const [secondaryTable, setSecondaryTable] = useState(null);
   const [joinStats, setJoinStats] = useState(null);
   const [mergeTargets, setMergeTargets] = useState({});
@@ -450,6 +463,7 @@ export default function MemberImport() {
     setSecondaryTable(null);
     setJoinStats(null);
     setSelectedApprovedJob(null);
+    setActiveFileSha('');
     setSyncMissingResult('');
     if (data.rows.length > IMPORT_ROW_WARN_COUNT) {
       const est = estimateImportDurationSeconds(data.rows.length, BATCH_SIZE);
@@ -581,10 +595,10 @@ export default function MemberImport() {
     setFileError('');
     try {
       if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-        if (ocrPreviewUrl) {
-          try { URL.revokeObjectURL(ocrPreviewUrl); } catch { /* ignore */ }
-        }
-        setOcrPreviewUrl(URL.createObjectURL(file));
+        clearOcrPreview();
+        const nextUrl = URL.createObjectURL(file);
+        ocrPreviewUrlRef.current = nextUrl;
+        setOcrPreviewUrl(nextUrl);
       }
       const { readRosterPhoto } = await import('../../src/lib/commander/rosterPhotoOcr');
       const out = await readRosterPhoto(file);
@@ -903,7 +917,7 @@ export default function MemberImport() {
         let banned_count = 0;
         let owner_approval_required = false;
         let screening_unavailable = false;
-        let priorSeen = { names: [], emails: [], numbers: [], phones: [], qr_codes: [] };
+        let priorSeen = { names: [], emails: [], numbers: [], phones: [], qr_codes: [], matched_existing_ids: [] };
         const duplicates = [];
         const errors = [];
         const unknownTierMap = new Map();
@@ -1144,12 +1158,17 @@ export default function MemberImport() {
     }
   };
 
+  useEffect(() => {
+    setSelectedApprovedJob(null);
+  }, [validRows]);
+
   const handleStageForOwner = async () => {
     if (!venueId || !dryRunData || stagingJob) return;
     setStagingJob(true);
     setStagedJobMsg('');
     try {
-      const digest = activeFileSha || await sha256Hex(JSON.stringify(validRows));
+      // FA-15: Always compute fresh SHA-256 of current validRows (never reuse stale activeFileSha).
+      const digest = await sha256Hex(JSON.stringify(validRows));
       if (digest) setActiveFileSha(digest);
       const res = await commanderFetch('/api/commander/members/import-jobs', {
         method: 'POST',
@@ -1277,7 +1296,11 @@ export default function MemberImport() {
     setLinkSummary('');
 
     const storage = typeof window !== 'undefined' ? window.localStorage : null;
-    const key = await computeResumeKey();
+    const currentFileSha = await sha256Hex(JSON.stringify(validRows));
+    if (currentFileSha) setActiveFileSha(currentFileSha);
+    const key = currentFileSha && venueId
+      ? resumeKey(venueId, currentFileSha, headerSignature(csvData.headers), `${dedupMode}:${trainingMode ? 'train' : 'live'}`)
+      : null;
     const previous = resume && key ? loadResumeState(storage, key) : null;
     const sessionId = previous?.sessionId || makeImportSessionKey(venueId);
     const completed = new Set(previous?.completedChunks || []);
@@ -1334,7 +1357,7 @@ export default function MemberImport() {
             require_fresh_waiver: requireFreshWaiver,
             suspend_expired_ids: suspendExpiredIds,
             acknowledge_screening: screeningAck,
-            ...(approvedJobCoversOpening && selectedApprovedJob ? { staged_job_id: selectedApprovedJob.job_id, file_sha256: activeFileSha } : {}),
+            ...(approvedJobCoversOpening && selectedApprovedJob ? { staged_job_id: selectedApprovedJob.job_id, file_sha256: currentFileSha || activeFileSha } : {}),
             ...(batchName ? { training_batch: batchName } : {}),
             ...(cleanApproverPin ? { approver_pin: cleanApproverPin } : {}),
             ...(syncHomeGroup && selectedHomeGroupId
@@ -1468,7 +1491,7 @@ export default function MemberImport() {
       venueName: venueName || 'Club Commander Venue',
       sessionId,
       fileName: fileName || 'Member Roster',
-      fileSha256: activeFileSha || '',
+      fileSha256: currentFileSha || activeFileSha || '',
       timestampIso: new Date().toISOString(),
       totalRows: csvData.rows.length,
       imported: totals.imported,
@@ -1535,17 +1558,35 @@ export default function MemberImport() {
     setDualCustodyPromptError('');
     setProgress(0);
     setXlsxSheets(null);
+    setXlsxFileName('');
     setPasteNotice('');
     setTierRemap({});
     setExcludedRows(new Set());
     setRowEdits({});
     setScreeningAck(false);
+    setTrainingMode(false);
+    setTrainingBatchName('');
+    setRequireFreshWaiver(false);
     setResumeInfo(null);
     setCreatedMembers([]);
     setImportNotices([]);
     setLinkSummary('');
     setAppliedTemplateName('');
     setTemplateMsg(null);
+    setFileSizeWarn('');
+    clearOcrPreview();
+    setSecondaryTable(null);
+    setJoinStats(null);
+    setMergeTargets({});
+    setSuspendExpiredIds(false);
+    setSyncMissingEnabled(false);
+    setSyncMissingPin('');
+    setSyncMissingResult('');
+    setStagedJobMsg('');
+    setSelectedApprovedJob(null);
+    setActiveFileSha('');
+    setChunkStatus({ current: 0, total: 0, etaSeconds: 0 });
+    setLastSessionMeta(null);
     setResults({
       imported: 0,
       updated: 0,
@@ -1791,7 +1832,7 @@ export default function MemberImport() {
                             <div data-testid="ocr-photo-preview" className="rounded-xl overflow-hidden border border-[#445E77] bg-[#040D18] p-2 space-y-1">
                               <div className="flex items-center justify-between text-[11px] text-[#BDD0E2]">
                                 <span>Sign-In Sheet Photo</span>
-                                <SatinButton variant="ghost" size="sm" type="button" onClick={() => setOcrPreviewUrl('')} className="text-[11px] px-1.5 py-0.5">
+                                <SatinButton variant="ghost" size="sm" type="button" onClick={clearOcrPreview} className="text-[11px] px-1.5 py-0.5">
                                   Hide Photo
                                 </SatinButton>
                               </div>
