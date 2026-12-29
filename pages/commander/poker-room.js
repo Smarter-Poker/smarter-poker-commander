@@ -716,80 +716,78 @@ export default function PokerRoomFunctions() {
 
       {/* End-Of-Night Closeout Modal */}
       <SatinDialog
-        id="poker-room-closeout-modal"
+        id="poker-room-closeout"
         open={showCloseoutModal}
-        onDismiss={() => {
-          if (!toggling && !closingNight) setShowCloseoutModal(false);
-        }}
-        disableEscape={toggling || closingNight}
-        labelledBy="poker-room-closeout-title"
-        sheetClassName="w-full max-w-md p-5 space-y-4"
+        onDismiss={() => setShowCloseoutModal(false)}
+        label="End-Of-Night Room Closeout"
+        className="z-50 bg-black/75 p-4"
+        sheetClassName="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md p-5 space-y-4"
       >
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <PowerOff className="w-5 h-5 text-[#EF4444]" />
-            <h3 id="poker-room-closeout-title" className="text-lg font-bold text-white">End-Of-Night Room Closeout</h3>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowCloseoutModal(false)}
-            aria-label="Close Closeout Dialog"
-            className="min-h-11 min-w-11 inline-grid place-items-center p-1.5 rounded-lg hover:bg-[#132A42] text-[#BDD0E2]"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <PowerOff className="w-5 h-5 text-[#EF4444]" />
+                <h3 className="text-lg font-bold text-white">End-Of-Night Room Closeout</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCloseoutModal(false)}
+                aria-label="Close Closeout Dialog"
+                className="p-1.5 rounded-lg hover:bg-[#132A42] text-[#BDD0E2]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-        <div className="bg-[#132A42]/60 border border-[#445E77] rounded-xl p-3.5 space-y-2 text-xs">
-          <div className="flex justify-between">
-            <span className="text-[#BDD0E2]">Active Cash Tables</span>
-            <span className="font-bold text-white">{cashTables.length}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-[#BDD0E2]">Active Tournament Tables</span>
-            <span className="font-bold text-[#F2F7FF]">{tournamentTables.length}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-[#BDD0E2]">Seated Players</span>
-            <span className="font-bold text-white">{totalSeated}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-[#BDD0E2]">Waiting Players</span>
-            <span className="font-bold text-[#F2F7FF]">{waitlist.length}</span>
-          </div>
-        </div>
+            <div className="bg-[#132A42]/60 border border-[#445E77] rounded-xl p-3.5 space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-[#BDD0E2]">Active Cash Tables</span>
+                <span className="font-bold text-white">{cashTables.length}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#BDD0E2]">Active Tournament Tables</span>
+                <span className="font-bold text-[#F2F7FF]">{tournamentTables.length}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#BDD0E2]">Seated Players</span>
+                <span className="font-bold text-white">{totalSeated}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#BDD0E2]">Waiting Players</span>
+                <span className="font-bold text-[#F2F7FF]">{waitlist.length}</span>
+              </div>
+            </div>
 
-        <div className="space-y-2">
-          <SatinButton variant="primary"
-            type="button"
-            disabled={toggling || closingNight}
-            onClick={async () => {
-              await updateRoomOpenState(false);
-              setShowCloseoutModal(false);
-            }}
-            className="w-full py-3 min-h-[44px] rounded-xl text-white text-sm font-semibold active:bg-[#0A4AA8] disabled:opacity-50"
-          >
-            Close Room Only (Stop New Signups)
-          </SatinButton>
-          {cashTables.length > 0 && (
-            <SatinButton variant="danger"
-              type="button"
-              disabled={toggling || closingNight}
-              onClick={handleCloseAllCashAndRoom}
-              className="w-full py-3 min-h-[44px] rounded-xl text-white text-sm font-semibold active:bg-[#EF4444]/80 disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {closingNight && <Loader2 className="w-4 h-4 animate-spin" />}
-              Close All Cash Tables &amp; Close Room
-            </SatinButton>
-          )}
-          <SatinButton variant="secondary"
-            type="button"
-            onClick={() => setShowCloseoutModal(false)}
-            className="w-full py-3 min-h-[44px] rounded-xl text-[#BDD0E2] text-sm font-semibold"
-          >
-            Cancel
-          </SatinButton>
-        </div>
+            <div className="space-y-2">
+              <SatinButton variant="primary"
+                type="button"
+                disabled={toggling || closingNight}
+                onClick={async () => {
+                  await updateRoomOpenState(false);
+                  setShowCloseoutModal(false);
+                }}
+                className="w-full py-3 min-h-[44px] rounded-xl text-white text-sm font-semibold active:bg-[#0A4AA8] disabled:opacity-50"
+              >
+                Close Room Only (Stop New Signups)
+              </SatinButton>
+              {cashTables.length > 0 && (
+                <SatinButton variant="danger"
+                  type="button"
+                  disabled={toggling || closingNight}
+                  onClick={handleCloseAllCashAndRoom}
+                  className="w-full py-3 min-h-[44px] rounded-xl text-white text-sm font-semibold active:bg-[#EF4444]/80 disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {closingNight && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Close All Cash Tables & Close Room
+                </SatinButton>
+              )}
+              <SatinButton variant="secondary"
+                type="button"
+                onClick={() => setShowCloseoutModal(false)}
+                className="w-full py-3 min-h-[44px] rounded-xl text-[#BDD0E2] text-sm font-semibold"
+              >
+                Cancel
+              </SatinButton>
+            </div>
       </SatinDialog>
 
       {/* Fixed Toast */}

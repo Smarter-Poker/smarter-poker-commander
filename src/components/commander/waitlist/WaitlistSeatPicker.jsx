@@ -1,11 +1,11 @@
 import { X } from 'lucide-react';
-import { SatinDialog } from '../shared/Satin';
 import { titleCase } from '../../../lib/commander/formatters';
 import { normalizeWaitStakes } from '../../../lib/commander/waitEstimate';
 import ClubArenaTableFelt, {
   clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass,
   SEAT_BOX_CLASS, SEAT_BOX_STYLE
 } from '../shared/ClubArenaTable';
+import { SatinDialog } from '../shared/Satin';
 
 // Seat Player badges scale with the seat box; ~658px is its width in the 700px modal on desktop.
 const sp = seatScale(658);
@@ -100,12 +100,12 @@ export default function WaitlistSeatPicker({
   return (
     <SatinDialog
       id="waitlist-seat-picker"
-      open={Boolean(entry)}
+      open
       onDismiss={onClose}
       label="Seat Player"
-      className="!items-center !p-4"
-      sheetClassName="w-full !max-w-[700px] !p-5"
-      style={{ border: `1px solid ${c.borderColor}` }}
+      className="!z-50 !items-center !justify-center !p-4"
+      sheetClassName="!w-full !max-w-[700px] !rounded-[10px] !p-5"
+      style={{ borderColor: c.borderColor }}
     >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
           <div>

@@ -12,7 +12,6 @@
  * sd-button with one lit sd-primary, the dark field well.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SatinDialog } from '../shared/Satin';
 import {
   CODE_LENGTH,
   findVerifiedTotpFactor,
@@ -22,6 +21,7 @@ import {
   startTotpEnrolment,
   verifyTotpCode,
 } from '../../../lib/commander/secondFactor';
+import { SatinDialog } from '../shared/Satin';
 import s from './SecondFactor.module.css';
 
 export default function SecondFactorDialog({ mfa, purpose = 'step-up', hasSession = true, notLinked = false, onDone }) {
@@ -31,7 +31,6 @@ export default function SecondFactorDialog({ mfa, purpose = 'step-up', hasSessio
   const [refusal, setRefusal] = useState(null);
   const finished = useRef(false);
   const codeRef = useRef(null);
-  const headRef = useRef(null);
   const stepUp = purpose === 'step-up';
 
   const finish = useCallback((token) => {
@@ -70,15 +69,10 @@ export default function SecondFactorDialog({ mfa, purpose = 'step-up', hasSessio
   useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
-    const sheet = headRef.current?.parentElement;
-    if (!sheet) return;
-    sheet.setAttribute('data-stage', stage.kind);
-    if (busy || stage.kind === 'loading') {
-      sheet.setAttribute('aria-busy', 'true');
-    } else {
-      sheet.removeAttribute('aria-busy');
-    }
-  }, [busy, stage.kind]);
+    const onKey = (e) => { if (e.key === 'Escape' && !busy) finish(null); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [busy, finish]);
 
   useEffect(() => {
     if (stage.kind === 'verify' || stage.kind === 'enrol') codeRef.current?.focus();
@@ -112,15 +106,20 @@ export default function SecondFactorDialog({ mfa, purpose = 'step-up', hasSessio
 
   return (
     <SatinDialog
-      id="security-second-factor-dialog"
-      open
+      id="security-second-factor"
+      open={true}
       onDismiss={() => { if (!busy) finish(null); }}
       disableEscape={busy}
       labelledBy="cmd-second-factor-title"
-      className="!items-center !p-4"
+      className={s.overlay}
       sheetClassName={`sd-panel ${s.dialog}`}
     >
-      <div ref={headRef} className={s.head} data-stage={stage.kind}>
+      <div
+        aria-busy={busy || stage.kind === 'loading' || undefined}
+        data-stage={stage.kind}
+        className="grid gap-3"
+      >
+        <div className={s.head}>
           <h2 id="cmd-second-factor-title" className={`sd-section-title ${s.title}`}>{title}</h2>
           <button type="button" className={`sd-button ${s.close}`} onClick={() => finish(null)} disabled={busy} aria-label="Cancel">
             <span aria-hidden="true">{'×'}</span>
@@ -185,6 +184,7 @@ export default function SecondFactorDialog({ mfa, purpose = 'step-up', hasSessio
             </button>
           )}
         </div>
+      </div>
     </SatinDialog>
   );
 }

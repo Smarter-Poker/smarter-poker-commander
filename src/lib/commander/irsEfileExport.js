@@ -24,7 +24,10 @@ const DELIVERY_PREFIX_RE = /\[\s*W2G-DELIVERY\s*:[^\]]*\]?/gi;
 const PLAYER_TAG_RE = /\s*\[Player:\s*[^\]]*\]/gi;
 const PLAYER_PREFIX_RE = /\[\s*Player\s*:[^\]]*\]?/gi;
 
-/** Extract raw `[W2G-DELIVERY: ...]` tag from a notes string (or empty string). */
+/**
+ * Extract raw `[W2G-DELIVERY: ...]` tag from a notes string (or empty string).
+ * @param {unknown} notes
+ */
 export function extractW2gDeliveryTag(notes) {
   const m = String(notes || '').match(/\[W2G-DELIVERY:\s*[^\]]+\]/i);
   return m ? m[0].trim() : '';
@@ -35,6 +38,7 @@ export function extractW2gDeliveryTag(notes) {
  * malformed reconstruction attempts) to a true fixed point. Fails closed by
  * removing all `[`/`]` brackets if the loop cap is hit or any directive remains.
  */
+/** @param {unknown} notes */
 export function stripW2gDeliveryTags(notes) {
   let current = String(notes || '');
   let prev = null;
@@ -57,6 +61,7 @@ export function stripW2gDeliveryTags(notes) {
  * arbitrarily deep nested reconstruction attempts) to a true fixed point. Fails
  * closed by removing all `[`/`]` brackets if the cap is hit or any directive remains.
  */
+/** @param {unknown} notes */
 export function stripW2gInternalTags(notes) {
   let current = String(notes || '');
   let prev = null;
@@ -76,12 +81,14 @@ export function stripW2gInternalTags(notes) {
   return current.replace(/\s{2,}/g, ' ').trim();
 }
 
+/** @param {unknown} v */
 function roundMoney(v) {
   const n = Number(v);
   if (!Number.isFinite(n)) return 0;
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+/** @param {any} eventType */
 function wagerTypeLabel(eventType) {
   switch (eventType) {
     case 'high_hand': return 'High Hand Promotion';
@@ -95,12 +102,16 @@ function wagerTypeLabel(eventType) {
   }
 }
 
-/** IRS Pub 1220 W-2G Type of Wager single-digit code (5 = Poker Tournament, 8 = Other). */
+/**
+ * IRS Pub 1220 W-2G Type of Wager single-digit code (5 = Poker Tournament, 8 = Other).
+ * @param {any} eventType
+ */
 function fireWagerTypeCode(eventType) {
   if (eventType === 'tournament_win') return '5';
   return '8';
 }
 
+/** @param {any} evt */
 function resolveNetAmount(evt) {
   const gross = Math.max(0, roundMoney(evt?.gross_amount));
   const buyIn = Math.max(0, roundMoney(evt?.buy_in));
@@ -110,6 +121,7 @@ function resolveNetAmount(evt) {
   return Math.max(0, roundMoney(gross - buyIn));
 }
 
+/** @param {any} evt */
 function resolveWithholdingAmount(evt) {
   if (evt?.withholding_required === false) return 0;
   return Math.max(0, roundMoney(evt?.withholding_amount));
@@ -117,6 +129,7 @@ function resolveWithholdingAmount(evt) {
 
 /**
  * Parse delivery receipt metadata from a `commander_tax_events` row.
+ * @param {any} event
  */
 export function parseW2gDeliveryReceipt(event) {
   const notes = String(event?.notes || '');
@@ -124,6 +137,7 @@ export function parseW2gDeliveryReceipt(event) {
   // so an authoritative server-appended tag always supersedes older prefixes.
   const allMatches = [...notes.matchAll(/\s*\[W2G-DELIVERY:\s*([^\]]+)\]/gi)];
   const match = allMatches.length > 0 ? allMatches[allMatches.length - 1] : null;
+  /** @type {Record<string, string>} */
   const fields = {};
   if (match && match[1]) {
     for (const part of match[1].split(';')) {
@@ -149,12 +163,15 @@ export function parseW2gDeliveryReceipt(event) {
 /**
  * Stamp or update the `[W2G-DELIVERY: ...]` tag in `commander_tax_events.notes`,
  * preserving any `[Player: ...]` prefix and existing user compliance notes.
+ * @param {unknown} existingNotes
+ * @param {Record<string, any>} [opts]
  */
 export function stampW2gDeliveryNotes(
   existingNotes,
   { deliveryMethod = 'handed', deliveredById = null, deliveredByName = null, deliveredAt = null } = {}
 ) {
   const cleanMethod = W2G_DELIVERY_METHODS.includes(deliveryMethod) ? deliveryMethod : 'handed';
+  /** @param {unknown} s */
   const sanitizeVal = (s) => String(s || '').replace(/[\[\];\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
   const base = stripW2gDeliveryTags(existingNotes);
   const parts = [`method=${cleanMethod}`];
@@ -167,6 +184,8 @@ export function stampW2gDeliveryNotes(
 
 /**
  * Build an IRS IRIS W-2G CSV batch file with formula-injection protection.
+ * @param {any[]} [events]
+ * @param {Record<string, any>} [venue]
  */
 export function buildIrsIrisW2gCsv(events = [], venue = {}) {
   const list = Array.isArray(events) ? events.filter((e) => e && typeof e === 'object') : [];
@@ -240,6 +259,7 @@ export function buildIrsIrisW2gCsv(events = [], venue = {}) {
   return rows.join('\r\n');
 }
 
+/** @param {unknown} str */
 function cleanFireText(str) {
   return String(str ?? '')
     .replace(/[\r\n\t]/g, ' ')
@@ -248,23 +268,36 @@ function cleanFireText(str) {
     .trim();
 }
 
+/**
+ * @param {unknown} str
+ * @param {number} len
+ */
 function padRight(str, len) {
   const s = cleanFireText(str);
   if (s.length >= len) return s.slice(0, len);
   return s.padEnd(len, ' ');
 }
 
+/**
+ * @param {unknown} val
+ * @param {number} len
+ */
 function padZero(val, len) {
   const digits = String(val ?? '').replace(/[^0-9]/g, '');
   if (digits.length >= len) return digits.slice(digits.length - len);
   return digits.padStart(len, '0');
 }
 
+/**
+ * @param {unknown} amount
+ * @param {number} [len]
+ */
 function centsField(amount, len = 12) {
   const cents = Math.max(0, Math.round(roundMoney(amount) * 100));
   return padZero(cents, len);
 }
 
+/** @param {unknown} name */
 function nameControl(name) {
   const parts = cleanFireText(name).toUpperCase().split(/\s+/).filter(Boolean);
   const basis = parts.length > 1 ? parts[parts.length - 1] : (parts[0] || '');
@@ -272,6 +305,7 @@ function nameControl(name) {
   return padRight(alnum, 4);
 }
 
+/** @param {Record<string, any>} [venue] */
 function parseAddressParts(venue = {}) {
   if (venue.city || venue.state || venue.zip) {
     return {
@@ -295,6 +329,7 @@ function parseAddressParts(venue = {}) {
   };
 }
 
+/** @param {string} body */
 function finishFireRecord(body) {
   const s = body.length > IRS_FIRE_RECORD_LENGTH
     ? body.slice(0, IRS_FIRE_RECORD_LENGTH)
@@ -306,6 +341,9 @@ function finishFireRecord(body) {
  * Build an IRS Publication 1220 FIRE fixed-width 750-character batch file
  * containing T (Transmitter), A (Payer), B (Payee W-2G), C (End of Payer),
  * and F (End of Transmission) records.
+ * @param {any[]} [events]
+ * @param {Record<string, any>} [venue]
+ * @param {Record<string, any>} [options]
  */
 export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
   const list = Array.isArray(events) ? events.filter((e) => e && typeof e === 'object') : [];

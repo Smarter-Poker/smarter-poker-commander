@@ -51,6 +51,7 @@ export const LEGS = Object.freeze(['cashier_summary', 'close_day', 'z_report', '
 /** Look-back that covers "yesterday" in every time zone and rollover hour. */
 export const ACTIVITY_LOOKBACK_HOURS = 56;
 
+/** @param {any} v */
 const cents = (v) => Math.round((Number(v) || 0) * 100);
 
 /**
@@ -60,6 +61,9 @@ const cents = (v) => Math.round((Number(v) || 0) * 100);
  * `classify` is the ledger's one row classifier (pages/api/cashier.js
  * classifyCashTxType): legacy [CHIP FILL] / [TABLE CREDIT] / [PROMO PAYOUT]
  * rows are stored under another type with a note tag.
+ * @param {any[]} rows
+ * @param {number} openingBank
+ * @param {(row: any) => string} classify
  */
 export function rawLedgerDrawer(rows, openingBank, classify) {
   let total = cents(openingBank);
@@ -79,6 +83,8 @@ export function rawLedgerDrawer(rows, openingBank, classify) {
  * leg that is absent or null is skipped). The reference is the value most
  * legs share (ties: the raw ledger, then the first leg); every leg more than
  * a cent from it disagrees.
+ * @param {Record<string, any>} figures
+ * @param {number} [toleranceCents]
  */
 export function compareDrawerFigures(figures, toleranceCents = TOLERANCE_CENTS) {
   const present = LEGS.filter((leg) => figures[leg] !== undefined && figures[leg] !== null && Number.isFinite(Number(figures[leg])));
@@ -88,6 +94,7 @@ export function compareDrawerFigures(figures, toleranceCents = TOLERANCE_CENTS) 
   if (Math.max(...values) - Math.min(...values) <= toleranceCents) {
     return { agree: true, reference: null, disagreeing: [], spread, compared: present };
   }
+  /** @param {number} v */
   const support = (v) => values.filter((w) => Math.abs(w - v) <= toleranceCents).length;
   let refLeg = present.includes('raw_ledger') ? 'raw_ledger' : present[0];
   for (const leg of present) {
@@ -101,6 +108,10 @@ export function compareDrawerFigures(figures, toleranceCents = TOLERANCE_CENTS) 
 /**
  * The four figures for one venue's business day.
  * deps: { classify, cashierSummary?, computeDayMoneySummary?, timeZone, rolloverHour }
+ * @param {any} db
+ * @param {any} venueId
+ * @param {string} dayKey
+ * @param {Record<string, any>} deps
  */
 export async function drawerFiguresForDay(db, venueId, dayKey, deps) {
   const { timeZone, rolloverHour, classify } = deps;
@@ -150,6 +161,7 @@ export async function drawerFiguresForDay(db, venueId, dayKey, deps) {
   };
 }
 
+/** @param {any} val */
 function isFiniteNonBool(val) {
   if (val === null || val === undefined || val === '' || typeof val === 'boolean') return false;
   return Number.isFinite(Number(val));
@@ -161,6 +173,7 @@ function isFiniteNonBool(val) {
  *  2. Player Markers (`player_markers`): no active marker has remaining < -0.01, original < 0, or remaining - original > 0.01
  *  3. Player Safe-Deposit Chip Boxes (`player_boxes` / `player_chip_boxes` / `chip_boxes`):
  *     balance >= -0.01 and, when complete history/entries array is present, matches signed deposit/withdrawal sum within 1 cent.
+ * @param {any} deskCustomization
  */
 export function auditDeskCustodyInvariants(deskCustomization) {
   if (!deskCustomization || typeof deskCustomization !== 'object' || Array.isArray(deskCustomization)) {
@@ -320,6 +333,8 @@ const TITLE31_MEMBER_BATCH = 8;
  * cash-out type lists), paid in cash, amount above 0. Deliberately not the
  * Title 31 code's own classifier or ownership rule: it is the independent leg.
  * Returns { cash_in, cash_out } in dollars.
+ * @param {any[]} rows
+ * @param {any} memberId
  */
 export function rawMemberTitle31Cash(rows, memberId) {
   const member = normalizeMemberId(String(memberId ?? ''));
@@ -342,6 +357,8 @@ export function rawMemberTitle31Cash(rows, memberId) {
  * The members a day's Title 31 comparison covers: everyone a row is tagged to,
  * and everyone the Title 31 code ties a row to through `linked` (the map
  * resolveLinkedMembers returns; values that are not member ids are skipped).
+ * @param {any[]} rows
+ * @param {any} linked
  */
 export function title31MembersOfDay(rows, linked) {
   const members = new Set();
@@ -360,8 +377,12 @@ export function title31MembersOfDay(rows, linked) {
  * Compare one member's two pairs of totals. Pure. `title31` and `raw` are
  * { cash_in, cash_out }. Returns null when both sides agree within the
  * tolerance, else { figures, disagreeing, direction, spread }.
+ * @param {any} title31
+ * @param {any} raw
+ * @param {number} [toleranceCents]
  */
 export function compareMemberTitle31(title31, raw, toleranceCents = TOLERANCE_CENTS) {
+  /** @type {Record<string, number>} */
   const figures = {
     title31_cash_in: roundMoney(title31?.cash_in || 0),
     raw_cash_in: roundMoney(raw?.cash_in || 0),
@@ -369,6 +390,7 @@ export function compareMemberTitle31(title31, raw, toleranceCents = TOLERANCE_CE
     raw_cash_out: roundMoney(raw?.cash_out || 0),
   };
   const disagreeing = [];
+  /** @type {Record<string, string>} */
   const direction = {};
   let spread = 0;
   for (const side of ['cash_in', 'cash_out']) {
@@ -386,6 +408,10 @@ export function compareMemberTitle31(title31, raw, toleranceCents = TOLERANCE_CE
  * `title31` = { columns, resolveLinkedMembers, ownerOf, aggregate, historyLimit }
  * from pages/api/cashier/title31.js. Returns the member findings (without the
  * venue and day) and how many members were compared.
+ * @param {any} db
+ * @param {any} venueId
+ * @param {any} range
+ * @param {any} title31
  */
 export async function title31ByMemberForDay(db, venueId, range, title31) {
   const rows = await readSnapshotRows(() => db.from('commander_cash_transactions')
@@ -401,7 +427,7 @@ export async function title31ByMemberForDay(db, venueId, range, title31) {
     // The member's settlement receipts, read exactly as the Title 31 member check reads them.
     const { data, error } = await db.rpc('commander_member_cashier_history', { p_venue: venueId, p_member: memberId, p_limit: title31.historyLimit });
     if (error) throw error;
-    const ownerOf = title31.ownerOf(memberId, new Set((data || []).map((r) => r.id)), linked);
+    const ownerOf = title31.ownerOf(memberId, new Set((data || []).map((/** @type {any} */ r) => r.id)), linked);
     const own = title31.aggregate(rows.filter((row) => ownerOf(row) === memberId), memberId, 'Member', 'member');
     const diff = compareMemberTitle31(own ? { cash_in: own.cash_in, cash_out: own.cash_out } : null, rawMemberTitle31Cash(rows, memberId));
     return diff ? { member_id: memberId, ...diff } : null;
@@ -409,7 +435,11 @@ export async function title31ByMemberForDay(db, venueId, range, title31) {
   return { members: members.length, findings: compared.filter(Boolean) };
 }
 
-/** Venues with any cage row in the look-back window. */
+/**
+ * Venues with any cage row in the look-back window.
+ * @param {any} db
+ * @param {Date} now
+ */
 export async function venuesWithRecentCageActivity(db, now) {
   const since = new Date(now.getTime() - ACTIVITY_LOOKBACK_HOURS * 3600 * 1000).toISOString();
   const rows = await readSnapshotRows(() => db.from('commander_cash_transactions')
@@ -424,26 +454,29 @@ export async function venuesWithRecentCageActivity(db, now) {
  * Run the check. Returns { ok, checked, findings, errors, legs_unavailable }.
  * A venue whose figures cannot be read is an error, and errors fail the run
  * like findings do: a check that could not run is not a check that passed.
+ * @param {any} db
+ * @param {Record<string, any>} [deps]
  */
 export async function runCageReconciliation(db, deps = {}) {
   const now = deps.now ? new Date(deps.now()) : new Date();
   const contextFor = deps.fetchVenueBusinessContext || fetchVenueBusinessContext;
   if (typeof deps.classify !== 'function') throw new TypeError('runCageReconciliation needs the ledger classifier');
   const venues = await venuesWithRecentCageActivity(db, now);
+  /** @type {any[]} */
   const results = await runInBatches(venues, 4, async (venueId) => {
     try {
       const { timeZone, rolloverHour } = await contextFor(db, venueId);
-      const dayKey = addDaysToKey(businessDateKey(now, timeZone, rolloverHour), -1);
+      const dayKey = addDaysToKey(businessDateKey(now, timeZone, rolloverHour), -1) || '';
       const day = await drawerFiguresForDay(db, venueId, dayKey, { ...deps, timeZone, rolloverHour });
       if (!day.activity) return { venueId, dayKey, skipped: true };
-      const verdict = compareDrawerFigures(day.figures);
+      const verdict = compareDrawerFigures(day.figures || {});
       const drawers = deps.drawerRecords ? await deps.drawerRecords(db, venueId, dayKey) : [];
       const title31 = deps.title31
         ? await title31ByMemberForDay(db, venueId, businessDayRange(dayKey, timeZone, rolloverHour), deps.title31)
         : null;
       return { venueId, dayKey, day, verdict, drawers, title31 };
     } catch (err) {
-      return { venueId, error: String(err?.message || err).slice(0, 240) };
+      return { venueId, error: String(/** @type {any} */ (err)?.message || err).slice(0, 240) };
     }
   });
 

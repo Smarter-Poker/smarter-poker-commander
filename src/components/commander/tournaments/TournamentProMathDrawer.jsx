@@ -7,7 +7,6 @@
  *  2. Chip-Set Vault Inventory Planner (rack breakdown per denomination, color-up reserve, printable pull sheet)
  */
 import { useState, useEffect, useMemo } from 'react';
-import { SatinDialog } from '../shared/Satin';
 import {
   X,
   Radar,
@@ -26,6 +25,7 @@ import {
   calculateChipInventory,
   DEFAULT_CHIP_DENOMINATIONS,
 } from '../../../lib/commander/tournamentMath';
+import { SatinDialog } from '../shared/Satin';
 
 const STATUS_BADGES = {
   no_guarantee: {
@@ -156,6 +156,18 @@ export default function TournamentProMathDrawer({
     seededStartingChips,
   ]);
 
+  // Escape key closes drawer cleanly.
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' && typeof onClose === 'function') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   const radar = useMemo(
     () =>
       calculateOverlayRadar({
@@ -246,11 +258,11 @@ export default function TournamentProMathDrawer({
   return (
     <SatinDialog
       id="tournaments-pro-math-drawer"
-      open={Boolean(isOpen)}
+      open={isOpen}
       onDismiss={() => typeof onClose === 'function' && onClose()}
       label="Tournament Pro Math Drawer"
-      className="!items-stretch !justify-end !p-0 print:!static print:!bg-white"
-      sheetClassName="w-full !max-w-2xl border-l border-[#445E77] h-full !max-h-none !rounded-none !p-0 flex flex-col overflow-hidden text-[#F2F7FF] print:!max-w-none print:!border-0 print:!bg-white print:text-black"
+      className="!z-[70] !justify-end !items-stretch !p-0 print:!static print:!bg-white"
+      sheetClassName="!w-full !max-w-2xl !h-full !max-h-full !rounded-none !border-l !border-[#445E77] !p-0 flex flex-col !overflow-hidden text-[#F2F7FF] print:!max-w-none print:!border-0 print:!bg-white print:!text-black"
     >
         {/* Drawer Header */}
         <div className="bg-[#0A1829] border-b border-[#445E77] px-5 py-4 flex items-center justify-between gap-3 flex-shrink-0 print:bg-white print:border-b print:border-black">

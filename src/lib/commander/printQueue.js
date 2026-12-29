@@ -22,7 +22,7 @@
  * Enqueue a print job. Never throws: a printing failure must not roll back the
  * tournament action that produced it. Returns the job row or null.
  *
- * @param {object} supabase  service-role client
+ * @param {any} supabase  service-role client
  * @param {object} job
  * @param {number | string} job.venueId
  * @param {string} [job.tournamentId]
@@ -67,7 +67,7 @@ export async function enqueuePrintJob(supabase, job) {
     }
     return data || null;
   } catch (err) {
-    console.warn('[printQueue] enqueue exception:', err?.message || err);
+    console.warn('[printQueue] enqueue exception:', /** @type {any} */ (err)?.message || err);
     return null;
   }
 }
@@ -75,6 +75,8 @@ export async function enqueuePrintJob(supabase, job) {
 /**
  * Convenience wrapper for the seat-change cards produced by a table break.
  * Accepts the `receipts` array the break endpoints already build.
+ * @param {any} supabase
+ * @param {Record<string, any>} params
  */
 export async function enqueueSeatChangeReceipts(supabase, {
   venueId, tournamentId, receipts, brokenTable, source, createdBy
@@ -100,6 +102,8 @@ export async function enqueueSeatChangeReceipts(supabase, {
  * with the slip already queued, so a retry after a lost answer prints nothing
  * twice and a slip that never got queued is queued then. Null when it could not
  * be queued, which the tablet tells the dealer.
+ * @param {any} supabase
+ * @param {Record<string, any>} params
  */
 export async function enqueueAddonReceipt(supabase, { tournament, entry, chips, amount, paymentMethod, staff, saleId = '' }) {
   try {
@@ -109,7 +113,7 @@ export async function enqueueAddonReceipt(supabase, { tournament, entry, chips, 
     if (error) console.error('[printQueue] add-on receipt lookup failed:', error.message || error);
     else if (data) return data;
   } catch (err) {
-    console.warn('[printQueue] add-on receipt lookup exception:', err?.message || err);
+    console.warn('[printQueue] add-on receipt lookup exception:', /** @type {any} */ (err)?.message || err);
   }
   return enqueuePrintJob(supabase, {
     venueId: tournament.venue_id,

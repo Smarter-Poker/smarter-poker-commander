@@ -2313,8 +2313,8 @@ export default function CommanderPowerHost() {
         open={paletteOpen}
         onDismiss={() => setPaletteOpen(false)}
         label="Commander Command Palette"
-        className="!items-start !pt-[10vh] !px-4 print:hidden"
-        sheetClassName="w-full !max-w-2xl !p-0 overflow-hidden"
+        className="z-[80] bg-black/75 items-start justify-center pt-[10vh] px-4 print:hidden"
+        sheetClassName="w-full max-w-2xl rounded-2xl bg-[#0A1829] border border-[#445E77] !p-0 shadow-2xl overflow-hidden"
       >
             {/* Search Input Bar */}
             <div className="cmd-field-shell flex items-center gap-3 px-4 py-3 border-b border-[#2A4560] bg-[#040D18]">
@@ -2497,8 +2497,8 @@ export default function CommanderPowerHost() {
         open={shortcutsOpen}
         onDismiss={() => setShortcutsOpen(false)}
         label="Commander Keyboard Shortcuts"
-        className="!items-center !p-4 print:hidden"
-        sheetClassName="w-full !max-w-xl !p-0 overflow-hidden"
+        className="z-[80] bg-black/75 p-4 print:hidden"
+        sheetClassName="w-full max-w-xl rounded-2xl bg-[#0A1829] border border-[#445E77] !p-0 shadow-2xl overflow-hidden"
       >
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#2A4560] bg-[#040D18]">
               <div className="flex items-center gap-2">

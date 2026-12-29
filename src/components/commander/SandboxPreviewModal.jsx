@@ -62,12 +62,12 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
 
   return (
     <SatinDialog
-      id="sandbox-preview-modal"
-      open={Boolean(isOpen)}
+      id="sandbox-guided-preview"
+      open={isOpen}
       onDismiss={onClose}
       label="60-Second Guided Sandbox Preview"
-      className="!items-center !p-4"
-      sheetClassName="w-full !max-w-3xl !max-h-[90vh] overflow-y-auto !p-0"
+      className="z-[95] bg-black/75 p-4"
+      sheetClassName="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#0A1829] border border-[#1054AE]/60 !p-0 shadow-2xl"
     >
         <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">

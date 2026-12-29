@@ -57,6 +57,15 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
     }
   }, [mode, initialEmail]);
 
+  useEffect(() => {
+    if (!mode) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mode, onClose]);
+
   if (!mode) return null;
 
   async function handleForgotSubmit(e) {
@@ -194,12 +203,12 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
 
   return (
     <SatinDialog
-      id="auth-login-auth-modals"
-      open={Boolean(mode)}
+      id="login-auth-modal"
+      open={true}
       onDismiss={() => onClose?.()}
       label={mode === 'forgot' ? 'Reset Password' : 'Staff Quick-PIN Login'}
-      className="!items-center !p-4"
-      sheetClassName="flex max-h-[calc(100dvh-2rem)] w-full !max-w-md flex-col !p-0 overflow-hidden font-sans"
+      className="z-[1100] overflow-y-auto bg-black/80 backdrop-blur-sm p-4"
+      sheetClassName="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col rounded-2xl bg-[#0A1829] border border-[#445E77] !p-0 shadow-2xl overflow-hidden font-sans"
     >
         <div className="flex shrink-0 items-center justify-between px-5 py-4 border-b border-[#445E77]">
           <div className="flex items-center gap-2.5">

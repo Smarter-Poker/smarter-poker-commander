@@ -8,6 +8,8 @@
  * and latency SLO breaches for critical-path Commander routes.
  */
 
+import crypto from 'node:crypto';
+
 export const DEFAULT_MAX_SAMPLES_PER_ROUTE = 500;
 export const DEFAULT_ERROR_BUDGET_PCT = 1.0; // 99.0% availability SLO (1% 5xx error budget)
 export const DEFAULT_P95_TARGET_MS = 750;
@@ -192,6 +194,90 @@ const defaultTracker = createApiSloTracker();
  */
 export function recordApiSample(route, sample) {
   defaultTracker.record(route, sample);
+}
+
+/**
+ * Alias for `recordApiSample` used by `withApiSloTiming` and Phase 11 routes.
+ *
+ * @param {string} route
+ * @param {{ latencyMs: number, statusCode: number, recordedAt?: number }} sample
+ */
+export function recordApiSloSample(route, sample) {
+  defaultTracker.record(route, sample);
+}
+
+/**
+ * Higher-order Next.js API route wrapper that sets `Server-Timing: app;dur=<ms>`
+ * and `X-Request-Id` on every response and records latency + status into the
+ * bounded ring-buffer SLO tracker.
+ *
+ * @param {string} routeName
+ * @param {(req: any, res: any) => Promise<any> | any} handler
+ * @returns {(req: any, res: any) => Promise<any>}
+ */
+export function withApiSloTiming(routeName, handler) {
+  const normalizedRoute = String(routeName || 'unknown').trim() || 'unknown';
+
+  return async function timedApiHandler(req, res) {
+    const startMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+
+    const incomingReqId = String(
+      req?.headers?.['x-request-id'] || req?.headers?.['X-Request-Id'] || ''
+    ).trim();
+    const requestId = incomingReqId && /^[a-zA-Z0-9._:-]{1,128}$/.test(incomingReqId)
+      ? incomingReqId
+      : crypto.randomUUID();
+
+    if (res && typeof res.setHeader === 'function' && !res.headersSent) {
+      res.setHeader('X-Request-Id', requestId);
+    }
+
+    let recorded = false;
+    const finalizeTiming = () => {
+      if (recorded) return;
+      recorded = true;
+      const endMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
+      const durationMs = Math.max(0, Math.round((endMs - startMs) * 100) / 100);
+      if (res && typeof res.setHeader === 'function' && !res.headersSent) {
+        res.setHeader('Server-Timing', `app;dur=${durationMs}`);
+      }
+      const statusCode = Number(res?.statusCode) || 200;
+      recordApiSloSample(normalizedRoute, { latencyMs: durationMs, statusCode });
+    };
+
+    const origJson = typeof res?.json === 'function' ? res.json.bind(res) : null;
+    const origSend = typeof res?.send === 'function' ? res.send.bind(res) : null;
+    const origEnd = typeof res?.end === 'function' ? res.end.bind(res) : null;
+
+    if (origJson) {
+      res.json = (/** @type {any} */ body) => {
+        finalizeTiming();
+        return origJson(body);
+      };
+    }
+    if (origSend) {
+      res.send = (/** @type {any} */ body) => {
+        finalizeTiming();
+        return origSend(body);
+      };
+    }
+    if (origEnd) {
+      res.end = (/** @type {any[]} */ ...args) => {
+        finalizeTiming();
+        return origEnd(...args);
+      };
+    }
+
+    try {
+      return await handler(req, res);
+    } finally {
+      finalizeTiming();
+    }
+  };
 }
 
 /**

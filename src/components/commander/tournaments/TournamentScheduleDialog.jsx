@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { asArray, apiFailed, apiError, readJson } from '../../../lib/commander/apiShape';
 import { tournamentStartLabel, venueLocalStart } from '../../../lib/commander/tournamentSchedule';
+import { SatinDialog } from '../shared/Satin';
 
 export default function TournamentScheduleDialog({ event, zone, onDone, onClose }) {
   const [start, setStart] = useState(() => venueLocalStart(event.scheduled_start, zone));
@@ -36,8 +36,7 @@ export default function TournamentScheduleDialog({ event, zone, onDone, onClose 
       onDismiss={() => { if (!busy) onClose?.(); }}
       disableEscape={busy}
       labelledBy="schedule-heading"
-      className="!items-center !p-4"
-      sheetClassName="w-[min(94vw,36rem)] !max-w-[36rem] !max-h-[85vh] !p-5"
+      sheetClassName="!w-[min(94vw,36rem)] !max-w-[36rem] !max-h-[85vh] !rounded-xl !p-5 text-slate-100"
     >
       <form onSubmit={submit} className="grid gap-4">
         <h2 id="schedule-heading" className="text-lg font-bold">Edit Schedule</h2>
@@ -58,7 +57,7 @@ export default function TournamentScheduleDialog({ event, zone, onDone, onClose 
           <p className="mt-2">Registrations Stay With Each Event.</p></section>}
         {error && <p role="alert">{error}</p>}
         <div className="flex gap-3"><button type="button" disabled={busy} onClick={onClose} className="rounded border border-slate-600 px-3 py-2">Cancel</button>
-          <button disabled={busy || !start} className="rounded bg-[#0C55C0] px-3 py-2 text-white font-semibold">{busy ? 'Working…' : preview ? 'Apply Changes' : 'Preview Changes'}</button></div>
+          <button disabled={busy || !start} className="rounded bg-blue-700 px-3 py-2">{busy ? 'Working…' : preview ? 'Apply Changes' : 'Preview Changes'}</button></div>
       </form>
     </SatinDialog>
   );

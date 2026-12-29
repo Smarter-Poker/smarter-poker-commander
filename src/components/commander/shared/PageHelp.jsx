@@ -23,14 +23,12 @@
  *
  * Copy rules: Title Case on every word, no em dashes, no emoji.
  */
-import dynamic from 'next/dynamic';
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/compat/router';
 import { usePageHelpHost } from './PageHelpHost';
+import { SatinDialog } from './Satin';
 import { SD_HEADER_HELP_ICON } from './sdHeaderHelp';
-
-const SatinDialog = dynamic(() => import('./Satin').then((m) => m.SatinDialog), { ssr: false });
 
 export const FOCUS_ATTR = 'data-tutorial-focus';
 const MAX_SECTION_STEPS = 6;
@@ -73,7 +71,7 @@ function isVisible(el) {
 }
 
 const SKIP_HEADING =
-  'li, [data-satin-dialog], [aria-modal="true"], [data-page-help], [data-page-bar], [data-artwork="approved-global-header"]';
+  'li, [role=dialog], [aria-modal="true"], [data-page-help], [data-page-bar], [data-artwork="approved-global-header"]';
 
 /**
  * A tour built from the page in front of the user: its section headings, in
@@ -203,11 +201,11 @@ export default function PageHelp({ title, summary, steps, className = '', embedd
     }
   }, [open, index, tour]);
 
-  /* Escape closes; SatinDialog manages sheet focus so a keyboard can drive it. */
+  /* Escape closes; the panel takes focus so a keyboard can drive it. */
   useEffect(() => {
     if (!open) return undefined;
+    if (panelRef.current) panelRef.current.focus({ preventScroll: true });
     const onKey = (event) => {
-      if (event.defaultPrevented) return;
       if (event.key === 'Escape') close();
     };
     document.addEventListener('keydown', onKey);
@@ -255,16 +253,16 @@ export default function PageHelp({ title, summary, steps, className = '', embedd
         createPortal(
           <SatinDialog
             id="page-help-tutorial"
-            open={Boolean(open && step)}
+            open={open}
             onDismiss={close}
             labelledBy={titleId}
-            className="!bg-transparent !backdrop-blur-none pointer-events-none !p-0 print:hidden"
-            sheetClassName="cmd-tutorial-panel sd-panel !max-w-[560px] pointer-events-auto"
+            className="!bg-transparent !backdrop-blur-none pointer-events-none !items-end !p-0"
+            sheetClassName="cmd-tutorial-panel sd-panel max-w-[560px] pointer-events-auto"
             style={{
               bottom: 'max(12px, env(safe-area-inset-bottom))',
             }}
           >
-            <div id={panelId} ref={panelRef}>
+            <div id={panelId} ref={panelRef} tabIndex={-1} data-page-help="">
               <Suspense fallback={<><h2 id={titleId}>{step.title}</h2><p>{step.body}</p><button type="button" aria-label={TUTORIAL_LABELS.close} onClick={close}>Close</button></>}>
                 <PageHelpDialogBody
                   titleId={titleId}

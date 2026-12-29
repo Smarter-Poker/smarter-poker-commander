@@ -37,6 +37,7 @@ import { tvCredentialHeaders } from '../../../src/lib/commander/deviceCredential
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 import { playToneSequence } from '../../../src/lib/commander/soundEngine';
 import { extractServiceRequestRerouteBadge } from '../../../src/lib/commander/serviceRequestReroute';
 
@@ -236,14 +237,16 @@ export default function ServiceQueueKdsDisplay() {
     if (!venueId) return undefined;
     const controller = new AbortController();
     fetchQueue(controller.signal);
-    const poll = setInterval(() => fetchQueue(controller.signal), 8000);
     const tick = setInterval(() => setNow(new Date()), 1000);
     return () => {
       controller.abort();
-      clearInterval(poll);
       clearInterval(tick);
     };
   }, [venueId, fetchQueue, setNow]);
+
+  useVisibilityPolling(() => {
+    fetchQueue();
+  }, 8000, { enabled: Boolean(venueId) });
 
   useCommanderSync(venueId, () => fetchQueue(), { entities: ['services'] });
 

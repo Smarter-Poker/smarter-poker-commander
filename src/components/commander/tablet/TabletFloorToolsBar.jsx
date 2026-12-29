@@ -9,13 +9,13 @@
  */
 import { useState, useMemo, useEffect } from 'react';
 import { AlertTriangle, ArrowLeftRight, Clock, CreditCard, PlusCircle, CheckCircle2 } from 'lucide-react';
-import { SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { deviceCredentialFetch, getDeviceCredential } from '../../../lib/commander/deviceCredentialClient';
 import { apiError } from '../../../lib/commander/apiShape';
 import { summarizeTableTimeAlerts } from '../../../lib/commander/timeAlertEngine';
 import { useCardWedgeScanner } from '../../../lib/commander/useCardWedgeScanner';
+import { SatinDialog } from '../shared/Satin';
 
 export default function TabletFloorToolsBar({
   venueId,
@@ -220,14 +220,15 @@ export default function TabletFloorToolsBar({
         </button>
       </div>
 
-      <SatinDialog
-        id="tablet-floor-seat-change"
-        open={changeModalOpen}
-        onDismiss={() => setChangeModalOpen(false)}
-        label="Submit Seat Or Table Change"
-        className="!items-center !p-4"
-        sheetClassName="w-full !max-w-sm !p-4 space-y-3"
-      >
+      {changeModalOpen && (
+        <SatinDialog
+          id="tablet-floor-tools-change"
+          open={changeModalOpen}
+          onDismiss={() => setChangeModalOpen(false)}
+          label="Submit Seat Or Table Change"
+          className="!items-center !justify-center !p-4 !z-50"
+          sheetClassName="!w-full !max-w-sm !rounded-xl !p-4 space-y-3"
+        >
             <h3 className="text-sm font-bold text-[#F2F7FF]">
               Table {tableNumber} - Seat / Table Change
             </h3>
@@ -312,7 +313,8 @@ export default function TabletFloorToolsBar({
                 Send To Podium
               </button>
             </div>
-      </SatinDialog>
+        </SatinDialog>
+      )}
     </div>
   );
 }

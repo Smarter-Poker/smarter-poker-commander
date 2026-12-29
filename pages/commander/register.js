@@ -1955,7 +1955,7 @@ export default function RegisterPage() {
 
       {/* Phone Verification Modal */}
       <SatinDialog
-        id="register-verify-phone"
+        id="register-phone-verify"
         open={Boolean(step === 1 && phoneVerificationHash && !phoneVerified)}
         onDismiss={() => {
           if (!isVerifyingPhone) prevStep();

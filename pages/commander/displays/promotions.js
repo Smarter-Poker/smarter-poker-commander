@@ -22,6 +22,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 import { useSponsorAirtime } from '../../../src/lib/commander/useSponsorAirtime';
 import { parseDateKey } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
@@ -294,26 +295,31 @@ export default function PromotionsDisplay() {
 
   // The "Scan For Promotions" QR follows the waitlist TV's rule: only a venue
   // whose public profile is this room gets a QR to its smarter.poker page.
+  const loadPublicProfile = useCallback(async (signal) => {
+    if (!venueId) return;
+    try {
+      const res = await commanderFetch('/api/commander/settings', signal ? { signal } : {});
+      const json = res.ok ? await res.json().catch(() => null) : null;
+      if (signal?.aborted || !json) return;
+      const profile = apiData(json)?.venue_profile;
+      const matched = json.success && profile?.id != null && String(profile.id) === String(venueId) ? profile : null;
+      setPublicProfile(matched);
+      if (matched) setCachedVenueMeta(venueId, { publicProfile: matched });
+    } catch { /* keep the last answer until the next read */ }
+  }, [venueId]);
+
   useEffect(() => {
     const cached = venueId ? getCachedVenueMeta(venueId) : null;
     setPublicProfile(cached?.publicProfile || null);
     if (!venueId) return undefined;
     const controller = new AbortController();
-    const load = async () => {
-      try {
-        const res = await commanderFetch('/api/commander/settings', { signal: controller.signal });
-        const json = res.ok ? await res.json().catch(() => null) : null;
-        if (controller.signal.aborted || !json) return;
-        const profile = apiData(json)?.venue_profile;
-        const matched = json.success && profile?.id != null && String(profile.id) === String(venueId) ? profile : null;
-        setPublicProfile(matched);
-        if (matched) setCachedVenueMeta(venueId, { publicProfile: matched });
-      } catch { /* keep the last answer until the next read */ }
-    };
-    load();
-    const timer = setInterval(load, 5 * 60 * 1000);
-    return () => { controller.abort(); clearInterval(timer); };
-  }, [venueId]);
+    loadPublicProfile(controller.signal);
+    return () => { controller.abort(); };
+  }, [venueId, loadPublicProfile]);
+
+  useVisibilityPolling(() => {
+    loadPublicProfile();
+  }, 5 * 60 * 1000, { enabled: Boolean(venueId) });
   const publicMode = usePublicWaitlistAccess(venueId ? String(venueId) : '', publicProfile);
   const smartPromoQr = resolveSmartTvQr({
     venueId: venueId ? String(venueId) : '',
@@ -397,10 +403,13 @@ export default function PromotionsDisplay() {
     if (!venueId) return undefined;
     const _c = new AbortController();
     fetchData(_c.signal);
-    const poll = setInterval(() => fetchData(_c.signal), 30000);
     const clock = setInterval(() => setNow(new Date()), 1000);
-    return () => { _c.abort(); clearInterval(poll); clearInterval(clock); };
+    return () => { _c.abort(); clearInterval(clock); };
   }, [venueId, fetchData, setNow]);
+
+  useVisibilityPolling(() => {
+    fetchData();
+  }, 30000, { enabled: Boolean(venueId) });
 
   // Commander Data Bus - sync promotions, high_hands, settings
   useCommanderSync(venueId, () => fetchData(), { entities: ['promotions', 'high_hands', 'settings'] });

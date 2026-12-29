@@ -13,10 +13,10 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { History, X, RefreshCw, Loader2, RotateCcw, Combine, Crown, Undo2, ArrowRightLeft } from 'lucide-react';
-import { SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { CLUB_CHANGED } from '../../../lib/commander/clubConfirmation';
 import { titleCase } from '../../../lib/commander/formatters';
+import { SatinDialog } from '../shared/Satin';
 
 const STATUS_LABEL = { removed: 'Removed', passed: 'No-Show / Passed' };
 
@@ -123,11 +123,11 @@ export default function WaitlistHistoryDrawer({ isOpen, onClose, venueId, onRest
   return (
     <SatinDialog
       id="waitlist-history-drawer"
-      open={Boolean(isOpen)}
+      open={isOpen}
       onDismiss={onClose}
       label="Waitlist History"
-      className="!items-stretch !justify-end !p-0"
-      sheetClassName="w-full !max-w-lg border-l border-[#445E77] h-full !max-h-none !rounded-none !p-0 flex flex-col"
+      className="!z-[80] !justify-end !items-stretch !p-0"
+      sheetClassName="!w-full !max-w-lg !h-full !max-h-full !rounded-none !border-l !border-[#445E77] !p-0 flex flex-col"
     >
         <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">

@@ -19,6 +19,7 @@ import {
   parseBroadcastCardCode,
   formatBroadcastCurrency,
 } from '../../../../src/lib/commander/broadcastStreamStats';
+import useVisibilityPolling from '../../../../src/hooks/useVisibilityPolling';
 
 export { parseBroadcastCardCode, formatBroadcastCurrency };
 
@@ -129,14 +130,14 @@ export default function ObsBroadcastGfxScene() {
     if (!tableId || !venueId) return undefined;
     const ctrl = new AbortController();
     fetchDelayedStream(ctrl.signal);
-    const interval = setInterval(() => {
-      fetchDelayedStream(ctrl.signal);
-    }, POLL_INTERVAL_MS);
     return () => {
       ctrl.abort();
-      clearInterval(interval);
     };
   }, [tableId, venueId, fetchDelayedStream]);
+
+  useVisibilityPolling(() => {
+    fetchDelayedStream();
+  }, POLL_INTERVAL_MS, { enabled: Boolean(tableId && venueId) });
 
   const releasedHands = Array.isArray(feed?.released_rfid_hands) ? feed.released_rfid_hands : [];
   const activeHand = releasedHands[0] || null;

@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Lock, Search, X } from 'lucide-react';
-import { SatinDialog } from '../shared/Satin';
 import DisplayWallArtwork from './DisplayWallArtwork';
 import PokerToolArtwork from './PokerToolArtwork';
 import FloorAttention from '../floor/FloorAttention';
+import { SatinDialog } from '../shared/Satin';
 import styles from './DashboardToolsDialog.module.css';
-
-const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 const approvedHeroCategories = new Set(['tournaments', 'floor', 'staff']);
@@ -108,21 +106,6 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
     event.preventDefault();
     controls[(index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();
   };
-  const syncSheetRef = useCallback((contentNode) => {
-    const sheet = contentNode?.parentElement || null;
-    dialogRef.current = sheet;
-    if (sheet) {
-      sheet.setAttribute('data-tools-category', card.id);
-      sheet.setAttribute('aria-describedby', 'dashboard-tools-description');
-    }
-  }, [card.id]);
-  useIsomorphicLayoutEffect(() => {
-    const sheet = dialogRef.current;
-    if (sheet) {
-      sheet.setAttribute('data-tools-category', card.id);
-      sheet.setAttribute('aria-describedby', 'dashboard-tools-description');
-    }
-  }, [card.id]);
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -132,14 +115,17 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
   }, []);
   return (
     <SatinDialog
-      id="dashboard-tools-dialog"
-      open
+      id="dashboard-room-tools"
+      open={true}
       onDismiss={onClose}
+      pauseFocusTrap={true}
       labelledBy="dashboard-tools-title"
-      className="!items-center !p-0"
-      sheetClassName={styles.dialog}
+      className="!p-0"
+      sheetClassName="!p-0 !max-w-none !max-h-none !w-auto !bg-transparent !border-0 !shadow-none !overflow-visible"
+      style={{ padding: 0, maxWidth: 'none', maxHeight: 'none', width: 'auto', background: 'transparent', border: 0, boxShadow: 'none', overflow: 'visible' }}
     >
-      <div ref={syncSheetRef} className={styles.content} onKeyDown={containTab}>
+      <div ref={dialogRef} className={styles.dialog} aria-describedby="dashboard-tools-description" data-tools-category={card.id} onKeyDown={containTab}>
+      <div className={styles.content}>
         <header className={styles.heading} data-cobalt-tools-hero="" data-dark-surface="">
           {card.id === 'reports' ? <picture className={styles.artwork}>
             <img src={`${ASSET_PREFIX}/images/commander/cobalt-dashboard-tools/reports-hero.webp`} alt="" width="1394" height="194" decoding="async" draggable={false} />
@@ -184,6 +170,7 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
             })}
           </div>
         </div>
+      </div>
       </div>
     </SatinDialog>
   );

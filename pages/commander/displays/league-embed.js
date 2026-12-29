@@ -16,6 +16,7 @@ import { SatinChip } from '../../../src/components/commander/shared/Satin';
 import { apiData, apiFailed, readJson } from '../../../src/lib/commander/apiShape';
 import { computePointsAvailableTonight } from '../../../src/lib/commander/leagueEscrow';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 
 export { computePointsAvailableTonight };
 
@@ -115,9 +116,12 @@ export default function LeagueEmbedWidget() {
   useEffect(() => {
     if (!router.isReady) return undefined;
     load();
-    const t = setInterval(load, POLL_MS);
-    return () => clearInterval(t);
+    return undefined;
   }, [router.isReady, load]);
+
+  useVisibilityPolling(() => {
+    load();
+  }, POLL_MS, { enabled: Boolean(router.isReady && leagueId) });
 
   // Fire-and-forget sponsor impression beacon once per league load
   useEffect(() => {

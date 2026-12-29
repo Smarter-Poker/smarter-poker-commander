@@ -4,9 +4,9 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { ShieldCheck, X, RefreshCw, Loader2, Clock, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData } from '../../../lib/commander/apiShape';
+import { SatinDialog } from '../shared/Satin';
 
 export default function WaitlistFairnessDrawer({ isOpen, onClose }) {
   const [data, setData] = useState(null);
@@ -45,11 +45,11 @@ export default function WaitlistFairnessDrawer({ isOpen, onClose }) {
   return (
     <SatinDialog
       id="waitlist-fairness-drawer"
-      open={Boolean(isOpen)}
+      open={isOpen}
       onDismiss={onClose}
       label="Waitlist Fairness Audit Trail"
-      className="!items-stretch !justify-end !p-0"
-      sheetClassName="w-full !max-w-lg border-l border-[#445E77] h-full !max-h-none !rounded-none !p-0 flex flex-col"
+      className="!z-[80] !justify-end !items-stretch !p-0"
+      sheetClassName="!w-full !max-w-lg !h-full !max-h-full !rounded-none !border-l !border-[#445E77] !p-0 flex flex-col"
     >
         <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">

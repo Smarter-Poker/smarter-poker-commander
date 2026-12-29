@@ -33,6 +33,7 @@ import {
   detectTvBrandFromUA,
 } from '../../../src/lib/commander/tvPairing';
 import useWakeLock from '../../../src/hooks/useWakeLock';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 import { busEmit } from '../../../src/engine/EventBus';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { TV_PAIR_POLL_MS } from '../../../src/lib/requestPace/publicRoomBudget.mjs';
@@ -302,12 +303,15 @@ export default function TvPairReceiverPage() {
     }
   }, [completePairingAndLaunch, router.query.venue, router.query.venue_id, startWaitingSession]);
 
-  // Poll every 3 seconds + lazy-load Supabase Realtime for <1s instant handoff
+  useVisibilityPolling(() => {
+    pollOnce();
+  }, POLL_INTERVAL_MS, { enabled: Boolean(phase === 'waiting' && session?.code) });
+
+  // Lazy-load Supabase Realtime for <1s instant handoff
   // (keeps ~58 kB Supabase SDK off Fire TV First-Load JS).
   useEffect(() => {
     if (phase !== 'waiting' || !session?.code) return undefined;
 
-    const timer = setInterval(pollOnce, POLL_INTERVAL_MS);
     let disposed = false;
     let sbClient = null;
     let channel = null;
@@ -333,7 +337,6 @@ export default function TvPairReceiverPage() {
 
     return () => {
       disposed = true;
-      clearInterval(timer);
       if (channel && sbClient && typeof sbClient.removeChannel === 'function') {
         try { sbClient.removeChannel(channel); } catch { /* ignore */ }
       }

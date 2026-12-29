@@ -40,11 +40,7 @@ import {
   AlertTriangle, Plus, X, Timer, QrCode, Camera, ArrowLeft, Delete, MessageSquare, CreditCard,
   Nfc
 } from 'lucide-react';
-import { SatinButton, SatinBadge } from '../../src/components/commander/shared/Satin';
-const SatinDialog = dynamic(
-  () => import('../../src/components/commander/shared/Satin').then((m) => m.SatinDialog),
-  { ssr: false }
-);
+import { SatinButton, SatinBadge, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useWakeLock from '../../src/hooks/useWakeLock';
 import { KioskAction, KioskIcon } from '../../src/components/commander/kiosk/KioskChrome';
@@ -1854,7 +1850,7 @@ export default function MembershipKiosk() {
       </div>
       {Boolean(kioskLocked && unlockPrompt) && (
         <SatinDialog
-          id="kiosk-unlock-exit-pin"
+          id="kiosk-unlock-pin"
           open={Boolean(kioskLocked && unlockPrompt)}
           onDismiss={() => {
             if (!unlockBusy) {

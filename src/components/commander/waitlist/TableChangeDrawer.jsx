@@ -6,11 +6,11 @@ import { waitlistGameKey } from '../../../lib/commander/waitlistGameChoices';
  */
 import { useState, useEffect, useCallback } from 'react';
 import { ArrowRightLeft, X, Armchair, PhoneCall, Trash2, Plus, ArrowUp, ArrowDown, Clock, QrCode, Loader2 } from 'lucide-react';
-import { SatinDialog } from '../shared/Satin';
 import { titleCase } from '../../../lib/commander/formatters';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
+import { SatinDialog } from '../shared/Satin';
 
 function parseTransferOrigin(notes) {
   if (!notes || typeof notes !== 'string') return { origin: null, cleanNote: '' };
@@ -31,7 +31,6 @@ function formatWaitMins(createdAt, nowMs) {
 }
 
 export default function TableChangeDrawer({
-  open = true,
   children,
   venueId = null,
   tables = [],
@@ -143,12 +142,14 @@ export default function TableChangeDrawer({
   return (
     <SatinDialog
       id="waitlist-table-change-drawer"
-      open={Boolean(open)}
+      open
       onDismiss={onClose}
       label="Table Change Queue"
-      className="!items-stretch !justify-end !p-0"
-      sheetClassName="w-full !max-w-[460px] h-full !max-h-none !rounded-none !p-0 flex flex-col overflow-y-auto"
-      style={{ borderLeft: `2px solid ${border}` }}
+      className="!z-[55] !justify-end !items-stretch !p-0"
+      sheetClassName="!w-full !max-w-[460px] !h-full !max-h-full !rounded-none !p-0 flex flex-col overflow-y-auto"
+      style={{
+        borderLeft: `2px solid ${border}`,
+      }}
     >
         {/* Header */}
         <div style={{

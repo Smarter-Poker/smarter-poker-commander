@@ -8,11 +8,11 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { Tag, X, Plus, Check, Loader2 } from 'lucide-react';
-import { SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { CURATED_TABLE_RULE_TAGS, normalizeRuleTagList } from '../../../lib/commander/tableRuleTags';
+import { SatinDialog } from '../shared/Satin';
 
 function extractDrawerError(json, fallback) {
   if (!json) return fallback;
@@ -131,12 +131,12 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
 
   return (
     <SatinDialog
-      id="tables-table-rule-tags-drawer"
-      open={Boolean(open)}
+      id="tables-rule-tags-drawer"
+      open={open}
       onDismiss={onClose}
       label="Table Rule Tags Editor"
-      className="!items-stretch !justify-end !p-0"
-      sheetClassName="w-full !max-w-md h-full !max-h-none !rounded-none border-l border-[#445E77] !p-5 flex flex-col overflow-y-auto"
+      className="!items-center !justify-end !p-0 !z-50"
+      sheetClassName="!w-full !max-w-md !h-full !max-h-full !rounded-none !border-l !border-[#445E77] !p-5 flex flex-col overflow-y-auto"
     >
         <div className="flex items-center justify-between pb-3 border-b border-[#445E77]">
           <div className="flex items-center gap-2">

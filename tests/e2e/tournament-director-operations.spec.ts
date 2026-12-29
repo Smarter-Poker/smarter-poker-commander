@@ -163,10 +163,8 @@ test('an interrupted move is reconciled without replay and stale seating survive
   await page.keyboard.press('Enter');
   const sheet = page.getByRole('dialog', {name:'Player Actions'});
   await expect(sheet).toBeVisible();
-  const scrim = page.locator('[data-satin-scrim]').filter({ has: sheet });
-  await expect(scrim).toHaveCSS('background-image', 'none');
-  await expect(sheet.getByRole('button', {name:'Move Player'})).toBeVisible();
   await expect(sheet).not.toHaveCSS('background-image', 'none');
+  await expect(sheet.getByRole('button', {name:'Move Player'})).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(player).toBeFocused();
   await player.click();

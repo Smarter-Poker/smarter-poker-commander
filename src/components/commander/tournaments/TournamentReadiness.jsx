@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { parsePayoutStructure, displayPlayLevelNumber } from '../../../lib/parseBlindStructure';
 import { validateBlindStructure, structureErrors } from '../../../lib/commander/structureValidation';
+import { SatinDialog } from '../shared/Satin';
 
 function payoutSummary(event) {
   if (event.tournament_type === 'satellite') return Number(event.settings?.satellite?.seat_value) > 0 ? 'Satellite Seat Value Set' : 'Set Satellite Seat Value';
@@ -73,12 +73,11 @@ export default function TournamentReadiness({ event, onClose }) {
   }, [event.id, event.venue_id]);
   return (
     <SatinDialog
-      id="tournaments-event-readiness"
+      id="tournaments-readiness-dialog"
       open
       onDismiss={onClose}
       labelledBy="readiness-title"
-      className="!items-center !p-4"
-      sheetClassName="w-[min(94vw,34rem)] !max-w-[34rem] !max-h-[85vh] !p-5"
+      sheetClassName="!w-[min(94vw,34rem)] !max-w-[34rem] !max-h-[85vh] !rounded-xl !p-5 text-slate-100"
     >
       <div className="flex items-center justify-between gap-4"><h2 id="readiness-title" className="text-lg font-bold">Event Readiness</h2>
         <button type="button" className="cmd-btn px-3 py-2" onClick={onClose}>Close</button></div>

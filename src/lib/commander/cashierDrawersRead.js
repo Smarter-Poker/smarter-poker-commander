@@ -5,7 +5,12 @@ import { drawerExpectedCash, drawerMovesTotal } from './cashierDrawers';
 
 export const DRAWER_ROW_COLUMNS = 'id, type, amount, payment_method, notes, voided_at, created_at, drawer_id, void_drawer_id';
 
+/**
+ * @param {any} db
+ * @param {any} drawer
+ */
 export async function drawerCashNow(db, drawer) {
+  /** @param {string} column */
   const rows = (column) => readSnapshotRows(() => db.from('commander_cash_transactions').select(DRAWER_ROW_COLUMNS).eq(column, drawer.id));
   const [home, back, movesRes] = await Promise.all([
     rows('drawer_id'), rows('void_drawer_id'),
@@ -15,13 +20,18 @@ export async function drawerCashNow(db, drawer) {
   return { expected: drawerExpectedCash(drawer, [...byId.values()], movesRes), moves: drawerMovesTotal(movesRes) };
 }
 
-/** Drawers still open in the room, and the business day's closed ones. */
+/**
+ * Drawers still open in the room, and the business day's closed ones.
+ * @param {any} db
+ * @param {any} venueId
+ * @param {string} today
+ */
 export async function readDrawers(db, venueId, today) {
   const { data, error } = await db.from('commander_cashier_drawers').select('*')
     .eq('venue_id', venueId).or(`status.neq.closed,business_date.eq.${today}`)
     .order('opened_at', { ascending: true }).limit(200);
   if (error) throw error;
-  return Promise.all((data || []).map(async (drawer) => {
+  return Promise.all((data || []).map(async (/** @type {any} */ drawer) => {
     if (drawer.status === 'closed') return drawer;
     const now = await drawerCashNow(db, drawer);
     return { ...drawer, expected_cash_now: now.expected, moves_now: now.moves };
@@ -31,6 +41,9 @@ export async function readDrawers(db, venueId, today) {
 /**
  * The nightly check: every drawer closed on the day still adds up from its own
  * rows and moves. A finding means a row was changed outside the cage's routes.
+ * @param {any} db
+ * @param {any} venueId
+ * @param {string} dayKey
  */
 export async function drawerRecordFindings(db, venueId, dayKey) {
   const { data, error } = await db.from('commander_cashier_drawers').select('*')

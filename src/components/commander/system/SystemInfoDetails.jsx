@@ -5,6 +5,7 @@ import { Server, Clock, HelpCircle, Layout, Gamepad2, ExternalLink, Copy, Check,
 import { CobaltSection, CobaltMetrics } from '../shared/CobaltWorkspace';
 import { SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData } from '../../../lib/commander/apiShape';
 import { buildSupportDiagnostics } from './supportDiagnostics';
 
 const SystemSecurityOpsPanel = dynamic(
@@ -112,6 +113,10 @@ export default function SystemInfoDetails({
   const [sloCanaryBusy, setSloCanaryBusy] = useState(false);
   const [sloCanaryResult, setSloCanaryResult] = useState(null);
   const [sloCanaryError, setSloCanaryError] = useState('');
+  const [drSnapshotBusy, setDrSnapshotBusy] = useState(false);
+  const [drSnapshotNotice, setDrSnapshotNotice] = useState('');
+  const [deviceInventoryBusy, setDeviceInventoryBusy] = useState(false);
+  const [deviceInventorySummary, setDeviceInventorySummary] = useState(null);
   const [showGoLiveChecklist, setShowGoLiveChecklist] = useState(false);
   const [showHardwareWatchdog, setShowHardwareWatchdog] = useState(false);
   const [showPartnerWebhooks, setShowPartnerWebhooks] = useState(false);
@@ -217,6 +222,55 @@ export default function SystemInfoDetails({
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     } catch { /* ignore */ }
+  }
+
+  async function handleDownloadDrSnapshot() {
+    if (drSnapshotBusy) return;
+    setDrSnapshotBusy(true);
+    setDrSnapshotNotice('');
+    try {
+      const targetVenue = info?.venue?.id || staff?.venue_id || '';
+      const qs = targetVenue
+        ? `?venue_id=${encodeURIComponent(String(targetVenue))}&download=1`
+        : '?download=1';
+      const res = await commanderFetch(`/api/commander/reports/dr-snapshot${qs}`);
+      if (!res.ok) {
+        setDrSnapshotNotice('Could Not Download DR Snapshot.');
+        return;
+      }
+      const payload = await res.text();
+      const blob = new Blob([payload], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `commander-dr-snapshot-venue-${targetVenue || 'venue'}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setDrSnapshotNotice('DR Snapshot Downloaded.');
+    } catch {
+      setDrSnapshotNotice('Could Not Download DR Snapshot.');
+    } finally {
+      setDrSnapshotBusy(false);
+    }
+  }
+
+  async function handleRefreshDeviceInventory() {
+    if (deviceInventoryBusy) return;
+    setDeviceInventoryBusy(true);
+    try {
+      const targetVenue = info?.venue?.id || staff?.venue_id || '';
+      const qs = targetVenue ? `?venue_id=${encodeURIComponent(String(targetVenue))}` : '';
+      const res = await commanderFetch(`/api/commander/system/device-inventory${qs}`);
+      const json = await res.json().catch(() => null);
+      const payload = apiData(json);
+      if (res.ok && json?.success && payload?.summary) {
+        setDeviceInventorySummary(payload.summary);
+      }
+    } catch { /* ignore */ } finally {
+      setDeviceInventoryBusy(false);
+    }
   }
 
   // Latest diagnostics snapshots synced from the lazy SystemDiagnosticsPanels bundle
@@ -435,7 +489,7 @@ export default function SystemInfoDetails({
           </p>
           {diagNotice && <p role="status" className="mt-1 text-xs font-semibold text-[#F2F7FF]">{diagNotice}</p>}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <SatinButton
             variant="primary"
             size="sm"
@@ -455,7 +509,53 @@ export default function SystemInfoDetails({
             <Download className="w-4 h-4" />
             Export JSON
           </SatinButton>
+          {isManagerOrOwner && (
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              disabled={drSnapshotBusy}
+              onClick={handleDownloadDrSnapshot}
+              data-testid="download-dr-snapshot-btn"
+              className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+            >
+              {drSnapshotBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              {drSnapshotBusy ? 'Building DR Snapshot...' : 'Download DR Snapshot'}
+            </SatinButton>
+          )}
         </div>
+        </div>
+        {drSnapshotNotice && (
+          <p role="status" className="mt-2 text-xs font-semibold text-[#F2F7FF]">
+            {drSnapshotNotice}
+          </p>
+        )}
+        <div
+          data-testid="active-device-inventory-row"
+          className="mt-3 pt-3 border-t border-[#1E3A5F] flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-3 text-[#BDD0E2]">
+            <span className="font-semibold text-[#F2F7FF]">Active Device Inventory</span>
+            {deviceInventorySummary ? (
+              <>
+                <span>Total: {deviceInventorySummary.total ?? 0}</span>
+                <span>Online: {deviceInventorySummary.online ?? 0}</span>
+                <span>Low Battery: {deviceInventorySummary.low_battery ?? 0}</span>
+                <span>Offline Printers: {deviceInventorySummary.offline_printers ?? 0}</span>
+              </>
+            ) : (
+              <span>Check Fleet Devices</span>
+            )}
+          </div>
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            disabled={deviceInventoryBusy}
+            onClick={handleRefreshDeviceInventory}
+            data-testid="refresh-device-inventory-btn"
+            className="min-h-[44px] px-3 text-xs font-semibold"
+          >
+            {deviceInventoryBusy ? 'Refreshing...' : 'Refresh Inventory'}
+          </SatinButton>
         </div>
       </CobaltSection>
 

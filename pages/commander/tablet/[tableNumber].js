@@ -2976,6 +2976,7 @@ export default function TabletDisplay() {
                         open={conciergeOpen}
                         onDismiss={() => setConciergeOpen(false)}
                         label="QR Table Concierge"
+                        className="z-[43] bg-black/80 p-5"
                         sheetClassName="w-full max-w-[580px] !p-0 max-h-[88vh] overflow-y-auto"
                     >
                         <TableConciergeQueuePanel

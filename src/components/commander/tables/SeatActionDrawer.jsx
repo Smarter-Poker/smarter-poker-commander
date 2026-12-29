@@ -768,13 +768,13 @@ export default function SeatActionDrawer({
   return (
     <SatinDialog
       id="tables-seat-action-drawer"
-      open={Boolean(open)}
+      open={open}
       onDismiss={onClose}
       label={`Table ${tableNum} Seat ${seatNumber} Actions`}
-      className="!items-end !p-3"
-      sheetClassName="w-full !max-w-[480px] !max-h-[86vh] overflow-y-auto !p-[18px]"
+      className="!items-end !justify-center !p-3 !z-[120]"
+      sheetClassName="!w-full !max-w-[480px] !max-h-[86vh] !overflow-y-auto !rounded-2xl !p-[18px]"
       style={{
-        fontFamily: 'Inter, sans-serif',
+        color: '#F2F7FF', fontFamily: 'Inter, sans-serif',
       }}
     >
         {/* Header */}

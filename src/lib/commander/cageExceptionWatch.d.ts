@@ -1,0 +1,22 @@
+export declare const BASELINE_DAYS: number;
+export declare const REFUND_AFTER_MINUTES: number;
+export declare const QUICK_VOID_MINUTES: number;
+export declare const SPIKE_MULTIPLIER: number;
+export declare const MIN_EVENTS_FOR_AMOUNT_FLAG: number;
+export declare const OWN_VOID_FLAG_AMOUNT: number;
+export declare const METRIC_FLOORS: Readonly<Record<string, any>>;
+export declare const METRICS: readonly string[];
+export declare const METRIC_NAMES: Readonly<Record<string, string>>;
+export declare const EVENT_CANCEL_VOID_REASON: string;
+export declare const REASON_ABOVE_BASELINE: string;
+export declare const REASON_OWN_VOID_OVER_LIMIT: string;
+
+export function isPrepaidCardSale(row: any): boolean;
+export function isEntryOrPromotionPayout(row: any): boolean;
+export function rowEvents(row: any, opts: { timeZone: string; rolloverHour: number }): any[];
+export function median(values: number[]): number;
+export function percentile(values: number[], p: number): number;
+export function judgeSpike(today: number, series: number[], floor: any): any;
+export function buildCageExceptionWatch(rows: any[], options?: Record<string, any>): any;
+export function resolveOwnVoidFlagAmount(raw: unknown): number;
+export function staffIdsInRows(rows: any[]): string[];
