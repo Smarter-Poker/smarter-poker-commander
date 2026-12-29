@@ -248,7 +248,10 @@ export default function LobbyDisplay() {
     };
   }, [fetchData, setNow]);
 
-  useVisibilityPolling(() => fetchData(), 30000);
+  useVisibilityPolling(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    fetchData();
+  }, 30000);
 
   useCommanderSync(venueId, () => fetchData(), {
     entities: ['tables', 'waitlist', 'games', 'tournaments', 'high_hands', 'promotions']

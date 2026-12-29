@@ -263,14 +263,15 @@ export default {
 export async function gateCashierRowOnExpiredId(supabase, {
   req, venueId, memberId, type, notes, amount, approvingStaff, recordedKey, paymentMethods, afterTheFact = false, maxNotesLength,
 } = /** @type {any} */ ({})) {
+  /** @type {any} */
   const stop = await checkExpiredIdStop(supabase, {
     venueId, memberId, type, notes, body: req?.body, approvingStaff, paymentMethods,
     recordedKey,
   });
   const flag = afterTheFact && !stop.ok && stop.code === ID_EXPIRED_STOP_CODE ? ID_EXPIRED_STOP_CODE : null;
   if (!stop.ok && !flag) return { refuse: { status: stop.status ?? 409, body: { success: false, code: stop.code ?? ID_EXPIRED_STOP_CODE, error: stop.message ?? 'Expired ID' } } };
-  if (stop.ok && stop.override && !(await recordExpiredIdOverride(stop.override, { venueId, amount, type, operationKey: recordedKey, route: 'cashier', req }))) {
+  if (stop.override && !(await recordExpiredIdOverride(stop.override, { venueId, amount, type, operationKey: recordedKey, route: 'cashier', req }))) {
     return { refuse: { status: OVERRIDE_NOT_RECORDED.status, body: { success: false, code: OVERRIDE_NOT_RECORDED.code, error: OVERRIDE_NOT_RECORDED.message } } };
   }
-  return { notes: stop.ok && stop.override ? withIdExpiredOverrideMarker(notes, maxNotesLength) : notes, flag };
+  return { notes: stop.override ? withIdExpiredOverrideMarker(notes, maxNotesLength) : notes, flag };
 }
