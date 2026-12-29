@@ -137,6 +137,23 @@ export default function TDPayouts() {
     const [escrowBusyId, setEscrowBusyId] = useState('');
     const [claimTxByEscrowId, setClaimTxByEscrowId] = useState({});
 
+    // Phase 7 (P7-06): Official Results Pack state
+    const [publishingResultsPack, setPublishingResultsPack] = useState(false);
+    const [resultsPack, setResultsPack] = useState(null);
+    const [copiedResultsTarget, setCopiedResultsTarget] = useState('');
+
+    // Phase 7 (P7-07): Dead-Stack / Color-Up Burn Tracker state
+    const [deadStackRecords, setDeadStackRecords] = useState([]);
+    const [deadStackTotal, setDeadStackTotal] = useState(0);
+    const [deadStackSubmitting, setDeadStackSubmitting] = useState(false);
+    const [deadStackForm, setDeadStackForm] = useState({
+        player_name: '',
+        table_number: '',
+        seat_number: '',
+        blinded_off_chips: '',
+        reason: 'absent_blind_out',
+    });
+
     const [toast, setToast] = useState(null);
     const [scannedPayoutEntryId, setScannedPayoutEntryId] = useState(null);
     useEffect(() => {
@@ -152,26 +169,33 @@ export default function TDPayouts() {
         const safeOpts = signal instanceof AbortSignal ? { signal } : {};
         try {
             const denomParam = denomination === null ? '' : `&denomination=${denomination}`;
-            const [payoutRes, tournamentRes, entriesRes, clockRes, escrowRes] = await Promise.all([
+            const [payoutRes, tournamentRes, entriesRes, clockRes, escrowRes, deadStacksRes] = await Promise.all([
                 commanderFetch(`/api/commander/tournaments/${tournamentId}/payout?mode=calculate${denomParam}`, safeOpts),
                 commanderFetch(`/api/commander/tournaments/${tournamentId}`, safeOpts).catch(() => null),
                 commanderFetch(`/api/commander/tournaments/${tournamentId}/entries`, safeOpts).catch(() => null),
                 commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, safeOpts).catch(() => null),
                 commanderFetch(`/api/tournaments/${encodeURIComponent(tournamentId)}/unclaimed-escrow`, safeOpts).catch(() => null),
+                commanderFetch(`/api/tournaments/${encodeURIComponent(tournamentId)}/dead-stacks`, safeOpts).catch(() => null),
             ]);
 
-            const [json, tJson, entriesJson, clockJson, escrowJson] = await Promise.all([
+            const [json, tJson, entriesJson, clockJson, escrowJson, deadStacksJson] = await Promise.all([
                 readJson(payoutRes),
                 tournamentRes ? readJson(tournamentRes) : Promise.resolve(null),
                 entriesRes ? readJson(entriesRes) : Promise.resolve(null),
                 clockRes ? readJson(clockRes) : Promise.resolve(null),
                 escrowRes ? readJson(escrowRes) : Promise.resolve(null),
+                deadStacksRes ? readJson(deadStacksRes) : Promise.resolve(null),
             ]);
 
             if (escrowJson && escrowRes?.ok && escrowJson?.success !== false) {
                 const eData = apiData(escrowJson);
                 setEscrowRecords(asArray(eData.records));
                 setEscrowSummary(asObject(eData.summary));
+            }
+            if (deadStacksJson && deadStacksRes?.ok && deadStacksJson?.success !== false) {
+                const dData = apiData(deadStacksJson);
+                setDeadStackRecords(asArray(dData.records));
+                setDeadStackTotal(Number(dData.total_dead_chips) || 0);
             }
 
             let loadedStatus = null;
@@ -446,6 +470,136 @@ export default function TDPayouts() {
             setClockToggleBusy(false);
         }
     }, [tournamentId, clockToggleBusy, isClockCurrentlyPaused, tournamentInfo?.venue_id, tournamentStatus]);
+
+    const handlePublishResultsPack = async () => {
+        if (!tournamentId || publishingResultsPack) return;
+        setPublishingResultsPack(true);
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/publish-results-pack`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({}),
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, 'Could Not Publish Official Results Pack.') });
+                return;
+            }
+            const payload = apiData(json);
+            setResultsPack(payload);
+            setToast({ type: 'success', text: 'Official Results Pack Published.' });
+            broadcastChange('tournaments');
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Publishing Official Results Pack.' });
+        } finally {
+            setPublishingResultsPack(false);
+        }
+    };
+
+    const handleDownloadHendonMobCsv = () => {
+        const rows = asArray(resultsPack?.hendon_mob_rows);
+        if (rows.length === 0) return;
+        const headers = ['Place', 'Player Name', 'Payout USD', 'Currency', 'Event Name', 'Event Date', 'Buy-In USD', 'Entries'];
+        const csvEscape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const lines = [
+            headers.join(','),
+            ...rows.map((r) => [
+                r.place,
+                r.player_name,
+                r.payout_usd,
+                r.currency || 'USD',
+                r.event_name,
+                r.event_date,
+                r.buyin_usd,
+                r.entries_count,
+            ].map(csvEscape).join(',')),
+        ];
+        const blob = new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `hendon-mob-results-${String(tournamentId || 'event').replace(/[^a-zA-Z0-9_-]/g, '')}.csv`;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+    };
+
+    const handleDownloadGpiJson = () => {
+        const rows = asArray(resultsPack?.gpi_rows);
+        if (rows.length === 0) return;
+        const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `gpi-results-${String(tournamentId || 'event').replace(/[^a-zA-Z0-9_-]/g, '')}.json`;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+    };
+
+    const handleCopyResultsTarget = async (targetKey, textValue) => {
+        try {
+            await navigator.clipboard.writeText(textValue);
+            setCopiedResultsTarget(targetKey);
+            setTimeout(() => setCopiedResultsTarget(''), 2000);
+            setToast({ type: 'success', text: 'Copied To Clipboard.' });
+        } catch {
+            setToast({ type: 'error', text: 'Clipboard Copy Not Available.' });
+        }
+    };
+
+    const handleRecordDeadStack = async (e) => {
+        e?.preventDefault?.();
+        if (!tournamentId || deadStackSubmitting) return;
+        const chips = parseInt(String(deadStackForm.blinded_off_chips || ''), 10);
+        const label = String(deadStackForm.player_name || '').trim() || (
+            deadStackForm.reason === 'color_up_rounding' ? 'Color-Up Burn' : 'Dead Stack'
+        );
+        if (!Number.isInteger(chips) || chips <= 0) {
+            setToast({ type: 'error', text: 'Enter A Positive Integer Chip Count For Dead Stack / Burn.' });
+            return;
+        }
+        setDeadStackSubmitting(true);
+        try {
+            const payload = {
+                player_name: label,
+                blinded_off_chips: chips,
+                reason: deadStackForm.reason || 'absent_blind_out',
+                ...(deadStackForm.table_number ? { table_number: parseInt(deadStackForm.table_number, 10) } : {}),
+                ...(deadStackForm.seat_number ? { seat_number: parseInt(deadStackForm.seat_number, 10) } : {}),
+            };
+            const res = await commanderFetch(`/api/tournaments/${encodeURIComponent(tournamentId)}/dead-stacks`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, 'Could Not Record Dead-Stack Chip Burn.') });
+                return;
+            }
+            const dData = apiData(json);
+            setDeadStackRecords(asArray(dData.records));
+            setDeadStackTotal(Number(dData.total_dead_chips) || 0);
+            setDeadStackForm({
+                player_name: '',
+                table_number: '',
+                seat_number: '',
+                blinded_off_chips: '',
+                reason: 'absent_blind_out',
+            });
+            setToast({ type: 'success', text: `Recorded ${chips.toLocaleString()} Dead-Stack / Color-Up Burn Chips.` });
+            broadcastChange('tournaments');
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Recording Dead Stack.' });
+        } finally {
+            setDeadStackSubmitting(false);
+        }
+    };
 
     const handleDownloadTournamentTaxPacket = async () => {
         if (!tournamentId || downloadingTaxPacket) return;
@@ -746,6 +900,7 @@ export default function TDPayouts() {
                             players={entries.filter((e) => ['active', 'seated', 'registered'].includes(String(e.status || '').toLowerCase()))}
                             remainingPrizes={asArray(calcData?.calculated_payouts).map((p) => Number(p?.amount) || 0)}
                             expectedTotalChips={Number(calcData?.total_chips_in_play || 0)}
+                            deadStackChips={deadStackTotal}
                             onCommitted={() => { fetchPayouts?.(); }}
                             className="min-h-[44px] px-3 py-2 rounded-xl text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 active:scale-95"
                         />
@@ -1232,6 +1387,225 @@ export default function TDPayouts() {
                                                 </SatinButton>
                                             </div>
                                         )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Phase 7 (P7-06): 1-Click Publish Official Results Pack */}
+                    <div
+                        data-testid="td-results-pack-panel"
+                        className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3"
+                    >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="min-w-0">
+                                <p className="text-sm font-bold text-[#F2F7FF]">Official Results Pack</p>
+                                <p className="text-xs text-[#BDD0E2]">
+                                    Publish Audited Hendon Mob CSV, GPI JSON, ITM/W-2G Totals &amp; Zero-PII Public Club Recap.
+                                </p>
+                            </div>
+                            <SatinButton
+                                variant="primary"
+                                type="button"
+                                data-testid="td-publish-results-pack-btn"
+                                disabled={publishingResultsPack}
+                                onClick={handlePublishResultsPack}
+                                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-[#F2F7FF] flex items-center gap-2 disabled:opacity-50"
+                            >
+                                {publishingResultsPack ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trophy className="w-4 h-4" />}
+                                Publish Results Pack
+                            </SatinButton>
+                        </div>
+
+                        {resultsPack && (
+                            <div className="space-y-3 pt-2 border-t border-[#445E77]/60">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                                    <div className="rounded-lg bg-[#040D18] border border-[#445E77]/60 p-2.5">
+                                        <span className="block text-[#BDD0E2]">Pack SHA-256</span>
+                                        <span data-testid="results-pack-hash" className="font-mono font-bold text-[#F2F7FF] break-all">
+                                            {String(resultsPack.pack_hash || '').slice(0, 16)}...
+                                        </span>
+                                    </div>
+                                    <div className="rounded-lg bg-[#040D18] border border-[#445E77]/60 p-2.5">
+                                        <span className="block text-[#BDD0E2]">ITM Finishers</span>
+                                        <span className="text-sm font-bold text-[#F2F7FF]">
+                                            {Number(resultsPack.itm_receipt_summary?.total_itm_count || 0)}
+                                        </span>
+                                        <span className="block text-[11px] text-[#BDD0E2]">
+                                            Paid {Number(resultsPack.itm_receipt_summary?.paid_count || 0)} · Unpaid {Number(resultsPack.itm_receipt_summary?.unpaid_count || 0)}
+                                        </span>
+                                    </div>
+                                    <div className="rounded-lg bg-[#040D18] border border-[#445E77]/60 p-2.5">
+                                        <span className="block text-[#BDD0E2]">W-2G Reportable</span>
+                                        <span className="text-sm font-bold text-[#F2F7FF]">
+                                            {Number(resultsPack.w2g_summary?.required_count || 0)}
+                                        </span>
+                                        <span className="block text-[11px] text-[#BDD0E2]">
+                                            Generated {Number(resultsPack.w2g_summary?.generated_count || 0)} · Pending {Number(resultsPack.w2g_summary?.pending_count || 0)}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div className="flex flex-wrap gap-2">
+                                    <SatinButton
+                                        variant="secondary"
+                                        type="button"
+                                        onClick={handleDownloadHendonMobCsv}
+                                        className="min-h-[44px] px-3 py-2 rounded-lg text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5"
+                                    >
+                                        <Download className="w-4 h-4" /> Download Hendon Mob CSV
+                                    </SatinButton>
+                                    <SatinButton
+                                        variant="secondary"
+                                        type="button"
+                                        onClick={handleDownloadGpiJson}
+                                        className="min-h-[44px] px-3 py-2 rounded-lg text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5"
+                                    >
+                                        <Download className="w-4 h-4" /> Download GPI JSON
+                                    </SatinButton>
+                                    <SatinButton
+                                        variant="secondary"
+                                        type="button"
+                                        onClick={() => handleCopyResultsTarget('gpi', JSON.stringify(asArray(resultsPack.gpi_rows), null, 2))}
+                                        className="min-h-[44px] px-3 py-2 rounded-lg text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5"
+                                    >
+                                        {copiedResultsTarget === 'gpi' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                                        Copy GPI JSON
+                                    </SatinButton>
+                                    <SatinButton
+                                        variant="secondary"
+                                        type="button"
+                                        onClick={() => handleCopyResultsTarget('recap', JSON.stringify(asObject(resultsPack.public_club_recap), null, 2))}
+                                        className="min-h-[44px] px-3 py-2 rounded-lg text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5"
+                                    >
+                                        {copiedResultsTarget === 'recap' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                                        Copy Zero-PII Club Recap
+                                    </SatinButton>
+                                </div>
+
+                                {asArray(resultsPack.public_club_recap?.finishers).length > 0 && (
+                                    <div className="rounded-lg bg-[#040D18] border border-[#445E77]/60 p-3 space-y-1">
+                                        <p className="text-xs font-bold text-[#F2F7FF]">
+                                            Zero-PII Club Recap ({asArray(resultsPack.public_club_recap?.finishers).length} Finishers)
+                                        </p>
+                                        <div className="max-h-36 overflow-y-auto divide-y divide-[#445E77]/40 text-xs">
+                                            {asArray(resultsPack.public_club_recap?.finishers).map((f) => (
+                                                <div key={`${f.place}-${f.display_name}`} className="py-1 flex items-center justify-between text-[#BDD0E2]">
+                                                    <span>#{f.place} · {f.display_name}</span>
+                                                    <span className="font-bold text-[#F2F7FF]">{formatMoney(f.payout_usd)}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Phase 7 (P7-07): Dead-Stack / Color-Up Burn Tracker */}
+                    <div
+                        data-testid="td-dead-stacks-panel"
+                        className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3"
+                    >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0">
+                                <p className="text-sm font-bold text-[#F2F7FF]">Dead-Stack &amp; Color-Up Burn Tracker</p>
+                                <p className="text-xs text-[#BDD0E2]">
+                                    Audited Dead Chips Automatically Deduct From Expected Chips In Play For ICM Chop Reconciliation.
+                                </p>
+                            </div>
+                            <span
+                                data-testid="dead-stacks-total-badge"
+                                className="px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF]"
+                            >
+                                Dead Chips: {deadStackTotal.toLocaleString()}
+                            </span>
+                        </div>
+
+                        <form onSubmit={handleRecordDeadStack} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <input
+                                type="text"
+                                aria-label="Dead Stack Player Or Label"
+                                placeholder="Player Name Or Burn Label"
+                                value={deadStackForm.player_name}
+                                onChange={(e) => setDeadStackForm((prev) => ({ ...prev, player_name: e.target.value }))}
+                                className="min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] px-3 py-2 text-xs text-[#F2F7FF]"
+                            />
+                            <input
+                                type="number"
+                                min="1"
+                                step="1"
+                                aria-label="Dead Stack Chips"
+                                placeholder="Chips Removed (e.g. 15000)"
+                                value={deadStackForm.blinded_off_chips}
+                                onChange={(e) => setDeadStackForm((prev) => ({ ...prev, blinded_off_chips: e.target.value }))}
+                                className="min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] px-3 py-2 text-xs text-[#F2F7FF]"
+                            />
+                            <div className="grid grid-cols-2 gap-2">
+                                <input
+                                    type="number"
+                                    min="1"
+                                    max="999"
+                                    aria-label="Dead Stack Table Number"
+                                    placeholder="Table #"
+                                    value={deadStackForm.table_number}
+                                    onChange={(e) => setDeadStackForm((prev) => ({ ...prev, table_number: e.target.value }))}
+                                    className="min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] px-3 py-2 text-xs text-[#F2F7FF]"
+                                />
+                                <input
+                                    type="number"
+                                    min="1"
+                                    max="20"
+                                    aria-label="Dead Stack Seat Number"
+                                    placeholder="Seat #"
+                                    value={deadStackForm.seat_number}
+                                    onChange={(e) => setDeadStackForm((prev) => ({ ...prev, seat_number: e.target.value }))}
+                                    className="min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] px-3 py-2 text-xs text-[#F2F7FF]"
+                                />
+                            </div>
+                            <select
+                                aria-label="Dead Stack Removal Reason"
+                                value={deadStackForm.reason}
+                                onChange={(e) => setDeadStackForm((prev) => ({ ...prev, reason: e.target.value }))}
+                                className="min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] px-3 py-2 text-xs text-[#F2F7FF]"
+                            >
+                                <option value="absent_blind_out">Absent Blind-Out</option>
+                                <option value="late_reg_no_show">Late-Reg No-Show</option>
+                                <option value="disqualified_removal">Disqualified Removal</option>
+                                <option value="color_up_rounding">Color-Up Rounding Burn</option>
+                            </select>
+                            <div className="sm:col-span-2 flex justify-end">
+                                <SatinButton
+                                    variant="primary"
+                                    type="submit"
+                                    data-testid="log-dead-stack-btn"
+                                    disabled={deadStackSubmitting}
+                                    className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-[#F2F7FF] flex items-center gap-2 disabled:opacity-50"
+                                >
+                                    {deadStackSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                                    Log Dead Stack / Color-Up Burn
+                                </SatinButton>
+                            </div>
+                        </form>
+
+                        {deadStackRecords.length > 0 && (
+                            <div className="space-y-1.5 pt-2 border-t border-[#445E77]/60 max-h-40 overflow-y-auto">
+                                {deadStackRecords.map((rec) => (
+                                    <div
+                                        key={rec.id || `${rec.player_name}-${rec.created_at}`}
+                                        className="rounded-lg bg-[#040D18] border border-[#445E77]/50 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                                    >
+                                        <div className="min-w-0">
+                                            <span className="font-semibold text-[#F2F7FF]">{rec.player_name}</span>
+                                            <span className="text-[#BDD0E2] ml-2">
+                                                {rec.table_number ? `T${rec.table_number}` : ''}
+                                                {rec.seat_number ? ` S${rec.seat_number}` : ''} · {String(rec.reason || '').replace(/_/g, ' ')}
+                                            </span>
+                                        </div>
+                                        <span className="font-mono font-bold text-[#EF4444] flex-shrink-0">
+                                            -{Number(rec.blinded_off_chips || 0).toLocaleString()}
+                                        </span>
                                     </div>
                                 ))}
                             </div>

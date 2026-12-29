@@ -44,8 +44,9 @@ import {
 import { clearTabletOfflineQueue } from '../../../src/lib/commander/tabletOfflineQueue';
 import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard';
 import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabletLang } from '../../../src/components/commander/tablets/TabletStatusStrip';
-import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
+import { useIdlePrivacyClear } from '../../../src/lib/commander/useIdlePrivacyClear';
 
 const PlayerTableLeaguesDrawer = dynamic(
   () => import('../../../src/components/commander/player/PlayerTableLeaguesDrawer'),
@@ -251,6 +252,20 @@ function PlayerTable() {
   const [pinValue, setPinValue] = useState('');
   const [pinError, setPinError] = useState('');
   const [pinBusy, setPinBusy] = useState(false);
+
+  // 60-second idle privacy auto-clear for open player lookup / service / PIN panels
+  useIdlePrivacyClear({
+    enabled: Boolean(selectedPlayer || serviceModalOpen || leaguesDrawerOpen || pinModalOpen),
+    timeoutMs: 60000,
+    onIdleClear: () => {
+      setSelectedPlayer(null);
+      setServiceModalOpen(false);
+      setLeaguesDrawerOpen(false);
+      setPinModalOpen(false);
+      setPinValue('');
+      setPinError('');
+    },
+  });
 
   const isTexas = venueType === 'texas';
 
@@ -1647,10 +1662,13 @@ function PlayerTable() {
           ? (isPendingVerify ? '#FCA5A5' : '#1054AE')
           : (isTexas ? getTimeColor(t, pStatus) : '#1054AE');
         return (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-5"
-            onClick={() => setSelectedPlayer(null)}>
-            <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-sm w-full space-y-4"
-              onClick={e => e.stopPropagation()}>
+          <SatinDialog
+            id="player-seat-info"
+            open
+            onDismiss={() => setSelectedPlayer(null)}
+            label={`Seat ${selectedPlayer.seat_number} Player Information`}
+            sheetClassName="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-sm w-full space-y-4"
+          >
               <div className="text-center">
                 <div className="w-14 h-14 rounded-full mx-auto mb-2 flex items-center justify-center text-xl font-bold border-2"
                   style={{ background: `${color}20`, borderColor: color, color }}>
@@ -1696,38 +1714,38 @@ function PlayerTable() {
                     setSelectedPlayer(null);
                     setServiceModalOpen(true);
                   }}
-                  className="py-3 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-1.5"
+                  className="min-h-[44px] px-3 py-3 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-1.5"
                 >
                   <UtensilsCrossed className="w-4 h-4" /> {copy.orderService}
                 </SatinButton>
                 <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setSelectedPlayer(null)}
-                  className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold"
+                  className="min-h-[44px] px-3 py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold"
                 >
                   {copy.close}
                 </SatinButton>
               </div>
-            </div>
-          </div>
+          </SatinDialog>
         );
       })()}
 
       {/* Table-Side Service & Runner Order Quick Drawer */}
       {serviceModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-5"
-          onClick={() => setServiceModalOpen(false)}>
-          <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-t-2xl sm:rounded-2xl p-6 max-w-md w-full space-y-4 max-h-[90vh] overflow-y-auto"
-            onClick={e => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Table-Side Service And Runner Order">
+        <SatinDialog
+          id="player-table-service-order"
+          open
+          onDismiss={() => setServiceModalOpen(false)}
+          label="Table-Side Service And Runner Order"
+          className="items-end sm:items-center justify-center p-0 sm:p-5"
+          sheetClassName="bg-[#0A1829] border-2 border-[#445E77] rounded-t-2xl sm:rounded-2xl p-6 max-w-md w-full space-y-4 max-h-[90vh] overflow-y-auto"
+        >
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-bold text-white">Table-Side Service &amp; Runner Order</h3>
                 <p className="text-xs text-[#9FB3C8]">Table {tableNumber} Quick Request</p>
               </div>
-              <SatinButton variant="secondary" type="button" onClick={() => setServiceModalOpen(false)} aria-label="Close" className="p-2 rounded-lg text-[#BDD0E2]">
+              <SatinButton variant="secondary" type="button" onClick={() => setServiceModalOpen(false)} aria-label="Close" className="min-h-[44px] px-2.5 py-2 rounded-lg text-[#BDD0E2]">
                 <X className="w-5 h-5" />
               </SatinButton>
             </div>
@@ -1743,7 +1761,7 @@ function PlayerTable() {
                   key={key}
                   type="button"
                   onClick={() => setServiceType(key)}
-                  className={`py-3.5 px-3 rounded-xl border-2 flex flex-col items-center gap-1.5 text-xs font-bold text-center ${serviceType === key
+                  className={`min-h-[44px] py-3.5 px-3 rounded-xl border-2 flex flex-col items-center gap-1.5 text-xs font-bold text-center ${serviceType === key
                     ? 'border-[#1054AE] text-white'
                     : 'border-[#445E77] text-[#BDD0E2]'
                     }`}
@@ -1763,7 +1781,7 @@ function PlayerTable() {
                     type="button"
                     disabled={Boolean(lockedPlaqueSeat) && String(lockedPlaqueSeat) !== s}
                     onClick={() => { if (!lockedPlaqueSeat) setServiceSeat(serviceSeat === s ? '' : s); }}
-                    className={`px-1.5 py-2 rounded-lg text-sm font-bold border ${serviceSeat === s
+                    className={`min-h-[44px] px-1.5 py-2 rounded-lg text-sm font-bold border ${serviceSeat === s
                       ? 'border-[#1054AE] text-white'
                       : 'border-[#445E77] text-[#BDD0E2]'
                       }`}
@@ -1780,7 +1798,7 @@ function PlayerTable() {
               role="switch"
               aria-checked={payWithComps}
               onClick={() => setPayWithComps(prev => !prev)}
-              className={`w-full px-4 py-3 rounded-xl border flex items-center justify-between text-left ${
+              className={`min-h-[44px] w-full px-4 py-3 rounded-xl border flex items-center justify-between text-left ${
                 payWithComps
                   ? 'border-[#1054AE] text-white'
                   : 'border-[#445E77] text-[#BDD0E2]'
@@ -1804,6 +1822,7 @@ function PlayerTable() {
               <label className="text-xs font-semibold text-[#BDD0E2] block mb-1">Quick Note (Optional)</label>
               <input
                 type="text"
+                aria-label="Service Request Quick Note"
                 value={serviceNotes}
                 onChange={e => setServiceNotes(e.target.value)}
                 placeholder="Water, Coffee, Chip Amount, Or Seat Preference..."
@@ -1815,21 +1834,27 @@ function PlayerTable() {
               type="button"
               onClick={submitServiceRequest}
               disabled={serviceSending}
-              className="w-full py-3.5 rounded-xl text-white text-base font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+              className="min-h-[44px] w-full px-4 py-3.5 rounded-xl text-white text-base font-bold flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {serviceSending ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
               {copy.sendRequest}
             </SatinButton>
-          </div>
-        </div>
+        </SatinDialog>
       )}
 
       {/* PIN-Gated Dealer Mode Switch / In-Place Pair Modal (zIndex 70: above revoked overlay zIndex 55) */}
       {pinModalOpen && (
-        <div role="dialog" aria-modal="true" data-testid="player-pin-modal" style={{ zIndex: 70 }} className="fixed inset-0 z-[70] bg-black/85 flex items-center justify-center p-5"
-          onClick={() => setPinModalOpen(false)}>
-          <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4"
-            onClick={e => e.stopPropagation()}>
+        <SatinDialog
+          id="player-pin-modal"
+          open
+          focusSheet
+          onDismiss={() => setPinModalOpen(false)}
+          label={pinPurpose === 'pair' ? 'Pair This Tablet' : 'Switch To Dealer Mode'}
+          className="z-[70] bg-black/85 flex items-center justify-center p-5"
+          sheetClassName="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4"
+          style={{ zIndex: 70 }}
+        >
+          <div data-testid="player-pin-modal" className="space-y-4">
             <div className="text-center">
               <Lock className="w-8 h-8 text-[#F2F7FF] mx-auto mb-2" />
               <h3 className="text-lg font-bold text-white">
@@ -1856,7 +1881,7 @@ function PlayerTable() {
                   key={d}
                   type="button"
                   onClick={() => { if (pinValue.length < STAFF_PIN_ENTRY_MAX) { setPinValue(v => v + d); setPinError(''); } }}
-                  className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
+                  className="min-h-[44px] px-3 py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
                 >
                   {d}
                 </SatinButton>
@@ -1864,14 +1889,14 @@ function PlayerTable() {
               <SatinButton variant="danger"
                 type="button"
                 onClick={() => { setPinValue(''); setPinError(''); }}
-                className="py-3 rounded-xl border border-[#445E77] text-[#EF4444] text-xs font-bold"
+                className="min-h-[44px] px-2 py-3 rounded-xl border border-[#445E77] text-[#EF4444] text-xs font-bold"
               >
                 Clear
               </SatinButton>
               <SatinButton variant="secondary"
                 type="button"
                 onClick={() => { if (pinValue.length < STAFF_PIN_ENTRY_MAX) { setPinValue(v => v + '0'); setPinError(''); } }}
-                className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
+                className="min-h-[44px] px-3 py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
               >
                 0
               </SatinButton>
@@ -1879,7 +1904,7 @@ function PlayerTable() {
                 type="button"
                 aria-label="Backspace"
                 onClick={() => { setPinValue(v => v.slice(0, -1)); setPinError(''); }}
-                className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] flex items-center justify-center"
+                className="min-h-[44px] px-3 py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] flex items-center justify-center"
               >
                 <Delete className="w-5 h-5" />
               </SatinButton>
@@ -1889,7 +1914,7 @@ function PlayerTable() {
               <SatinButton variant="secondary"
                 type="button"
                 onClick={() => setPinModalOpen(false)}
-                className="flex-1 py-3 rounded-xl text-[#BDD0E2] text-sm font-semibold"
+                className="min-h-[44px] flex-1 px-3 py-3 rounded-xl text-[#BDD0E2] text-sm font-semibold"
               >
                 Cancel
               </SatinButton>
@@ -1897,14 +1922,14 @@ function PlayerTable() {
                 type="button"
                 onClick={handleVerifyDealerPin}
                 disabled={pinBusy || pinValue.length !== STAFF_PIN_ENTRY_MAX}
-                className="flex-1 py-3 rounded-xl text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5"
+                className="min-h-[44px] flex-1 px-3 py-3 rounded-xl text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
                 {pinBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                 Unlock
               </SatinButton>
             </div>
           </div>
-        </div>
+        </SatinDialog>
       )}
 
       {!remoteRevoked && leaguesDrawerOpen && (

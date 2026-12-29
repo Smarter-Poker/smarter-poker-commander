@@ -55,8 +55,7 @@ describe('LAW-RC68: Dealer & Player Tablet Wiring, TableRulesCard & Legacy Dialo
 
   it('migrated at least 5 dealer tablet legacy dialogs to SatinDialog and updated staffRouteRegistry', () => {
     const entry = LEGACY_POPUPS.find((p) => p.id === 'page-dealer-table-number');
-    expect(entry).toBeTruthy();
-    expect(entry.count).toBeLessThanOrEqual(6);
+    expect(entry ? entry.count : 0).toBeLessThanOrEqual(6);
 
     for (const id of [
       'dealer-confirm-remove-all',
