@@ -299,6 +299,13 @@ export function SettingsAlertsSection({
               </div>
             </section>
 
+            {canManageSettings && PartnerWebhooksPanel && (
+              <PartnerWebhooksPanel venueId={venueId} disabled={controlsDisabled} />
+            )}
+
+            {canManageSettings && EmergencyKillSwitchPanel && (
+              <EmergencyKillSwitchPanel venueId={venueId} disabled={controlsDisabled} />
+            )}
 
     </>
   );
@@ -729,6 +736,8 @@ export function SettingsFloorSection({
 
 export function SettingsSecuritySection({
   IdSecuritySettingsPanel,
+  PartnerWebhooksPanel,
+  EmergencyKillSwitchPanel,
   SettingNumber,
   SettingToggle,
   StaffTwoFactorPanel,
@@ -919,6 +928,13 @@ export function SettingsSecuritySection({
               </div>
             </section>
 
+            {canManageSettings && PartnerWebhooksPanel && (
+              <PartnerWebhooksPanel venueId={venueId} disabled={controlsDisabled} />
+            )}
+
+            {canManageSettings && EmergencyKillSwitchPanel && (
+              <EmergencyKillSwitchPanel venueId={venueId} disabled={controlsDisabled} />
+            )}
 
     </>
   );

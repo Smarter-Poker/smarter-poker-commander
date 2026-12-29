@@ -33,6 +33,7 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { isEarnedRewardPlan } from '../../../src/lib/commander/venueRewards';
 import { logAction } from '../../../src/lib/commander/audit';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
+import { dispatchPartnerWebhook } from '../../../src/lib/commander/partnerWebhookDispatch';
 import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
 import { buildMemberDigitalPassUrl } from '../../../src/lib/commander/memberPassToken';
 import { enforcedIdSecurity, clubWaiver } from '../../../src/lib/commander/clubWaiver';
@@ -1524,6 +1525,20 @@ export default async function handler(req, res) {
         } : {}),
       }),
     } : null;
+
+    if (!replayed && createdMember?.id) {
+      await dispatchPartnerWebhook(sb, {
+        venueId: Number(venueId),
+        eventType: 'member.enrolled',
+        payload: {
+          member_id: createdMember.id,
+          member_number: createdMember.member_number || null,
+          plan_name: payload.plan_name || plan.name || plan.tier || null,
+          expires_at: payload.expires_at || createdMember.membership_expires || null,
+          amount_due: amountDue,
+        },
+      });
+    }
 
     return res.status(replayed ? 200 : 201).json({
       success: true,

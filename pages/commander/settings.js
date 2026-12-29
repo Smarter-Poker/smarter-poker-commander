@@ -113,6 +113,14 @@ const AnnouncerClockSettingsPanel = dynamic(
   () => import('../../src/components/commander/settings/AnnouncerClockSettingsPanel'),
   { ssr: false }
 );
+const PartnerWebhooksPanel = dynamic(
+  () => import('../../src/components/commander/settings/PartnerWebhooksPanel'),
+  { ssr: false }
+);
+const EmergencyKillSwitchPanel = dynamic(
+  () => import('../../src/components/commander/settings/EmergencyKillSwitchPanel'),
+  { ssr: false }
+);
 
 const DEFAULT_THEME_CONFIG = {
   default_theme: 'dark',
@@ -1240,6 +1248,8 @@ export default function CommanderSettingsPage() {
     FLOOR_ROLE_COLUMNS,
     IdSecuritySettingsPanel,
     MemberCardStickerPanel,
+    PartnerWebhooksPanel,
+    EmergencyKillSwitchPanel,
     ScheduledReportsPanel,
     SettingNumber,
     SettingToggle,
