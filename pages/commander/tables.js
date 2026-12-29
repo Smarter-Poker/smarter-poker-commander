@@ -24,11 +24,13 @@ import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { tableDisplayName } from '../../src/lib/commander/tableLabel';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { fallbackPlayerAvatar, resolvePlayerAvatar } from '../../src/lib/commander/playerAvatar';
 
 const SeatActionDrawer = dynamic(() => import('../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });
 const AddTableModal = dynamic(() => import('../../src/components/commander/tables/AddTableModal'), { ssr: false });
 const BatchProvisionTablesModal = dynamic(() => import('../../src/components/commander/tables/BatchProvisionTablesModal'), { ssr: false });
+const PrivateTableBookingModal = dynamic(() => import('../../src/components/commander/tables/PrivateTableBookingModal'), { ssr: false });
 const BulkTimeCreditModal = dynamic(() => import('../../src/components/commander/tables/BulkTimeCreditModal'), { ssr: false });
 const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
 // Hosts TableMaintenanceModal, TableHistoryPanel, TableRuleTagsDrawer, LoadError, filters, idle grid & online reconcile banner.
@@ -126,6 +128,7 @@ export default function CommanderTablesPage() {
   const [seatDrawer, setSeatDrawer] = useState(null); // { tableId, seatNumber }
   const [showAddModal, setShowAddModal] = useState(false);
   const [showBatchProvisionModal, setShowBatchProvisionModal] = useState(false);
+  const [showPrivateBookingModal, setShowPrivateBookingModal] = useState(false);
   const [showBulkCreditModal, setShowBulkCreditModal] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [showBalanceAdvisor, setShowBalanceAdvisor] = useState(false);
@@ -159,6 +162,7 @@ export default function CommanderTablesPage() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') {
         if (pitToolsOpen) { setPitToolsOpen(false); return; }
+        if (showPrivateBookingModal) { setShowPrivateBookingModal(false); return; }
         if (maintenanceTable) { setMaintenanceTable(null); return; }
         if (historyTable) { setHistoryTable(null); return; }
         if (showBulkCreditModal) { setShowBulkCreditModal(false); return; }
@@ -168,7 +172,7 @@ export default function CommanderTablesPage() {
       }
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      if (showAddModal || showBulkCreditModal || seatDrawer || maintenanceTable || historyTable) return;
+      if (showAddModal || showPrivateBookingModal || showBulkCreditModal || seatDrawer || maintenanceTable || historyTable) return;
       if (typeof window !== 'undefined' && Date.now() <= Number(window.__commanderWedgeBurstUntil || 0)) return;
       if (e.key === '/') {
         e.preventDefault();
@@ -182,7 +186,7 @@ export default function CommanderTablesPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pitToolsOpen, showAddModal, showBulkCreditModal, seatDrawer, maintenanceTable, historyTable]);
+  }, [pitToolsOpen, showAddModal, showPrivateBookingModal, showBulkCreditModal, seatDrawer, maintenanceTable, historyTable]);
 
   useEffect(() => {
     if (!pitToolsOpen) return undefined;
@@ -338,13 +342,13 @@ export default function CommanderTablesPage() {
     const reader = createFloorRefresh(readTables);
     tableRefresh.current = reader;
     fetchTables();
-    const interval = setInterval(fetchTables, 30000);
     return () => {
       tableRefresh.current = null;
       reader.stop();
-      clearInterval(interval);
     };
   }, [venueId, readTables, fetchTables]);
+
+  useVisibilityPolling(fetchTables, 30000, { enabled: Boolean(venueId) });
 
   useCommanderSync(venueId, fetchTables, { entities: ['tables', 'games', 'dealers', 'floor_calls'] });
   useDealerRotationSignal(venueId, fetchTables);
@@ -699,6 +703,14 @@ export default function CommanderTablesPage() {
                 className="min-h-[44px] px-3.5 text-xs font-semibold"
               >
                 BB-Fair Table-Break Solver
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                data-testid="open-private-table-booking-btn"
+                onClick={() => setShowPrivateBookingModal(true)}
+                className="min-h-[44px] px-3.5 text-xs font-semibold"
+              >
+                Private Bookings
               </SatinButton>
               <SatinButton
                 variant="secondary"
@@ -1173,6 +1185,21 @@ export default function CommanderTablesPage() {
             requestConfirm={requestConfirm}
             onClose={() => setShowAddModal(false)}
             onSubmit={handleAddTables}
+            onToast={(t) => setToast(t)}
+            onBookingChange={() => {
+              fetchTables();
+              broadcastChange('tables');
+            }}
+          />
+        )}
+
+        {showPrivateBookingModal && (
+          <PrivateTableBookingModal
+            venueId={venueId}
+            tables={tables}
+            selectedTable={selectedTable}
+            requestConfirm={requestConfirm}
+            onClose={() => setShowPrivateBookingModal(false)}
             onToast={(t) => setToast(t)}
             onBookingChange={() => {
               fetchTables();

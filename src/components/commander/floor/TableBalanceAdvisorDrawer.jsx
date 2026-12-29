@@ -1,45 +1,77 @@
 /**
  * Cash Must-Move & Tournament Table Balance Advisor Drawer
- * Lazy-loaded inside /commander/floor via next/dynamic({ ssr: false }).
+ * Lazy-loaded inside /commander/floor, /commander/must-move, and /commander/td/[tournamentId]/tables via next/dynamic({ ssr: false }).
  */
 import { useState, useEffect, useCallback } from 'react';
 import { Scale, ArrowRight, RefreshCw, CheckCircle2, X, Loader2 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { SatinButton } from '../shared/Satin';
 
-export default function TableBalanceAdvisorDrawer({ venueId, onClose } = {}) {
+export default function TableBalanceAdvisorDrawer({
+  venueId,
+  mode = 'cash',
+  tournamentId = null,
+  onClose,
+} = {}) {
+  const normalizedMode = String(mode || 'cash').trim().toLowerCase() === 'tournament' ? 'tournament' : 'cash';
   const [plan, setPlan] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const loadPlan = useCallback(async () => {
+  const loadPlan = useCallback(async (signal) => {
+    if (normalizedMode === 'tournament' && !tournamentId) {
+      setPlan(null);
+      setError('');
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setError('');
     try {
-      const qs = venueId ? `?mode=cash&venue_id=${encodeURIComponent(venueId)}` : '?mode=cash';
-      const res = await commanderFetch(`/api/commander/tables/balance-advisor${qs}`);
+      const qs = normalizedMode === 'tournament'
+        ? `?mode=tournament&tournament_id=${encodeURIComponent(String(tournamentId))}${venueId ? `&venue_id=${encodeURIComponent(String(venueId))}` : ''}`
+        : (venueId ? `?mode=cash&venue_id=${encodeURIComponent(String(venueId))}` : '?mode=cash');
+      const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+      const res = await commanderFetch(`/api/commander/tables/balance-advisor${qs}`, fetchOpts);
       const json = await res.json().catch(() => ({}));
+      if (signal?.aborted) return;
       if (res.ok && json?.success) {
         setPlan(apiData(json));
       } else {
         setError(json?.error?.message || 'Could Not Load Balance Recommendations');
       }
-    } catch {
-      setError('Connection Error Loading Balance Advisor');
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setError('Connection Error Loading Balance Advisor');
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
-  }, [venueId]);
+  }, [normalizedMode, tournamentId, venueId]);
 
   useEffect(() => {
-    loadPlan();
+    const controller = new AbortController();
+    loadPlan(controller.signal);
+    return () => controller.abort();
   }, [loadPlan]);
 
   const recommendations = asArray(plan?.recommendations);
   const summaries = asArray(plan?.table_summaries);
+  const headingText = normalizedMode === 'tournament'
+    ? 'Tournament Table Balance & Break Advisor'
+    : 'Table Balance & Must-Move Advisor';
+  const subtitleText = normalizedMode === 'tournament'
+    ? 'TDA Seat-Spread & Table-Break Move Recommendations'
+    : 'Live Cash Floor Seat Spread & Feeder-To-Main Move Recommendations';
 
   return (
     <section
+      data-testid="table-balance-advisor-drawer"
+      data-mode={normalizedMode}
       style={{
         background: '#0A1829',
         border: '1px solid #2A4560',
@@ -47,63 +79,62 @@ export default function TableBalanceAdvisorDrawer({ venueId, onClose } = {}) {
         padding: 14,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Scale size={18} color="#F2F7FF" />
           <div>
             <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>
-              Table Balance &amp; Must-Move Advisor
+              {headingText}
             </h3>
             <p style={{ margin: 0, fontSize: 11, color: '#9FB3C8' }}>
-              Live Cash Floor Seat Spread &amp; Feeder-To-Main Move Recommendations
+              {subtitleText}
             </p>
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button
+          <SatinButton
             type="button"
-            onClick={loadPlan}
-            disabled={loading}
+            variant="secondary"
+            size="sm"
+            data-testid="table-balance-advisor-refresh"
+            onClick={() => loadPlan()}
+            disabled={loading || (normalizedMode === 'tournament' && !tournamentId)}
             style={{
-              background: '#132A42',
-              border: '1px solid #2A4560',
-              borderRadius: 8,
-              color: '#F2F7FF',
-              padding: '6px 10px',
+              minHeight: 44,
+              padding: '0 12px',
               fontSize: 12,
               fontWeight: 600,
-              cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 4,
+              gap: 6,
             }}
           >
-            {loading ? <Loader2 size={13} /> : <RefreshCw size={13} />} Refresh
-          </button>
+            {loading ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Refresh
+          </SatinButton>
           {onClose && (
-            <button
+            <SatinButton
               type="button"
+              variant="secondary"
+              size="sm"
               onClick={onClose}
               aria-label="Close Balance Advisor"
               style={{
-                background: '#132A42',
-                border: '1px solid #2A4560',
-                borderRadius: 8,
-                color: '#BDD0E2',
-                padding: 6,
-                cursor: 'pointer',
+                minHeight: 44,
+                minWidth: 44,
+                padding: '0 12px',
                 display: 'inline-flex',
                 alignItems: 'center',
+                justifyContent: 'center',
               }}
             >
               <X size={14} />
-            </button>
+            </SatinButton>
           )}
         </div>
       </div>
 
       {error && (
-        <div style={{ padding: '8px 10px', borderRadius: 8, background: '#2A0A0A', color: '#EF4444', fontSize: 12, marginBottom: 10 }}>
+        <div role="alert" style={{ padding: '8px 10px', borderRadius: 8, background: '#2A0A0A', color: '#EF4444', fontSize: 12, marginBottom: 10 }}>
           {error}
         </div>
       )}
@@ -145,7 +176,7 @@ export default function TableBalanceAdvisorDrawer({ venueId, onClose } = {}) {
                 </div>
               </div>
               <span style={{ fontSize: 11, fontWeight: 700, color: '#F2F7FF', background: '#132A42', padding: '4px 8px', borderRadius: 999 }}>
-                {rec.type === 'cash_must_move' ? 'Must-Move' : 'Balance'}
+                {rec.type === 'cash_must_move' ? 'Must-Move' : rec.type === 'tournament_balance' ? 'TDA Balance' : 'Balance'}
               </span>
             </div>
           ))}
