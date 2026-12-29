@@ -34,7 +34,7 @@ const SCRIPT = path.resolve(HERE, '../scripts/vercel-should-build.sh');
  * `git diff HEAD~1 HEAD` resolves exactly as it does on Vercel.
  * @returns 0 when the build is SKIPPED, 1 when it PROCEEDS.
  */
-function runGate({ env = {}, changedFile = 'pages/index.js', earlierAppChange = false, missingGit = false, symlink = false } = {}) {
+function runGate({ env = {}, changedFile = 'pages/index.js', earlierAppChange = false, missingGit = false, symlink = false, probe } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'should-build-'));
   const git = (...args) =>
     execFileSync('git', args, { cwd: dir, stdio: 'pipe', env: { ...cleanEnv, GIT_CONFIG_GLOBAL: '/dev/null' } });
@@ -58,6 +58,32 @@ function runGate({ env = {}, changedFile = 'pages/index.js', earlierAppChange = 
     else writeFileSync(target, 'change');
     git('add', '-A');
     git('commit', '-qm', 'change');
+
+    if (probe) {
+      const head = git('rev-parse', 'HEAD').toString().trim();
+      let baseline = previous;
+      if (probe.exact) baseline = head;
+      if (probe.unrelated) baseline = git('commit-tree', 'HEAD^{tree}', '-m', 'unrelated root').toString().trim();
+      if (probe.newer) baseline = git('commit-tree', 'HEAD^{tree}', '-p', head, '-m', 'successor').toString().trim();
+      const health = { service: 'smarter-poker-commander', environment: 'production',
+        status: 'ok', version: baseline.slice(0, 8), ...probe.health };
+      // Exercise the real wait and Vercel classifier. Stop at the first sleep.
+      try {
+        execFileSync('bash', ['-c', `
+          curl() { echo "$FIXTURE_HEALTH"; }
+          sleep() { exit 42; }
+          source "$1"
+        `, 'probe', path.resolve(HERE, '../.github/scripts/wait-for-commander-production.sh')], {
+          cwd: dir, stdio: 'pipe', timeout: 4000,
+          env: { ...cleanEnv, GIT_CONFIG_GLOBAL: '/dev/null', GITHUB_SHA: probe.stale ? previous : head,
+            FIXTURE_HEALTH: JSON.stringify(health) },
+        });
+        return 'ready';
+      } catch (err) {
+        if (err.status !== 42) throw err;
+        return 'wait';
+      }
+    }
 
     if (missingGit) rmSync(path.join(dir, '.git'), { recursive: true });
     try {
@@ -214,4 +240,19 @@ test('reviewed regular Node-only tools skip a production rebuild, including the 
   }
   for (const file of ['scripts/ci/unknown-tool.mjs','vendor/commander-shared/src/lib/runtime.mjs','next.config.js','pages/index.js'])
     assert.equal(runGate({env:PRODUCTION,changedFile:file}),1,file);
+});
+
+
+test('production probes can skip the wait only for proven healthy, runtime-equivalent ancestry', () => {
+  const run = (probe = {}, options = {}) => runGate({ changedFile: 'tests/e2e/player-pages.spec.ts', probe, ...options });
+  assert.equal(run(), 'ready');
+  assert.equal(run({ exact: true }), 'ready');
+  assert.equal(run({ newer: true }), 'ready');
+  assert.equal(run({}, { earlierAppChange: true }), 'wait');
+  assert.equal(run({}, { changedFile: 'pages/index.js' }), 'wait');
+  assert.equal(run({ unrelated: true }), 'wait');
+  assert.equal(run({ stale: true }), 'wait');
+  for (const health of [{ status: 'degraded' }, { environment: 'preview' }, { service: 'other' }, { version: 'HEAD' }]) {
+    assert.equal(run({ health }), 'wait');
+  }
 });

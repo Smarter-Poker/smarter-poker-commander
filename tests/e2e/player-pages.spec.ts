@@ -206,6 +206,10 @@ test.describe('signed-in World Hub player pages', () => {
     const routes = hubCommanderRoutes();
     expect(routes.length, `only ${routes.length} player pages found in ${PAGES_DIR}`).toBeGreaterThanOrEqual(MIN_ROUTES);
 
+    // The 30-minute budget covers the entire census. A stalled document or
+    // screenshot must fail on its own deadline, including the initial visit.
+    page.setDefaultNavigationTimeout(30_000);
+    page.setDefaultTimeout(20_000);
     if (SIGNED_OUT) await page.goto(`${HUB}/api/health`);
     else await seedPlatformSession(page, HUB, await passwordGrant());
     const ids: Ids = SIGNED_OUT ? {} : await resolveIds(page);
@@ -240,12 +244,20 @@ test.describe('signed-in World Hub player pages', () => {
       }
       const nonPage = NON_PAGES.has(route);
 
+      let width = 0;
+      let started = Date.now();
+      let phase = 'viewport';
       await test.step(sentinelKinds.length ? `${path} [sentinel:${sentinelKinds.join(',')}]` : path, async () => {
         for (const vp of VIEWPORTS) {
+          width = vp.width;
+          started = Date.now();
+          phase = 'viewport';
           await page.setViewportSize({ width: vp.width, height: vp.height });
           errors = []; writes = [];
           const where = `${path} @${vp.width}px`;
+          phase = 'navigation';
           await page.goto(`${HUB}${path}`, { waitUntil: 'domcontentloaded' });
+          phase = 'assertions';
           await expect.soft(page.locator('.approved-global-header'), `${where}: exactly one global header`).toHaveCount(1, { timeout: 20_000 });
           const header = page.locator('header.cmd-header-full, header.cmd-header-bar');
           const help = page.locator('.sd-header-help');
@@ -265,9 +277,14 @@ test.describe('signed-in World Hub player pages', () => {
           }
           expect.soft(errors, `${where}: uncaught page errors`).toEqual([]);
           expect.soft(writes, `${where}: page wrote on load`).toEqual([]);
+          phase = 'screenshot';
           await page.screenshot({ path: fileFor(path, vp.name), fullPage: true });
         }
         visited += 1;
+      }).catch((error) => {
+        // Keep the workflow annotation free of account-specific URLs and IDs.
+        console.log(`[player-pages] FAILURES (1): ${route} @${width}px ${phase} failed after ${Date.now() - started}ms in viewport (${visited}/${routes.length} routes complete)`);
+        throw error;
       });
     }
 
