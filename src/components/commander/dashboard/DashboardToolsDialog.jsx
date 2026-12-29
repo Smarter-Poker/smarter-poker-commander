@@ -120,8 +120,9 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
       onDismiss={onClose}
       pauseFocusTrap={true}
       labelledBy="dashboard-tools-title"
-      sheetClassName="!p-0 !max-w-none !w-auto !bg-transparent !border-0 !shadow-none !overflow-visible"
-      style={{ padding: 0, maxWidth: 'none', width: 'auto', background: 'transparent', border: 0, boxShadow: 'none', overflow: 'visible' }}
+      className="!p-0"
+      sheetClassName="!p-0 !max-w-none !max-h-none !w-auto !bg-transparent !border-0 !shadow-none !overflow-visible"
+      style={{ padding: 0, maxWidth: 'none', maxHeight: 'none', width: 'auto', background: 'transparent', border: 0, boxShadow: 'none', overflow: 'visible' }}
     >
       <div ref={dialogRef} className={styles.dialog} aria-describedby="dashboard-tools-description" data-tools-category={card.id} onKeyDown={containTab}>
       <div className={styles.content}>
