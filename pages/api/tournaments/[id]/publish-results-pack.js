@@ -21,6 +21,7 @@ import { logAction } from '../../../../src/lib/commander/audit';
 
 const W2G_NET_THRESHOLD_USD = 5000;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -31,17 +32,26 @@ function getSupabase() {
   return _supabase;
 }
 
+/** @param {unknown} value */
 function roundMoney(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return 0;
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+/**
+ * @param {unknown} rawName
+ * @param {number} place
+ */
 function safePublicDisplayName(rawName, place) {
   const trimmed = String(rawName || '').trim();
   return trimmed || `Finisher #${place}`;
 }
 
+/**
+ * @param {any} req
+ * @param {any} res
+ */
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -118,8 +128,8 @@ export default async function handler(req, res) {
     const taxEvents = Array.isArray(taxRes.data) ? taxRes.data : [];
 
     const itmEntries = allEntries
-      .filter((e) => roundMoney(e.payout_amount) > 0)
-      .sort((a, b) => {
+      .filter((/** @type {any} */ e) => roundMoney(e.payout_amount) > 0)
+      .sort((/** @type {any} */ a, /** @type {any} */ b) => {
         const posA = Number(a.payout_position ?? a.finish_position ?? 9999);
         const posB = Number(b.payout_position ?? b.finish_position ?? 9999);
         if (posA !== posB) return posA - posB;
@@ -143,24 +153,29 @@ export default async function handler(req, res) {
 
     const eventDate = String(tournament.ended_at || tournament.scheduled_start || new Date().toISOString()).slice(0, 10);
     const buyinTotal = roundMoney((Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0));
-    const entriesCount = Number(tournament.current_entries) || allEntries.filter((e) => String(e.status || '').toLowerCase() !== 'cancelled').length;
+    const entriesCount = Number(tournament.current_entries) || allEntries.filter((/** @type {any} */ e) => String(e.status || '').toLowerCase() !== 'cancelled').length;
     const prizePoolUsd = roundMoney(
       Number(tournament.actual_prizepool)
       || Number(tournament.guaranteed_pool)
-      || itmEntries.reduce((sum, e) => sum + roundMoney(e.payout_amount), 0),
+      || itmEntries.reduce((/** @type {number} */ sum, /** @type {any} */ e) => sum + roundMoney(e.payout_amount), 0),
     );
 
-    const taxByEntryId = new Map(taxEvents.filter((t) => t.entry_id).map((t) => [String(t.entry_id), t]));
+    const taxByEntryId = new Map(taxEvents.filter((/** @type {any} */ t) => t.entry_id).map((/** @type {any} */ t) => [String(t.entry_id), t]));
 
+    /** @type {any[]} */
     const hendonMobRows = [];
+    /** @type {any[]} */
     const gpiRows = [];
+    /** @type {any[]} */
     const publicFinishers = [];
+    /** @type {any[]} */
     const unpaidEntries = [];
+    /** @type {any[]} */
     const w2gEntries = [];
     let paidCount = 0;
     let totalPayoutsUsd = 0;
 
-    itmEntries.forEach((entry, idx) => {
+    itmEntries.forEach((/** @type {any} */ entry, /** @type {number} */ idx) => {
       const place = Number(entry.payout_position ?? entry.finish_position) || (idx + 1);
       const displayName = safePublicDisplayName(entry.player_name, place);
       const payoutUsd = roundMoney(entry.payout_amount);

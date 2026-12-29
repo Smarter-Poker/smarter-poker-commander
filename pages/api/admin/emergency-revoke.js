@@ -24,6 +24,7 @@ import { deviceCredentialVersionOf, invalidateDeviceRevocationCache } from '../.
 
 const KILL_SWITCH_ROLES = ['owner', 'manager'];
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -34,6 +35,10 @@ function getSupabase() {
   return _supabase;
 }
 
+/**
+ * @param {any} req
+ * @param {any} res
+ */
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -283,7 +288,7 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     try { reportApiError(err, req); } catch { /* ignore */ }
-    console.warn('[api/admin/emergency-revoke] error:', err?.message || err);
+    console.warn('[api/admin/emergency-revoke] error:', /** @type {any} */ (err)?.message || err);
     if (!res.headersSent) {
       return res.status(500).json({
         success: false,

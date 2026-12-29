@@ -191,3 +191,20 @@
   .moreToggle:not(.statusToggle) { grid-column: 1/-1; }
   .moreToggle:not(.statusToggle) .moreToggleLabel { position: static; width: auto; height: auto; margin: 0; clip-path: none; }
 }
+.fleetAlertPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #EF4444;
+  background: #0A1829;
+  color: #F2F7FF;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.fleetAlertPill svg { flex: 0 0 auto; color: #EF4444; }
+.fleetAlertPill:hover { background: #132A42; }
