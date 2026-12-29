@@ -211,7 +211,7 @@ export default function ChipDenomMatrixModal({
         </div>
 
         {/* Variance & Grand Total Summary */}
-        <div className="bg-[#0B1A2C] border border-[#445E77] rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-[#BDD0E2]">
               Combined Tray &amp; Cash Total

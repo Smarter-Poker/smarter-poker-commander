@@ -168,7 +168,6 @@ export const CARDS = [
       { label: 'Time Billing', href: '/commander/time-billing', art: 'time-billing' },
       { label: 'Incidents', href: '/commander/incidents', art: 'incidents' },
       { label: 'Daily Presets', href: '/commander/room-presets', art: 'room-presets' },
-      { label: 'Training Simulator', href: '/commander/training-simulator', art: 'room-presets' },
     ] },
   {
     id: 'displays',

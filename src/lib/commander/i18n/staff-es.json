@@ -26535,7 +26535,7 @@
   "Partner Webhook": "Webhook De Socio",
   "Partner Webhook Created. Copy The Signing Secret Now.": "Webhook De Socio Creado. Copie El Secreto De Firma Ahora.",
   "Network Error Creating Partner Webhook": "Error De Red Al Crear El Webhook De Socio",
-  "Webhook {{1}}": "Webhook {{1}}",
+  "Webhook {{1}}": "Enlace Webhook {{1}}",
   "Network Error Updating Webhook": "Error De Red Al Actualizar El Webhook",
   "Re-Queued {{1}} Dead-Letter Deliveries": "Se Volvieron A Encolar {{1}} Entregas Fallidas",
   "No Dead-Letter Deliveries Pending Replay": "No Hay Entregas Fallidas Pendientes De Reenvío",

@@ -15089,7 +15089,7 @@
 "Webhook Handler Failed":"Falló El Manejador De Webhook",
 "Webhook Secret Not Configured":"Secreto De Webhook No Configurado",
 "Webhook Signature Verification Failed":"Falló La Verificación De Firma Del Webhook",
-"Webhook {{1}}":"Webhook {{1}}",
+"Webhook {{1}}":"Enlace Webhook {{1}}",
 "Website":"Sitio Web",
 "Website Embed":"Widget Web Integrable",
 "Wed":"Mié",
