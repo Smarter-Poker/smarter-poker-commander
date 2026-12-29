@@ -249,6 +249,7 @@ export function SatinDialog({
   sheetClassName,
   style,
   scrimRef,
+  testId,
   children,
 }) {
   const sheetRef = useDialogFocus({ open, onDismiss, disableEscape, pauseFocusTrap, focusSheet });
@@ -274,6 +275,7 @@ export function SatinDialog({
         aria-labelledby={labelledBy}
         aria-label={labelledBy ? undefined : label}
         data-satin-dialog={id}
+        data-testid={testId}
         data-tone={pick(tone, ['info', 'warning', 'danger'], 'info')}
         tabIndex={-1}
         style={style}

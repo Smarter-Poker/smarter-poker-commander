@@ -4285,6 +4285,7 @@ export default function DealerTablet() {
           return (
           <SatinDialog
             id="dealer-pin-modal"
+            testId="dealer-pin-modal"
             open
             disableEscape
             focusSheet
@@ -4293,7 +4294,7 @@ export default function DealerTablet() {
             sheetClassName="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4 outline-none"
             style={{ zIndex: 100010 }}
           >
-            <div data-testid="dealer-pin-modal" style={{ zIndex: 100010 }} className="space-y-4">
+            <div style={{ zIndex: 100010 }} className="space-y-4">
               <div className="text-center">
                 <Lock className="w-10 h-10 text-[#F2F7FF] mx-auto mb-2" aria-hidden="true" />
                 <h2 className="text-xl font-bold text-white">{pinHeading}</h2>

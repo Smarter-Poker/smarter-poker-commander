@@ -117,7 +117,7 @@ test('Cashier More Tools reveals Phase-6/7 cage subpanels cleanly', async ({
   await settle(page);
   await unlockIfGated(page);
 
-  const moreToolsToggle = page.getByRole('button', { name: /More Tools/i }).first();
+  const moreToolsToggle = page.getByRole('button', { name: /More Cashier Tools/i }).first();
   await expect(moreToolsToggle).toBeVisible();
   await moreToolsToggle.click();
 
