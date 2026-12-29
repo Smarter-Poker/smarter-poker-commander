@@ -140,9 +140,11 @@ describe('the probe job outlives its own bounded deploy wait', () => {
     const wf = read('.github/workflows/login-bridge-probe.yml');
     const probe = wf.slice(wf.indexOf('\n  probe:'), wf.indexOf('\n  e2e:'));
     const limit = Number(probe.match(/timeout-minutes: (\d+)/)[1]);
-    expect(probe).toMatch(/for i in \$\(seq 1 60\)/);
-    expect(probe).toMatch(/curl -s --max-time 15/);
-    expect(probe).toMatch(/sleep 10/);
+    const wait = read('.github/scripts/wait-for-commander-production.sh');
+    expect(wf.match(/if: github.event_name == 'push'\s*(?:#[^\n]*\s*)*run: bash \.github\/scripts\/wait-for-commander-production\.sh/g)).toHaveLength(3);
+    expect(wait).toMatch(/for i in \$\(seq 1 60\)/);
+    expect(wait).toMatch(/curl -s --max-time 15/);
+    expect(wait).toMatch(/sleep 10/);
     expect(limit * 60).toBeGreaterThan(60 * (10 + 15) + 120);
     const e2e = wf.slice(wf.indexOf('\n  e2e:'));
     expect(Number(e2e.match(/timeout-minutes: (\d+)/)[1]) * 60).toBeGreaterThan(60 * 25 + 20 * 60);

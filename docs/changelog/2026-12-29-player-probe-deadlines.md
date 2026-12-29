@@ -6,3 +6,9 @@ actions such as screenshots have 20 seconds. The failure annotation identifies
 the route template, viewport, operation, elapsed viewport time and completed
 route count. The probe propagates the original error without retrying.
 Successful runs still require every route at both widths with writes blocked.
+
+The HTTP and both browser jobs now share the same production wait. A push
+that Vercel intentionally ignores can probe immediately when the production
+health check identifies a healthy ancestor and the existing Vercel classifier
+confirms that every change since that ancestor leaves runtime inputs unchanged.
+Unknown ancestry, unhealthy service and pending application changes still wait.
