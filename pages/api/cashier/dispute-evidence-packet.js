@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 1-Click Chargeback & Patron Dispute Defense Evidence Packet API (P3-21)
  * GET /api/commander/cashier/dispute-evidence-packet?venue_id=...&transaction_id=...
@@ -83,7 +84,7 @@ function scrubAuditMetadata(meta) {
 export function signDisputeEvidencePacket(corePayload, signingSecret) {
   const secret = typeof signingSecret === 'string' ? signingSecret.trim() : '';
   if (!secret) {
-    const err = new Error('Dispute Evidence Packet Signing Secret Is Unavailable');
+    const err = /** @type {Error & { code?: string }} */ (new Error('Dispute Evidence Packet Signing Secret Is Unavailable'));
     err.code = 'SIGNING_SECRET_UNAVAILABLE';
     throw err;
   }

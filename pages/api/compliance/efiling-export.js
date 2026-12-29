@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Direct FinCEN BSA E-Filing CTR Batch XML 2.0, IRS FIRE Pub. 1220 (750-Char),
  * & IRS Form 5754 Split-Winner Schedule Export API (Phase 3 - Item #4)

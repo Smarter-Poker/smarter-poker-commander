@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Cage Express Pay QR Redemption API (P4-26 Commander Side)
  * POST /api/commander/tournaments/[id]/express-redeem
@@ -245,6 +246,7 @@ export default async function handler(req, res) {
       });
     }
 
+    /** @type {Record<string, any>} */
     let idStop = { ok: true, override: null };
     if (totalInvestedUsd > 0) {
       idStop = await checkExpiredIdStop(sb, {

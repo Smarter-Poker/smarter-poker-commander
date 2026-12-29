@@ -19,6 +19,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getToken } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
@@ -575,7 +576,12 @@ export default function PromotionsPage() {
   useCommanderSync(
     venueId,
     () => { fetchPromotions(); fetchHighHands(); fetchJackpots(); },
-    { tables: ['commander_promotions', 'commander_high_hands'], poll: { fastMs: 20000 } }
+    { tables: ['commander_promotions', 'commander_high_hands'] }
+  );
+  useVisibilityPolling(
+    () => { fetchPromotions(); fetchHighHands(); fetchJackpots(); },
+    20000,
+    { enabled: Boolean(venueId) }
   );
 
   useEffect(() => {

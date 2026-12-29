@@ -152,7 +152,7 @@ export function parseW2gDeliveryReceipt(event) {
  */
 export function stampW2gDeliveryNotes(
   existingNotes,
-  { deliveryMethod, deliveredById = null, deliveredByName = null, deliveredAt = null } = {}
+  { deliveryMethod = 'handed', deliveredById = null, deliveredByName = null, deliveredAt = null } = {}
 ) {
   const cleanMethod = W2G_DELIVERY_METHODS.includes(deliveryMethod) ? deliveryMethod : 'handed';
   const sanitizeVal = (s) => String(s || '').replace(/[\[\];\r\n]/g, ' ').replace(/\s+/g, ' ').trim();

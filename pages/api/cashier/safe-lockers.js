@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Physical Numbered Safe-Deposit / Chip Lockers Dual-Key Custody & Rental Billing API
  * (Phase 3 - Item #5)
@@ -30,10 +31,12 @@ import {
   formatSafeLockerNumber,
   validateDualKeyLockerAccess,
 } from '../../../src/lib/commander/physicalSafeLockers';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PROVISION_ROLES = Object.freeze(['owner', 'manager', 'admin']);
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -78,27 +81,27 @@ export default async function handler(req, res) {
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
 
     if (req.method === 'GET') {
-      const [lockersRes, logRes] = await Promise.all([
-        supabase
-          .from('commander_physical_safe_lockers')
-          .select('id, venue_id, locker_number, tier_size, status, member_id, player_id, member_name, authorized_deputy_name, monthly_rate_cents, next_billing_date, last_accessed_at, assigned_at, notes, updated_at, created_at')
-          .eq('venue_id', venueId)
-          .order('created_at', { ascending: true })
-          .limit(500),
-        supabase
-          .from('commander_safe_locker_access_log')
-          .select('id, locker_id, venue_id, member_id, access_type, patron_verified_method, staff_id, staff_name, witness_staff_id, notes, created_at')
-          .eq('venue_id', venueId)
-          .order('created_at', { ascending: false })
-          .limit(100),
+      const [lockersOutcome, logPages] = await Promise.all([
+        readAllPages(() =>
+          supabase
+            .from('commander_physical_safe_lockers')
+            .select('id, venue_id, locker_number, tier_size, status, member_id, player_id, member_name, authorized_deputy_name, monthly_rate_cents, next_billing_date, last_accessed_at, assigned_at, notes, updated_at, created_at')
+            .eq('venue_id', venueId)
+        ).then((out) => ({ rows: sortRows([...(out.rows || [])], [['created_at', 'asc']]), error: null }), (error) => ({ rows: [], error })),
+        readAllPages(() =>
+          supabase
+            .from('commander_safe_locker_access_log')
+            .select('id, locker_id, venue_id, member_id, access_type, patron_verified_method, staff_id, staff_name, witness_staff_id, notes, created_at')
+            .eq('venue_id', venueId)
+        ).then((out) => ({ rows: sortRows([...(out.rows || [])], [['created_at', 'desc']]).slice(0, 100), error: null }), () => ({ rows: [], error: null })),
       ]);
 
-      if (lockersRes.error) {
+      if (lockersOutcome.error) {
         return res.status(500).json({ success: false, error: 'Could Not Load Physical Safe Lockers' });
       }
 
       const now = new Date();
-      const enriched = (lockersRes.data || []).map((l) => {
+      const enriched = (lockersOutcome.rows || []).map((l) => {
         const dormancy = evaluateSafeLockerDormancy(l, { now, timeZone });
         return {
           ...l,
@@ -118,7 +121,7 @@ export default async function handler(req, res) {
             billing_due_count: enriched.filter((l) => l.is_billing_due).length,
           },
           lockers: enriched,
-          recent_access_log: logRes.data || [],
+          recent_access_log: logPages.rows || [],
         },
       });
     }
@@ -141,15 +144,19 @@ export default async function handler(req, res) {
           monthlyRateCents: body.monthly_rate_cents ?? 5000,
         });
       } catch (e) {
-        return res.status(400).json({ success: false, error: e?.message || 'Invalid Locker Bank Parameters' });
+        return res.status(400).json({ success: false, error: /** @type {any} */ (e)?.message || 'Invalid Locker Bank Parameters' });
       }
 
-      const { data: existingLockers, error: existingErr } = await supabase
-        .from('commander_physical_safe_lockers')
-        .select('locker_number')
-        .eq('venue_id', venueId)
-        .limit(500);
-      if (existingErr) {
+      let existingLockers = [];
+      try {
+        const existingPages = await readAllPages(() =>
+          supabase
+            .from('commander_physical_safe_lockers')
+            .select('id, locker_number')
+            .eq('venue_id', venueId)
+        );
+        existingLockers = existingPages.rows || [];
+      } catch {
         return res.status(500).json({ success: false, error: 'Could Not Check Existing Safe Lockers' });
       }
       const existingSet = new Set((existingLockers || []).map((r) => String(r.locker_number)));

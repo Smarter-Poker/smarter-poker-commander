@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * W-2G Tax Compliance API
  * GET /api/commander/tax/w2g - List tax events for venue, YTD player summary & venue payer details

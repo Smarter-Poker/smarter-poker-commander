@@ -37,6 +37,7 @@ import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinPanel, SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../src/engine/EventBus';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 import { getStaffData, getToken, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
@@ -100,8 +101,8 @@ export default function LossPreventionReportPage() {
     } catch { /* ignore */ }
   }, []);
 
-  const fetchRadar = useCallback(async (windowDays = days, signal = undefined) => {
-    setLoading(true);
+  const fetchRadar = useCallback(async (windowDays = days, signal = undefined, silent = false) => {
+    if (!silent) setLoading(true);
     setDownloadError('');
     try {
       if (!getToken() && !getStaffSession()) {
@@ -162,6 +163,8 @@ export default function LossPreventionReportPage() {
     fetchRadar(days, ctrl.signal);
     return () => ctrl.abort();
   }, [days, fetchRadar]);
+
+  useVisibilityPolling(() => { fetchRadar(days, undefined, true); }, 60000, { enabled: Boolean(venueId) });
 
   const handleDownloadPayrollCsv = async () => {
     if (downloadingPayroll) return;

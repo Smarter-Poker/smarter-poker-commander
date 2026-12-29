@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Comp Inactivity Expiry Policy & Liability Aging API
  * GET  /api/commander/comps/expiry - Read venue expiry policy + liability aging report
@@ -210,7 +211,7 @@ export default async function handler(req, res) {
       }
       if (denyCrossVenue(res, staff, { venue_id: reqVenueInt }, 'Venue')) return;
     }
-    const venueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
+    const venueId = (staff && typeof staff === 'object' && staff.venue_id !== undefined && staff.venue_id !== null)
       ? staff.venue_id
       : requestedVenueId;
 

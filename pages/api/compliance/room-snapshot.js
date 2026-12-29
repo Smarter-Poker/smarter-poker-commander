@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * One-Click Full-Room DR Snapshot API (Phase 5 - P5-20)
  * POST /api/compliance/room-snapshot
@@ -19,8 +20,10 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 import { logAudit } from '../../../src/lib/commander/audit';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -49,11 +52,14 @@ export function computeRoomSnapshotManifestSha256(snapshotBody) {
     .digest('hex');
 }
 
-async function safeQueryRows(promiseFn) {
+/**
+ * @param {() => any} buildQuery
+ * @returns {Promise<Array<Record<string, any>>>}
+ */
+async function safeQueryRows(buildQuery) {
   try {
-    const res = await promiseFn();
-    if (res?.error) return [];
-    return Array.isArray(res?.data) ? res.data : [];
+    const out = await readAllPages(buildQuery);
+    return Array.isArray(out?.rows) ? out.rows : [];
   } catch {
     return [];
   }
@@ -104,49 +110,42 @@ export default async function handler(req, res) {
           .from('commander_members')
           .select('id, membership_status, membership_active')
           .eq('venue_id', venueId)
-          .eq('membership_active', true)
-          .limit(1000),
+          .eq('membership_active', true),
       ),
       safeQueryRows(() =>
         sb
           .from('commander_table_sessions')
           .select('id, table_number, seat_number, member_id, player_name, status, started_at, time_allocated_minutes, duration_minutes')
           .eq('venue_id', venueId)
-          .in('status', ['active', 'paused', 'meal_break'])
-          .limit(500),
+          .in('status', ['active', 'paused', 'meal_break']),
       ),
       safeQueryRows(() =>
         sb
           .from('commander_waitlist')
           .select('id, player_name, game_type, stakes, position, status, created_at')
           .eq('venue_id', venueId)
-          .in('status', ['waiting', 'called'])
-          .order('position', { ascending: true })
-          .limit(500),
-      ),
+          .in('status', ['waiting', 'called']),
+      ).then((rows) => sortRows([...rows], [['position', 'asc']])),
       safeQueryRows(() =>
         sb
           .from('commander_tournaments')
           .select('id, name, status, buyin_amount, current_level, players_remaining, current_entries, scheduled_start')
           .eq('venue_id', venueId)
-          .in('status', ['registration', 'running', 'paused', 'final_table'])
-          .limit(100),
+          .in('status', ['registration', 'running', 'paused', 'final_table']),
       ),
       safeQueryRows(() =>
         sb
           .from('commander_unclaimed_prize_escrow')
           .select('id, member_id, player_name, amount_dollars, status')
           .eq('venue_id', venueId)
-          .eq('status', 'escrowed')
-          .limit(500),
+          .eq('status', 'escrowed'),
       ),
       safeQueryRows(() =>
         sb
           .from('commander_player_boxes')
           .select('id, box_number, member_id, holder_name, deposit_balance_cents, status')
           .eq('venue_id', venueId)
-          .eq('status', 'open')
-          .limit(500),
+          .eq('status', 'open'),
       ),
     ]);
 

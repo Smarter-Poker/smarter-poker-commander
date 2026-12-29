@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Cryptographically Signed ICM / Chip-Chop Deal Consent & Auto-W-2G Recalculation API (P4-13)
  * GET  /api/commander/tournaments/[id]/chop-agreement

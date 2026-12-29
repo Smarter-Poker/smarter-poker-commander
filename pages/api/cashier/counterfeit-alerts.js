@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Cage Counterfeit Bill Serial-Prefix Alert & Same-Owner Sister-Club Flash Warning API
  * (Phase 3 - Item #26)
@@ -26,9 +27,11 @@ import {
   resolveSameOwnerSisterVenueScope,
   validateCounterfeitSerialReport,
 } from '../../../src/lib/commander/counterfeitSerialAlert';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -40,24 +43,25 @@ function getSupabase() {
 }
 
 async function loadVenueOwnershipContext(supabase, venueId) {
-  const [curVenueRes, curSubRes] = await Promise.all([
+  const [curVenueRes, curSubPages] = await Promise.all([
     supabase
       .from('poker_venues')
       .select('*')
       .eq('id', venueId)
       .maybeSingle(),
-    supabase
-      .from('commander_subscriptions')
-      .select('venue_id, owner_id, status')
-      .eq('venue_id', venueId)
-      .limit(10),
+    readAllPages(() =>
+      supabase
+        .from('commander_subscriptions')
+        .select('id, venue_id, owner_id, status')
+        .eq('venue_id', venueId)
+    ).catch(() => ({ rows: [], truncated: false, pages: 0 })),
   ]);
 
   const curVenue = curVenueRes.data || { id: venueId };
   const ownerCandidates = new Set();
   if (curVenue.owner_id) ownerCandidates.add(String(curVenue.owner_id).trim());
   if (curVenue.claimed_by) ownerCandidates.add(String(curVenue.claimed_by).trim());
-  for (const s of curSubRes.data || []) {
+  for (const s of curSubPages.rows || []) {
     if (s?.owner_id && !['canceled', 'cancelled', 'expired'].includes(String(s.status || '').toLowerCase())) {
       ownerCandidates.add(String(s.owner_id).trim());
     }
@@ -67,25 +71,27 @@ async function loadVenueOwnershipContext(supabase, venueId) {
   if (ownerIds.length === 0) {
     return {
       venues: [curVenue],
-      subscriptions: curSubRes.data || [],
+      subscriptions: curSubPages.rows || [],
     };
   }
 
-  const [siblingSubsRes, allVenuesRes] = await Promise.all([
-    supabase
-      .from('commander_subscriptions')
-      .select('venue_id, owner_id, status')
-      .in('owner_id', ownerIds)
-      .limit(100),
-    supabase
-      .from('poker_venues')
-      .select('*')
-      .limit(500),
+  const [siblingSubsPages, allVenuesPages] = await Promise.all([
+    readAllPages(() =>
+      supabase
+        .from('commander_subscriptions')
+        .select('id, venue_id, owner_id, status')
+        .in('owner_id', ownerIds)
+    ).catch(() => ({ rows: [], truncated: false, pages: 0 })),
+    readAllPages(() =>
+      supabase
+        .from('poker_venues')
+        .select('*')
+    ).catch(() => ({ rows: [], truncated: false, pages: 0 })),
   ]);
 
   return {
-    venues: allVenuesRes.data && allVenuesRes.data.length > 0 ? allVenuesRes.data : [curVenue],
-    subscriptions: [...(curSubRes.data || []), ...(siblingSubsRes.data || [])],
+    venues: allVenuesPages.rows && allVenuesPages.rows.length > 0 ? allVenuesPages.rows : [curVenue],
+    subscriptions: [...(curSubPages.rows || []), ...(siblingSubsPages.rows || [])],
   };
 }
 
@@ -125,15 +131,17 @@ export default async function handler(req, res) {
       const { venues, subscriptions } = await loadVenueOwnershipContext(supabase, venueId);
       const scope = resolveSameOwnerSisterVenueScope({ venueId, venues, subscriptions });
 
-      const { data: alertRows, error: alertErr } = await supabase
-        .from('commander_counterfeit_alerts')
-        .select('id, venue_id, denomination_dollars, serial_number, serial_prefix, series_year, detection_method, cage_window, member_id, suspect_description, nvr_bookmark_id, is_active, reported_by_staff_id, reported_by_name, created_at')
-        .in('venue_id', scope.allowedVenueIds)
-        .eq('is_active', true)
-        .order('created_at', { ascending: false })
-        .limit(250);
-
-      if (alertErr) {
+      let alertRows = [];
+      try {
+        const alertPages = await readAllPages(() =>
+          supabase
+            .from('commander_counterfeit_alerts')
+            .select('id, venue_id, denomination_dollars, serial_number, serial_prefix, series_year, detection_method, cage_window, member_id, suspect_description, nvr_bookmark_id, is_active, reported_by_staff_id, reported_by_name, created_at')
+            .in('venue_id', scope.allowedVenueIds)
+            .eq('is_active', true)
+        );
+        alertRows = sortRows([...(alertPages?.rows || [])], [['created_at', 'desc']]);
+      } catch {
         return res.status(500).json({ success: false, error: 'Could Not Load Counterfeit Serial Alerts' });
       }
 

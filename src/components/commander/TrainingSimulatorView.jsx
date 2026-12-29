@@ -56,7 +56,7 @@ export default function TrainingSimulatorView() {
         {TRAINING_BANNER_TEXT}
       </div>
 
-      <main style={{ maxWidth: '1100px', margin: '0 auto', padding: '20px' }}>
+      <main style={{ maxWidth: '1100px', margin: '0 auto', padding: '16px', boxSizing: 'border-box', width: '100%' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
           <div>
             <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800 }}>Full-Floor Training Simulator</h1>
@@ -82,9 +82,9 @@ export default function TrainingSimulatorView() {
           </button>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '16px' }}>
           {/* Brush / Waitlist Panel */}
-          <section style={{ background: '#0A1829', borderRadius: '10px', padding: '16px', border: '1px solid #445E77' }}>
+          <section style={{ minWidth: 0, background: '#0A1829', borderRadius: '10px', padding: '16px', border: '1px solid #445E77' }}>
             <h2 style={{ marginTop: 0, fontSize: '16px' }}>Brush & Waitlist Seating ({sim.waitlist.length})</h2>
             <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
               <input
@@ -93,7 +93,7 @@ export default function TrainingSimulatorView() {
                 placeholder="Player Name"
                 value={newPlayerName}
                 onChange={(e) => setNewPlayerName(e.target.value)}
-                style={{ flex: 1, padding: '6px 10px', borderRadius: '6px', background: '#132A42', color: '#F2F7FF', border: '1px solid #445E77' }}
+                style={{ flex: 1, minWidth: 0, padding: '6px 10px', borderRadius: '6px', background: '#132A42', color: '#F2F7FF', border: '1px solid #445E77' }}
               />
               <button
                 type="button"
@@ -125,8 +125,8 @@ export default function TrainingSimulatorView() {
           </section>
 
           {/* Floor Table Balancing Panel */}
-          <section style={{ background: '#0A1829', borderRadius: '10px', padding: '16px', border: '1px solid #445E77' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+          <section style={{ minWidth: 0, background: '#0A1829', borderRadius: '10px', padding: '16px', border: '1px solid #445E77' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
               <h2 style={{ margin: 0, fontSize: '16px' }}>Floor Table Balancing</h2>
               <div style={{ display: 'flex', gap: '6px' }}>
                 <button
@@ -166,7 +166,7 @@ export default function TrainingSimulatorView() {
           </section>
 
           {/* TD Tournament Clock & Eliminations Panel */}
-          <section style={{ background: '#0A1829', borderRadius: '10px', padding: '16px', border: '1px solid #445E77' }}>
+          <section style={{ minWidth: 0, background: '#0A1829', borderRadius: '10px', padding: '16px', border: '1px solid #445E77' }}>
             <h2 style={{ marginTop: 0, fontSize: '16px' }}>TD Tournament Clock</h2>
             <div style={{ background: '#132A42', padding: '12px', borderRadius: '8px', marginBottom: '10px' }}>
               <div style={{ fontSize: '13px', color: '#9FB3C8' }}>{sim.tournament.name}</div>
@@ -217,9 +217,9 @@ export default function TrainingSimulatorView() {
           </section>
         </div>
 
-        <section style={{ marginTop: '16px', background: '#0A1829', borderRadius: '10px', padding: '14px', border: '1px solid #445E77' }}>
+        <section style={{ minWidth: 0, marginTop: '16px', background: '#0A1829', borderRadius: '10px', padding: '14px', border: '1px solid #445E77' }}>
           <h3 style={{ marginTop: 0, fontSize: '14px' }}>Simulator Activity Log (In-Memory Only)</h3>
-          <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '12px', color: '#BDD0E2' }}>
+          <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '12px', color: '#BDD0E2', overflowWrap: 'anywhere' }}>
             {sim.actionLog.slice(0, 10).map((line, idx) => (
               <li key={`${idx}-${line}`}>{line}</li>
             ))}

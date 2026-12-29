@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Nightly Dealer Toke / Tip-Out Pool Settlement & IRS Form 4070 Ledger API (#13)
  * GET  /api/commander/dealers/toke-settlement?venue_id=...&business_date=YYYY-MM-DD[&tournament_id=...][&format=irs_4070_csv]

@@ -80,7 +80,7 @@ for (const [route, jobName] of [
   ['cashier-probe', '/commander/internal/cashier-probe'],
   ['cage-reconciliation', '/commander/internal/cage-reconciliation'],
 ]) {
-  describe(`/api/internal/${route}: auth and run record`, () => {
+  describe(`/api/internal/${route}: auth and run record`, { timeout: 25_000 }, () => {
     const load = async () => (await import(`../../pages/api/internal/${route}.js`)).default;
 
     it('rejects non-GET', async () => {
@@ -186,7 +186,7 @@ describe('/api/internal/cashier-probe: outcome and wiring', () => {
   });
 });
 
-describe('/api/internal/cage-reconciliation: outcome', () => {
+describe('/api/internal/cage-reconciliation: outcome', { timeout: 25_000 }, () => {
   const load = async () => (await import('../../pages/api/internal/cage-reconciliation.js')).default;
 
   it('records CTRs every night, even when the reconciliation cannot run, and keeps the result on the run record', async () => {

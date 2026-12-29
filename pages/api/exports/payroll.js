@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Unified Dealer & Dual-Rate Supervisor Payroll Export API (P2-24)
  * GET /api/commander/exports/payroll?venue_id=X&start_date=YYYY-MM-DD&end_date=YYYY-MM-DD&format=gusto|adp|paychex|json
@@ -21,10 +22,12 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { logAudit } from '../../../src/lib/commander/audit';
 
 export const SUPPORTED_PAYROLL_FORMATS = Object.freeze(['gusto', 'adp', 'paychex', 'json']);
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -276,6 +279,9 @@ export function aggregateVenuePayroll({
 
 /**
  * Format aggregated payroll rows into Gusto, ADP, or Paychex CSV with formula-injection protection.
+ * @param {any[]} [employees]
+ * @param {string} [format]
+ * @param {{ venueId?: string | number, endDate?: string }} [opts]
  */
 export function formatPayrollCsv(employees = [], format = 'gusto', { venueId = '', endDate = '' } = {}) {
   const fmt = String(format || 'gusto').toLowerCase();
@@ -456,57 +462,53 @@ export default async function handler(req, res) {
     const startIso = startDt ? startDt.toISOString() : new Date(0).toISOString();
     const endExclusiveIso = endExclusiveDt ? endExclusiveDt.toISOString() : new Date().toISOString();
 
-    const [staffRes, dealersRes, clockRes, rotRes, tokeRes] = await Promise.all([
-      supabase
-        .from('commander_staff')
-        .select('id, venue_id, display_name, role, email, hourly_rate_cents, dual_rate_floor_cents, is_active')
-        .eq('venue_id', venueId)
-        .limit(500),
-      supabase
-        .from('commander_dealers')
-        .select('id, venue_id, employee_id, user_id, name, is_active')
-        .eq('venue_id', venueId)
-        .limit(500),
-      supabase
-        .from('commander_time_clock')
-        .select('id, venue_id, staff_id, clock_in, clock_out, break_minutes, hours_worked')
-        .eq('venue_id', venueId)
-        .gte('clock_in', startIso)
-        .lt('clock_in', endExclusiveIso)
-        .limit(1000),
-      supabase
-        .from('commander_dealer_rotations')
-        .select('id, venue_id, dealer_id, dealer_name, started_at, ended_at, duration_minutes, hands_dealt, tips_reported')
-        .eq('venue_id', venueId)
-        .gte('started_at', startIso)
-        .lt('started_at', endExclusiveIso)
-        .limit(1000),
-      Promise.resolve()
-        .then(() => {
-          const q = supabase
-            .from('commander_dealer_toke_settlements')
-            .select('id, venue_id, business_date, settlement_type, dealer_id, staff_id, dealer_name, downs_dealt, gross_amount_cents, declared_tips_cents, payment_method, dealer_acknowledged_at, dealer_acknowledged_by, dealer_ack_method');
-          if (!q || typeof q.eq !== 'function') return { data: [], error: null };
-          return q
-            .eq('venue_id', venueId)
-            .gte('business_date', startDate)
-            .lte('business_date', endDate)
-            .limit(1000);
-        })
-        .catch(() => ({ data: [], error: null })),
+    const [staffPages, dealersPages, clockPages, rotPages, tokePages] = await Promise.all([
+      readAllPages(() =>
+        supabase
+          .from('commander_staff')
+          .select('id, venue_id, display_name, role, email, hourly_rate_cents, dual_rate_floor_cents, is_active')
+          .eq('venue_id', venueId)
+      ),
+      readAllPages(() =>
+        supabase
+          .from('commander_dealers')
+          .select('id, venue_id, employee_id, user_id, name, is_active')
+          .eq('venue_id', venueId)
+      ),
+      readAllPages(() =>
+        supabase
+          .from('commander_time_clock')
+          .select('id, venue_id, staff_id, clock_in, clock_out, break_minutes, hours_worked')
+          .eq('venue_id', venueId)
+          .gte('clock_in', startIso)
+          .lt('clock_in', endExclusiveIso)
+      ),
+      readAllPages(() =>
+        supabase
+          .from('commander_dealer_rotations')
+          .select('id, venue_id, dealer_id, dealer_name, started_at, ended_at, duration_minutes, hands_dealt, tips_reported')
+          .eq('venue_id', venueId)
+          .gte('started_at', startIso)
+          .lt('started_at', endExclusiveIso)
+      ),
+      readAllPages(() => {
+        const q = supabase
+          .from('commander_dealer_toke_settlements')
+          .select('id, venue_id, business_date, settlement_type, dealer_id, staff_id, dealer_name, downs_dealt, gross_amount_cents, declared_tips_cents, payment_method, dealer_acknowledged_at, dealer_acknowledged_by, dealer_ack_method');
+        if (!q || typeof q.eq !== 'function') return null;
+        return q
+          .eq('venue_id', venueId)
+          .gte('business_date', startDate)
+          .lte('business_date', endDate);
+      }).catch(() => ({ rows: [], truncated: false, pages: 0 })),
     ]);
 
-    if (staffRes.error) throw staffRes.error;
-    if (dealersRes.error) throw dealersRes.error;
-    if (clockRes.error) throw clockRes.error;
-    if (rotRes.error) throw rotRes.error;
-
     const employees = aggregateVenuePayroll({
-      staffRows: staffRes.data || [],
-      dealerRows: dealersRes.data || [],
-      clockRows: clockRes.data || [],
-      rotationRows: rotRes.data || [],
-      tokeRows: tokeRes.data || [],
+      staffRows: staffPages.rows || [],
+      dealerRows: dealersPages.rows || [],
+      clockRows: clockPages.rows || [],
+      rotationRows: rotPages.rows || [],
+      tokeRows: tokePages.rows || [],
     });
 
     await logAudit({

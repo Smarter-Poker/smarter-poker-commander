@@ -126,6 +126,7 @@ export default function DailySummaryReport() {
   const [dataAsOf, setDataAsOf] = useState(null);
   const [drillDown, setDrillDown] = useState(null);
   const [exportingAuditedCsv, setExportingAuditedCsv] = useState(false);
+  const [exportingGlFormat, setExportingGlFormat] = useState('');
   const [auditedExportError, setAuditedExportError] = useState('');
 
   useEffect(() => {
@@ -426,6 +427,43 @@ export default function DailySummaryReport() {
     }
   };
 
+  const handleExportAccountingGlCsv = async (glFormat) => {
+    if (!canExport || !venueId || !date || exportingGlFormat) return;
+    const safeFmt = glFormat === 'xero_csv' ? 'xero_csv' : 'quickbooks_csv';
+    setExportingGlFormat(safeFmt);
+    setAuditedExportError('');
+    try {
+      const qs = new URLSearchParams({
+        venue_id: String(venueId),
+        date: String(date),
+        format: safeFmt,
+      });
+      const res = await commanderFetch(`/api/commander/exports/accounting-journal?${qs.toString()}`);
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setAuditedExportError(apiError(res, errJson, 'Accounting Journal CSV'));
+        return;
+      }
+      const csvText = await res.text();
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeFmt === 'xero_csv'
+        ? `xero-gl-journal-${date}.csv`
+        : `quickbooks-gl-journal-${date}.csv`;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+    } catch {
+      setAuditedExportError('Network Error Exporting Accounting Journal CSV');
+    } finally {
+      setExportingGlFormat('');
+    }
+  };
+
   const handlePrint = () => {
     if (!canExport) return;
     const formattedDate = formatDateKey(date, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
@@ -565,6 +603,28 @@ export default function DailySummaryReport() {
             >
               {exportingAuditedCsv ? <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" aria-hidden="true" /> : <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />}
               Export Audited Daily CSV
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => handleExportAccountingGlCsv('quickbooks_csv')}
+              disabled={!canExport || Boolean(exportingGlFormat)}
+              data-testid="daily-quickbooks-gl-csv-btn"
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+            >
+              {exportingGlFormat === 'quickbooks_csv' ? <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" aria-hidden="true" /> : <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />}
+              QuickBooks GL CSV
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => handleExportAccountingGlCsv('xero_csv')}
+              disabled={!canExport || Boolean(exportingGlFormat)}
+              data-testid="daily-xero-gl-csv-btn"
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+            >
+              {exportingGlFormat === 'xero_csv' ? <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" aria-hidden="true" /> : <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />}
+              Xero GL CSV
             </SatinButton>
             <SatinButton
               variant="primary"

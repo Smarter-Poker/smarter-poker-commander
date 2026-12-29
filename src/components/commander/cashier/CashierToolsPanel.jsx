@@ -50,18 +50,22 @@ export default function CashierToolsPanel({
         { label: 'Table Chip Fill', Icon: Layers, onClick: on.chipFill },
         { label: 'Table Chip Credit', Icon: ArrowDownLeft, onClick: on.tableCredit },
         { label: 'Chip Fills', Icon: Coins, onClick: on.fills, pressed: open.fills },
+        ...(on.chipRunner ? [{ label: 'Chip-Runner Queue', Icon: Coins, onClick: on.chipRunner, pressed: open.chipRunner, 'data-testid': 'cashier-chip-runner-btn' }] : []),
       ]} />
       <ToolGroup title="Players And Tournaments" tools={[
         { label: 'Cancel A Registration', Icon: TicketX, onClick: on.cancelRegistration },
         { label: 'League Escrow & Dues', Icon: Trophy, onClick: on.leagues, pressed: open.leagues },
+        ...(window.__cashierPractice || !on.unclaimedEscrow ? [] : [{ label: 'Unclaimed Prize Escrow', Icon: Vault, onClick: on.unclaimedEscrow, pressed: open.unclaimedEscrow, 'data-testid': 'cashier-unclaimed-escrow-btn' }]),
         ...(window.__cashierPractice ? [] : [{ label: 'Gift Membership Passes', Icon: Gift, onClick: () => setGiftPassesOpen((v) => !v), pressed: giftPassesOpen }]),
       ]} />
       {open.leagues && <CageLeagueEscrowPanel venueId={venueId} onClose={on.leagues} />}
       {giftPassesOpen && <GiftPassesPanel venueId={venueId} selectedPlayer={selectedPlayer} onClose={() => setGiftPassesOpen(false)} />}
       <ToolGroup title="Cage And Compliance" tools={[
         { label: 'Vault & Markers', Icon: Vault, onClick: on.vault, pressed: open.vault },
+        ...(on.frontMoney ? [{ label: 'Front-Money & FX Cage', Icon: CreditCard, onClick: on.frontMoney, pressed: open.frontMoney, 'data-testid': 'cashier-front-money-btn' }] : []),
         ...(on.blindShiftCount ? [{ label: 'Blind Shift Count', Icon: ClipboardList, onClick: on.blindShiftCount, pressed: open.blindShiftCount, 'data-testid': 'cashier-blind-shift-count-btn' }] : []),
         { label: 'Cage Tools & Title 31', Icon: ShieldAlert, onClick: on.compliance, pressed: open.compliance, badge: alertCount },
+        ...(window.__cashierPractice || !on.emergencySheet ? [] : [{ label: 'Emergency Paper Sheet', Icon: Printer, onClick: on.emergencySheet, pressed: open.emergencySheet, 'data-testid': 'cashier-emergency-paper-sheet-btn' }]),
         { label: 'Open Drawer (No Sale)', Icon: Vault, onClick: onOpenDrawer, disabled: actionLoading, 'data-testid': 'cashier-open-drawer-no-sale-btn' },
         // A full page load, both ways: nothing half finished crosses between the rooms.
         ...(window.__cashierPractice ? [] : [{ label: 'Practice Cashier', Icon: GraduationCap, onClick: () => window.location.assign('/commander/cashier/practice'), disabled: actionLoading }]),

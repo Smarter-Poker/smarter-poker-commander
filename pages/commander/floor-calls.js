@@ -37,6 +37,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { cleanFloorCallCategories, floorCallCodeForLabel, DEFAULT_FLOOR_CALL_CATEGORIES } from '../../src/lib/commander/floorCallCategories';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
@@ -458,14 +459,13 @@ export default function FloorCalls() {
     if (!venueId) return;
     const controller = new AbortController();
     fetchCalls(controller.signal);
-    const poll = setInterval(() => fetchCalls(controller.signal), 30000);
-    const clock = setInterval(() => setNow(Date.now()), 1000);
     return () => {
       controller.abort();
-      clearInterval(poll);
-      clearInterval(clock);
     };
-  }, [venueId, fetchCalls, setNow]);
+  }, [venueId, fetchCalls]);
+
+  useVisibilityPolling(() => { fetchCalls(); }, 30000, { enabled: Boolean(venueId) });
+  useVisibilityPolling(() => setNow(Date.now()), 1000, { enabled: Boolean(venueId) });
 
   const urgentCueIds = useMemo(() => {
     const ids = [];

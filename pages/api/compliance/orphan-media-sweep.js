@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Orphan Media Sweep API (Phase 5 - P5-15)
  * POST /api/compliance/orphan-media-sweep
@@ -17,10 +18,12 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { PRIVATE_MEMBER_PHOTO_BUCKET } from '../../../src/lib/commander/memberPhotoStorage';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 const SWEEPABLE_MEDIA_BUCKETS = Object.freeze(['club-logos', 'commander-assets']);
 const MAX_DELETE_PER_CALL = 100;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -110,16 +113,18 @@ export default async function handler(req, res) {
     const sb = getSupabase();
 
     // 1. Collect all active media URL references for this venue
-    const [venueRes, settingsRes, promosRes] = await Promise.all([
+    const [venueRes, settingsRes, promosPages] = await Promise.all([
       sb.from('poker_venues').select('id, logo_url, cover_photo_url').eq('id', venueId).maybeSingle(),
       sb.from('commander_venue_settings').select('venue_id, club_logo_url, desk_customization').eq('venue_id', venueId).maybeSingle(),
-      sb.from('commander_promotions').select('id, image_url').eq('venue_id', venueId).limit(500),
+      readAllPages(() =>
+        sb.from('commander_promotions').select('id, image_url').eq('venue_id', venueId)
+      ),
     ]);
 
     const referenced = new Set();
     collectReferencedStrings(venueRes?.data, referenced);
     collectReferencedStrings(settingsRes?.data, referenced);
-    collectReferencedStrings(promosRes?.data, referenced);
+    collectReferencedStrings(promosPages?.rows, referenced);
 
     // 2. Scan venue-scoped prefixes in each allowed public media bucket
     const prefixes = [`${venueId}`, `venue-${venueId}`];

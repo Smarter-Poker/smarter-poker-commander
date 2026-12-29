@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Confidential FinCEN SAR (Form 111) 30-Day Case Vault ("No-Tipping-Off" Strict Isolation)
  * & OFAC High-Payout Screening API (Phase 3 - Item #23)
@@ -33,9 +34,11 @@ import {
   isSarAuthorizedStaff,
   screenPayeeAgainstOfacWatchlist,
 } from '../../../src/lib/commander/fincenSarAndOfac';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -89,19 +92,23 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
 
     if (req.method === 'GET') {
-      const { data: rows, error: listErr } = await supabase
-        .from('commander_fincen_sar_cases')
-        .select('id, venue_id, case_number, member_id, player_id, subject_name, activity_category, suspicious_amount_cents, detected_at, filing_due_at, status, bsa_tracking_id, filed_at, ofac_screening_result, nvr_bookmark_ids, narrative, created_by_staff_id, created_by_name, updated_at, created_at')
-        .eq('venue_id', venueId)
-        .order('filing_due_at', { ascending: true })
-        .limit(500);
-
-      if (listErr) {
+      /** @type {Array<Record<string, any>>} */
+      let rows = [];
+      try {
+        const paged = await readAllPages(() =>
+          supabase
+            .from('commander_fincen_sar_cases')
+            .select('id, venue_id, case_number, member_id, player_id, subject_name, activity_category, suspicious_amount_cents, detected_at, filing_due_at, status, bsa_tracking_id, filed_at, ofac_screening_result, nvr_bookmark_ids, narrative, created_by_staff_id, created_by_name, updated_at, created_at')
+            .eq('venue_id', venueId)
+        );
+        rows = sortRows([...(paged?.rows || [])], [['filing_due_at', 'asc']]);
+      } catch {
         return res.status(500).json({ success: false, error: 'Could Not Load Confidential SAR Case Vault' });
       }
 
       const now = new Date();
-      const cases = (rows || []).map((c) => {
+      /** @type {Array<Record<string, any>>} */
+      const cases = (rows || []).map((/** @type {Record<string, any>} */ c) => {
         const deadline = computeSarFilingDeadline(c.detected_at, { now, status: c.status });
         return {
           ...c,
@@ -275,6 +282,7 @@ export default async function handler(req, res) {
       }
 
       const nowIso = new Date().toISOString();
+      /** @type {Record<string, any>} */
       const patch = { updated_at: nowIso };
 
       if (body.narrative !== undefined) {

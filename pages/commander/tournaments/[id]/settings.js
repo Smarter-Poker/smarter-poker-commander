@@ -20,8 +20,6 @@ import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../../../src/components/commander/shared/ConfirmModal';
 import { Save, Plus, Trash2, Clock, DollarSign, Coffee, Loader2, Settings, Check, ArrowLeft, AlertTriangle, AlertCircle, ShieldCheck, BookmarkPlus, Vault } from 'lucide-react';
 import { validateBlindStructure, normalizeStructure } from '../../../../src/lib/commander/structureValidation';
-import BlindStructureEditor from '../../../../src/components/commander/tournaments/BlindStructureEditor';
-import MysteryChestThemePicker from '../../../../src/components/commander/MysteryChestThemePicker';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { getStaffSession } from '../../../../src/lib/commander/clientAuth';
@@ -70,6 +68,14 @@ function parseRedrawLevelsInput(raw, fallbackTableMax = 9) {
   return [...new Set(parsed)].sort((a, b) => b - a);
 }
 
+const BlindStructureEditor = dynamic(
+  () => import('../../../../src/components/commander/tournaments/BlindStructureEditor'),
+  { ssr: false }
+);
+const MysteryChestThemePicker = dynamic(
+  () => import('../../../../src/components/commander/MysteryChestThemePicker'),
+  { ssr: false }
+);
 const TournamentScheduleDialog = dynamic(() => import('../../../../src/components/commander/tournaments/TournamentScheduleDialog'), { ssr: false });
 const TournamentProMathDrawer = dynamic(
   () => import('../../../../src/components/commander/tournaments/TournamentProMathDrawer'),

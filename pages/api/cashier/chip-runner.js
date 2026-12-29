@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Cash-Game Chip-Runner Custody Pipeline API (P5-11)
  * GET   /api/commander/cashier/chip-runner

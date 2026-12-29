@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Comp Redemption API
  * POST /api/commander/comps/redeem - Redeem member comps (Desk) or player self-service comps

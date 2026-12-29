@@ -41,7 +41,7 @@ function isIgnorableMissingSchemaError(err) {
  */
 export async function checkActiveFinancialHold(
   supabase,
-  { venueId, memberId = null, playerId = null } = {},
+  { venueId = null, memberId = null, playerId = null } = {},
 ) {
   const cleanMemberId = memberId !== null && memberId !== undefined && String(memberId).trim() !== ''
     ? String(memberId).trim()
