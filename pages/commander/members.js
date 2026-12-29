@@ -2072,7 +2072,7 @@ export default function MembersPage() {
                       setQuickFilter(isStatus ? 'all' : value);
                       setPage(1);
                     }}>
-                      {DIRECTORY_VIEWS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                      {DIRECTORY_VIEWS.filter(({ id }) => id !== 'needs_id' || canViewIdDocuments).map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                       <option value="status:suspended">Suspended</option>
                       <option value="status:expired">Expired Status</option>
                       <option value="status:banned">Banned</option>

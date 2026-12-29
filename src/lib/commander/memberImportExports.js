@@ -31,8 +31,10 @@ function extractItemRow(item) {
 function extractItemName(item) {
   if (!item || typeof item !== 'object') return '';
   if (item.name) return String(item.name);
+  if (item.member_name) return String(item.member_name);
   if (item.full_name) return String(item.full_name);
   if (item.memberName) return String(item.memberName);
+  if (item.label) return String(item.label);
   const combined = [item.first_name, item.last_name].filter(Boolean).join(' ').trim();
   return combined;
 }
@@ -40,6 +42,9 @@ function extractItemName(item) {
 function extractItemDetail(item) {
   if (item === null || item === undefined) return '';
   if (typeof item !== 'object') return String(item);
+  if (Array.isArray(item.reasons) && item.reasons.length > 0) {
+    return item.reasons.map((r) => String(r)).join(', ');
+  }
   const val = item.detail
     ?? item.message
     ?? item.reason
@@ -47,9 +52,52 @@ function extractItemDetail(item) {
     ?? item.tier
     ?? item.flag
     ?? item.matchReason
+    ?? (item.count !== undefined ? `${item.count} Rows` : undefined)
     ?? item.value
     ?? '';
   return val === null || val === undefined ? '' : String(val);
+}
+
+function normalizeComplianceFlagItems(complianceFlags) {
+  if (Array.isArray(complianceFlags)) return complianceFlags;
+  if (!complianceFlags || typeof complianceFlags !== 'object') return [];
+  const out = [];
+  const expired = Array.isArray(complianceFlags.expired_ids) ? complianceFlags.expired_ids : [];
+  for (const e of expired) {
+    out.push({
+      row: e?.row,
+      name: e?.name || '',
+      detail: e?.id_expiry ? `Expired ID (${e.id_expiry})` : 'Expired ID',
+    });
+  }
+  const underage = Array.isArray(complianceFlags.underage) ? complianceFlags.underage : [];
+  for (const u of underage) {
+    out.push({
+      row: u?.row,
+      name: u?.name || '',
+      detail: `Underage (DOB ${u?.date_of_birth || 'Unknown'}, Minimum ${u?.min_age || complianceFlags.min_age || 18}+)`,
+    });
+  }
+  return out;
+}
+
+function normalizeMissingFromFile(missingFromFile) {
+  if (Array.isArray(missingFromFile)) {
+    return { count: missingFromFile.length, items: missingFromFile };
+  }
+  if (missingFromFile && typeof missingFromFile === 'object') {
+    const sample = Array.isArray(missingFromFile.sample) ? missingFromFile.sample : [];
+    const count = Number.isFinite(Number(missingFromFile.count))
+      ? Number(missingFromFile.count)
+      : sample.length;
+    const items = sample.map((m) => ({
+      row: '',
+      name: m?.name || '',
+      detail: [m?.member_number ? `#${m.member_number}` : '', m?.membership_tier || ''].filter(Boolean).join(' '),
+    }));
+    return { count, items };
+  }
+  return { count: 0, items: [] };
 }
 
 /**
@@ -90,8 +138,9 @@ export function buildPreFlightSummaryCsv({
   const safeUnknownTiers = Array.isArray(unknownTiers) ? unknownTiers : [];
   const safeNearDuplicates = Array.isArray(nearDuplicates) ? nearDuplicates : [];
   const safeScreeningFlags = Array.isArray(screeningFlags) ? screeningFlags : [];
-  const safeComplianceFlags = Array.isArray(complianceFlags) ? complianceFlags : [];
-  const safeMissingFromFile = Array.isArray(missingFromFile) ? missingFromFile : [];
+  const safeComplianceFlags = normalizeComplianceFlagItems(complianceFlags);
+  const normalizedMissing = normalizeMissingFromFile(missingFromFile);
+  const safeMissingFromFile = normalizedMissing.items;
 
   const compTotalNum = Number(openingCompTotal);
   const timeMinutesNum = Number(openingTimeMinutesTotal);
@@ -107,7 +156,7 @@ export function buildPreFlightSummaryCsv({
     ['Near Duplicates', safeNearDuplicates.length],
     ['Screening Flags', safeScreeningFlags.length],
     ['Compliance Flags', safeComplianceFlags.length],
-    ['Missing From File', safeMissingFromFile.length],
+    ['Missing From File', normalizedMissing.count],
     ['Opening Comp Total', Number.isFinite(compTotalNum) ? compTotalNum.toFixed(2) : '0.00'],
     ['Opening Time Minutes Total', Number.isFinite(timeMinutesNum) ? timeMinutesNum : 0],
     [''],
@@ -163,12 +212,12 @@ export function buildOpeningBalanceCertificateHtml(cert = {}) {
   const sessionId = escapeHtml(cert.importSessionId ?? cert.import_session_id ?? cert.sessionId ?? '');
   const fileName = escapeHtml(cert.fileName ?? cert.sourceFileName ?? cert.source_file_name ?? '');
   const fileSha256 = escapeHtml(cert.fileSha256 ?? cert.sourceFileSha256 ?? cert.file_sha256 ?? cert.sha256 ?? '');
-  const dateTime = escapeHtml(cert.dateTime ?? cert.timestamp ?? cert.createdAt ?? new Date().toISOString());
+  const dateTime = escapeHtml(cert.dateTime ?? cert.timestampIso ?? cert.timestamp ?? cert.createdAt ?? new Date().toISOString());
   const totalRows = escapeHtml(Number(cert.totalRows ?? cert.total_rows ?? 0) || 0);
-  const created = escapeHtml(Number(cert.created ?? cert.createdCount ?? 0) || 0);
+  const created = escapeHtml(Number(cert.created ?? cert.imported ?? cert.createdCount ?? 0) || 0);
   const updated = escapeHtml(Number(cert.updated ?? cert.updatedCount ?? 0) || 0);
-  const compBalance = escapeHtml(formatCurrency(cert.openingCompTotal ?? cert.totalOpeningCompBalance ?? cert.compTotal ?? 0));
-  const timeBalance = escapeHtml(formatMinutesAndHours(cert.openingTimeMinutesTotal ?? cert.totalOpeningTimeMinutes ?? cert.timeMinutesTotal ?? 0));
+  const compBalance = escapeHtml(formatCurrency(cert.openingCompTotal ?? cert.openingCompDollars ?? cert.totalOpeningCompBalance ?? cert.compTotal ?? 0));
+  const timeBalance = escapeHtml(formatMinutesAndHours(cert.openingTimeMinutesTotal ?? cert.openingTimeMinutes ?? cert.totalOpeningTimeMinutes ?? cert.timeMinutesTotal ?? 0));
   const importingManager = escapeHtml(cert.importingManager ?? cert.managerName ?? cert.importedBy ?? '');
   const approverName = escapeHtml(cert.approverName ?? cert.coSignerName ?? '');
   const approverRole = escapeHtml(cert.approverRole ?? cert.coSignerRole ?? '');
@@ -351,8 +400,11 @@ export function buildOpeningBalanceCertificateHtml(cert = {}) {
 export function openOpeningBalanceCertificateWindow(cert) {
   if (typeof window === 'undefined' || typeof window.open !== 'function') return null;
   const html = buildOpeningBalanceCertificateHtml(cert);
-  const win = window.open('', '_blank', 'noopener,noreferrer');
+  // FA-10: Do NOT pass 'noopener,noreferrer' to window.open - per HTML Living Standard
+  // that always returns null even when the tab opens, preventing document.write/print.
+  const win = window.open('', '_blank');
   if (!win) return null;
+  try { win.opener = null; } catch { /* ignore */ }
   win.document.open();
   win.document.write(html);
   win.document.close();
@@ -508,8 +560,10 @@ export function buildQrBadgeSheetHtml(members = [], venueName = '') {
 export function openQrBadgeSheetWindow(members, venueName) {
   if (typeof window === 'undefined' || typeof window.open !== 'function') return null;
   const html = buildQrBadgeSheetHtml(members, venueName);
-  const win = window.open('', '_blank', 'noopener,noreferrer');
+  // FA-10: Open without 'noopener,noreferrer' so window handle is returned for write/print.
+  const win = window.open('', '_blank');
   if (!win) return null;
+  try { win.opener = null; } catch { /* ignore */ }
   win.document.open();
   win.document.write(html);
   win.document.close();
