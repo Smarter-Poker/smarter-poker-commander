@@ -466,13 +466,8 @@ function uncheckedRequests(raw) {
   return hits;
 }
 
-const UNCHECKED_REQUESTS = [
-  { file: 'src/components/commander/cashier/PrintMemberCardModal.jsx', has: "commanderFetch('/api/commander/settings', { method: 'PUT'", count: 2,
-    why: 'Fire-and-forget: saves the card theme / copies preference to the venue after the device preference is already applied. Nothing is rendered from the answer.' },
-  { file: 'src/components/commander/cashier/PrintMemberCardModal.jsx', has: '/card-actions`, { method: \'POST\'', count: 1,
-    why: 'Fire-and-forget: records that a card was printed after the print already happened. Nothing is rendered from the answer (a failure loses the print record silently; reviewed, not a list).' },
-];
-const UNCHECKED_REQUESTS_CEILING = 2;
+const UNCHECKED_REQUESTS = [];
+const UNCHECKED_REQUESTS_CEILING = 0;
 
 describe('5. a failed load is not an empty list', () => {
   it('the detector sees the mistake', () => {

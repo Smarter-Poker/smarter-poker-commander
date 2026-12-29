@@ -1,4 +1,3 @@
-import { readDeviceClubPreference, loginWithDeviceClub } from '../../src/lib/commander/deviceClub';
 /**
  * Commander Owner/Manager Login Page
  * Email + Password for venue owners
@@ -29,15 +28,12 @@ import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import SEOHead from '../../src/components/seo/SEOHead';
 import Link from 'next/link';
-import { Loader2 } from 'lucide-react';
 import {
   completeCommanderLogin,
   consumeReturnUrl,
   isStaffSessionHealthy,
   readStaffSession,
 } from '../../src/lib/commander/staffSession';
-import { reportLoginFailure } from '../../src/lib/authFlowMonitor';
-import { dashboardBridgeQuery, restoreDashboardCategory } from '../../src/lib/commander/dashboardReturn';
 import {
   extractSafeRedirectParam,
   resolvePlayerLoginTarget,
@@ -45,25 +41,47 @@ import {
   safeRedirectPath,
 } from '../../src/lib/commander/safeRedirectPath';
 export { resolvePlayerLoginTarget };
-import { staleStaffSessionRejected } from '../../src/lib/commander/staleStaffSession';
 import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
 import entryStyles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
 
-// Lazy-loaded Forgot Password & Staff Quick-PIN modals so /commander/login
-// stays strictly inside its 168.1 kB (+5%) first-load JS budget.
+// Lazy-loaded Forgot Password & Staff Quick-PIN modals + auth helpers so
+// /commander/login stays well under its first-load JS budget (P6-14).
 const LoginAuthModals = dynamic(
   () => import('../../src/components/commander/auth/LoginAuthModals'),
   { ssr: false }
 );
 
+let loginHelpersPromise = null;
+function loadLoginHelpers() {
+  if (!loginHelpersPromise) {
+    loginHelpersPromise = import('../../src/lib/commander/loginLazyHelpers');
+  }
+  return loginHelpersPromise;
+}
+
+function SpinnerIcon({ className }) {
+  return (
+    <svg
+      className={className}
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+    </svg>
+  );
+}
+
 const HUB_ORIGIN = process.env.NEXT_PUBLIC_MAIN_HUB_URL || 'https://smarter.poker';
 
-let supabaseClientPromise = null;
 function loadSupabase() {
-  if (!supabaseClientPromise) {
-    supabaseClientPromise = import('../../src/lib/supabase').then((m) => m.supabase);
-  }
-  return supabaseClientPromise;
+  return import('../../src/lib/supabase').then((m) => m.supabase);
 }
 
 function isHubOrigin() {
@@ -83,6 +101,7 @@ function isHubOrigin() {
 // and failed (or the hub has no session), so the form is shown instead.
 const AUTO_BRIDGE_KEY = 'commander_auto_bridge_ts';
 const AUTO_BRIDGE_WINDOW_MS = 2 * 60 * 1000;
+let pendingBridgeQuery = '';
 
 function autoBridgeThroughHub() {
   if (typeof window === 'undefined' || isHubOrigin()) return false;
@@ -105,7 +124,7 @@ function autoBridgeThroughHub() {
     // No sessionStorage means no loop breaker - never auto-redirect blind.
     return false;
   }
-  window.location.replace(`${HUB_ORIGIN}/commander/login?bridge=1${dashboardBridgeQuery(sessionStorage)}`);
+  window.location.replace(`${HUB_ORIGIN}/commander/login?bridge=1${pendingBridgeQuery}`);
   return true;
 }
 
@@ -132,6 +151,7 @@ export default function CommanderLogin() {
    * (the specific reason is already in `error`).
    */
   const completeLogin = useCallback(async (user, accessToken, remember = true) => {
+    const helpers = await loadLoginHelpers();
     // If another operator was previously signed in on this terminal, wipe
     // their cached cage/player/EIN/IndexedDB/SW state before switching sessions.
     const previousStaff = readStaffSession();
@@ -140,12 +160,11 @@ export default function CommanderLogin() {
       ((previousStaff.user_id && String(previousStaff.user_id) !== String(user?.id || '')) ||
         (!previousStaff.user_id && previousStaff.id))
     ) {
-      const { purgeSensitiveOperatorState } = await import('../../src/lib/commanderLogout');
-      await purgeSensitiveOperatorState({ preserveReturnUrl: true });
+      await helpers.purgeSensitiveOperatorState({ preserveReturnUrl: true });
     }
-    const result = await loginWithDeviceClub(user, options => completeCommanderLogin(user, accessToken, { ...options, remember }), remember);
+    const result = await helpers.loginWithDeviceClub(user, options => completeCommanderLogin(user, accessToken, { ...options, remember }), remember);
     if (result === true) return true;
-    reportLoginFailure('login', result?.error || 'completion failed', { status: result?.status });
+    helpers.reportLoginFailure('login', result?.error || 'completion failed', { status: result?.status });
     setError(result?.error || 'Sign-In Could Not Be Completed. Please Try Again.');
     return false;
   }, []);
@@ -232,7 +251,6 @@ export default function CommanderLogin() {
     if (explicitReturn) {
       try { sessionStorage.setItem('commander_return_url', explicitReturn); } catch { /* Storage may be unavailable. */ }
     }
-    restoreDashboardCategory(window.sessionStorage, document.referrer, window.location.origin);
     // Show a manual reset button if stuck for > 4s
     const stuckTimeout = setTimeout(() => setShowReset(true), 4000);
     // Force stop checking if stuck for > 8s
@@ -241,6 +259,9 @@ export default function CommanderLogin() {
 
     async function checkExistingSession() {
       try {
+        const helpers = await loadLoginHelpers();
+        helpers.restoreDashboardCategory(window.sessionStorage, document.referrer, window.location.origin);
+        pendingBridgeQuery = helpers.dashboardBridgeQuery(window.sessionStorage);
         if (router.query.manual === '1') {
           stopTimers();
           setCheckingSession(false);
@@ -346,7 +367,7 @@ export default function CommanderLogin() {
           // A healthy staff session is only reusable when it belongs to THIS
           // Supabase user - a different account signed in on the same device
           // must get its own session, not the previous owner's venue.
-          if (isStaffSessionHealthy() && readStaffSession()?.user_id === session.user.id && !readDeviceClubPreference(session.user.id)) {
+          if (isStaffSessionHealthy() && readStaffSession()?.user_id === session.user.id && !helpers.readDeviceClubPreference(session.user.id)) {
             window.location.href = safeRedirectPath(consumeReturnUrl(), '/commander/dashboard', {
               allowedPrefixes: ['/commander'],
               disallowPrefixes: ['/commander/login'],
@@ -367,7 +388,7 @@ export default function CommanderLogin() {
             window.location.href = playerReturnTarget;
             return;
           }
-          if (isStaffSessionHealthy() && readStaffSession()?.user_id === refreshed.user.id && !readDeviceClubPreference(refreshed.user.id)) {
+          if (isStaffSessionHealthy() && readStaffSession()?.user_id === refreshed.user.id && !helpers.readDeviceClubPreference(refreshed.user.id)) {
             window.location.href = safeRedirectPath(consumeReturnUrl(), '/commander/dashboard', {
               allowedPrefixes: ['/commander'],
               disallowPrefixes: ['/commander/login'],
@@ -392,7 +413,7 @@ export default function CommanderLogin() {
         // A staff session is still stored (a PIN terminal session, or one the
         // server refused): ask the server. An expired or forged one used to
         // land here with no word of why (D-18).
-        if (await staleStaffSessionRejected()) {
+        if (await helpers.staleStaffSessionRejected()) {
           setError('Your Session Has Expired. Please Sign In Again.');
         }
       } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
@@ -434,7 +455,9 @@ export default function CommanderLogin() {
       console.warn('Login error:', err);
       // Wrong password is not an incident; anything else after Supabase
       // answered is (that is exactly what the missing-completeLogin bug was).
-      if (!/invalid login credentials/i.test(err?.message || '')) reportLoginFailure('login', err);
+      if (!/invalid login credentials/i.test(err?.message || '')) {
+        loadLoginHelpers().then((h) => h.reportLoginFailure('login', err)).catch(() => {});
+      }
       if (err.name === 'AbortError') {
         setError('Login Timed Out. Please Check Your Connection And Try Again.');
       } else {
@@ -485,7 +508,8 @@ export default function CommanderLogin() {
           setSsoLoading(false);
           return;
         }
-        window.location.href = `${HUB_ORIGIN}/commander/login?bridge=1${dashboardBridgeQuery(sessionStorage)}`;
+        const helpers = await loadLoginHelpers();
+        window.location.href = `${HUB_ORIGIN}/commander/login?bridge=1${helpers.dashboardBridgeQuery(sessionStorage)}`;
         return;
       }
 
@@ -566,7 +590,7 @@ export default function CommanderLogin() {
         />
         <section className={entryStyles.panel} aria-labelledby="commander-checking-title">
           <div role="status" aria-live="polite" aria-atomic="true">
-            <Loader2 className={`${entryStyles.statusIcon} ${entryStyles.loadingIcon}`} aria-hidden="true" />
+            <SpinnerIcon className={`${entryStyles.statusIcon} ${entryStyles.loadingIcon}`} />
             <h2 id="commander-checking-title" className={entryStyles.panelHeading}>Checking Your Session</h2>
             <p className={entryStyles.panelDescription}>Getting Your Poker Room Ready.</p>
           </div>
@@ -604,7 +628,7 @@ export default function CommanderLogin() {
             className={entryStyles.primaryAction}
             title="Continue With SSO"
           >
-            {ssoLoading && <Loader2 className={entryStyles.inlineSpinner} aria-hidden="true" />}
+            {ssoLoading && <SpinnerIcon className={entryStyles.inlineSpinner} />}
             <span>{ssoLoading ? 'Signing In...' : 'Continue As ' + (ssoEmail || 'Smarter.Poker')}</span>
           </button>
 
@@ -708,7 +732,7 @@ export default function CommanderLogin() {
               className={entryStyles.formSubmit}
               title="Sign In"
             >
-              {loading && <Loader2 className={entryStyles.inlineSpinner} aria-hidden="true" />}
+              {loading && <SpinnerIcon className={entryStyles.inlineSpinner} />}
               {loading ? 'Signing In...' : 'Sign In'}
             </button>
           </form>

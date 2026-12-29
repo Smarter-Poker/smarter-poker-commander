@@ -24,6 +24,7 @@ export const PRINTER_ALERT_STATUSES = Object.freeze([
 
 export const LOW_BATTERY_THRESHOLD_PCT = 15;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -65,6 +66,10 @@ export function evaluateHardwareAlert({
   };
 }
 
+/**
+ * @param {any} req
+ * @param {any} res
+ */
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -174,7 +179,7 @@ export default async function handler(req, res) {
     const devices = (Array.isArray(devicesRaw) ? devicesRaw : []).map((d) => {
       const evaluated = evaluateHardwareAlert(d);
       const parsedReasons = typeof d.alert_reason === 'string' && d.alert_reason.trim()
-        ? d.alert_reason.split(',').map((s) => s.trim()).filter(Boolean)
+        ? d.alert_reason.split(',').map((/** @type {string} */ s) => s.trim()).filter(Boolean)
         : [];
       return {
         ...d,
@@ -213,7 +218,7 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     try { reportApiError(err, req); } catch { /* ignore */ }
-    console.warn('[api/system/hardware-fleet] error:', err?.message || err);
+    console.warn('[api/system/hardware-fleet] error:', /** @type {any} */ (err)?.message || err);
     if (!res.headersSent) {
       return res.status(500).json({
         success: false,

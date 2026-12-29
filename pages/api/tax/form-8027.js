@@ -19,6 +19,7 @@ import {
   formatForm8027Csv,
 } from '../../../src/lib/commander/irsIrisGenerator';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -29,6 +30,10 @@ function getSupabase() {
   return _supabase;
 }
 
+/**
+ * @param {string} dateKey
+ * @param {boolean} [endOfDay]
+ */
 function isoDayBound(dateKey, endOfDay = false) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateKey || ''));
   if (!m) return new Date().toISOString();
@@ -38,6 +43,10 @@ function isoDayBound(dateKey, endOfDay = false) {
     : new Date(Date.UTC(y, mo - 1, d, 0, 0, 0, 0)).toISOString();
 }
 
+/**
+ * @param {any} req
+ * @param {any} res
+ */
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   try {
@@ -104,8 +113,12 @@ export default async function handler(req, res) {
         .maybeSingle(),
     ]);
 
-    const settlements = Array.isArray(settlementsPages?.rows) ? settlementsPages.rows : (Array.isArray(settlementsPages) ? settlementsPages : []);
-    const rotations = Array.isArray(rotationsPages?.rows) ? rotationsPages.rows : (Array.isArray(rotationsPages) ? rotationsPages : []);
+    const settlements = Array.isArray(settlementsPages?.rows)
+      ? settlementsPages.rows
+      : (Array.isArray(settlementsPages) ? /** @type {Array<Record<string, any>>} */ (settlementsPages) : []);
+    const rotations = Array.isArray(rotationsPages?.rows)
+      ? rotationsPages.rows
+      : (Array.isArray(rotationsPages) ? /** @type {Array<Record<string, any>>} */ (rotationsPages) : []);
 
     const report = generateForm8027TokeReport({
       venue: {

@@ -34,6 +34,7 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { buildCageZReport, openingBankForDay, readSnapshotRows } from '../../../src/lib/commander/cageReport';
 import { DRAWER_ROW_COLUMNS, drawerCashNow } from '../../../src/lib/commander/cashierDrawersRead';
 import { fireServerVenuePulse } from '../../../src/lib/commander/venueRealtimePulse';
+import { computeChipDenomMatrix } from '../../../src/lib/commander/chipDenomMatrix';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PIN_RE = /^\d{4,6}$/;
@@ -290,8 +291,32 @@ export default async function handler(req, res) {
     if (denyUnlessRole(res, outgoingStaff, CASHIER_ROLES, 'Blind Shift Count')) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const blindCashCents = parseNonNegCents(body.blind_cash_cents, body.blind_cash_usd, null);
-    const blindChipsCents = parseNonNegCents(body.blind_chips_cents, body.blind_chips_usd, 0);
+
+    let denominationMatrix = null;
+    if (body.denomination_breakdown !== undefined && body.denomination_breakdown !== null) {
+      const computed = computeChipDenomMatrix(body.denomination_breakdown);
+      if (!computed.ok) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'INVALID_DENOMINATION_BREAKDOWN',
+            message: computed.errors[0] || 'Invalid Denomination Breakdown',
+          },
+        });
+      }
+      denominationMatrix = computed;
+    }
+
+    const blindCashCents = parseNonNegCents(
+      body.blind_cash_cents,
+      body.blind_cash_usd,
+      denominationMatrix ? denominationMatrix.bills_total_cents : null,
+    );
+    const blindChipsCents = parseNonNegCents(
+      body.blind_chips_cents,
+      body.blind_chips_usd,
+      denominationMatrix ? denominationMatrix.chips_total_cents : 0,
+    );
 
     if (blindCashCents === null || blindChipsCents === null) {
       return res.status(400).json({
@@ -299,6 +324,20 @@ export default async function handler(req, res) {
         error: {
           code: 'INVALID_BLIND_AMOUNTS',
           message: 'Valid Non-Negative Blind Cash And Chip Counts Are Required',
+        },
+      });
+    }
+
+    if (
+      denominationMatrix
+      && (blindCashCents !== denominationMatrix.bills_total_cents
+        || blindChipsCents !== denominationMatrix.chips_total_cents)
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'DENOMINATION_TOTAL_MISMATCH',
+          message: 'Denomination Breakdown Totals Must Match Submitted Cash And Chip Amounts',
         },
       });
     }
@@ -488,7 +527,22 @@ export default async function handler(req, res) {
     const outgoingName = String(outgoingStaff.display_name || outgoingStaff.name || 'Outgoing Cashier').trim();
     const incomingName = String(incomingStaff.display_name || incomingStaff.name || 'Incoming Cashier').trim();
     const cleanNotes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) : null;
-    const chipRackBreakdown = sanitizeChipRackBreakdown(body.chip_rack_breakdown);
+    const baseChipRackBreakdown = sanitizeChipRackBreakdown(body.chip_rack_breakdown);
+    const chipRackBreakdown = denominationMatrix
+      ? {
+          ...baseChipRackBreakdown,
+          denomination_matrix: {
+            chips: denominationMatrix.chips,
+            bills: denominationMatrix.bills,
+            chips_total_cents: denominationMatrix.chips_total_cents,
+            bills_total_cents: denominationMatrix.bills_total_cents,
+            grand_total_cents: denominationMatrix.grand_total_cents,
+            variance_by_denomination: denominationMatrix.variance_by_denomination,
+            has_denomination_variance: denominationMatrix.has_denomination_variance,
+            hidden_offset_variance: denominationMatrix.hidden_offset_variance,
+          },
+        }
+      : baseChipRackBreakdown;
 
     const attestationHash = computeBlindShiftAttestationHash({
       venue_id: venueId,

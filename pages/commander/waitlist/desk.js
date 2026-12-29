@@ -73,6 +73,10 @@ const OfflineOutboxAndPrintBridgePanel = dynamic(
   () => import('../../../src/components/commander/system/OfflineOutboxAndPrintBridgePanel'),
   { ssr: false }
 );
+const FloorPaController = dynamic(
+  () => import('../../../src/components/commander/FloorPaController'),
+  { ssr: false }
+);
 
 const playSeatCall = () => {
   import('../../../src/lib/commander/soundEngine')
@@ -240,6 +244,7 @@ export default function WaitlistDesk() {
   const [selectedGame, setSelectedGame] = useState('');
   const [showMore, setShowMore] = useState(false);
   const [showAudio, setShowAudio] = useState(false);
+  const [showFloorPa, setShowFloorPa] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [custom, setCustom] = useState(DEFAULT_CUSTOM);
   const [holdMinutes, setHoldMinutes] = useState(null);
@@ -1771,6 +1776,7 @@ export default function WaitlistDesk() {
               ['History', () => setShowHistory(true)],
               ['Fairness Audit', () => setShowFairnessAudit(true)],
               ['Announcements & Audio', () => setShowAudio(v => !v)],
+              ['Floor PA Announcer', () => setShowFloorPa(v => !v)],
               ['Outbox & Print Bridge', () => setShowOutboxBridge(v => !v)],
               ['Desk Settings', () => { initialCustomRef.current = custom; setShowSettings(true); }],
             ].map(([label, open]) => (
@@ -2347,6 +2353,11 @@ export default function WaitlistDesk() {
       )}
 
       {/* P0-9: Mounted ConfirmDialog */}
+      {showFloorPa && (
+        <div className="px-4 py-3" data-testid="waitlist-desk-floor-pa">
+          <FloorPaController />
+        </div>
+      )}
       <ConfirmDialog />
 
       <InlineStyle css={`

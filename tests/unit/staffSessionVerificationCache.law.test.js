@@ -639,6 +639,7 @@ describe('commander_staff verification coalescing & bounded short-TTL cache', ()
 
     // Sanity check that our AST/source scan actually found the real staff mutators
     expect(staffMutators.sort()).toEqual([
+      'pages/api/admin/emergency-revoke.js',
       'pages/api/admin/owner-staff-pin.js',
       'pages/api/create-subscription.js',
       'pages/api/staff/[id].js',

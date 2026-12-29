@@ -28,7 +28,10 @@ export const RETRY_BACKOFF_DELAYS_MS = Object.freeze([
 
 export const SUPPORTED_WEBHOOK_EVENTS = Object.freeze([
   'waitlist.joined',
+  'waitlist.called',
   'waitlist.seated',
+  'jackpot.verified',
+  'day.closed',
   'tournament.started',
   'tournament.completed',
   'table.opened',

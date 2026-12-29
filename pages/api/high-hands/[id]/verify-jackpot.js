@@ -26,6 +26,7 @@ import { recordStaffAction } from '../../../../src/lib/commander/staffAudit';
 import { fireServerVenuePulse } from '../../../../src/lib/commander/venueRealtimePulse';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { dispatchPartnerWebhook } from '../../../../src/lib/commander/partnerWebhookDispatch';
 
 export const JACKPOT_W2G_SHARE_THRESHOLD_USD = 5000;
 export const JACKPOT_NVR_PRE_ROLL_MS = 90 * 1000;
@@ -285,6 +286,19 @@ export default async function handler(req, res) {
     });
 
     fireServerVenuePulse(existing.venue_id, ['high_hands', 'promotions', 'tv']);
+
+    await dispatchPartnerWebhook(sb, {
+      venueId: existing.venue_id,
+      eventType: 'jackpot.verified',
+      payload: {
+        high_hand_id: existing.id,
+        player_name: existing.player_name || null,
+        table_number: existing.table_number ?? null,
+        prize_amount: prizeAmount,
+        verified_at: nowIso,
+        w2g_count: w2gDrafts.filter((d) => d.w2g_required).length,
+      },
+    });
 
     return res.status(200).json({
       success: true,
