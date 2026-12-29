@@ -95,6 +95,19 @@ describe('player page census and business-date check', () => {
     expect(spec).toMatch(/retries: 0/);
   });
 
+  it('bounds each player navigation and screenshot independently of the whole census and reports stalled operations', () => {
+    const spec = read('tests/e2e/player-pages.spec.ts');
+    const setup = spec.slice(0, spec.indexOf('if (SIGNED_OUT) await page.goto'));
+    expect(setup).toContain('page.setDefaultNavigationTimeout(30_000)');
+    expect(setup).toContain('page.setDefaultTimeout(20_000)');
+    expect(spec).not.toMatch(/page\.(goto|screenshot)\([^;]*timeout:\s*0/);
+    const loop = spec.slice(spec.indexOf('for (const vp of VIEWPORTS)'), spec.indexOf("type: 'visited'"));
+    expect(loop).toMatch(/phase = 'navigation';\s*await page\.goto/);
+    expect(loop).toMatch(/phase = 'screenshot';\s*await page\.screenshot/);
+    expect(loop).toContain('[player-pages] FAILURES (1): ${route} @${width}px ${phase} failed after ${Date.now() - started}ms');
+    expect(loop).toMatch(/\.catch\(\(error\) => \{[\s\S]*?throw error;/);
+  });
+
   it('every failed assertion reaches one annotation, readable without log access', () => {
     expect(read('tests/e2e/player-pages.spec.ts')).toMatch(/\[player-pages\] FAILURES \(/);
     expect(playerStep).toMatch(/::error title=Player page census failures::/);
