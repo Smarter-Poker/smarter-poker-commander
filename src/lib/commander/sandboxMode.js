@@ -637,6 +637,79 @@ export const MIGRATION_VENDOR_PRESETS = {
       rewardpoints: 'starting_reward_points',
     },
   },
+  idscan_net: {
+    id: 'idscan_net',
+    label: 'IDScan.net / VeriScan',
+    shortLabel: 'IDScan.net',
+    description: 'Auto-Maps IDScan.net And VeriScan ID Scanner Visitor Export Columns.',
+    sampleHeaders: [
+      'FirstName', 'LastName', 'DOB', 'DocumentNumber', 'DocumentType',
+      'Jurisdiction', 'ExpirationDate', 'Address', 'City', 'PostalCode',
+      'Phone', 'Email', 'ScanDate',
+    ],
+    headerMap: {
+      firstname: 'first_name',
+      lastname: 'last_name',
+      dob: 'date_of_birth',
+      birthdate: 'date_of_birth',
+      dateofbirth: 'date_of_birth',
+      idnumber: 'id_number',
+      documentnumber: 'id_number',
+      licensenumber: 'id_number',
+      idtype: 'id_type',
+      documenttype: 'id_type',
+      issuingstate: 'id_state',
+      jurisdiction: 'id_state',
+      state: 'id_state',
+      expirationdate: 'id_expiry',
+      expdate: 'id_expiry',
+      idexpiry: 'id_expiry',
+      address: 'address',
+      street: 'address',
+      city: 'city',
+      postalcode: 'zip',
+      zip: 'zip',
+      phone: 'phone',
+      email: 'email',
+      scandate: 'last_visit',
+      lastvisit: 'last_visit',
+    },
+  },
+  patron_scan: {
+    id: 'patron_scan',
+    label: 'PatronScan',
+    shortLabel: 'PatronScan',
+    description: 'Auto-Maps PatronScan ID Scanner Guest, Expiry And Banned List Export Columns.',
+    sampleHeaders: [
+      'First Name', 'Last Name', 'Date Of Birth', 'Doc Number', 'ID Type',
+      'Province', 'Expiry Date', 'Banned', 'Notes', 'Phone', 'Email',
+      'Address', 'City', 'Postal Code',
+    ],
+    headerMap: {
+      firstname: 'first_name',
+      lastname: 'last_name',
+      dateofbirth: 'date_of_birth',
+      dob: 'date_of_birth',
+      idnumber: 'id_number',
+      docnumber: 'id_number',
+      idtype: 'id_type',
+      state: 'id_state',
+      province: 'id_state',
+      idexpiry: 'id_expiry',
+      expirydate: 'id_expiry',
+      banned: 'membership_status',
+      flagged: 'membership_status',
+      status: 'membership_status',
+      notes: 'notes',
+      comments: 'notes',
+      phone: 'phone',
+      email: 'email',
+      address: 'address',
+      city: 'city',
+      postalcode: 'zip',
+      zip: 'zip',
+    },
+  },
 };
 
 function normalizeHeaderKey(header) {
@@ -685,10 +758,22 @@ function heuristicFallbackField(norm) {
   return '';
 }
 
+const ID_SCANNER_DISTINCTIVE_HEADERS = {
+  idscan_net: new Set([
+    'documentnumber', 'documenttype', 'jurisdiction', 'issuingstate',
+    'expdate', 'scandate', 'idnumber', 'idtype', 'idexpiry', 'licensenumber',
+  ]),
+  patron_scan: new Set([
+    'docnumber', 'idnumber', 'idtype', 'idexpiry', 'expirydate',
+    'banned', 'flagged', 'province',
+  ]),
+};
+
 /**
  * Picks the competitor preset whose own column names match the most headers
- * (at least three), so a PokerAtlas, Bravo, TableCaptain or CasinoTrack export
- * maps itself on upload. Returns null when no preset is a clear match.
+ * (at least three), so a PokerAtlas, Bravo, TableCaptain, CasinoTrack,
+ * IDScan.net or PatronScan export maps itself on upload. Returns null when
+ * no preset is a clear match.
  */
 export function detectVendorPreset(headers = []) {
   if (!Array.isArray(headers) || headers.length === 0) return null;
@@ -697,6 +782,14 @@ export function detectVendorPreset(headers = []) {
   let bestScore = 0;
   for (const preset of Object.values(MIGRATION_VENDOR_PRESETS)) {
     if (preset.id === 'generic_csv' || preset.id === 'home_charity_roster') continue;
+    const distinctive = ID_SCANNER_DISTINCTIVE_HEADERS[preset.id];
+    if (distinctive) {
+      let distinctiveHits = 0;
+      for (const h of norms) {
+        if (distinctive.has(h)) distinctiveHits += 1;
+      }
+      if (distinctiveHits < 2) continue;
+    }
     const sampleKeys = new Set(preset.sampleHeaders.map(normalizeHeaderKey));
     // The Commander export shares plain headers (First Name, Phone) with every
     // roster, so only its own columns count toward recognising it.

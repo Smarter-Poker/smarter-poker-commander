@@ -2490,6 +2490,8 @@
 "Landmark":"Punto De Referencia",
 "Landmark Type":"Tipo De Punto De Referencia",
 "Language Selector":"Selector De Idioma",
+"Large File ({{1}} MB). Parsing On A Tablet May Take A Few Seconds":"Archivo Grande ({{1}} MB). Leerlo En Una Tableta Puede Tardar Unos Segundos",
+"Large File ({{1}} MB). Parsing On A Tablet May Take A Few Seconds.":"Archivo Grande ({{1}} MB). Leerlo En Una Tableta Puede Tardar Unos Segundos.",
 "Last 24 Hours":"Últimas 24 Horas",
 "Last 25 Recorded Table Events":"Últimos 25 Eventos Registrados De La Mesa",
 "Last 7 Days":"Últimos 7 Días",

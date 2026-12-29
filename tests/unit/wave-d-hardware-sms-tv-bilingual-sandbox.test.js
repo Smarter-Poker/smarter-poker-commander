@@ -294,6 +294,8 @@ describe('Wave D — src/lib/commander/sandboxMode.js', () => {
       'casino_track',
       'home_charity_roster',
       'commander_native',
+      'idscan_net',
+      'patron_scan',
     ]);
 
     const tcHeaders = [

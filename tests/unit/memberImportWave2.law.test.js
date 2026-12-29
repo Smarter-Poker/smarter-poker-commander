@@ -500,7 +500,7 @@ describe('Wiring', () => {
   it('the page sends the wave-2 options and uses the shared helpers', () => {
     const src = read('pages/commander/member-import.js');
     for (const needle of [
-      'buildErrorReportCsv(csvData.headers, csvData.rows, results.errors, escapeCsvCell)',
+      'buildErrorReportCsv(csvData.headers, csvData.rows, results.errors, csvEscape)',
       "action: 'link_relationships'",
       'acknowledge_screening: screeningAck',
       'require_fresh_waiver: requireFreshWaiver',
