@@ -27,7 +27,6 @@ import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth'
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
-import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
@@ -427,6 +426,7 @@ export default function CompSystem() {
 
   const printCompReceipt = async (data) => {
     try {
+      const { autoPrintReceipt } = await import('../../src/lib/commander/receiptTemplates');
       const res = await autoPrintReceipt(buildCompReceiptPayload({ ...data, venueName: receiptClubName, venueLogoUrl: receiptClubLogo }));
       if (!res.printed) setToast({ type: 'error', text: 'Could Not Auto-Print Receipt. Check Printer Settings.' });
     } catch (e) { console.warn('Receipt print failed:', e); }
@@ -434,6 +434,7 @@ export default function CompSystem() {
 
   const printRedemptionVoucher = async (v) => {
     try {
+      const { autoPrintReceipt } = await import('../../src/lib/commander/receiptTemplates');
       const res = await autoPrintReceipt(buildRedemptionVoucherPayload({ ...v, venueName: receiptClubName, venueLogoUrl: receiptClubLogo }));
       if (!res.printed) setToast({ type: 'error', text: 'Could Not Auto-Print Voucher. Check Printer Settings.' });
     } catch (e) { console.warn('Voucher print failed:', e); }

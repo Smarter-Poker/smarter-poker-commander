@@ -34,6 +34,7 @@ import { cleanDisplayNotes } from '../../../src/lib/commander/waitlistDisplayNot
 import { parseGameLabel, deskGameAvailability, gameLabelFromParts, choiceKey, waitlistGameKey, gameChoiceTitles } from '../../../src/lib/commander/waitlistGameChoices';
 import { liveGames, gameTables, openSeatsByTable, moveSeatIntent } from '../../../src/lib/commander/waitlistTableView';
 import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAccess';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
 import { isSamePlayer } from '../../../src/lib/commander/playerIdentity';
 import { averageWaitMinutes } from '../../../src/lib/commander/waitEstimateClient';
@@ -607,14 +608,15 @@ export default function WaitlistDesk() {
     onNetwork();
     window.addEventListener('online', onNetwork);
     window.addEventListener('offline', onNetwork);
-    const interval = setInterval(() => fetchData(controller.signal), 30000);
     return () => {
+      requestNumber.current += 1;
       controller.abort();
-      clearInterval(interval);
       window.removeEventListener('online', onNetwork);
       window.removeEventListener('offline', onNetwork);
     };
   }, [fetchData]);
+
+  useVisibilityPolling(() => { fetchData(); }, 30000);
 
   const [venueId] = useState(() => getVenueId());
   const tierBadges = useEarnedTierBadges(venueId, waitlists.map((w) => w?.player_id), updatedAt);

@@ -805,7 +805,7 @@ export default function LeaderboardDisplay() {
         staleLabel={tr(staleLabel) || offlineSnapLabel}
         isPreview={isPreview}
       >
-      <div
+      <main
         onClick={goFS}
         className={`bg-black text-white font-sans select-none flex flex-col ${portrait.preview} ${lb.root}`}
         style={{ height: 'var(--commander-public-viewport, 100vh)' }}
@@ -1108,7 +1108,7 @@ export default function LeaderboardDisplay() {
           </p>
           <p className="text-[#9FB3C8] text-lg tracking-wider">{tr('Powered By Smarter.Poker')}</p>
         </div>
-      </div>
+      </main>
       </TvDisplayShell>
     </>
   );

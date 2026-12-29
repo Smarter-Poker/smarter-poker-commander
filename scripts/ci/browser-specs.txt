@@ -103,3 +103,4 @@ tests/e2e/tv-soak-d.spec.ts
 tests/e2e/phase4-enterprise-surfaces.spec.ts
 tests/e2e/phase5-icm-cage-and-floor.spec.ts
 tests/e2e/phase8-operational-consoles.spec.ts
+tests/e2e/phase9-landmarks-and-responsive.spec.ts

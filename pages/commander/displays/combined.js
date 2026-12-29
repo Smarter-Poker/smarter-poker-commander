@@ -498,7 +498,7 @@ function CombinedPanels() {
         staleLabel={tr(staleLabel) || offlineSnapLabel}
         isPreview={isPreview}
       >
-      <div
+      <main
         onClick={goFullscreen}
         className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
       >
@@ -575,7 +575,7 @@ function CombinedPanels() {
             showBorder={true}
           />
         </div>
-      </div>
+      </main>
       </TvDisplayShell>
     </>
   );

@@ -54,7 +54,6 @@ import {
 } from '../../src/lib/commander/floorReconnectRecovery';
 import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
 import { cameraFailureText, hardwareSeatScan } from '../../src/lib/commander/seatScanInput';
-import { formatTableMoveSlip, autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import {
     DEVICE_CREDENTIAL_HEADER,
     clearDeviceCredential,
@@ -1252,6 +1251,7 @@ export default function TableTabletsPage() {
     const handlePrintMoveSlip = useCallback(async (slipPayload) => {
         if (!slipPayload) return;
         try {
+            const { formatTableMoveSlip, autoPrintReceipt } = await import('../../src/lib/commander/receiptTemplates');
             const slip = formatTableMoveSlip({ ...slipPayload, venueName: receiptClubName, venueLogoUrl: receiptClubLogo });
             const res = await autoPrintReceipt(slip);
             if (res?.printed) {

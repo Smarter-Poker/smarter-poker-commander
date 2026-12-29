@@ -30,6 +30,7 @@ import styles from '../../src/components/commander/dashboard/CobaltDashboard.mod
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { scopedVenueName, venueKey } from '../../src/lib/commander/venueDisplayName';
 // Rendered on the server as before; its script is not part of the first load.
 const PageHelp = dynamic(() => import('../../src/components/commander/shared/PageHelp'));
@@ -450,13 +451,13 @@ export default function CommanderDashboard() {
     if (!staff?.venue_id) return undefined;
     const ctrl = new AbortController();
     fetchHardStop(ctrl.signal);
-    const interval = setInterval(() => fetchHardStop(), 60000);
     return () => {
       settingsRequest.current += 1;
       ctrl.abort();
-      clearInterval(interval);
     };
   }, [staff?.venue_id, fetchHardStop]);
+
+  useVisibilityPolling(() => { fetchHardStop(); }, 60000, { enabled: Boolean(staff?.venue_id) });
 
   // Unified Real-Time Sync via Singleton WebSocket
   useCommanderSync(staff?.venue_id || null, () => fetchHardStop(), { entities: ['settings'] });

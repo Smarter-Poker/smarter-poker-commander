@@ -480,7 +480,7 @@ export default function ServiceQueueKdsDisplay() {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 330px), 1fr))',
             gap: '16px',
             alignItems: 'stretch',
           }}
@@ -501,6 +501,7 @@ export default function ServiceQueueKdsDisplay() {
                 as="article"
                 depth="raised"
                 style={{
+                  minWidth: 0,
                   padding: '18px',
                   display: 'flex',
                   flexDirection: 'column',

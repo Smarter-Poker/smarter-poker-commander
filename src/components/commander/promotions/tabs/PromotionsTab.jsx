@@ -139,9 +139,10 @@ export default function PromotionsTab({ ctx }) {
           )}
 
           {jackpots.length > 0 && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 12 }}>
               {jackpots.map(jp => (
                 <div key={jp.id} style={{
+                  minWidth: 0,
                   background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 14,
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
@@ -415,7 +416,7 @@ export default function PromotionsTab({ ctx }) {
         ) : (
           <div style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))',
             gap: 16,
           }}>
             {filteredPromos.map((promo, idx) => {
@@ -424,6 +425,7 @@ export default function PromotionsTab({ ctx }) {
                 <div
                   key={promo.id}
                   style={{
+                    minWidth: 0,
                     position: 'relative',
                     opacity: draggedId === promo.id ? 0.4 : 1,
                     border: dragOverId === promo.id ? '2px dashed #1054AE' : '1px solid #2A4560',

@@ -514,7 +514,7 @@ export default function PromotionsDisplay() {
         staleLabel={tr(staleLabel) || offlineSnapLabel}
         isPreview={isPreview}
       >
-      <div
+      <main
         onClick={goFullscreen}
         className={`h-screen relative bg-black text-white font-sans select-none overflow-hidden flex flex-col ${portrait.preview}`}
       >
@@ -760,7 +760,7 @@ export default function PromotionsDisplay() {
             </a>
           )}
         </footer>
-      </div>
+      </main>
       </TvDisplayShell>
     </>
   );

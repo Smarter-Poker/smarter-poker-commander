@@ -657,9 +657,9 @@ export default function CommanderTournamentsPage() {
     return (
       <CommanderLayout title={`Tournaments | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=tournaments">
         <SEOHead title="Commander - Tournaments" description="Club Commander Tournament Management" noindex={true} />
-        <div style={{ ...S.page, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <main style={{ ...S.page, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <Loader2 size={36} style={{ color: '#F2F7FF', animation: 'spin 1s linear infinite' }} />
-        </div>
+        </main>
         <InlineStyle css={`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`} />
       </CommanderLayout>
     );
@@ -668,7 +668,7 @@ export default function CommanderTournamentsPage() {
   return (
     <CommanderLayout title={`Tournaments | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=tournaments">
       <SEOHead title="Commander - Tournaments" description="Club Commander Tournament Management" noindex={true} />
-      <div className={styles.manager}>
+      <main className={styles.manager}>
         <PageHelp title="Tournaments"
           summary="Select A Tournament To See Details And Open Director. The Upcoming Total Includes All Future Starts. Use Filters For Formats, Test Data And History." />
         <div data-page-bar="" className={styles.actions}>
@@ -767,7 +767,7 @@ export default function CommanderTournamentsPage() {
               </SatinButton>
             </div>
             {seriesStripOpen && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 10, marginTop: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 290px), 1fr))', gap: 10, marginTop: 12 }}>
                 {multiFlightSeries.map((ser) => {
                   const isOpen = Boolean(expandedSeriesKeys[ser.key]);
                   const overlay = ser.seriesGuarantee > 0 ? Math.max(0, ser.seriesGuarantee - ser.combinedPrizePool) : 0;
@@ -775,6 +775,7 @@ export default function CommanderTournamentsPage() {
                     <div
                       key={ser.key}
                       style={{
+                        minWidth: 0,
                         background: '#132240',
                         border: '1px solid #1E3A5F',
                         borderRadius: 12,
@@ -960,7 +961,7 @@ export default function CommanderTournamentsPage() {
             <SatinButton variant="primary" onClick={() => setShowCreate(true)}><Plus size={16} /> Create Tournament</SatinButton>
           </div>
         ))}
-      </div>
+      </main>
 
       <InlineStyle css={`
         @keyframes spin  { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
