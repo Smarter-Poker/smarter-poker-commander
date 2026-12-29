@@ -48,6 +48,10 @@ const FloorQuickJumpBar = dynamic(
   () => import('../../src/components/commander/floor/FloorQuickJumpBar'),
   { ssr: false }
 );
+const PrivateTableBookingModal = dynamic(
+  () => import('../../src/components/commander/tables/PrivateTableBookingModal'),
+  { ssr: false }
+);
 
 const FALLBACK_GAME_TYPES = [
   { type: 'NLH', name: "No Limit Hold'em", color: '#F2F7FF', stakesList: ['$1/$2', '$1/$3', '$2/$5', '$5/$10', '$10/$25'] },
@@ -109,6 +113,7 @@ export default function OpenGame() {
   const [notifyTopCount, setNotifyTopCount] = useState(9);
   const [openedFromWaitlist, setOpenedFromWaitlist] = useState(false);
   const [showQuickJump, setShowQuickJump] = useState(false);
+  const [showPrivateBookingModal, setShowPrivateBookingModal] = useState(false);
   const [scannedLineup, setScannedLineup] = useState([]); // [{ id, name, qr_code }]
   const [scannedDealerBadge, setScannedDealerBadge] = useState('');
 
@@ -1068,6 +1073,14 @@ export default function OpenGame() {
           <div className="flex items-center gap-2">
             <SatinButton
               variant="secondary"
+              data-testid="open-private-table-booking-btn"
+              onClick={() => setShowPrivateBookingModal(true)}
+              style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
+            >
+              <Bookmark className="w-4 h-4" aria-hidden="true" /> Private Bookings
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
               onClick={() => setShowQuickJump(true)}
               aria-label="Quick Jump Bar"
               style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
@@ -1980,6 +1993,20 @@ export default function OpenGame() {
         onOpenChange={setShowQuickJump}
         tables={allTables}
       />
+
+      {showPrivateBookingModal && (
+        <PrivateTableBookingModal
+          venueId={venueId}
+          tables={allTables}
+          selectedTable={selectedTable}
+          onClose={() => setShowPrivateBookingModal(false)}
+          onToast={(t) => setToast(t)}
+          onBookingChange={() => {
+            fetchRoomState();
+            broadcastChange('tables');
+          }}
+        />
+      )}
 
       {/* Fixed Toast */}
       {toast && (

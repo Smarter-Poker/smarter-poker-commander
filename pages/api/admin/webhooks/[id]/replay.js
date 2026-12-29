@@ -107,9 +107,11 @@ export default async function handler(req, res) {
 
     const urlCheck = validateWebhookUrl(webhook.endpoint_url);
     if (!urlCheck.valid) {
+      const errCode = 'code' in urlCheck ? urlCheck.code : 'INVALID_WEBHOOK_URL';
+      const errMsg = 'error' in urlCheck ? urlCheck.error : 'Invalid Partner Webhook Endpoint URL';
       return res.status(400).json({
         success: false,
-        error: { code: urlCheck.code, message: urlCheck.error },
+        error: { code: errCode, message: errMsg },
       });
     }
 

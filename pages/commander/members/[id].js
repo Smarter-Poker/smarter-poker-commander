@@ -822,7 +822,7 @@ function MemberProfileView({ id, staffSession }) {
     ]);
   }, []);
 
-  const handleReleaseFaceReader = useCallback(async () => {
+  const releaseFaceReader = useCallback(async () => {
     try {
       const mod = await import('../../../src/lib/idscan/registerFaceReader');
       if (typeof mod.releaseFaceReader === 'function') {
@@ -846,8 +846,8 @@ function MemberProfileView({ id, staffSession }) {
   }, [ensureIdScanDecoders]);
 
   const openIdEntry = useCallback(async () => {
-    await ensureIdScanDecoders().catch(() => { /* fallback handled by scanner modal */ });
     const count = await countVideoInputs();
+    await ensureIdScanDecoders().catch(() => { /* fallback handled by scanner modal */ });
     if (!mounted.current) return;
     if (chooseIdEntryMode(count, { captureSupported: cameraCaptureSupported() }) === 'scanner') {
       openIdScannerEntry({ noCamera: true, cameraAvailable: false });
@@ -3565,7 +3565,7 @@ function MemberProfileView({ id, staffSession }) {
           onComplete={handleIdCaptureComplete}
           onUseHardwareScanner={() => openIdScannerEntry({ noCamera: false, cameraAvailable: false })}
           onEnterByHand={() => openIdScannerEntry({ noCamera: false, cameraAvailable: false })}
-          onReleaseFaceReader={handleReleaseFaceReader}
+          onReleaseFaceReader={releaseFaceReader}
         />
 
         <MemberIdScannerModal

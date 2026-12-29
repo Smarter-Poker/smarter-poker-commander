@@ -564,16 +564,17 @@ describe('Phase 9 Lane B: P9-06, P9-07, P9-08 & P9-09 Permanent Law Suite', () =
   //        NvrCameraBookmarkLink in SurveillanceBookmarksPanel, and
   //        SandboxIsolationAuditCard in SystemInfoDetails
   // ═══════════════════════════════════════════════════════════════════════════
-  describe('P9-09: PrivateTableBookingModal on tables.js, NvrCameraBookmarkLink in SurveillanceBookmarksPanel & SandboxIsolationAuditCard', () => {
-    it('dynamically mounts PrivateTableBookingModal and migrates background polling to useVisibilityPolling on pages/commander/tables.js', () => {
+  describe('P9-09: PrivateTableBookingModal on open-game.js, useVisibilityPolling on tables.js, NvrCameraBookmarkLink in SurveillanceBookmarksPanel & SandboxIsolationAuditCard', () => {
+    it('dynamically mounts PrivateTableBookingModal on pages/commander/open-game.js and migrates background polling to useVisibilityPolling on pages/commander/tables.js', () => {
+      const openGameSrc = read('pages/commander/open-game.js');
       const tablesSrc = read('pages/commander/tables.js');
 
-      expect(tablesSrc).toMatch(
+      expect(openGameSrc).toMatch(
         /const\s+PrivateTableBookingModal\s*=\s*dynamic\(\s*\(\)\s*=>\s*import\(['"]\.\.\/\.\.\/src\/components\/commander\/tables\/PrivateTableBookingModal['"]\)\s*,\s*\{\s*ssr:\s*false\s*\}/,
       );
-      expect(tablesSrc).toContain('data-testid="open-private-table-booking-btn"');
-      expect(tablesSrc).toContain('Private Bookings');
-      expect(tablesSrc).toContain('<PrivateTableBookingModal');
+      expect(openGameSrc).toContain('data-testid="open-private-table-booking-btn"');
+      expect(openGameSrc).toContain('Private Bookings');
+      expect(openGameSrc).toContain('<PrivateTableBookingModal');
 
       expect(tablesSrc).toContain("import useVisibilityPolling from '../../src/hooks/useVisibilityPolling'");
       expect(tablesSrc).toContain('useVisibilityPolling(fetchTables, 30000');

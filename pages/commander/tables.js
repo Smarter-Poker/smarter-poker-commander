@@ -30,7 +30,6 @@ import { fallbackPlayerAvatar, resolvePlayerAvatar } from '../../src/lib/command
 const SeatActionDrawer = dynamic(() => import('../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });
 const AddTableModal = dynamic(() => import('../../src/components/commander/tables/AddTableModal'), { ssr: false });
 const BatchProvisionTablesModal = dynamic(() => import('../../src/components/commander/tables/BatchProvisionTablesModal'), { ssr: false });
-const PrivateTableBookingModal = dynamic(() => import('../../src/components/commander/tables/PrivateTableBookingModal'), { ssr: false });
 const BulkTimeCreditModal = dynamic(() => import('../../src/components/commander/tables/BulkTimeCreditModal'), { ssr: false });
 const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
 // Hosts TableMaintenanceModal, TableHistoryPanel, TableRuleTagsDrawer, LoadError, filters, idle grid & online reconcile banner.
@@ -128,7 +127,6 @@ export default function CommanderTablesPage() {
   const [seatDrawer, setSeatDrawer] = useState(null); // { tableId, seatNumber }
   const [showAddModal, setShowAddModal] = useState(false);
   const [showBatchProvisionModal, setShowBatchProvisionModal] = useState(false);
-  const [showPrivateBookingModal, setShowPrivateBookingModal] = useState(false);
   const [showBulkCreditModal, setShowBulkCreditModal] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [showBalanceAdvisor, setShowBalanceAdvisor] = useState(false);
@@ -162,7 +160,6 @@ export default function CommanderTablesPage() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') {
         if (pitToolsOpen) { setPitToolsOpen(false); return; }
-        if (showPrivateBookingModal) { setShowPrivateBookingModal(false); return; }
         if (maintenanceTable) { setMaintenanceTable(null); return; }
         if (historyTable) { setHistoryTable(null); return; }
         if (showBulkCreditModal) { setShowBulkCreditModal(false); return; }
@@ -172,7 +169,7 @@ export default function CommanderTablesPage() {
       }
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      if (showAddModal || showPrivateBookingModal || showBulkCreditModal || seatDrawer || maintenanceTable || historyTable) return;
+      if (showAddModal || showBulkCreditModal || seatDrawer || maintenanceTable || historyTable) return;
       if (typeof window !== 'undefined' && Date.now() <= Number(window.__commanderWedgeBurstUntil || 0)) return;
       if (e.key === '/') {
         e.preventDefault();
@@ -186,7 +183,7 @@ export default function CommanderTablesPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pitToolsOpen, showAddModal, showPrivateBookingModal, showBulkCreditModal, seatDrawer, maintenanceTable, historyTable]);
+  }, [pitToolsOpen, showAddModal, showBulkCreditModal, seatDrawer, maintenanceTable, historyTable]);
 
   useEffect(() => {
     if (!pitToolsOpen) return undefined;
@@ -706,14 +703,6 @@ export default function CommanderTablesPage() {
               </SatinButton>
               <SatinButton
                 variant="secondary"
-                data-testid="open-private-table-booking-btn"
-                onClick={() => setShowPrivateBookingModal(true)}
-                className="min-h-[44px] px-3.5 text-xs font-semibold"
-              >
-                Private Bookings
-              </SatinButton>
-              <SatinButton
-                variant="secondary"
                 data-testid="open-batch-provision-tables-btn"
                 onClick={() => setShowBatchProvisionModal(true)}
                 style={{ gap: '6px', padding: '0 14px', minHeight: 44, color: '#F2F7FF', fontWeight: 600, fontSize: '13px' }}
@@ -1185,21 +1174,6 @@ export default function CommanderTablesPage() {
             requestConfirm={requestConfirm}
             onClose={() => setShowAddModal(false)}
             onSubmit={handleAddTables}
-            onToast={(t) => setToast(t)}
-            onBookingChange={() => {
-              fetchTables();
-              broadcastChange('tables');
-            }}
-          />
-        )}
-
-        {showPrivateBookingModal && (
-          <PrivateTableBookingModal
-            venueId={venueId}
-            tables={tables}
-            selectedTable={selectedTable}
-            requestConfirm={requestConfirm}
-            onClose={() => setShowPrivateBookingModal(false)}
             onToast={(t) => setToast(t)}
             onBookingChange={() => {
               fetchTables();

@@ -36,6 +36,7 @@ function chunks(list) {
 import { POKER_TOURNAMENT_NET_THRESHOLD, isReportable, minimumReportingAmount } from '../../../src/lib/commander/w2gRules';
 
 export const W2G_NET_WIN_THRESHOLD = POKER_TOURNAMENT_NET_THRESHOLD;
+export const CSV_FORMULA_PREFIX_RE = /^\s*[=+\-@\t\r]/;
 
 /** @type {any} */
 let _supabase = null;

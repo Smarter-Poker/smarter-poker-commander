@@ -24,6 +24,7 @@ import {
 import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 
 const SCAN_RECONCILIATION_ROLES = Object.freeze([...MANAGER_ROLES, 'gm', 'cashier']);
+export const CSV_FORMULA_PREFIX_RE = /^\s*[=+\-@\t\r]/;
 
 /** @type {any} */
 let _supabase = null;

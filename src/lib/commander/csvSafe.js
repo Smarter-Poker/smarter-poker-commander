@@ -9,7 +9,7 @@
  * Rule 0: Zero em-dashes, zero en-dashes, zero emojis.
  */
 
-const FORMULA_TRIGGER_RE = /^[\s]*[=+\-@]|^[\t\r]/;
+const FORMULA_TRIGGER_RE = /^[\s]*[=+\-@\t\r]/;
 
 /**
  * Escape a single CSV cell value against RFC 4180 delimiters and spreadsheet formula injection.
