@@ -102,6 +102,21 @@ function sessionContext(raw) {
   } catch { return raw; }
 }
 
+// The admin PIN gate runs before staff authorization. Its 401 belongs to
+// the requesting panel. Renewing a staff session cannot unlock an admin PIN.
+async function isAdminPinChallenge(url, response) {
+  if (typeof window === 'undefined' || response.status !== 401 ||
+      response.headers?.get?.('X-Commander-Admin-Pin') !== 'required' || response.redirected) return false;
+  try {
+    const target = new URL(url, window.location.origin);
+    if (target.origin !== window.location.origin || !/^\/api\/(?:commander\/)?admin\//.test(target.pathname)) return false;
+    const body = await response.clone().json();
+    return body?.error === 'Admin PIN Required';
+  } catch {
+    return false;
+  }
+}
+
 function announceUnauthorized(url) {
   if (typeof window === 'undefined') return;
   try {
@@ -156,6 +171,7 @@ export async function commanderFetch(url, opts = {}) {
   // password: re-mint it from the live session and retry the request once.
   // Only if THAT fails do we announce the 401.
   if (response.status === 401 && typeof window !== 'undefined' && !opts.__commanderRetried) {
+    if (await isAdminPinChallenge(url, response)) return response;
     if (sessionContext(initialSession) !== sessionContext(getStaffSession())) return response;
     let healed = false;
     try { healed = await refreshStaffSession(); } catch { healed = false; }
@@ -166,7 +182,7 @@ export async function commanderFetch(url, opts = {}) {
     }
   }
 
-  if (response.status === 401) {
+  if (response.status === 401 && !(await isAdminPinChallenge(url, response))) {
     announceUnauthorized(url);
     return response;
   }
