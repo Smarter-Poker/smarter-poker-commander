@@ -18,7 +18,7 @@ import {
   ArrowRightLeft, Loader2, RefreshCw, Users, Unlink, Link2,
   CheckCircle2, AlertTriangle, Crown, ArrowRight,
   Hash, List, ChevronRight, Bell, Armchair,
-  Clock, ArrowUp, ArrowDown, Plus, X, Send
+  Clock, ArrowUp, ArrowDown, Plus, X, Send, Scale
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
@@ -46,6 +46,10 @@ const TableChangeTransferModal = dynamic(
 );
 const FloorQuickJumpBar = dynamic(
   () => import('../../src/components/commander/floor/FloorQuickJumpBar'),
+  { ssr: false }
+);
+const TableBalanceAdvisorDrawer = dynamic(
+  () => import('../../src/components/commander/floor/TableBalanceAdvisorDrawer'),
   { ssr: false }
 );
 
@@ -121,6 +125,7 @@ export default function MustMoveManager() {
 
   // Wave 2: Notify + Grace Countdown, Feeder Priority, Room-Wide Table-Change Queue, Online Auto-Reconcile
   const [activeView, setActiveView] = useState('all'); // 'all' | 'chains' | 'table_changes'
+  const [showAdvisor, setShowAdvisor] = useState(false);
   const [settingsByGame, setSettingsByGame] = useState({});
   const [graceMinutesByGame, setGraceMinutesByGame] = useState({});
   const [sendSmsByGame, setSendSmsByGame] = useState({});
@@ -976,7 +981,27 @@ export default function MustMoveManager() {
                 <List size={14} />
                 <span>Table-Change Requests ({tableChangeQueue.length})</span>
               </SatinChip>
+              <SatinButton
+                type="button"
+                variant={showAdvisor ? 'primary' : 'secondary'}
+                pressed={showAdvisor}
+                aria-expanded={showAdvisor}
+                data-testid="must-move-balance-advisor-toggle"
+                onClick={() => setShowAdvisor((prev) => !prev)}
+                className="min-h-[44px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Scale size={14} />
+                <span>Balance &amp; Must-Move Advisor</span>
+              </SatinButton>
             </div>
+
+            {showAdvisor && (
+              <TableBalanceAdvisorDrawer
+                mode="cash"
+                venueId={venueId}
+                onClose={() => setShowAdvisor(false)}
+              />
+            )}
 
             {/* ── Move Ready Auto-Alert Banner (P1-16) ── */}
             {moveAlerts.length > 0 && (

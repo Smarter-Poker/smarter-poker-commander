@@ -22,7 +22,6 @@ import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync'
 import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench, Star, ListOrdered, GitMerge, Radar, Shield, Plus } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
-import { buildThermalReceiptsForJob, printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
 import { getStaffData, getVenueId } from '../../../../src/lib/commander/clientAuth';
 import {
   HARDWARE_SCAN_EVENT,
@@ -55,6 +54,14 @@ const Wave5TdOperationsPanels = dynamic(
 );
 const TdaAutoBalancePanel = dynamic(
   () => import('../../../../src/components/commander/td/TdaAutoBalancePanel'),
+  { ssr: false }
+);
+const TableBalanceAdvisorDrawer = dynamic(
+  () => import('../../../../src/components/commander/floor/TableBalanceAdvisorDrawer'),
+  { ssr: false }
+);
+const HandForHandBarrierCard = dynamic(
+  () => import('../../../../src/components/commander/td/HandForHandBarrierCard'),
   { ssr: false }
 );
 
@@ -162,6 +169,7 @@ export default function TDTablesMap() {
   const [breakOrderBusy, setBreakOrderBusy] = useState(false);
   const [lastBreakReceipts, setLastBreakReceipts] = useState(null);
   const [flightModalOpen, setFlightModalOpen] = useState(false);
+  const [showBalanceAdvisor, setShowBalanceAdvisor] = useState(false);
   const [floorFetchedAtMs, setFloorFetchedAtMs] = useState(0);
   const [verifyingTableNum, setVerifyingTableNum] = useState(null);
 
@@ -421,6 +429,7 @@ export default function TDTablesMap() {
   const printAutoBreakReceipts = async (autoBreakResult) => {
     const receipts = autoBreakResult?.receipts || [];
     if (receipts.length === 0) return false;
+    const { printSeatChangeCards } = await import('../../../../src/lib/commander/receiptTemplates');
     const printed = await printSeatChangeCards(receipts);
     if (!printed) {
       setToast({ type: 'error', text: 'Popup Blocked. Seat Change Cards Are Waiting At The Print Station.' });
@@ -537,7 +546,10 @@ export default function TDTablesMap() {
     // paired on this terminal; otherwise fall through to the Print Station queue
     // (which auto-prints with zero clicks) without popping up a dialog on floor tablets.
     try {
-      const escposMod = await import('../../../../src/lib/commander/escposPrinter');
+      const [escposMod, { buildThermalReceiptsForJob }] = await Promise.all([
+        import('../../../../src/lib/commander/escposPrinter'),
+        import('../../../../src/lib/commander/receiptTemplates'),
+      ]);
       if (escposMod.isSilentAutoPrintEnabled()) {
         const thermalReceipts = buildThermalReceiptsForJob(
           { job_type: 'seat_change', payload: { receipts } },
@@ -698,6 +710,7 @@ export default function TDTablesMap() {
         // Only print locally when the print-station queue failed so a single
         // balance never prints duplicate slips (2 at station + 2 locally).
         if (!queued) {
+          const { printSeatChangeCards } = await import('../../../../src/lib/commander/receiptTemplates');
           await printSeatChangeCards(executed.map(m => ({
             ...readVenueIdentity(),
             tournament_name: floor?.tournament?.name || 'Tournament',
@@ -842,7 +855,8 @@ export default function TDTablesMap() {
       // Print here as well so a TD with a paired printer gets them without
       // walking over; a blocked popup loses nothing.
       if (resolved.length > 0) {
-        printSeatChangeCards(resolved.map(r => ({
+        const { printSeatChangeCards } = await import('../../../../src/lib/commander/receiptTemplates');
+        await printSeatChangeCards(resolved.map(r => ({
           ...readVenueIdentity(),
           tournament_name: floor?.tournament?.name || 'Tournament',
           buyin_amount: floor?.tournament?.buyin_amount ?? null,
@@ -1298,6 +1312,17 @@ export default function TDTablesMap() {
               or riding the fallback poll. */}
           <ConnectionPill conn={conn} />
           <div className="flex items-center gap-2 ml-auto">
+            <SatinButton
+              variant={showBalanceAdvisor ? 'primary' : 'secondary'}
+              type="button"
+              pressed={showBalanceAdvisor}
+              aria-expanded={showBalanceAdvisor}
+              data-testid="td-tables-balance-advisor-toggle"
+              onClick={() => setShowBalanceAdvisor((prev) => !prev)}
+              className="min-h-[44px] px-3 rounded-xl border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5"
+            >
+              <Scale className="w-4 h-4 text-[#F2F7FF]" /> TDA Balance Advisor
+            </SatinButton>
             <SatinButton variant="primary"
               type="button"
               onClick={() => setFlightModalOpen(true)}
@@ -1632,6 +1657,25 @@ export default function TDTablesMap() {
                 </span>
               ))}
             </div>
+          </div>
+        )}
+
+        {tournamentId && (
+          <div className="mx-4 mt-3 mb-3 space-y-3">
+            <HandForHandBarrierCard
+              tournamentId={tournamentId}
+              venueId={floor?.tournament?.venue_id || getVenueId() || null}
+              canManageDirector={true}
+              onNotify={setToast}
+            />
+            {showBalanceAdvisor && (
+              <TableBalanceAdvisorDrawer
+                mode="tournament"
+                tournamentId={tournamentId}
+                venueId={floor?.tournament?.venue_id || getVenueId() || null}
+                onClose={() => setShowBalanceAdvisor(false)}
+              />
+            )}
           </div>
         )}
 

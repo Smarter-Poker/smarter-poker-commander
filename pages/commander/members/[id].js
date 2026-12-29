@@ -13,9 +13,7 @@
 import { copyText } from '../../../src/lib/commander/copyText';
 import { membershipPlanStatus } from '../../../src/lib/commander/memberDefaults';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
-import '../../../src/lib/idscan/registerPdf417Fallback';
-import '../../../src/lib/idscan/registerFaceReader';
-import { releaseFaceReader } from '../../../src/lib/idscan/registerFaceReader';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import dynamic from 'next/dynamic';
@@ -52,7 +50,6 @@ import { apiData, apiError, apiFailed, asArray, readJson } from '../../../src/li
 import { formatDateKey } from '../../../src/lib/commander/businessDate';
 import { displayTxNotes } from '../../../src/components/commander/cashier/cashierUtils';
 import { compLogSign } from '../../../src/lib/commander/compRules';
-import { formatHoursMinutes, printCardTimeSlip } from '../../../src/lib/commander/cardTimeSlip';
 import StaffPinModal from '../../../src/components/commander/shared/StaffPinModal';
 import MemberLeagueBadges from '../../../src/components/commander/leagues/MemberLeagueBadges';
 import {
@@ -60,6 +57,17 @@ import {
   clearCachedVerifiedStaffPin,
   getCachedVerifiedStaffPin,
 } from '../../../src/lib/commander/staffPinCache';
+
+function formatHoursMinutes(minutes) {
+  const numeric = Number(minutes);
+  if (!Number.isFinite(numeric)) return '0h 0m';
+  const rounded = Math.round(numeric);
+  const sign = rounded < 0 ? '-' : '';
+  const abs = Math.abs(rounded);
+  const hours = Math.floor(abs / 60);
+  const mins = abs % 60;
+  return `${sign}${hours}h ${mins}m`;
+}
 
 function formatSafeDate(raw) {
   if (!raw) return '--';
@@ -94,6 +102,7 @@ function buildPinOverrideHeaders(verifiedStaff) {
 }
 
 const MemberLoyaltyPanel = dynamic(() => import('../../../src/components/commander/members/MemberLoyaltyPanel'), { ssr: false });
+const MemberArenaFlywheelPanel = dynamic(() => import('../../../src/components/commander/members/MemberArenaFlywheelPanel'), { ssr: false });
 const MembershipLifecyclePanel = dynamic(() => import('../../../src/components/commander/members/MembershipLifecyclePanel'), { ssr: false });
 const MembershipFormButton = dynamic(() => import('../../../src/components/commander/members/MembershipFormButton'), { ssr: false });
 const MemberCard = dynamic(() => import('../../../src/components/commander/members/MemberCard'), { ssr: false });
@@ -671,6 +680,11 @@ function MemberProfileView({ id, staffSession }) {
   }, [router.isReady, id, venueId, fetchMember]);
 
   useCommanderSync(venueId, () => fetchMember({ silent: true }), { entities: ['members'] });
+  useVisibilityPolling(
+    () => { void fetchMember(undefined, { silent: true }); },
+    30000,
+    { enabled: Boolean(router.isReady && id && venueId) },
+  );
 
   const canViewClubIdImages = hasRole(staffSession, ID_DOCUMENT_VIEW_ROLES);
   const canCaptureClubIdImages = hasRole(staffSession, CASHIER_VIEW_ROLES);
@@ -801,14 +815,38 @@ function MemberProfileView({ id, staffSession }) {
   // actually run it. With no camera (a desk Mac with a USB ID scanner) the
   // camera capture can only say "No Camera Found", so the plugged-in scanner /
   // by-hand window opens instead.
+  const ensureIdScanDecoders = useCallback(async () => {
+    await Promise.all([
+      import('../../../src/lib/idscan/registerPdf417Fallback'),
+      import('../../../src/lib/idscan/registerFaceReader'),
+    ]);
+  }, []);
+
+  const handleReleaseFaceReader = useCallback(async () => {
+    try {
+      const mod = await import('../../../src/lib/idscan/registerFaceReader');
+      if (typeof mod.releaseFaceReader === 'function') {
+        await mod.releaseFaceReader();
+      }
+    } catch { /* ignore on-demand face reader release error */ }
+  }, []);
+
+  useEffect(() => {
+    if (showIdCapture || showIdScannerEntry) {
+      void ensureIdScanDecoders().catch(() => { /* fallback handled by scanner modal */ });
+    }
+  }, [showIdCapture, showIdScannerEntry, ensureIdScanDecoders]);
+
   const openIdScannerEntry = useCallback(({ noCamera = false, cameraAvailable = false } = {}) => {
+    void ensureIdScanDecoders().catch(() => { /* fallback handled by scanner modal */ });
     setShowIdCapture(false);
     setIdEntryNoCamera(Boolean(noCamera));
     setIdCameraAvailable(Boolean(cameraAvailable));
     setShowIdScannerEntry(true);
-  }, []);
+  }, [ensureIdScanDecoders]);
 
   const openIdEntry = useCallback(async () => {
+    await ensureIdScanDecoders().catch(() => { /* fallback handled by scanner modal */ });
     const count = await countVideoInputs();
     if (!mounted.current) return;
     if (chooseIdEntryMode(count, { captureSupported: cameraCaptureSupported() }) === 'scanner') {
@@ -817,7 +855,7 @@ function MemberProfileView({ id, staffSession }) {
     }
     setShowIdScannerEntry(false);
     setShowIdCapture(true);
-  }, [openIdScannerEntry]);
+  }, [ensureIdScanDecoders, openIdScannerEntry]);
 
   // The camera capture's "Enter By Hand" (and its close button) only close it.
   // If it closed because there is no camera, staff land on the scanner /
@@ -1201,6 +1239,10 @@ function MemberProfileView({ id, staffSession }) {
   const handlePrintTimeSlip = async (receipt) => {
     if (!receipt || !member) return;
     try {
+      const [{ printCardTimeSlip }] = await Promise.all([
+        import('../../../src/lib/commander/cardTimeSlip'),
+        import('../../../src/lib/commander/receiptTemplates'),
+      ]);
       const res = await printCardTimeSlip(receipt, member, venueName || 'Club Commander', venueReceiptLogo);
       if (res?.printed) {
         setToast({ type: 'success', text: 'Card Time Slip Sent To Printer' });
@@ -2801,6 +2843,12 @@ function MemberProfileView({ id, staffSession }) {
                       memberId={m.id}
                       canDesk={hasRole(staffSession, CASHIER_VIEW_ROLES)}
                     />
+                    {/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(m.id || '')) && (
+                      <MemberArenaFlywheelPanel
+                        memberId={m.id}
+                        venueId={venueId}
+                      />
+                    )}
 
                     {(canViewClubIdImages || canCaptureClubIdImages) && (
                       <div
@@ -3517,7 +3565,7 @@ function MemberProfileView({ id, staffSession }) {
           onComplete={handleIdCaptureComplete}
           onUseHardwareScanner={() => openIdScannerEntry({ noCamera: false, cameraAvailable: false })}
           onEnterByHand={() => openIdScannerEntry({ noCamera: false, cameraAvailable: false })}
-          onReleaseFaceReader={releaseFaceReader}
+          onReleaseFaceReader={handleReleaseFaceReader}
         />
 
         <MemberIdScannerModal

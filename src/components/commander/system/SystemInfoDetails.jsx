@@ -63,6 +63,10 @@ const GoLiveReadinessChecklist = dynamic(
   () => import('./GoLiveReadinessChecklist'),
   { ssr: false }
 );
+const SandboxIsolationAuditCard = dynamic(
+  () => import('./SandboxIsolationAuditCard'),
+  { ssr: false }
+);
 function safeFormatDateTime(raw, options) {
   if (!raw) return 'Unavailable';
   const d = new Date(raw);
@@ -108,6 +112,7 @@ export default function SystemInfoDetails({
   const [showHardwareWatchdog, setShowHardwareWatchdog] = useState(false);
   const [showPartnerWebhooks, setShowPartnerWebhooks] = useState(false);
   const [showOrphanMediaSweep, setShowOrphanMediaSweep] = useState(false);
+  const [showSandboxAudit, setShowSandboxAudit] = useState(false);
   const staffRoleLower = String(staff?.role || '').toLowerCase();
   const isOwner = staffRoleLower === 'owner';
   const isManagerOrOwner = ['owner', 'manager', 'admin'].includes(staffRoleLower);
@@ -474,6 +479,17 @@ export default function SystemInfoDetails({
             >
               {showHardwareWatchdog ? 'Hide Hardware Watchdog' : 'Floor Hardware Watchdog'}
             </SatinButton>
+            <SatinButton
+              variant={showSandboxAudit ? 'primary' : 'secondary'}
+              size="sm"
+              pressed={showSandboxAudit}
+              aria-expanded={showSandboxAudit}
+              data-testid="sysinfo-toggle-sandbox-audit"
+              onClick={() => setShowSandboxAudit((prev) => !prev)}
+              className="min-h-[44px] px-3 text-xs font-semibold"
+            >
+              {showSandboxAudit ? 'Hide Sandbox Isolation Audit' : 'Sandbox Isolation Audit'}
+            </SatinButton>
             {isManagerOrOwner && (
               <>
                 <SatinButton
@@ -508,6 +524,10 @@ export default function SystemInfoDetails({
 
       {showHardwareWatchdog && (info?.venue?.id || staff?.venue_id) && (
         <HardwareFleetWidget venueId={info?.venue?.id || staff?.venue_id} />
+      )}
+
+      {showSandboxAudit && (info?.venue?.id || staff?.venue_id) && (
+        <SandboxIsolationAuditCard venueId={info?.venue?.id || staff?.venue_id} />
       )}
 
       {isManagerOrOwner && showPartnerWebhooks && (info?.venue?.id || staff?.venue_id) && (
