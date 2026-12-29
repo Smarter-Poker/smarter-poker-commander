@@ -53,6 +53,7 @@ import {
   buildCloseDayBalancedJournalPayload,
   buildOwnerExecutiveZBriefing,
 } from '../../src/lib/commander/closeDayExecutiveBriefing';
+import { dispatchPartnerWebhook } from '../../src/lib/commander/partnerWebhookDispatch';
 
 async function runWithConcurrency(items, concurrency, worker) {
   const list = Array.isArray(items) ? items : [];
@@ -1901,6 +1902,19 @@ async function finishClose(req, res, {
       runNightlyAnchorRpc: !replayed,
     }),
   ]);
+
+  if (!replayed) {
+    await dispatchPartnerWebhook(supabase, {
+      venueId,
+      eventType: 'day.closed',
+      payload: {
+        close_date: targetCloseDate,
+        close_id: close?.id || null,
+        closed_by_name: close?.closed_by_name || closedByName || null,
+        period_locked: true,
+      },
+    });
+  }
 
   return res.status(200).json({
     success: true,
