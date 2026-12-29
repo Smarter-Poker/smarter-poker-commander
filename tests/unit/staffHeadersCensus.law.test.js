@@ -136,6 +136,24 @@ describe('staff header census', () => {
 });
 
 describe('the probe job outlives its own bounded deploy wait', () => {
+  it('caps checkout time and fetches history only for push parity, with required sparse inputs', () => {
+    const wf = read('.github/workflows/login-bridge-probe.yml');
+    const checkouts = wf.split('uses: actions/checkout@').slice(1).map(part => part.split('\n      - ')[0]);
+    expect(checkouts).toHaveLength(4);
+    for (const checkout of checkouts) expect(checkout).toContain('timeout-minutes: 5');
+    for (const [index, checkout] of checkouts.slice(0, 3).entries()) {
+      expect(checkout).toContain("fetch-depth: ${{ github.event_name == 'push' && 25 || 1 }}");
+      expect(checkout).toContain('sparse-checkout-cone-mode: true');
+      const paths = checkout.split('sparse-checkout: |')[1].trim().split(/\s+/);
+      expect(paths).toEqual(expect.arrayContaining(['.github/scripts', 'scripts/ci', 'src/lib/probe']));
+      if (index > 0) {
+        expect(paths).toEqual(expect.arrayContaining(['tests/e2e', 'vendor/commander-shared']));
+        if (index === 1) expect(paths).toContain('src/components/commander/shared');
+      }
+    }
+    expect(checkouts[3]).toContain('fetch-depth: 1');
+  });
+
   it('timeout-minutes covers 60 tries x (10 s sleep + 15 s curl) plus the probe', () => {
     const wf = read('.github/workflows/login-bridge-probe.yml');
     const probe = wf.slice(wf.indexOf('\n  probe:'), wf.indexOf('\n  e2e:'));
