@@ -23,6 +23,7 @@ export const VALID_COUNTERFEIT_DETECTION_METHODS = Object.freeze([
 
 /**
  * Normalize a US Federal Reserve bill serial number (e.g. `"MB 4829 1044 A"` -> `"MB48291044A"`).
+ * @param {unknown} rawSerial
  */
 export function normalizeFederalReserveSerial(rawSerial) {
   const cleaned = String(rawSerial || '')
@@ -37,6 +38,7 @@ export function normalizeFederalReserveSerial(rawSerial) {
  *  - Modern 2-letter prefix notes (`MB48291044A`) -> 4-char prefix `"MB48"` (2 letters + first 2 digits)
  *  - Small-portrait / $1-$2 1-letter prefix notes (`B48291044A`) -> 3-char prefix `"B48"` (1 letter + first 2 digits)
  *  - Fallback alphanumeric bulletins -> first 4 chars (min 3 chars).
+ * @param {unknown} rawSerial
  */
 export function extractCounterfeitSerialPrefix(rawSerial) {
   const norm = normalizeFederalReserveSerial(rawSerial);
@@ -114,7 +116,7 @@ export function resolveSameOwnerSisterVenueScope({
   const venueNameById = new Map();
   const ownersByVenue = new Map();
 
-  const addOwner = (vid, rawOwner) => {
+  const addOwner = (/** @type {unknown} */ vid, /** @type {unknown} */ rawOwner) => {
     const cleanVid = Number(vid);
     const cleanOwner = rawOwner !== null && rawOwner !== undefined ? String(rawOwner).trim() : '';
     if (!Number.isInteger(cleanVid) || cleanVid <= 0 || !cleanOwner) return;

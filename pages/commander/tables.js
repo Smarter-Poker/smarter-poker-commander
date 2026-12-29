@@ -19,6 +19,7 @@ import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { tableDisplayName } from '../../src/lib/commander/tableLabel';
@@ -338,13 +339,13 @@ export default function CommanderTablesPage() {
     const reader = createFloorRefresh(readTables);
     tableRefresh.current = reader;
     fetchTables();
-    const interval = setInterval(fetchTables, 30000);
     return () => {
       tableRefresh.current = null;
       reader.stop();
-      clearInterval(interval);
     };
   }, [venueId, readTables, fetchTables]);
+
+  useVisibilityPolling(fetchTables, 30000, { enabled: Boolean(venueId) });
 
   useCommanderSync(venueId, fetchTables, { entities: ['tables', 'games', 'dealers', 'floor_calls'] });
   useDealerRotationSignal(venueId, fetchTables);

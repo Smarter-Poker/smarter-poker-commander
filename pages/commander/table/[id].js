@@ -25,6 +25,7 @@ import { useConfirmAction } from '../../../src/components/commander/shared/Confi
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 import ClubArenaTableFelt, {
   clubArenaRoomStyle,
   clubArenaDealerPuckStyle,
@@ -215,12 +216,12 @@ export default function TableSeating() {
     if (!router.isReady || !id || !venueId) return;
     const controller = new AbortController();
     fetchData(controller.signal);
-    const poll = setInterval(() => fetchData(), 30000);
     return () => {
       controller.abort();
-      clearInterval(poll);
     };
   }, [router.isReady, id, venueId, fetchData]);
+
+  useVisibilityPolling(() => fetchData(), 30000, { enabled: Boolean(router.isReady && id && venueId) });
 
   // Real-time sync (wrapped so entity string is never passed as AbortSignal)
   useCommanderSync(venueId, () => fetchData(), { entities: ['tables', 'games', 'waitlist', 'dealers'] });

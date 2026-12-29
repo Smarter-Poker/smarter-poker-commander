@@ -29,6 +29,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getStaffData } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { apiData, asArray, apiError, readJson } from '../../src/lib/commander/apiShape';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 
 const POKER_ROOM_STEPS = [
   { title: 'Room Open Or Closed', body: 'Managers Control Whether The Poker Room Is Open For New Signups. Manual Close Is Never Overridden Automatically.' },
@@ -204,12 +205,12 @@ export default function PokerRoomFunctions() {
     if (!venueId) return;
     const controller = new AbortController();
     fetchData(controller.signal);
-    const intervalId = setInterval(() => fetchData(controller.signal), 30000);
     return () => {
       controller.abort();
-      clearInterval(intervalId);
     };
   }, [venueId, fetchData]);
+
+  useVisibilityPolling(() => fetchData(), 30000, { enabled: Boolean(venueId) });
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['tables', 'games', 'waitlist', 'settings'] });
 

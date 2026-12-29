@@ -38,6 +38,7 @@ import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/comm
 import { apiData, apiError, apiFailed, asArray, asObject, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { businessDateKey, formatDateKey } from '../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { exportPresetRange } from '../../src/lib/commander/exportPresets';
 import {
   buildAccountingJournalLines,
@@ -316,39 +317,40 @@ export default function ExportsHub() {
     [exportsList]
   );
 
+  const activePollSeqRef = useRef(0);
   useEffect(() => {
-    if (!venueId || !activePollIdsKey) return undefined;
-    const ids = activePollIdsKey.split(',').filter(Boolean);
-    if (ids.length === 0) return undefined;
-    let cancelled = false;
-
-    const pollOnce = async () => {
-      const updates = await Promise.all(
-        ids.map(async (jobId) => {
-          try {
-            const res = await commanderFetch(
-              `/api/commander/exports?venue_id=${encodeURIComponent(venueId)}&job_id=${encodeURIComponent(jobId)}`
-            );
-            const json = await readJson(res);
-            if (!res.ok || apiFailed(res, json)) return null;
-            return apiData(json).job || apiData(json).export || json?.job || null;
-          } catch {
-            return null;
-          }
-        })
-      );
-      if (cancelled) return;
-      const byId = new Map(updates.filter((j) => j?.id).map((j) => [j.id, j]));
-      if (byId.size === 0) return;
-      setExportsList((prev) => prev.map((row) => (byId.has(row.id) ? { ...row, ...byId.get(row.id) } : row)));
-    };
-
-    const timerId = setInterval(pollOnce, 2000);
+    activePollSeqRef.current += 1;
     return () => {
-      cancelled = true;
-      clearInterval(timerId);
+      activePollSeqRef.current += 1;
     };
   }, [venueId, activePollIdsKey]);
+
+  const pollOnce = useCallback(async () => {
+    if (!venueId || !activePollIdsKey) return;
+    const ids = activePollIdsKey.split(',').filter(Boolean);
+    if (ids.length === 0) return;
+    const seq = activePollSeqRef.current;
+    const updates = await Promise.all(
+      ids.map(async (jobId) => {
+        try {
+          const res = await commanderFetch(
+            `/api/commander/exports?venue_id=${encodeURIComponent(venueId)}&job_id=${encodeURIComponent(jobId)}`
+          );
+          const json = await readJson(res);
+          if (!res.ok || apiFailed(res, json)) return null;
+          return apiData(json).job || apiData(json).export || json?.job || null;
+        } catch {
+          return null;
+        }
+      })
+    );
+    if (seq !== activePollSeqRef.current) return;
+    const byId = new Map(updates.filter((j) => j?.id).map((j) => [j.id, j]));
+    if (byId.size === 0) return;
+    setExportsList((prev) => prev.map((row) => (byId.has(row.id) ? { ...row, ...byId.get(row.id) } : row)));
+  }, [venueId, activePollIdsKey]);
+
+  useVisibilityPolling(pollOnce, 2000, { enabled: Boolean(venueId && activePollIdsKey) });
 
   const closeOptions = useCallback(() => {
     setShowOptions(null);
