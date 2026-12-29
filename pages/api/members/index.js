@@ -138,6 +138,9 @@ async function handleList(req, res, staff) {
     has_time,
     has_comps,
     needs_card,
+    needs_waiver,
+    unclaimed_card,
+    last_import,
     vip,
     linked,
     filter,
@@ -228,6 +231,51 @@ async function handleList(req, res, staff) {
 
   if (String(needs_card) === 'true') {
     query = query.is('card_printed_at', null);
+  }
+
+  if (String(needs_waiver) === 'true') {
+    query = query
+      .is('signed_waiver_at', null)
+      .or('notes.is.null,notes.not.ilike.%[LAWFUL-ERASURE-TOMBSTONE:%');
+  }
+
+  if (String(unclaimed_card) === 'true') {
+    query = query
+      .is('user_id', null)
+      .or('notes.is.null,notes.not.ilike.%[LAWFUL-ERASURE-TOMBSTONE:%');
+  }
+
+  if (String(last_import) === 'true') {
+    const { data: latestLogs, error: latestLogErr } = await getSupabase()
+      .from('commander_system_log')
+      .select('created_at, details')
+      .eq('venue_id', venue_id)
+      .eq('action', 'members_csv_import_batch')
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (latestLogErr) {
+      console.warn('[members/index] last_import log lookup failed:', latestLogErr.message || latestLogErr);
+      return res.status(503).json({ success: false, error: 'Could Not Load Last Import Batch' });
+    }
+    const latest = Array.isArray(latestLogs) && latestLogs.length > 0 ? latestLogs[0] : null;
+    const rawIds = latest?.details?.response_data?.created_member_ids || latest?.details?.created_member_ids;
+    const sessionIds = Array.isArray(rawIds)
+      ? rawIds.filter((id) => UUID_RE.test(String(id || ''))).slice(0, 500)
+      : [];
+    if (sessionIds.length > 0) {
+      query = query.in('id', sessionIds);
+    } else if (latest?.created_at) {
+      const ts = Date.parse(latest.created_at);
+      if (Number.isFinite(ts)) {
+        const fromIso = new Date(ts - 120000).toISOString();
+        const toIso = new Date(ts + 120000).toISOString();
+        query = query.gte('created_at', fromIso).lte('created_at', toIso);
+      } else {
+        query = query.eq('id', '00000000-0000-0000-0000-000000000000');
+      }
+    } else {
+      query = query.eq('id', '00000000-0000-0000-0000-000000000000');
+    }
   }
 
   const linkedFilter = String(linked || '').trim().toLowerCase();

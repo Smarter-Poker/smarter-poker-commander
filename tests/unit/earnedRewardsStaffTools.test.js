@@ -169,6 +169,8 @@ describe('competitor import presets', () => {
       'casino_track',
       'home_charity_roster',
       'commander_native',
+      'idscan_net',
+      'patron_scan',
     ]);
   });
   it.each(['poker_atlas', 'table_captain', 'bravo_poker'])('%s maps its own export, expiry and points included, and is detected', (id) => {

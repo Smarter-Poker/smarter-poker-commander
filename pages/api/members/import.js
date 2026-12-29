@@ -53,6 +53,10 @@ import {
   resolveImportWaiver,
   resolveRelationshipRef,
   sanitizeImportResponseForLog,
+  foldImportNameKey,
+  normalizeInternationalPhone,
+  phoneDuplicateKey,
+  evaluateImportComplianceFlags,
   TRAINING_BATCH_RE,
 } from '../../../src/lib/commander/memberImportFields';
 import { findNearDuplicates } from '../../../src/lib/commander/memberNearDuplicates';
@@ -72,7 +76,7 @@ function getSupabase() {
 // 500 rows per request halves the roster reads a large casino migration needs
 // (each request reads the whole roster once to find duplicates).
 const MAX_BATCH_SIZE = 500;
-const ROSTER_COLUMNS = 'id, user_id, first_name, last_name, email, phone, member_number, qr_code, membership_status, notes, comp_balance, time_balance_minutes, date_of_birth, total_visits, total_hours_played, comp_lifetime_earned, comp_lifetime_redeemed, last_visit, household_primary_member_id, referred_by_member_id, signed_waiver_at';
+const ROSTER_COLUMNS = 'id, user_id, first_name, last_name, email, phone, member_number, qr_code, membership_tier, membership_status, member_type, payment_hold, notes, comp_balance, time_balance_minutes, date_of_birth, total_visits, total_hours_played, comp_lifetime_earned, comp_lifetime_redeemed, last_visit, household_primary_member_id, referred_by_member_id, signed_waiver_at';
 const SAFE_SESSION_RE = /^[A-Za-z0-9._:-]{8,120}$/;
 const SAFE_IDEMPOTENCY_RE = /^[A-Za-z0-9._:-]{8,160}$/;
 const UUID_VALUE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -215,7 +219,122 @@ function normalizeAddress(raw) {
 }
 
 function buildNameKey(first, last) {
-  return `${String(first || '').trim().toLowerCase()}::${String(last || '').trim().toLowerCase()}`;
+  return foldImportNameKey(first, last);
+}
+
+function buildUpdateDiffs(existing, patch) {
+  const diffs = [];
+  const check = (field, label, beforeVal, afterVal) => {
+    if (afterVal === undefined) return;
+    const b = beforeVal === null || beforeVal === undefined ? '' : String(beforeVal);
+    const a = afterVal === null || afterVal === undefined ? '' : String(afterVal);
+    if (b !== a) diffs.push({ field, label, before: b || '(Blank)', after: a || '(Blank)' });
+  };
+  check('first_name', 'First Name', existing.first_name, patch.first_name);
+  check('last_name', 'Last Name', existing.last_name, patch.last_name);
+  check('phone', 'Phone', existing.phone, patch.phone);
+  check('email', 'Email', existing.email, patch.email);
+  check('membership_tier', 'Tier', existing.membership_tier, patch.membership_tier);
+  check('membership_status', 'Status', existing.membership_status, patch.membership_status);
+  if (patch.comp_balance !== undefined && Math.abs(Number(patch.comp_balance) - Number(existing.comp_balance || 0)) >= 0.01) {
+    diffs.push({
+      field: 'comp_balance',
+      label: 'Comp Balance',
+      before: `$${Number(existing.comp_balance || 0).toFixed(2)}`,
+      after: `$${Number(patch.comp_balance).toFixed(2)}`,
+    });
+  }
+  if (patch.time_balance_minutes !== undefined && Number(patch.time_balance_minutes) !== Number(existing.time_balance_minutes || 0)) {
+    diffs.push({
+      field: 'time_balance_minutes',
+      label: 'Time Balance',
+      before: `${Number(existing.time_balance_minutes || 0)} min`,
+      after: `${Number(patch.time_balance_minutes)} min`,
+    });
+  }
+  if (patch.total_visits !== undefined && Number(patch.total_visits) !== Number(existing.total_visits || 0)) {
+    diffs.push({ field: 'total_visits', label: 'Visits', before: String(existing.total_visits || 0), after: String(patch.total_visits) });
+  }
+  if (patch.total_hours_played !== undefined && Number(patch.total_hours_played) !== Number(existing.total_hours_played || 0)) {
+    diffs.push({ field: 'total_hours_played', label: 'Hours', before: String(existing.total_hours_played || 0), after: String(patch.total_hours_played) });
+  }
+  if (existing.payment_hold && patch.payment_hold !== true) {
+    diffs.push({ field: 'payment_hold', label: 'Payment Hold', before: 'Active Hold', after: 'Preserved', preserved: true });
+  } else if (!existing.payment_hold && patch.payment_hold === true) {
+    diffs.push({ field: 'payment_hold', label: 'Payment Hold', before: 'None', after: 'Placed Hold' });
+  }
+  return diffs;
+}
+
+async function handleExpireMissing(req, res, { venueId, staff }) {
+  const rawIds = Array.isArray(req.body?.member_ids) ? req.body.member_ids : [];
+  const memberIds = [...new Set(rawIds.map((id) => String(id || '').trim()).filter((id) => UUID_VALUE_RE.test(id)))].slice(0, 2000);
+  if (memberIds.length === 0) {
+    return res.status(400).json({ success: false, error: 'At Least One Member ID Is Required To Expire Missing Members' });
+  }
+  const resolved = await resolveApprovingStaff(req, staff);
+  if (resolved.error) {
+    return res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
+  }
+  const approvalOut = {};
+  if (
+    await refuseWithoutDualCustody(getSupabase(), res, {
+      venueId,
+      amount: 0,
+      actorStaff: resolved.staff,
+      terminalStaff: staff,
+      req,
+      what: `Expiring ${memberIds.length} Members Missing From Master Roster`,
+      forceDualCustody: true,
+      approvalOut,
+    })
+  ) {
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  let expiredCount = 0;
+  for (let i = 0; i < memberIds.length; i += 100) {
+    const slice = memberIds.slice(i, i + 100);
+    const { data: updatedRows, error: updErr } = await getSupabase()
+      .from('commander_members')
+      .update({
+        membership_status: 'expired',
+        membership_active: false,
+        updated_at: nowIso,
+        last_edited_by: staff.display_name || 'Roster Sync Import',
+        last_edited_by_staff_id: staff.id || null,
+        last_edited_at: nowIso,
+      })
+      .eq('venue_id', venueId)
+      .eq('membership_status', 'active')
+      .in('id', slice)
+      .select('id');
+    if (updErr) {
+      console.warn('[members/import] expire_missing batch failed:', updErr.message || updErr);
+      return res.status(500).json({ success: false, error: 'Could Not Expire Missing Members' });
+    }
+    expiredCount += Array.isArray(updatedRows) ? updatedRows.length : 0;
+  }
+  try {
+    await logAudit(getSupabase(), {
+      venue_id: venueId,
+      staff_id: staff.id || null,
+      staff_name: staff.display_name || 'Manager',
+      action: 'members_roster_sync_expired_missing',
+      category: normalizeAuditCategory('members'),
+      details: {
+        requested_count: memberIds.length,
+        expired_count: expiredCount,
+        approver_id: approvalOut.approver_id || null,
+        approver_role: approvalOut.approver_role || null,
+      },
+      req,
+    });
+  } catch { /* non-fatal */ }
+  return res.status(200).json({
+    success: true,
+    data: { expired_count: expiredCount, requested_count: memberIds.length },
+  });
 }
 
 function indexIdentity(index, key, member) {
@@ -490,6 +609,9 @@ export default async function handler(req, res) {
     if (req.body?.action === 'link_relationships') {
       return handleLinkRelationships(req, res, { venueId });
     }
+    if (req.body?.action === 'expire_missing') {
+      return handleExpireMissing(req, res, { venueId, staff });
+    }
 
     let migrationReport = null;
     if (typeof rawContent === 'string' && rawContent.trim()) {
@@ -626,18 +748,26 @@ export default async function handler(req, res) {
     const notices = [];
     const unknownTiers = new Map();
     const relationshipRequests = [];
+    const expiredIdFlags = [];
+    const underageFlags = [];
+    const updateDiffs = [];
+    const matchedExistingIds = new Set();
+    const suspendExpiredIds = req.body?.suspend_expired_ids === true;
+    const syncMissingAction = req.body?.sync_missing_action === 'expire' ? 'expire' : null;
 
+    const byId = new Map();
     const byName = new Map();
     const byEmail = new Map();
     const byNumber = new Map();
     const byPhone = new Map();
     const byQr = new Map();
     for (const ex of existingRows || []) {
+      if (ex.id) byId.set(String(ex.id), ex);
       const nk = buildNameKey(ex.first_name, ex.last_name);
-      if (nk !== '::') indexIdentity(byName, nk, ex);
+      if (nk && nk !== '|') indexIdentity(byName, nk, ex);
       if (ex.email) indexIdentity(byEmail, sanitizeImportText(ex.email).toLowerCase(), ex);
       if (ex.member_number) indexIdentity(byNumber, sanitizeImportText(ex.member_number).toLowerCase(), ex);
-      const normExPhone = normalizeMigrationPhone(ex.phone);
+      const normExPhone = phoneDuplicateKey(ex.phone) || normalizeMigrationPhone(ex.phone);
       if (normExPhone) indexIdentity(byPhone, normExPhone, ex);
       if (ex.qr_code) indexIdentity(byQr, sanitizeImportText(ex.qr_code).toLowerCase(), ex);
     }
@@ -704,6 +834,13 @@ export default async function handler(req, res) {
       if (dob.value) {
         const ageYears = computeAgeYears(dob.value, todayKey);
         if (ageYears === null || ageYears < minimumAge) {
+          underageFlags.push({
+            row: rowNum,
+            name: displayName,
+            date_of_birth: dob.value,
+            age_years: ageYears,
+            min_age: minimumAge,
+          });
           errors.push({
             row: rowNum,
             name: displayName,
@@ -717,6 +854,19 @@ export default async function handler(req, res) {
       if (!idExpiry.ok) {
         errors.push({ row: rowNum, name: displayName, reason: 'Invalid ID Expiry Date Format', raw });
         continue;
+      }
+      const complianceFlag = evaluateImportComplianceFlags({
+        date_of_birth: dob.value,
+        id_expiry: idExpiry.value,
+        todayKey,
+        minAge: minimumAge,
+      });
+      if (complianceFlag.expired_id) {
+        expiredIdFlags.push({
+          row: rowNum,
+          name: displayName,
+          id_expiry: idExpiry.value,
+        });
       }
       const memExpiry = normalizeMembershipExpiry(raw.membership_expires);
       if (!memExpiry.ok) {
@@ -772,6 +922,9 @@ export default async function handler(req, res) {
         membershipStatus = 'self_excluded';
       } else if (membershipStatus === 'active' && (isTruthyComplianceFlag(rawBanFlag) || (rawBanFlag && normalizeImportStatus(rawBanFlag) === 'banned'))) {
         membershipStatus = 'banned';
+      } else if (complianceFlag.expired_id && suspendExpiredIds && membershipStatus === 'active') {
+        membershipStatus = 'suspended';
+        notices.push({ row: rowNum, name: displayName, reason: `Auto-Suspended Due To Expired ID (${idExpiry.value})` });
       }
 
       const emailRaw = sanitizeImportText(raw.email);
@@ -781,8 +934,9 @@ export default async function handler(req, res) {
         continue;
       }
       const phoneRaw = sanitizeImportText(raw.phone);
-      const phone = phoneRaw ? phoneRaw : null;
-      const phoneKey = normalizeMigrationPhone(phone) || '';
+      const intlPhone = normalizeInternationalPhone(phoneRaw);
+      const phone = phoneRaw ? (intlPhone && phoneRaw.startsWith('+') ? intlPhone : phoneRaw) : null;
+      const phoneKey = phoneDuplicateKey(phone) || normalizeMigrationPhone(phone) || '';
       const memberNumberRaw = sanitizeImportText(raw.member_number);
       // A paid plan comes across only with its expiry date; otherwise the
       // member starts with no plan (O-8: imports were given open-ended plans).
@@ -866,18 +1020,30 @@ export default async function handler(req, res) {
       const emailKey = email ? email.toLowerCase() : '';
       const numKey = memberNumberRaw ? memberNumberRaw.toLowerCase() : '';
 
+      const explicitMergeId = sanitizeImportText(raw.merge_into_member_id);
+      const explicitMergeTarget = explicitMergeId && UUID_VALUE_RE.test(explicitMergeId) ? byId.get(explicitMergeId) : null;
+      if (explicitMergeId && !explicitMergeTarget) {
+        errors.push({ row: rowNum, name: displayName, reason: 'Selected Merge Target Member Was Not Found In This Venue', raw });
+        continue;
+      }
+
       // Check existing DB match across Member Number, Email, Normalized Phone, and Full Name
-      const matchedKeys = [
-        numKey ? byNumber.get(numKey) : undefined,
-        emailKey ? byEmail.get(emailKey) : undefined,
-        phoneKey ? byPhone.get(phoneKey) : undefined,
-        byName.get(nameKey),
-      ].filter(Boolean);
-      let existingMatch;
+      const matchedKeys = explicitMergeTarget
+        ? [new Set([explicitMergeTarget])]
+        : [
+          numKey ? byNumber.get(numKey) : undefined,
+          emailKey ? byEmail.get(emailKey) : undefined,
+          phoneKey ? byPhone.get(phoneKey) : undefined,
+          byName.get(nameKey),
+        ].filter(Boolean);
+      let existingMatch = explicitMergeTarget || undefined;
       if (matchedKeys.length) {
         const allMatchedMembers = new Set();
         for (const set of matchedKeys) {
-          for (const m of set) allMatchedMembers.add(m);
+          for (const m of set) {
+            allMatchedMembers.add(m);
+            if (m.id) matchedExistingIds.add(String(m.id));
+          }
         }
         for (const m of allMatchedMembers) {
           if (isLawfullyErasedMember(m)) {
@@ -895,24 +1061,27 @@ export default async function handler(req, res) {
           continue;
         }
       }
-      if (matchedKeys.length && dedupMode === 'update') {
-        const candidates = [...matchedKeys[0]].filter(member => matchedKeys.every(matches => matches.has(member)));
-        if (candidates.length !== 1) {
-          errors.push({ row: rowNum, name: displayName, reason: 'Member Identifiers Match Multiple Records', raw });
-          continue;
-        }
-        [existingMatch] = candidates;
-        const numberConfirmed = Boolean(numKey && byNumber.get(numKey)?.has(existingMatch));
-        const emailConfirmed = Boolean(emailKey && byEmail.get(emailKey)?.has(existingMatch));
-        const phoneConfirmed = Boolean(phoneKey && byPhone.get(phoneKey)?.has(existingMatch));
-        const existingNormPhone = normalizeMigrationPhone(existingMatch.phone) || '';
-        if (
-          (numKey && !numberConfirmed && (existingMatch.member_number || (!emailConfirmed && !phoneConfirmed)))
-          || (emailKey && !emailConfirmed && !numberConfirmed && (!phoneConfirmed || existingMatch.email))
-          || (phoneKey && !phoneConfirmed && existingNormPhone && !numberConfirmed && !emailConfirmed)
-        ) {
-          errors.push({ row: rowNum, name: displayName, reason: 'Member Identifiers Conflict With Existing Record', raw });
-          continue;
+      const rowMergeOrUpdate = Boolean(explicitMergeTarget) || dedupMode === 'update';
+      if (matchedKeys.length && rowMergeOrUpdate) {
+        if (!explicitMergeTarget) {
+          const candidates = [...matchedKeys[0]].filter(member => matchedKeys.every(matches => matches.has(member)));
+          if (candidates.length !== 1) {
+            errors.push({ row: rowNum, name: displayName, reason: 'Member Identifiers Match Multiple Records', raw });
+            continue;
+          }
+          [existingMatch] = candidates;
+          const numberConfirmed = Boolean(numKey && byNumber.get(numKey)?.has(existingMatch));
+          const emailConfirmed = Boolean(emailKey && byEmail.get(emailKey)?.has(existingMatch));
+          const phoneConfirmed = Boolean(phoneKey && byPhone.get(phoneKey)?.has(existingMatch));
+          const existingNormPhone = phoneDuplicateKey(existingMatch.phone) || normalizeMigrationPhone(existingMatch.phone) || '';
+          if (
+            (numKey && !numberConfirmed && (existingMatch.member_number || (!emailConfirmed && !phoneConfirmed)))
+            || (emailKey && !emailConfirmed && !numberConfirmed && (!phoneConfirmed || existingMatch.email))
+            || (phoneKey && !phoneConfirmed && existingNormPhone && !numberConfirmed && !emailConfirmed)
+          ) {
+            errors.push({ row: rowNum, name: displayName, reason: 'Member Identifiers Conflict With Existing Record', raw });
+            continue;
+          }
         }
         const existingStatus = String(existingMatch.membership_status || '').trim().toLowerCase();
         const hasSelfExclNotes = evaluateMemberSelfExclusionNotes(existingMatch).excluded
@@ -943,7 +1112,7 @@ export default async function handler(req, res) {
               ? 'Phone'
               : 'Name';
 
-        if (dedupMode === 'update' && existingMatch && !queuedUpdateMemberIds.has(existingMatch.id)) {
+        if (rowMergeOrUpdate && existingMatch && !queuedUpdateMemberIds.has(existingMatch.id)) {
           if (isLawfullyErasedMember(existingMatch)) {
             errors.push({
               row: rowNum,
@@ -1023,6 +1192,17 @@ export default async function handler(req, res) {
             relationshipRequests.push({ row: rowNum, member_id: existingMatch.id, household_primary: householdRef, referred_by: referredRef });
           }
 
+          const rowDiffs = buildUpdateDiffs(existingMatch, patch);
+          if (rowDiffs.length > 0 && updateDiffs.length < 200) {
+            updateDiffs.push({
+              row: rowNum,
+              member_id: existingMatch.id,
+              member_number: existingMatch.member_number || null,
+              name: `${existingMatch.first_name || ''} ${existingMatch.last_name || ''}`.trim() || displayName,
+              matched_by: explicitMergeTarget ? 'Selected Merge' : matchedBy,
+              diffs: rowDiffs,
+            });
+          }
           toUpdate.push({
             id: existingMatch.id,
             rowNum,
@@ -1034,7 +1214,7 @@ export default async function handler(req, res) {
             isSelfExcluded: membershipStatus === 'self_excluded',
             raw,
           });
-          duplicates.push({ row: rowNum, name: displayName, matched_by: matchedBy, action: 'update' });
+          duplicates.push({ row: rowNum, name: displayName, matched_by: explicitMergeTarget ? 'Selected Merge' : matchedBy, action: 'update' });
         } else {
           // Intra-batch safety escalation: if a later duplicate row in the same CSV marks
           // an already-queued new member as self_excluded or banned, never leave the kept row active.
@@ -1231,6 +1411,27 @@ export default async function handler(req, res) {
       } catch (nearErr) {
         console.warn('[members/import] near-duplicate scan warning:', nearErr?.message || nearErr);
       }
+      let missingFromFile = null;
+      if (syncMissingAction === 'expire') {
+        const missingRows = (existingRows || []).filter((m) => (
+          m.id
+          && !matchedExistingIds.has(String(m.id))
+          && String(m.membership_status || '').toLowerCase() === 'active'
+          && (!m.member_type || String(m.member_type).toLowerCase() === 'player')
+          && !isLawfullyErasedMember(m)
+        ));
+        missingFromFile = {
+          count: missingRows.length,
+          sample: missingRows.slice(0, 100).map((m) => ({
+            id: m.id,
+            name: `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member',
+            member_number: m.member_number || null,
+            membership_tier: m.membership_tier || 'standard',
+            last_visit: m.last_visit ? String(m.last_visit).slice(0, 10) : null,
+          })),
+          member_ids: missingRows.slice(0, 2000).map((m) => m.id),
+        };
+      }
       return res.status(200).json({
         success: true,
         data: {
@@ -1265,6 +1466,13 @@ export default async function handler(req, res) {
             score: d.score,
             reasons: d.reasons,
           })),
+          update_diffs: updateDiffs,
+          compliance_flags: {
+            min_age: minimumAge,
+            expired_ids: expiredIdFlags.slice(0, 200),
+            underage: underageFlags.slice(0, 200),
+          },
+          ...(missingFromFile ? { missing_from_file: missingFromFile } : {}),
           screening_flags: screening.flags,
           screening_unavailable: screening.unavailable,
           seen_keys: {
@@ -1292,30 +1500,59 @@ export default async function handler(req, res) {
 
     const openingApprovalOut = {};
     if (openingBalanceRowCount > 0) {
-      const resolved = actorForSafety;
-      if (resolved.error) {
-        return res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
+      // Cross-device staged owner approval (Wave 3): if an owner already approved
+      // this exact file SHA-256 and opening balance ceiling via /import-jobs,
+      // honor that recorded approval without requiring a second live PIN at the desk.
+      const stagedJobId = sanitizeImportText(req.body?.staged_job_id || '');
+      const stagedFileSha = sanitizeImportText(req.body?.file_sha256 || '').toLowerCase();
+      let satisfiedByStagedJob = false;
+      if (stagedJobId && stagedFileSha) {
+        const stagedList = Array.isArray(settingsRes.data?.desk_customization?.member_import_jobs)
+          ? settingsRes.data.desk_customization.member_import_jobs
+          : [];
+        const matchedJob = stagedList.find((j) => (
+          j && j.job_id === stagedJobId
+          && j.status === 'approved'
+          && String(j.file_sha256 || '').toLowerCase() === stagedFileSha
+          && Number(j.opening_comp_dollars || 0) >= totalOpeningCompDollars
+          && Number(j.opening_time_minutes || 0) >= totalOpeningTimeMinutes
+          && (!ownerApprovalRequired || String(j.approved_by_role || '').toLowerCase() === 'owner')
+        ));
+        if (matchedJob) {
+          satisfiedByStagedJob = true;
+          openingApprovalOut.dual_custody_verified = true;
+          openingApprovalOut.approver_id = matchedJob.approved_by_id || null;
+          openingApprovalOut.approver_name = matchedJob.approved_by_name || null;
+          openingApprovalOut.approver_role = matchedJob.approved_by_role || 'owner';
+          openingApprovalOut.staged_job_id = matchedJob.job_id;
+        }
       }
-      if (
-        await refuseWithoutDualCustody(getSupabase(), res, {
-          venueId,
-          amount: totalOpeningCompDollars,
-          actorStaff: resolved.staff,
-          terminalStaff: staff,
-          req,
-          what: 'Importing Non-Zero Opening Comp Or Time Balances',
-          forceDualCustody: true,
-          approvalOut: openingApprovalOut,
-        })
-      ) {
-        return;
-      }
-      if (ownerApprovalRequired && String(openingApprovalOut.approver_role || '').toLowerCase() !== 'owner') {
-        return res.status(403).json({
-          success: false,
-          code: 'OWNER_APPROVAL_REQUIRED',
-          error: 'This Club Only Lets An Owner Approve Imported Opening Balances. Enter An Owner PIN.',
-        });
+      if (!satisfiedByStagedJob) {
+        const resolved = actorForSafety;
+        if (resolved.error) {
+          return res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
+        }
+        if (
+          await refuseWithoutDualCustody(getSupabase(), res, {
+            venueId,
+            amount: totalOpeningCompDollars,
+            actorStaff: resolved.staff,
+            terminalStaff: staff,
+            req,
+            what: 'Importing Non-Zero Opening Comp Or Time Balances',
+            forceDualCustody: true,
+            approvalOut: openingApprovalOut,
+          })
+        ) {
+          return;
+        }
+        if (ownerApprovalRequired && String(openingApprovalOut.approver_role || '').toLowerCase() !== 'owner') {
+          return res.status(403).json({
+            success: false,
+            code: 'OWNER_APPROVAL_REQUIRED',
+            error: 'This Club Only Lets An Owner Approve Imported Opening Balances. Enter An Owner PIN.',
+          });
+        }
       }
     }
 
@@ -1490,8 +1727,25 @@ export default async function handler(req, res) {
           recordCreatedMember(toInsert[idx], created);
         }
       } else if (/^(22|23)/.test(bulkErr.code)) {
-        console.warn('[members/import] bulk insert failed, falling back to batched row-level:', bulkErr.message);
-        await runInBatches(toInsert, 10, insertOneMember);
+        // Sub-batch in groups of 50 first so one colliding row out of 500 does not
+        // degrade the other 450 clean rows to single-row inserts.
+        console.warn('[members/import] bulk insert failed, retrying in 50-row sub-batches:', bulkErr.message);
+        for (let off = 0; off < toInsert.length; off += 50) {
+          const slice = toInsert.slice(off, off + 50);
+          const { data: subRows, error: subErr } = await getSupabase()
+            .from('commander_members')
+            .insert(slice.map((item) => item.payload))
+            .select('id, member_number, qr_code');
+          if (!subErr && Array.isArray(subRows) && subRows.length === slice.length) {
+            for (let idx = 0; idx < slice.length; idx++) {
+              if (subRows[idx]?.id) recordCreatedMember(slice[idx], subRows[idx]);
+            }
+          } else if (!subErr || /^(22|23)/.test(subErr.code)) {
+            await runInBatches(slice, 10, insertOneMember);
+          } else {
+            throw subErr;
+          }
+        }
       } else {
         throw bulkErr;
       }
