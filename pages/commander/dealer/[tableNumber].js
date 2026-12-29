@@ -3174,7 +3174,6 @@ export default function DealerTablet() {
   // The pad listens on the window and holds the focus: it used to hear only keys
   // pressed while one of its own buttons had focus.
   const pinPadOpen = screenLocked || pinModalOpen;
-  const pinSheetRef = useDialogFocus({ open: pinPadOpen, disableEscape: true, focusSheet: true });
   usePinPadKeys({
     active: pinPadOpen,
     busy: unlockPinBusy,
@@ -4284,9 +4283,17 @@ export default function DealerTablet() {
                 ? 'Verify Staff PIN'
                 : 'Unlock Screen';
           return (
-          <div role="dialog" aria-modal="true" aria-label={`${pinHeading} - Enter Staff PIN`} data-testid="dealer-pin-modal" style={{ zIndex: 100010 }} className="fixed inset-0 z-[100010] bg-black/90 flex items-center justify-center p-5"
+          <SatinDialog
+            id="dealer-pin-modal"
+            open
+            disableEscape
+            focusSheet
+            label={`${pinHeading} - Enter Staff PIN`}
+            className="z-[100010] bg-black/90 flex items-center justify-center p-5"
+            sheetClassName="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4 outline-none"
+            style={{ zIndex: 100010 }}
           >
-            <div ref={pinSheetRef} tabIndex={-1} className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4 outline-none">
+            <div data-testid="dealer-pin-modal" style={{ zIndex: 100010 }} className="space-y-4">
               <div className="text-center">
                 <Lock className="w-10 h-10 text-[#F2F7FF] mx-auto mb-2" aria-hidden="true" />
                 <h2 className="text-xl font-bold text-white">{pinHeading}</h2>
@@ -4389,7 +4396,7 @@ export default function DealerTablet() {
                 </SatinButton>
               </div>
             </div>
-          </div>
+          </SatinDialog>
           );
         })()}
 
@@ -5748,8 +5755,14 @@ export default function DealerTablet() {
 
         {/* QR SCANNER MODAL */}
         {scannerOpen && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 flex items-end justify-center" onClick={closeScanner}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+          <SatinDialog
+            id="dealer-qr-scanner"
+            open
+            onDismiss={closeScanner}
+            label={dealerScanMode ? 'Scan Dealer QR Code' : `Scan Player QR Code, Table ${tableNumber}`}
+            className="items-end justify-center"
+            sheetClassName="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[85vh] overflow-y-auto p-0"
+          >
               <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-4 py-3 flex items-center justify-between z-10">
                 <div>
                   <h3 className="text-lg font-bold text-white">
@@ -5899,8 +5912,7 @@ export default function DealerTablet() {
                   </>
                 )}
               </div>
-            </div>
-          </div>
+          </SatinDialog>
         )}
 
         {/* CASH SEAT ACTIONS. Time is sold at the front desk, never here. */}
@@ -5916,8 +5928,14 @@ export default function DealerTablet() {
             ? Math.max(0, Math.round(rawCardBank))
             : null;
           return (
-            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center" onClick={() => setCashActionPlayer(null)}>
-              <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-4 max-h-[88vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <SatinDialog
+              id="dealer-cash-seat-actions"
+              open
+              onDismiss={() => setCashActionPlayer(null)}
+              label={`Seat ${livePlayer.seat_number} Cash Seat Actions`}
+              className="items-end justify-center"
+              sheetClassName="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-4 max-h-[88vh] overflow-y-auto"
+            >
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="text-lg font-bold text-white">S{livePlayer.seat_number} · {livePlayer.player_name}</h3>
@@ -6036,8 +6054,7 @@ export default function DealerTablet() {
                   data-tone="danger" className="cmd-device-key w-full py-3 rounded-xl text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-2">
                   {removingPlayer ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserX className="w-4 h-4" />} Remove Player
                 </button>
-              </div>
-            </div>
+            </SatinDialog>
           );
         })()}
 
@@ -6099,8 +6116,14 @@ export default function DealerTablet() {
             .filter((pl) => String(pl.entry_id || pl.id || '') !== String(pEntryId) && pl.status !== 'eliminated')
             .sort((a, b) => (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0));
           return (
-            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => { setBountyPickerActive(false); setTournamentActionPlayer(null); }}>
-              <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-3 max-h-[88vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <SatinDialog
+              id="dealer-tournament-seat-actions"
+              open
+              onDismiss={() => { setBountyPickerActive(false); setTournamentActionPlayer(null); }}
+              label={`Seat ${p.seat_number} Tournament Seat Actions`}
+              className="items-end justify-center"
+              sheetClassName="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-3 max-h-[88vh] overflow-y-auto"
+            >
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-full bg-[#1054AE]/15 flex items-center justify-center flex-shrink-0">
                     <span className="text-lg font-bold text-[#F2F7FF]">S{p.seat_number}</span>
@@ -6307,8 +6330,7 @@ export default function DealerTablet() {
                     </SatinButton>
                   </>
                 )}
-              </div>
-            </div>
+            </SatinDialog>
           );
         })()}
 

@@ -88,8 +88,9 @@ import { isWebNfcSupported, startNfcScan, parseCardPayload } from '../../src/lib
 import { attachWindowHardwareWedge, classifyHardwareScan, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
 import { attachHidScannerWedge, flushOfflineHidOutbox } from '../../src/lib/commander/hidScannerWedge';
 import { computeAdaptivePollIntervalMs } from '../../src/lib/commander/pulsePollBackoff';
+import { useIdlePrivacyClear, DEFAULT_IDLE_PRIVACY_MS } from '../../src/lib/commander/useIdlePrivacyClear';
 
-const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive screens
+const IDLE_RESET_MS = DEFAULT_IDLE_PRIVACY_MS; // 45s PII auto-reset on interactive screens
 const SUCCESS_RESET_MS = 12 * 1000; // 12s auto-reset on success screen
 
 function isKioskTournamentLateRegOpen(tourney) {
@@ -804,28 +805,17 @@ export default function MembershipKiosk() {
     setLang(setCommanderLang('en'));
   }, [stopCamera, stopNfc]);
 
-  // 60-second inactivity PII auto-reset across ALL non-home screens (+ 12s on success)
+  // 45-second inactivity PII auto-reset across ALL non-home interactive screens (+ 12s on success)
+  useIdlePrivacyClear({
+    enabled: mode !== 'home' && mode !== 'success',
+    timeoutMs: IDLE_RESET_MS,
+    onIdleClear: reset,
+  });
+
   useEffect(() => {
-    if (mode === 'home') return;
-    const timeoutMs = mode === 'success' ? SUCCESS_RESET_MS : IDLE_RESET_MS;
-    let timer = setTimeout(reset, timeoutMs);
-
-    const bumpActivity = () => {
-      if (mode === 'success') return;
-      clearTimeout(timer);
-      timer = setTimeout(reset, IDLE_RESET_MS);
-    };
-
-    window.addEventListener('pointerdown', bumpActivity, { passive: true });
-    window.addEventListener('keydown', bumpActivity);
-    window.addEventListener('touchstart', bumpActivity, { passive: true });
-
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener('pointerdown', bumpActivity);
-      window.removeEventListener('keydown', bumpActivity);
-      window.removeEventListener('touchstart', bumpActivity);
-    };
+    if (mode !== 'success') return undefined;
+    const timer = setTimeout(reset, SUCCESS_RESET_MS);
+    return () => clearTimeout(timer);
   }, [mode, reset]);
 
   // Clear private screens even when the browser freezes its idle timer.
