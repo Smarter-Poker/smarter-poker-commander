@@ -11,6 +11,7 @@ import { CalendarDays, Loader2, X } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { addDaysToKey, isDateKey, formatDateKey } from '../../../lib/commander/businessDate';
+import { SatinDialog } from '../shared/Satin';
 
 export const COPY_DAY_REPEATS = Object.freeze([
   { value: 'once', label: 'Once', step: 0 },
@@ -69,16 +70,16 @@ export default function CopyDayModal({ today, onClose, onDone }) {
   };
 
   return (
-    <div
-      style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
-      onClick={() => !busy && onClose()}
+    <SatinDialog
+      id="tournaments-copy-day-modal"
+      open
+      onDismiss={() => !busy && onClose()}
+      disableEscape={busy}
+      label="Copy A Day"
+      className="z-50 p-4"
+      sheetClassName="w-full max-w-[420px] p-5 rounded-2xl"
+      style={{ background: '#132A42', border: '1px solid #2A4560' }}
     >
-      <div
-        role="dialog"
-        aria-label="Copy A Day"
-        style={{ width: '100%', maxWidth: 420, padding: 20, borderRadius: 16, background: '#132A42', border: '1px solid #2A4560' }}
-        onClick={(e) => e.stopPropagation()}
-      >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <CalendarDays size={18} style={{ color: '#F2F7FF' }} />
@@ -150,7 +151,6 @@ export default function CopyDayModal({ today, onClose, onDone }) {
             {busy ? 'Copying...' : 'Copy'}
           </button>
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

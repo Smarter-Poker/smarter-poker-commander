@@ -23,6 +23,7 @@ import { openPrintReport } from '../../../lib/commander/reportExport';
 import { getStaffData } from '../../../lib/commander/clientAuth';
 import { reconcileMultiFlightBags } from '../../../lib/commander/tournamentOperationsWave3';
 import { LIVE_ENTRY_STATUSES } from '../../../lib/commander/tournamentEntryStatus';
+import { SatinDialog } from '../shared/Satin';
 
 // Group bags exactly like the server merge (merge-flights.js playerMatchKey): player
 // account, then member ID, then name + phone. Name alone never joins two people.
@@ -770,17 +771,14 @@ export default function FlightMergeModal({
   const playerOptions = asArray(entries).filter((e) => e && e.status !== 'cancelled');
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Flights And Satellites"
-      onClick={onClose}
+    <SatinDialog
+      id="td-flight-merge-modal"
+      open={Boolean(isOpen)}
+      onDismiss={onClose}
+      label="Flights And Satellites"
+      className="z-50 p-4"
+      sheetClassName="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-2xl max-h-[90vh] p-0 overflow-hidden flex flex-col text-[#F2F7FF]"
     >
-      <div
-        className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col text-[#F2F7FF]"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Header */}
         <div className="px-5 py-4 border-b border-[#445E77] flex items-center justify-between gap-3 bg-[#040D18]">
           <div className="min-w-0">
@@ -1653,7 +1651,6 @@ export default function FlightMergeModal({
             </>
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

@@ -18,6 +18,7 @@ import {
 } from '../../lib/commander/conflictBus';
 import { commanderFetch } from '../../lib/commander/commanderFetch';
 import { broadcastChange } from '../../lib/commander/useCommanderSync';
+import { SatinDialog } from './shared/Satin';
 
 export default function ConflictResolutionDrawer() {
   const [conflicts, setConflicts] = useState([]);
@@ -91,14 +92,14 @@ export default function ConflictResolutionDrawer() {
         </button>
       )}
 
-      {open && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Offline Conflict Resolution Drawer"
-          className="fixed inset-0 z-[90] bg-black/70 flex justify-end print:hidden"
-        >
-          <div className="w-full max-w-lg bg-[#0A1829] border-l border-[#445E77] h-full flex flex-col">
+      <SatinDialog
+        id="conflict-resolution-drawer"
+        open={open}
+        onDismiss={() => setOpen(false)}
+        label="Offline Conflict Resolution Drawer"
+        className="z-[90] justify-end p-0 print:hidden"
+        sheetClassName="w-full max-w-lg h-full max-h-none rounded-none p-0 bg-[#0A1829] border-l border-[#445E77] flex flex-col"
+      >
             <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <AlertTriangle className="w-5 h-5 text-[#EF4444]" />
@@ -205,9 +206,7 @@ export default function ConflictResolutionDrawer() {
                 ))
               )}
             </div>
-          </div>
-        </div>
-      )}
+      </SatinDialog>
     </>
   );
 }
