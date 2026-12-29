@@ -55,7 +55,15 @@
     "src/lib/commander/unclaimedPrizeEscrow.js",
     "src/lib/commander/hardwareFleetReporter.js",
     "pages/api/tax/form-8027.js",
-    "pages/api/system/hardware-fleet.js"
+    "pages/api/system/hardware-fleet.js",
+    "pages/api/dealers/toke-seals.js",
+    "pages/api/admin/emergency-revoke.js",
+    "pages/api/tournaments/[id]/dead-stacks.js",
+    "pages/api/tournaments/[id]/publish-results-pack.js",
+    "src/lib/commander/chipDenomMatrix.js",
+    "src/lib/commander/partnerWebhookDispatch.js",
+    "src/lib/commander/roomLaunchReadiness.js",
+    "src/lib/commander/apiSloTracker.js"
   ],
   "exclude": [
     "node_modules"
