@@ -77,6 +77,7 @@ import { ticketSummary } from '../../src/lib/commander/ticketScan';
 import { collectMemberExport, readMemberPage } from '../../src/lib/commander/memberDirectory';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { buildMemberExportRows } from '../../src/lib/commander/memberImportClient';
+import { encodeSafeCsvRows } from '../../src/lib/commander/csvSafe';
 import { earnedTierCells, earnedTierFilterOptions, indexMemberTiers } from '../../src/lib/commander/earnedTierTools';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../../src/components/commander/shared/Satin';
@@ -132,6 +133,10 @@ const DIRECTORY_VIEWS = [
   { id: 'has_time', label: 'Has Time' },
   { id: 'has_comps', label: 'Has Comps' },
   { id: 'needs_card', label: 'Needs Card Printed' },
+  { id: 'last_import', label: 'From Last Import' },
+  { id: 'needs_waiver', label: 'Needs Waiver' },
+  { id: 'needs_id', label: 'Needs Or Expired ID' },
+  { id: 'unclaimed_card', label: 'Unclaimed Digital Card' },
 ];
 
 const ACCOUNT_OPTIONS = [
@@ -374,6 +379,10 @@ export default function MembersPage() {
     else if (quickFilter === 'has_time') params.set('has_time', 'true');
     else if (quickFilter === 'has_comps') params.set('has_comps', 'true');
     else if (quickFilter === 'needs_card') params.set('needs_card', 'true');
+    else if (quickFilter === 'last_import') params.set('last_import', 'true');
+    else if (quickFilter === 'needs_waiver') params.set('needs_waiver', 'true');
+    else if (quickFilter === 'needs_id' && canViewIdDocuments) params.set('filter', 'missing_id');
+    else if (quickFilter === 'unclaimed_card') params.set('unclaimed_card', 'true');
 
     // Compliance & invite chips (`filter=missing_id` or `filter=unlinked`)
     if (complianceFilter === 'missing_id' && canViewIdDocuments) {
@@ -1674,9 +1683,9 @@ export default function MembersPage() {
       const exportRows = buildMemberExportRows(list, {
         rewardCells: rewardsProgram ? (m) => earnedTierCells(tierIndex, rewardsProgram, m.id) : null,
       });
-      const lines = exportRows.map((row) => row.map(escapeCsvCell).join(','));
+      const csvText = encodeSafeCsvRows(exportRows, { includeBom: true });
 
-      const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

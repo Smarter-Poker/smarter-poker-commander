@@ -33,7 +33,7 @@ import { canAccessRoute } from '../../src/lib/commander/tierConfig';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
-import { escapeCsvCell } from '../../src/lib/commander/reportExport';
+import { csvEscape } from '../../src/lib/commander/csvSafe';
 import {
   MIGRATION_VENDOR_PRESETS,
   applyVendorPresetMapping,
@@ -58,7 +58,12 @@ import {
   saveResumeState,
   clearResumeState,
   chunkIdempotencyKey,
+  IMPORT_FILE_WARN_BYTES,
+  IMPORT_ROW_WARN_COUNT,
+  estimateImportDurationSeconds,
 } from '../../src/lib/commander/memberImportClient';
+import { joinRosterTables } from '../../src/lib/commander/memberImportJoin';
+import { buildPreFlightSummaryCsv } from '../../src/lib/commander/memberImportExports';
 
 const TierRemapPanel = dynamic(
   () => import('../../src/components/commander/memberImport/ImportReviewPanels').then((m) => m.TierRemapPanel),
@@ -74,6 +79,26 @@ const ScreeningPanel = dynamic(
 );
 const FixRowsPanel = dynamic(
   () => import('../../src/components/commander/memberImport/ImportReviewPanels').then((m) => m.FixRowsPanel),
+  { ssr: false }
+);
+const MultiFileJoinPanel = dynamic(
+  () => import('../../src/components/commander/memberImport/ImportWave3Panels').then((m) => m.MultiFileJoinPanel),
+  { ssr: false }
+);
+const UpdateDiffPanel = dynamic(
+  () => import('../../src/components/commander/memberImport/ImportWave3Panels').then((m) => m.UpdateDiffPanel),
+  { ssr: false }
+);
+const CompliancePreFlightPanel = dynamic(
+  () => import('../../src/components/commander/memberImport/ImportWave3Panels').then((m) => m.CompliancePreFlightPanel),
+  { ssr: false }
+);
+const RosterSyncPanel = dynamic(
+  () => import('../../src/components/commander/memberImport/ImportWave3Panels').then((m) => m.RosterSyncPanel),
+  { ssr: false }
+);
+const StagedJobsPanel = dynamic(
+  () => import('../../src/components/commander/memberImport/ImportWave3Panels').then((m) => m.StagedJobsPanel),
   { ssr: false }
 );
 const ImportHistoryPanel = dynamic(
@@ -258,6 +283,8 @@ export default function MemberImport() {
   const fileRef = useRef(null);
 
   const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
+  const [staffDisplayName, setStaffDisplayName] = useState('');
   const [authReady, setAuthReady] = useState(false);
   const [currentTier, setCurrentTier] = useState('club');
   const [tierKnown, setTierKnown] = useState(false);
@@ -329,6 +356,26 @@ export default function MemberImport() {
   const [importNotices, setImportNotices] = useState([]);
   const [linkSummary, setLinkSummary] = useState('');
 
+  // Wave 3 (2026-12-28): multi-file join, merge-into-existing, compliance gate, roster sync, staged jobs, ETA & OCR preview
+  const [fileSizeWarn, setFileSizeWarn] = useState('');
+  const [ocrPreviewUrl, setOcrPreviewUrl] = useState('');
+  const [secondaryTable, setSecondaryTable] = useState(null);
+  const [joinStats, setJoinStats] = useState(null);
+  const [mergeTargets, setMergeTargets] = useState({});
+  const [suspendExpiredIds, setSuspendExpiredIds] = useState(false);
+  const [syncMissingEnabled, setSyncMissingEnabled] = useState(false);
+  const [syncMissingPin, setSyncMissingPin] = useState('');
+  const [syncMissingBusy, setSyncMissingBusy] = useState(false);
+  const [syncMissingResult, setSyncMissingResult] = useState('');
+  const [stagedJobs, setStagedJobs] = useState([]);
+  const [stagingJob, setStagingJob] = useState(false);
+  const [busyStagedJobId, setBusyStagedJobId] = useState('');
+  const [stagedJobMsg, setStagedJobMsg] = useState('');
+  const [selectedApprovedJob, setSelectedApprovedJob] = useState(null);
+  const [activeFileSha, setActiveFileSha] = useState('');
+  const [chunkStatus, setChunkStatus] = useState({ current: 0, total: 0, etaSeconds: 0 });
+  const [lastSessionMeta, setLastSessionMeta] = useState(null);
+
   // Auth & subscription tier guard
   useEffect(() => {
     const toLogin = () => {
@@ -341,6 +388,8 @@ export default function MemberImport() {
         const sd = JSON.parse(stored);
         if (!sd?.venue_id) { toLogin(); return; }
         setVenueId(isManagerRole(sd) ? sd.venue_id : null);
+        setVenueName(sd.venue_name || '');
+        setStaffDisplayName(sd.display_name || sd.name || 'Manager');
         try {
           const sub = JSON.parse(localStorage.getItem('commander_subscription') || '{}');
           if (sub?.tier) {
@@ -425,6 +474,17 @@ export default function MemberImport() {
     setScreeningAck(false);
     setResumeInfo(null);
     setAppliedTemplateName('');
+    setMergeTargets({});
+    setSecondaryTable(null);
+    setJoinStats(null);
+    setSelectedApprovedJob(null);
+    setSyncMissingResult('');
+    if (data.rows.length > IMPORT_ROW_WARN_COUNT) {
+      const est = estimateImportDurationSeconds(data.rows.length, BATCH_SIZE);
+      setFileSizeWarn(`Large Roster (${data.rows.length.toLocaleString()} Rows). Uploads In ${Math.ceil(data.rows.length / BATCH_SIZE)} Chunks (~${est}s Estimated). Keep This Tab Open Or Use Cross-Device Owner Approval.`);
+    } else {
+      setFileSizeWarn('');
+    }
 
     // Competitor exports (PokerAtlas, Bravo, TableCaptain, CasinoTrack) auto-pick their preset
     const mappedPresetFromSource =
@@ -474,6 +534,11 @@ export default function MemberImport() {
     if (!file) return;
     const lower = String(file.name || '').toLowerCase();
     setFileError('');
+    if (Number(file.size || 0) > IMPORT_FILE_WARN_BYTES) {
+      setFileSizeWarn(`Large File (${(file.size / (1024 * 1024)).toFixed(1)} MB). Parsing On A Tablet May Take A Few Seconds.`);
+    } else {
+      setFileSizeWarn('');
+    }
     try {
       if (lower.endsWith('.xlsx')) {
         const [{ readXlsxWorkbook, xlsxSheetToCsvText }, buffer] = await Promise.all([
@@ -549,6 +614,12 @@ export default function MemberImport() {
     setOcrBusy(true);
     setFileError('');
     try {
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        if (ocrPreviewUrl) {
+          try { URL.revokeObjectURL(ocrPreviewUrl); } catch { /* ignore */ }
+        }
+        setOcrPreviewUrl(URL.createObjectURL(file));
+      }
       const { readRosterPhoto } = await import('../../src/lib/commander/rosterPhotoOcr');
       const out = await readRosterPhoto(file);
       if (!out.ok) {
@@ -563,6 +634,62 @@ export default function MemberImport() {
     } finally {
       setOcrBusy(false);
     }
+  };
+
+  const handlePickSecondaryFile = async (file) => {
+    if (!file) return;
+    setFileError('');
+    try {
+      const lower = String(file.name || '').toLowerCase();
+      let parsed;
+      if (lower.endsWith('.xlsx')) {
+        const [{ readXlsxWorkbook, xlsxSheetToCsvText }, buffer] = await Promise.all([
+          import('../../src/lib/commander/memberImportReaders'),
+          readFileAs(file, 'buffer'),
+        ]);
+        const wb = await readXlsxWorkbook(buffer);
+        const sheet = (wb.sheets || []).find((s) => Array.isArray(s.rows) && s.rows.length > 1);
+        if (!sheet) {
+          setFileError('That Second Excel File Has No Data Sheet');
+          return;
+        }
+        parsed = parseCSV(xlsxSheetToCsvText(sheet.rows));
+      } else {
+        const txt = String(await readFileAs(file, 'text') || '');
+        parsed = parseCSV(txt);
+      }
+      if (!parsed.headers.length || !parsed.rows.length) {
+        setFileError('Second File Needs A Header Row And At Least One Data Row');
+        return;
+      }
+      setSecondaryTable({ fileName: file.name, headers: parsed.headers, rows: parsed.rows });
+      setJoinStats(null);
+    } catch {
+      setFileError('Could Not Read Second File');
+    }
+  };
+
+  const handleApplyMultiFileJoin = ({ primaryKeyCol, secondaryKeyCol, keyType }) => {
+    if (!secondaryTable) return;
+    const joined = joinRosterTables(csvData, secondaryTable, { primaryKeyCol, secondaryKeyCol, keyType });
+    setCsvData({ headers: joined.headers, rows: joined.rows });
+    setJoinStats(joined.stats);
+    setSecondaryTable(null);
+    // Auto-map newly joined columns without overwriting existing column choices
+    setMapping((prev) => {
+      const next = { ...prev };
+      const used = new Set(Object.values(next).filter(Boolean));
+      joined.headers.forEach((h, idx) => {
+        if (!next[idx]) {
+          const guess = guessMapping(h);
+          if (guess && !used.has(guess)) {
+            next[idx] = guess;
+            used.add(guess);
+          }
+        }
+      });
+      return next;
+    });
   };
 
   const handleSaveTdtTemplate = async () => {
@@ -644,7 +771,7 @@ export default function MemberImport() {
         'yearly', '2027-12-31', 'active', '1991-11-02', '60', '10.50', '500',
         '200 Oak Ave', 'Dallas', 'TX', '75201', 'Prefers 2/5 NLH',
       ];
-    const csv = [headers, sample1, sample2].map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');
+    const csv = [headers, sample1, sample2].map((r) => r.map(csvEscape).join(',')).join('\r\n');
     const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -702,7 +829,8 @@ export default function MemberImport() {
         return;
       }
       if (r.first_name && r.last_name) {
-        valid.push(r);
+        const mergeTargetId = mergeTargets[idx + 1];
+        valid.push(mergeTargetId ? { ...r, merge_into_member_id: mergeTargetId } : r);
         srcRows.push(idx + 1);
         return;
       }
@@ -714,9 +842,20 @@ export default function MemberImport() {
       });
     });
     return { validRows: valid, sourceRows: srcRows, invalidCount: invalid.length, invalidRows: invalid, mappedRows: remapped };
-  }, [csvData.rows, mapping, rowEdits, tierRemap, excludedRows]);
+  }, [csvData.rows, mapping, rowEdits, tierRemap, excludedRows, mergeTargets]);
 
-  // Saved column mappings for this club (Settings key member_import.mapping_templates).
+  // Saved column mappings and cross-device staged approval jobs for this club.
+  const loadStagedJobs = async (vid = venueId) => {
+    if (!vid) return;
+    try {
+      const res = await commanderFetch(`/api/commander/members/import-jobs?venue_id=${encodeURIComponent(vid)}`);
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        setStagedJobs(asArray(apiData(json)?.jobs));
+      }
+    } catch { /* non-fatal */ }
+  };
+
   useEffect(() => {
     if (!authReady || !venueId) return undefined;
     let cancelled = false;
@@ -727,6 +866,7 @@ export default function MemberImport() {
         setSavedTemplates(asArray(apiData(json)?.mapping_templates));
       })
       .catch(() => {});
+    loadStagedJobs(venueId);
     return () => { cancelled = true; };
   }, [authReady, venueId]);
 
@@ -786,6 +926,8 @@ export default function MemberImport() {
       setDryRunError('');
       try {
         const totalChunks = Math.ceil(validRows.length / BATCH_SIZE);
+    const importStartedAt = Date.now();
+    setChunkStatus({ current: 1, total: totalChunks, etaSeconds: estimateImportDurationSeconds(validRows.length, BATCH_SIZE) });
         let would_import = 0;
         let would_update = 0;
         let would_skip = 0;
@@ -805,6 +947,11 @@ export default function MemberImport() {
         const possibleDuplicates = [];
         const screeningFlags = [];
         const notices = [];
+        const updateDiffs = [];
+        const expiredIds = [];
+        const underage = [];
+        let minAge = 18;
+        let missingFromFile = null;
         const toSource = (r) => (r != null && sourceRows[r - 1] != null ? sourceRows[r - 1] : r);
 
         for (let c = 0; c < totalChunks; c++) {
@@ -820,6 +967,8 @@ export default function MemberImport() {
               dry_run: true,
               row_offset: start,
               require_fresh_waiver: requireFreshWaiver,
+              suspend_expired_ids: suspendExpiredIds,
+              ...(syncMissingEnabled && c === totalChunks - 1 ? { sync_missing_action: 'expire' } : {}),
               ...(c > 0 ? { prior_seen: priorSeen } : {}),
             }),
           });
@@ -851,6 +1000,15 @@ export default function MemberImport() {
           for (const d of asArray(chunkData.possible_duplicates)) possibleDuplicates.push({ ...d, row: toSource(d.row) });
           for (const f of asArray(chunkData.screening_flags)) screeningFlags.push({ ...f, row: toSource(f.row) });
           for (const n of asArray(chunkData.notices)) notices.push({ ...n, row: toSource(n.row) });
+          for (const u of asArray(chunkData.update_diffs)) {
+            if (updateDiffs.length < 200) updateDiffs.push({ ...u, row: toSource(u.row) });
+          }
+          if (chunkData.compliance_flags) {
+            if (chunkData.compliance_flags.min_age) minAge = chunkData.compliance_flags.min_age;
+            for (const ex of asArray(chunkData.compliance_flags.expired_ids)) expiredIds.push({ ...ex, row: toSource(ex.row) });
+            for (const ua of asArray(chunkData.compliance_flags.underage)) underage.push({ ...ua, row: toSource(ua.row) });
+          }
+          if (chunkData.missing_from_file) missingFromFile = chunkData.missing_from_file;
           if (chunkData.seen_keys && typeof chunkData.seen_keys === 'object') {
             priorSeen = chunkData.seen_keys;
           }
@@ -878,6 +1036,9 @@ export default function MemberImport() {
             screening_unavailable,
             unknown_tiers: [...unknownTierMap.values()],
             possible_duplicates: possibleDuplicates,
+            update_diffs: updateDiffs,
+            compliance_flags: { min_age: minAge, expired_ids: expiredIds, underage },
+            missing_from_file: missingFromFile,
             screening_flags: screeningFlags,
             notices,
             duplicates,
@@ -892,7 +1053,7 @@ export default function MemberImport() {
     };
     runPreview();
     return () => { cancelled = true; };
-  }, [step, venueId, validRows, dedupMode, requireFreshWaiver]);
+  }, [step, venueId, validRows, dedupMode, requireFreshWaiver, suspendExpiredIds, syncMissingEnabled]);
 
   const needsDualCustodyPin = Boolean(dryRunData?.requires_dual_custody || dualCustodyPromptError);
   const screeningNeedsAck = asArray(dryRunData?.screening_flags).length > 0;
@@ -926,14 +1087,204 @@ export default function MemberImport() {
       return next;
     });
   };
+  const toggleMergeTarget = (row, memberId) => {
+    setMergeTargets((prev) => {
+      const next = { ...prev };
+      if (!memberId) delete next[row];
+      else next[row] = memberId;
+      return next;
+    });
+    if (memberId) {
+      setExcludedRows((prev) => {
+        if (!prev.has(row)) return prev;
+        const next = new Set(prev);
+        next.delete(row);
+        return next;
+      });
+    }
+  };
   const cleanApproverPin = approverPin.trim();
-  const dualCustodyPinReady = !needsDualCustodyPin || /^\d{4,6}$/.test(cleanApproverPin);
+  const approvedJobCoversOpening = Boolean(
+    selectedApprovedJob
+    && selectedApprovedJob.status === 'approved'
+    && activeFileSha
+    && String(selectedApprovedJob.file_sha256 || '').toLowerCase() === activeFileSha.toLowerCase()
+    && Number(selectedApprovedJob.opening_comp_dollars || 0) >= Number(dryRunData?.total_opening_comp_dollars || 0)
+    && Number(selectedApprovedJob.opening_time_minutes || 0) >= Number(dryRunData?.total_opening_time_minutes || 0)
+  );
+  const dualCustodyPinReady = !needsDualCustodyPin || approvedJobCoversOpening || /^\d{4,6}$/.test(cleanApproverPin);
 
   // Resume support: a stopped import of the same rows can pick up where it left off.
   const computeResumeKey = async () => {
     const rowsHash = await sha256Hex(JSON.stringify(validRows));
+    if (rowsHash) setActiveFileSha(rowsHash);
     if (!rowsHash || !venueId) return null;
     return resumeKey(venueId, rowsHash, headerSignature(csvData.headers), `${dedupMode}:${trainingMode ? 'train' : 'live'}`);
+  };
+
+  const handleDownloadPreFlightSummary = () => {
+    if (!dryRunData) return;
+    const csv = buildPreFlightSummaryCsv({
+      fileName: fileName || 'member-roster.csv',
+      mode: dedupMode,
+      totalRows: csvData.rows.length,
+      validRows: validRows.length,
+      errors: [...invalidRows, ...asArray(dryRunData.errors)],
+      unknownTiers: dryRunData.unknown_tiers,
+      nearDuplicates: dryRunData.possible_duplicates,
+      screeningFlags: dryRunData.screening_flags,
+      complianceFlags: dryRunData.compliance_flags,
+      missingFromFile: dryRunData.missing_from_file,
+      openingCompTotal: dryRunData.total_opening_comp_dollars || 0,
+      openingTimeMinutesTotal: dryRunData.total_opening_time_minutes || 0,
+    });
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `member-import-preflight-${businessDateKey()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExpireMissing = async () => {
+    const ids = asArray(dryRunData?.missing_from_file?.member_ids);
+    if (!venueId || ids.length === 0 || syncMissingBusy) return;
+    setSyncMissingBusy(true);
+    setSyncMissingResult('');
+    try {
+      const res = await commanderFetch('/api/commander/members/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'expire_missing',
+          member_ids: ids,
+          ...(syncMissingPin.trim() ? { approver_pin: syncMissingPin.trim() } : {}),
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setSyncMissingResult(extractErrText(json, `Could Not Expire Missing Members (${res.status})`));
+        return;
+      }
+      const d = apiData(json) || {};
+      setSyncMissingResult(`Marked ${d.expired_count || 0} Missing Members Expired`);
+      setSyncMissingPin('');
+      broadcastChange('members');
+    } catch {
+      setSyncMissingResult('Could Not Expire Missing Members');
+    } finally {
+      setSyncMissingBusy(false);
+    }
+  };
+
+  const handleStageForOwner = async () => {
+    if (!venueId || !dryRunData || stagingJob) return;
+    setStagingJob(true);
+    setStagedJobMsg('');
+    try {
+      const digest = activeFileSha || await sha256Hex(JSON.stringify(validRows));
+      if (digest) setActiveFileSha(digest);
+      const res = await commanderFetch('/api/commander/members/import-jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          file_name: fileName || 'Member Roster',
+          file_sha256: digest,
+          header_signature: headerSignature(csvData.headers),
+          mode: dedupMode,
+          total_rows: csvData.rows.length,
+          valid_rows: validRows.length,
+          would_import: dryRunData.would_import || 0,
+          would_update: dryRunData.would_update || 0,
+          opening_comp_dollars: dryRunData.total_opening_comp_dollars || 0,
+          opening_time_minutes: dryRunData.total_opening_time_minutes || 0,
+          screening_flag_count: asArray(dryRunData.screening_flags).length,
+          expired_id_count: asArray(dryRunData.compliance_flags?.expired_ids).length,
+          underage_count: asArray(dryRunData.compliance_flags?.underage).length,
+          missing_sync_count: Number(dryRunData.missing_from_file?.count || 0),
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setStagedJobMsg(extractErrText(json, `Could Not Stage Import (${res.status})`));
+        return;
+      }
+      setStagedJobs(asArray(apiData(json)?.jobs));
+      setStagedJobMsg('Import Staged For Owner Approval. The Owner Can Approve From Any Device.');
+    } catch {
+      setStagedJobMsg('Could Not Stage Import');
+    } finally {
+      setStagingJob(false);
+    }
+  };
+
+  const handleApproveStagedJob = async (jobId, pin) => {
+    if (!venueId || !jobId) return;
+    setBusyStagedJobId(jobId);
+    setStagedJobMsg('');
+    try {
+      const res = await commanderFetch('/api/commander/members/import-jobs', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, job_id: jobId, action: 'approve', approver_pin: String(pin || '').trim() }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setStagedJobMsg(extractErrText(json, `Could Not Approve Staged Job (${res.status})`));
+        return;
+      }
+      const d = apiData(json) || {};
+      setStagedJobs(asArray(d.jobs));
+      if (d.job && activeFileSha && String(d.job.file_sha256 || '').toLowerCase() === activeFileSha.toLowerCase()) {
+        setSelectedApprovedJob(d.job);
+      }
+      setStagedJobMsg('Staged Import Approved.');
+    } catch {
+      setStagedJobMsg('Could Not Approve Staged Job');
+    } finally {
+      setBusyStagedJobId('');
+    }
+  };
+
+  const handleRejectStagedJob = async (jobId) => {
+    if (!venueId || !jobId) return;
+    setBusyStagedJobId(jobId);
+    setStagedJobMsg('');
+    try {
+      const res = await commanderFetch('/api/commander/members/import-jobs', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, job_id: jobId, action: 'reject' }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        setStagedJobs(asArray(apiData(json)?.jobs));
+        setStagedJobMsg('Staged Import Rejected.');
+      }
+    } finally {
+      setBusyStagedJobId('');
+    }
+  };
+
+  const handleCancelStagedJob = async (jobId) => {
+    if (!venueId || !jobId) return;
+    setBusyStagedJobId(jobId);
+    try {
+      const res = await commanderFetch('/api/commander/members/import-jobs', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, job_id: jobId, action: 'cancel' }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success) setStagedJobs(asArray(apiData(json)?.jobs));
+    } finally {
+      setBusyStagedJobId('');
+    }
   };
 
   useEffect(() => {
@@ -949,7 +1300,7 @@ export default function MemberImport() {
 
   const startImport = async ({ resume = false } = {}) => {
     if (!venueId || validRows.length === 0 || importing) return;
-    if (needsDualCustodyPin && !/^\d{4,6}$/.test(cleanApproverPin)) {
+    if (needsDualCustodyPin && !approvedJobCoversOpening && !/^\d{4,6}$/.test(cleanApproverPin)) {
       setDualCustodyPromptError('Enter A Valid 4-6 Digit Second Manager Or Owner PIN To Import Opening Balances');
       return;
     }
@@ -977,6 +1328,8 @@ export default function MemberImport() {
     const batchName = trainingMode ? (trainingBatchName.trim() || `member-import-training-${todayCompact()}`) : '';
 
     const totalChunks = Math.ceil(validRows.length / BATCH_SIZE);
+    const importStartedAt = Date.now();
+    setChunkStatus({ current: 1, total: totalChunks, etaSeconds: estimateImportDurationSeconds(validRows.length, BATCH_SIZE) });
     const persist = () => {
       if (!key) return;
       saveResumeState(storage, key, {
@@ -1016,7 +1369,9 @@ export default function MemberImport() {
             import_session_id: sessionId,
             file_name: fileName,
             require_fresh_waiver: requireFreshWaiver,
+            suspend_expired_ids: suspendExpiredIds,
             acknowledge_screening: screeningAck,
+            ...(approvedJobCoversOpening && selectedApprovedJob ? { staged_job_id: selectedApprovedJob.job_id, file_sha256: activeFileSha } : {}),
             ...(batchName ? { training_batch: batchName } : {}),
             ...(cleanApproverPin ? { approver_pin: cleanApproverPin } : {}),
             ...(syncHomeGroup && selectedHomeGroupId
@@ -1096,7 +1451,12 @@ export default function MemberImport() {
         break;
       }
 
-      setProgress(Math.round(((c + 1) / totalChunks) * 100));
+      const doneChunks = c + 1;
+      const elapsedSec = Math.max(1, (Date.now() - importStartedAt) / 1000);
+      const remainingChunks = Math.max(0, totalChunks - doneChunks);
+      const etaSeconds = remainingChunks > 0 ? Math.max(1, Math.round((elapsedSec / doneChunks) * remainingChunks)) : 0;
+      setChunkStatus({ current: Math.min(totalChunks, doneChunks + 1), total: totalChunks, etaSeconds });
+      setProgress(Math.round((doneChunks / totalChunks) * 100));
     }
 
     // Household and referral links that pointed at a member from a later chunk.
@@ -1141,6 +1501,21 @@ export default function MemberImport() {
       interrupted,
       errors: allErrors,
     });
+    setLastSessionMeta({
+      venueName: venueName || 'Club Commander Venue',
+      sessionId,
+      fileName: fileName || 'Member Roster',
+      fileSha256: activeFileSha || '',
+      timestampIso: new Date().toISOString(),
+      totalRows: csvData.rows.length,
+      imported: totals.imported,
+      updated: totals.updated,
+      openingCompDollars: Number(dryRunData?.total_opening_comp_dollars || 0),
+      openingTimeMinutes: Number(dryRunData?.total_opening_time_minutes || 0),
+      importingManager: staffDisplayName || 'Manager',
+      approverName: selectedApprovedJob?.approved_by_name || (cleanApproverPin ? 'Second Manager / Owner (PIN Verified)' : 'Self / Solo Owner'),
+      approverRole: selectedApprovedJob?.approved_by_role || (cleanApproverPin ? 'approver' : 'owner'),
+    });
     setCreatedMembers(created);
     setImportNotices(allNotices);
     setHistoryRefresh((n) => n + 1);
@@ -1152,7 +1527,7 @@ export default function MemberImport() {
   const downloadErrorReportCSV = () => {
     if (!results.errors.length) return;
     // Every original column of each failed row, plus the reason: fix it and import the file again.
-    const csv = buildErrorReportCsv(csvData.headers, csvData.rows, results.errors, escapeCsvCell);
+    const csv = buildErrorReportCsv(csvData.headers, csvData.rows, results.errors, csvEscape);
     const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1403,6 +1778,30 @@ export default function MemberImport() {
                     </label>
                   </div>
 
+                  {fileSizeWarn && (
+                    <div data-testid="file-size-guardrail" className="bg-[#1054AE]/15 border border-[#1054AE]/50 rounded-xl p-3 flex items-center gap-2 text-xs text-[#F2F7FF]">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>{fileSizeWarn}</span>
+                    </div>
+                  )}
+
+                  {stagedJobs.length > 0 && (
+                    <StagedJobsPanel
+                      jobs={stagedJobs}
+                      activeFileSha={activeFileSha}
+                      canStage={false}
+                      staging={false}
+                      onStageCurrent={handleStageForOwner}
+                      onApproveJob={handleApproveStagedJob}
+                      onRejectJob={handleRejectStagedJob}
+                      onCancelJob={handleCancelStagedJob}
+                      selectedApprovedJobId={selectedApprovedJob?.job_id || ''}
+                      onSelectApprovedJob={setSelectedApprovedJob}
+                      busyJobId={busyStagedJobId}
+                      statusMsg={stagedJobMsg}
+                    />
+                  )}
+
                   {/* Direct Copy-Paste From Excel / Google Sheets / Numbers */}
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3.5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1424,14 +1823,27 @@ export default function MemberImport() {
                     </div>
                     {showPasteBox && (
                       <div className="space-y-2">
-                        <textarea
-                          value={pasteText}
-                          onChange={(e) => setPasteText(e.target.value)}
-                          rows={5}
-                          aria-label="Paste Spreadsheet Rows"
-                          placeholder={'First Name\tLast Name\tPhone\tEmail\nJordan\tTaylor\t555-234-5678\tjordan@example.com\n\nOr Paste A Group Chat RSVP List:\n1. Chris M 512-555-0142'}
-                          className="w-full p-3 rounded-xl bg-[#040D18] border border-[#445E77] text-xs font-mono text-[#F2F7FF] placeholder-[#9FB3C8] focus:outline-none focus:border-[#1054AE]"
-                        />
+                        <div className={ocrPreviewUrl ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : ''}>
+                          {ocrPreviewUrl && (
+                            <div data-testid="ocr-photo-preview" className="rounded-xl overflow-hidden border border-[#445E77] bg-[#040D18] p-2 space-y-1">
+                              <div className="flex items-center justify-between text-[11px] text-[#BDD0E2]">
+                                <span>Sign-In Sheet Photo</span>
+                                <SatinButton variant="ghost" size="sm" type="button" onClick={() => setOcrPreviewUrl('')} className="text-[11px] px-1.5 py-0.5">
+                                  Hide Photo
+                                </SatinButton>
+                              </div>
+                              <img src={ocrPreviewUrl} alt="Photographed Sign-In Sheet" className="w-full max-h-56 object-contain rounded" />
+                            </div>
+                          )}
+                          <textarea
+                            value={pasteText}
+                            onChange={(e) => setPasteText(e.target.value)}
+                            rows={ocrPreviewUrl ? 8 : 5}
+                            aria-label="Paste Spreadsheet Rows"
+                            placeholder={'First Name\tLast Name\tPhone\tEmail\nJordan\tTaylor\t555-234-5678\tjordan@example.com\n\nOr Paste A Group Chat RSVP List:\n1. Chris M 512-555-0142'}
+                            className="w-full p-3 rounded-xl bg-[#040D18] border border-[#445E77] text-xs font-mono text-[#F2F7FF] placeholder-[#9FB3C8] focus:outline-none focus:border-[#1054AE]"
+                          />
+                        </div>
                         <div className="flex justify-end gap-2">
                           <SatinButton
                             variant="secondary"
@@ -1652,6 +2064,16 @@ export default function MemberImport() {
                       </p>
                     </div>
                   )}
+
+                  {/* Multi-File Join Wizard (Wave 3) */}
+                  <MultiFileJoinPanel
+                    primaryHeaders={csvData.headers}
+                    secondaryTable={secondaryTable}
+                    onPickSecondaryFile={handlePickSecondaryFile}
+                    onApplyJoin={handleApplyMultiFileJoin}
+                    onClearSecondary={() => { setSecondaryTable(null); setJoinStats(null); }}
+                    joinStats={joinStats}
+                  />
 
                   {/* Saved column mappings: files with the same columns map themselves next time */}
                   <div data-testid="saved-mapping-card" className="bg-[#0A1829] border border-[#2A4560] rounded-xl p-3 space-y-2">
@@ -1902,10 +2324,19 @@ export default function MemberImport() {
                   {dryRunData && (
                     <>
                       <TierRemapPanel unknownTiers={dryRunData.unknown_tiers} remap={tierRemap} onChange={setTierRemap} />
+                      <UpdateDiffPanel diffs={dryRunData.update_diffs} />
+                      <CompliancePreFlightPanel
+                        complianceFlags={dryRunData.compliance_flags}
+                        suspendExpiredIds={suspendExpiredIds}
+                        onToggleSuspendExpired={setSuspendExpiredIds}
+                        onDownloadPreFlightSummary={handleDownloadPreFlightSummary}
+                      />
                       <NearDuplicatePanel
                         matches={dryRunData.possible_duplicates}
                         excludedRows={excludedRows}
                         onToggleRow={toggleExcludedRow}
+                        mergeTargets={mergeTargets}
+                        onToggleMerge={toggleMergeTarget}
                         rowLabel={(row) => {
                           const r = mappedRows[row - 1] || {};
                           return `${r.first_name || ''} ${r.last_name || ''}`.trim() || `Row ${row}`;
@@ -1918,6 +2349,30 @@ export default function MemberImport() {
                         onAcknowledge={setScreeningAck}
                       />
                       <FixRowsPanel failedRows={failedRowsForFix} onApply={applyRowFixes} />
+                      <RosterSyncPanel
+                        enabled={syncMissingEnabled}
+                        onToggleEnabled={setSyncMissingEnabled}
+                        missingFromFile={dryRunData.missing_from_file}
+                        approverPin={syncMissingPin}
+                        onChangePin={setSyncMissingPin}
+                        syncing={syncMissingBusy}
+                        syncResult={syncMissingResult}
+                        onExpireMissing={handleExpireMissing}
+                      />
+                      <StagedJobsPanel
+                        jobs={stagedJobs}
+                        activeFileSha={activeFileSha}
+                        canStage={Boolean(dryRunData)}
+                        staging={stagingJob}
+                        onStageCurrent={handleStageForOwner}
+                        onApproveJob={handleApproveStagedJob}
+                        onRejectJob={handleRejectStagedJob}
+                        onCancelJob={handleCancelStagedJob}
+                        selectedApprovedJobId={selectedApprovedJob?.job_id || ''}
+                        onSelectApprovedJob={setSelectedApprovedJob}
+                        busyJobId={busyStagedJobId}
+                        statusMsg={stagedJobMsg}
+                      />
                     </>
                   )}
 
@@ -2087,7 +2542,11 @@ export default function MemberImport() {
                   <div className="w-full bg-[#132A42] rounded-full h-3 mb-2">
                     <div className="bg-[#0C55C0] h-3 rounded-full transition-all duration-300" style={{ width: `${progress}%` }} />
                   </div>
-                  <p className="text-sm text-[#BDD0E2]">{progress}% Complete</p>
+                  <p className="text-sm text-[#BDD0E2]">
+                    {progress}% Complete
+                    {chunkStatus.total > 1 ? ` · Batch ${chunkStatus.current} Of ${chunkStatus.total}` : ''}
+                    {chunkStatus.etaSeconds > 0 ? ` · About ${chunkStatus.etaSeconds}s Remaining` : ''}
+                  </p>
                 </div>
               )}
 
@@ -2172,8 +2631,10 @@ export default function MemberImport() {
 
                   <ImportLaunchpad
                     venueId={venueId}
+                    venueName={venueName}
                     createdMembers={createdMembers}
                     trainingBatch={results.training_batch || ''}
+                    certificateData={lastSessionMeta}
                   />
 
                   {results.errors.length > 0 && (

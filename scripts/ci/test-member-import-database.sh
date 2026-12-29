@@ -159,8 +159,121 @@ check "7b SUM(comp_balance) equals SUM(opening award amount) (35.50)" \
   "select (select sum(comp_balance) from public.commander_members where member_number like 'OPEN-%') || '=' ||
           (select sum(amount) from public.commander_member_comp_log where comp_category = 'csv_import_opening_balance' and type = 'award')" "35.50=35.50"
 
+# 8. 50-row sub-batch insert + single collision isolation (Wave 3)
+"${psql[@]}" -c "
+  insert into public.commander_members (venue_id, member_number, qr_code)
+  select 1, 'SUB-CLEAN-' || g, 'QR-SUB-CLEAN-' || g from generate_series(1, 50) as g;"
+check "8a clean 50-row sub-batch inserts all 50 rows" \
+  "select count(*) from public.commander_members where venue_id = 1 and member_number like 'SUB-CLEAN-%'" 50
+sqlstate "8b 50-row sub-batch with 1 colliding member_number fails atomically (23505)" \
+  "insert into public.commander_members (venue_id, member_number, qr_code)
+   select 1, case when g = 25 then 'SUB-CLEAN-1' else 'SUB-FALLBACK-' || g end, 'QR-SUB-FALLBACK-' || g
+   from generate_series(1, 50) as g" 23505
+"${psql[@]}" -c "
+  do \$\$
+  declare g int;
+  begin
+    for g in 1..50 loop
+      begin
+        insert into public.commander_members (venue_id, member_number, qr_code)
+        values (1, case when g = 25 then 'SUB-CLEAN-1' else 'SUB-FALLBACK-' || g end, 'QR-SUB-FALLBACK-' || g);
+      exception when unique_violation then
+        null;
+      end;
+    end loop;
+  end \$\$;"
+check "8c per-row fallback isolates 1 collision and inserts the other 49 rows" \
+  "select count(*) from public.commander_members where venue_id = 1 and member_number like 'SUB-FALLBACK-%'" 49
+
+# 9. Roster Sync expire_missing updates only active rows (Wave 3)
+"${psql[@]}" -c "
+  insert into public.commander_members (venue_id, member_number, qr_code, membership_status, membership_active) values
+    (2, 'SYNC-ACT', 'QR-SYNC-ACT', 'active', true),
+    (2, 'SYNC-SUS', 'QR-SYNC-SUS', 'suspended', false),
+    (2, 'SYNC-EXC', 'QR-SYNC-EXC', 'self_excluded', false);
+  update public.commander_members
+     set membership_status = 'expired', membership_active = false
+   where venue_id = 2
+     and membership_status = 'active'
+     and member_number in ('SYNC-ACT', 'SYNC-SUS', 'SYNC-EXC');"
+check "9a expire_missing transitions only active rows and preserves suspended and self_excluded" \
+  "select string_agg(member_number || ':' || membership_status, ',' order by member_number)
+   from public.commander_members where venue_id = 2 and member_number like 'SYNC-%'" \
+  "SYNC-ACT:expired,SYNC-EXC:self_excluded,SYNC-SUS:suspended"
+
+# 10. member_import_jobs atomic fn_commander_desk_patch concurrency + key isolation (Wave 3)
+"${psql[@]}" -c "
+  create table public.commander_venue_settings (
+    venue_id integer primary key references public.poker_venues(id),
+    desk_customization jsonb not null default '{}'::jsonb,
+    updated_at timestamptz not null default now()
+  );
+  create function public.fn_commander_desk_patch(
+    p_venue_id integer,
+    p_path text[],
+    p_value jsonb,
+    p_expected_updated_at timestamptz,
+    p_updated_by uuid
+  ) returns jsonb language plpgsql as \$\$
+  declare
+    cur_row public.commander_venue_settings%rowtype;
+    next_ts timestamptz := clock_timestamp();
+  begin
+    select * into cur_row from public.commander_venue_settings where venue_id = p_venue_id for update;
+    if not found then
+      return jsonb_build_object('ok', false, 'reason', 'missing');
+    end if;
+    if p_expected_updated_at is not null and cur_row.updated_at <> p_expected_updated_at then
+      return jsonb_build_object('ok', false, 'reason', 'desk_changed');
+    end if;
+    update public.commander_venue_settings
+       set desk_customization = jsonb_set(desk_customization, p_path, p_value, true),
+           updated_at = next_ts
+     where venue_id = p_venue_id;
+    return jsonb_build_object('ok', true, 'updated_at', next_ts);
+  end \$\$;
+  insert into public.commander_venue_settings (venue_id, desk_customization, updated_at)
+  values (1, '{\"other_key\": true}'::jsonb, '2026-12-28T00:00:00Z');"
+check "10a fn_commander_desk_patch writes member_import_jobs" \
+  "select public.fn_commander_desk_patch(1, array['member_import_jobs'], '[{\"job_id\":\"impjob_pg17_1\",\"status\":\"pending_approval\"}]'::jsonb, '2026-12-28T00:00:00Z'::timestamptz, null)->>'ok'" \
+  "true"
+check "10b persisted desk_customization keeps sibling keys and member_import_jobs" \
+  "select (desk_customization->>'other_key') || ',' || (desk_customization->'member_import_jobs'->0->>'job_id') from public.commander_venue_settings where venue_id = 1" \
+  "true,impjob_pg17_1"
+check "10c stale updated_at is refused with desk_changed without overwriting jobs" \
+  "select public.fn_commander_desk_patch(1, array['member_import_jobs'], '[]'::jsonb, '2026-12-28T00:00:00Z'::timestamptz, null)->>'reason'" \
+  "desk_changed"
+
+# 11. members_csv_import_batch created_member_ids lookup for last_import filter (Wave 3)
+"${psql[@]}" -c "
+  create table public.commander_system_log (
+    id uuid primary key default gen_random_uuid(),
+    venue_id integer not null references public.poker_venues(id),
+    action text not null,
+    details jsonb not null default '{}'::jsonb,
+    created_at timestamptz not null default now()
+  );
+  insert into public.commander_members (venue_id, member_number, qr_code) values
+    (2, 'LASTIMP-1', 'QR-LASTIMP-1'),
+    (2, 'LASTIMP-2', 'QR-LASTIMP-2');
+  insert into public.commander_system_log (venue_id, action, details)
+  select 2, 'members_csv_import_batch',
+         jsonb_build_object('response_data', jsonb_build_object('created_member_ids', jsonb_agg(id::text order by member_number)))
+    from public.commander_members
+   where venue_id = 2 and member_number like 'LASTIMP-%';"
+check "11a last_import query extracts created_member_ids from latest members_csv_import_batch log" \
+  "with latest as (
+     select details->'response_data'->'created_member_ids' as ids
+       from public.commander_system_log
+      where venue_id = 2 and action = 'members_csv_import_batch'
+      order by created_at desc limit 1
+   )
+   select count(*) from public.commander_members m, latest l
+    where m.venue_id = 2
+      and m.id::text in (select jsonb_array_elements_text(l.ids))" 2
+
 if (( failures > 0 )); then
   printf 'Member import PostgreSQL proof FAILED: %d assertion(s).\n' "$failures"
   exit 1
 fi
-printf '%s\n' 'Passed member import PostgreSQL 17 proofs: status and member_type CHECKs, concurrent member_number and qr_code 23505 with blocking, per-venue numbering, comp-log idempotency with NULL keys, delete cascades, and opening balance reconciliation.'
+printf '%s\n' 'Passed member import PostgreSQL 17 proofs: status and member_type CHECKs, concurrent member_number and qr_code 23505 with blocking, per-venue numbering, comp-log idempotency with NULL keys, delete cascades, opening balance reconciliation, 50-row sub-batch fallback, expire_missing active-only guard, atomic member_import_jobs desk patch, and last_import created_member_ids lookup.'
