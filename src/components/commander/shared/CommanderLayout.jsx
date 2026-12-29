@@ -36,7 +36,7 @@ export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboar
         onTwoFactor={() => setOpenRequest((request) => request + 1)}
       />
       {!homeHost && (
-        <div className="px-3 py-2 border-t border-[#132A42] print:hidden">
+        <div className="print:hidden">
           <button
             type="button"
             data-testid="floor-mode-toggle"
@@ -44,7 +44,7 @@ export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboar
             aria-label={floorModeActive ? 'Disable Dim-Room High-Contrast Floor Mode' : 'Enable Dim-Room High-Contrast Floor Mode'}
             title={floorModeActive ? 'Floor Mode: High-Contrast + Large Type On' : '1-Tap Dim-Room Floor Mode (High-Contrast + Large Type)'}
             onClick={() => setFloorTheme(toggleFloorMode(floorTheme))}
-            className={`w-full inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 rounded-lg border text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-white ${
+            className={`cmd-menu-floor w-full inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 rounded-lg border text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-white ${
               floorModeActive
                 ? 'bg-[#1B6EF3] border-[#FFFFFF] text-[#FFFFFF]'
                 : 'bg-[#0A1829]/95 border-[#6A94BD] text-[#F2F7FF] hover:bg-[#0F2236]'

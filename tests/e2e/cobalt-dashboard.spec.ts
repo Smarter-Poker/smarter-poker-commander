@@ -2190,7 +2190,19 @@ test.describe('independent Club Commander header', () => {
         await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
         const drawer = page.locator('.cmd-menu-panel, .standalone-approved-menu');
         const link = drawer.getByRole('link', { name: 'Watch Tutorial', exact: true });
+        await expect(link).toHaveCount(1);
         await expect(link).toHaveAttribute('href', guide);
+        await expect(drawer.getByRole('button', { name: 'Close Menu', exact: true })).toHaveCount(1);
+        await expect(drawer.getByRole('button', { name: 'Sign Out', exact: true })).toHaveCount(1);
+        await expect(drawer.locator('.cmd-menu-divider + .cmd-menu-divider:visible')).toHaveCount(0);
+        await expect(link.locator('small')).toHaveText('Club Commander Guide');
+        await expect(link).toHaveCSS('box-shadow', /inset/);
+        await expect(drawer.locator('[data-theme-option]')).toHaveCount(3);
+        expect(await drawer.evaluate(panel => panel.scrollWidth <= panel.clientWidth)).toBe(true);
+        expect(await drawer.locator('button, a').evaluateAll(keys => keys
+          .filter(key => key.getBoundingClientRect().height > 0 && key.getBoundingClientRect().height < 44)
+          .map(key => key.textContent))).toEqual([]);
+        await link.scrollIntoViewIfNeeded();
         await expect(link).toHaveAttribute('target', '_blank');
         await expect(link).toHaveAttribute('rel', /\bnoopener\b/);
         const [tutorial] = await Promise.all([context.waitForEvent('page'), link.click()]);
