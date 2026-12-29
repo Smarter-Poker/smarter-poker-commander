@@ -79,18 +79,24 @@ async function handler(req, res) {
       // Non-fatal: fall back to poker_venues claimed_by sibling lookup
     }
 
-    const { data: venueRow } = await sb
+    const { data: venueRow, error: venueErr } = await sb
       .from('poker_venues')
       .select('id, claimed_by')
       .eq('id', venueId)
       .maybeSingle();
+    if (venueErr) {
+      console.warn('[api/compliance/group-bolo-check] venue lookup error:', venueErr.message || venueErr);
+    }
 
     if (venueRow?.claimed_by) {
-      const { data: siblingRows } = await sb
+      const { data: siblingRows, error: siblingErr } = await sb
         .from('poker_venues')
         .select('id')
         .eq('claimed_by', venueRow.claimed_by)
         .limit(25);
+      if (siblingErr) {
+        console.warn('[api/compliance/group-bolo-check] sibling lookup error:', siblingErr.message || siblingErr);
+      }
       for (const row of siblingRows || []) {
         const vid = Number(row?.id);
         if (Number.isInteger(vid) && vid > 0) venueIdSet.add(vid);

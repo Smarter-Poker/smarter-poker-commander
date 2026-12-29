@@ -210,12 +210,12 @@ export function evaluateGroupBoloStatus({
   }
 
   const checked_venues_count = venueSet.size;
-  let summary = `Clear across ${checked_venues_count} checked venue${checked_venues_count === 1 ? '' : 's'}.`;
+  let summary = `Clear Across ${checked_venues_count} Checked Venue${checked_venues_count === 1 ? '' : 's'}.`;
   if (blocked) {
     const crossCount = matches.filter((m) => m.cross_venue).length;
     summary = crossCount > 0
-      ? `Blocked: ${matches.length} active match${matches.length === 1 ? '' : 'es'} (${crossCount} cross-venue) across ${checked_venues_count} checked venue${checked_venues_count === 1 ? '' : 's'}.`
-      : `Blocked: ${matches.length} active match${matches.length === 1 ? '' : 'es'} at current venue (${checked_venues_count} venue${checked_venues_count === 1 ? '' : 's'} checked).`;
+      ? `Blocked: ${matches.length} Active Match${matches.length === 1 ? '' : 'es'} (${crossCount} Cross-Venue) Across ${checked_venues_count} Checked Venue${checked_venues_count === 1 ? '' : 's'}.`
+      : `Blocked: ${matches.length} Active Match${matches.length === 1 ? '' : 'es'} At Current Venue (${checked_venues_count} Venue${checked_venues_count === 1 ? '' : 's'} Checked).`;
   }
 
   return {

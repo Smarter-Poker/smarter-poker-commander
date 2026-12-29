@@ -5,6 +5,7 @@ import { Server, Clock, HelpCircle, Layout, Gamepad2, ExternalLink, Copy, Check,
 import { CobaltSection, CobaltMetrics } from '../shared/CobaltWorkspace';
 import { SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData } from '../../../lib/commander/apiShape';
 import { buildSupportDiagnostics } from './supportDiagnostics';
 
 const SystemSecurityOpsPanel = dynamic(
@@ -258,8 +259,9 @@ export default function SystemInfoDetails({
       const qs = targetVenue ? `?venue_id=${encodeURIComponent(String(targetVenue))}` : '';
       const res = await commanderFetch(`/api/commander/system/device-inventory${qs}`);
       const json = await res.json().catch(() => null);
-      if (res.ok && json?.success && json?.data?.summary) {
-        setDeviceInventorySummary(json.data.summary);
+      const payload = apiData(json);
+      if (res.ok && json?.success && payload?.summary) {
+        setDeviceInventorySummary(payload.summary);
       }
     } catch { /* ignore */ } finally {
       setDeviceInventoryBusy(false);
@@ -545,7 +547,7 @@ export default function SystemInfoDetails({
             disabled={deviceInventoryBusy}
             onClick={handleRefreshDeviceInventory}
             data-testid="refresh-device-inventory-btn"
-            className="min-h-[36px] px-2.5 text-xs font-semibold"
+            className="min-h-[44px] px-3 text-xs font-semibold"
           >
             {deviceInventoryBusy ? 'Refreshing...' : 'Refresh Inventory'}
           </SatinButton>
