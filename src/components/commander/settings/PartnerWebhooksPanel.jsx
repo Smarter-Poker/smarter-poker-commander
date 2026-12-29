@@ -257,6 +257,7 @@ export default function PartnerWebhooksPanel({ venueId, disabled = false }) {
               </label>
               <input
                 id="webhook-name-input"
+                aria-label="Endpoint Name"
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
@@ -271,6 +272,7 @@ export default function PartnerWebhooksPanel({ venueId, disabled = false }) {
               </label>
               <input
                 id="webhook-url-input"
+                aria-label="HTTPS Endpoint URL"
                 type="url"
                 required
                 value={newUrl}

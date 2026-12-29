@@ -116,6 +116,7 @@ export default function EmergencyKillSwitchPanel({ venueId, disabled = false }) 
           </label>
           <input
             id="kill-switch-reason"
+            aria-label="Audit Reason"
             type="text"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
