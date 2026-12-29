@@ -58,6 +58,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/my-promos': 'Authenticated Player Promos, Comps & Rewards Portal, Not A Staff Page',
   '/commander/rewards/[venueId]': 'Public Self-Service Member Rewards Lookup Page, Not A Staff Page',
   '/commander/verify-receipt': 'Public Player And Regulator Receipt Verification Page, Not A Staff Page',
+  '/commander/status': 'Public Read-Only System Status Page Querying /api/health, Not A Staff Page',
   '/commander/pass/[token]': 'Public Signed Digital Member Pass On Player Phone, Not A Staff Page',
   '/commander/prefill': 'Public Player Mobile Lobby Counter Pre-Fill Page, Not A Staff Page',
   '/commander/waitlist/status/[id]': 'Public Player Waitlist Status On The Player Phone',
