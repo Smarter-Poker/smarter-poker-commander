@@ -1077,12 +1077,12 @@ export default function DealerRotation() {
     return (
       <CommanderLayout title="Dealer Rotation" backHref="/commander/dashboard?card=floor">
         <SEOHead title="Commander - Dealer Rotation" description="Club Commander Dealer Rotation Manager" noindex={true} />
-        <div style={{ minHeight: '100vh', background: '#040D18', padding: 16 }}>
+        <main style={{ minHeight: '100vh', background: '#040D18', padding: 16 }}>
           <div style={{ maxWidth: 1100, margin: '0 auto' }}>
             <div style={{ background: '#0A1829', height: 22, width: 180, borderRadius: 6, marginBottom: 16 }} />
             <SkeletonDark variant="dealer-rotation" />
           </div>
-        </div>
+        </main>
       </CommanderLayout>
     );
   }
@@ -1122,9 +1122,9 @@ export default function DealerRotation() {
             --dr-late-ink: #b91c1c;
             --dr-late-note: #b91c1c; }
         }
-        .dr-wrap { padding: 16px; display: grid; gap: 16px; max-width: 1600px; margin: 0 auto; }
-        .dr-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 16px; align-items: start; }
-        @media (max-width: 900px) { .dr-cols { grid-template-columns: 1fr; } }
+        .dr-wrap { padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; max-width: 1600px; margin: 0 auto; }
+        .dr-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(min(100%, 300px), 2fr); gap: 16px; align-items: start; }
+        @media (max-width: 900px) { .dr-cols { grid-template-columns: minmax(0, 1fr); } }
 
         .dr-panel { padding: 14px; }
         .dr-panel + .dr-panel { margin-top: 16px; }
@@ -1225,7 +1225,7 @@ export default function DealerRotation() {
         .dr-empty strong { display: block; color: var(--sd-text, #F2F7FF); font-size: 15px; margin-bottom: 2px; }
       `} />
 
-      <div className="dr-page">
+      <main className="dr-page">
         <PageBar
           title="Dealer Rotation"
           summary="One Board For The Room. Push String Moves Every Dealer Forward One Table. Fill Open Tables Seats The Next Dealers In Line. Floor Alerts Show Double Downs And Pushes More Than 10 Minutes Late."
@@ -1880,7 +1880,7 @@ export default function DealerRotation() {
             </div>
           </div>
         )}
-      </div>
+      </main>
 
       <ConfirmDialog />
 

@@ -51,8 +51,8 @@ import { ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts } from '../../src/lib/command
 import { sendMoneyAttempt } from '../../src/lib/commander/moneyAttemptSend';
 import { generateCashierUuid } from '../../src/components/commander/cashier/cashierPageBasics';
 import { buildTimeBillingThermalPayload } from '../../src/lib/commander/timeBillingReceipt';
-import { autoPrintReceipt, receiptLogoHtml } from '../../src/lib/commander/receiptTemplates';
 import useClientNow from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import useDebounce from '../../src/hooks/useDebounce';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
@@ -294,12 +294,13 @@ export default function TimeBilling() {
   useEffect(() => {
     const controller = new AbortController();
     fetchData(controller.signal);
-    const i = setInterval(() => { fetchData(controller.signal); }, 30000);
     return () => {
+      fetchSeqRef.current += 1;
       controller.abort();
-      clearInterval(i);
     };
   }, [fetchData]);
+
+  useVisibilityPolling(() => { fetchData(); }, 30000);
 
   // Cross-tab + cross-device real-time sync (wrapped so AbortSignal is never passed as arg)
   useCommanderSync(syncVenueId, () => fetchData(), { entities: ['tables', 'settings', 'members'] });
@@ -664,6 +665,7 @@ export default function TimeBilling() {
     const safeAuthorization = escapeHtml(receipt.authorized_by || '');
     const safeTransaction = escapeHtml(receipt.transaction_id || '');
     const safeMethod = escapeHtml(methodLabel);
+    const { autoPrintReceipt, receiptLogoHtml } = await import('../../src/lib/commander/receiptTemplates');
 
     const html = `<!DOCTYPE html><html><head><title>Time Billing Receipt</title>
 <style>

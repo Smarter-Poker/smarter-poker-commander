@@ -388,7 +388,7 @@ export default function SeatingDisplay() {
         staleLabel={staleLabel}
         isPreview={isPreview}
       >
-      <div
+      <main
         className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col"
         data-tv-burn-in-shield={burnInShield.active ? 'active' : 'off'}
         style={burnInShield.orbitStyle}
@@ -714,7 +714,7 @@ export default function SeatingDisplay() {
             </div>
           )}
         </div>
-      </div>
+      </main>
       </TvDisplayShell>
     </>
   );

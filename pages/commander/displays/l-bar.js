@@ -340,7 +340,7 @@ export default function SportsLBarDisplay() {
       />
       <InlineStyle css={overlayCss} />
 
-      <div
+      <main
         data-tv-lbar-root="1"
         data-lbar-preview={isPreview || undefined}
         data-bg-mode={bgMode}
@@ -632,7 +632,7 @@ export default function SportsLBarDisplay() {
             </div>
           </div>
         </footer>
-      </div>
+      </main>
     </TvDisplayShell>
   );
 }

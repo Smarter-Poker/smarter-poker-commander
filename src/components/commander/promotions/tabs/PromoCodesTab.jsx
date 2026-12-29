@@ -55,11 +55,12 @@ export default function PromoCodesTab({ ctx }) {
             </div>
             <div style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))',
               gap: 14,
             }}>
               {promoCodes.map(code => (
                 <div key={code.id} style={{
+                  minWidth: 0,
                   background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12, padding: 16,
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>

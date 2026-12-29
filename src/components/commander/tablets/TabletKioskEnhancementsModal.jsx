@@ -685,7 +685,7 @@ export default function TabletKioskEnhancementsModal({
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 225px), 1fr))', gap: 8 }}>
               {rollCallRows.map((row) => (
                 <div
                   key={row.tNum}
@@ -752,8 +752,8 @@ export default function TabletKioskEnhancementsModal({
           </SatinPanel>
 
           {/* Auto-Dim Schedule & Pre-Open Health Digest */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 12 }}>
-            <SatinPanel depth="inset" style={{ padding: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 290px), 1fr))', gap: 12 }}>
+            <SatinPanel depth="inset" style={{ padding: 14, minWidth: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                 <span style={{ fontSize: 13, fontWeight: 800, color: '#F2F7FF' }}>Venue Auto-Dim Schedule</span>
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#BDD0E2', cursor: 'pointer' }}>
