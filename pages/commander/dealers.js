@@ -50,6 +50,10 @@ const DealerTokeSettlementPanel = dynamic(
   () => import('../../src/components/commander/dealers/DealerTokeSettlementPanel'),
   { ssr: false }
 );
+const TokeDropSealPanel = dynamic(
+  () => import('../../src/components/commander/dealers/TokeDropSealPanel'),
+  { ssr: false }
+);
 
 const GAME_CERTIFICATIONS = [
   { value: 'nlh', label: "No Limit Hold'em" },
@@ -607,6 +611,7 @@ export default function DealersPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showTokePoolModal, setShowTokePoolModal] = useState(false);
   const [showFairnessOptimizer, setShowFairnessOptimizer] = useState(false);
+  const [showTokeSeals, setShowTokeSeals] = useState(false);
   const [editingDealer, setEditingDealer] = useState(null);
   const [rotatingDealer, setRotatingDealer] = useState(null);
   const [activeTab, setActiveTab] = useState('dealers');
@@ -1075,6 +1080,17 @@ export default function DealersPage() {
             <SatinButton
               variant="secondary"
               size="sm"
+              pressed={showTokeSeals}
+              data-testid="dealers-toggle-toke-seals"
+              onClick={() => setShowTokeSeals((prev) => !prev)}
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-sm font-semibold text-[#F2F7FF]"
+            >
+              <DollarSign className="w-4 h-4" />
+              Toke Seals &amp; Fairness
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => setShowTokePoolModal(true)}
               className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-[#F2F7FF] text-sm font-semibold"
             >
@@ -1353,6 +1369,9 @@ export default function DealersPage() {
                 setToast({ type: 'success', text: msg || 'Fair Rotation Applied' });
               }}
             />
+          )}
+          {showTokeSeals && venueId && (
+            <TokeDropSealPanel venueId={venueId} currentStaffId={staff?.id || ''} />
           )}
           {venueId && <DealerRotationSchedulePanel venueId={venueId} refreshKey={rosterVersion} />}
           {venueId && <DealerTokeSettlementPanel venueId={venueId} onNotify={setToast} />}
