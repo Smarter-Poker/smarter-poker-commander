@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { Children, isValidElement, useEffect, useId, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
@@ -6,6 +6,21 @@ import { ArrowLeft, ChevronDown, ChevronRight, LayoutGrid } from 'lucide-react';
 import { SatinButton, SatinPanel } from './Satin';
 import { COBALT_WORKSPACE_NAVIGATION, workspaceCurrentLabel } from '../../../lib/commander/cobaltWorkspaceNavigation';
 import styles from './CobaltWorkspace.module.css';
+
+function containsMainLandmark(nodes) {
+  let found = false;
+  Children.forEach(nodes, (child) => {
+    if (found || !isValidElement(child)) return;
+    if (child.type === 'main' || child.props?.as === 'main') {
+      found = true;
+      return;
+    }
+    if (child.props?.children && containsMainLandmark(child.props.children)) {
+      found = true;
+    }
+  });
+  return found;
+}
 
 const CobaltToolPalette = dynamic(() => import('./CobaltToolPalette'), {
   ssr: false,
@@ -25,6 +40,7 @@ export default function CobaltWorkspace({ section = 'staff', children, className
   const paletteId = useId();
   const toggleRef = useRef(null);
   const currentLabel = workspaceCurrentLabel(section, path, hideHrefs);
+  const hasChildMain = containsMainLandmark(children);
 
   useEffect(() => { setOpen(false); setQuery(''); }, [path, section]);
 
@@ -51,7 +67,11 @@ export default function CobaltWorkspace({ section = 'staff', children, className
           </SatinPanel>}
         </div>
       )}
-      <div className={styles.body} data-cobalt-content="">{children}</div>
+      {hasChildMain ? (
+        <div className={styles.body} data-cobalt-content="">{children}</div>
+      ) : (
+        <main className={styles.body} data-cobalt-content="">{children}</main>
+      )}
     </div>
   );
 }

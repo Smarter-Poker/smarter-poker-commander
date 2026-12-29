@@ -222,6 +222,7 @@ export default function PublicEmbedDisplayPage() {
           </header>
 
           {/* Missing Venue ID State */}
+          <main className="space-y-3" aria-label="Live Poker Room Board">
           {router.isReady && !venueId && (
             <div className="bg-[#0D192E] border border-[#445E77] rounded-2xl p-6 text-center">
               <AlertTriangle className="w-8 h-8 text-[#F2F7FF] mx-auto mb-2" />
@@ -535,6 +536,7 @@ export default function PublicEmbedDisplayPage() {
               </section>
             </>
           )}
+          </main>
 
           {/* Footer Attribution */}
           <footer className="text-center pt-1">

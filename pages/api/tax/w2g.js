@@ -41,6 +41,10 @@ import {
   buildIrsIrisW2gCsv,
   buildIrsFireW2gText,
 } from '../../../src/lib/commander/irsEfileExport';
+import {
+  aggregateVenuePromo1099Misc,
+  buildVenue1099MiscCsv,
+} from '../../../src/lib/commander/promo1099MiscAggregator';
 
 const W2G_WRITE_ROLES = Object.freeze(['owner', 'manager', 'admin', 'gm']);
 const W2G_READ_ROLES = Object.freeze([...MANAGER_ROLES, 'gm', 'cashier']);
@@ -154,10 +158,10 @@ async function listTaxEvents(req, res, staff) {
   const venueId = req.query.venue_id || staff.venue_id;
   const exportFormat = typeof format === 'string' && format.trim() ? format.trim().toLowerCase() : 'json';
 
-  if (!['json', 'iris-csv', 'fire-txt'].includes(exportFormat)) {
+  if (!['json', 'iris-csv', 'fire-txt', '1099-misc-csv'].includes(exportFormat)) {
     return res.status(400).json({
       success: false,
-      error: { code: 'INVALID_FORMAT', message: 'Format Must Be JSON, IRIS-CSV, Or FIRE-TXT' },
+      error: { code: 'INVALID_FORMAT', message: 'Format Must Be JSON, IRIS-CSV, FIRE-TXT, Or 1099-MISC-CSV' },
     });
   }
   if (exportFormat !== 'json') {
@@ -197,7 +201,7 @@ async function listTaxEvents(req, res, staff) {
     // per-player totals used to be computed from the filtered, 200-row page, so
     // choosing "Pending" made the annual 1096 figures drop every generated form.
 
-    const [eventsRes, venueRes, settingsRes] = await Promise.all([
+    const [eventsRes, venueRes, settingsRes, promo1099Report] = await Promise.all([
       yearRead,
       getSupabase()
         .from('poker_venues')
@@ -209,6 +213,7 @@ async function listTaxEvents(req, res, staff) {
         .select('desk_customization')
         .eq('venue_id', venueId)
         .maybeSingle(),
+      aggregateVenuePromo1099Misc(getSupabase(), { venueId, year: targetYear }),
     ]);
 
     if (eventsRes.error) throw eventsRes.error;
@@ -260,6 +265,33 @@ async function listTaxEvents(req, res, staff) {
       zip: venue?.zip || '',
       payer_ein: savedTaxConfig.payer_ein || '',
     };
+
+    if (exportFormat === '1099-misc-csv') {
+      const reportableRecipients = promo1099Report.recipients.filter((r) => r.requires_1099_misc);
+      await logExportAudit(getSupabase(), {
+        venueId,
+        staff,
+        exportType: 'w2g',
+        format: '1099-misc-csv',
+        dateFrom: `${targetYear}-01-01`,
+        dateTo: `${targetYear}-12-31`,
+        rowCount: reportableRecipients.length,
+        action: 'export_1099_misc_csv',
+        targetType: 'commander_promotion_awards',
+        targetId: String(targetYear),
+        req,
+      });
+      const csv1099 = buildVenue1099MiscCsv({
+        year: targetYear,
+        payerName: venueDetails.name,
+        payerEin: venueDetails.payer_ein,
+        recipients: promo1099Report.recipients,
+      });
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="irs-1099-misc-promos-${targetYear}.csv"`);
+      return res.status(200).send(csv1099);
+    }
 
     if (exportFormat === 'iris-csv' || exportFormat === 'fire-txt') {
       await logExportAudit(getSupabase(), {
@@ -337,6 +369,7 @@ async function listTaxEvents(req, res, staff) {
         events: listed,
         summary,
         ytd_by_player: ytdByPlayer,
+        promo_1099_misc: promo1099Report,
         venue: {
           id: venueId,
           name: savedTaxConfig.payer_name || venue?.name || '',

@@ -23,6 +23,7 @@ import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/ha
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 import DrawingRecordModal from './DrawingRecordModal';
 import usePromoIdExpiredStop, { idOverridePayload } from './usePromoIdExpiredStop';
+import usePromoW9TinGate, { w9GatePayload } from '../../../lib/commander/usePromoW9TinGate';
 
 const PromoDualCustodyModal = dynamic(
   () => import('./PromoDualCustodyModal'),
@@ -61,6 +62,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
   const [recordDraw, setRecordDraw] = useState(null);
   const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
   const idStop = usePromoIdExpiredStop();
+  const w9Gate = usePromoW9TinGate();
   const [dualCustodyError, setDualCustodyError] = useState('');
 
   // The rules form follows what the server last returned for this drawing.
@@ -214,7 +216,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
     await act('set_rules', { hours_per_ticket: hours, exclude_previous_winners: rulesDraft.excludeWinners }, 'rules');
   };
 
-  const executePayAward = async (awardId, winnerName, prizeValue, { idempotencyKey, approverPin, idOverride } = {}) => {
+  const executePayAward = async (awardId, winnerName, prizeValue, { idempotencyKey, approverPin, idOverride, w9Resolution } = {}) => {
     const key = idempotencyKey || makeIdempotencyKey();
     setBusy(`pay-${awardId}`);
     setMsg(null);
@@ -222,7 +224,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
     try {
       const payload = { action: 'pay' };
       if (approverPin) payload.approver_pin = approverPin;
-      Object.assign(payload, idOverridePayload(idOverride));
+      Object.assign(payload, idOverridePayload(idOverride), w9GatePayload(w9Resolution));
       const res = await commanderFetch(`/api/commander/promotions/${selectedId}/awards/${awardId}`, {
         method: 'PATCH',
         headers: {
@@ -232,7 +234,8 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
         body: JSON.stringify(payload),
       });
       const json = await readJson(res);
-      if (idStop.ask(json, { detail: `Pay ${money(prizeValue)} To ${winnerName || 'Winner'}`, retry: (ov) => executePayAward(awardId, winnerName, prizeValue, { idempotencyKey: key, approverPin, idOverride: ov }) })) return;
+      if (idStop.ask(json, { detail: `Pay ${money(prizeValue)} To ${winnerName || 'Winner'}`, retry: (ov) => executePayAward(awardId, winnerName, prizeValue, { idempotencyKey: key, approverPin, idOverride: ov, w9Resolution }) })) return;
+      if (w9Gate.ask(json, { detail: `Pay ${money(prizeValue)} To ${winnerName || 'Winner'}`, recipientName: winnerName || 'Winner', retry: (w9) => executePayAward(awardId, winnerName, prizeValue, { idempotencyKey: key, approverPin, idOverride, w9Resolution: w9 }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           awardId,
@@ -240,6 +243,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
           prizeValue,
           idempotencyKey: key,
           idOverride,
+          w9Resolution,
           threshold: extractDualCustodyThreshold(json),
         });
         return;
@@ -248,6 +252,10 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
         const message = errText(json, 'Payout Failed');
         if (approverPin) {
           setDualCustodyError(message);
+          return;
+        }
+        if (w9Gate.active && w9Resolution) {
+          w9Gate.fail(message);
           return;
         }
         if (idOverride) {
@@ -259,6 +267,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
       setDualCustodyChallenge(null);
       setDualCustodyError('');
       idStop.close();
+      w9Gate.close();
       setMsg({ ok: true, text: 'Winner Paid And Recorded In The Cage' });
       await load();
       onChanged?.();
@@ -561,6 +570,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
         />
       )}
       {idStop.modal}
+      {w9Gate.modal}
       {dualCustodyChallenge && (
         <PromoDualCustodyModal
           open={Boolean(dualCustodyChallenge)}
@@ -574,7 +584,12 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
             dualCustodyChallenge.awardId,
             dualCustodyChallenge.winnerName,
             dualCustodyChallenge.prizeValue,
-            { idempotencyKey: dualCustodyChallenge.idempotencyKey, approverPin: pin, idOverride: dualCustodyChallenge.idOverride }
+            {
+              idempotencyKey: dualCustodyChallenge.idempotencyKey,
+              approverPin: pin,
+              idOverride: dualCustodyChallenge.idOverride,
+              w9Resolution: dualCustodyChallenge.w9Resolution,
+            }
           )}
           onCancel={() => { setDualCustodyChallenge(null); setDualCustodyError(''); }}
         />

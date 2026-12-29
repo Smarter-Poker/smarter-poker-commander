@@ -7,7 +7,7 @@
  *  - Strictly gated to `MANAGER_ROLES` (`guardManager` + `denyCrossVenue`).
  *  - Mints/rotates `rfid_live_<randomhex>`, persists ONLY its SHA-256 hex digest
  *    in `commander_venue_settings.rfid_ingest_key_hash` alongside `rfid_delay_minutes`
- *    (clamped/validated 5–60 minutes), and never echoes the hash or stored secret back.
+ *    (clamped/validated 15 to 60 minutes), and never echoes the hash or stored secret back.
  */
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -19,7 +19,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { clearVenueSettingsCache } from '../../../src/lib/commander/venueSettings';
 
-export const MIN_RFID_DELAY_MINUTES = 5;
+export const MIN_RFID_DELAY_MINUTES = 15;
 export const MAX_RFID_DELAY_MINUTES = 60;
 export const DEFAULT_RFID_DELAY_MINUTES = 15;
 
@@ -48,7 +48,10 @@ export function validateRfidDelayMinutes(raw) {
     return { ok: true, value: null };
   }
   if (typeof raw === 'boolean') {
-    return { ok: false, error: 'RFID Broadcast Delay Must Be An Integer Between 5 And 60 Minutes' };
+    return {
+      ok: false,
+      error: `RFID Broadcast Delay Must Be An Integer Between ${MIN_RFID_DELAY_MINUTES} And ${MAX_RFID_DELAY_MINUTES} Minutes`,
+    };
   }
   const num = Number(raw);
   if (!Number.isInteger(num) || num < MIN_RFID_DELAY_MINUTES || num > MAX_RFID_DELAY_MINUTES) {

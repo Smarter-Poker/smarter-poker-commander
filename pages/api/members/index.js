@@ -138,6 +138,9 @@ async function handleList(req, res, staff) {
     has_time,
     has_comps,
     needs_card,
+    needs_waiver,
+    unclaimed_card,
+    last_import,
     vip,
     linked,
     filter,
@@ -228,6 +231,67 @@ async function handleList(req, res, staff) {
 
   if (String(needs_card) === 'true') {
     query = query.is('card_printed_at', null);
+  }
+
+  if (String(needs_waiver) === 'true') {
+    query = query
+      .is('signed_waiver_at', null)
+      .is('waiver_signed_at', null)
+      .or('notes.is.null,notes.not.ilike.%[LAWFUL-ERASURE-TOMBSTONE:%');
+  }
+
+  if (String(unclaimed_card) === 'true') {
+    query = query
+      .is('user_id', null)
+      .or('notes.is.null,notes.not.ilike.%[LAWFUL-ERASURE-TOMBSTONE:%');
+  }
+
+  if (String(last_import) === 'true') {
+    // FA-04: Read up to 100 recent batch rows and aggregate every chunk sharing
+    // the latest import_session_id so multi-chunk (>500 row) imports are complete.
+    const { data: latestLogs, error: latestLogErr } = await getSupabase()
+      .from('commander_system_log')
+      .select('created_at, details')
+      .eq('venue_id', venue_id)
+      .eq('action', 'members_csv_import_batch')
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (latestLogErr) {
+      console.warn('[members/index] last_import log lookup failed:', latestLogErr.message || latestLogErr);
+      return res.status(503).json({ success: false, error: 'Could Not Load Last Import Batch' });
+    }
+    const latest = Array.isArray(latestLogs) && latestLogs.length > 0 ? latestLogs[0] : null;
+    const latestSessionId = latest?.details?.import_session_id || null;
+    const sessionRows = latest
+      ? (latestSessionId
+        ? latestLogs.filter((r) => r?.details?.import_session_id === latestSessionId)
+        : [latest])
+      : [];
+    const idSet = new Set();
+    for (const r of sessionRows) {
+      const rawIds = r?.details?.response_data?.created_member_ids || r?.details?.created_member_ids;
+      if (Array.isArray(rawIds)) {
+        for (const id of rawIds) {
+          const s = String(id || '');
+          if (UUID_RE.test(s)) idSet.add(s);
+        }
+      }
+    }
+    const sessionIds = [...idSet];
+    if (sessionIds.length > 0 && sessionIds.length <= 1000) {
+      query = query.in('id', sessionIds);
+    } else if (sessionRows.length > 0) {
+      const times = sessionRows.map((r) => Date.parse(r?.created_at || '')).filter(Number.isFinite);
+      if (times.length > 0) {
+        const fromIso = new Date(Math.min(...times) - 120000).toISOString();
+        const toIso = new Date(Math.max(...times) + 120000).toISOString();
+        query = query.gte('created_at', fromIso).lte('created_at', toIso);
+      } else {
+        query = query.eq('id', '00000000-0000-0000-0000-000000000000');
+      }
+    } else {
+      query = query.eq('id', '00000000-0000-0000-0000-000000000000');
+    }
   }
 
   const linkedFilter = String(linked || '').trim().toLowerCase();

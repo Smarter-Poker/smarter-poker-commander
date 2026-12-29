@@ -39,7 +39,7 @@ import { countVideoInputs } from '../../src/lib/commander/memberIdScannerEntry';
 const IdMatchChooserDialog = dynamic(() => import('../../src/components/commander/members/IdMatchChooserDialog'), { ssr: false });
 const MemberIdScannerModal = dynamic(() => import('../../src/components/commander/members/MemberIdScannerModal'), { ssr: false });
 const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
-import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
+const ScanMemberModal = dynamic(() => import('../../src/components/commander/members/ScanMemberModal'), { ssr: false });
 const MembershipFormButton = dynamic(() => import('../../src/components/commander/members/MembershipFormButton'), { ssr: false });
 const BulkBonusDialog = dynamic(() => import('../../src/components/commander/members/BulkBonusDialog'), { ssr: false });
 const MemberWalletAndSeatPrefsModal = dynamic(() => import('../../src/components/commander/members/MemberWalletAndSeatPrefsModal'), { ssr: false });
@@ -75,6 +75,8 @@ import { apiData, apiError, asArray, readJson } from '../../src/lib/commander/ap
 import { ticketSummary } from '../../src/lib/commander/ticketScan';
 import { collectMemberExport, readMemberPage } from '../../src/lib/commander/memberDirectory';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
+import { buildMemberExportRows } from '../../src/lib/commander/memberImportClient';
+import { encodeSafeCsvRows } from '../../src/lib/commander/csvSafe';
 import { earnedTierCells, earnedTierFilterOptions, indexMemberTiers } from '../../src/lib/commander/earnedTierTools';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../../src/components/commander/shared/Satin';
@@ -130,6 +132,10 @@ const DIRECTORY_VIEWS = [
   { id: 'has_time', label: 'Has Time' },
   { id: 'has_comps', label: 'Has Comps' },
   { id: 'needs_card', label: 'Needs Card Printed' },
+  { id: 'last_import', label: 'From Last Import' },
+  { id: 'needs_waiver', label: 'Needs Waiver' },
+  { id: 'needs_id', label: 'Needs Or Expired ID' },
+  { id: 'unclaimed_card', label: 'Unclaimed Digital Card' },
 ];
 
 const ACCOUNT_OPTIONS = [
@@ -372,6 +378,10 @@ export default function MembersPage() {
     else if (quickFilter === 'has_time') params.set('has_time', 'true');
     else if (quickFilter === 'has_comps') params.set('has_comps', 'true');
     else if (quickFilter === 'needs_card') params.set('needs_card', 'true');
+    else if (quickFilter === 'last_import') params.set('last_import', 'true');
+    else if (quickFilter === 'needs_waiver') params.set('needs_waiver', 'true');
+    else if (quickFilter === 'needs_id' && canViewIdDocuments) params.set('filter', 'missing_id');
+    else if (quickFilter === 'unclaimed_card') params.set('unclaimed_card', 'true');
 
     // Compliance & invite chips (`filter=missing_id` or `filter=unlinked`)
     if (complianceFilter === 'missing_id' && canViewIdDocuments) {
@@ -1666,33 +1676,14 @@ export default function MembersPage() {
         tierIndex = indexMemberTiers(apiData(tiersJson)?.members);
       }
 
-      const headers = [
-        'Member Number', 'First Name', 'Last Name', 'Phone', 'Email',
-        'Tier', 'Account Status', 'Membership Expires', 'Time Balance (Minutes)',
-        'Comp Balance', 'Total Visits', 'DOB', 'Notes',
-        ...(rewardsProgram ? ['Earned Tier', 'Reward Points'] : []),
-      ];
-      const lines = [headers.map(escapeCsvCell).join(',')];
-      for (const m of list) {
-        lines.push([
-          m.member_number || '',
-          m.first_name || '',
-          m.last_name || '',
-          m.phone || '',
-          m.email || '',
-          m.membership_tier || '',
-          m.membership_status || '',
-          m.membership_expires || '',
-          m.time_balance_minutes ?? 0,
-          Number(m.comp_balance || 0).toFixed(2),
-          m.total_visits ?? 0,
-          m.date_of_birth || '',
-          m.notes || '',
-          ...(rewardsProgram ? earnedTierCells(tierIndex, rewardsProgram, m.id) : []),
-        ].map(escapeCsvCell).join(','));
-      }
+      // One column list shared with Member Import, so this file re-imports into
+      // this club or a sister club with every column mapped (memberImportClient.js).
+      const exportRows = buildMemberExportRows(list, {
+        rewardCells: rewardsProgram ? (m) => earnedTierCells(tierIndex, rewardsProgram, m.id) : null,
+      });
+      const csvText = encodeSafeCsvRows(exportRows, { includeBom: true });
 
-      const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -2079,7 +2070,7 @@ export default function MembersPage() {
                       setQuickFilter(isStatus ? 'all' : value);
                       setPage(1);
                     }}>
-                      {DIRECTORY_VIEWS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                      {DIRECTORY_VIEWS.filter(({ id }) => id !== 'needs_id' || canViewIdDocuments).map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                       <option value="status:suspended">Suspended</option>
                       <option value="status:expired">Expired Status</option>
                       <option value="status:banned">Banned</option>
@@ -2606,20 +2597,22 @@ export default function MembersPage() {
             }}
           />
         )}
-        <ScanMemberModal
-          isOpen={showScanModal}
-          onClose={() => setShowScanModal(false)}
-          venueId={venueId}
-          onMemberFound={handleScanMemberFound}
-          onCheckIn={handleScanCheckIn}
-          onAddToWaitlist={handleScanWaitlist}
-          onViewProfile={handleScanViewProfile}
-          onOpenCashier={handleScanCashier}
-          onOfflineLookup={async (rawCode) => {
-            const { lookupOfflineQr } = await import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache');
-            return lookupOfflineQr(venueId, rawCode);
-          }}
-        />
+        {showScanModal && (
+          <ScanMemberModal
+            isOpen={showScanModal}
+            onClose={() => setShowScanModal(false)}
+            venueId={venueId}
+            onMemberFound={handleScanMemberFound}
+            onCheckIn={handleScanCheckIn}
+            onAddToWaitlist={handleScanWaitlist}
+            onViewProfile={handleScanViewProfile}
+            onOpenCashier={handleScanCashier}
+            onOfflineLookup={async (rawCode) => {
+              const { lookupOfflineQr } = await import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache');
+              return lookupOfflineQr(venueId, rawCode);
+            }}
+          />
+        )}
         {idMatchChoice && (
           <IdMatchChooserDialog
             candidates={idMatchChoice.candidates}

@@ -272,12 +272,8 @@ function namesInAddresses(raw) {
 const NAME_IN_ADDRESS = [
   { file: 'src/components/commander/cashier/usePlayerHistory.js', has: "qs.set('player_name', historyName)", count: 1,
     why: 'Player History for a waitlist-only (wl-) player: there is no member record, so the route can only be asked by name. A member is always asked by member_id.' },
-  { file: 'src/components/commander/kiosk/KioskAccountPanel.jsx', has: "if (!member.id && fullName) qs.set('name', fullName);", count: 1,
-    why: 'League badges for a player with no member record only (league walk-ins are keyed by name). A member is sent by id and the route reads the name from the member record (2026-12-17).' },
-  { file: 'src/components/commander/leagues/MemberLeagueBadges.jsx', has: "if (!memberId && name) qs.set('name', name);", count: 1,
-    why: 'Same as above: name only when there is no member id.' },
 ];
-const NAME_IN_ADDRESS_CEILING = 3;
+const NAME_IN_ADDRESS_CEILING = 1;
 
 describe('2. no name in an address', () => {
   it('the detector sees the mistake', () => {
@@ -470,13 +466,8 @@ function uncheckedRequests(raw) {
   return hits;
 }
 
-const UNCHECKED_REQUESTS = [
-  { file: 'src/components/commander/cashier/PrintMemberCardModal.jsx', has: "commanderFetch('/api/commander/settings', { method: 'PUT'", count: 2,
-    why: 'Fire-and-forget: saves the card theme / copies preference to the venue after the device preference is already applied. Nothing is rendered from the answer.' },
-  { file: 'src/components/commander/cashier/PrintMemberCardModal.jsx', has: '/card-actions`, { method: \'POST\'', count: 1,
-    why: 'Fire-and-forget: records that a card was printed after the print already happened. Nothing is rendered from the answer (a failure loses the print record silently; reviewed, not a list).' },
-];
-const UNCHECKED_REQUESTS_CEILING = 2;
+const UNCHECKED_REQUESTS = [];
+const UNCHECKED_REQUESTS_CEILING = 0;
 
 describe('5. a failed load is not an empty list', () => {
   it('the detector sees the mistake', () => {

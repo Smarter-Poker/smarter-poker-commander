@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * What the cashier may sell or pay out, as decisions. Pure: no I/O, nothing
  * from the server. cashierInflowGuards.js reads the member, the limits and the

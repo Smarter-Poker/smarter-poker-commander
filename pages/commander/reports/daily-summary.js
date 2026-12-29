@@ -125,6 +125,8 @@ export default function DailySummaryReport() {
   const [currencyRefresh, setCurrencyRefresh] = useState(0);
   const [dataAsOf, setDataAsOf] = useState(null);
   const [drillDown, setDrillDown] = useState(null);
+  const [exportingAuditedCsv, setExportingAuditedCsv] = useState(false);
+  const [auditedExportError, setAuditedExportError] = useState('');
 
   useEffect(() => {
     const syncStaff = () => {
@@ -391,6 +393,39 @@ export default function DailySummaryReport() {
     downloadCsv({ filename: `daily-z-report-${date}-${shift}.csv`, sections });
   };
 
+  const handleExportAuditedDailyCsv = async () => {
+    if (!canExport || !venueId || !date || exportingAuditedCsv) return;
+    setExportingAuditedCsv(true);
+    setAuditedExportError('');
+    try {
+      const qs = new URLSearchParams({
+        venue_id: String(venueId),
+        date: String(date),
+        format: 'csv',
+      });
+      const res = await commanderFetch(`/api/commander/reports/export?${qs.toString()}`);
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setAuditedExportError(apiError(errJson, 'Could Not Export Audited Daily CSV'));
+        return;
+      }
+      const csvText = await res.text();
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `audited-daily-report-${date}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch {
+      setAuditedExportError('Network Error Exporting Audited Daily CSV');
+    } finally {
+      setExportingAuditedCsv(false);
+    }
+  };
+
   const handlePrint = () => {
     if (!canExport) return;
     const formattedDate = formatDateKey(date, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
@@ -521,6 +556,17 @@ export default function DailySummaryReport() {
               <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" /> CSV
             </SatinButton>
             <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={handleExportAuditedDailyCsv}
+              disabled={!canExport || exportingAuditedCsv}
+              data-testid="export-audited-daily-csv-btn"
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+            >
+              {exportingAuditedCsv ? <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" aria-hidden="true" /> : <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />}
+              Export Audited Daily CSV
+            </SatinButton>
+            <SatinButton
               variant="primary"
               size="sm"
               onClick={handlePrint}
@@ -578,6 +624,12 @@ export default function DailySummaryReport() {
           <div className="mx-4 mb-3 px-3 py-2 rounded-lg bg-[#1054AE]/10 border border-[#1054AE]/30 text-xs text-[#F2F7FF] flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{partialWarning}</span>
+          </div>
+        )}
+        {auditedExportError && (
+          <div role="alert" className="mx-4 mb-3 px-3 py-2 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/50 text-xs text-[#FCA5A5] flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-[#EF4444]" aria-hidden="true" />
+            <span>{auditedExportError}</span>
           </div>
         )}
 

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * One key per press for the vault's money records (2026-12-23).
  *

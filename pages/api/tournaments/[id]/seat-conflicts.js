@@ -30,6 +30,7 @@ import { matchEntrySnapshot } from '../../../../src/lib/commander/tournamentTick
 import { seatMovePatch, withoutDealerCheck } from '../../../../src/lib/commander/seatMovePatch';
 import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../src/lib/commander/serviceRequestReroute';
 
 let _supabase = null;
 function getSupabase() {
@@ -289,6 +290,20 @@ export default async function handler(req, res) {
         to_table: seat.table_number,
         to_seat: seat.seat_number,
         chips: t.current_chips
+      });
+    }
+
+    if (resolved.length > 0) {
+      await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+        venueId: tournament.venue_id,
+        moves: resolved.map((r) => ({
+          fromTableNumber: r.from_table,
+          fromSeatNumber: r.from_seat,
+          toTableNumber: r.to_table,
+          toSeatNumber: r.to_seat,
+          playerName: r.player_name || null,
+        })),
+        reason: 'tournament_seat_conflict',
       });
     }
 

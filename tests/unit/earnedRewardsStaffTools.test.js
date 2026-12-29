@@ -160,8 +160,18 @@ describe('player persona', () => {
 });
 
 describe('competitor import presets', () => {
-  it('has one-click presets for PokerAtlas, TableCaptain and Bravo', () => {
-    expect(Object.keys(MIGRATION_VENDOR_PRESETS)).toEqual(['poker_atlas', 'table_captain', 'bravo_poker', 'generic_csv']);
+  it('has one-click presets for PokerAtlas, TableCaptain, Bravo, CasinoTrack and Home/Charity', () => {
+    expect(Object.keys(MIGRATION_VENDOR_PRESETS)).toEqual([
+      'poker_atlas',
+      'table_captain',
+      'bravo_poker',
+      'generic_csv',
+      'casino_track',
+      'home_charity_roster',
+      'commander_native',
+      'idscan_net',
+      'patron_scan',
+    ]);
   });
   it.each(['poker_atlas', 'table_captain', 'bravo_poker'])('%s maps its own export, expiry and points included, and is detected', (id) => {
     const preset = MIGRATION_VENDOR_PRESETS[id];

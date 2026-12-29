@@ -25,6 +25,7 @@ import {
   dispatchWalletPassLiveNotifications,
   loadWalletRegistrationsForPush,
 } from '../../../src/lib/commander/walletLivePush';
+import { dispatchPartnerWebhook } from '../../../src/lib/commander/partnerWebhookDispatch';
 
 const NON_ENGLISH_SEAT_CALL_LOCALES = new Set(['es', 'zh', 'vi', 'pt']);
 
@@ -269,6 +270,19 @@ export default async function handler(req, res) {
           }
         } catch (_walletErr) { /* non-blocking wallet pass push */ }
       }
+
+      await dispatchPartnerWebhook(getSupabase(), {
+        venueId: entry.venue_id,
+        eventType: 'waitlist.called',
+        payload: {
+          waitlist_id,
+          player_name: entry.player_name || null,
+          table_number: table_number || null,
+          called_at: calledAt,
+          call_count: nextCallCount,
+          is_recall: isRecall,
+        },
+      });
 
       return res.status(200).json({
         success: true,

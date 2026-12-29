@@ -86,6 +86,10 @@ const PrinterHealthBanner = dynamic(() => import('../../src/components/commander
 const MarkerCashoutInterceptBanner = dynamic(() => import('../../src/components/commander/cashier/MarkerCashoutInterceptBanner'), { ssr: false, loading: () => null });
 const BlindShiftCountModal = dynamic(() => import('../../src/components/commander/cashier/BlindShiftCountModal'), { ssr: false, loading: () => null });
 const OfflineDeskOutboxBanner = dynamic(() => import('../../src/components/commander/shared/OfflineDeskOutboxBanner'), { ssr: false, loading: () => null });
+const DisputeEvidenceExportButton = dynamic(() => import('../../src/components/commander/cashier/DisputeEvidenceExportButton'), { ssr: false });
+const DisputeEvidencePacketModal = dynamic(() => import('../../src/components/commander/cashier/DisputeEvidencePacketModal'), { ssr: false });
+const ChipRunnerPanel = dynamic(() => import('../../src/components/commander/cashier/ChipRunnerPanel'), { ssr: false });
+const FrontMoneyPanel = dynamic(() => import('../../src/components/commander/cashier/FrontMoneyPanel'), { ssr: false });
 
 const QUICK_AMOUNTS = [50, 100, 200, 300, 500, 1000];
 
@@ -182,6 +186,7 @@ export default function Cashier() {
   const [showVaultMarkersDrawer, setShowVaultMarkersDrawer] = useState(false);
   const [showLeagueEscrowPanel, setShowLeagueEscrowPanel] = useState(false);
   const [showBlindShiftCount, setShowBlindShiftCount] = useState(false);
+  const [activeCageSubPanel, setActiveCageSubPanel] = useState(null); // null | 'chip_runner' | 'front_money'
   const [nfcListening, setNfcListening] = useState(false);
   const stopNfcRef = useRef(null);
 
@@ -201,6 +206,7 @@ export default function Cashier() {
   const [dualCustodyRequired, setDualCustodyRequired] = useState(false);
   const [printCardInitialPlayer, setPrintCardInitialPlayer] = useState(null);
   const [receiptPreviewTx, setReceiptPreviewTx] = useState(null);
+  const [disputePacketTx, setDisputePacketTx] = useState(null);
   const [buyInAmount, setBuyInAmount] = useState('');
   const [payMethod, setPayMethod] = useState('cash');
   const [splitTender, setSplitTender] = useState(null);
@@ -969,6 +975,7 @@ export default function Cashier() {
 
             <CashierMoreTools expanded={showMoreTools} onToggle={() => { setToolsOpened(true); setShowMoreTools(value => !value); }} alertCount={title31AlertCount}>
               {toolsOpened && (
+                <>
                 <CashierToolsPanel
                   venueId={venueId} venueName={venueName} emitCustomerDisplay={emitCustomerDisplay}
                   selectedPlayer={selectedPlayer} nfcListening={nfcListening} onNfcTap={handleNfcTap}
@@ -984,14 +991,26 @@ export default function Cashier() {
                     compliance: () => setShowComplianceDrawer(true), printCard: () => openPrintCardFor(selectedPlayer),
                   }}
                 />
+                {venueId && !practiceMode && (
+                  <div className="mt-3 space-y-3" data-testid="cashier-phase6-subpanels">
+                    <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Cage Sub-Ledgers">
+                      <SatinButton variant={activeCageSubPanel === 'chip_runner' ? 'primary' : 'secondary'} size="sm" role="tab" aria-selected={activeCageSubPanel === 'chip_runner'} data-testid="cashier-tab-chip-runner" onClick={() => setActiveCageSubPanel((cur) => (cur === 'chip_runner' ? null : 'chip_runner'))} className="min-h-[44px] px-3.5 text-xs font-semibold">Chip-Runner Custody</SatinButton>
+                      <SatinButton variant={activeCageSubPanel === 'front_money' ? 'primary' : 'secondary'} size="sm" role="tab" aria-selected={activeCageSubPanel === 'front_money'} data-testid="cashier-tab-front-money" onClick={() => setActiveCageSubPanel((cur) => (cur === 'front_money' ? null : 'front_money'))} className="min-h-[44px] px-3.5 text-xs font-semibold">Front-Money &amp; FX</SatinButton>
+                    </div>
+                    {activeCageSubPanel === 'chip_runner' && <ChipRunnerPanel venueId={venueId} />}
+                    {activeCageSubPanel === 'front_money' && <FrontMoneyPanel venueId={venueId} selectedMemberId={selectedPlayer?.id || ''} />}
+                  </div>
+                )}
+                </>
               )}
               {showBlindShiftCount && <BlindShiftCountModal venueId={venueId} drawerOverview={drawerOverview} onClose={() => setShowBlindShiftCount(false)} onNotify={setMessage} onSubmitted={fetchData} />}
               {showLog && (
-                <CashierTransactionLogPanel
-                  venueId={venueId} businessDate={businessDate} transactions={transactions} totalCount={transactionTotal}
-                  onLoadMore={loadMoreTransactions} loadingMore={loadingMoreTransactions} formatCurrency={formatCurrency}
-                  onPreviewReceipt={setReceiptPreviewTx} onVoidTransaction={voidTransaction}
-                />
+                <>
+                  {venueId && !practiceMode && <div className="mx-2 mt-2 flex justify-end"><DisputeEvidenceExportButton venueId={venueId} transactionId={transactions[0]?.id || ''} /></div>}
+                  <CashierTransactionLogPanel venueId={venueId} businessDate={businessDate} transactions={transactions} totalCount={transactionTotal}
+                    onLoadMore={loadMoreTransactions} loadingMore={loadingMoreTransactions} formatCurrency={formatCurrency}
+                    onPreviewReceipt={setReceiptPreviewTx} onVoidTransaction={voidTransaction} onExportDisputePacket={!practiceMode ? (tx) => setDisputePacketTx(tx) : undefined} />
+                </>
               )}
             </CashierMoreTools>
           </div>
@@ -1056,74 +1075,19 @@ export default function Cashier() {
           />
         )}
 
-        {showChipFillsDrawer && (
-          <ChipFillRunnerDrawer venueId={venueId} venueName={venueName} selectedPlayer={selectedPlayer}
-            onClose={() => setShowChipFillsDrawer(false)} onNotify={setMessage} />
-        )}
-
-        {showVaultMarkersDrawer && (
-          <CageVaultMarkersDrawer venueId={venueId} venueName={venueName} selectedPlayer={selectedPlayer}
-            onClose={() => setShowVaultMarkersDrawer(false)} onNotify={setMessage} />
-        )}
-
-        {showComplianceDrawer && (
-          <CageComplianceDrawer venueId={venueId} venueName={venueName} businessDate={businessDate}
-            expectedBank={expectedDrawerCashFromSummary(summary)} selectedPlayer={selectedPlayer}
-            onClose={() => setShowComplianceDrawer(false)}
-            onTitle31Summary={({ ctrCount = 0, mtlCount = 0 }) => { setTitle31AlertCount(ctrCount + mtlCount); }} />
-        )}
-
-        {showPlayerHistory && (
-          <PlayerHistoryModal player={selectedPlayer} transactions={playerHistory} loading={playerHistoryLoading}
-            onClose={() => setShowPlayerHistory(false)} onPreviewReceipt={tx => setReceiptPreviewTx(tx)} />
-        )}
-
-        {receiptPreviewTx && (
-          <ThermalReceiptModal transaction={receiptPreviewTx} venueLogoUrl={receiptOptions.venueLogoUrl}
-            onClose={() => setReceiptPreviewTx(null)}
-            onPrintBlocked={() => setMessage({ type: 'error', text: 'Check Print Station Before Reprinting' })} />
-        )}
-
-        {showPrintCard && (
-          <PrintMemberCardModal showClubFeatures={showClubFeatures} venueId={venueId} venueName={venueName}
-            initialPlayer={printCardInitialPlayer} onClose={() => setShowPrintCard(false)} onNotify={setMessage} />
-        )}
-
-        {seatOrTournMode && (
-          <CashierSeatAndTournamentModal
-            showClubFeatures={showClubFeatures} focusTournamentId={tournamentWindows.focus?.id} intent={tournamentWindows.focus?.intent} focusEntry={tournamentWindows.focus?.entry}
-            venueId={venueId} businessDate={businessDate} selectedPlayer={selectedPlayer}
-            initialVoucherToken={pendingVoucherToken} onClearVoucher={() => setPendingVoucherToken('')}
-            onSelectPlayer={selectMember} onClearPlayer={() => setSelectedPlayer(null)}
-            onMirrorDisplay={emitCustomerDisplay} onNotify={setMessage}
-            openedByUnpromptedScan={scanOpenedDialog && seatOrTournMode === 'register_tournament'}
-            onNoOpenTournaments={() => { setSeatOrTournMode(null); setMessage({ type: 'success', text: 'No Open Tournaments - Player Pulled Up' }); }}
-            onClose={() => { setPendingVoucherToken(''); setSeatOrTournMode(null); }} {...idStop.seatProps}
-          />
-        )}
+        {showChipFillsDrawer && <ChipFillRunnerDrawer venueId={venueId} venueName={venueName} selectedPlayer={selectedPlayer} onClose={() => setShowChipFillsDrawer(false)} onNotify={setMessage} />}
+        {showVaultMarkersDrawer && <CageVaultMarkersDrawer venueId={venueId} venueName={venueName} selectedPlayer={selectedPlayer} onClose={() => setShowVaultMarkersDrawer(false)} onNotify={setMessage} />}
+        {showComplianceDrawer && <CageComplianceDrawer venueId={venueId} venueName={venueName} businessDate={businessDate} expectedBank={expectedDrawerCashFromSummary(summary)} selectedPlayer={selectedPlayer} onClose={() => setShowComplianceDrawer(false)} onTitle31Summary={({ ctrCount = 0, mtlCount = 0 }) => { setTitle31AlertCount(ctrCount + mtlCount); }} />}
+        {showPlayerHistory && <PlayerHistoryModal player={selectedPlayer} transactions={playerHistory} loading={playerHistoryLoading} onClose={() => setShowPlayerHistory(false)} onPreviewReceipt={tx => setReceiptPreviewTx(tx)} />}
+        {receiptPreviewTx && <ThermalReceiptModal transaction={receiptPreviewTx} venueLogoUrl={receiptOptions.venueLogoUrl} onClose={() => setReceiptPreviewTx(null)} onPrintBlocked={() => setMessage({ type: 'error', text: 'Check Print Station Before Reprinting' })} />}
+        {disputePacketTx && <DisputeEvidencePacketModal open={Boolean(disputePacketTx)} onClose={() => setDisputePacketTx(null)} venueId={venueId} initialTransactionId={disputePacketTx.id || ''} />}
+        {showPrintCard && <PrintMemberCardModal showClubFeatures={showClubFeatures} venueId={venueId} venueName={venueName} initialPlayer={printCardInitialPlayer} onClose={() => setShowPrintCard(false)} onNotify={setMessage} />}
+        {seatOrTournMode && <CashierSeatAndTournamentModal showClubFeatures={showClubFeatures} focusTournamentId={tournamentWindows.focus?.id} intent={tournamentWindows.focus?.intent} focusEntry={tournamentWindows.focus?.entry} venueId={venueId} businessDate={businessDate} selectedPlayer={selectedPlayer} initialVoucherToken={pendingVoucherToken} onClearVoucher={() => setPendingVoucherToken('')} onSelectPlayer={selectMember} onClearPlayer={() => setSelectedPlayer(null)} onMirrorDisplay={emitCustomerDisplay} onNotify={setMessage} openedByUnpromptedScan={scanOpenedDialog && seatOrTournMode === 'register_tournament'} onNoOpenTournaments={() => { setSeatOrTournMode(null); setMessage({ type: 'success', text: 'No Open Tournaments - Player Pulled Up' }); }} onClose={() => { setPendingVoucherToken(''); setSeatOrTournMode(null); }} {...idStop.seatProps} />}
         {idStop.dialog}
-
-        {showTournamentCashOut && (
-          <CashierTournamentCashOutModal key={venueId} venueId={venueId} selectedPlayer={payoutScan ? null : selectedPlayer} initialEventId={payoutScan?.tournamentId || tournamentWindows.cashOutEventId} payoutScan={payoutScan}
-            onClose={() => setShowTournamentCashOut(false)} onNotify={setMessage} onPaid={fetchData}
-            onMirrorDisplay={emitCustomerDisplay} onOpenTaxConsole={() => { if (!window.__cashierPractice?.outside()) router.push('/commander/reports/tax-compliance'); }} />
-        )}
-
-        {showCancelRegistration && (
-          <CashierCancelRegistrationModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer} initial={cancelTarget}
-            onClose={() => setShowCancelRegistration(false)} onNotify={setMessage} onCancelled={fetchData} />
-        )}
-
-        {showDrawers && (
-          <CashierDrawersModal key={`drawers-${venueId}`} venueId={venueId} onClose={() => { setShowDrawers(false); setStationName(pairedStationName()); }} onNotify={setMessage} onChanged={fetchData} />
-        )}
-
-        {voidDraft && (
-          <CashierVoidReasonDialog
-            setVoidDraft={setVoidDraft} voidReason={voidReason} setVoidReason={setVoidReason}
-            authorizeVoid={authorizeVoid}
-          />
-        )}
+        {showTournamentCashOut && <CashierTournamentCashOutModal key={venueId} venueId={venueId} selectedPlayer={payoutScan ? null : selectedPlayer} initialEventId={payoutScan?.tournamentId || tournamentWindows.cashOutEventId} payoutScan={payoutScan} onClose={() => setShowTournamentCashOut(false)} onNotify={setMessage} onPaid={fetchData} onMirrorDisplay={emitCustomerDisplay} onOpenTaxConsole={() => { if (!window.__cashierPractice?.outside()) router.push('/commander/reports/tax-compliance'); }} />}
+        {showCancelRegistration && <CashierCancelRegistrationModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer} initial={cancelTarget} onClose={() => setShowCancelRegistration(false)} onNotify={setMessage} onCancelled={fetchData} />}
+        {showDrawers && <CashierDrawersModal key={`drawers-${venueId}`} venueId={venueId} onClose={() => { setShowDrawers(false); setStationName(pairedStationName()); }} onNotify={setMessage} onChanged={fetchData} />}
+        {voidDraft && <CashierVoidReasonDialog setVoidDraft={setVoidDraft} voidReason={voidReason} setVoidReason={setVoidReason} authorizeVoid={authorizeVoid} />}
         <ConfirmDialog />
       </div>
     </CommanderLayout>

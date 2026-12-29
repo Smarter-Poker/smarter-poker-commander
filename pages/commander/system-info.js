@@ -18,6 +18,18 @@ const BlackoutCrashBinderPanel = dynamic(
   () => import('../../src/components/commander/system/BlackoutCrashBinderPanel'),
   { ssr: false }
 );
+const HardwareFleetWidget = dynamic(
+  () => import('../../src/components/commander/HardwareFleetWidget'),
+  { ssr: false }
+);
+const EmergencyPaperSheet = dynamic(
+  () => import('../../src/components/commander/EmergencyPaperSheet'),
+  { ssr: false }
+);
+const ProbeHealthStrip = dynamic(
+  () => import('../../src/components/commander/ProbeHealthStrip'),
+  { ssr: false }
+);
 const LoadError = dynamic(
   () => import('../../src/components/commander/shared/LoadError'),
   { ssr: false }
@@ -81,6 +93,7 @@ export default function SystemInfoPage() {
   const [loadError, setLoadError] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [realtimeProbeSeq, setRealtimeProbeSeq] = useState(0);
+  const [showEmergencyPaper, setShowEmergencyPaper] = useState(false);
 
   const runRealtimeProbe = useCallback(() => {
     setRealtimeProbeSeq((n) => n + 1);
@@ -174,6 +187,17 @@ export default function SystemInfoPage() {
             innerClassName="max-w-7xl mx-auto"
           >
             <div className="flex items-center gap-2 ml-auto">
+              {staff && (
+                <SatinButton
+                  variant={showEmergencyPaper ? 'primary' : 'secondary'}
+                  size="sm"
+                  data-testid="launch-emergency-paper-sheet"
+                  onClick={() => setShowEmergencyPaper((v) => !v)}
+                  className="min-h-[44px] px-3 text-xs font-semibold"
+                >
+                  {showEmergencyPaper ? 'Hide Emergency Paper Sheet' : 'Emergency Paper Floor Sheet'}
+                </SatinButton>
+              )}
               <SatinChip
                 selected={autoRefresh}
                 onClick={() => setAutoRefresh((v) => !v)}
@@ -221,6 +245,11 @@ export default function SystemInfoPage() {
               />
             )}
             {/* Device and owner tools sit below the room's health, and still show when it cannot load. */}
+            {staff && ['owner', 'manager', 'admin'].includes(String(staff.role || '').toLowerCase()) && (
+              <ProbeHealthStrip />
+            )}
+            {staff && showEmergencyPaper && <EmergencyPaperSheet venueId={staff.venue_id} />}
+            {staff && <HardwareFleetWidget venueId={staff.venue_id} />}
             {staff && <BlackoutCrashBinderPanel venueId={staff.venue_id} venueName={venueName} />}
             {staff && <VenueScannerHealthDashboard venueId={staff.venue_id} />}
             {staff && <DeviceActions key={staff.venue_id} venueName={venueName} />}

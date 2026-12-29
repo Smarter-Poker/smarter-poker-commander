@@ -18,6 +18,7 @@ import { recomputePromotionTotals } from '../../../../src/lib/commander/promotio
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { canDo } from '../../../../src/lib/commander/promotionRoles';
 import { createSignedReceiptVerification } from '../../../../src/lib/commander/receiptVerification';
+import { evaluatePromoPayout1099Gate } from '../../../../src/lib/commander/promo1099MiscAggregator';
 import {
   beginPromoIdempotency,
   refuseIneligiblePromoPlayer,
@@ -218,6 +219,7 @@ async function createAward(req, res, promotionId, terminalStaff) {
     }
 
     let dualCustodyApprover = null;
+    let w9OverrideAuditDigest = null;
     if (mark_paid) {
       const paysCage = awardPaysCageCash(promotion.promotion_type, promotion.prize_type);
       if (paysCage) {
@@ -253,6 +255,39 @@ async function createAward(req, res, promotionId, terminalStaff) {
         return;
       }
       dualCustodyApprover = dual.approver;
+
+      const preTaxCtx = await resolvePromoTaxContext(getSupabase(), {
+        venueId: promotion.venue_id,
+        amount: numericPrize,
+        paidAt: new Date().toISOString(),
+      });
+      const paysCashOrChips = !promotion.prize_type || ['cash', 'chips'].includes(String(promotion.prize_type).toLowerCase());
+      if (paysCashOrChips && (!preTaxCtx.reportable || body.enforce_1099_misc_gate === true)) {
+        const w9Gate = await evaluatePromoPayout1099Gate(getSupabase(), {
+          venueId: promotion.venue_id,
+          memberId: member_id || null,
+          playerId: eligibility.verdict?.resolved_user_id || player_id || null,
+          playerName: trimmedName || 'Winner',
+          proposedAmountUsd: numericPrize,
+          rawTin: body.w9_tin || body.tin || null,
+          overrideReason: body.w9_override_reason || null,
+          staffId: staff.id || null,
+          staffName: staff.display_name || staff.name || null,
+          staffRole: staff.role || null,
+        });
+        if (w9Gate.blocked) {
+          await idem.fail();
+          return res.status(w9Gate.status).json({
+            success: false,
+            code: w9Gate.code,
+            error: w9Gate.error,
+            summary: w9Gate.summary,
+          });
+        }
+        if (w9Gate.override_applied && w9Gate.audit_witness_digest) {
+          w9OverrideAuditDigest = w9Gate.audit_witness_digest;
+        }
+      }
     }
 
     const nowIso = new Date().toISOString();
@@ -267,6 +302,7 @@ async function createAward(req, res, promotionId, terminalStaff) {
       ...(member_id ? { member_id } : {}),
       ...(photoCheck.url ? { proof_photo_url: photoCheck.url } : {}),
       ...(dualCustodyApprover ? { dual_custody: dualCustodyApprover } : {}),
+      ...(w9OverrideAuditDigest ? { w9_override_audit_sha256: w9OverrideAuditDigest } : {}),
     };
 
     const insertRow = {

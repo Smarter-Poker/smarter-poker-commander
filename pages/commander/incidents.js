@@ -11,7 +11,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   AlertTriangle, AlertCircle, Plus, Clock, User, Check, X, Search, Loader2,
   MapPin, Shield, Flame, Zap, Edit2, RotateCcw, Printer, Download, Flag,
-  Gavel, Users, ShieldAlert, BookOpen
+  Gavel, Users, ShieldAlert, BookOpen, Video
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -22,6 +22,7 @@ import useDebounce from '../../src/hooks/useDebounce';
 import useClientNow from '../../src/hooks/useClientNow';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { hasRole, INCIDENT_ROLES } from '../../src/lib/commander/roleGuard';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import {
@@ -30,6 +31,9 @@ import {
   isMemberCardScan,
 } from '../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
+import { resolveIncidentNvrBookmarkUrl } from '../../src/lib/commander/surveillanceBookmark';
+
+export { resolveIncidentNvrBookmarkUrl };
 
 const RulebookLookupModal = dynamic(
   () => import('../../src/components/commander/ops/RulebookLookupModal'),
@@ -103,12 +107,14 @@ function formatElapsed(createdAt, nowDate) {
   return `${Math.floor(mins / 1440)}d Ago`;
 }
 
-function IncidentCard({ incident, now, onClick }) {
+function IncidentCard({ incident, now, onClick, nvrCameraMap }) {
   const sev = SEVERITY_LEVELS.find((s) => s.value === incident.severity) || SEVERITY_LEVELS[1];
   const typeInfo = INCIDENT_TYPES.find((t) => t.value === incident.incident_type) || INCIDENT_TYPES[INCIDENT_TYPES.length - 1];
   const elapsed = formatElapsed(incident.created_at, now);
+  const cameraClipUrl = incident.nvr_bookmark_url || resolveIncidentNvrBookmarkUrl(nvrCameraMap, incident);
 
   return (
+    <div className="space-y-1.5">
     <SatinButton
       variant="card"
       onClick={onClick}
@@ -168,6 +174,44 @@ function IncidentCard({ incident, now, onClick }) {
               gap: 4,
             }}>
               <Flag size={12} /> Follow-Up
+            </span>
+          )}
+          {incident.is_group_bolo && (
+            <span
+              data-testid="incident-group-bolo-badge"
+              style={{
+                background: '#EF444422',
+                color: '#FCA5A5',
+                border: '1px solid #EF444466',
+                padding: '2px 8px',
+                borderRadius: 6,
+                fontSize: 12,
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <ShieldAlert size={12} /> Corporate Group BOLO
+            </span>
+          )}
+          {incident.nvr_bookmark_url && (
+            <span
+              data-testid="incident-nvr-bookmark-badge"
+              style={{
+                background: '#0C55C025',
+                color: '#F2F7FF',
+                border: '1px solid #1054AE66',
+                padding: '2px 8px',
+                borderRadius: 6,
+                fontSize: 12,
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <Video size={12} /> NVR Bookmark
             </span>
           )}
         </div>
@@ -238,6 +282,21 @@ function IncidentCard({ incident, now, onClick }) {
         </span>
       </div>
     </SatinButton>
+    {cameraClipUrl && (
+      <div className="flex justify-end px-1">
+        <a
+          href={cameraClipUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="incident-nvr-camera-link"
+          className="min-h-[44px] px-3 py-2 rounded-lg bg-[#102238] border border-[#0C55C0] hover:bg-[#1054AE]/25 text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5"
+        >
+          <Video size={14} aria-hidden="true" />
+          Open Camera (T-30s)
+        </a>
+      </div>
+    )}
+    </div>
   );
 }
 
@@ -624,12 +683,25 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, scannedPlaye
   );
 }
 
-function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit, onBanPlayer, onClose }) {
+function IncidentDetailModal({
+  incident,
+  venueName,
+  nvrCameraMap,
+  canPromoteBolo = false,
+  promotingBolo = false,
+  onPromoteBolo,
+  onResolve,
+  onReopen,
+  onEdit,
+  onBanPlayer,
+  onClose,
+}) {
   const [resolution, setResolution] = useState('');
   const [actionTaken, setActionTaken] = useState(incident.action_taken || '');
   const [followUpRequired, setFollowUpRequired] = useState(Boolean(incident.follow_up_required));
   const [loading, setLoading] = useState(false);
   const [showRulebook, setShowRulebook] = useState(false);
+  const detailCameraClipUrl = incident.nvr_bookmark_url || resolveIncidentNvrBookmarkUrl(nvrCameraMap, incident);
 
   const sev = SEVERITY_LEVELS.find((s) => s.value === incident.severity) || SEVERITY_LEVELS[1];
   const typeInfo = INCIDENT_TYPES.find((t) => t.value === incident.incident_type) || INCIDENT_TYPES[5];
@@ -781,6 +853,22 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
                 <Flag size={12} /> Follow-Up Needed
               </span>
             )}
+            {incident.is_group_bolo && (
+              <span
+                data-testid="incident-detail-group-bolo-badge"
+                style={{ background: '#EF444422', color: '#FCA5A5', border: '1px solid #EF444466', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}
+              >
+                <ShieldAlert size={12} /> Corporate Group BOLO
+              </span>
+            )}
+            {incident.nvr_bookmark_url && (
+              <span
+                data-testid="incident-detail-nvr-bookmark-badge"
+                style={{ background: '#0C55C025', color: '#F2F7FF', border: '1px solid #1054AE66', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}
+              >
+                <Video size={12} /> NVR Bookmark
+              </span>
+            )}
           </div>
 
           {/* Info grid */}
@@ -826,6 +914,32 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
             <div style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 }}>Description</div>
             <p style={{ fontSize: 14, color: '#F2F7FF', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{incident.description}</p>
           </div>
+
+          {detailCameraClipUrl && (
+            <a
+              href={detailCameraClipUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="incident-detail-nvr-camera-link"
+              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#102238] border border-[#0C55C0] hover:bg-[#1054AE]/25 text-[13px] font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5"
+            >
+              <Video size={15} aria-hidden="true" />
+              Open Camera (T-30s)
+            </a>
+          )}
+
+          {canPromoteBolo && !incident.is_group_bolo && typeof onPromoteBolo === 'function' && (
+            <SatinButton
+              variant="primary"
+              disabled={promotingBolo || loading}
+              onClick={() => onPromoteBolo(incident)}
+              data-testid="incident-promote-group-bolo-btn"
+              className="w-full min-h-[44px] text-[13px] font-bold flex items-center justify-center gap-1.5"
+            >
+              {promotingBolo ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <ShieldAlert size={15} aria-hidden="true" />}
+              {promotingBolo ? 'Promoting To Corporate Group BOLO...' : 'Promote To Corporate Group BOLO'}
+            </SatinButton>
+          )}
 
           {/* Ban / Exclusion Bridge (IN-P1-1) */}
           <SatinButton
@@ -988,6 +1102,7 @@ export default function IncidentsPage() {
   const [loadError, setLoadError] = useState('');
   const [incidents, setIncidents] = useState([]);
   const [venueTables, setVenueTables] = useState([]);
+  const [nvrCameraMap, setNvrCameraMap] = useState(null);
 
   // Filters
   const [filter, setFilter] = useState('all');
@@ -1003,7 +1118,9 @@ export default function IncidentsPage() {
   const [showRulebookModal, setShowRulebookModal] = useState(false);
   const [editingIncident, setEditingIncident] = useState(null);
   const [selectedIncident, setSelectedIncident] = useState(null);
+  const [promotingBoloId, setPromotingBoloId] = useState(null);
   const [toast, setToast] = useState(null);
+  const canPromoteBolo = hasRole(staff, INCIDENT_ROLES);
 
   // Hardware QR & Driver License PDF417 scan -> pre-fills a new Incident with verified member record
   useEffect(() => {
@@ -1112,13 +1229,15 @@ export default function IncidentsPage() {
     setLoading(true);
     try {
       const opts = signal instanceof AbortSignal ? { signal } : {};
-      const [incRes, tblRes] = await Promise.all([
+      const [incRes, tblRes, settingsRes] = await Promise.all([
         commanderFetch(`/api/commander/incidents?venue_id=${venueId}`, opts),
         commanderFetch(`/api/commander/tables?venue_id=${venueId}`, opts).catch(() => null),
+        commanderFetch(`/api/commander/settings?venue_id=${venueId}`, opts).catch(() => null),
       ]);
-      const [incJson, tblJson] = await Promise.all([
+      const [incJson, tblJson, settingsJson] = await Promise.all([
         readJson(incRes),
         tblRes ? readJson(tblRes) : Promise.resolve(null),
+        settingsRes ? readJson(settingsRes) : Promise.resolve(null),
       ]);
 
       if (apiFailed(incRes, incJson)) {
@@ -1131,6 +1250,11 @@ export default function IncidentsPage() {
       if (tblJson?.success) {
         const list = Array.isArray(tblJson.data) ? asArray(tblJson.data) : asArray(apiData(tblJson).tables);
         setVenueTables(list.sort((a, b) => Number(a.table_number) - Number(b.table_number)));
+      }
+      if (settingsJson?.success) {
+        const sd = apiData(settingsJson);
+        const rawMap = sd?.settings?.nvr_camera_map || sd?.nvr_camera_map || null;
+        setNvrCameraMap(rawMap && typeof rawMap === 'object' ? rawMap : null);
       }
     } catch (err) {
       if (err?.name === 'AbortError') return;
@@ -1275,6 +1399,44 @@ export default function IncidentsPage() {
     } catch (err) {
       console.warn('Reopen incident failed:', err);
       setToast({ type: 'error', text: 'Could Not Reopen Incident. Please Try Again.' });
+    }
+  }
+
+  async function handlePromoteToGroupBolo(inc) {
+    if (!inc?.id || !venueId || promotingBoloId) return;
+    setPromotingBoloId(inc.id);
+    try {
+      const res = await commanderFetch('/api/commander/incidents/bolo-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          incident_id: inc.id,
+          ...(inc.table_number ? { table_number: inc.table_number } : {}),
+          ...(inc.created_at ? { incident_time: inc.created_at } : {}),
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({
+          type: 'error',
+          text: apiError(json, 'Could Not Promote Incident To Corporate Group BOLO'),
+        });
+        return;
+      }
+      const updated = apiData(json)?.incident || { ...inc, is_group_bolo: true };
+      setSelectedIncident((prev) => (prev && prev.id === inc.id ? { ...prev, ...updated } : prev));
+      setIncidents((prev) => prev.map((row) => (row.id === inc.id ? { ...row, ...updated } : row)));
+      setToast({ type: 'success', text: 'Incident Promoted To Corporate Group BOLO' });
+      broadcastChange('incidents');
+      fetchIncidents();
+    } catch {
+      setToast({
+        type: 'error',
+        text: 'Network Error Promoting Incident To Corporate Group BOLO',
+      });
+    } finally {
+      setPromotingBoloId(null);
     }
   }
 
@@ -1493,6 +1655,7 @@ export default function IncidentsPage() {
                   key={incident.id}
                   incident={incident}
                   now={now}
+                  nvrCameraMap={nvrCameraMap}
                   onClick={() => setSelectedIncident(incident)}
                 />
               ))}
@@ -1544,6 +1707,10 @@ export default function IncidentsPage() {
         <IncidentDetailModal
           incident={selectedIncident}
           venueName={staff?.venue_name || ''}
+          nvrCameraMap={nvrCameraMap}
+          canPromoteBolo={canPromoteBolo}
+          promotingBolo={promotingBoloId === selectedIncident.id}
+          onPromoteBolo={handlePromoteToGroupBolo}
           onResolve={handleResolveIncident}
           onReopen={handleReopenIncident}
           onEdit={(inc) => setEditingIncident(inc)}

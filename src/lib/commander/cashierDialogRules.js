@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Rules used only inside the cashier's lazily loaded dialogs (Tournament
  * Registration, Player History). They live apart from cashierFlow.js so the

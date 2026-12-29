@@ -92,7 +92,8 @@ export default function TableRfidStreamOverlayPage() {
         description="1920x1080 Broadcast Browser-Source HUD For OBS Studio And vMix."
         noindex={true}
       />
-      <div
+      <main
+        aria-label="RFID Table Broadcast Overlay"
         data-testid="obs-rfid-table-stream-overlay"
         style={{
           width: 1920,
@@ -281,7 +282,7 @@ export default function TableRfidStreamOverlayPage() {
             })}
           </div>
         )}
-      </div>
+      </main>
     </>
   );
 }

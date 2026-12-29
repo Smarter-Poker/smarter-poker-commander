@@ -180,6 +180,7 @@ export default function DelayLockedCommentatorBooth() {
           </div>
         </header>
 
+        <main aria-label="Commentator Booth Console">
         {errorText && (
           <div
             role="alert"
@@ -379,6 +380,7 @@ export default function DelayLockedCommentatorBooth() {
             )}
           </section>
         </div>
+        </main>
       </div>
     </>
   );

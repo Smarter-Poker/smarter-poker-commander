@@ -1,3 +1,4 @@
+// @ts-check
 // Render the ledger's exact transaction ID on every copy and in reconciliation.
 export function cashierReceiptReference(tx) {
   return typeof tx?.id === 'string' ? tx.id : '';

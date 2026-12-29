@@ -222,6 +222,23 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
         member_payment_hold_cleared: true,
       });
     },
+    'GET cashier/dispute-evidence-packet': ({ query }) => {
+      const txId = String(query?.transaction_id || ledger[0]?.id || 'practice-tx-1');
+      const tx = ledger.find((t) => String(t.id) === txId) || ledger[0] || { id: txId, type: 'buy_in', amount: 300, payment_method: 'cash', created_at: at() };
+      return ok({
+        packet: {
+          schema_version: 'commander.dispute_evidence_packet.v1',
+          signature_algorithm: 'HMAC-SHA256',
+          packet_sha256: 'a'.repeat(64),
+          packet_signature: 'b'.repeat(64),
+          transaction: tx,
+          patron: { id_verified: true, member_number: '10001' },
+          e_signature: { tablet_signature_sha256: 'c'.repeat(64) },
+          audit_trail: [],
+          nvr_bookmark: null,
+        },
+      });
+    },
     'POST cashier/terminal-intent': ({ body }) => {
       const act = String(body.action || '').trim().toLowerCase();
       if (act === 'connection_token') {
@@ -317,6 +334,66 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
       net_payout_after_offset_usd: 0,
       markers: [],
     }),
+    'GET cashier/chip-runner': () => ok({
+      venue_id: Number(PRACTICE_VENUE_ID) || 0,
+      tickets: [],
+    }),
+    'POST cashier/chip-runner': ({ body }) => ok({
+      id: newId(),
+      venue_id: Number(PRACTICE_VENUE_ID) || 0,
+      table_number: Number(body.table_number) || 1,
+      seat_number: Number(body.seat_number) || 1,
+      member_id: body.member_id || null,
+      player_name: String(body.player_name || 'Practice Player'),
+      amount_dollars: Number(body.amount_dollars ?? body.amount) || 0,
+      status: 'requested',
+      created_at: at(),
+      updated_at: at(),
+    }, {}, 201),
+    'PATCH cashier/chip-runner': ({ body }) => ok({
+      id: String(body.ticket_id || body.id || newId()),
+      venue_id: Number(PRACTICE_VENUE_ID) || 0,
+      status: String(body.next_status || body.status || 'picked_up'),
+      updated_at: at(),
+    }),
+    'GET cashier/front-money': () => ok({
+      venue_id: Number(PRACTICE_VENUE_ID) || 0,
+      accounts: [],
+      ledger: [],
+      title31_summary: {
+        totalUsd: 0,
+        countedEntries: 0,
+        requiresDualCustody: false,
+        requiresCtr: false,
+        thresholdUsd: 10000,
+      },
+    }),
+    'POST cashier/front-money': ({ body }) => {
+      const amountUsd = Number(body.source_amount ?? body.native_amount ?? body.amount) || 0;
+      const nowIso = at();
+      return ok({
+        account: {
+          id: newId(),
+          venue_id: Number(PRACTICE_VENUE_ID) || 0,
+          member_id: String(body.member_id || ''),
+          balance_usd: amountUsd,
+          status: 'active',
+        },
+        entry: {
+          id: newId(),
+          venue_id: Number(PRACTICE_VENUE_ID) || 0,
+          member_id: String(body.member_id || ''),
+          entry_type: String(body.entry_type || 'cash_deposit'),
+          source_currency: String(body.source_currency ?? body.currency ?? 'USD').toUpperCase(),
+          source_amount: amountUsd,
+          fx_rate_to_usd: 1,
+          usd_amount: amountUsd,
+          balance_after_usd: amountUsd,
+          created_at: nowIso,
+        },
+        title31_flagged: amountUsd >= 10000,
+      }, {}, 201);
+    },
   };
 
   function route(method, path, query, body, headers) {

@@ -176,7 +176,7 @@ export default function IdSecuritySettingsPanel({
       });
       const json = await readJson(res);
       if (apiFailed(res, json)) {
-        setFeedback({ tone: 'error', text: apiError(res, json, 'Could Not Save ID Security Settings') });
+        setFeedback({ tone: 'error', text: apiError(json, 'Could Not Save ID Security Settings') });
         return;
       }
       const d = apiData(json);
@@ -247,7 +247,7 @@ export default function IdSecuritySettingsPanel({
         if (res && res.status >= 400 && res.status < 500) {
           setPurgePin('');
         }
-        const errMsg = apiError(res, json, 'ID Retention Purge Failed');
+        const errMsg = apiError(json, 'ID Retention Purge Failed');
         setPurgeFeedback({
           tone: 'error',
           text: prior && prior.purgedTotal > 0

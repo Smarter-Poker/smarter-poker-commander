@@ -1,8 +1,11 @@
 /**
  * Lazy-loaded OBS / vMix Tournament Broadcast Overlay URL Generator section.
  */
+import { useState } from 'react';
 import { Monitor, ExternalLink, Trophy, Check, Copy } from 'lucide-react';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
+import { getVenueId } from '../../../lib/commander/clientAuth';
+import { copyText } from '../../../lib/commander/copyText';
 
 export default function StreamOverlayUrlGenerator({
   title,
@@ -19,7 +22,27 @@ export default function StreamOverlayUrlGenerator({
   tournamentOverlayFullUrl,
   overlayCopied,
   onCopyUrl,
+  venueId: propVenueId = null,
 }) {
+  const [featureTableRef, setFeatureTableRef] = useState('1');
+  const [copiedObsGfx, setCopiedObsGfx] = useState(false);
+  const resolvedVenueId = propVenueId || (typeof window !== 'undefined' ? getVenueId() : null);
+  const safeTableId = String(featureTableRef || '1').trim() || '1';
+  const venueQuery = resolvedVenueId ? `?venue_id=${encodeURIComponent(String(resolvedVenueId))}` : '';
+  const commentatorBoothPath = `/commander/streaming/${encodeURIComponent(safeTableId)}/commentator${venueQuery}`;
+  const resolvedOrigin = typeof window !== 'undefined' && window.location?.origin
+    ? window.location.origin
+    : 'https://commander.smarter.poker';
+  const obsGfxFullUrl = `${resolvedOrigin}/commander/streaming/${encodeURIComponent(safeTableId)}/obs-gfx${venueQuery}`;
+
+  const handleCopyObsGfxUrl = async () => {
+    const ok = await copyText(obsGfxFullUrl);
+    if (ok) {
+      setCopiedObsGfx(true);
+      setTimeout(() => setCopiedObsGfx(false), 2000);
+    }
+  };
+
   return (
     <SatinPanel as="section" depth="raised" id="broadcast-overlay" className="scroll-mt-24 p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -141,6 +164,46 @@ export default function StreamOverlayUrlGenerator({
         <p className="text-xs font-mono text-[#BDD0E2] break-all bg-[#0A1829] p-2.5 rounded-lg border border-[#2A4560]">
           {tournamentOverlayFullUrl}
         </p>
+      </SatinPanel>
+
+      <SatinPanel depth="inset" className="p-3.5 space-y-2.5" data-testid="feature-table-booth-gfx-launcher">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-[160px] flex-1">
+            <label htmlFor="stream-generator-table-ref" className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-1">
+              Delay-Locked Feature Table Number Or ID
+            </label>
+            <input
+              id="stream-generator-table-ref"
+              type="text"
+              value={featureTableRef}
+              onChange={(e) => setFeatureTableRef(e.target.value)}
+              placeholder="1"
+              className="cmd-input w-full text-sm font-mono min-h-[44px]"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={commentatorBoothPath}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="generator-open-commentator-booth"
+              className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#1054AE] text-[#F2F7FF] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              Open Commentator Booth
+            </a>
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={handleCopyObsGfxUrl}
+              data-testid="generator-copy-obs-gfx-url"
+              className="min-h-[44px] px-3.5 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              {copiedObsGfx ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+              {copiedObsGfx ? 'Copied 60fps OBS GFX URL' : 'Copy 60fps OBS GFX URL'}
+            </SatinButton>
+          </div>
+        </div>
       </SatinPanel>
     </SatinPanel>
   );

@@ -37,6 +37,7 @@ import {
 } from '../../../src/lib/commander/floorOperationServer';
 import { resolveAuditActor } from '../../../src/lib/commander/auditActor';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 
 export const MAX_RECENT_CLOSED_REQUESTS = 25;
 const MAX_ACTIVE_REQUESTS = 100;
@@ -1026,6 +1027,18 @@ export default async function handler(req, res) {
     });
 
     if (transferReceipt) {
+      await rerouteOpenServiceRequestsOnSeatMove(supabase, {
+        venueId,
+        moves: [{
+          fromTableNumber: transferReceipt.from_table,
+          fromSeatNumber: transferReceipt.from_seat,
+          toTableNumber: transferReceipt.to_table,
+          toSeatNumber: transferReceipt.to_seat,
+          playerId: transferReceipt.player_id || null,
+          playerName: transferReceipt.player_name || null,
+        }],
+        reason: 'cash_table_change',
+      });
       broadcastTableSync({
         venueId,
         tableNumber: transferReceipt.from_table ?? updatedItem.from_table ?? null,

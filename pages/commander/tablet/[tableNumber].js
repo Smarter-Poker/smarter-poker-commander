@@ -96,6 +96,10 @@ const TabletTournamentPanels = dynamic(
     () => import('../../../src/components/commander/tablets/TabletTournamentPanels'),
     { ssr: false }
 );
+const IcmChopButton = dynamic(
+    () => import('../../../src/components/commander/tournaments/IcmChopModal').then((m) => m.IcmChopButton),
+    { ssr: false }
+);
 
 const TabletActionIcon = dynamic(
     () => import('../../../src/components/commander/tablets/TabletActionIcon').then(m => m.TabletActionIcon),
@@ -614,6 +618,29 @@ export default function TabletDisplay() {
     const { batteryPct, isCharging, cameraPermission = 'unknown' } = useTabletBatteryTelemetry();
     const batteryRef = useRef({ batteryPct: null, isCharging: null, cameraPermission: 'unknown' });
     batteryRef.current = { batteryPct, isCharging, cameraPermission };
+
+    // Phase 6 (P6-03): 60s hardware fleet telemetry heartbeat for Table Tablet
+    useEffect(() => {
+        if (preview || !venueId || !tableNumber) return undefined;
+        let stop = () => {};
+        let cancelled = false;
+        import('../../../src/lib/commander/hardwareFleetReporter')
+            .then(({ startHardwareFleetReporter }) => {
+                if (cancelled) return;
+                stop = startHardwareFleetReporter({
+                    venueId,
+                    deviceKey: `table-tablet-${tableNumber}`,
+                    label: `Table ${tableNumber} Tablet`,
+                    deviceType: 'table_tablet',
+                    printerStatus: 'ready',
+                });
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+            stop();
+        };
+    }, [preview, venueId, tableNumber]);
 
     const {
         revokedState,
@@ -2110,14 +2137,14 @@ export default function TabletDisplay() {
     if (loading) return (
         <>
         {syncBridge}
-        <div style={screenStyle}>
+        <main style={screenStyle}>
             <Head><title>Table {tableNumber} | Tablet</title></Head>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
                 <div style={{ width: 48, height: 48, border: '4px solid #1054AE', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
                 <div style={{ color: '#9FB3C8', fontSize: 16.5, fontWeight: 600 }}>Loading Table {tableNumber}...</div>
             </div>
             <InlineStyle css={`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`} />
-        </div>
+        </main>
         </>
     );
 
@@ -2231,7 +2258,7 @@ export default function TabletDisplay() {
                         />
                     )}
                 </div>
-                <div className="tt-mounted">
+                <main className="tt-mounted">
                 {/* Normal-Flow Table Controls Row: House Rules + Unified Sit Player / Concierge / Print / Service / Audit / Dealer */}
                 <div
                     className="cmd-tablet-toolbar-row"
@@ -2396,7 +2423,22 @@ export default function TabletDisplay() {
                 {!isTournamentTable && canUseDealerTools && <CashAlerts players={players.filter((player) => player.has_time_clock === true)} adjustTime={adjustTime} />}
                 {/* Load tournament-only panels when the roster identifies a tournament. */}
                 {isTournamentTable && (
-                    <TabletTournamentPanels
+                    <>
+                        <div className="mb-2 flex justify-end">
+                            <IcmChopButton
+                                surface="table-tablet"
+                                remainingPlayers={Number(tableTournament.players_remaining ?? players.length)}
+                                paidPlaces={Number(tableTournament.places_paid ?? (Array.isArray(tableTournament.payout_structure) ? tableTournament.payout_structure.length : 0))}
+                                status={tableTournament.status}
+                                tournamentId={tournamentId}
+                                tournamentName={tournamentName || 'Tournament'}
+                                players={players}
+                                remainingPrizes={Array.isArray(tableTournament.payout_structure) ? tableTournament.payout_structure.map((s) => Number(s?.amount ?? s) || 0) : []}
+                                expectedTotalChips={Number(tableTournament.total_chips_in_play || 0)}
+                                onCommitted={() => { fetchData?.(); }}
+                            />
+                        </div>
+                        <TabletTournamentPanels
                         isTournamentTable={isTournamentTable}
                         venueName={venueName}
                         tableNum={tableNum}
@@ -2417,6 +2459,7 @@ export default function TabletDisplay() {
                         h4hBusy={h4hBusy}
                         toggleTabletHandForHand={toggleTabletHandForHand}
                     />
+                    </>
                 )}
 
                 {/* Automatic Red Escalation Alert — Away / TMW & Meal Lock Timer Expired (0:00) */}
@@ -2859,7 +2902,7 @@ export default function TabletDisplay() {
                 )}
 
                 </div>
-                </div>
+                </main>
                 {!isTournamentTable && venueId && tableNum && (data?.access === 'device' || data?.access === 'staff') && (
                     <SeatedPlayerFreerollMeter
                         venueId={venueId}

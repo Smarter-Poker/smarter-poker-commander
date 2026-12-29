@@ -30,6 +30,7 @@ import {
 } from '../../../lib/commander/optimisticConcurrencyClient';
 import usePromoIdExpiredStop, { idOverridePayload } from './usePromoIdExpiredStop';
 import { isIdExpiredStop } from '../cashier/expiredIdStopClient';
+import usePromoW9TinGate, { isW9TinRequiredStop, w9GatePayload } from '../../../lib/commander/usePromoW9TinGate';
 
 const PromoDualCustodyModal = dynamic(
   () => import('./PromoDualCustodyModal'),
@@ -92,6 +93,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
   const [message, setMessage] = useState(null);
   const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
   const idStop = usePromoIdExpiredStop();
+  const w9Gate = usePromoW9TinGate();
   const [dualCustodyError, setDualCustodyError] = useState('');
   const [now] = useClientNow({ asNumber: true, intervalMs: 1000 });
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
@@ -143,6 +145,11 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
       err.idExpired = json;
       throw err;
     }
+    if (isW9TinRequiredStop(json)) {
+      const err = new Error(errText(json, 'W-9 Taxpayer ID Required'));
+      err.w9Required = json;
+      throw err;
+    }
     if (isDualCustodyRequired(res, json)) {
       const err = new Error(errText(json, 'Second Staff Approval Required'));
       err.dualCustody = true;
@@ -170,9 +177,13 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
     });
   }
 
-  async function executeItem(item, { idempotencyKey, approverPin, idOverride } = {}) {
+  async function executeItem(item, { idempotencyKey, approverPin, idOverride, w9Resolution } = {}) {
     const key = idempotencyKey || makeIdempotencyKey();
-    const withPin = (body) => ({ ...(approverPin ? { ...body, approver_pin: approverPin } : body), ...idOverridePayload(idOverride) });
+    const withPin = (body) => ({
+      ...(approverPin ? { ...body, approver_pin: approverPin } : body),
+      ...idOverridePayload(idOverride),
+      ...w9GatePayload(w9Resolution),
+    });
     setBusyId(item.id);
     setDualCustodyError('');
     try {
@@ -217,6 +228,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
       setDualCustodyChallenge(null);
       setDualCustodyError('');
       idStop.close();
+      w9Gate.close();
       broadcastChange('settings');
       onChanged?.();
       await load();
@@ -224,7 +236,13 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
       if (err?.idExpired) {
         idStop.ask(err.idExpired, {
           detail: item.detail || item.title || '',
-          retry: (ov) => executeItem(item, { idempotencyKey: key, approverPin, idOverride: ov }),
+          retry: (ov) => executeItem(item, { idempotencyKey: key, approverPin, idOverride: ov, w9Resolution }),
+        });
+      } else if (err?.w9Required) {
+        w9Gate.ask(err.w9Required, {
+          detail: item.detail || item.title || '',
+          recipientName: item.player_name || '',
+          retry: (w9) => executeItem(item, { idempotencyKey: key, approverPin, idOverride, w9Resolution: w9 }),
         });
       } else if (err?.dualCustody) {
         idStop.close();
@@ -232,6 +250,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
           item,
           idempotencyKey: key,
           idOverride,
+          w9Resolution,
           threshold: err.threshold || 600,
         });
       } else if (err?.concurrentModification) {
@@ -240,6 +259,8 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
         await load();
       } else if (approverPin) {
         setDualCustodyError(err?.message || 'Second Staff PIN Or Badge QR Rejected');
+      } else if (w9Gate.active && w9Resolution) {
+        w9Gate.fail(err?.message || 'W-9 Submission Failed');
       } else if (idOverride) {
         idStop.fail(err?.message || 'Override Failed');
       } else {
@@ -420,6 +441,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
         </div>
       )}
       {idStop.modal}
+      {w9Gate.modal}
       {dualCustodyChallenge && (
         <PromoDualCustodyModal
           open={Boolean(dualCustodyChallenge)}
@@ -433,6 +455,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
             idempotencyKey: dualCustodyChallenge.idempotencyKey,
             approverPin: pin,
             idOverride: dualCustodyChallenge.idOverride,
+            w9Resolution: dualCustodyChallenge.w9Resolution,
           })}
           onCancel={() => { setDualCustodyChallenge(null); setDualCustodyError(''); }}
         />

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Record a staff change in both places a manager looks for it:
  *   - the audit trail (commander_audit_logs, through logAudit), shown in

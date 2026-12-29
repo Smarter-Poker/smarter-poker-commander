@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Cashier capabilities follow the room's operating type, never its paid plan.
  * The canonical poker_venues type wins over the old Texas/Charity billing field.

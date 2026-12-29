@@ -122,6 +122,10 @@ const MemberPageIdScan = dynamic(
   () => import('../../../src/components/commander/members/MemberPageIdScan'),
   { ssr: false },
 );
+const LawfulErasureModal = dynamic(
+  () => import('../../../src/components/commander/modals/LawfulErasureModal'),
+  { ssr: false },
+);
 
 const ID_VIEW_AUTO_HIDE_SECONDS = 60;
 
@@ -306,9 +310,13 @@ function MemberProfileView({ id, staffSession }) {
   const [timeAdjustMode, setTimeAdjustMode] = useState('add');
   const [showTimeHistory, setShowTimeHistory] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
+  const [showLawfulErasure, setShowLawfulErasure] = useState(false);
   const cardTimeHistoryRef = useRef(null);
   const deepLinkScrolledRef = useRef('');
   const [rewardsSyncSeq, setRewardsSyncSeq] = useState(0);
+  const [winLossYear, setWinLossYear] = useState(() => new Date().getFullYear());
+  const [loadingWinLoss, setLoadingWinLoss] = useState(false);
+  const canViewCashierStatements = hasRole(staffSession, CASHIER_VIEW_ROLES);
   const cardAttempt = useRef(null);
   function cardOperationSlot(action, value, reason) {
     return `commander.card_adj.${JSON.stringify([venueId, id, action, value, reason])}`;
@@ -1730,7 +1738,7 @@ function MemberProfileView({ id, staffSession }) {
           });
           const json = await readJson(res);
           if (!res.ok || !json?.success) {
-            const err = new Error(apiError(res, json, 'Could Not Replace Lost Card'));
+            const err = new Error(apiError(json, 'Could Not Replace Lost Card'));
             err.status = res.status;
             throw err;
           }
@@ -1868,6 +1876,50 @@ function MemberProfileView({ id, staffSession }) {
       setToast({ type: 'error', text: 'Could Not Prepare Member Card For Printing' });
     } finally {
       setPrintingCard(false);
+    }
+  };
+
+  const handleOpenAnnualWinLossStatement = async () => {
+    if (!id || !venueId || !canViewCashierStatements || loadingWinLoss) return;
+    setLoadingWinLoss(true);
+    try {
+      const qs = new URLSearchParams({
+        venue_id: String(venueId),
+        tax_year: String(winLossYear),
+        format: 'html',
+      });
+      const res = await commanderFetch(
+        `/api/commander/members/${encodeURIComponent(String(id))}/win-loss-statement?${qs.toString()}`
+      );
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setToast({
+          type: 'error',
+          text: apiError(errJson, 'Could Not Generate Annual CPA Win/Loss Statement'),
+        });
+        return;
+      }
+      const html = await res.text();
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const dlUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = dlUrl;
+      anchor.download = `commander-win-loss-${winLossYear}-${String(id).slice(0, 8)}.html`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(dlUrl);
+      setToast({
+        type: 'success',
+        text: 'Annual CPA Win/Loss Statement Downloaded',
+      });
+    } catch {
+      setToast({
+        type: 'error',
+        text: 'Network Error Generating Annual CPA Win/Loss Statement',
+      });
+    } finally {
+      setLoadingWinLoss(false);
     }
   };
 
@@ -2011,13 +2063,40 @@ function MemberProfileView({ id, staffSession }) {
                     <ShieldCheck className="w-3.5 h-3.5" /> Club Rules &amp; Waiver Signed
                   </span>
                 )}
-                <div className="ml-auto flex items-center gap-2">
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  {canViewCashierStatements && (
+                    <div className="inline-flex items-center gap-1.5" data-testid="member-win-loss-controls">
+                      <select
+                        value={winLossYear}
+                        onChange={(e) => setWinLossYear(Number(e.target.value))}
+                        aria-label="Annual Win/Loss Statement Tax Year"
+                        className="min-h-[44px] px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#F2F7FF]"
+                      >
+                        {[0, 1, 2, 3].map((offset) => {
+                          const yr = new Date().getFullYear() - offset;
+                          return <option key={yr} value={yr}>{yr}</option>;
+                        })}
+                      </select>
+                      <SatinButton
+                        variant="secondary"
+                        type="button"
+                        size="sm"
+                        disabled={loadingWinLoss}
+                        onClick={handleOpenAnnualWinLossStatement}
+                        data-testid="member-annual-win-loss-btn"
+                        className="min-h-[44px] px-3 inline-flex items-center gap-1.5 text-xs font-semibold"
+                      >
+                        {loadingWinLoss ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <FileText className="w-3.5 h-3.5" aria-hidden="true" />}
+                        Annual CPA Win/Loss Statement
+                      </SatinButton>
+                    </div>
+                  )}
                   <SatinButton
                     variant="secondary"
                     type="button"
                     size="sm"
                     onClick={() => setShowCardModal(true)}
-                    className="inline-flex items-center gap-1.5 text-xs"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 text-xs"
                   >
                     <Printer className="w-3.5 h-3.5" /> Print Member Card
                   </SatinButton>
@@ -2263,6 +2342,19 @@ function MemberProfileView({ id, staffSession }) {
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#EF4444]/40 text-[#EF4444] text-xs font-semibold hover:bg-[#EF4444]/25 disabled:opacity-50"
                   >
                     <Ban className="w-3.5 h-3.5" /> Ban Member
+                  </SatinButton>
+                )}
+                {String(staffSession?.role || '').trim().toLowerCase() === 'owner' && (
+                  <SatinButton
+                    variant="danger"
+                    type="button"
+                    disabled={submittingAction}
+                    onClick={() => setShowLawfulErasure(true)}
+                    data-testid="member-open-lawful-erasure-btn"
+                    className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                    Lawful Data Erasure
                   </SatinButton>
                 )}
               </div>
@@ -3450,6 +3542,21 @@ function MemberProfileView({ id, staffSession }) {
           windowOpen={showIdCapture || showIdScannerEntry}
           onNotice={setToast}
         />
+
+        {showLawfulErasure && m && (
+          <LawfulErasureModal
+            open={showLawfulErasure}
+            onClose={() => setShowLawfulErasure(false)}
+            venueId={venueId}
+            member={m}
+            staffRole={staffSession?.role}
+            onErased={() => {
+              setToast({ type: 'success', text: 'Member PII Lawfully Redacted & Audit Tombstone Signed' });
+              fetchMember({ silent: true });
+              broadcastChange('members');
+            }}
+          />
+        )}
 
         <ConfirmDialog />
         <InlineStyle css={`

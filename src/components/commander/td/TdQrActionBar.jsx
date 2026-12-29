@@ -18,6 +18,8 @@ import { getVenueId } from '../../../lib/commander/clientAuth';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import {
   HARDWARE_SCAN_EVENT,
+  extractExpressPayToken,
+  isExpressPayScan,
   isMemberCardScan,
   isSatelliteVoucherScan,
 } from '../../../lib/commander/hardwareWedge';
@@ -65,6 +67,53 @@ export default function TdQrActionBar({
       if (event?.defaultPrevented) return;
       const parsed = event?.detail;
       const resolvedVenueId = venueId || getVenueId();
+      if (isExpressPayScan(parsed)) {
+        const exprTok = extractExpressPayToken(parsed.token || parsed.code || parsed.raw);
+        if (!exprTok || !resolvedVenueId) return;
+        event.preventDefault();
+        setBusy(true);
+        setErrorMsg('');
+        setStatusMsg('');
+        try {
+          const expressMethod = paidWith === 'chips' ? 'chips' : 'cash';
+          const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournamentId)}/express-redeem`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              venue_id: resolvedVenueId,
+              express_qr_token: exprTok,
+              payment_method: expressMethod,
+            }),
+          });
+          const json = await readJson(res);
+          if (!mountedRef.current) return;
+          if (!res.ok || !json?.success) {
+            playScanTone('error');
+            setErrorMsg((typeof json?.error === 'string' && json.error) || json?.error?.message || 'Could Not Redeem Express Pay QR');
+            return;
+          }
+          const d = apiData(json);
+          const holder = d?.entry?.player_name || d?.reservation?.player_name || 'Player';
+          const paidUsd = Number(d?.total_paid_usd ?? 0).toFixed(2);
+          playScanTone('success');
+          setStatusMsg(`Express Pay QR Redeemed - Registered ${holder} ($${paidUsd})`);
+          recordScanTelemetry({
+            venueId: resolvedVenueId,
+            eventType: 'express_pay_qr_redeem',
+            message: `TD Desk Express Pay QR Redeemed: ${holder} ($${paidUsd})`,
+            metadata: { tournament_id: tournamentId, entry_id: d?.entry?.id || null },
+          });
+          onRefresh?.();
+        } catch {
+          if (mountedRef.current) {
+            playScanTone('error');
+            setErrorMsg('Network Error Redeeming Express Pay QR');
+          }
+        } finally {
+          if (mountedRef.current) setBusy(false);
+        }
+        return;
+      }
       if (isSatelliteVoucherScan(parsed)) {
         const vTok = parsed.token || parsed.code || parsed.raw;
         if (!vTok || !resolvedVenueId) return;

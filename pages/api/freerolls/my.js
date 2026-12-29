@@ -289,6 +289,34 @@ async function handleGetMyFreerolls(req, res, supabase, { playerId, staff }) {
 
   const nowMs = Date.now();
   const allFreerolls = Array.from(freerollMap.values());
+  const freerollVenueIds = Array.from(
+    new Set(
+      allFreerolls
+        .map((fr) => Number(fr?.venue_id))
+        .filter((vid) => Number.isInteger(vid) && vid > 0)
+    )
+  );
+  const venueNameById = new Map();
+  if (freerollVenueIds.length > 0) {
+    try {
+      const { data: venueRows, error: venueRowsErr } = await supabase
+        .from('poker_venues')
+        .select('id, name')
+        .in('id', freerollVenueIds.slice(0, 200))
+        .limit(200);
+      if (venueRowsErr) {
+        console.warn('[freerolls/my] poker_venues lookup warning:', venueRowsErr.message || venueRowsErr);
+      }
+      for (const vr of Array.isArray(venueRows) ? venueRows : []) {
+        if (vr?.id != null && vr.name) {
+          venueNameById.set(Number(vr.id), String(vr.name));
+        }
+      }
+    } catch {
+      /* graceful fallback when poker_venues is unmocked in isolated tests */
+    }
+  }
+
   const items = allFreerolls.map((fr) => {
     const settings = normalizeFreerollSettings(fr.settings);
     const qual = qualByFreerollId.get(fr.id) || null;
@@ -330,6 +358,7 @@ async function handleGetMyFreerolls(req, res, supabase, { playerId, staff }) {
       id: fr.id,
       freeroll_id: fr.id,
       venue_id: fr.venue_id,
+      venue_name: fr.venue_name || fr.poker_venues?.name || venueNameById.get(Number(fr.venue_id)) || null,
       name: fr.name,
       description: fr.description,
       status: fr.status,

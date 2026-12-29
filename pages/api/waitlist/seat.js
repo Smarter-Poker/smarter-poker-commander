@@ -19,6 +19,7 @@ import {
   enforceReentryRatholeLock,
   extractRequestedBuyinCents,
 } from '../../../src/lib/commander/ratholeSessionBridge';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 
 let _supabase = null;
 function getSupabase() {
@@ -341,6 +342,22 @@ export default async function handler(req, res) {
       });
       if (!receipt) return;
       const { current_players: currentPlayers, seated_at: now } = receipt;
+
+      if (alreadySeated) {
+        await rerouteOpenServiceRequestsOnSeatMove(getSupabase(), {
+          venueId: entry.venue_id,
+          moves: [{
+            fromTableNumber: alreadySeated.table_number,
+            fromSeatNumber: alreadySeated.seat_number,
+            toTableNumber: resolvedTableNumber,
+            toSeatNumber: seatNum,
+            playerId: entry.player_id || null,
+            memberId: member_id || entry.member_id || null,
+            playerName: entry.player_name || null,
+          }],
+          reason: 'waitlist_move_existing',
+        });
+      }
 
       // Ensure linked player has an active commander_player_sessions row for seated alerts & XP
       if (entry.player_id) {

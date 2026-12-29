@@ -61,6 +61,11 @@ const AnomalyRadarPanel = dynamic(
   { ssr: false }
 );
 
+const EmergencyPaperSheet = dynamic(
+  () => import('../../src/components/commander/EmergencyPaperSheet'),
+  { ssr: false }
+);
+
 const DashboardUpgradeModal = dynamic(
   () => import('../../src/components/commander/dashboard/DashboardUpgradeModal'),
   { ssr: false }
@@ -239,6 +244,7 @@ export default function CommanderDashboard() {
   const [tileBadges, setTileBadges] = useState({});
   const [showOpenRoomWizard, setShowOpenRoomWizard] = useState(false);
   const [showAnomalyRadar, setShowAnomalyRadar] = useState(false);
+  const [showEmergencyPaper, setShowEmergencyPaper] = useState(false);
   const closingTools = useRef(false);
   useEffect(() => { closingTools.current = false; }, [activeCard]);
 
@@ -590,8 +596,9 @@ export default function CommanderDashboard() {
             topMatchLabel={flatMatches[0]?.label || ''}
             onPulseUpdate={setTileBadges}
             hardStop={canHardStop && hardStop?.venueId === activeVenueKey ? hardStop : null}
-            roomControls={<>{staff.user_id && <button type="button" onClick={() => router.push('/commander/choose-club?settings=1')}>Sign-In Club</button>}{staff.venue_id && canOpenRoom ? <><button type="button" aria-expanded={showAnomalyRadar} onClick={() => setShowAnomalyRadar(value => !value)}><ShieldAlert size={16} aria-hidden="true" /><span>Anomaly Radar</span></button><button type="button" onClick={() => setShowOpenRoomWizard(true)}><Sparkles size={16} aria-hidden="true" /><span>Open Room Wizard</span></button></> : null}</>}
+            roomControls={<>{staff.user_id && <button type="button" onClick={() => router.push('/commander/choose-club?settings=1')}>Sign-In Club</button>}<button type="button" data-testid="dashboard-training-simulator-link" onClick={() => router.push('/commander/training-simulator')}><Sparkles size={16} aria-hidden="true" /><span>Training Simulator</span></button>{staff.venue_id && <button type="button" data-testid="dashboard-emergency-paper-btn" aria-expanded={showEmergencyPaper} onClick={() => setShowEmergencyPaper(value => !value)}><ShieldAlert size={16} aria-hidden="true" /><span>Emergency Paper Sheet</span></button>}{staff.venue_id && canOpenRoom ? <><button type="button" aria-expanded={showAnomalyRadar} onClick={() => setShowAnomalyRadar(value => !value)}><ShieldAlert size={16} aria-hidden="true" /><span>Anomaly Radar</span></button><button type="button" onClick={() => setShowOpenRoomWizard(true)}><Sparkles size={16} aria-hidden="true" /><span>Open Room Wizard</span></button></> : null}</>}
           />
+          {staff.venue_id && showEmergencyPaper && <div className={styles.radar} data-testid="dashboard-emergency-paper-panel"><EmergencyPaperSheet venueId={staff.venue_id} /></div>}
           {staff.venue_id && canRoleAccessRoute(staffRole, '/commander/displays') && <TvOfflineAlert venueId={staff.venue_id} />}
           {staff.venue_id && showAnomalyRadar && <div className={styles.radar}><AnomalyRadarPanel venueId={staff.venue_id} compact /></div>}
           <h2 className={styles.sectionHeading}>{normalizedQuery ? 'Search Results' : 'Explore Your Room'}</h2>

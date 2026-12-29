@@ -81,6 +81,7 @@ import { DEALER_BONUS_NOTE, dealerBonusFiled, entryMoneyDue } from '../../../../
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
 import { prizePoolCounts, tournamentEntryTotal } from '../../../../src/lib/commander/prizePoolCounts';
 import { isReportable } from '../../../../src/lib/commander/w2gRules';
+import { summarizeEscrowLiability, reconcileCloseoutWithEscrow } from '../../../../src/lib/commander/unclaimedPrizeEscrow';
 
 let _supabase = null;
 function getSupabase() {
@@ -354,15 +355,38 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const expectedOutTotal = money(expectedPayouts);
   const expectedOutIncludingBounties = money(expectedPayouts + expectedBountyWinnings);
 
+  // P5-02: Unclaimed Prize Escrow Liability — prizes formally transferred into
+  // `commander_unclaimed_prize_escrow` (status = 'escrowed') count as accounted-for
+  // closeout liability so a winner leaving before cage pickup does not trigger a
+  // phantom CASH_OUT_VARIANCE / OVER_SHORT error.
+  let unclaimedEscrowRows = [];
+  try {
+    const { data: escData, error: escErr } = await getSupabase()
+      .from('commander_unclaimed_prize_escrow')
+      .select('id, entry_id, amount_dollars, status')
+      .eq('tournament_id', tournamentId)
+      .eq('venue_id', tournament.venue_id);
+    if (!escErr && Array.isArray(escData)) unclaimedEscrowRows = escData;
+  } catch {
+    // Non-fatal if table is unavailable in legacy test mocks
+  }
+  const unclaimedEscrowSummary = summarizeEscrowLiability(unclaimedEscrowRows);
+  const escrowCloseout = reconcileCloseoutWithEscrow({
+    expectedOut: expectedOutTotal,
+    actualOut: actualOut.total,
+    escrowedTotal: unclaimedEscrowSummary.escrowedTotal,
+    epsilon: VARIANCE_EPSILON,
+  });
+
   // ── Variance ─────────────────────────────────────────────────────────────
   // Sign convention, stated once: variance = ACTUAL - EXPECTED.
   //   cash_in  positive  the drawer took more than the tournament says it should.
   //   cash_out positive  the cage paid out more than it owed.
   //   over_short = net actual - net expected. Positive is OVER, negative SHORT.
   const cashInVariance = money(actualIn.total - expectedInTotal);
-  const cashOutVariance = money(actualOut.total - expectedOutTotal);
+  const cashOutVariance = money(escrowCloseout.cashOutVariance);
   const netExpected = money(expectedInTotal - expectedOutTotal);
-  const netActual = money(actualIn.total - actualOut.total);
+  const netActual = money(actualIn.total - escrowCloseout.effectiveAccountedOut);
   const overShort = money(netActual - netExpected);
 
   // ── Discrepancies ────────────────────────────────────────────────────────
@@ -930,6 +954,14 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       dealer_bonus_count: dealerBonusCount,
       dealer_bonus_toke_pool: dealerBonusTokePool,
       multi_day_escrow: multiDayEscrow,
+      unclaimed_prize_escrow: {
+        escrowed_total: unclaimedEscrowSummary.escrowedTotal,
+        escrowed_count: unclaimedEscrowSummary.escrowedCount,
+        claimed_total: unclaimedEscrowSummary.claimedTotal,
+        claimed_count: unclaimedEscrowSummary.claimedCount,
+        effective_accounted_out: escrowCloseout.effectiveAccountedOut,
+        unescrowed_unpaid: escrowCloseout.unescrowedUnpaid,
+      },
       bounty_token_audit: bountyTokenAudit,
       inter_venue_voucher_settlements: interVenueVoucherSettlements,
       wave5_cage_shift_handoff: wave5CageShiftHandoff,

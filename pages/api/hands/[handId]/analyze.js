@@ -56,7 +56,50 @@ async function isVenueStaffForHand(supabase, venueId, userId) {
   return Boolean(byUser.data || byLinked.data);
 }
 
-function buildDeterministicHandAnalysis(hand, userId) {
+export function formatHandAnalysisSummary(payload) {
+  if (!payload || typeof payload !== 'object') return 'Hand Analysis Complete.';
+  if (typeof payload.summary === 'string' && payload.summary.trim()) {
+    return payload.summary.trim();
+  }
+  if (typeof payload.analysis === 'string' && payload.analysis.trim()) {
+    return payload.analysis.trim();
+  }
+  const parts = [];
+  if (payload.overall_grade) {
+    parts.push(`Overall Grade: ${String(payload.overall_grade).trim()}`);
+  }
+  if (payload.game_summary) {
+    parts.push(String(payload.game_summary).trim());
+  }
+  if (Array.isArray(payload.key_takeaways) && payload.key_takeaways.length > 0) {
+    parts.push(`Key Takeaways: ${payload.key_takeaways.map((t) => String(t || '').trim()).filter(Boolean).join(' ')}`);
+  }
+  if (payload.ev_leak_warning) {
+    parts.push(`EV Leak Warning: ${String(payload.ev_leak_warning).trim()}`);
+  }
+  return parts.filter(Boolean).join(' | ') || 'Hand Analysis Complete.';
+}
+
+export function normalizeHandAnalysisPayload(payload, fallbackHandId = null) {
+  const base = payload && typeof payload === 'object' ? { ...payload } : {};
+  const streetBreakdown = base.street_breakdown && typeof base.street_breakdown === 'object'
+    ? base.street_breakdown
+    : { preflop: '', flop: '', turn: '', river: '' };
+  const keyTakeaways = Array.isArray(base.key_takeaways) ? base.key_takeaways : [];
+  const normalized = {
+    ...(fallbackHandId && !base.hand_id ? { hand_id: fallbackHandId } : {}),
+    overall_grade: base.overall_grade || 'Reviewed',
+    game_summary: base.game_summary || (typeof base.analysis === 'string' ? base.analysis : 'Hand Analysis Summary'),
+    street_breakdown: streetBreakdown,
+    key_takeaways: keyTakeaways,
+    ev_leak_warning: base.ev_leak_warning ?? null,
+    ...base,
+  };
+  normalized.summary = formatHandAnalysisSummary(normalized);
+  return normalized;
+}
+
+export function buildDeterministicHandAnalysis(hand, userId) {
   const actions = Array.isArray(hand?.actions) ? hand.actions : [];
   const board = Array.isArray(hand?.board)
     ? hand.board
@@ -79,23 +122,38 @@ function buildDeterministicHandAnalysis(hand, userId) {
         : board.length >= 3
           ? 'Flop'
           : 'Preflop';
-  return {
+  const streetBreakdown = {
+    preflop: `${streetCounts.preflop} Recorded Preflop Action(s).`,
+    flop: board.length >= 3
+      ? `Flop (${board.slice(0, 3).join(' ')}): ${streetCounts.flop} Recorded Action(s).`
+      : 'Not Reached.',
+    turn: board.length >= 4
+      ? `Turn (${board[3]}): ${streetCounts.turn} Recorded Action(s).`
+      : 'Not Reached.',
+    river: board.length >= 5
+      ? `River (${board[4]}): ${streetCounts.river} Recorded Action(s).`
+      : 'Not Reached.',
+  };
+  const keyTakeaways = [
+    `Hand reached ${reachedStreet} with a recorded pot of $${potSize.toLocaleString()}.`,
+    board.length >= 3
+      ? `Board texture (${board.join(' ')}) should dictate bet-sizing polarization across ${reachedStreet.toLowerCase()} decisions.`
+      : 'Preflop pot resolved before flop - evaluate 3-bet / fold frequencies against table open sizes.',
+    'Compare stack-to-pot ratio (SPR) at flop entry before committing > 35% of effective stack with single-pair holdings.',
+  ];
+  return normalizeHandAnalysisPayload({
     hand_id: hand.id,
     analysis_engine: 'deterministic_street_math_v1',
     game_summary: `${stakes} ${gameType} • Final Street: ${reachedStreet} • Pot: $${potSize.toLocaleString()}`,
     board,
     street_action_counts: streetCounts,
+    street_breakdown: streetBreakdown,
     overall_grade: actions.length > 0 ? 'B+' : 'Reviewed',
-    key_takeaways: [
-      `Hand reached ${reachedStreet} with a recorded pot of $${potSize.toLocaleString()}.`,
-      board.length >= 3
-        ? `Board texture (${board.join(' ')}) should dictate bet-sizing polarization across ${reachedStreet.toLowerCase()} decisions.`
-        : 'Preflop pot resolved before flop — evaluate 3-bet / fold frequencies against table open sizes.',
-      'Compare stack-to-pot ratio (SPR) at flop entry before committing > 35% of effective stack with single-pair holdings.',
-    ],
+    key_takeaways: keyTakeaways,
+    ev_leak_warning: null,
     analyzed_for_user_id: userId,
     analyzed_at: new Date().toISOString(),
-  };
+  }, hand.id);
 }
 
 export default async function handler(req, res) {
@@ -243,7 +301,7 @@ export default async function handler(req, res) {
           if (analysisPayload) {
             return res.status(200).json({
               success: true,
-              data: analysisPayload,
+              data: normalizeHandAnalysisPayload(analysisPayload, safeHand.id),
             });
           }
         }
@@ -286,12 +344,12 @@ export default async function handler(req, res) {
           if (parsed && typeof parsed === 'object') {
             return res.status(200).json({
               success: true,
-              data: {
+              data: normalizeHandAnalysisPayload({
                 hand_id: safeHand.id,
                 analysis_engine: 'openai_gto_coach_v1',
                 ...parsed,
                 analyzed_at: new Date().toISOString(),
-              },
+              }, safeHand.id),
             });
           }
         } catch (aiErr) {

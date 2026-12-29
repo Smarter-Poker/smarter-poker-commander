@@ -78,8 +78,18 @@ export async function runTournamentWatch(sb, opts = {}) {
       if (mode === 'money') {
         const errors = (rec.discrepancies || []).filter((d) => d.severity === 'error');
         for (const d of errors) add(t, d.code || 'RECONCILIATION_ERROR', 'error', String(d.message || '').slice(0, 300));
-        const overShort = money(rec.variance?.over_short);
-        if (Math.abs(overShort) > 0.01) add(t, 'OVER_SHORT', 'error', `Closeout Is ${overShort > 0 ? 'Over' : 'Short'} By ${Math.abs(overShort)}`);
+        const escrowedTotal = money(rec.unclaimed_prize_escrow?.escrowed_total);
+        const rawOverShort = money(rec.variance?.over_short);
+        // P5-02: If reconciliation did not already adjust for escrowed unclaimed prizes,
+        // offset the negative over_short by escrowed liability before flagging OVER_SHORT.
+        const effectiveOverShort = (escrowedTotal > 0 && rec.unclaimed_prize_escrow?.effective_accounted_out == null)
+          ? money(rawOverShort - escrowedTotal)
+          : rawOverShort;
+        if (Math.abs(effectiveOverShort) > 0.01) add(t, 'OVER_SHORT', 'error', `Closeout Is ${effectiveOverShort > 0 ? 'Over' : 'Short'} By ${Math.abs(effectiveOverShort)}`);
+        const unescrowedUnpaid = money(rec.unclaimed_prize_escrow?.unescrowed_unpaid);
+        if (unescrowedUnpaid > 0.01 && Math.abs(effectiveOverShort) <= 0.01) {
+          add(t, 'UNESCROWED_UNPAID_PRIZES', 'warning', `${unescrowedUnpaid} In Unpaid Prizes Not Yet Transferred To Unclaimed Prize Escrow`);
+        }
       }
     }
 

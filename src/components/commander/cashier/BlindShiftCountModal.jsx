@@ -126,7 +126,7 @@ export default function BlindShiftCountModal({
       }
 
       if (apiFailed(res, json)) {
-        setErrorMsg(apiError(res, json, 'Unable To Record Blind Shift Count'));
+        setErrorMsg(apiError(json, 'Unable To Record Blind Shift Count'));
         return;
       }
 

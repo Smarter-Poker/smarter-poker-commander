@@ -1,17 +1,14 @@
+// @ts-check
 /**
  * Cashier Inflow & Settlement Guardrails (Phase 3): RG checks, split_tender, and payout dual custody.
  */
-import crypto from 'node:crypto';
-import { businessDateKey, businessDayRange } from '../businessDate';
+import { businessDateKey, businessDayRange } from '@smarter-poker/commander-shared/lib/commander/businessDate.js';
 import { fetchVenueBusinessContext } from '../venueTimeZone';
 import { refuseWithoutDualCustody } from '../dualCustody';
 import { readSnapshotRows } from '../cageReport';
 import { PROMO_PAYOUT_PREFIX } from '../cageTags';
 import { memberTagFor } from '../cashMemberTag';
-import { redeemMemberComp, undoCompRedemption } from './cashierCompLedger';
-import { readCashierStaffAttribution } from '../cashierReceiptDetails.server';
 import { broadcastTableSync } from '../tableTabletAuth';
-import { logAction } from '../audit';
 import {
   evaluateMemberExclusionRecord,
   exclusionAppliesToVenue,
@@ -30,6 +27,10 @@ export {
 const GLOBAL_EXCLUSION_SCOPES = new Set(['network', 'global', 'all']);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * @param {Record<string, any> | null | undefined} tx
+ * @returns {string}
+ */
 function classifyTxForSpend(tx) {
   if (!tx) return 'buy_in';
   if (tx.type === 'chip_fill' || tx.type === 'table_credit') return tx.type;
@@ -40,6 +41,9 @@ function classifyTxForSpend(tx) {
   return tx.type || 'buy_in';
 }
 
+/**
+ * @param {Array<Record<string, any>>} transactions
+ */
 export function buildDailySummary(transactions) {
   const active = transactions.filter((t) => !t.voided_at && t.type !== 'void');
   const voided = transactions.filter((t) => !!t.voided_at && t.type !== 'void');
@@ -52,7 +56,8 @@ export function buildDailySummary(transactions) {
   const tableCredits = active.filter((t) => t.type === 'table_credit');
   const promoPayouts = active.filter((t) => t.type === 'promo_payout');
 
-  const sum = (list) => roundMoney(list.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
+  /** @param {Array<Record<string, any>>} list */
+  const sum = (list) => roundMoney(list.reduce((s, t) => s + (parseFloat(String(t.amount ?? 0)) || 0), 0));
 
   const buyInsOnlyTotal = sum(buyInsOnly);
   const timeSalesTotal = sum(timeSales);
@@ -138,6 +143,11 @@ export function buildDailySummary(transactions) {
   };
 }
 
+/**
+ * @param {any} supabase
+ * @param {number | string} venueId
+ * @param {string | null | undefined} prepaidMemberId
+ */
 export async function notifyPrepaidActiveTables(supabase, venueId, prepaidMemberId) {
   if (!prepaidMemberId) return;
   try {
@@ -160,16 +170,17 @@ export async function notifyPrepaidActiveTables(supabase, venueId, prepaidMember
         notifiedTables.add(String(s.table_number));
         broadcastPromises.push(
           Promise.resolve(
-            broadcastTableSync({
+            broadcastTableSync(/** @type {any} */ ({
               venueId,
               tableNumber: s.table_number,
               reason: 'member_card_time_updated',
-            }),
+            })),
           ),
         );
       }
     }
     if (broadcastPromises.length > 0) {
+      /** @type {ReturnType<typeof setTimeout> | undefined} */
       let syncTimer;
       try {
         await Promise.race([
@@ -184,10 +195,24 @@ export async function notifyPrepaidActiveTables(supabase, venueId, prepaidMember
       }
     }
   } catch (syncErr) {
-    console.warn('[cashier] table sync notification warning:', syncErr?.message || syncErr);
+    const errObj = /** @type {any} */ (syncErr);
+    console.warn('[cashier] table sync notification warning:', errObj?.message || errObj);
   }
 }
 
+/**
+ * @param {any} supabase
+ * @param {any} res
+ * @param {{
+ *   venueId: number | string,
+ *   amount: number | string,
+ *   actorStaff: any,
+ *   terminalStaff?: any,
+ *   req?: any,
+ *   approvalOut?: Record<string, any> | null,
+ * }} params
+ * @returns {Promise<boolean>}
+ */
 export async function refuseHighDollarCashOut(supabase, res, {
   venueId,
   amount,
@@ -228,6 +253,11 @@ export async function refuseHighDollarCashOut(supabase, res, {
   });
 }
 
+/**
+ * @param {Record<string, any> | null | undefined} row
+ * @param {number | string | null | undefined} venueId
+ * @returns {boolean}
+ */
 function exclusionAppliesToVenueOrGlobal(row, venueId) {
   if (!row) return false;
   const scope = String(row.scope || '').trim().toLowerCase();
@@ -242,8 +272,19 @@ function rgUnavailableResult() {
   return refusal(503, 'EXCLUSION_CHECK_UNAVAILABLE', 'Could Not Verify Responsible Gaming Eligibility. Please Retry.');
 }
 
+/**
+ * @param {any} supabase
+ * @param {string} table
+ * @param {string} selectPrimary
+ * @param {string | null} selectFallback
+ * @param {string} column
+ * @param {Array<string>} ids
+ * @param {{ allowMissingColumn?: boolean }} [options]
+ * @returns {Promise<{ rows: Array<Record<string, any>>, error: any }>}
+ */
 async function queryTableByIds(supabase, table, selectPrimary, selectFallback, column, ids, { allowMissingColumn = false } = {}) {
   if (!ids || ids.length === 0) return { rows: [], error: null };
+  /** @param {string} cols */
   const exec = async (cols) => {
     let q = supabase.from(table).select(cols).in(column, ids);
     if (table === 'commander_self_exclusions') {
@@ -263,10 +304,21 @@ async function queryTableByIds(supabase, table, selectPrimary, selectFallback, c
 
 /**
  * Item 10: Fail-closed Responsible Gaming check for member-linked cashier inflows.
+ *
+ * @param {any} supabase
+ * @param {{
+ *   venueId?: number | string | null,
+ *   memberId?: string | null,
+ *   userId?: string | null,
+ *   sessionId?: string | null,
+ *   amount?: number | string,
+ *   excludeIdempotencyKeys?: Array<string>,
+ * }} [params]
+ * @returns {Promise<{ ok: boolean, status?: number, body?: { success: boolean, code?: string, error: string } }>}
  */
 export async function checkCashierMemberInflowEligibility(
   supabase,
-  { venueId, memberId = null, userId = null, sessionId = null, amount = 0, excludeIdempotencyKeys = [] } = {},
+  { venueId = null, memberId = null, userId = null, sessionId = null, amount = 0, excludeIdempotencyKeys = [] } = {},
 ) {
   const cleanMemberId = typeof memberId === 'string' && UUID_PATTERN.test(memberId.trim())
     ? memberId.trim().toLowerCase()
@@ -382,6 +434,11 @@ export async function checkCashierMemberInflowEligibility(
       activeRows.push(row);
     }
 
+    /**
+     * @param {Array<string>} keys
+     * @param {(n: number) => number} [roundFn]
+     * @returns {number | null}
+     */
     const strictestPositive = (keys, roundFn = roundMoney) => {
       const vals = [];
       for (const row of activeRows) {
@@ -437,7 +494,10 @@ export async function checkCashierMemberInflowEligibility(
     if (dailyLimit !== null || weeklyLimit !== null || monthlyLimit !== null || lossLimit !== null) {
       const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
       const todayKey = businessDateKey(new Date(nowMs), timeZone, rolloverHour);
-      const day = businessDayRange(todayKey, timeZone, rolloverHour);
+      const day = businessDayRange(todayKey, timeZone, rolloverHour) || {
+        start: new Date(nowMs - 24 * 60 * 60 * 1000).toISOString(),
+        end: new Date(nowMs + 24 * 60 * 60 * 1000).toISOString(),
+      };
       const dayStartMs = new Date(day.start).getTime();
       const dayEndMs = new Date(day.end).getTime();
       const oneDayMs = 24 * 60 * 60 * 1000;
@@ -456,6 +516,10 @@ export async function checkCashierMemberInflowEligibility(
       let cashOutToday = 0;
       const seenTxIds = new Set();
 
+      /**
+       * @param {Record<string, any> | null | undefined} tx
+       * @param {string | null} [requireNoteTagLower]
+       */
       const accumulateTxRow = (tx, requireNoteTagLower = null) => {
         if (!tx || tx.voided_at || tx.type === 'void') return;
         if (tx.idempotency_key && excludeSet.has(String(tx.idempotency_key))) return;
@@ -496,6 +560,10 @@ export async function checkCashierMemberInflowEligibility(
         for (const tx of rows || []) accumulateTxRow(tx, expectedTagLower);
       }
 
+      /**
+       * @param {string} col
+       * @param {Array<string>} ids
+       */
       const queryDirectCashColumn = async (col, ids) => {
         if (!ids || ids.length === 0) return;
         let q = supabase.from('commander_cash_transactions')
@@ -615,15 +683,22 @@ export async function checkCashierMemberInflowEligibility(
 
     return { ok: true };
   } catch (err) {
-    console.error('[cashier/rg] unexpected RG eligibility failure:', err?.message || err);
+    const errObj = /** @type {any} */ (err);
+    console.error('[cashier/rg] unexpected RG eligibility failure:', errObj?.message || errObj);
     return rgUnavailableResult();
   }
 }
 
+/**
+ * @param {any} supabase
+ * @param {any} res
+ * @param {Parameters<typeof checkCashierMemberInflowEligibility>[1]} params
+ * @returns {Promise<boolean>}
+ */
 export async function enforceCashierMemberInflowGuard(supabase, res, params) {
   const verdict = await checkCashierMemberInflowEligibility(supabase, params);
   if (!verdict.ok) {
-    res.status(verdict.status).json(verdict.body);
+    res.status(verdict.status || 403).json(verdict.body);
     return true;
   }
   return false;
@@ -638,247 +713,20 @@ export async function enforceCashierMemberInflowGuard(supabase, res, params) {
  * with its member and flagged ({ answered: false, flag: <code> }). A check that
  * cannot run (5xx) still answers, so the row is retried, never written blind.
  */
+/**
+ * @param {any} supabase
+ * @param {any} res
+ * @param {Parameters<typeof checkCashierMemberInflowEligibility>[1]} params
+ * @param {{ afterTheFact?: boolean }} [options]
+ */
 export async function guardCashierMemberInflow(supabase, res, params, { afterTheFact = false } = {}) {
   if (!afterTheFact) return { answered: await enforceCashierMemberInflowGuard(supabase, res, params), flag: null };
   const verdict = await checkCashierMemberInflowEligibility(supabase, params);
-  if (!verdict.ok && verdict.status >= 500) {
-    res.status(verdict.status).json(verdict.body);
+  if (!verdict.ok && (verdict.status || 0) >= 500) {
+    res.status(verdict.status || 503).json(verdict.body);
     return { answered: true, flag: null };
   }
   return { answered: false, flag: verdict.ok ? null : (verdict.body?.code || 'RG_REFUSED') };
 }
 
-async function replaySplitTenderIfPresent(supabase, res, {
-  venueId, leg0Key, leg1Key, legs, type, playerName, actorStaff, normalizeRow,
-}) {
-  const { data: existingRows, error } = await supabase
-    .from('commander_cash_transactions')
-    .select('*')
-    .eq('venue_id', venueId)
-    .in('idempotency_key', [leg0Key, leg1Key]);
-  if (error) throw error;
-  const list = Array.isArray(existingRows) ? existingRows : [];
-  if (list.length === 0) return false;
-
-  const row0 = list.find((r) => r.idempotency_key === leg0Key) || null;
-  const row1 = list.find((r) => r.idempotency_key === leg1Key) || null;
-  if (!row0 || !row1) {
-    res.status(409).json({
-      success: false,
-      code: 'IDEMPOTENCY_KEY_CONFLICT',
-      error: 'This Transaction Was Already Submitted',
-    });
-    return true;
-  }
-
-  const saved0 = normalizeRow(row0);
-  const saved1 = normalizeRow(row1);
-  const sameTx = saved0.type === type
-    && saved1.type === type
-    && roundMoney(row0.amount) === legs[0].amount
-    && roundMoney(row1.amount) === legs[1].amount
-    && String(row0.payment_method) === legs[0].method
-    && String(row1.payment_method) === legs[1].method
-    && String(row0.player_name || '') === String(playerName || '')
-    && String(row1.player_name || '') === String(playerName || '');
-
-  if (!sameTx) {
-    res.status(409).json({
-      success: false,
-      code: 'IDEMPOTENCY_KEY_REUSED',
-      error: 'Idempotency Key Was Already Used For A Different Transaction',
-    });
-    return true;
-  }
-
-  const attr0 = { ...saved0, ...await readCashierStaffAttribution(supabase, saved0, actorStaff) };
-  const attr1 = { ...saved1, ...await readCashierStaffAttribution(supabase, saved1, actorStaff) };
-  res.status(200).json({
-    success: true,
-    replayed: true,
-    data: attr0,
-    split_transactions: [attr0, attr1],
-    player_totals: null,
-  });
-  return true;
-}
-
-export async function handleSplitTenderPost(supabase, req, res, {
-  rawSplitTender,
-  baseRow,
-  parsedAmount,
-  parsedChipCount,
-  maxTxnAmount,
-  linkedMemberId,
-  actorStaff,
-  normalizeRow,
-  computeSessionTotals,
-}) {
-  const validation = validateSplitTenderInput(rawSplitTender, parsedAmount, baseRow.type, maxTxnAmount);
-  if (!validation.ok) {
-    return res.status(validation.status).json(validation.body);
-  }
-  const { legs } = validation;
-  const leg0Key = `${baseRow.idempotency_key}:split:0`;
-  const leg1Key = `${baseRow.idempotency_key}:split:1`;
-
-  if (await replaySplitTenderIfPresent(supabase, res, {
-    venueId: baseRow.venue_id,
-    leg0Key,
-    leg1Key,
-    legs,
-    type: baseRow.type,
-    playerName: baseRow.player_name,
-    actorStaff,
-    normalizeRow,
-  })) {
-    return undefined;
-  }
-
-  const compLegIndex = legs.findIndex((l) => l.method === 'comp');
-  if (compLegIndex >= 0 && !linkedMemberId) {
-    return res.status(400).json({
-      success: false,
-      code: 'COMP_REQUIRES_MEMBER',
-      error: 'Select A Member Card Before Redeeming Comps',
-    });
-  }
-
-  if (linkedMemberId) {
-    if (await enforceCashierMemberInflowGuard(supabase, res, {
-      venueId: baseRow.venue_id,
-      memberId: linkedMemberId,
-      sessionId: baseRow.session_id,
-      amount: roundMoney(parsedAmount),
-      excludeIdempotencyKeys: [leg0Key, leg1Key],
-    })) {
-      return undefined;
-    }
-  }
-
-  const legIds = [crypto.randomUUID(), crypto.randomUUID()];
-  let redemption = null;
-  if (compLegIndex >= 0) {
-    redemption = await redeemMemberComp(supabase, {
-      venueId: baseRow.venue_id,
-      memberId: linkedMemberId,
-      amount: legs[compLegIndex].amount,
-      txId: legIds[compLegIndex],
-      actor: actorStaff,
-    });
-    if (!redemption.ok) {
-      return res.status(redemption.status).json(redemption.body);
-    }
-  }
-
-  const totalRounded = roundMoney(parsedAmount);
-  const leg0Chips = totalRounded > 0
-    ? roundMoney(roundMoney(parsedChipCount) * (legs[0].amount / totalRounded))
-    : 0;
-  const leg1Chips = roundMoney(Math.max(0, roundMoney(parsedChipCount) - leg0Chips));
-
-  const buildLegNotes = (idx) => (idx === compLegIndex
-    ? attachCompDeductedTag(baseRow.notes, legs[idx].amount)
-    : baseRow.notes);
-
-  const legRows = [
-    {
-      ...baseRow,
-      id: legIds[0],
-      amount: legs[0].amount,
-      chip_count: leg0Chips,
-      payment_method: legs[0].method,
-      notes: buildLegNotes(0),
-      idempotency_key: leg0Key,
-    },
-    {
-      ...baseRow,
-      id: legIds[1],
-      amount: legs[1].amount,
-      chip_count: leg1Chips,
-      payment_method: legs[1].method,
-      notes: buildLegNotes(1),
-      idempotency_key: leg1Key,
-    },
-  ];
-
-  const insertRes = await supabase
-    .from('commander_cash_transactions')
-    .insert(legRows)
-    .select();
-
-  if (insertRes.error || !Array.isArray(insertRes.data) || insertRes.data.length < 2) {
-    await undoCompRedemption(supabase, { venueId: baseRow.venue_id, redemption, actor: actorStaff });
-    if (insertRes.error && String(insertRes.error.code) === '23505') {
-      if (await replaySplitTenderIfPresent(supabase, res, {
-        venueId: baseRow.venue_id,
-        leg0Key,
-        leg1Key,
-        legs,
-        type: baseRow.type,
-        playerName: baseRow.player_name,
-        actorStaff,
-        normalizeRow,
-      })) {
-        return undefined;
-      }
-    }
-    if (insertRes.error) throw insertRes.error;
-    return res.status(500).json({ success: false, error: 'Failed To Record Split Tender Transaction' });
-  }
-
-  const ordered = [
-    insertRes.data.find((r) => r.idempotency_key === leg0Key) || insertRes.data[0],
-    insertRes.data.find((r) => r.idempotency_key === leg1Key) || insertRes.data[1],
-  ];
-  const savedLeg0 = normalizeRow(ordered[0]);
-  const savedLeg1 = normalizeRow(ordered[1]);
-
-  await Promise.all([
-    logAction({ action: `cashier_${baseRow.type}`, category: 'cashier' }, {
-      venueId: baseRow.venue_id,
-      staffId: actorStaff.id,
-      targetId: savedLeg0.id,
-      targetType: 'commander_cash_transactions',
-      targetName: baseRow.player_name,
-      metadata: {
-        amount: legs[0].amount,
-        method: legs[0].method,
-        table_number: baseRow.table_number,
-        split_tender: true,
-        split_leg: 1,
-        split_total: totalRounded,
-        ...(linkedMemberId ? { member_id: linkedMemberId } : {}),
-      },
-      req,
-    }),
-    logAction({ action: `cashier_${baseRow.type}`, category: 'cashier' }, {
-      venueId: baseRow.venue_id,
-      staffId: actorStaff.id,
-      targetId: savedLeg1.id,
-      targetType: 'commander_cash_transactions',
-      targetName: baseRow.player_name,
-      metadata: {
-        amount: legs[1].amount,
-        method: legs[1].method,
-        table_number: baseRow.table_number,
-        split_tender: true,
-        split_leg: 2,
-        split_total: totalRounded,
-        ...(linkedMemberId ? { member_id: linkedMemberId } : {}),
-      },
-      req,
-    }),
-  ]);
-
-  const playerTotals = await computeSessionTotals();
-  const attrLeg0 = { ...savedLeg0, ...await readCashierStaffAttribution(supabase, savedLeg0, actorStaff) };
-  const attrLeg1 = { ...savedLeg1, ...await readCashierStaffAttribution(supabase, savedLeg1, actorStaff) };
-
-  return res.status(201).json({
-    success: true,
-    data: { ...attrLeg0, ...(redemption ? { comp_balance_after: redemption.newBalance } : {}) },
-    split_transactions: [attrLeg0, attrLeg1],
-    player_totals: playerTotals,
-  });
-}
+export { handleSplitTenderPost } from './cashierSplitTender';

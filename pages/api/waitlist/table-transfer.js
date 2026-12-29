@@ -25,6 +25,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { verifyTablePresenceToken } from '../../../src/lib/commander/physicalPresenceCrypto';
 import { emitServerVenuePulse } from '../../../src/lib/commander/venueRealtimePulse';
 import { resolveTablePresenceSecret } from '../tables/[id]/presence-token';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -201,6 +202,28 @@ export default async function handler(req, res) {
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Update Table Transfer Request' },
         });
+      }
+
+      if (nextStatus === 'completed') {
+        const destTable = updatePatch.target_table_number ?? updated?.target_table_number ?? existing.target_table_number ?? null;
+        const destSeat = body.target_seat_number !== undefined && body.target_seat_number !== null && body.target_seat_number !== ''
+          ? Number(body.target_seat_number)
+          : null;
+        if (existing.from_table_number && destTable) {
+          await rerouteOpenServiceRequestsOnSeatMove(supabase, {
+            venueId: existing.venue_id,
+            moves: [{
+              fromTableNumber: existing.from_table_number,
+              fromSeatNumber: existing.from_seat_number ?? null,
+              toTableNumber: destTable,
+              toSeatNumber: destSeat,
+              playerId: existing.player_id || null,
+              memberId: existing.member_id || null,
+              playerName: existing.player_name || null,
+            }],
+            reason: 'in_seat_table_transfer',
+          });
+        }
       }
 
       fireWaitlistPulse(existing.venue_id);

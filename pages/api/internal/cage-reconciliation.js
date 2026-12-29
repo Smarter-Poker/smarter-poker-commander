@@ -91,10 +91,11 @@ export default async function handler(req, res) {
 
   report = { ...report, ok: report.ok && ctr.ok && analytics.ok, errors: [...(report.errors || []), ...ctr.errors, ...analytics.errors] };
 
-  // Yesterday's void, refund and quick-void flags per venue, kept on the run
-  // record so the morning reader sees them with the reconciliation. They are
-  // for review and never decide the outcome; the reader never throws and keeps
-  // to its own time budget (LOG_BUDGET_MS) inside this route's 60 s.
+  // Yesterday's void, refund and quick-void flags per live venue (excluding
+  // poker_venues.is_sandbox = true such as Venue 3712 "Cashier Probe"), kept
+  // on the run record so the morning reader sees them with the reconciliation.
+  // They are for review and never decide the outcome; the reader never throws
+  // and keeps to its own time budget (LOG_BUDGET_MS) inside this route's 60 s.
   const cageExceptions = await cageExceptionFlagsForLog(db, { now: Date.now() });
   const summary = {
     ...report, cage_exceptions: cageExceptions, ctr_tracking: ctr, analytics_rollup: analytics,
@@ -116,7 +117,7 @@ export default async function handler(req, res) {
       ...summary,
     });
   }
-  console.log(`[cage-reconciliation] ok checked=${report.checked} cage_exception_flags=${cageExceptions.flags.length} ctrs=${ctr.ctrs_recorded} ctr_alerts=${ctr.alerts_logged} analytics_days=${analytics.days_stored} req=${requestId}`);
+  console.log(`[cage-reconciliation] ok checked=${report.checked} cage_exception_flags=${cageExceptions.flags.length} sandbox_excluded=${cageExceptions.sandbox_venues_excluded?.length || 0} ctrs=${ctr.ctrs_recorded} ctr_alerts=${ctr.alerts_logged} analytics_days=${analytics.days_stored} req=${requestId}`);
   await recordCronRun(db, { jobName: CRON_JOB_NAME, startedAt, ok: true, result: summary, tag: '[cage-reconciliation]' });
   return res.status(200).json(summary);
 }

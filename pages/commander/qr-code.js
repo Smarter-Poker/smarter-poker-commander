@@ -77,7 +77,7 @@ const QR_MODES = [
     headline: 'Scan For Live Games',
     subtitle: 'View Running Tables, Open Seats, And Tournament Clocks',
     icon: Monitor,
-    buildUrl: (vid) => (vid ? `https://smarter.poker/hub/commander/lobby/${encodeURIComponent(String(vid))}?ref=qr_${encodeURIComponent(String(vid))}` : ''),
+    buildUrl: (vid) => (vid ? `https://smarter.poker/hub/commander/venues/${encodeURIComponent(String(vid))}?ref=qr_${encodeURIComponent(String(vid))}` : ''),
     fileSuffix: 'lobby-qr',
   },
   {

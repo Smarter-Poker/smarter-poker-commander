@@ -49,8 +49,8 @@ describe('browser spec list', () => {
   it('is what the required browser shards run', () => {
     const ci = read('.github/workflows/ci.yml');
     const step = ci.slice(ci.indexOf('- name: Dashboard, room opening and waitlist browser checks'));
-    expect(step).toMatch(/mapfile -t SPECS < <\(sed [^\n]*scripts\/ci\/browser-specs\.txt\)/);
-    expect(step).toMatch(/npx playwright test "\$\{SPECS\[@\]\}" --project=chromium[^\n]*--shard=\$\{\{ matrix\.shard \}\}\//);
+    expect(step).toMatch(/mapfile -t SPECS < <\(node scripts\/ci\/playwright-shard-files\.mjs --shard="\$\{\{ matrix\.shard \}\}" --total=8\)/);
+    expect(step).toMatch(/npx playwright test "\$\{SPECS\[@\]\}" --project=chromium/);
     // No spec may come back onto the shared line.
     const runLine = step.split('\n').find((l) => l.includes('npx playwright test "${SPECS[@]}"'));
     expect(runLine).not.toMatch(/tests\/e2e\//);

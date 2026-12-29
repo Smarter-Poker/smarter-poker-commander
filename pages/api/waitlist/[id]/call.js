@@ -10,10 +10,16 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { denyUnlessAnyPermission, hasPermission, WAITLIST_FLOOR_KEYS } from '../../../../src/lib/commander/roleGuard';
 import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
 import { sendWebPushToPlayer } from '../../../../src/lib/commander/webPushSender';
+import { deliverSeatCallWebPushFirst } from '../../../../src/lib/commander/actionableSeatCall';
 import { recordSeatSms } from '../../../../src/lib/commander/waitlistCallDelivery';
 import { loadVenueSettings } from '../../../../src/lib/commander/venueSettings';
 import { readRoomGameCatalog, roomGameTitle } from '../../../../src/lib/commander/roomGameNames';
 import { planSeatCallNotifications } from '../../../../src/lib/commander/seatCallNotify';
+import { signSeatReadyPassToken, resolveReceiptPublicOrigin } from '../../../../src/lib/commander/receiptVerification';
+import {
+  dispatchWalletPassLiveNotifications,
+  loadWalletRegistrationsForPush,
+} from '../../../../src/lib/commander/walletLivePush';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -166,13 +172,17 @@ export default async function handler(req, res) {
       const nextCallCount = (entry.call_count || 0) + 1;
       const now = nextCallTimestamp(entry);
 
-      // Update entry status to called and increment call_count
+      // Update entry status to called, increment call_count, and clear stale push/failover timestamps on re-call
       const { data: updatedEntry, error: updateError } = await matchWaitlistVersion(getSupabase()
         .from('commander_waitlist')
         .update({
           status: 'called',
           call_count: nextCallCount,
-          last_called_at: now
+          last_called_at: now,
+          webpush_ack_at: null,
+          webpush_action: null,
+          sms_failover_due_at: null,
+          sms_failover_sent_at: null,
         })
         .eq('id', id).eq('venue_id', entry.venue_id), entry)
         .select()
@@ -210,30 +220,35 @@ export default async function handler(req, res) {
 // Both the desk and an interest launch notify only after their seat-call claim commits.
 export async function deliverClaimedSeatCall({ entry, updatedEntry, staff, req, notify_sms = true, notify_push = true,
   message = '', resolvedTableNumber, now, nextCallCount, isRecall = false, id }) {
-  // Lookup venue call timeout setting (non-blocking)
+  // Lookup venue call timeout + WebPush-first failover settings (non-blocking)
   let timeoutMinutes = 5;
+  let callVenueSettings = null;
   try {
     const { data: venueSettings, error: settingsErr } = await getSupabase()
       .from('commander_venue_settings')
-      .select('call_timeout_minutes')
+      .select('call_timeout_minutes,webpush_first_failover_seconds,desk_customization')
       .eq('venue_id', entry.venue_id)
       .maybeSingle();
     if (settingsErr) {
       console.warn('Waitlist call timeout lookup warning:', settingsErr?.message || settingsErr);
-    } else if (venueSettings?.call_timeout_minutes && Number(venueSettings.call_timeout_minutes) > 0) {
-      timeoutMinutes = Number(venueSettings.call_timeout_minutes);
+    } else {
+      callVenueSettings = venueSettings || null;
+      if (venueSettings?.call_timeout_minutes && Number(venueSettings.call_timeout_minutes) > 0) {
+        timeoutMinutes = Number(venueSettings.call_timeout_minutes);
+      }
     }
   } catch { /* fallback to default */ }
 
   timeoutMinutes = callWindowMinutes(updatedEntry, timeoutMinutes);
 
+  const venueName = entry.poker_venues?.name || 'The Venue';
   // Settings: SMS on/off, cooldown and template; push on/off (D-8).
   // entry is the row as it was BEFORE this call, so last_called_at is the
   // previous call and drives the cooldown.
   const plan = planSeatCallNotifications({
     settings: await loadVenueSettings(entry.venue_id, getSupabase()),
     entry,
-    venueName: entry.poker_venues?.name || 'The Venue',
+    venueName,
     timeoutMinutes,
     requestSms: notify_sms !== false,
     requestPush: notify_push !== false,
@@ -241,13 +256,60 @@ export async function deliverClaimedSeatCall({ entry, updatedEntry, staff, req, 
 
   // Send notifications (honoring table_number when calling from Open Cash Game or Desk)
   const notifications = [];
-  let smsStatus = entry.player_phone ? 'unknown' : 'no_phone';
   const tablePhrase = resolvedTableNumber !== null ? ` At Table ${resolvedTableNumber}` : '';
   // The room's own name for the game ("PLO 2/5/10"), as the desk and the board show it.
   const gameTitle = roomGameTitle(await readRoomGameCatalog(getSupabase(), entry.venue_id), entry.game_type, entry.stakes);
   const notificationMessage = message ||
-    `${isRecall ? 'Reminder: ' : ''}Your Seat Is Ready${tablePhrase} At ${entry.poker_venues?.name || 'The Venue'} For ${gameTitle}. Please Check In Within ${timeoutMinutes} Minutes.`;
-  const smsMessage = message || `${isRecall ? 'Reminder: ' : ''}${plan.smsBody}${tablePhrase ? ` (${tablePhrase.trim()})` : ''}`;
+    `${isRecall ? 'Reminder: ' : ''}Your Seat Is Ready${tablePhrase} At ${venueName} For ${gameTitle}. Please Check In Within ${timeoutMinutes} Minutes.`;
+
+  let selfToken = '';
+  try {
+    selfToken = signWaitlistSelfToken(entry.id);
+  } catch { /* non-fatal when signing secret unset in unit mocks */ }
+
+  let seatReadyPass = null;
+  try {
+    const srToken = signSeatReadyPassToken({
+      waitlistId: entry.id,
+      venueId: entry.venue_id,
+      tableNumber: Number(resolvedTableNumber || 0),
+      ttlSeconds: 900,
+    });
+    const origin = resolveReceiptPublicOrigin();
+    seatReadyPass = {
+      token: srToken,
+      url: `${origin}/commander/waitlist/status/${encodeURIComponent(String(entry.id))}?k=${encodeURIComponent(selfToken)}&seat_ready=${encodeURIComponent(srToken)}`,
+      expires_at: new Date(Date.now() + 900_000).toISOString(),
+    };
+  } catch { /* non-fatal when signing secret unset in unit mocks */ }
+
+  const smsPassSuffix = !message && seatReadyPass?.url ? ` Express Pass: ${seatReadyPass.url}` : '';
+  const smsMessage = message || `${isRecall ? 'Reminder: ' : ''}${plan.smsBody}${tablePhrase ? ` (${tablePhrase.trim()})` : ''}${smsPassSuffix}`;
+  const statusRelativeUrl = seatReadyPass?.token
+    ? `/commander/waitlist/status/${entry.id}?k=${encodeURIComponent(selfToken)}&seat_ready=${encodeURIComponent(seatReadyPass.token)}`
+    : `/commander/waitlist/status/${entry.id}${selfToken ? `?k=${encodeURIComponent(selfToken)}` : ''}`;
+
+  const deliveryOutcome = await deliverSeatCallWebPushFirst(getSupabase(), {
+    entry,
+    updatedEntry,
+    venueName,
+    gameLabel: gameTitle,
+    tableNumber: resolvedTableNumber,
+    timeoutMinutes,
+    isRecall,
+    statusUrl: statusRelativeUrl,
+    smsMessage,
+    smsEnabled: Boolean(plan.sendSms && entry.poker_venues?.auto_text_enabled !== false),
+    pushEnabled: Boolean(plan.sendPush),
+    forceSms: req?.body?.force_sms === true,
+    settingsRow: callVenueSettings,
+    sendWebPushFn: sendWebPushToPlayer,
+    sendSmsFn: (db, row, opts) => recordSeatSms(db, row, { ...opts, custom: Boolean(message) }),
+  });
+
+  const smsStatus = deliveryOutcome.smsStatus;
+  const webPushSent = deliveryOutcome.webPushResult?.sent || 0;
+  if (smsStatus === 'sent') notifications.push({ channel: 'sms' });
 
   if (entry.player_id || entry.player_phone) {
     const notificationData = {
@@ -267,11 +329,6 @@ export async function deliverClaimedSeatCall({ entry, updatedEntry, staff, req, 
       }
     };
 
-    smsStatus = await recordSeatSms(getSupabase(), updatedEntry, {
-      message: smsMessage, enabled: plan.sendSms && entry.poker_venues?.auto_text_enabled !== false, custom: Boolean(message)
-    });
-    if (smsStatus === 'sent') notifications.push({ channel: 'sms' });
-
     // Push notification via OneSignal
     if (plan.sendPush && entry.player_id) {
       const { data: pushNotification, error: pushError } = await getSupabase()
@@ -284,8 +341,6 @@ export async function deliverClaimedSeatCall({ entry, updatedEntry, staff, req, 
         .maybeSingle();
 
       if (!pushError && pushNotification) {
-
-
         const pushResult = await sendOneSignalPush(
           entry.player_id,
           isRecall ? 'Seat Reminder' : 'Seat Available',
@@ -338,31 +393,22 @@ export async function deliverClaimedSeatCall({ entry, updatedEntry, staff, req, 
     }
   }
 
-  // Native WebPush delivery (non-blocking — reaches walk-in SMS waitlist status subscribers too)
-  let webPushSent = 0;
-  if (plan.sendPush) {
+  if (entry.member_id || entry.player_id) {
     try {
-      const wpRes = await sendWebPushToPlayer(getSupabase(), {
+      const walletTarget = await loadWalletRegistrationsForPush(getSupabase(), {
         venueId: entry.venue_id,
+        memberId: entry.member_id || null,
         playerId: entry.player_id || null,
-        waitlistEntryId: entry.id,
-        payload: {
-          title: isRecall ? 'Seat Reminder' : 'Seat Available',
-          body: notificationMessage,
-          tag: `waitlist-call-${entry.id}`,
-          requireInteraction: true,
-          data: {
-            url: `/commander/waitlist/status/${entry.id}?k=${signWaitlistSelfToken(entry.id)}`,
-            type: 'seat_ready',
-            waitlist_id: entry.id,
-            venue_id: entry.venue_id,
-          },
-        },
       });
-      webPushSent = wpRes?.sent || 0;
-    } catch (wpErr) {
-      console.warn('[waitlist/[id]/call] webpush warning:', wpErr?.message || wpErr);
-    }
+      if (walletTarget?.member) {
+        await dispatchWalletPassLiveNotifications({
+          registrations: walletTarget.registrations,
+          member: walletTarget.member,
+          venueId: entry.venue_id,
+          reason: 'waitlist_seat_called',
+        });
+      }
+    } catch { /* non-blocking wallet pass push */ }
   }
 
   // Audit log
@@ -377,15 +423,32 @@ export async function deliverClaimedSeatCall({ entry, updatedEntry, staff, req, 
         called_at: now,
         call_count: nextCallCount,
         is_recall: isRecall,
+        delivery_mode: deliveryOutcome.mode,
         ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {})
       },
       req
     });
   } catch { /* audit non-blocking */ }
 
+  const enrichedEntry = updatedEntry
+    ? {
+        ...updatedEntry,
+        webpush_sent_at: deliveryOutcome.webPushSentAt ?? null,
+        webpush_ack_at: null,
+        webpush_action: null,
+        sms_failover_due_at: deliveryOutcome.smsFailoverDueAt ?? null,
+        sms_failover_sent_at: null,
+      }
+    : updatedEntry;
+
   return {
-      entry: updatedEntry,
+      entry: enrichedEntry,
       call_delivery: { sms_status: smsStatus },
+      delivery_mode: deliveryOutcome.mode,
+      webpush_sent_at: deliveryOutcome.webPushSentAt ?? null,
+      sms_failover_due_at: deliveryOutcome.smsFailoverDueAt ?? null,
+      ...(seatReadyPass ? { seat_ready_pass: seatReadyPass } : {}),
+      ...(deliveryOutcome.actionToken ? { action_token: deliveryOutcome.actionToken } : {}),
       is_recall: isRecall,
       call_count: nextCallCount,
       timeout_minutes: timeoutMinutes,

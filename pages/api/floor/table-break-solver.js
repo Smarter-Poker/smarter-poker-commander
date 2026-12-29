@@ -24,9 +24,8 @@ import {
   solveBigBlindFairTableBreak,
   solveTableBalanceMove,
 } from '../../../src/lib/commander/tableBreakSolver';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 
-const OPEN_SERVICE_STATUSES = new Set(['pending', 'acknowledged', 'preparing', 'in_progress']);
-const OPEN_KDS_STATUSES = new Set(['queued', 'preparing', 'dispatched']);
 const FLOOR_SOLVER_ROLES = [...new Set([...SUPERVISOR_ROLES, 'floor', 'dualrate', 'tournament_director'])];
 
 let _supabase = null;
@@ -39,74 +38,35 @@ function getSupabase() {
   return _supabase;
 }
 
-export async function rerouteServiceRequestsForSeatMoves(sb, { venueId, moves = [], nowIso = new Date().toISOString() } = {}) {
-  const rerouted = [];
+export async function rerouteServiceRequestsForSeatMoves(
+  sb,
+  { venueId, moves = [], reason = 'bb_fair_table_break' } = {}
+) {
   if (!sb || typeof sb.from !== 'function' || !Array.isArray(moves) || moves.length === 0) {
-    return rerouted;
+    return [];
   }
 
-  let openTickets = [];
-  try {
-    const { data, error } = await sb
-      .from('commander_service_requests')
-      .select('id, venue_id, player_id, status, kds_status, table_number, seat_number, rerouted_at, rerouted_from_table')
-      .eq('venue_id', venueId);
-    if (!error && Array.isArray(data)) {
-      openTickets = data.filter((t) => {
-        if (!t) return false;
-        const st = String(t.status || '').trim().toLowerCase();
-        const kds = String(t.kds_status || '').trim().toLowerCase();
-        return OPEN_SERVICE_STATUSES.has(st) || OPEN_KDS_STATUSES.has(kds);
-      });
-    }
-  } catch {
-    return rerouted;
+  const normalizedMoves = moves.map((move) => ({
+    fromTableNumber: move.from_table ?? move.fromTableNumber ?? null,
+    fromSeatNumber: move.from_seat ?? move.fromSeatNumber ?? null,
+    toTableNumber: move.to_table ?? move.toTableNumber ?? null,
+    toSeatNumber: move.to_seat ?? move.toSeatNumber ?? null,
+    playerId: move.player_id ?? move.playerId ?? null,
+    memberId: move.member_id ?? move.memberId ?? null,
+    playerName: move.player_name ?? move.playerName ?? null,
+  }));
+
+  const outcome = await rerouteOpenServiceRequestsOnSeatMove(sb, {
+    venueId,
+    moves: normalizedMoves,
+    reason,
+  });
+
+  if (!outcome?.ok || !Array.isArray(outcome.updatedIds) || outcome.updatedIds.length === 0) {
+    return [];
   }
 
-  for (const move of moves) {
-    const matchingTickets = openTickets.filter((ticket) => {
-      const sameChair = Number(ticket.table_number) === Number(move.from_table)
-        && (ticket.seat_number == null || Number(ticket.seat_number) === Number(move.from_seat));
-      const samePlayer = Boolean(
-        move.player_id
-        && ticket.player_id
-        && String(ticket.player_id) === String(move.player_id)
-      );
-      return sameChair || samePlayer;
-    });
-
-    for (const ticket of matchingTickets) {
-      if (
-        Number(ticket.table_number) === Number(move.to_table)
-        && Number(ticket.seat_number) === Number(move.to_seat)
-      ) {
-        continue;
-      }
-      const priorTable = ticket.rerouted_from_table ?? ticket.table_number ?? move.from_table;
-      const patch = {
-        table_number: Number(move.to_table),
-        seat_number: Number(move.to_seat),
-        rerouted_at: nowIso,
-        rerouted_from_table: Number(priorTable),
-      };
-      try {
-        const { data: updated, error: updErr } = await sb
-          .from('commander_service_requests')
-          .update(patch)
-          .eq('id', ticket.id)
-          .eq('venue_id', venueId)
-          .select('*')
-          .maybeSingle();
-        if (!updErr) {
-          rerouted.push(updated || { ...ticket, ...patch });
-        }
-      } catch (err) {
-        console.warn('[table-break-solver] service ticket reroute warning:', err?.message || err);
-      }
-    }
-  }
-
-  return rerouted;
+  return outcome.updatedIds.map((id) => ({ id }));
 }
 
 export default async function handler(req, res) {
@@ -361,7 +321,7 @@ export default async function handler(req, res) {
     const reroutedTickets = await rerouteServiceRequestsForSeatMoves(sb, {
       venueId,
       moves: plan.moves,
-      nowIso,
+      reason: mode === 'balance' ? 'bb_fair_table_balance' : 'bb_fair_table_break',
     });
 
     await recordStaffAction({

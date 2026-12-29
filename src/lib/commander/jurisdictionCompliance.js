@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Statutory Jurisdiction Compliance Locks & DA / City Inspector Zero-Rake Packet (#12)
  *
@@ -101,13 +102,15 @@ export async function loadVenueJurisdictionSettings(supabase, venueId) {
 /**
  * Pure statutory compliance validator for cash games, game types, and tournaments.
  *
- * @param {object} venueSettings `{ texas_compliance_mode?: boolean, charity_max_buyin?: number|null }`
- * @param {object} payload       incoming game / game-type / tournament payload
+ * @param {Record<string, any>} [venueSettings] `{ texas_compliance_mode?: boolean, charity_max_buyin?: number|null }`
+ * @param {Record<string, any>} [payload]       incoming game / game-type / tournament payload
  * @param {{ entityType?: 'cash_game'|'game_type'|'tournament' }} [opts]
  * @returns {{ allowed: true } | { allowed: false, status: 422, code: string, message: string, details: object }}
  */
 export function evaluateJurisdictionGameCompliance(venueSettings = {}, payload = {}, opts = {}) {
+  /** @type {Record<string, any>} */
   const settings = venueSettings && typeof venueSettings === 'object' ? venueSettings : {};
+  /** @type {Record<string, any>} */
   const body = payload && typeof payload === 'object' ? payload : {};
   const nested = body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings)
     ? body.settings
@@ -207,6 +210,8 @@ export function evaluateJurisdictionGameCompliance(venueSettings = {}, payload =
  *  - 0% pot rake across configured game types, active cash games, and cage ledger
  *  - 100% tournament buy-in prize-pool pass-through (zero house cut from prize pool)
  *  - Strictly separated membership dues & seat-rental/time-billing revenue vs player chip custody
+ *
+ * @param {Record<string, any>} [params]
  */
 export function buildStatutoryInspectorPacket({
   venue = {},
@@ -221,10 +226,14 @@ export function buildStatutoryInspectorPacket({
   generatedAt = new Date().toISOString(),
   signingSecret = null,
 } = {}) {
-  const venueId = venue?.id ?? settings?.venue_id ?? null;
-  const venueName = String(venue?.name || 'Club Commander Poker Room').trim();
-  const venueCity = venue?.city ? String(venue.city).trim() : null;
-  const venueState = venue?.state ? String(venue.state).trim() : 'TX';
+  /** @type {Record<string, any>} */
+  const safeVenue = venue && typeof venue === 'object' ? venue : {};
+  /** @type {Record<string, any>} */
+  const safeSettings = settings && typeof settings === 'object' ? settings : {};
+  const venueId = safeVenue.id ?? safeSettings.venue_id ?? null;
+  const venueName = String(safeVenue.name || 'Club Commander Poker Room').trim();
+  const venueCity = safeVenue.city ? String(safeVenue.city).trim() : null;
+  const venueState = safeVenue.state ? String(safeVenue.state).trim() : 'TX';
 
   const safeGameTypes = Array.isArray(gameTypes) ? gameTypes : [];
   const safeGames = Array.isArray(activeGames) ? activeGames : [];
@@ -332,8 +341,8 @@ export function buildStatutoryInspectorPacket({
   });
 
   const allTournamentsFullPassthrough = tournamentSummaries.every((t) => t.hundred_percent_passthrough);
-  const charityCap = settings?.charity_max_buyin != null && Number(settings.charity_max_buyin) > 0
-    ? Number(settings.charity_max_buyin)
+  const charityCap = safeSettings.charity_max_buyin != null && Number(safeSettings.charity_max_buyin) > 0
+    ? Number(safeSettings.charity_max_buyin)
     : null;
 
   const canonicalPayload = {
@@ -341,7 +350,7 @@ export function buildStatutoryInspectorPacket({
     venue_id: venueId,
     venue_name: venueName,
     state: venueState,
-    texas_compliance_mode: Boolean(settings?.texas_compliance_mode === true),
+    texas_compliance_mode: Boolean(safeSettings.texas_compliance_mode === true),
     charity_max_buyin: charityCap,
     period_start: startDate || null,
     period_end: endDate || null,
@@ -375,7 +384,7 @@ export function buildStatutoryInspectorPacket({
       name: venueName,
       city: venueCity,
       state: venueState,
-      texas_compliance_mode: Boolean(settings?.texas_compliance_mode === true),
+      texas_compliance_mode: Boolean(safeSettings.texas_compliance_mode === true),
       charity_max_buyin: charityCap,
     },
     period: {

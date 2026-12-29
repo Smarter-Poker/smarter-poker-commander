@@ -345,6 +345,7 @@ jobs:
           bash scripts/ci/test-rewards-phase4-together.sh
           bash scripts/ci/test-rewards-phase6-master.sh
           bash scripts/ci/test-comps-and-promotions.sh
+          bash scripts/ci/test-member-import-database.sh
           node scripts/ci/test-tournament-schedule.mjs
           node scripts/qualification/card-time-receipts.mjs
 
@@ -399,8 +400,10 @@ jobs:
           if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the Cobalt dashboard check"; exit 1; fi
           # The spec list lives in scripts/ci/browser-specs.txt, one per line, so parallel
           # pull requests add a line there instead of all editing this one line.
-          mapfile -t SPECS < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' scripts/ci/browser-specs.txt)
-          CHROME_PATH="$CHROME_PATH" npx playwright test "${SPECS[@]}" --project=chromium --reporter=line,html --shard=${{ matrix.shard }}/8
+          # Duration-weighted LPT sharding (Phase-5 P5-04) spreads heavy soak and
+          # enterprise specs evenly across all 8 shards instead of alphabetical clumping.
+          mapfile -t SPECS < <(node scripts/ci/playwright-shard-files.mjs --shard="${{ matrix.shard }}" --total=8)
+          CHROME_PATH="$CHROME_PATH" npx playwright test "${SPECS[@]}" --project=chromium --reporter=line,html
       # 2026-11-28: no staff page white-screens on a bad API answer. The same
       # `next start` build (started in this shard above) opens every
       # route in the header registry with every /api answer replaced by an

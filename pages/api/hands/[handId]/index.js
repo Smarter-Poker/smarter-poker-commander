@@ -9,6 +9,10 @@ import { verifyStaffSession, guardUser } from '../../../../src/lib/commander/aut
 import { hasRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import {
+  isRfidHandEmbargoCleared,
+  extractEmbargoClearedShowdownCards,
+} from '../../../../src/lib/commander/rfidHandEmbargo';
 
 let _supabase = null;
 function getSupabase() {
@@ -145,10 +149,100 @@ export function resolveShowdownVisibleSeats(hand) {
     }
   }
 
+  if (hand.player_cards && typeof hand.player_cards === 'object' && Array.isArray(hand.player_cards.seats)) {
+    for (const s of hand.player_cards.seats) {
+      if (!s || typeof s !== 'object') continue;
+      const seatNum = Number(s.seat ?? s.seat_number);
+      if (!Number.isInteger(seatNum) || seatNum <= 0) continue;
+      const st = String(s.status || '').trim().toLowerCase();
+      if (s.folded === true || s.mucked === true || st === 'folded' || st === 'mucked' || s.shown === false) {
+        foldedOrMucked.add(seatNum);
+      } else if (s.shown === true) {
+        explicitlyShown.add(seatNum);
+      }
+    }
+  }
+
   for (const s of foldedOrMucked) {
     explicitlyShown.delete(s);
   }
   return explicitlyShown;
+}
+
+/**
+ * Extract an `Array<string>` of hole cards for `seatNum` from either plain seat-keyed
+ * `{ "1": ["Ah", "Kh"] }` OR RFID `{ seats: [{ seat: 1, cards: ["Ah", "Kh"] }] }` envelopes.
+ * Always returns an `Array<string>` (never an object, null, or undefined).
+ */
+export function extractSeatCardsArray(playerCardsEnvelope, seatNum) {
+  if (
+    seatNum === null
+    || seatNum === undefined
+    || !playerCardsEnvelope
+    || typeof playerCardsEnvelope !== 'object'
+    || Array.isArray(playerCardsEnvelope)
+  ) {
+    return [];
+  }
+  const target = Number(seatNum);
+  if (!Number.isInteger(target) || target <= 0) return [];
+
+  if (Array.isArray(playerCardsEnvelope.seats)) {
+    const found = playerCardsEnvelope.seats.find(
+      (s) => Number(s?.seat ?? s?.seat_number) === target
+    );
+    const raw = Array.isArray(found?.cards)
+      ? found.cards
+      : Array.isArray(found?.hole_cards)
+        ? found.hole_cards
+        : [];
+    return raw.map((c) => String(c || '').trim()).filter(Boolean);
+  }
+
+  const direct = playerCardsEnvelope[target] ?? playerCardsEnvelope[String(target)];
+  if (Array.isArray(direct)) {
+    return direct.map((c) => String(c || '').trim()).filter(Boolean);
+  }
+  if (direct && typeof direct === 'object') {
+    const nested = Array.isArray(direct.cards)
+      ? direct.cards
+      : Array.isArray(direct.hole_cards)
+        ? direct.hole_cards
+        : [];
+    return nested.map((c) => String(c || '').trim()).filter(Boolean);
+  }
+  return [];
+}
+
+/**
+ * Normalize full supervisor seat-to-cards map across plain object and `{ seats: [...] }` envelopes.
+ */
+export function normalizeSupervisorSeatCards(playerCardsEnvelope) {
+  const out = {};
+  if (!playerCardsEnvelope || typeof playerCardsEnvelope !== 'object' || Array.isArray(playerCardsEnvelope)) {
+    return out;
+  }
+  if (Array.isArray(playerCardsEnvelope.seats)) {
+    for (const s of playerCardsEnvelope.seats) {
+      if (!s || typeof s !== 'object') continue;
+      const sn = Number(s.seat ?? s.seat_number);
+      if (!Number.isInteger(sn) || sn <= 0) continue;
+      const raw = Array.isArray(s.cards) ? s.cards : Array.isArray(s.hole_cards) ? s.hole_cards : [];
+      out[String(sn)] = raw.map((c) => String(c || '').trim()).filter(Boolean);
+    }
+    return out;
+  }
+  for (const [k, v] of Object.entries(playerCardsEnvelope)) {
+    const sn = Number(k);
+    if (!Number.isInteger(sn) || sn <= 0) continue;
+    if (Array.isArray(v)) {
+      out[String(sn)] = v.map((c) => String(c || '').trim()).filter(Boolean);
+    } else if (v && typeof v === 'object') {
+      const raw = Array.isArray(v.cards) ? v.cards : Array.isArray(v.hole_cards) ? v.hole_cards : [];
+      out[String(sn)] = raw.map((c) => String(c || '').trim()).filter(Boolean);
+    }
+  }
+  return out;
 }
 
 /**
@@ -165,9 +259,31 @@ export function scrubHandForPlayer(hand, callerSeats) {
 
   const scrubbedPlayerCards = {};
   if (hand.player_cards && typeof hand.player_cards === 'object' && !Array.isArray(hand.player_cards)) {
-    for (const [seatKey, cards] of Object.entries(hand.player_cards)) {
-      if (canSeeSeat(seatKey)) {
-        scrubbedPlayerCards[seatKey] = cards;
+    if (Array.isArray(hand.player_cards.seats)) {
+      const scrubbedSeats = [];
+      for (const s of hand.player_cards.seats) {
+        if (!s || typeof s !== 'object') continue;
+        const sn = Number(s.seat ?? s.seat_number);
+        if (!canSeeSeat(sn)) continue;
+        const rawCards = Array.isArray(s.cards)
+          ? s.cards
+          : Array.isArray(s.hole_cards)
+            ? s.hole_cards
+            : [];
+        const cleanCards = rawCards.map((c) => String(c || '').trim()).filter(Boolean);
+        scrubbedSeats.push({
+          seat: sn,
+          cards: cleanCards,
+          ...(s.shown !== undefined ? { shown: Boolean(s.shown) } : {}),
+        });
+        scrubbedPlayerCards[String(sn)] = cleanCards;
+      }
+      scrubbedPlayerCards.seats = scrubbedSeats;
+    } else {
+      for (const [seatKey, cards] of Object.entries(hand.player_cards)) {
+        if (canSeeSeat(seatKey)) {
+          scrubbedPlayerCards[seatKey] = cards;
+        }
       }
     }
   }
@@ -208,7 +324,13 @@ export async function resolveHandAccess(req, res, supabase, hand) {
       String(staff.venue_id) === String(venueId) &&
       hasRole(staff, SUPERVISOR_ROLES)
     ) {
-      return { authorized: true, isSupervisor: true, user: null, callerSeats: new Set() };
+      const staffIds = [staff.user_id, staff.linked_user_id, staff.id].filter(Boolean).map(String);
+      return {
+        authorized: true,
+        isSupervisor: true,
+        user: null,
+        callerSeats: resolveCallerSeatsInHand(hand, staffIds),
+      };
     }
   }
 
@@ -248,7 +370,24 @@ export async function resolveHandAccess(req, res, supabase, hand) {
         String(venueOwner.data.primary_contact_id || '') === String(user.id))
     );
     if (hasSupervisorStaff || isOwner) {
-      return { authorized: true, isSupervisor: true, user, callerSeats: new Set() };
+      const supIdentityIds = [String(user.id)];
+      const { data: supMembers, error: supMemErr } = await supabase
+        .from('commander_members')
+        .select('id')
+        .eq('venue_id', venueId)
+        .eq('user_id', String(user.id));
+      if (supMemErr) {
+        console.warn('[hands/[handId]] supervisor member lookup warning:', supMemErr.message || supMemErr);
+      }
+      for (const sm of supMembers || []) {
+        if (sm?.id) supIdentityIds.push(String(sm.id));
+      }
+      return {
+        authorized: true,
+        isSupervisor: true,
+        user,
+        callerSeats: resolveCallerSeatsInHand(hand, supIdentityIds),
+      };
     }
   }
 
@@ -328,6 +467,18 @@ export default async function handler(req, res) {
         });
       }
 
+      // P6-17: Block player access to RFID stream hands until broadcast delay embargo clears
+      const nowMs = Date.now();
+      if (!access.isSupervisor && !isRfidHandEmbargoCleared(hand, nowMs)) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'RFID_EMBARGO_ACTIVE',
+            message: 'RFID Stream Hand Is Under Broadcast Delay Embargo',
+          },
+        });
+      }
+
       const viewHand = access.isSupervisor
         ? hand
         : scrubHandForPlayer(hand, access.callerSeats);
@@ -351,12 +502,10 @@ export default async function handler(req, res) {
 
       const ownSeatList = Array.from(access.callerSeats);
       const playerSeat = ownSeatList.length > 0 ? ownSeatList[0] : null;
-      let playerCards = [];
-      if (access.isSupervisor) {
-        playerCards = viewHand.player_cards || {};
-      } else if (playerSeat != null && viewHand.player_cards && typeof viewHand.player_cards === 'object') {
-        playerCards = viewHand.player_cards[playerSeat] || viewHand.player_cards[String(playerSeat)] || [];
-      }
+      const playerCards = extractSeatCardsArray(viewHand.player_cards, playerSeat);
+      const supervisorSeatCards = access.isSupervisor
+        ? normalizeSupervisorSeatCards(viewHand.player_cards)
+        : null;
 
       // Determine winner info
       const winners = viewHand.winners || [];
@@ -366,6 +515,10 @@ export default async function handler(req, res) {
       const profit = null;
       const winningHand = winners[0]?.hand_name || null;
 
+      const showdownCards = hand.rfid_captured === true
+        ? extractEmbargoClearedShowdownCards(hand, nowMs)
+        : [];
+
       const formattedHand = {
         id: viewHand.id,
         hand_number: viewHand.hand_number,
@@ -373,7 +526,12 @@ export default async function handler(req, res) {
         venue_name: hand.commander_tables?.poker_venues?.name || 'Unknown Venue',
         player_seat: playerSeat,
         player_cards: playerCards,
-        shown_cards: viewHand.player_cards || {},
+        shown_cards: access.isSupervisor
+          ? { ...supervisorSeatCards, ...(viewHand.player_cards && typeof viewHand.player_cards === 'object' ? viewHand.player_cards : {}) }
+          : (viewHand.player_cards || {}),
+        ...(access.isSupervisor ? { supervisor_seat_cards: supervisorSeatCards } : {}),
+        showdown_cards: showdownCards,
+        has_showdown_cards: showdownCards.length > 0,
         board: viewHand.board || [],
         pot_size: viewHand.pot_size || 0,
         profit: profit,
@@ -382,6 +540,7 @@ export default async function handler(req, res) {
         actions_by_street: actionsByStreet,
         winners,
         rfid_captured: viewHand.rfid_captured,
+        embargo_cleared: true,
         created_at: viewHand.created_at
       };
 

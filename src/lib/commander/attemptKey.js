@@ -6,6 +6,10 @@
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * @param {{ headers?: Record<string, any>, body?: Record<string, any> } | null | undefined} req
+ * @returns {string | null}
+ */
 export function readAttemptKey(req) {
   const raw = req?.headers?.['x-idempotency-key'] ?? req?.body?.idempotency_key;
   const value = Array.isArray(raw) ? raw[0] : raw;

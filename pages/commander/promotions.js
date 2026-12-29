@@ -11,8 +11,9 @@ import { supabase } from '../../src/lib/supabase';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Gift, Plus, DollarSign, Trophy, Zap, Target, Loader2, X, BarChart3,
-  Tv, Download, ShieldCheck, Shuffle, Calendar, Award
+  Tv, Download, ShieldCheck, Shuffle, Calendar, Award, Video
 } from 'lucide-react';
+import { resolvePromoNvrBookmarkUrl } from '../../src/lib/commander/surveillanceBookmark';
 import { readDisplayHighHand } from '../../src/lib/commander/displayHighHand';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -121,8 +122,26 @@ import {
   isPromoActive, formatHandRankLabel, extractError, sanitizeDuplicatedPromoSettings,
 } from '../../src/components/commander/promotions/tabs/promotionsShared';
 import usePromoIdExpiredStop, { idOverridePayload } from '../../src/components/commander/promotions/usePromoIdExpiredStop';
+import usePromoW9TinGate, { w9GatePayload } from '../../src/lib/commander/usePromoW9TinGate';
 
-export { isPromoActive, formatHandRankLabel, sanitizeDuplicatedPromoSettings };
+export { isPromoActive, formatHandRankLabel, sanitizeDuplicatedPromoSettings, resolvePromoNvrBookmarkUrl };
+
+export function PromoNvrCameraBookmarkLink({ nvrCameraMap, record, testId = 'promo-nvr-camera-link' }) {
+  const clipUrl = resolvePromoNvrBookmarkUrl(nvrCameraMap, record);
+  if (!clipUrl) return null;
+  return (
+    <a
+      href={clipUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid={testId}
+      className="min-h-[44px] px-3 py-2 rounded-lg bg-[#102238] border border-[#0C55C0] hover:bg-[#1054AE]/25 text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5"
+    >
+      <Video className="w-3.5 h-3.5" aria-hidden="true" />
+      Open Camera (T-30s)
+    </a>
+  );
+}
 
 const PROMO_STEPS = [
   {
@@ -238,12 +257,14 @@ export default function PromotionsPage() {
   });
   const [jackpotBusy, setJackpotBusy] = useState(false);
   const [backupJackpotMap, setBackupJackpotMap] = useState({});
+  const [nvrCameraMap, setNvrCameraMap] = useState(null);
   const [showComplianceSettings, setShowComplianceSettings] = useState(false);
   const [lightboxPhoto, setLightboxPhoto] = useState(null);
   const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
   const [dualCustodyError, setDualCustodyError] = useState('');
   const [dualCustodyBusy, setDualCustodyBusy] = useState(false);
   const idStop = usePromoIdExpiredStop();
+  const w9Gate = usePromoW9TinGate();
   // A second tap before the busy state renders must not send a second drop.
   const dropInFlight = useRef(false);
 
@@ -530,6 +551,9 @@ export default function PromotionsPage() {
         const d = apiData(json);
         if (d.backup_jackpot_map && typeof d.backup_jackpot_map === 'object') {
           setBackupJackpotMap(d.backup_jackpot_map);
+        }
+        if (d.nvr_camera_map && typeof d.nvr_camera_map === 'object') {
+          setNvrCameraMap(d.nvr_camera_map);
         }
       }
     } catch {
@@ -822,7 +846,7 @@ export default function PromotionsPage() {
     }
   }
 
-  async function executeAwardAction(award, action, { idempotencyKey, approverPin, idOverride } = {}) {
+  async function executeAwardAction(award, action, { idempotencyKey, approverPin, idOverride, w9Resolution } = {}) {
     if (!selectedPromoForAwards) return;
     const key = idempotencyKey || makeIdempotencyKey();
     const awardWho = award.player_name || award.profiles?.display_name || 'Player';
@@ -832,7 +856,7 @@ export default function PromotionsPage() {
     try {
       const payload = { action };
       if (approverPin) payload.approver_pin = approverPin;
-      Object.assign(payload, idOverridePayload(idOverride));
+      Object.assign(payload, idOverridePayload(idOverride), w9GatePayload(w9Resolution));
       const res = await commanderFetch(`/api/commander/promotions/${selectedPromoForAwards.id}/awards/${award.id}`, {
         method: 'PUT',
         headers: {
@@ -842,14 +866,15 @@ export default function PromotionsPage() {
         body: JSON.stringify(payload),
       });
       const json = await readJson(res);
-      if (idStop.ask(json, { detail: `Pay $${Number(award.prize_value || 0).toLocaleString()} To ${awardWho}`, retry: (ov) => executeAwardAction(award, action, { idempotencyKey: key, approverPin, idOverride: ov }) })) return;
+      if (idStop.ask(json, { detail: `Pay $${Number(award.prize_value || 0).toLocaleString()} To ${awardWho}`, retry: (ov) => executeAwardAction(award, action, { idempotencyKey: key, approverPin, idOverride: ov, w9Resolution }) })) return;
+      if (w9Gate.ask(json, { detail: `Pay $${Number(award.prize_value || 0).toLocaleString()} To ${awardWho}`, recipientName: awardWho, retry: (w9) => executeAwardAction(award, action, { idempotencyKey: key, approverPin, idOverride, w9Resolution: w9 }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           title: 'Approve Promotion Award Payout',
           detail: `Pay $${Number(award.prize_value || 0).toLocaleString()} To ${awardWho}`,
           amount: Number(award.prize_value || 0),
           threshold: extractDualCustodyThreshold(json),
-          onApprove: (pin) => executeAwardAction(award, action, { idempotencyKey: key, approverPin: pin, idOverride }),
+          onApprove: (pin) => executeAwardAction(award, action, { idempotencyKey: key, approverPin: pin, idOverride, w9Resolution }),
         });
         return;
       }
@@ -857,6 +882,10 @@ export default function PromotionsPage() {
         const msg = extractError(json, `Award Update Failed (${res.status})`);
         if (approverPin) {
           setDualCustodyError(msg);
+          return;
+        }
+        if (w9Gate.active && w9Resolution) {
+          w9Gate.fail(msg);
           return;
         }
         if (idOverride) {
@@ -868,6 +897,7 @@ export default function PromotionsPage() {
       }
       setDualCustodyChallenge(null);
       idStop.close();
+      w9Gate.close();
       setDualCustodyError('');
       setToast({ type: 'success', text: json?.message || 'Award Updated' });
       await loadPromoAwards(selectedPromoForAwards.id);
@@ -1034,7 +1064,7 @@ export default function PromotionsPage() {
     }
   }
 
-  async function executeJackpotPayout({ idempotencyKey, approverPin, idOverride } = {}) {
+  async function executeJackpotPayout({ idempotencyKey, approverPin, idOverride, w9Resolution } = {}) {
     if (!payoutJackpot || jackpotBusy) return;
     const plan = jackpotPayoutPlan(payoutForm, payoutJackpot.current_amount);
     if (plan.error) {
@@ -1065,7 +1095,7 @@ export default function PromotionsPage() {
         photo_data_url: payoutForm.photo_data_url?.trim() || undefined,
       };
       if (approverPin) bodyPayload.approver_pin = approverPin;
-      Object.assign(bodyPayload, idOverridePayload(idOverride));
+      Object.assign(bodyPayload, idOverridePayload(idOverride), w9GatePayload(w9Resolution));
       const res = await commanderFetch('/api/commander/promotions', {
         method: 'POST',
         headers: {
@@ -1075,14 +1105,15 @@ export default function PromotionsPage() {
         body: JSON.stringify(bodyPayload),
       });
       const json = await readJson(res);
-      if (idStop.ask(json, { detail: `${payoutJackpot.name} - $${plan.total.toLocaleString()}`, retry: (ov) => executeJackpotPayout({ idempotencyKey: key, approverPin, idOverride: ov }) })) return;
+      if (idStop.ask(json, { detail: `${payoutJackpot.name} - $${plan.total.toLocaleString()}`, retry: (ov) => executeJackpotPayout({ idempotencyKey: key, approverPin, idOverride: ov, w9Resolution }) })) return;
+      if (w9Gate.ask(json, { detail: `${payoutJackpot.name} - $${plan.total.toLocaleString()}`, recipientName: json?.recipient_name || payoutForm.loser_name || payoutForm.winner_name || '', retry: (w9) => executeJackpotPayout({ idempotencyKey: key, approverPin, idOverride, w9Resolution: w9 }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           title: 'Approve Bad Beat Jackpot Payout',
           detail: `${payoutJackpot.name} - $${plan.total.toLocaleString()}`,
           amount: plan.total,
           threshold: extractDualCustodyThreshold(json),
-          onApprove: (pin) => executeJackpotPayout({ idempotencyKey: key, approverPin: pin, idOverride }),
+          onApprove: (pin) => executeJackpotPayout({ idempotencyKey: key, approverPin: pin, idOverride, w9Resolution }),
         });
         return;
       }
@@ -1090,6 +1121,10 @@ export default function PromotionsPage() {
         const msg = extractError(json, `Jackpot Payout Failed (${res.status})`);
         if (approverPin) {
           setDualCustodyError(msg);
+          return;
+        }
+        if (w9Gate.active && w9Resolution) {
+          w9Gate.fail(msg);
           return;
         }
         if (idOverride) {
@@ -1101,6 +1136,7 @@ export default function PromotionsPage() {
       }
       setDualCustodyChallenge(null);
       idStop.close();
+      w9Gate.close();
       setDualCustodyError('');
       jackpotResultToast(json, json?.message || 'Jackpot Paid Out And Reset!');
       busEmit.celebration('confetti');
@@ -1122,7 +1158,7 @@ export default function PromotionsPage() {
   }
 
   // ── Splash Pot Quick-Trigger (PR-P1-3) ──
-  async function executeSplashPot({ idempotencyKey, approverPin, idOverride } = {}) {
+  async function executeSplashPot({ idempotencyKey, approverPin, idOverride, w9Resolution } = {}) {
     if (!splashPromo) return;
     const amt = Number(splashForm.amount || splashPromo.prize_value || 0);
     if (!Number.isFinite(amt) || amt <= 0) {
@@ -1134,14 +1170,15 @@ export default function PromotionsPage() {
     if (approverPin) setDualCustodyBusy(true);
     setDualCustodyError('');
     try {
+      const splashPlayer = splashForm.player_name.trim() || `Table ${splashForm.table_number || 'Floor'} Splash`;
       const payload = {
-        player_name: splashForm.player_name.trim() || `Table ${splashForm.table_number || 'Floor'} Splash`,
+        player_name: splashPlayer,
         prize_value: amt,
         prize_description: `Splash Pot${splashForm.table_number ? ` - Table ${splashForm.table_number}` : ''}`,
         mark_paid: true,
       };
       if (approverPin) payload.approver_pin = approverPin;
-      Object.assign(payload, idOverridePayload(idOverride));
+      Object.assign(payload, idOverridePayload(idOverride), w9GatePayload(w9Resolution));
       const res = await commanderFetch(`/api/commander/promotions/${splashPromo.id}/awards`, {
         method: 'POST',
         headers: {
@@ -1151,14 +1188,15 @@ export default function PromotionsPage() {
         body: JSON.stringify(payload),
       });
       const json = await readJson(res);
-      if (idStop.ask(json, { detail: `$${amt.toLocaleString()} Splash Pot${splashForm.table_number ? ` At Table ${splashForm.table_number}` : ''}`, retry: (ov) => executeSplashPot({ idempotencyKey: key, approverPin, idOverride: ov }) })) return;
+      if (idStop.ask(json, { detail: `$${amt.toLocaleString()} Splash Pot${splashForm.table_number ? ` At Table ${splashForm.table_number}` : ''}`, retry: (ov) => executeSplashPot({ idempotencyKey: key, approverPin, idOverride: ov, w9Resolution }) })) return;
+      if (w9Gate.ask(json, { detail: `$${amt.toLocaleString()} Splash Pot${splashForm.table_number ? ` At Table ${splashForm.table_number}` : ''}`, recipientName: splashPlayer, retry: (w9) => executeSplashPot({ idempotencyKey: key, approverPin, idOverride, w9Resolution: w9 }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           title: 'Approve Splash Pot Payout',
           detail: `$${amt.toLocaleString()} Splash Pot${splashForm.table_number ? ` At Table ${splashForm.table_number}` : ''}`,
           amount: amt,
           threshold: extractDualCustodyThreshold(json),
-          onApprove: (pin) => executeSplashPot({ idempotencyKey: key, approverPin: pin, idOverride }),
+          onApprove: (pin) => executeSplashPot({ idempotencyKey: key, approverPin: pin, idOverride, w9Resolution }),
         });
         return;
       }
@@ -1166,6 +1204,10 @@ export default function PromotionsPage() {
         const msg = extractError(json, `Splash Pot Failed (${res.status})`);
         if (approverPin) {
           setDualCustodyError(msg);
+          return;
+        }
+        if (w9Gate.active && w9Resolution) {
+          w9Gate.fail(msg);
           return;
         }
         if (idOverride) {
@@ -1177,6 +1219,7 @@ export default function PromotionsPage() {
       }
       setDualCustodyChallenge(null);
       idStop.close();
+      w9Gate.close();
       setDualCustodyError('');
       // Best-effort TV announcement flash
       try {
@@ -1237,15 +1280,72 @@ export default function PromotionsPage() {
     }
   }
 
-  async function executePayHighHand(highHand, { idempotencyKey, approverPin, idOverride } = {}) {
+  async function executeDualVerifyHighHand(highHand, { approverPin } = {}) {
+    if (!highHand?.id) return;
+    setHighHandBusyId(highHand.id);
+    if (approverPin) setDualCustodyBusy(true);
+    setDualCustodyError('');
+    try {
+      const payload = {
+        prize_amount: Number(highHand.prize_amount || highHandPromo?.prize_value || 0),
+        table_number: highHand.table_number ?? null,
+      };
+      if (approverPin) payload.approver_pin = approverPin;
+      const res = await commanderFetch(`/api/commander/high-hands/${highHand.id}/verify-jackpot`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = await readJson(res);
+      if (isDualCustodyRequired(res, json)) {
+        setDualCustodyChallenge({
+          title: 'Dual-Verify High Hand & Celebrate On TVs',
+          detail: `${highHand.player_name || 'Player'}${highHand.table_number ? ` · Table ${highHand.table_number}` : ''}`,
+          amount: Number(highHand.prize_amount || highHandPromo?.prize_value || 0),
+          threshold: extractDualCustodyThreshold(json),
+          onApprove: (pin) => executeDualVerifyHighHand(highHand, { approverPin: pin }),
+        });
+        return;
+      }
+      if (!res.ok) {
+        const msg = extractError(json, `Dual-Verify Failed (${res.status})`);
+        if (approverPin) {
+          setDualCustodyError(msg);
+          return;
+        }
+        setToast({ type: 'error', text: msg });
+        return;
+      }
+      setDualCustodyChallenge(null);
+      setDualCustodyError('');
+      setToast({ type: 'success', text: 'Dual-Verified And Celebrating On Room TVs!' });
+      busEmit.celebration('confetti');
+      broadcastChange('displays');
+      broadcastChange('settings');
+      fetchHighHands();
+    } catch (err) {
+      setToast({ type: 'error', text: err?.message || 'Dual-Verify Failed' });
+    } finally {
+      setHighHandBusyId(null);
+      setDualCustodyBusy(false);
+    }
+  }
+
+  async function handleDualVerifyHighHand(highHand) {
+    if (!highHand?.id || highHandBusyId) return;
+    await executeDualVerifyHighHand(highHand);
+  }
+
+  async function executePayHighHand(highHand, { idempotencyKey, approverPin, idOverride, w9Resolution } = {}) {
     const key = idempotencyKey || makeIdempotencyKey();
+    const hhWho = highHand.player_name || highHand.profiles?.display_name || 'Player';
     setHighHandBusyId(highHand.id);
     if (approverPin) setDualCustodyBusy(true);
     setDualCustodyError('');
     try {
       const payload = { action: 'pay', promotion_id: highHandPromo?.id || null };
       if (approverPin) payload.approver_pin = approverPin;
-      Object.assign(payload, idOverridePayload(idOverride));
+      Object.assign(payload, idOverridePayload(idOverride), w9GatePayload(w9Resolution));
       const res = await commanderFetch(`/api/commander/high-hands/${highHand.id}`, {
         method: 'PUT',
         headers: {
@@ -1255,14 +1355,15 @@ export default function PromotionsPage() {
         body: JSON.stringify(payload),
       });
       const json = await readJson(res);
-      if (idStop.ask(json, { detail: `Pay ${highHand.player_name || 'Player'} ($${Number(highHand.prize_amount || 0).toLocaleString()})`, retry: (ov) => executePayHighHand(highHand, { idempotencyKey: key, approverPin, idOverride: ov }) })) return;
+      if (idStop.ask(json, { detail: `Pay ${hhWho} ($${Number(highHand.prize_amount || 0).toLocaleString()})`, retry: (ov) => executePayHighHand(highHand, { idempotencyKey: key, approverPin, idOverride: ov, w9Resolution }) })) return;
+      if (w9Gate.ask(json, { detail: `Pay ${hhWho} ($${Number(highHand.prize_amount || 0).toLocaleString()})`, recipientName: hhWho, retry: (w9) => executePayHighHand(highHand, { idempotencyKey: key, approverPin, idOverride, w9Resolution: w9 }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           title: 'Approve High Hand Payout',
-          detail: `Pay ${highHand.player_name || 'Player'} ($${Number(highHand.prize_amount || 0).toLocaleString()})`,
+          detail: `Pay ${hhWho} ($${Number(highHand.prize_amount || 0).toLocaleString()})`,
           amount: Number(highHand.prize_amount || 0),
           threshold: extractDualCustodyThreshold(json),
-          onApprove: (pin) => executePayHighHand(highHand, { idempotencyKey: key, approverPin: pin, idOverride }),
+          onApprove: (pin) => executePayHighHand(highHand, { idempotencyKey: key, approverPin: pin, idOverride, w9Resolution }),
         });
         return;
       }
@@ -1270,6 +1371,10 @@ export default function PromotionsPage() {
         const msg = extractError(json, `Payout Failed (${res.status})`);
         if (approverPin) {
           setDualCustodyError(msg);
+          return;
+        }
+        if (w9Gate.active && w9Resolution) {
+          w9Gate.fail(msg);
           return;
         }
         if (idOverride) {
@@ -1281,6 +1386,7 @@ export default function PromotionsPage() {
       }
       setDualCustodyChallenge(null);
       idStop.close();
+      w9Gate.close();
       setDualCustodyError('');
       setToast({ type: 'success', text: 'High Hand Marked Paid!' });
       fetchHighHands();
@@ -1517,10 +1623,13 @@ export default function PromotionsPage() {
     canPayHighHand, canPayPromotions, canPayoutJackpot, canRecordAward, canVerifyHighHand, canVoidAward,
     clearSelection, currentHighHand, deletePromoCode, dragOverId, draggedId, dropInputs, fetchHighHands,
     fetchJackpots, filter, filteredPromos, handleAddJackpotDrop, handleCloseJackpot, handleCreateJackpot,
-    handleDelete, handleDragEnd, handleDuplicate, handleEdit, handleMoveOrder, handlePayHighHand,
+    handleDelete, handleDragEnd, handleDualVerifyHighHand, handleDuplicate, handleEdit, handleMoveOrder, handlePayHighHand,
     handleToggle, handleVerifyHighHand, handleViewAwards, highHandBusyId, highHandPromo, highHands,
-    highHandsError, jackpotBusy, jackpots, jackpotsError, loading, newJackpotForm,
+    highHandsError, jackpotBusy, jackpots, jackpotsError, loading, newJackpotForm, nvrCameraMap,
     onPreviewPhoto: setLightboxPhoto, openComplianceSettings: () => setShowComplianceSettings(true),
+    renderPromoCameraLink: (record, testId) => (
+      <PromoNvrCameraBookmarkLink nvrCameraMap={nvrCameraMap} record={record} testId={testId} />
+    ),
     openEditPromoCode, promoCodes, promoCodesLoading, searchQuery, seedPremadePromos, seedingPromos,
     selectAll, selectedIds, selectedVisibleIds, setDragOverId, setDraggedId, setDropInputs,
     setFilter, setNewJackpotForm, setPayoutJackpot, setSearchQuery, setShowCreateJackpot, setShowCreateModal,
@@ -1862,11 +1971,16 @@ export default function PromotionsPage() {
           onCreateAward={handleCreateAward}
           onAwardAction={handleAwardAction}
           onPreviewPhoto={setLightboxPhoto}
+          nvrCameraMap={nvrCameraMap}
+          renderPromoCameraLink={(record, testId) => (
+            <PromoNvrCameraBookmarkLink nvrCameraMap={nvrCameraMap} record={record} testId={testId} />
+          )}
         />
       )}
 
       {/* Dual-Custody Second Staff PIN Modal (Lazy-Loaded) */}
       {idStop.modal}
+      {w9Gate.modal}
       {dualCustodyChallenge && (
         <PromoDualCustodyModal
           open={Boolean(dualCustodyChallenge)}

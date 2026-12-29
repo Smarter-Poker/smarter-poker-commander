@@ -59,6 +59,7 @@ export default function SignedScanReconciliationPanel({ venueId }) {
 
   const handleDownloadCsv = async () => {
     if (!report) return;
+    setError('');
     const qs = new URLSearchParams({
       from: report.shift_from,
       to: report.shift_to,
@@ -67,7 +68,14 @@ export default function SignedScanReconciliationPanel({ venueId }) {
     });
     try {
       const res = await commanderFetch(`/api/commander/reports/scan-reconciliation?${qs.toString()}`);
-      if (!res.ok) return;
+      if (!res.ok) {
+        const json = await res.json().catch(() => null);
+        const msg = typeof json?.error === 'string'
+          ? json.error
+          : (json?.error?.message || 'Could Not Download Signed Scan Reconciliation CSV');
+        setError(msg);
+        return;
+      }
       const csv = await res.text();
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
@@ -78,7 +86,9 @@ export default function SignedScanReconciliationPanel({ venueId }) {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch { /* ignore */ }
+    } catch {
+      setError('Network Error Downloading Signed Scan Reconciliation CSV');
+    }
   };
 
   const handlePrintPdf = () => {
@@ -89,7 +99,7 @@ export default function SignedScanReconciliationPanel({ venueId }) {
       sections: [
         {
           title: 'Cryptographic Witness',
-          columns: ['Field', 'Value'],
+          headers: ['Field', 'Value'],
           rows: [
             ['Signed By', `${report.signed_by?.name || 'Staff'} (${report.signed_by?.role || 'staff'})`],
             ['Key ID (Kid)', report.witness?.kid || 'k1'],
@@ -99,12 +109,12 @@ export default function SignedScanReconciliationPanel({ venueId }) {
         },
         {
           title: 'Scan Category Totals',
-          columns: ['Category', 'Count'],
+          headers: ['Category', 'Count'],
           rows: (report.categories || []).map((c) => [c.label, String(c.count)]),
         },
         {
           title: 'Active Stations',
-          columns: ['Station', 'Scans'],
+          headers: ['Station', 'Scans'],
           rows: (report.stations || []).map((s) => [s.station, `${s.count} Scans`]),
         },
       ],

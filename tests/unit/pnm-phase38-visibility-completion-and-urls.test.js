@@ -44,10 +44,10 @@ describe('Phase 38: publicEmbedUrls canonical link & QR builders', () => {
     );
 
     expect(buildPnmCalendarFeedUrl(1828)).toBe(
-      'https://smarter.poker/api/poker/calendar-feed?venue_id=1828'
+      'https://smarter.poker/api/commander/public/calendar-feed?venue_id=1828'
     );
     expect(buildPnmCalendarFeedUrl(1828, { webcal: true })).toBe(
-      'webcal://smarter.poker/api/poker/calendar-feed?venue_id=1828'
+      'webcal://smarter.poker/api/commander/public/calendar-feed?venue_id=1828'
     );
   });
 

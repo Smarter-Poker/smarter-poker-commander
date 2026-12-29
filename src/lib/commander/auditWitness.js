@@ -1,5 +1,6 @@
+// @ts-check
 /**
- * Audit Retention Policy, Lawful-Erasure Tombstones & Daily Chain Witness (Round 4 — Item #9)
+ * Audit Retention Policy, Lawful-Erasure Tombstones & Daily Chain Witness (Round 4 - Item #9)
  *
  * Zero external services, zero hardcoded secrets:
  *  - Defines explicit AUDIT_RETENTION_POLICY (7-year retention, append-only DB
@@ -31,6 +32,8 @@ export const AUDIT_RETENTION_POLICY = Object.freeze({
 /**
  * Resolve the server HMAC signing secret from environment variables.
  * Never falls back to a hardcoded string or public key.
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string | null}
  */
 export function resolveWitnessSigningSecret(env = process.env) {
   const dedicated = typeof env?.COMMANDER_PIN_SESSION_SECRET === 'string'
@@ -45,7 +48,8 @@ export function resolveWitnessSigningSecret(env = process.env) {
 
 /**
  * True when an audit row is a lawful-erasure tombstone record.
- * @param {any} row
+ * @param {Record<string, any> | null | undefined} row
+ * @returns {boolean}
  */
 export function isLawfulErasureTombstone(row) {
   if (!row || typeof row !== 'object') return false;
@@ -96,7 +100,7 @@ export function summarizeErasureTombstones(auditRows = []) {
 function canonicalize(value) {
   if (value === null || value === undefined) return value;
   if (value instanceof Date) return value.toISOString();
-  if (Array.isArray(value)) return value.map((/** @type {any} */ v) => (v === undefined ? null : canonicalize(v)));
+  if (Array.isArray(value)) return value.map((v) => (v === undefined ? null : canonicalize(v)));
   if (typeof value === 'object') {
     /** @type {Record<string, any>} */
     const out = {};
@@ -109,12 +113,17 @@ function canonicalize(value) {
   return value;
 }
 
-/** @param {unknown} str */
+/**
+ * @param {unknown} str
+ * @returns {string}
+ */
 function sha256Hex(str) {
   return createHash('sha256').update(String(str), 'utf8').digest('hex');
 }
 
-/** @param {any} anchor */
+/**
+ * @param {Record<string, any> | null | undefined} anchor
+ */
 function canonicalAnchor(anchor) {
   return {
     id: anchor?.id ?? null,
@@ -130,7 +139,8 @@ function canonicalAnchor(anchor) {
 
 /**
  * Deterministic binary SHA-256 Merkle tree root over an ordered array of hex leaf hashes.
- * @param {string[]} [leafHashes]
+ * @param {Array<unknown>} [leafHashes]
+ * @returns {string}
  */
 export function computeMerkleRoot(leafHashes = []) {
   const leaves = Array.isArray(leafHashes) ? leafHashes.map(String) : [];
@@ -202,11 +212,12 @@ export function computeAnchorChainDigest(venueId, anchors = []) {
 /**
  * Build a cryptographically signed daily audit chain witness receipt.
  * Fails closed (throws WITNESS_SECRET_REQUIRED) when `signingSecret` is missing.
+ *
  * @param {{
  *   venueId?: number | string | null,
  *   anchors?: Array<Record<string, any>>,
  *   signingSecret?: string | null,
- *   generatedAt?: string | null
+ *   generatedAt?: string | null,
  * }} [params]
  */
 export function buildAuditChainWitness({
@@ -257,7 +268,7 @@ export function buildAuditChainWitness({
  * Verify a signed audit chain witness receipt against `signingSecret`.
  * Detects any tampering with anchors, digests, metadata, retention policy,
  * or HMAC signature using constant-time comparison.
- * @param {any} witness
+ * @param {Record<string, any> | null | undefined} witness
  * @param {string | null | undefined} signingSecret
  */
 export function verifyAuditChainWitness(witness, signingSecret) {
@@ -287,6 +298,7 @@ export function verifyAuditChainWitness(witness, signingSecret) {
     return { valid: false, reason: 'Anchor Count Mismatch' };
   }
 
+  /** @type {Record<string, any>} */
   const core = { ...witness };
   delete core.payload_sha256;
   delete core.signature_algorithm;
@@ -324,8 +336,8 @@ export function verifyAuditChainWitness(witness, signingSecret) {
  * Page through all daily anchors in `commander_audit_chain_anchors` for a venue
  * (never exceeding PostgREST's 1,000-row single-read cap).
  * @param {any} supabase
- * @param {number | string | null | undefined} venueId
- * @param {{ startDate?: string | null, endDate?: string | null, maxRows?: number }} [opts]
+ * @param {number | string} venueId
+ * @param {{ startDate?: string | null, endDate?: string | null, maxRows?: number }} [options]
  */
 export async function readVenueAuditAnchors(supabase, venueId, { startDate = null, endDate = null, maxRows = 5000 } = {}) {
   const numericVenueId = Number(venueId);

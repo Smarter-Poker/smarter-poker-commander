@@ -3,8 +3,8 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-28",
-  "tableCount": 208,
-  "rpcCount": 176,
+  "tableCount": 219,
+  "rpcCount": 178,
   "tables": {
     "club_arena_audit_logs": {
       "action_type": "string",
@@ -289,6 +289,34 @@
       "location_type": "string",
       "notes": "string | null",
       "venue_id": "number"
+    },
+    "commander_chip_runner_tickets": {
+      "id": "string",
+      "venue_id": "number",
+      "table_number": "number",
+      "seat_number": "number | null",
+      "member_id": "string | null",
+      "player_name": "string",
+      "amount_dollars": "number",
+      "currency": "string",
+      "status": "string",
+      "requested_by": "string | null",
+      "requested_at": "string",
+      "runner_staff_id": "string | null",
+      "runner_name": "string | null",
+      "picked_up_at": "string | null",
+      "cage_staff_id": "string | null",
+      "cage_filled_at": "string | null",
+      "cash_transaction_id": "string | null",
+      "delivered_confirmed_by": "string | null",
+      "delivered_at": "string | null",
+      "cancelled_by": "string | null",
+      "cancelled_at": "string | null",
+      "cancel_reason": "string | null",
+      "idempotency_key": "string | null",
+      "notes": "string | null",
+      "created_at": "string",
+      "updated_at": "string"
     },
     "commander_clock_presets": {
       "created_at": "string | null",
@@ -888,6 +916,35 @@
       "venue_id": "number | null",
       "winner_recap_payload": "Json | null"
     },
+    "commander_front_money_accounts": {
+      "id": "string",
+      "venue_id": "number",
+      "member_id": "string",
+      "balance_usd": "number",
+      "status": "string",
+      "notes": "string | null",
+      "created_at": "string",
+      "updated_at": "string"
+    },
+    "commander_front_money_ledger": {
+      "id": "string",
+      "account_id": "string",
+      "venue_id": "number",
+      "member_id": "string",
+      "entry_type": "string",
+      "source_currency": "string",
+      "source_amount": "number",
+      "fx_rate_to_usd": "number",
+      "usd_amount": "number",
+      "balance_after_usd": "number",
+      "reference_number": "string | null",
+      "counts_toward_title31": "boolean",
+      "processed_by": "string | null",
+      "approved_by": "string | null",
+      "idempotency_key": "string | null",
+      "notes": "string | null",
+      "created_at": "string"
+    },
     "commander_game_interest_commitments": {
       "created_at": "string",
       "id": "string",
@@ -917,6 +974,20 @@
       "title": "string | null",
       "updated_at": "string",
       "venue_id": "number"
+    },
+    "commander_game_start_alerts": {
+      "id": "string",
+      "user_id": "string",
+      "venue_id": "number",
+      "alert_kind": "string",
+      "game_type": "string | null",
+      "stakes": "string | null",
+      "min_players": "number",
+      "friend_user_id": "string | null",
+      "is_active": "boolean",
+      "last_triggered_at": "string | null",
+      "created_at": "string",
+      "updated_at": "string"
     },
     "commander_game_types": {
       "color": "string | null",
@@ -985,6 +1056,24 @@
       "venue_id": "number | null",
       "winners": "Json | null"
     },
+    "commander_hardware_telemetry": {
+      "id": "string",
+      "venue_id": "number",
+      "device_key": "string",
+      "device_type": "string",
+      "label": "string",
+      "battery_pct": "number | null",
+      "is_charging": "boolean | null",
+      "printer_status": "string | null",
+      "scanner_connected": "boolean | null",
+      "app_version": "string | null",
+      "last_seen_at": "string",
+      "alert_active": "boolean",
+      "alert_reason": "string | null",
+      "metadata": "Json",
+      "created_at": "string",
+      "updated_at": "string"
+    },
     "commander_high_hands": {
       "board_cards": "string[] | null",
       "cards": "string[] | null",
@@ -1010,6 +1099,16 @@
       "nvr_bookmark_url": "string | null",
       "tv_celebration_until": "string | null",
       "w2g_drafts": "Json"
+    },
+    "commander_home_audit_log": {
+      "action": "string",
+      "actor_id": "string | null",
+      "created_at": "string",
+      "group_id": "string | null",
+      "id": "string",
+      "metadata": "Json | null",
+      "target_id": "string | null",
+      "target_type": "string"
     },
     "commander_home_game_reviews": {
       "created_at": "string",
@@ -1841,6 +1940,21 @@
       "utm_source": "string | null",
       "venue_name": "string"
     },
+    "commander_partner_webhooks": {
+      "id": "string",
+      "venue_id": "number",
+      "name": "string",
+      "endpoint_url": "string",
+      "signing_secret_encrypted": "string",
+      "subscribed_events": "string[]",
+      "is_active": "boolean",
+      "consecutive_failures": "number",
+      "last_success_at": "string | null",
+      "last_failure_at": "string | null",
+      "created_by": "string | null",
+      "created_at": "string",
+      "updated_at": "string"
+    },
     "commander_physical_safe_lockers": {
       "assigned_at": "string | null",
       "authorized_deputy_name": "string | null",
@@ -2331,6 +2445,28 @@
       "session_id": "string",
       "venue_id": "number"
     },
+    "commander_shift_blind_counts": {
+      "attestation_hash": "string",
+      "blind_cash_cents": "number",
+      "blind_chips_cents": "number",
+      "blind_total_cents": "number",
+      "business_date": "string",
+      "chip_rack_breakdown": "Json",
+      "created_at": "string",
+      "drawer_id": "string | null",
+      "expected_total_cents": "number",
+      "id": "string",
+      "incoming_staff_id": "string",
+      "incoming_staff_name": "string | null",
+      "manager_override_name": "string | null",
+      "manager_override_staff_id": "string | null",
+      "notes": "string | null",
+      "outgoing_staff_id": "string",
+      "outgoing_staff_name": "string | null",
+      "status": "string",
+      "variance_cents": "number",
+      "venue_id": "number"
+    },
     "commander_shift_handoffs": {
       "acknowledged_at": "string | null",
       "active_players_count": "number | null",
@@ -2747,6 +2883,22 @@
       "purchased_by": "string | null",
       "venue_id": "number | null"
     },
+    "commander_toke_drop_seals": {
+      "business_date": "string",
+      "counted_amount_dollars": "number",
+      "counted_by": "string",
+      "created_at": "string",
+      "denomination_breakdown": "Json",
+      "id": "string",
+      "notes": "string | null",
+      "removed_seal_number": "string",
+      "replacement_seal_number": "string",
+      "status": "string",
+      "table_number": "number | null",
+      "updated_at": "string",
+      "venue_id": "number",
+      "verified_by": "string"
+    },
     "commander_tournament_chip_history": {
       "chips": "number",
       "entry_id": "string",
@@ -2768,6 +2920,21 @@
       "payout_vector": "Json",
       "player_consents": "Json",
       "status": "string",
+      "tournament_id": "string",
+      "venue_id": "number"
+    },
+    "commander_tournament_dead_stacks": {
+      "blinded_off_chips": "number",
+      "created_at": "string",
+      "entry_id": "string | null",
+      "id": "string",
+      "notes": "string | null",
+      "player_name": "string",
+      "reason": "string",
+      "recorded_by": "string",
+      "remaining_chips_after": "number",
+      "seat_number": "number | null",
+      "table_number": "number | null",
       "tournament_id": "string",
       "venue_id": "number"
     },
@@ -2814,6 +2981,24 @@
       "unbag_verified_at": "string | null",
       "unbag_verified_by": "string | null"
     },
+    "commander_tournament_express_reservations": {
+      "buyin_cents": "number",
+      "created_at": "string",
+      "entry_type": "string",
+      "expires_at": "string",
+      "express_qr_hmac": "string",
+      "fee_cents": "number",
+      "id": "string",
+      "member_id": "string | null",
+      "player_name": "string",
+      "redeemed_at": "string | null",
+      "redeemed_by_staff_id": "string | null",
+      "status": "string",
+      "tournament_entry_id": "string | null",
+      "tournament_id": "string",
+      "user_id": "string | null",
+      "venue_id": "number"
+    },
     "commander_tournament_leaderboards": {
       "created_at": "string | null",
       "id": "string",
@@ -2852,6 +3037,22 @@
       "rebuy_count": "number | null",
       "tournament_id": "string",
       "updated_at": "string | null"
+    },
+    "commander_tournament_series": {
+      "id": "string",
+      "venue_id": "number",
+      "slug": "string",
+      "name": "string",
+      "description": "string | null",
+      "start_date": "string",
+      "end_date": "string",
+      "total_guaranteed_dollars": "number | null",
+      "banner_url": "string | null",
+      "is_published": "boolean",
+      "tournament_ids": "string[]",
+      "metadata": "Json",
+      "created_at": "string",
+      "updated_at": "string"
     },
     "commander_tournament_staking_splits": {
       "backer_member_id": "string | null",
@@ -2964,6 +3165,25 @@
       "updated_at": "string | null",
       "variant": "string | null",
       "venue_id": "number | null"
+    },
+    "commander_unclaimed_prize_escrow": {
+      "id": "string",
+      "venue_id": "number",
+      "tournament_id": "string",
+      "entry_id": "string | null",
+      "member_id": "string | null",
+      "player_name": "string",
+      "finish_position": "number | null",
+      "amount_dollars": "number",
+      "status": "string",
+      "escrowed_by": "string | null",
+      "escrowed_at": "string",
+      "claimed_by": "string | null",
+      "claimed_at": "string | null",
+      "payout_transaction_id": "string | null",
+      "notes": "string | null",
+      "created_at": "string",
+      "updated_at": "string"
     },
     "commander_venue_followers": {
       "followed_at": "string | null",
@@ -3291,6 +3511,21 @@
       "lease_expires_at": "string",
       "provider": "string",
       "status": "string",
+      "created_at": "string"
+    },
+    "commander_webhook_deliveries": {
+      "id": "string",
+      "webhook_id": "string",
+      "venue_id": "number",
+      "event_type": "string",
+      "event_id": "string",
+      "payload": "Json",
+      "status": "string",
+      "attempt_count": "number",
+      "http_status": "number | null",
+      "last_error": "string | null",
+      "next_retry_at": "string | null",
+      "delivered_at": "string | null",
       "created_at": "string"
     },
     "cron_execution_log": {
@@ -3953,56 +4188,6 @@
       "tier": "string | null",
       "updated_at": "string | null",
       "user_id": "string | null"
-    },
-    "commander_home_audit_log": {
-      "action": "string",
-      "actor_id": "string | null",
-      "created_at": "string",
-      "group_id": "string | null",
-      "id": "string",
-      "metadata": "Json | null",
-      "target_id": "string | null",
-      "target_type": "string"
-    },
-    "commander_shift_blind_counts": {
-      "attestation_hash": "string",
-      "blind_cash_cents": "number",
-      "blind_chips_cents": "number",
-      "blind_total_cents": "number",
-      "business_date": "string",
-      "chip_rack_breakdown": "Json",
-      "created_at": "string",
-      "drawer_id": "string | null",
-      "expected_total_cents": "number",
-      "id": "string",
-      "incoming_staff_id": "string",
-      "incoming_staff_name": "string | null",
-      "manager_override_name": "string | null",
-      "manager_override_staff_id": "string | null",
-      "notes": "string | null",
-      "outgoing_staff_id": "string",
-      "outgoing_staff_name": "string | null",
-      "status": "string",
-      "variance_cents": "number",
-      "venue_id": "number"
-    },
-    "commander_tournament_express_reservations": {
-      "buyin_cents": "number",
-      "created_at": "string",
-      "entry_type": "string",
-      "expires_at": "string",
-      "express_qr_hmac": "string",
-      "fee_cents": "number",
-      "id": "string",
-      "member_id": "string | null",
-      "player_name": "string",
-      "redeemed_at": "string | null",
-      "redeemed_by_staff_id": "string | null",
-      "status": "string",
-      "tournament_entry_id": "string | null",
-      "tournament_id": "string",
-      "user_id": "string | null",
-      "venue_id": "number"
     }
   },
   "rpcs": {
@@ -5466,6 +5651,15 @@
         "p_stakes"
       ]
     },
+    "hg_apply_group_patch": {
+      "params": [
+        "p_group",
+        "p_owner",
+        "p_expected_updated_at",
+        "p_actor",
+        "p_updates"
+      ]
+    },
     "hg_note_address_view": {
       "params": [
         "p_game",
@@ -5473,6 +5667,12 @@
         "p_source"
       ],
       "sourceMigration": "20261218041100_home_game_round3.sql"
+    },
+    "hg_set_group_active": {
+      "params": [
+        "p_group",
+        "p_active"
+      ]
     },
     "increment_home_game_stats": {
       "params": [

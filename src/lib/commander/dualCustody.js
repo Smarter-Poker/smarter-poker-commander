@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Dual custody for cage money, in one place (2026-12-10, lane CMD-C).
  *
@@ -21,9 +22,15 @@ export const DEFAULT_DUAL_CUSTODY_THRESHOLD = 500;
 const PIN_FORMAT_RE = /^\d{4,6}$/;
 const SOLO_OWNER_ROSTER_ROLES = ['owner', 'manager'];
 
+/**
+ * @param {any} staff
+ * @returns {{ ids: Array<string>, users: Array<string> }}
+ */
 function extractIdentityTokens(staff) {
   if (!staff || typeof staff !== 'object') return { ids: [], users: [] };
+  /** @type {Array<string>} */
   const ids = [];
+  /** @type {Array<string>} */
   const users = [];
   if (staff.id !== undefined && staff.id !== null && String(staff.id).trim() !== '') {
     const rawId = String(staff.id).trim().toLowerCase();
@@ -43,6 +50,9 @@ function extractIdentityTokens(staff) {
 /**
  * True when two staff descriptors represent the same human operator (matching
  * staff row id OR linked Smarter.Poker user_id).
+ * @param {any} a
+ * @param {any} b
+ * @returns {boolean}
  */
 export function isSameStaffIdentity(a, b) {
   if (!a || !b) return false;
@@ -58,6 +68,11 @@ export function isSameStaffIdentity(a, b) {
   return false;
 }
 
+/**
+ * @param {any} staff
+ * @param {unknown} processedBy
+ * @returns {boolean}
+ */
 function matchesProcessedBy(staff, processedBy) {
   if (!processedBy || !staff || typeof staff !== 'object') return false;
   const target = String(processedBy).trim().toLowerCase();
@@ -70,6 +85,9 @@ function matchesProcessedBy(staff, processedBy) {
  * Who approved this request. Returns { staff, overrideUsed } or { error }.
  * An override that does not verify, or that belongs to another room, is an
  * error: it never falls back to the device session.
+ * @param {any} req
+ * @param {any} terminalStaff
+ * @returns {Promise<{ staff?: any, overrideUsed?: boolean, error?: { status: number, message: string } }>}
  */
 export async function resolveApprovingStaff(req, terminalStaff) {
   const rawOverride = req?.headers?.['x-staff-override'] || req?.body?.override_staff_session;
@@ -78,7 +96,7 @@ export async function resolveApprovingStaff(req, terminalStaff) {
     return { error: { status: 403, message: 'Staff Override Verification Unavailable' } };
   }
   const serialized = typeof rawOverride === 'string' ? rawOverride : JSON.stringify(rawOverride);
-  const verified = await commanderAuth.verifyStaffSession({ headers: { 'x-staff-session': serialized } });
+  const verified = await commanderAuth.verifyStaffSession(/** @type {any} */ ({ headers: { 'x-staff-session': serialized } }));
   if (!verified?.staff) {
     return { error: { status: 403, message: 'Invalid Or Expired Staff Override Session' } };
   }
@@ -90,6 +108,10 @@ export async function resolveApprovingStaff(req, terminalStaff) {
   return { staff: verified.staff, overrideUsed: true };
 }
 
+/**
+ * @param {any} req
+ * @param {boolean} hasDistinctTerminal
+ */
 function readExplicitSecondSession(req, hasDistinctTerminal) {
   return (
     req?.headers?.['x-second-staff-session']
@@ -101,6 +123,10 @@ function readExplicitSecondSession(req, hasDistinctTerminal) {
   );
 }
 
+/**
+ * @param {any} req
+ * @returns {string}
+ */
 function readExplicitSecondPin(req) {
   const candidates = [
     req?.headers?.['x-approver-pin'],
@@ -127,6 +153,11 @@ function readExplicitSecondPin(req) {
  * `role IN ('owner', 'manager')` and `is_active = true` at `venueId` has `<= 1`
  * active owner/manager (and zero other distinct managers).
  * Returns `{ allowed: true }`, `{ allowed: false }`, or `{ error: true }`.
+ *
+ * @param {any} supabase
+ * @param {number | string | null | undefined} venueId
+ * @param {any} actorStaff
+ * @returns {Promise<{ allowed?: boolean, error?: boolean }>}
  */
 export async function checkSoloOwnerException(supabase, venueId, actorStaff) {
   const role = String(actorStaff?.role || '').trim().toLowerCase();
@@ -185,6 +216,11 @@ export async function checkSoloOwnerException(supabase, venueId, actorStaff) {
   return { allowed: true };
 }
 
+/**
+ * @param {Record<string, any> | null | undefined} approvalOut
+ * @param {any} approver
+ * @param {Record<string, any>} [extra]
+ */
 function recordApprovalMetadata(approvalOut, approver, extra = {}) {
   if (!approvalOut || typeof approvalOut !== 'object') return;
   Object.assign(approvalOut, {
@@ -196,11 +232,18 @@ function recordApprovalMetadata(approvalOut, approver, extra = {}) {
   });
 }
 
-async function verifyPinApprover(supabase, res, { req, venueId, actorStaff, terminalStaff, rawPin, cleanProcessedBy }) {
+/**
+ * @param {any} supabase
+ * @param {any} res
+ * @param {{ req?: any, venueId: number | string | null | undefined, actorStaff: any, terminalStaff: any, rawPin: string, cleanProcessedBy: string }} params
+ * @returns {Promise<{ answered?: boolean, ok?: boolean, samePerson?: boolean, status?: number, code?: string, error?: string, approver?: any }>}
+ */
+async function verifyPinApprover(supabase, res, { req: _req, venueId, actorStaff, terminalStaff, rawPin, cleanProcessedBy }) {
   if (!PIN_FORMAT_RE.test(rawPin)) {
     return { ok: false, status: 403, code: 'MANAGER_APPROVAL_REQUIRED', error: 'A Valid 4-6 Digit Second Manager Or Owner PIN Is Required' };
   }
 
+  /** @type {{ refusal: any, fail: () => Promise<any> }} */
   let gate = { refusal: null, fail: async () => null };
   if (typeof supabase?.rpc === 'function' && (actorStaff?.id || actorStaff?.user_id || terminalStaff?.id)) {
     gate = await openPinGate(supabase, {
@@ -275,6 +318,24 @@ async function verifyPinApprover(supabase, res, { req, venueId, actorStaff, term
  * self-approve, recording `solo_owner_self_approval: true` in `approvalOut`.
  *
  * Returns `true` when it has answered (`res` sent); `false` to proceed.
+ *
+ * @param {any} supabase
+ * @param {any} res
+ * @param {{
+ *   venueId?: number | string | null,
+ *   amount?: number | string,
+ *   actorStaff?: any,
+ *   terminalStaff?: any,
+ *   req?: any,
+ *   what?: string,
+ *   processedBy?: string | number | null,
+ *   forceDualCustody?: boolean,
+ *   inclusive?: boolean,
+ *   customThreshold?: number | null,
+ *   refusalBody?: any,
+ *   approvalOut?: Record<string, any> | null,
+ * }} [options]
+ * @returns {Promise<boolean>}
  */
 export async function refuseWithoutDualCustody(supabase, res, {
   venueId,
@@ -356,7 +417,7 @@ export async function refuseWithoutDualCustody(supabase, res, {
       return true;
     }
     const serialized = typeof rawSecondSession === 'string' ? rawSecondSession : JSON.stringify(rawSecondSession);
-    const verified = await commanderAuth.verifyStaffSession({ headers: { 'x-staff-session': serialized } });
+    const verified = await commanderAuth.verifyStaffSession(/** @type {any} */ ({ headers: { 'x-staff-session': serialized } }));
     const secondStaff = verified?.staff || null;
     if (!secondStaff || secondStaff.is_active === false) {
       res.status(403).json({
@@ -413,10 +474,10 @@ export async function refuseWithoutDualCustody(supabase, res, {
       return false;
     }
     if (!pinCheck.samePerson) {
-      res.status(pinCheck.status).json({
+      res.status(pinCheck.status || 403).json({
         success: false,
-        code: pinCheck.code,
-        error: pinCheck.error,
+        code: pinCheck.code || 'MANAGER_APPROVAL_REQUIRED',
+        error: pinCheck.error || 'Second Manager Approval Required',
       });
       return true;
     }
@@ -464,16 +525,22 @@ export async function refuseWithoutDualCustody(supabase, res, {
 /**
  * Convenience dual-custody verifier returning `{ verified: boolean, approval, status, body }`
  * without mutating the response directly unless `res` is omitted/mocked.
+ *
+ * @param {any} supabase
+ * @param {Record<string, any>} [options]
  */
 export async function verifyDualCustody(supabase, options = {}) {
   const approvalOut = options.approvalOut || {};
   let capturedStatus = 403;
+  /** @type {any} */
   let capturedBody = null;
   const mockRes = {
+    /** @param {number} code */
     status(code) {
       capturedStatus = code;
       return this;
     },
+    /** @param {any} payload */
     json(payload) {
       capturedBody = payload;
       return this;

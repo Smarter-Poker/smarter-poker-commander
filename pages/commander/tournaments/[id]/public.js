@@ -19,7 +19,7 @@ import { isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { Users, DollarSign, Trophy, Loader2, ChevronDown, ChevronUp, Share2, CheckCircle2, Copy, Search, Clock } from 'lucide-react';
+import { Users, DollarSign, Trophy, Loader2, ChevronDown, ChevronUp, Share2, CheckCircle2, Copy, Search, Clock, Printer, QrCode, X } from 'lucide-react';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { countsTowardPrizePool } from '../../../../src/lib/commander/prizePoolCounts';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
@@ -29,7 +29,7 @@ import { getAuthData } from '../../../../src/lib/getAuthToken';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
-import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 import { getGameVariantLabel } from '../../../../src/components/commander/tournaments/tournamentTemplates';
 import {
   simulateTournamentRun,
@@ -269,6 +269,7 @@ export default function TournamentPublic() {
   const [pulseResponses, setPulseResponses] = useState([]);
   const [serverPulseSummary, setServerPulseSummary] = useState(null);
   const [pulseSubmitted, setPulseSubmitted] = useState(false);
+  const [seatPassOpen, setSeatPassOpen] = useState(false);
   const [deepLinkVerifyState, setDeepLinkVerifyState] = useState({ status: 'idle', kind: '', code: '' });
 
   useEffect(() => {
@@ -657,20 +658,20 @@ export default function TournamentPublic() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+      <main className="min-h-screen bg-[#040D18] flex items-center justify-center overflow-x-clip">
         <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
-      </div>
+      </main>
     );
   }
 
   if (!tournament || String(tournament.id) !== String(id)) {
     return (
-      <div className="min-h-screen bg-[#040D18] flex items-center justify-center p-6">
+      <main className="min-h-screen bg-[#040D18] flex items-center justify-center p-6 overflow-x-clip">
         <LoadError
           message={loadError || 'Tournament Not Found'}
           onRetry={() => { setLoading(true); setLoadError(null); fetchData(); }}
         />
-      </div>
+      </main>
     );
   }
 
@@ -1263,21 +1264,19 @@ export default function TournamentPublic() {
     { venue_name: t.venue_name, qr_url: pageUrl || undefined }
   );
 
-  const handleDownloadWalletPass = () => {
+  const seatPassQrSymbol = (() => {
     try {
-      const blob = new Blob([JSON.stringify(walletPassPayload, null, 2)], { type: 'application/json;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `wallet-pass-${walletPassPayload.serial_number}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      setToast({ type: 'success', text: `Downloaded Wallet Pass Manifest (${walletPassPayload.serial_number}).` });
+      const qrPayload = walletPassPayload.qr_payload
+        || pageUrl
+        || `https://commander.smarter.poker/commander/tournaments/${encodeURIComponent(String(id || t.id || 'event'))}/public?entry=${encodeURIComponent(String(walletTargetEntry.id || 'entry'))}`;
+      return qrSymbol(qrPayload);
     } catch {
-      setToast({ type: 'error', text: 'Could Not Download Wallet Pass Manifest.' });
+      return null;
     }
+  })();
+
+  const handleOpenSeatPassModal = () => {
+    setSeatPassOpen(true);
   };
 
   const finisherTargetEntry = (() => {
@@ -1323,7 +1322,7 @@ export default function TournamentPublic() {
         <meta name="twitter:title" content={pageTitle} />
         <meta name="twitter:description" content={pageDesc} />
       </Head>
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans pb-12">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans pb-12 overflow-x-clip">
 
         {/* Header */}
         <div id="event-info" className="px-6 py-6 text-center" style={{ backgroundColor: `${sc.bg}10` }}>
@@ -2510,16 +2509,17 @@ export default function TournamentPublic() {
                 <p className="text-xs font-extrabold text-[#F2F7FF] tabular-nums">{walletPassPayload.chip_count_label}</p>
               </div>
             </div>
-            <SatinButton
-              variant="primary"
-              size="sm"
-              type="button"
-              data-testid="public-wallet-pass-download-btn"
-              onClick={handleDownloadWalletPass}
-              className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
-            >
-              Download Apple / Google Wallet Pass (.json)
-            </SatinButton>
+              <SatinButton
+                variant="primary"
+                size="sm"
+                type="button"
+                data-testid="public-wallet-pass-download-btn"
+                onClick={handleOpenSeatPassModal}
+                className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF] inline-flex items-center justify-center gap-1.5"
+              >
+                <QrCode className="w-4 h-4" aria-hidden="true" />
+                Open Scannable Digital Seat Pass
+              </SatinButton>
           </div>
 
           {/* 3. Shareable Winner / Cash Finisher Card */}
@@ -2695,7 +2695,7 @@ export default function TournamentPublic() {
               {showStructure ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
             </SatinButton>
             {showStructure && (
-              <div className="mt-1 bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden">
+              <div className="mt-1 bg-[#0A1829] border border-[#445E77] rounded-xl overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="border-b border-[#445E77] text-[#BDD0E2]">
@@ -2817,7 +2817,7 @@ export default function TournamentPublic() {
                       {tr('Table Roster')}
                     </SatinButton>
                   </div>
-                  <div className="relative flex-1 min-w-[200px]">
+                  <div className="relative flex-1 min-w-0 w-full sm:w-auto sm:min-w-[200px]">
                     <Search className="w-4 h-4 text-[#A9BDD1] absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
@@ -2912,18 +2912,100 @@ export default function TournamentPublic() {
         <div className="mt-8 text-center">
           <p className="text-[#A9BDD1] text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>
-      </div>
+      </main>
+
+      {seatPassOpen && (
+        <SatinDialog
+          id="public-digital-seat-pass"
+          open={seatPassOpen}
+          onDismiss={() => setSeatPassOpen(false)}
+          labelledBy="public-digital-seat-pass-title"
+          sheetClassName="w-full max-w-sm p-5 space-y-4"
+        >
+          <div className="flex items-start justify-between gap-2 border-b border-[#2A4560] pb-3">
+            <div>
+              <h3 id="public-digital-seat-pass-title" className="text-base font-extrabold text-[#FFFFFF]">
+                Digital Seat &amp; Day-2 Pass
+              </h3>
+              <p className="text-xs text-[#9FB3C8]">{t.name}</p>
+            </div>
+            <SatinButton
+              variant="ghost"
+              size="sm"
+              onClick={() => setSeatPassOpen(false)}
+              aria-label="Close Digital Seat Pass"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center"
+            >
+              <X className="w-5 h-5" aria-hidden="true" />
+            </SatinButton>
+          </div>
+
+          <div className="rounded-xl bg-[#0D192E] border-2 border-[#1054AE] p-4 space-y-3 text-center">
+            {seatPassQrSymbol && (
+              <svg
+                aria-label="Scannable Digital Seat Pass QR Code"
+                width={156}
+                height={156}
+                viewBox={`-4 -4 ${seatPassQrSymbol.width} ${seatPassQrSymbol.width}`}
+                shapeRendering="crispEdges"
+                className="rounded-lg mx-auto"
+              >
+                <rect x="-4" y="-4" width={seatPassQrSymbol.width} height={seatPassQrSymbol.width} fill="#FFFFFF" />
+                <path d={seatPassQrSymbol.path} fill="#040D18" />
+              </svg>
+            )}
+            <p className="text-xs font-mono font-extrabold text-[#A9BDD1]">{walletPassPayload.serial_number}</p>
+            <p className="text-lg font-black text-[#FFFFFF] break-words">{walletPassPayload.player_name}</p>
+            <div className="grid grid-cols-2 gap-2 text-center pt-1">
+              <div className="rounded-lg bg-[#0A1829] border border-[#1E3A5F] p-2">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Seat Assignment</p>
+                <p className="text-sm font-extrabold text-[#F2F7FF]">{walletPassPayload.table_seat_label}</p>
+              </div>
+              <div className="rounded-lg bg-[#0A1829] border border-[#1E3A5F] p-2">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Chip Stack</p>
+                <p className="text-sm font-extrabold text-[#F2F7FF] tabular-nums">{walletPassPayload.chip_count_label}</p>
+              </div>
+            </div>
+            {t.venue_name && (
+              <p className="text-[11px] font-semibold text-[#BDD0E2]">{t.venue_name} · Present With Photo ID</p>
+            )}
+          </div>
+
+          <div className="flex gap-2">
+            <SatinButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setSeatPassOpen(false)}
+              className="flex-1 min-h-[44px] text-xs font-bold"
+            >
+              Close
+            </SatinButton>
+            <SatinButton
+              type="button"
+              variant="primary"
+              size="sm"
+              data-testid="public-print-digital-seat-pass-btn"
+              onClick={() => { if (typeof window !== 'undefined' && typeof window.print === 'function') window.print(); }}
+              className="flex-1 min-h-[44px] text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+            >
+              <Printer className="w-4 h-4" aria-hidden="true" />
+              Print Seat Pass
+            </SatinButton>
+          </div>
+        </SatinDialog>
+      )}
 
       {/* TOAST */}
       {toast && (
         <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
+          position: 'fixed', bottom: 24, left: 16, right: 16, marginLeft: 'auto', zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
           background: toast.type === 'success' ? '#1054AE' : '#DC2626',
           color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
-          maxWidth: 360,
+          maxWidth: 'min(360px, calc(100vw - 32px))',
         }}>
           <span>{toast.text}</span>
           <button

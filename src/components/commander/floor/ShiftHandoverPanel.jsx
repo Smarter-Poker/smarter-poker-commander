@@ -5,6 +5,7 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { ClipboardList, Plus, RefreshCw, ShieldAlert, Trophy, Loader2 } from 'lucide-react';
+import { SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData } from '../../../lib/commander/apiShape';
 
@@ -93,23 +94,25 @@ export default function ShiftHandoverPanel() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <button
+          <SatinButton
+            variant="secondary"
             type="button"
             onClick={loadBrief}
             disabled={loading}
-            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
+            className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
           >
             {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
             Refresh
-          </button>
-          <button
+          </SatinButton>
+          <SatinButton
+            variant="primary"
             type="button"
             onClick={() => setShowLogForm((v) => !v)}
-            className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-xs font-bold text-white flex items-center gap-1"
+            className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1"
           >
             <Plus className="w-3.5 h-3.5" />
             Log Floor Ruling
-          </button>
+          </SatinButton>
         </div>
       </div>
 
@@ -229,14 +232,15 @@ export default function ShiftHandoverPanel() {
             />
           </div>
           <div className="flex justify-end">
-            <button
+            <SatinButton
+              variant="primary"
               type="submit"
               disabled={submitting}
-              className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#285681] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+              className="min-h-[44px] px-4 py-2 rounded-lg text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
             >
               {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
               Save Shift Incident
-            </button>
+            </SatinButton>
           </div>
         </form>
       )}

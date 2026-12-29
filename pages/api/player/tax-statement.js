@@ -29,6 +29,7 @@ import {
   decodeKeysetCursor,
   paginateWithKeysetCursor,
 } from '../../../src/lib/commander/keysetCursorPagination';
+import { aggregatePlayerPromo1099MiscYtd } from '../../../src/lib/commander/promo1099MiscAggregator';
 
 export const TAX_VERIFY_PREFIX = 'VER-TAX-';
 export const TAX_VERIFY_SUBKEY_LABEL = 'player-tax-statement-v1';
@@ -208,6 +209,49 @@ export function buildTaxStatementCsv(statement) {
       0,
       0,
       sat.voucher_code,
+    ]);
+  }
+
+  const promoYtd = statement.promo_1099_misc_ytd;
+  if (promoYtd && typeof promoYtd === 'object') {
+    const venueNameLookup = new Map(
+      (statement.venues || []).map((v) => [Number(v.venue_id), v.venue_name || `Venue #${v.venue_id}`])
+    );
+    const promoVenues = Array.isArray(promoYtd.venues) ? promoYtd.venues : [];
+    for (const pv of promoVenues) {
+      const pvVenueId = Number(pv.venue_id);
+      const pvStatus = pv.requires_1099_misc
+        ? (pv.tin_on_file ? '1099-MISC Reportable (W-9 On File)' : '1099-MISC Reportable (W-9 Required)')
+        : 'Below $600 Threshold';
+      rows.push([
+        'PROMO_1099_MISC_YTD',
+        pv.venue_id,
+        pv.venue_name || venueNameLookup.get(pvVenueId) || `Venue #${pv.venue_id}`,
+        pvStatus,
+        1,
+        0,
+        Number(centsToFixedUsd(pv.ytd_cents)),
+        Number(centsToFixedUsd(pv.ytd_cents)),
+        0,
+        0,
+        statement.verify_code,
+      ]);
+    }
+    const summaryStatus = promoYtd.requires_tin
+      ? (promoYtd.tin_on_file ? '1099-MISC Reportable (W-9 On File)' : '1099-MISC Reportable (W-9 Required)')
+      : 'Below $600 Threshold';
+    rows.push([
+      'PROMO_1099_MISC_YTD',
+      'ALL',
+      `IRS 1099-MISC Promotional Winnings YTD (${statement.year})`,
+      summaryStatus,
+      promoVenues.length,
+      0,
+      Number(centsToFixedUsd(promoYtd.total_cents)),
+      Number(centsToFixedUsd(promoYtd.total_cents)),
+      0,
+      0,
+      statement.verify_code,
     ]);
   }
 
@@ -761,6 +805,12 @@ export default async function handler(req, res) {
       netCents: totals.net_cents,
     });
 
+    const promo1099MiscYtd = await aggregatePlayerPromo1099MiscYtd(supabase, {
+      playerId: user.id,
+      memberships,
+      year,
+    });
+
     const statement = {
       player_id: user.id,
       year,
@@ -774,6 +824,7 @@ export default async function handler(req, res) {
         truncated: sqlAnnualRollup ? false : cashTransactions.length >= 1000,
         net_usd: Math.round(totals.net_cents) / 100,
       },
+      promo_1099_misc_ytd: promo1099MiscYtd,
       line_items_page: lineItemsPage,
       venues,
       w2g_events: w2gEvents,

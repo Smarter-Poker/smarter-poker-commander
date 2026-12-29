@@ -3,9 +3,13 @@
  * Displays 3 industry-standard poker league archetypes ready for instant
  * one-click setup or full customization before launch.
  */
-import { Crown, Users, Crosshair, Zap, Sliders, Calendar, DollarSign, Check, Loader2, Trophy, Bookmark, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { Crown, Users, Crosshair, Zap, Sliders, Calendar, DollarSign, Check, Loader2, Trophy, Bookmark, Trash2, GraduationCap } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { getScoringLabel } from '../../../lib/commander/leagueConfig';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, apiError, apiFailed, readJson } from '../../../lib/commander/apiShape';
+import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 
 const TEMPLATE_ICONS = {
   card_room_quarterly: Crown,
@@ -22,7 +26,41 @@ export default function LeagueTemplatesSection({
   savedTemplatesError = null,
   onUseSaved,
   onDeleteSaved,
+  onPracticeCreated,
 }) {
+  const [practiceBusy, setPracticeBusy] = useState(false);
+  const [practiceMessage, setPracticeMessage] = useState(null);
+
+  const handleStartPracticeLeague = async () => {
+    if (practiceBusy || launchingId) return;
+    setPracticeBusy(true);
+    setPracticeMessage(null);
+    try {
+      const res = await commanderFetch('/api/commander/leagues/practice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setPracticeMessage({ ok: false, text: apiError(res, json, 'Practice League') });
+        return;
+      }
+      const created = apiData(json)?.league || null;
+      setPracticeMessage({
+        ok: true,
+        text: created?.name
+          ? `${created.name} Created With 12 Sample Players For Staff Training`
+          : 'Practice League Created For Staff Training',
+      });
+      broadcastChange('settings');
+      onPracticeCreated?.(created);
+    } catch {
+      setPracticeMessage({ ok: false, text: 'Network Error Creating Practice League' });
+    } finally {
+      setPracticeBusy(false);
+    }
+  };
+
   return (
     <section aria-label="One-Click League Templates" data-tour="lg-templates" className="space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -35,7 +73,31 @@ export default function LeagueTemplatesSection({
             Launch A Proven Poker League In One Click, Or Customize Any Rule, Point Formula, Or Payout Before Creating.
           </p>
         </div>
+        <SatinButton
+          variant="secondary"
+          size="sm"
+          onClick={handleStartPracticeLeague}
+          disabled={practiceBusy || Boolean(launchingId)}
+          data-testid="start-practice-league-btn"
+          className="min-h-[44px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
+        >
+          {practiceBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <GraduationCap className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />}
+          {practiceBusy ? 'Creating Practice League...' : 'Start Practice League'}
+        </SatinButton>
       </div>
+      {practiceMessage && (
+        <p
+          role={practiceMessage.ok ? 'status' : 'alert'}
+          data-testid="practice-league-status"
+          className={`text-xs font-semibold px-3 py-2 rounded-lg border ${
+            practiceMessage.ok
+              ? 'bg-[#0C55C0]/15 border-[#1054AE]/50 text-[#F2F7FF]'
+              : 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#FCA5A5]'
+          }`}
+        >
+          {practiceMessage.text}
+        </p>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         {templates.map((tpl) => {

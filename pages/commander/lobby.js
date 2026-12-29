@@ -418,7 +418,7 @@ export default function LobbyDisplay() {
         )}
 
         {/* Main Content */}
-        <div className="flex-1 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden">
+        <main className="flex-1 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden">
 
           {/* Left: Running Games */}
           <div className="shrink-0 md:flex-1 p-3 md:p-6 md:overflow-y-auto" tabIndex={0} role="region" aria-label="Lobby Board">
@@ -613,7 +613,7 @@ export default function LobbyDisplay() {
               </div>
             </div>
           </div>
-        </div>
+        </main>
 
         {/* Scrolling Promotions & High Hand Ticker */}
         <div className="cmd-device-band border-t border-[#445E77]/60 bg-[#0A1829] h-11 flex items-center overflow-hidden flex-shrink-0">

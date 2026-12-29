@@ -28,6 +28,7 @@ import { BREAK_TABLE_BREAK_MINUTES, isBreakTable, markBreakTableRotation, settle
 import { evaluateBombPotOnDealerPush, normalizeBombPotConfig } from '../../../src/lib/commander/bombPotCadence';
 import { clearVenueSettingsCache } from '../../../src/lib/commander/venueSettings';
 import { computeTableActionWeight, buildBalancedPushOrder } from '../../../src/lib/commander/dealerStringEquity';
+import { computePrePushPacingState, recalculateBreakReliefString } from '../../../src/lib/commander/dealerBreakRouter';
 
 const DEFAULT_PUSH_INTERVAL_MINUTES = 30;
 const MIN_PUSH_INTERVAL_MINUTES = 10;
@@ -281,6 +282,7 @@ async function handleGet(req, res, staff) {
         dealer_name: rot ? (matchedDealer?.name || rot.dealer_name || 'Dealer') : null,
         started_at: rot ? rot.started_at : null,
         rotation_id: rot ? rot.id : null,
+        pacing: computePrePushPacingState(rot ? rot.started_at : null, pushIntervalMinutes),
       };
     });
 
@@ -357,7 +359,8 @@ async function handlePost(req, res, staff) {
     action !== 'advance' &&
     action !== 'set_down_minutes' &&
     action !== 'balance_equity' &&
-    action !== 'apply_balanced_push'
+    action !== 'apply_balanced_push' &&
+    action !== 'break_relief_recalculate'
   ) {
     return res.status(400).json({
       success: false,
@@ -383,6 +386,48 @@ async function handlePost(req, res, staff) {
     return await saveRoomDownMinutes(res, venueId, staff, body.down_minutes ?? push_interval_minutes);
   }
   if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Advancing The Dealer String')) return;
+
+  if (action === 'break_relief_recalculate') {
+    const ctx = await loadVenueStringContext(venueId);
+    const dealingIds = new Set(ctx.activeRots.map((r) => String(r.dealer_id)));
+    const activeSlots = ctx.tables.map((tbl) => {
+      const rot = findRotationForTable(ctx.activeRots, tbl);
+      const matchedDealer = rot ? ctx.dealerById.get(String(rot.dealer_id)) : null;
+      return {
+        table_id: tbl.id,
+        table_number: tbl.table_number,
+        game_label: formatGameLabel(tbl),
+        dealer_id: rot ? rot.dealer_id : null,
+        dealer_name: rot ? (matchedDealer?.name || rot.dealer_name || 'Dealer') : null,
+        started_at: rot ? rot.started_at : null,
+        rotation_id: rot ? rot.id : null,
+      };
+    });
+    const onDeckDealers = ctx.dealers
+      .filter((d) => !dealingIds.has(String(d.id)) && d.current_status !== 'off_duty' && d.current_status !== 'on_break')
+      .sort((a, b) => buildRestScore(a, ctx.lastEndedByDealer) - buildRestScore(b, ctx.lastEndedByDealer));
+    const onBreakDealers = ctx.dealers
+      .filter((d) => !dealingIds.has(String(d.id)) && d.current_status === 'on_break')
+      .sort((a, b) => buildRestScore(a, ctx.lastEndedByDealer) - buildRestScore(b, ctx.lastEndedByDealer));
+
+    const breakReliefPlan = recalculateBreakReliefString({
+      activeSlots,
+      onDeckDealers,
+      onBreakDealers,
+      eventType: body.event_type === 'table_open' ? 'table_open' : 'table_break',
+      changedTableId: body.changed_table_id ?? null,
+      changedTableNumber: body.changed_table_number ?? null,
+      changedGameLabel: body.changed_game_label || 'Cash Game',
+      downDurationMin: clampPushInterval(ctx.downMinutes),
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        break_relief_plan: breakReliefPlan,
+      },
+    });
+  }
 
   if (action === 'balance_equity' || action === 'apply_balanced_push') {
     const ctx = await loadVenueStringContext(venueId);

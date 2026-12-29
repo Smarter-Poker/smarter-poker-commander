@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Per-cashier drawers: the arithmetic (2026-12-18). Pure: no database, no React.
  *

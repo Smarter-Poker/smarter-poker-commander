@@ -14,6 +14,7 @@ import { requireDeskGameSigner } from '../../../src/lib/commander/deskGameSigner
 import { floorTransaction, invalidRequestId, isFloorRequestId } from '../../../src/lib/commander/floorOperationServer';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const seatNumber = value => (Number.isInteger(value) && value >= 1 && value <= 10 ? value : null);
@@ -62,6 +63,18 @@ export default async function handler(req, res) {
         metadata: { from_table: moved?.from_table ?? null, from_seat: moved?.from_seat ?? fromSeat,
           to_table: moved?.to_table ?? null, to_seat: moved?.to_seat ?? toSeat, request_id: body.request_id },
       }), 'waitlist/move-seat:commander_audit_logs.insert');
+      await rerouteOpenServiceRequestsOnSeatMove(db, {
+        venueId: Number(venueId),
+        moves: [{
+          fromTableNumber: moved?.from_table ?? null,
+          fromSeatNumber: moved?.from_seat ?? fromSeat,
+          toTableNumber: moved?.to_table ?? null,
+          toSeatNumber: moved?.to_seat ?? toSeat,
+          playerId: expected.player_id || null,
+          playerName: expected.player_name || null,
+        }],
+        reason: 'cash_move_seat',
+      });
     });
   } catch (error) {
     console.warn('[Waitlist] Seat move failed', error?.code || 'UNAVAILABLE');

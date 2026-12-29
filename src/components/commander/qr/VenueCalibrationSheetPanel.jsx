@@ -43,7 +43,7 @@ export default function VenueCalibrationSheetPanel({ venueId, venueName = 'Poker
 
   const safeVenue = encodeURIComponent(String(venueId || '1'));
   const lobbyKioskUrl = `https://commander.smarter.poker/commander/kiosk?mode=lobby_checkin&lock=1&venue=${safeVenue}`;
-  const lobbyBoardUrl = `https://commander.smarter.poker/hub/commander/venue/${safeVenue}/lobby`;
+  const lobbyBoardUrl = `https://smarter.poker/hub/commander/venues/${safeVenue}`;
   const staffLoginUrl = 'https://commander.smarter.poker/commander/login';
 
   return (

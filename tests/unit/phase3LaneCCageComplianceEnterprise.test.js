@@ -614,7 +614,7 @@ describe('P3-21: 1-Click Chargeback & Patron Dispute Defense Evidence Packet', (
     const memberId = '33333333-3333-4333-8333-333333333333';
     mockState.tables.commander_cash_transactions = [
       {
-        id: 'tx-dispute-101',
+        id: '10101010-1010-4010-8010-101010101010',
         venue_id: 101,
         table_number: 4,
         seat_number: 2,
@@ -628,7 +628,7 @@ describe('P3-21: 1-Click Chargeback & Patron Dispute Defense Evidence Packet', (
         notes: `[MEMBER:${memberId}] Cage Card Sale`,
       },
       {
-        id: 'tx-other-venue-202',
+        id: '20202020-2020-4020-8020-202020202020',
         venue_id: 202,
         type: 'buy_in',
         amount: 1000,
@@ -676,7 +676,7 @@ describe('P3-21: 1-Click Chargeback & Patron Dispute Defense Evidence Packet', (
         actor_type: 'staff',
         staff_id: 'staff-cage-1',
         target_type: 'commander_cash_transactions',
-        target_id: 'tx-dispute-101',
+        target_id: '10101010-1010-4010-8010-101010101010',
         status: 'success',
         chain_seq: 42,
         prev_hash: '0000',
@@ -705,7 +705,7 @@ describe('P3-21: 1-Click Chargeback & Patron Dispute Defense Evidence Packet', (
     mockState.staff.role = 'cashier';
     const cashierDenied = await invokeApi(disputeHandler, {
       method: 'GET',
-      query: { venue_id: '101', transaction_id: 'tx-dispute-101' },
+      query: { venue_id: '101', transaction_id: '10101010-1010-4010-8010-101010101010' },
     });
     expect(cashierDenied.statusCode).toBe(403);
 
@@ -713,26 +713,26 @@ describe('P3-21: 1-Click Chargeback & Patron Dispute Defense Evidence Packet', (
     mockState.staff.role = 'manager';
     const crossVenueDenied = await invokeApi(disputeHandler, {
       method: 'GET',
-      query: { venue_id: '202', transaction_id: 'tx-other-venue-202' },
+      query: { venue_id: '202', transaction_id: '20202020-2020-4020-8020-202020202020' },
     });
     expect(crossVenueDenied.statusCode).toBe(403);
 
     const foreignTxDenied = await invokeApi(disputeHandler, {
       method: 'GET',
-      query: { venue_id: '101', transaction_id: 'tx-other-venue-202' },
+      query: { venue_id: '101', transaction_id: '20202020-2020-4020-8020-202020202020' },
     });
     expect(foreignTxDenied.statusCode).toBe(403);
 
     // 3. Authorized manager retrieves signed evidence packet with strict PII/TIN redaction
     const okRes = await invokeApi(disputeHandler, {
       method: 'GET',
-      query: { venue_id: '101', transaction_id: 'tx-dispute-101' },
+      query: { venue_id: '101', transaction_id: '10101010-1010-4010-8010-101010101010' },
     });
     expect(okRes.statusCode).toBe(200);
     expect(okRes.headers['cache-control']).toBe('private, no-store');
 
     const packet = okRes.body.data;
-    expect(packet.transaction.id).toBe('tx-dispute-101');
+    expect(packet.transaction.id).toBe('10101010-1010-4010-8010-101010101010');
     expect(packet.patron_verification).toMatchObject({
       member_id: memberId,
       member_number: 'M-1042',

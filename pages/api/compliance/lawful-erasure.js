@@ -66,6 +66,7 @@ export const REDACTED_MEMBER_FIELDS = Object.freeze([
 ]);
 const MIN_REASON_LENGTH = 10;
 const MAX_REASON_LENGTH = 1000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 let _supabase = null;
 function getSupabase() {
@@ -131,10 +132,10 @@ export default async function handler(req, res) {
     }
 
     const memberId = typeof member_id === 'string' ? member_id.trim() : String(member_id || '').trim();
-    if (!memberId || memberId.length > 80) {
+    if (!memberId || !UUID_RE.test(memberId)) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Valid Member ID Is Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Member UUID Is Required' },
       });
     }
 
@@ -597,6 +598,42 @@ export default async function handler(req, res) {
         run: () => supabase
           .from('commander_tournament_express_reservations')
           .update({ player_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'CHIP_RUNNER_ERASURE_FAILED',
+        message: 'Could Not Redact Chip Runner Ticket Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_chip_runner_tickets')
+          .update({ player_name: 'REDACTED ERASURE', notes: null })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'FRONT_MONEY_ACCOUNT_ERASURE_FAILED',
+        message: 'Could Not Redact Front-Money Account Notes; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_front_money_accounts')
+          .update({ notes: null })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'FRONT_MONEY_LEDGER_ERASURE_FAILED',
+        message: 'Could Not Redact Front-Money Ledger Notes; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_front_money_ledger')
+          .update({ notes: null })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'UNCLAIMED_ESCROW_ERASURE_FAILED',
+        message: 'Could Not Redact Unclaimed Prize Escrow Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_unclaimed_prize_escrow')
+          .update({ player_name: 'REDACTED ERASURE', notes: null })
           .eq('venue_id', venueId)
           .eq('member_id', member.id),
       },

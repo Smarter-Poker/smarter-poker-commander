@@ -1,7 +1,7 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
-import { Shield } from 'lucide-react';
+import { BarChart3, Clock, LayoutDashboard, LogOut, Settings, Shield, Table2, Trophy, Users, X } from 'lucide-react';
 import { commanderSignOut } from '../../../lib/commanderLogout';
 import { useHeaderPortrait } from '../../../lib/commander/headerPortrait';
 import WatchTutorialLink from './WatchTutorialLink';
@@ -17,13 +17,13 @@ const PENDING_SUPABASE = {
   },
 };
 const MENU_ITEMS = [
-  ['Dashboard', '/commander/dashboard'],
-  ['Waitlist Desk', '/commander/waitlist/desk'],
-  ['Members', '/commander/members'],
-  ['Tables', '/commander/tables'],
-  ['Tournaments', '/commander/tournaments'],
-  ['Reports', '/commander/reports'],
-  ['Settings', '/commander/settings'],
+  ['Dashboard', '/commander/dashboard', LayoutDashboard],
+  ['Waitlist Desk', '/commander/waitlist/desk', Clock],
+  ['Members', '/commander/members', Users],
+  ['Tables', '/commander/tables', Table2],
+  ['Tournaments', '/commander/tournaments', Trophy],
+  ['Reports', '/commander/reports', BarChart3],
+  ['Settings', '/commander/settings', Settings],
 ];
 
 export default function StandaloneGlobalHeader() {
@@ -49,13 +49,19 @@ export default function StandaloneGlobalHeader() {
   // Same profile row and rule as the hub header (2026-11-27) - see
   // lib/commander/headerPortrait.js for why the storage guesses were wrong.
   const profileAvatar = useHeaderPortrait(supabase);
+  const closeButton = useRef(null);
   const signingOutRef = useRef(false);
 
   useEffect(() => {
     if (!menuOpen) return undefined;
+    const opener = document.activeElement;
+    closeButton.current?.focus({ preventScroll: true });
     const onKeyDown = (e) => { if (e.key === 'Escape') setMenuOpen(false); };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
   }, [menuOpen]);
 
   const handleSignOut = async () => {
@@ -79,14 +85,21 @@ export default function StandaloneGlobalHeader() {
 
       {menuOpen && (
         <>
-          <button type="button" className="standalone-approved-menu-backdrop" onClick={() => setMenuOpen(false)} aria-label="Close Menu" />
+          <div className="standalone-approved-menu-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />
           <nav className="standalone-approved-menu" aria-label="Commander Menu">
-            <button type="button" className="standalone-approved-menu__close" onClick={() => setMenuOpen(false)}>Close Menu</button>
+            <div className="cmd-menu-header">
+              <span className="cmd-menu-header-text">Club Commander</span>
+              <button type="button" ref={closeButton} aria-label="Close Menu" className="standalone-approved-menu__close" onClick={() => setMenuOpen(false)}>
+                <X size={20} aria-hidden="true" />
+              </button>
+            </div>
             <ThemeModeToggle />
             <AccountSwitcher itemClass="standalone-approved-menu__item" />
             <WatchTutorialLink className="standalone-approved-menu__item" closeMenu={() => setMenuOpen(false)} />
-            {MENU_ITEMS.map(([label, href]) => (
-              <button type="button" className="standalone-approved-menu__item" key={href} aria-current={router.pathname === href ? 'page' : undefined} onClick={() => go(href)}>{label}</button>
+            {MENU_ITEMS.map(([label, href, Icon]) => (
+              <button type="button" className="standalone-approved-menu__item" key={href} aria-current={router.pathname === href ? 'page' : undefined} onClick={() => go(href)}>
+                <Icon size={22} aria-hidden="true" /> {label}
+              </button>
             ))}
             {isStaffDesk && (
               <button type="button" className="standalone-approved-menu__item" onClick={() => {
@@ -96,7 +109,7 @@ export default function StandaloneGlobalHeader() {
                 <Shield size={18} aria-hidden="true" /> Two-Factor Sign In
               </button>
             )}
-            <button type="button" className="standalone-approved-menu__item standalone-approved-menu__signout" onClick={handleSignOut}>Sign Out</button>
+            <button type="button" className="standalone-approved-menu__item standalone-approved-menu__signout" onClick={handleSignOut}><LogOut size={22} aria-hidden="true" /> Sign Out</button>
           </nav>
         </>
       )}

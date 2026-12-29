@@ -60,8 +60,8 @@ describe('chips issued', () => {
 
   it('every route that sends the stored columns passes through it', () => {
     const files = execFileSync('git', ['ls-files', 'pages/api'], { encoding: 'utf8' }).split('\n').filter((f) => f.endsWith('.js'));
-    // These two write or total a finished day; they do not show a live average.
-    const own = ['pages/api/tournaments/[id]/combine-flights.js', 'pages/api/tournaments/[id]/closeout-pack.js'];
+    // These write or reconcile chip totals directly; they do not show a live average.
+    const own = ['pages/api/tournaments/[id]/combine-flights.js', 'pages/api/tournaments/[id]/closeout-pack.js', 'pages/api/tournaments/[id]/dead-stacks.js'];
     const loose = files.filter((f) => !own.includes(f)).filter((f) => {
       const src = readFileSync(f, 'utf8');
       return /total_chips_in_play|\baverage_stack\b/.test(src) && !/withChipsIssued\(/.test(src);

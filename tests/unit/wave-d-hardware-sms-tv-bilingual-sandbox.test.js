@@ -285,8 +285,18 @@ describe('Wave D — src/lib/commander/sandboxMode.js', () => {
     expect(snap.cage_summary.opening_bank).toBeGreaterThan(0);
   });
 
-  it('applyVendorPresetMapping accurately maps Table Captain and Bravo Poker CSV headers', () => {
-    expect(Object.keys(MIGRATION_VENDOR_PRESETS)).toEqual(['poker_atlas', 'table_captain', 'bravo_poker', 'generic_csv']);
+  it('applyVendorPresetMapping accurately maps Table Captain, Bravo Poker, CasinoTrack, and Home/Charity CSV headers', () => {
+    expect(Object.keys(MIGRATION_VENDOR_PRESETS)).toEqual([
+      'poker_atlas',
+      'table_captain',
+      'bravo_poker',
+      'generic_csv',
+      'casino_track',
+      'home_charity_roster',
+      'commander_native',
+      'idscan_net',
+      'patron_scan',
+    ]);
 
     const tcHeaders = [
       'FirstName', 'LastName', 'MobilePhone', 'EmailAddress', 'MemberID',

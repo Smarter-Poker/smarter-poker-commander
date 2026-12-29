@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The staff PIN guess budget, in one place (2026-12-08, wave 2).
  *

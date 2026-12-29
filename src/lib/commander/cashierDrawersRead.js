@@ -1,3 +1,4 @@
+// @ts-check
 /** Reading per-cashier drawers with their rows and bank moves (server only, 2026-12-18). */
 import { readSnapshotRows } from './cageReport';
 import { drawerExpectedCash, drawerMovesTotal } from './cashierDrawers';

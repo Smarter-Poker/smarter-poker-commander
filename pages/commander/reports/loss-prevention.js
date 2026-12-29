@@ -40,6 +40,9 @@ import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData, getToken, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
+import { resolveLossPreventionNvrBookmarkUrl } from '../../../src/lib/commander/surveillanceBookmark';
+
+export { resolveLossPreventionNvrBookmarkUrl };
 
 const DAY_WINDOWS = [
   { days: 7, label: '7 Days' },
@@ -235,6 +238,9 @@ export default function LossPreventionReportPage() {
   const fincen = asObject(report?.fincen_title31);
   const lp = asObject(report?.loss_prevention);
   const drawers = asObject(report?.drawer_variance_summary || lp.drawer_variance_summary);
+  const nvrCameraMap = report?.nvr_camera_map && typeof report.nvr_camera_map === 'object'
+    ? report.nvr_camera_map
+    : null;
   const invariants = report?.ledger_invariants || null;
   const ledgerHealthy = invariants ? invariants.healthy === true : true;
 
@@ -251,6 +257,7 @@ export default function LossPreventionReportPage() {
   const handleAcknowledgeDuressAlert = async (alertId) => {
     if (!alertId || acknowledgingAlertId) return;
     setAcknowledgingAlertId(alertId);
+    setDownloadError('');
     try {
       const res = await commanderFetch('/api/commander/cashier/duress-alerts', {
         method: 'PATCH',
@@ -262,11 +269,13 @@ export default function LossPreventionReportPage() {
         }),
       });
       const json = await readJson(res);
-      if (!apiFailed(res, json)) {
-        await fetchRadar(days);
+      if (apiFailed(res, json)) {
+        setDownloadError(apiError(json, 'Could Not Acknowledge Silent Duress Alert'));
+        return;
       }
+      await fetchRadar(days);
     } catch {
-      // Keep radar stable on transient network failure
+      setDownloadError('Network Error Acknowledging Silent Duress Alert');
     } finally {
       setAcknowledgingAlertId(null);
     }
@@ -527,24 +536,58 @@ export default function LossPreventionReportPage() {
                       </SatinPanel>
                     ) : (
                       <div className="space-y-2">
-                        {voidFlags.map((v) => (
-                          <SatinPanel key={`void-${v.actor}`} depth="row" className="p-3 flex items-center justify-between gap-2 text-xs">
-                            <div>
-                              <div className="font-bold text-[#F2F7FF]">{v.actor}</div>
-                              <div className="text-[#BDD0E2]">High Void Velocity ({v.void_count} Voids)</div>
-                            </div>
-                            <div className="font-bold text-[#EF4444]">{fmtUsd(v.void_amount_usd)} Voided</div>
-                          </SatinPanel>
-                        ))}
-                        {compFlags.map((c) => (
-                          <SatinPanel key={`comp-${c.actor}`} depth="row" className="p-3 flex items-center justify-between gap-2 text-xs">
-                            <div>
-                              <div className="font-bold text-[#F2F7FF]">{c.actor}</div>
-                              <div className="text-[#BDD0E2]">Manual Comp Issuance ({c.award_count} Awards)</div>
-                            </div>
-                            <div className="font-bold text-[#F2F7FF]">{fmtUsd(c.award_amount_usd)} Comps</div>
-                          </SatinPanel>
-                        ))}
+                        {voidFlags.map((v) => {
+                          const clipUrl = resolveLossPreventionNvrBookmarkUrl(nvrCameraMap, v);
+                          return (
+                            <SatinPanel key={`void-${v.actor}`} depth="row" className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div>
+                                <div className="font-bold text-[#F2F7FF]">{v.actor}</div>
+                                <div className="text-[#BDD0E2]">High Void Velocity ({v.void_count} Voids)</div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <div className="font-bold text-[#EF4444]">{fmtUsd(v.void_amount_usd)} Voided</div>
+                                {clipUrl && (
+                                  <a
+                                    href={clipUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    data-testid="loss-prevention-nvr-camera-link"
+                                    className="min-h-[44px] px-3 py-2 rounded-lg bg-[#102238] border border-[#0C55C0] text-[#F2F7FF] font-semibold inline-flex items-center gap-1.5"
+                                  >
+                                    <Video className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Open Camera (T-30s)
+                                  </a>
+                                )}
+                              </div>
+                            </SatinPanel>
+                          );
+                        })}
+                        {compFlags.map((c) => {
+                          const clipUrl = resolveLossPreventionNvrBookmarkUrl(nvrCameraMap, c);
+                          return (
+                            <SatinPanel key={`comp-${c.actor}`} depth="row" className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div>
+                                <div className="font-bold text-[#F2F7FF]">{c.actor}</div>
+                                <div className="text-[#BDD0E2]">Manual Comp Issuance ({c.award_count} Awards)</div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <div className="font-bold text-[#F2F7FF]">{fmtUsd(c.award_amount_usd)} Comps</div>
+                                {clipUrl && (
+                                  <a
+                                    href={clipUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    data-testid="loss-prevention-nvr-camera-link"
+                                    className="min-h-[44px] px-3 py-2 rounded-lg bg-[#102238] border border-[#0C55C0] text-[#F2F7FF] font-semibold inline-flex items-center gap-1.5"
+                                  >
+                                    <Video className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Open Camera (T-30s)
+                                  </a>
+                                )}
+                              </div>
+                            </SatinPanel>
+                          );
+                        })}
                       </div>
                     )}
                   </SatinPanel>
@@ -575,17 +618,34 @@ export default function LossPreventionReportPage() {
                             <div className="font-bold text-[#EF4444]">Variance {fmtUsd(d.variance)}</div>
                           </SatinPanel>
                         ))}
-                        {timeFlags.slice(0, 8).map((t) => (
-                          <SatinPanel key={`tm-${t.id}`} depth="row" className="p-3 flex items-center justify-between gap-2 text-xs">
-                            <div>
-                              <div className="font-bold text-[#F2F7FF]">{t.actor_name}</div>
-                              <div className="text-[#BDD0E2]">{t.reason || 'Manual Card-Time Adjustment'}</div>
-                            </div>
-                            <div className="font-bold text-[#F2F7FF]">
-                              {t.delta_minutes > 0 ? `+${t.delta_minutes}m` : `${t.delta_minutes}m`}
-                            </div>
-                          </SatinPanel>
-                        ))}
+                        {timeFlags.slice(0, 8).map((t) => {
+                          const clipUrl = resolveLossPreventionNvrBookmarkUrl(nvrCameraMap, t);
+                          return (
+                            <SatinPanel key={`tm-${t.id}`} depth="row" className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div>
+                                <div className="font-bold text-[#F2F7FF]">{t.actor_name}</div>
+                                <div className="text-[#BDD0E2]">{t.reason || 'Manual Card-Time Adjustment'}</div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <div className="font-bold text-[#F2F7FF]">
+                                  {t.delta_minutes > 0 ? `+${t.delta_minutes}m` : `${t.delta_minutes}m`}
+                                </div>
+                                {clipUrl && (
+                                  <a
+                                    href={clipUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    data-testid="loss-prevention-nvr-camera-link"
+                                    className="min-h-[44px] px-3 py-2 rounded-lg bg-[#102238] border border-[#0C55C0] text-[#F2F7FF] font-semibold inline-flex items-center gap-1.5"
+                                  >
+                                    <Video className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Open Camera (T-30s)
+                                  </a>
+                                )}
+                              </div>
+                            </SatinPanel>
+                          );
+                        })}
                       </div>
                     )}
                   </SatinPanel>

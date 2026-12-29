@@ -22,7 +22,7 @@
  * The World Hub holds a byte-identical copy of the JSON and its own test that
  * scans its call sites against it.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { readFileSync, readdirSync, existsSync, statSync } from 'fs';
 import { join, relative, resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -167,9 +167,19 @@ export function readPath(value, path) {
   return tail ? readPath(value[head], tail) : { ok: true, value: value[head] };
 }
 
+// Every contract handler is imported once in beforeAll, never inside a test
+// body. A cold transform of one route took 15-40 s under load and blew the 5 s
+// per-test timeout of whichever case happened to import it first (Phase 6
+// P6-02, seen on rsvp-approve). The hook gets its own explicit timeout.
+const HANDLER_IMPORT_TIMEOUT_MS = 180_000;
 const handlers = new Map();
-async function load(rel) {
-  if (!handlers.has(rel)) handlers.set(rel, (await import(/* @vite-ignore */ join(ROOT, rel))).default);
+beforeAll(async () => {
+  for (const rel of new Set(contract.routes.map((r) => r.handler))) {
+    handlers.set(rel, (await import(/* @vite-ignore */ join(ROOT, rel))).default);
+  }
+}, HANDLER_IMPORT_TIMEOUT_MS);
+function load(rel) {
+  if (!handlers.has(rel)) throw new Error(`${rel} was not preloaded: add it to the contract routes`);
   return handlers.get(rel);
 }
 
@@ -185,7 +195,7 @@ describe('every route the World Hub calls answers the World Hub contract', () =>
     it(`${route.method} ${route.hub_path} (${route.id})`, async () => {
       const kase = CASES[route.id];
       kase.before?.(harness.db);
-      const handler = await load(route.handler);
+      const handler = load(route.handler);
       const headers = { authorization: `Bearer ${kase.token}`, 'content-type': 'application/json', ...(kase.headers || {}) };
       if ((route.headers || []).includes('X-Idempotency-Key') && !headers['x-idempotency-key']) {
         headers['x-idempotency-key'] = `idem_contract_${route.id}`.slice(0, 64);
@@ -262,7 +272,7 @@ describe('database trust refusals answer the World Hub with the contract error b
         const kase = CASES[id];
         const raised = { code: 'P0001', message: code, details: code === 'LISTING_TEXT_NOT_ALLOWED' ? 'house cut' : (code === 'RATE_LIMITED' ? 'join' : null), hint: 'Read This Hint' };
         INJECT[id](harness.db, raised);
-        const handler = await load(route.handler);
+        const handler = load(route.handler);
         const res = await call(handler, {
           method: route.method,
           query: { ...(kase.params || {}), ...fill(route.query) },

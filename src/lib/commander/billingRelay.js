@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Commander's door to Stripe. Commander holds no Stripe key; the World Hub
  * does. Every billing request goes to the hub's /api/internal/commander-billing

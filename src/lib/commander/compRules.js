@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Comp rules shared by the Comp System page and its API routes
  * (2026-12-11 comps and high-hands audit). Pure functions, no I/O.

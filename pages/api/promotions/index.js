@@ -27,6 +27,7 @@ import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import { recordProgressiveEntry, combineWarnings, cageKeyNote } from '../../../src/lib/commander/progressiveJackpotLedger';
 import { toCents, fromCents } from '../../../src/lib/commander/dedicatedLedgerAdapter';
 import { publishVenueSocialEvent } from '../../../src/lib/commander/socialAutoPost';
+import { evaluatePromoPayout1099Gate } from '../../../src/lib/commander/promo1099MiscAggregator';
 import {
   DUAL_CUSTODY_THRESHOLD_PATH,
   BIG_WIN_PLAYER_ALERTS_PATH,
@@ -117,14 +118,17 @@ async function readPromotionSettings(req, res, staff) {
   if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Promotion Settings')) return undefined;
   const { data: settingsRow, error } = await getSupabase()
     .from('commander_venue_settings')
-    .select('desk_customization')
+    .select('desk_customization, nvr_camera_map')
     .eq('venue_id', venueId)
     .maybeSingle();
   if (error && !['42P01', 'PGRST205'].includes(String(error.code || ''))) {
     console.warn('[promotions] settings read failed:', error.message || error);
     return res.status(500).json({ success: false, error: 'Could Not Read Promotion Settings' });
   }
-  const settings = readPromoComplianceSettings(settingsRow?.desk_customization);
+  const settings = {
+    ...readPromoComplianceSettings(settingsRow?.desk_customization),
+    nvr_camera_map: settingsRow?.nvr_camera_map || null,
+  };
   return res.status(200).json({ success: true, data: settings });
 }
 
@@ -658,6 +662,67 @@ async function handleJackpotMutation(req, res, staff) {
           return;
         }
 
+        // IRS Form 1099-MISC pre-payout W-9 gate for each named share below the single-event $2,000 W-2G threshold
+        const bbjNamedShares = [
+          {
+            role: 'loser',
+            amount: loserShare,
+            memberId: body.loser_member_id || body.member_id || null,
+            playerId: body.loser_id || body.player_id || null,
+            playerName: String(body.loser_name || 'Bad Beat Loser').trim(),
+            specificTin: body.loser_w9_tin || null,
+          },
+          {
+            role: 'winner',
+            amount: winnerShare,
+            memberId: body.winner_member_id || null,
+            playerId: body.winner_id || null,
+            playerName: String(body.winner_name || 'Bad Beat Winner').trim(),
+            specificTin: body.winner_w9_tin || null,
+          },
+        ].filter((s) => s.amount > 0 && (s.memberId || s.playerId) && (s.amount < 2000 || body.enforce_1099_misc_gate === true));
+
+        let bbjW9OverrideDigest = null;
+        const targetTinMember = body.w9_target_member_id ? String(body.w9_target_member_id).trim().toLowerCase() : '';
+        const targetTinPlayer = body.w9_target_player_id ? String(body.w9_target_player_id).trim().toLowerCase() : '';
+
+        for (const share of bbjNamedShares) {
+          const matchesTarget = (!targetTinMember && !targetTinPlayer)
+            || (targetTinMember && share.memberId && String(share.memberId).trim().toLowerCase() === targetTinMember)
+            || (targetTinPlayer && share.playerId && String(share.playerId).trim().toLowerCase() === targetTinPlayer);
+          const candidateTin = share.specificTin || (matchesTarget ? (body.w9_tin || body.tin || null) : null);
+
+          const w9Gate = await evaluatePromoPayout1099Gate(getSupabase(), {
+            venueId: existing.venue_id,
+            memberId: share.memberId,
+            playerId: share.playerId,
+            playerName: share.playerName,
+            proposedAmountUsd: share.amount,
+            rawTin: candidateTin,
+            overrideReason: body.w9_override_reason || null,
+            staffId: actorStaff.id || null,
+            staffName: actorStaff.display_name || actorStaff.name || null,
+            staffRole: actorStaff.role || null,
+            targetId: `${jackpot_id}:${share.role}`,
+          });
+          if (w9Gate.blocked) {
+            await idem.fail();
+            return res.status(w9Gate.status).json({
+              success: false,
+              code: w9Gate.code,
+              error: w9Gate.error,
+              recipient_role: share.role,
+              recipient_name: share.playerName,
+              w9_target_member_id: share.memberId,
+              w9_target_player_id: share.playerId,
+              summary: w9Gate.summary,
+            });
+          }
+          if (w9Gate.override_applied && w9Gate.audit_witness_digest) {
+            bbjW9OverrideDigest = w9Gate.audit_witness_digest;
+          }
+        }
+
         // Validate linked promotion_id belongs to this venue before updating jackpot
         if (body.promotion_id) {
           const { data: promoRow, error: promoErr } = await getSupabase()
@@ -702,6 +767,7 @@ async function handleJackpotMutation(req, res, staff) {
           jackpot_id: String(jackpot_id),
           ...(photoCheck.url ? { proof_photo_url: photoCheck.url } : {}),
           ...(dualCustody.approver ? { dual_custody: dualCustody.approver } : {}),
+          ...(bbjW9OverrideDigest ? { w9_override_audit_sha256: bbjW9OverrideDigest } : {}),
         };
 
         // Optionally record award under verified venue bad_beat promotion

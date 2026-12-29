@@ -173,7 +173,7 @@ export default function PublicVenueRewardsPage() {
         noindex={true}
       />
 
-      <div className="max-w-2xl mx-auto space-y-5">
+      <main className="max-w-2xl mx-auto space-y-5">
         <div className="text-center space-y-2">
           <div className="flex justify-end">
             <PlayerLangToggle lang={lang} onChange={changeLang} />
@@ -465,7 +465,7 @@ export default function PublicVenueRewardsPage() {
             </div>
           </SatinPanel>
         )}
-      </div>
+      </main>
     </div>
   );
 }

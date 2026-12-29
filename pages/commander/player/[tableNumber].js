@@ -51,6 +51,10 @@ const PlayerTableLeaguesDrawer = dynamic(
   () => import('../../../src/components/commander/player/PlayerTableLeaguesDrawer'),
   { ssr: false }
 );
+const TableRulesCard = dynamic(
+  () => import('../../../src/components/commander/tablets/TableRulesCard'),
+  { ssr: false }
+);
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined) return '--:--';
@@ -1058,12 +1062,12 @@ function PlayerTable() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+      <main className="min-h-screen bg-[#040D18] flex items-center justify-center">
         <div className="text-center">
           <Loader2 className="w-10 h-10 text-[#F2F7FF] animate-spin mx-auto mb-3" />
           <p className="text-sm text-[#BDD0E2]">Loading Table {tableNumber || ''}...</p>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -1175,6 +1179,12 @@ function PlayerTable() {
             )}
           </div>
 
+          {table && !table.tournament_id && (
+            <div className="w-full">
+              <TableRulesCard table={table} compact />
+            </div>
+          )}
+
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap w-full lg:w-auto items-stretch gap-2">
             {lockedPlaqueSeat && (
               <SatinButton variant="secondary"
@@ -1241,7 +1251,7 @@ function PlayerTable() {
         )}
 
         {/* Main: Read-Only Seat Map + Table-Side QR Concierge Card */}
-        <div className="shrink-0 lg:flex-1 flex flex-col lg:flex-row items-center justify-center gap-4 px-3 lg:px-5 py-3 lg:overflow-hidden">
+        <main className="shrink-0 lg:flex-1 flex flex-col lg:flex-row items-center justify-center gap-4 px-3 lg:px-5 py-3 lg:overflow-hidden">
           <div className="flex-1 w-full flex items-center justify-center min-w-0">
           <div className="cmd-player-map relative w-full max-w-2xl" style={{ aspectRatio: '16/10' }}>
             {/* Table felt */}
@@ -1491,7 +1501,7 @@ function PlayerTable() {
               </div>
             )}
           </aside>
-        </div>
+        </main>
 
         {/* Bottom Player Roster Strip */}
         {sortedPlayers.length > 0 && (

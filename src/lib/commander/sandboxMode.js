@@ -416,10 +416,16 @@ export const MIGRATION_VENDOR_PRESETS = {
       fname: 'first_name',
       lastname: 'last_name',
       lname: 'last_name',
+      fullname: 'full_name',
+      playername: 'full_name',
+      membername: 'full_name',
+      name: 'full_name',
       phone: 'phone',
+      phonenumber: 'phone',
       mobile: 'phone',
       cell: 'phone',
       email: 'email',
+      emailaddress: 'email',
       membernumber: 'member_number',
       memberno: 'member_number',
       memberid: 'member_number',
@@ -428,10 +434,24 @@ export const MIGRATION_VENDOR_PRESETS = {
       tier: 'membership_tier',
       plan: 'membership_tier',
       membershipstatus: 'membership_status',
+      accountstatus: 'membership_status',
       status: 'membership_status',
       dob: 'date_of_birth',
       dateofbirth: 'date_of_birth',
       birthdate: 'date_of_birth',
+      idtype: 'id_type',
+      documenttype: 'id_type',
+      idnumber: 'id_number',
+      driverslicense: 'id_number',
+      licensenumber: 'id_number',
+      dlnumber: 'id_number',
+      idstate: 'id_state',
+      issuingstate: 'id_state',
+      dlstate: 'id_state',
+      idexpiry: 'id_expiry',
+      idexpiration: 'id_expiry',
+      licenseexpiry: 'id_expiry',
+      dlexpiry: 'id_expiry',
       timebalance: 'time_balance_minutes',
       timebalanceminutes: 'time_balance_minutes',
       compbalance: 'comp_balance',
@@ -448,21 +468,283 @@ export const MIGRATION_VENDOR_PRESETS = {
       zipcode: 'zip',
     },
   },
+  casino_track: {
+    id: 'casino_track',
+    label: 'CasinoTrack CSV',
+    shortLabel: 'CasinoTrack',
+    description: 'Auto-Maps CasinoTrack Patron Accounts, Comp Points, Bans And Self-Exclusion Exports.',
+    sampleHeaders: [
+      'CT_Card_ID', 'Patron_First_Name', 'Patron_Last_Name', 'Patron_Phone', 'Patron_Email', 'CT_Tier_Code',
+      'Account_Status', 'Track_Comp_Pts', 'Self_Excl_Flag', 'DOB', 'Notes',
+    ],
+    headerMap: {
+      ctcardid: 'member_number',
+      casinotrackid: 'member_number',
+      ctaccountid: 'member_number',
+      cageaccountno: 'member_number',
+      cardnumber: 'member_number',
+      membernumber: 'member_number',
+      firstname: 'first_name',
+      patronfirstname: 'first_name',
+      lastname: 'last_name',
+      patronlastname: 'last_name',
+      fullname: 'full_name',
+      patronname: 'full_name',
+      patronphone: 'phone',
+      phone: 'phone',
+      phonenumber: 'phone',
+      mobile: 'phone',
+      patronemail: 'email',
+      email: 'email',
+      emailaddress: 'email',
+      cttiercode: 'membership_tier',
+      tiercode: 'membership_tier',
+      tier: 'membership_tier',
+      accountstatus: 'membership_status',
+      selfexclflag: 'membership_status',
+      bancode: 'membership_status',
+      status: 'membership_status',
+      trackcomppts: 'comp_balance',
+      compbalance: 'comp_balance',
+      compdollars: 'comp_balance',
+      loyaltypoints: 'starting_reward_points',
+      pointsbalance: 'starting_reward_points',
+      dob: 'date_of_birth',
+      dateofbirth: 'date_of_birth',
+      birthdate: 'date_of_birth',
+      idtype: 'id_type',
+      idnumber: 'id_number',
+      idstate: 'id_state',
+      idexpiry: 'id_expiry',
+      notes: 'notes',
+      comments: 'notes',
+      address: 'address',
+      city: 'city',
+      state: 'state',
+      zip: 'zip',
+    },
+  },
+  home_charity_roster: {
+    id: 'home_charity_roster',
+    label: 'Home Game & Charity CSV',
+    shortLabel: 'Home / Charity',
+    description: 'Auto-Maps Home Game, Charity Night, Eventbrite And Google Sheets Player Lists.',
+    sampleHeaders: [
+      'Player Name', 'First Name', 'Last Name', 'Phone', 'Email', 'Member Number', 'Notes',
+    ],
+    headerMap: {
+      playername: 'full_name',
+      fullname: 'full_name',
+      guestname: 'full_name',
+      attendee: 'full_name',
+      attendeename: 'full_name',
+      displayname: 'full_name',
+      name: 'full_name',
+      firstname: 'first_name',
+      fname: 'first_name',
+      lastname: 'last_name',
+      lname: 'last_name',
+      phone: 'phone',
+      phonenumber: 'phone',
+      cell: 'phone',
+      cellphone: 'phone',
+      mobile: 'phone',
+      mobilephone: 'phone',
+      email: 'email',
+      emailaddress: 'email',
+      membernumber: 'member_number',
+      badgeid: 'member_number',
+      ticketnumber: 'member_number',
+      playernumber: 'member_number',
+      dob: 'date_of_birth',
+      dateofbirth: 'date_of_birth',
+      status: 'membership_status',
+      notes: 'notes',
+      rsvpnotes: 'notes',
+      hostnotes: 'notes',
+      comments: 'notes',
+      city: 'city',
+      state: 'state',
+      zip: 'zip',
+    },
+  },
+  commander_native: {
+    id: 'commander_native',
+    label: 'Club Commander Export',
+    shortLabel: 'Commander',
+    description: 'Re-Imports A Members Export From This Or A Sister Club With Every Column Mapped.',
+    // Must equal COMMANDER_EXPORT_COLUMNS in memberImportClient.js (law-tested;
+    // kept literal so this shared module does not pull the export code into every page).
+    sampleHeaders: [
+      'Member Number',
+      'First Name',
+      'Last Name',
+      'Phone',
+      'Email',
+      'Tier',
+      'Account Status',
+      'Membership Expires',
+      'Member Type',
+      'Preferred Language',
+      'Time Balance (Minutes)',
+      'Comp Balance',
+      'Total Visits',
+      'Total Hours Played',
+      'Last Visit',
+      'Lifetime Comps Earned',
+      'Lifetime Comps Redeemed',
+      'Payment Hold',
+      'Payment Hold Reason',
+      'DOB',
+      'Household Primary',
+      'Referred By',
+      'Street Address',
+      'City',
+      'State',
+      'ZIP',
+      'Notes',
+      'Earned Tier',
+      'Reward Points',
+    ],
+    headerMap: {
+      membernumber: 'member_number',
+      firstname: 'first_name',
+      lastname: 'last_name',
+      phone: 'phone',
+      email: 'email',
+      tier: 'membership_tier',
+      accountstatus: 'membership_status',
+      membershipexpires: 'membership_expires',
+      membertype: 'member_type',
+      preferredlanguage: 'preferred_locale',
+      timebalanceminutes: 'time_balance_minutes',
+      compbalance: 'comp_balance',
+      totalvisits: 'total_visits',
+      totalhoursplayed: 'total_hours_played',
+      lastvisit: 'last_visit',
+      lifetimecompsearned: 'comp_lifetime_earned',
+      lifetimecompsredeemed: 'comp_lifetime_redeemed',
+      paymenthold: 'payment_hold',
+      paymentholdreason: 'payment_hold_reason',
+      dob: 'date_of_birth',
+      householdprimary: 'household_primary',
+      referredby: 'referred_by',
+      streetaddress: 'address',
+      city: 'city',
+      state: 'state',
+      zip: 'zip',
+      notes: 'notes',
+      rewardpoints: 'starting_reward_points',
+    },
+  },
+  idscan_net: {
+    id: 'idscan_net',
+    label: 'IDScan.net / VeriScan',
+    shortLabel: 'IDScan.net',
+    description: 'Auto-Maps IDScan.net And VeriScan ID Scanner Visitor Export Columns.',
+    sampleHeaders: [
+      'FirstName', 'LastName', 'DOB', 'DocumentNumber', 'DocumentType',
+      'Jurisdiction', 'ExpirationDate', 'Address', 'City', 'PostalCode',
+      'Phone', 'Email', 'ScanDate',
+    ],
+    headerMap: {
+      firstname: 'first_name',
+      lastname: 'last_name',
+      dob: 'date_of_birth',
+      birthdate: 'date_of_birth',
+      dateofbirth: 'date_of_birth',
+      idnumber: 'id_number',
+      documentnumber: 'id_number',
+      licensenumber: 'id_number',
+      idtype: 'id_type',
+      documenttype: 'id_type',
+      issuingstate: 'id_state',
+      jurisdiction: 'id_state',
+      state: 'id_state',
+      expirationdate: 'id_expiry',
+      expdate: 'id_expiry',
+      idexpiry: 'id_expiry',
+      address: 'address',
+      street: 'address',
+      city: 'city',
+      postalcode: 'zip',
+      zip: 'zip',
+      phone: 'phone',
+      email: 'email',
+      scandate: 'last_visit',
+      lastvisit: 'last_visit',
+    },
+  },
+  patron_scan: {
+    id: 'patron_scan',
+    label: 'PatronScan',
+    shortLabel: 'PatronScan',
+    description: 'Auto-Maps PatronScan ID Scanner Guest, Expiry And Banned List Export Columns.',
+    sampleHeaders: [
+      'First Name', 'Last Name', 'Date Of Birth', 'Doc Number', 'ID Type',
+      'Province', 'Expiry Date', 'Banned', 'Notes', 'Phone', 'Email',
+      'Address', 'City', 'Postal Code',
+    ],
+    headerMap: {
+      firstname: 'first_name',
+      lastname: 'last_name',
+      dateofbirth: 'date_of_birth',
+      dob: 'date_of_birth',
+      idnumber: 'id_number',
+      docnumber: 'id_number',
+      idtype: 'id_type',
+      state: 'id_state',
+      province: 'id_state',
+      idexpiry: 'id_expiry',
+      expirydate: 'id_expiry',
+      banned: 'membership_status',
+      flagged: 'membership_status',
+      status: 'membership_status',
+      notes: 'notes',
+      comments: 'notes',
+      phone: 'phone',
+      email: 'email',
+      address: 'address',
+      city: 'city',
+      postalcode: 'zip',
+      zip: 'zip',
+    },
+  },
 };
 
 function normalizeHeaderKey(header) {
-  return String(header || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return String(header || '').replace(/[\u200B-\u200D\uFEFF]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
 function heuristicFallbackField(norm) {
   if (!norm) return '';
-  if (norm.includes('first') || norm === 'fname') return 'first_name';
-  if (norm.includes('last') || norm === 'lname') return 'last_name';
+  // 'Last Visit' / 'First Visit' are not names (wave 2, 2026-12-28).
+  if (/^(lastvisit|lastvisitdate|lastseen|lastplayed|lastactivity|lastcheckin)$/.test(norm)) return 'last_visit';
+  if (norm.includes('firstname') || norm === 'first' || norm === 'fname' || norm === 'givenname') return 'first_name';
+  if (norm.includes('lastname') || norm === 'last' || norm === 'lname' || norm === 'surname' || norm === 'familyname') return 'last_name';
+  if (norm === 'fullname' || norm === 'playername' || norm === 'patronname' || norm === 'membername' || norm === 'displayname' || norm === 'guestname' || norm === 'name') return 'full_name';
   if (norm.includes('phone') || norm.includes('mobile') || norm.includes('cell')) return 'phone';
   if (norm.includes('email') || norm.includes('mail')) return 'email';
-  if ((norm.includes('member') && (norm.includes('num') || norm.includes('id'))) || norm === 'cardnumber' || norm === 'bravoid' || norm === 'patronnumber') return 'member_number';
+  if ((norm.includes('member') && (norm.includes('num') || norm.includes('id'))) || norm === 'cardnumber' || norm === 'bravoid' || norm === 'patronnumber' || norm === 'casinotrackid' || norm === 'ctcardid' || norm === 'ctaccountid') return 'member_number';
   if (/^(membership|member|plan)(expires|expiry|expiration)(date)?$/.test(norm)) return 'membership_expires';
-  if (norm.includes('status')) return 'membership_status';
+  if (norm === 'idtype' || norm === 'documenttype') return 'id_type';
+  if (norm === 'idnumber' || norm === 'driverslicense' || norm === 'licensenumber' || norm === 'dlnumber') return 'id_number';
+  if (norm === 'idstate' || norm === 'issuingstate' || norm === 'dlstate') return 'id_state';
+  if (norm === 'idexpiry' || norm === 'idexpiration' || norm === 'licenseexpiry' || norm === 'dlexpiry') return 'id_expiry';
+  if (/^(membertype|playertype|patrontype|accounttype)$/.test(norm)) return 'member_type';
+  if (/^(preferredlanguage|language|locale|lang|idioma)$/.test(norm)) return 'preferred_locale';
+  if (/^(totalvisits|visits|visitcount|numberofvisits|checkins)$/.test(norm)) return 'total_visits';
+  if (/^(totalhoursplayed|hoursplayed|totalhours|playhours|ratedhours)$/.test(norm)) return 'total_hours_played';
+  if (/^(lifetimecompsearned|compsearned|lifetimecomps|totalcompsearned)$/.test(norm)) return 'comp_lifetime_earned';
+  if (/^(lifetimecompsredeemed|compsredeemed|totalcompsredeemed)$/.test(norm)) return 'comp_lifetime_redeemed';
+  if (/^(paymenthold|cagehold|nsf|nsfflag|markerhold|creditstop)$/.test(norm)) return 'payment_hold';
+  if (/^(paymentholdreason|holdreason|nsfreason)$/.test(norm)) return 'payment_hold_reason';
+  if (/^(waiversigned|waiversigneddate|waiverdate|waiversignedat)$/.test(norm)) return 'waiver_signed_date';
+  if (/^(waiverversion)$/.test(norm)) return 'waiver_version';
+  if (/^(householdprimary|household|familyprimary|primarymember|householdhead)$/.test(norm)) return 'household_primary';
+  if (/^(referredby|referral|referrer|referredbymember)$/.test(norm)) return 'referred_by';
+  if (/^(legacycardcode|cardbarcode|barcode|qrcode|cardcode|magstripe|swipecode|legacycard)$/.test(norm)) return 'legacy_card_code';
+  if (norm.includes('status') || norm === 'selfexclflag' || norm === 'bancode') return 'membership_status';
   if (norm.includes('tier') || norm.includes('level') || norm.includes('plan')) return 'membership_tier';
   if (norm.includes('dob') || norm.includes('birth')) return 'date_of_birth';
   if (norm.includes('time') || norm.includes('minute')) return 'time_balance_minutes';
@@ -476,10 +758,22 @@ function heuristicFallbackField(norm) {
   return '';
 }
 
+const ID_SCANNER_DISTINCTIVE_HEADERS = {
+  idscan_net: new Set([
+    'documentnumber', 'documenttype', 'jurisdiction', 'issuingstate',
+    'expdate', 'scandate', 'idnumber', 'idtype', 'idexpiry', 'licensenumber',
+  ]),
+  patron_scan: new Set([
+    'docnumber', 'idnumber', 'idtype', 'idexpiry', 'expirydate',
+    'banned', 'flagged', 'province',
+  ]),
+};
+
 /**
  * Picks the competitor preset whose own column names match the most headers
- * (at least three), so a PokerAtlas, Bravo or TableCaptain export maps itself
- * on upload. Returns null when no preset is a clear match.
+ * (at least three), so a PokerAtlas, Bravo, TableCaptain, CasinoTrack,
+ * IDScan.net or PatronScan export maps itself on upload. Returns null when
+ * no preset is a clear match.
  */
 export function detectVendorPreset(headers = []) {
   if (!Array.isArray(headers) || headers.length === 0) return null;
@@ -487,10 +781,26 @@ export function detectVendorPreset(headers = []) {
   let best = null;
   let bestScore = 0;
   for (const preset of Object.values(MIGRATION_VENDOR_PRESETS)) {
-    if (preset.id === 'generic_csv') continue;
+    if (preset.id === 'generic_csv' || preset.id === 'home_charity_roster') continue;
+    const distinctive = ID_SCANNER_DISTINCTIVE_HEADERS[preset.id];
+    if (distinctive) {
+      let distinctiveHits = 0;
+      for (const h of norms) {
+        if (distinctive.has(h)) distinctiveHits += 1;
+      }
+      if (distinctiveHits < 2) continue;
+    }
     const sampleKeys = new Set(preset.sampleHeaders.map(normalizeHeaderKey));
+    // The Commander export shares plain headers (First Name, Phone) with every
+    // roster, so only its own columns count toward recognising it.
+    const genericKeys = preset.id === 'commander_native'
+      ? new Set([...MIGRATION_VENDOR_PRESETS.generic_csv.sampleHeaders.map(normalizeHeaderKey), ...Object.keys(MIGRATION_VENDOR_PRESETS.generic_csv.headerMap)])
+      : null;
     // A header in the vendor's own sample counts double; a shared alias once.
-    const score = norms.reduce((n, h) => n + (sampleKeys.has(h) ? 2 : preset.headerMap[h] ? 1 : 0), 0);
+    const score = norms.reduce((n, h) => {
+      if (genericKeys && genericKeys.has(h)) return n;
+      return n + (sampleKeys.has(h) ? 2 : preset.headerMap[h] ? 1 : 0);
+    }, 0);
     if (score > bestScore) { best = preset.id; bestScore = score; }
   }
   return bestScore >= 6 ? best : null;

@@ -83,7 +83,7 @@ async function resolvePlayerIdentityAndRg(supabase, venueId, user, fallbackBody 
       error: {
         status: 403,
         code: 'PAYMENT_HOLD',
-        message: member.payment_hold_reason || 'Account Has An Active Payment Hold — Please Visit The Cage',
+        message: member.payment_hold_reason || 'Account Has An Active Payment Hold - Please Visit The Cage',
       },
     };
   }
@@ -300,7 +300,12 @@ async function handleGet(req, res) {
 
 async function handlePost(req, res) {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const action = String(body.action || '').trim().toLowerCase();
+  const rawAction = String(body.action || '').trim().toLowerCase();
+  const action = rawAction === 'propose'
+    ? 'create_pool'
+    : rawAction === 'join'
+      ? 'commit'
+      : rawAction;
 
   let staff = null;
   let user = null;

@@ -978,7 +978,8 @@ function ClassicStreamOverlay() {
           noindex={true}
         />
         <InlineStyle css={globalCss} />
-        <div
+        <main
+          aria-label="Tournament Broadcast Stream Widget"
           data-stream-widget={widgetMode}
           className="relative w-screen h-screen overflow-hidden select-none font-sans p-6"
           style={{ background: isChroma ? '#0000FF' : 'transparent' }}
@@ -1485,7 +1486,7 @@ function ClassicStreamOverlay() {
               </div>
             </aside>
           )}
-        </div>
+        </main>
         {deviceId && (resolvedVenueId || queryVenueId) && (
           <TvEmergencyOverlay venueId={resolvedVenueId || queryVenueId} deviceConfig={deviceConfig} />
         )}
@@ -1502,7 +1503,8 @@ function ClassicStreamOverlay() {
       />
       <InlineStyle css={globalCss} />
 
-      <div
+      <main
+        aria-label="Tournament Broadcast Stream Overlay"
         className="relative w-screen h-screen overflow-hidden select-none font-sans"
         style={{ background: isChroma ? '#0000FF' : 'transparent' }}
       >
@@ -1854,7 +1856,7 @@ function ClassicStreamOverlay() {
             )}
           </div>
         </section>
-      </div>
+      </main>
       {deviceId && (resolvedVenueId || queryVenueId) && (
         <TvEmergencyOverlay venueId={resolvedVenueId || queryVenueId} deviceConfig={deviceConfig} />
       )}

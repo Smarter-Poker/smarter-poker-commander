@@ -112,10 +112,13 @@ export default function CommanderKdsPage() {
     const query = searchFilter.trim().toLowerCase();
     if (!query) return tickets;
     return tickets.filter((ticket) => {
-      const tableStr = String(ticket.effective_table_number ?? ticket.table_number ?? '');
+      const tableStr = String(
+        ticket.unseated ? 'unseated' : (ticket.effective_table_number ?? ticket.table_number ?? ticket.details?.table_number ?? '')
+      ).toLowerCase();
       const notesStr = String(ticket.notes || '').toLowerCase();
+      const rerouteStr = String(ticket.reroute_label || '').toLowerCase();
       const typeStr = String(ticket.request_type || '').toLowerCase();
-      return tableStr.includes(query) || notesStr.includes(query) || typeStr.includes(query);
+      return tableStr.includes(query) || notesStr.includes(query) || rerouteStr.includes(query) || typeStr.includes(query);
     });
   }, [tickets, searchFilter]);
 
@@ -247,15 +250,19 @@ export default function CommanderKdsPage() {
               const stage = String(ticket.kds_status || 'queued').toLowerCase();
               const bumpLabel = BUMP_ACTION_LABELS[stage] || 'Mark Delivered';
               const isRunnerType = ['chips', 'cashout'].includes(String(ticket.request_type || '').toLowerCase());
-              const effectiveTable = ticket.effective_table_number ?? ticket.table_number;
-              const effectiveSeat = ticket.effective_seat_number ?? ticket.seat_number;
+              const isUnseated = Boolean(ticket.unseated || ticket.details?.unseated);
+              const effectiveTable = isUnseated ? null : (ticket.effective_table_number ?? ticket.table_number ?? ticket.details?.table_number);
+              const effectiveSeat = isUnseated ? null : (ticket.effective_seat_number ?? ticket.seat_number ?? ticket.details?.seat_number);
               const reroutedFrom = ticket.rerouted_from_table;
-              const showRerouted = Boolean(
-                ticket.rerouted
-                && reroutedFrom != null
-                && effectiveTable != null
-                && Number(reroutedFrom) !== Number(effectiveTable)
-              );
+              const rerouteBannerText = typeof ticket.reroute_label === 'string' && ticket.reroute_label.trim()
+                ? ticket.reroute_label.trim()
+                : (ticket.rerouted
+                    && reroutedFrom != null
+                    && effectiveTable != null
+                    && Number(reroutedFrom) !== Number(effectiveTable)
+                    ? `Rerouted From Table ${reroutedFrom} To Table ${effectiveTable}`
+                    : '');
+              const showRerouted = Boolean(rerouteBannerText);
               const items = Array.isArray(ticket.menu_items) ? ticket.menu_items : [];
               const cashDue = formatCentsUsd(ticket.cash_due_cents);
               const compUsed = formatCentsUsd(ticket.comp_deducted_cents);
@@ -290,8 +297,10 @@ export default function CommanderKdsPage() {
                         </div>
                         <div>
                           <div className="text-base font-extrabold text-[#FFFFFF]">
-                            {effectiveTable ? `Table ${effectiveTable}` : 'Floor Counter'}
-                            {effectiveSeat ? ` | Seat ${effectiveSeat}` : ''}
+                            {isUnseated
+                              ? 'Unseated (Table Broke)'
+                              : (effectiveTable ? `Table ${effectiveTable}` : 'Floor Counter')}
+                            {!isUnseated && effectiveSeat ? ` | Seat ${effectiveSeat}` : ''}
                           </div>
                           <div className="text-xs font-semibold text-[#BDD0E2]">
                             {isRunnerType ? 'Chip Runner Dispatch' : 'Food And Beverage'} | {STAGE_TITLES[stage] || 'Queued'}
@@ -327,7 +336,7 @@ export default function CommanderKdsPage() {
                         className="px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-2"
                       >
                         <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-                        <span>Rerouted From Table {reroutedFrom} To Table {effectiveTable}</span>
+                        <span>{rerouteBannerText}</span>
                       </div>
                     )}
 

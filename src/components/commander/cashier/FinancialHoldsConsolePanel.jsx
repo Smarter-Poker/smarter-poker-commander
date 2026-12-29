@@ -10,6 +10,7 @@
  *  - PATCH /api/commander/cashier/financial-holds (dual-custody `approver_pin` required for `waived_dual_custody`)
  */
 import { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import {
   Lock,
   PlusCircle,
@@ -20,11 +21,16 @@ import {
   CheckCircle2,
   Loader2,
 } from 'lucide-react';
+const DisputeEvidenceExportButton = dynamic(
+  () => import('./DisputeEvidenceExportButton'),
+  { ssr: false }
+);
 import { SatinPanel, SatinButton, SatinChip } from '../shared/Satin';
 import { SatinInput, SatinSelect } from '../shared/SatinForms';
 import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { apiData, apiError, apiFailed, asArray, asNumber, readJson } from '../../../lib/commander/apiShape';
 import { getStaffData } from '../../../lib/commander/clientAuth';
+import { hasRole, MANAGER_ROLES } from '../../../lib/commander/roleGuard';
 import {
   VALID_FINANCIAL_HOLD_TYPES,
   VALID_FINANCIAL_HOLD_RESOLUTIONS,
@@ -100,8 +106,10 @@ export default function FinancialHoldsConsolePanel({
   const [approverPin, setApproverPin] = useState('');
   const [soloOwnerSelfApprove, setSoloOwnerSelfApprove] = useState(false);
 
-  const staffRole = String(getStaffData()?.role || '').trim().toLowerCase();
+  const staffData = getStaffData();
+  const staffRole = String(staffData?.role || '').trim().toLowerCase();
   const isOwner = staffRole === 'owner';
+  const canExportDisputePacket = hasRole(staffData, MANAGER_ROLES);
 
   useEffect(() => {
     if (selectedPlayer?.id && UUID_RE.test(String(selectedPlayer.id)) && !memberIdInput) {
@@ -563,7 +571,7 @@ export default function FinancialHoldsConsolePanel({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`px-2.5 py-1 rounded font-semibold uppercase ${
                         isActive
@@ -573,6 +581,13 @@ export default function FinancialHoldsConsolePanel({
                     >
                       {statusLabel}
                     </span>
+                    {canExportDisputePacket && (
+                      <DisputeEvidenceExportButton
+                        venueId={venueId}
+                        transactionId={hold.source_ref || ''}
+                        holdLabel={typeLabel}
+                      />
+                    )}
                     {isActive && (
                       <SatinButton
                         variant="secondary"

@@ -121,11 +121,13 @@ export default function PaperlessW2gFirePanel({
     if (!venueId || !selectedEventId || savingSignature) return;
     const cleanTin = tinDigits.replace(/\D/g, '');
     if (cleanTin.length !== 9) {
-      onToast?.({ type: 'error', text: 'Enter A Valid 9-Digit SSN Or EIN Before Signing' });
+      const msg = 'Enter A Valid 9-Digit SSN Or EIN Before Signing';
+      onToast?.({ type: 'error', msg, text: msg });
       return;
     }
     if (!hasStrokes || strokePointsRef.current.length < 4) {
-      onToast?.({ type: 'error', text: 'Patron Tablet Signature Is Required On The Signature Pad' });
+      const msg = 'Patron Tablet Signature Is Required On The Signature Pad';
+      onToast?.({ type: 'error', msg, text: msg });
       return;
     }
 
@@ -159,24 +161,30 @@ export default function PaperlessW2gFirePanel({
       setCaptureDualPin('');
 
       if (apiFailed(res, json)) {
+        const errMsg = apiError(res, json, 'Paperless W-9 / W-2G Encryption');
         onToast?.({
           type: 'error',
-          text: apiError(res, json, 'Paperless W-9 / W-2G Encryption'),
+          msg: errMsg,
+          text: errMsg,
         });
         return;
       }
 
       clearSignaturePad();
+      const okMsg = 'Encrypted W-9 / W-2G TIN & SHA-256 Signature Recorded';
       onToast?.({
         type: 'success',
-        text: 'Encrypted W-9 / W-2G TIN & SHA-256 Signature Recorded',
+        msg: okMsg,
+        text: okMsg,
       });
       onRefresh?.();
     } catch {
       setTinDigits('');
+      const errMsg = 'Could Not Save Paperless W-9 / W-2G Signature';
       onToast?.({
         type: 'error',
-        text: 'Could Not Save Paperless W-9 / W-2G Signature',
+        msg: errMsg,
+        text: errMsg,
       });
     } finally {
       setSavingSignature(false);
@@ -187,17 +195,21 @@ export default function PaperlessW2gFirePanel({
     if (!venueId || exportingFire) return;
     const pinClean = fireDualPin.replace(/\D/g, '');
     if (pinClean.length < 4) {
+      const msg = 'Second Manager Or Owner Dual-Custody PIN Is Required For Decrypted IRS FIRE Export';
       onToast?.({
         type: 'error',
-        text: 'Second Manager Or Owner Dual-Custody PIN Is Required For Decrypted IRS FIRE Export',
+        msg,
+        text: msg,
       });
       return;
     }
     const einClean = String(payerEin || '').replace(/\D/g, '');
     if (einClean.length !== 9) {
+      const msg = 'Configure A Valid 9-Digit Federal Payer EIN Above Before Exporting IRS FIRE';
       onToast?.({
         type: 'error',
-        text: 'Configure A Valid 9-Digit Federal Payer EIN Above Before Exporting IRS FIRE',
+        msg,
+        text: msg,
       });
       return;
     }
@@ -228,9 +240,11 @@ export default function PaperlessW2gFirePanel({
 
       if (!res.ok) {
         const json = await readJson(res);
+        const errMsg = apiError(res, json, 'IRS Pub 1220 FIRE Export');
         onToast?.({
           type: 'error',
-          text: apiError(res, json, 'IRS Pub 1220 FIRE Export'),
+          msg: errMsg,
+          text: errMsg,
         });
         return;
       }
@@ -249,15 +263,19 @@ export default function PaperlessW2gFirePanel({
         try { URL.revokeObjectURL(url); } catch { /* ignore */ }
       }, 1000);
 
+      const okMsg = 'IRS Pub 1220 750-Character FIRE Batch File Downloaded';
       onToast?.({
         type: 'success',
-        text: 'IRS Pub 1220 750-Character FIRE Batch File Downloaded',
+        msg: okMsg,
+        text: okMsg,
       });
     } catch {
       setFireDualPin('');
+      const errMsg = 'Could Not Export Decrypted IRS FIRE Batch File';
       onToast?.({
         type: 'error',
-        text: 'Could Not Export Decrypted IRS FIRE Batch File',
+        msg: errMsg,
+        text: errMsg,
       });
     } finally {
       setExportingFire(false);

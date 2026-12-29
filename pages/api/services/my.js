@@ -50,7 +50,19 @@ export default async function handler(req, res) {
     }
 
     try {
-      const { status } = req.query;
+      const { status, venue_id } = req.query;
+      const rawVenueId = Array.isArray(venue_id) ? venue_id[0] : venue_id;
+      let parsedVenueId = null;
+      if (rawVenueId !== undefined && rawVenueId !== null && String(rawVenueId).trim() !== '') {
+        const cleanVenueStr = String(rawVenueId).trim();
+        if (!/^\d+$/.test(cleanVenueStr) || Number(cleanVenueStr) <= 0) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Valid Positive Integer venue_id Required' }
+          });
+        }
+        parsedVenueId = Number(cleanVenueStr);
+      }
       // 2026-12-10 route audit (CMD-F): the page size came from the request
       // with no ceiling.
       const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
@@ -67,8 +79,12 @@ export default async function handler(req, res) {
         .order('created_at', { ascending: false })
         .range(offset, offset + limit - 1);
 
+      if (parsedVenueId !== null) {
+        query = query.eq('venue_id', parsedVenueId);
+      }
+
       if (status) {
-        query = query.eq('status', status)
+        query = query.eq('status', status);
       }
 
       const { data: requests, error, count } = await query;

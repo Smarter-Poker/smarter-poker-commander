@@ -88,6 +88,12 @@ describe('no unread write result', () => {
  */
 describe('waitlist self-service needs the holder link, not just the id', async () => {
   const { signWaitlistSelfToken, verifyWaitlistSelfToken } = await import('../../src/lib/commander/auth');
+  // The route modules are imported here, while the suite is collected, not
+  // inside a test body: a cold transform of these handlers takes 15-40 s under
+  // load, which used to blow the 5 s per-test timeout (Phase 6 P6-02).
+  const { default: selfAction } = await import('../../pages/api/waitlist/[id]/self-action.js');
+  const { default: checkin } = await import('../../pages/api/waitlist/checkin.js');
+  const { publicEntryKey } = await import('../../pages/api/waitlist/venue/[venueId].js');
   const ID = '11111111-2222-4333-8444-555555555555';
 
   it('the capability verifies only for its own entry', () => {
@@ -109,13 +115,11 @@ describe('waitlist self-service needs the holder link, not just the id', async (
   }
 
   it('self-action and checkin refuse a caller that only knows the id', async () => {
-    const { default: selfAction } = await import('../../pages/api/waitlist/[id]/self-action.js');
     const r1 = mockRes();
     await selfAction({ method: 'POST', headers: {}, query: { id: ID }, body: { venue_id: 1, action: 'pass' } }, r1);
     expect(r1.statusCode).toBe(403);
     expect(r1.body?.error?.code).toBe('LINK_REQUIRED');
 
-    const { default: checkin } = await import('../../pages/api/waitlist/checkin.js');
     const r2 = mockRes();
     await checkin({ method: 'POST', headers: {}, query: {}, body: { waitlist_id: ID, venue_id: 1, action: 'extend' } }, r2);
     expect(r2.statusCode).toBe(403);
@@ -123,7 +127,6 @@ describe('waitlist self-service needs the holder link, not just the id', async (
   });
 
   it('the public venue waitlist feed never returns a real entry id', async () => {
-    const { publicEntryKey } = await import('../../pages/api/waitlist/venue/[venueId].js');
     expect(publicEntryKey(ID)).not.toContain(ID.slice(0, 8));
     expect(publicEntryKey(ID)).toHaveLength(16);
     const src = readFileSync(join(ROOT, 'pages/api/waitlist/venue/[venueId].js'), 'utf8');
