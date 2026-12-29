@@ -10,7 +10,7 @@
     "components/commander/shared/ConfirmModal.jsx": "ce0db9c299ce06a624ed8c03ef44fed8a20fd1fe",
     "lib/commander/cameraTorch.js": "673f910b75f0978accedf6ef7db63f51f045e565",
     "lib/commander/commanderFetch.js": "105bae53c4425296d4e140bfb29db352eeaf4568",
-    "lib/commander/playerLocaleCatalog.js": "ce0db9c299ce06a624ed8c03ef44fed8a20fd1fe",
+    "lib/commander/playerLocaleCatalog.js": "bb2c71f2ffd0b4c26b8a80eb83d101055a39930a",
     "lib/commander/roleAccess.js": "1e2f34de9948b0ab9b11e57789bb168c4827c2d0",
     "lib/commander/tierConfig.js": "1e2f34de9948b0ab9b11e57789bb168c4827c2d0",
     "lib/commander/tournamentAutoBreak.js": "cc9474325d5ca0cab674b2aa67e5ce7217facba2",

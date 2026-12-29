@@ -845,7 +845,7 @@ const CATALOG = Object.freeze({
     comp_tx_load_more: 'Cargar Más Transacciones',
     receipt_wallet_title: 'Recibos Digitales Firmados Y Verificador Criptográfico',
     receipt_wallet_subtitle: 'Consulte Recibos De Caja, Tiempo Y Torneos O Verifique Cualquier Código De Recibo',
-    receipt_verify_placeholder: 'Ingrese Código De Recibo (ej. RCP-2026-0001)',
+    receipt_verify_placeholder: 'Ingrese Código De Recibo (Ej. RCP-2026-0001)',
     receipt_verify_btn: 'Verificar Recibo',
     receipt_verified_ok: 'Recibo Auténtico De Club Commander Verificado',
     receipt_verified_fail: 'No Se Pudo Verificar El Código De Recibo',
