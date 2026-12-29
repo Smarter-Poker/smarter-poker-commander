@@ -26578,5 +26578,6 @@
   "Partner Webhook Created. Copy The Signing Secret Now": "Webhook De Socio Creado. Copie El Secreto De Firma Ahora",
   "One-Time HMAC Signing Secret (Shown Once Only": "Secreto De Firma HMAC De Un Solo Uso (Mostrado Una Sola Vez)",
   "Loading Webhooks": "Cargando Webhooks",
-  "No Outbound Partner Webhooks Configured Yet": "Aún No Hay Webhooks Salientes De Socios Configurados"
+  "No Outbound Partner Webhooks Configured Yet": "Aún No Hay Webhooks Salientes De Socios Configurados",
+  "Quick Chip Runner": "Corredor Rápido De Fichas"
 }

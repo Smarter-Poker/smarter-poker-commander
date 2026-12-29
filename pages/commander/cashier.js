@@ -973,19 +973,9 @@ export default function Cashier() {
               />
             )}
 
-            {venueId && !practiceMode && (
-              <div className="mt-3 space-y-3" data-testid="cashier-phase6-subpanels">
-                <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Cage Sub-Ledgers">
-                  <SatinButton variant={activeCageSubPanel === 'chip_runner' ? 'primary' : 'secondary'} size="sm" role="tab" aria-selected={activeCageSubPanel === 'chip_runner'} data-testid="cashier-tab-chip-runner" onClick={() => setActiveCageSubPanel((cur) => (cur === 'chip_runner' ? null : 'chip_runner'))} className="min-h-[44px] px-3.5 text-xs font-semibold">Chip-Runner Custody</SatinButton>
-                  <SatinButton variant={activeCageSubPanel === 'front_money' ? 'primary' : 'secondary'} size="sm" role="tab" aria-selected={activeCageSubPanel === 'front_money'} data-testid="cashier-tab-front-money" onClick={() => setActiveCageSubPanel((cur) => (cur === 'front_money' ? null : 'front_money'))} className="min-h-[44px] px-3.5 text-xs font-semibold">Front-Money &amp; FX</SatinButton>
-                </div>
-                {activeCageSubPanel === 'chip_runner' && <ChipRunnerPanel venueId={venueId} />}
-                {activeCageSubPanel === 'front_money' && <FrontMoneyPanel venueId={venueId} selectedMemberId={selectedPlayer?.id || ''} />}
-              </div>
-            )}
-
             <CashierMoreTools expanded={showMoreTools} onToggle={() => { setToolsOpened(true); setShowMoreTools(value => !value); }} alertCount={title31AlertCount}>
               {toolsOpened && (
+                <>
                 <CashierToolsPanel
                   venueId={venueId} venueName={venueName} emitCustomerDisplay={emitCustomerDisplay}
                   selectedPlayer={selectedPlayer} nfcListening={nfcListening} onNfcTap={handleNfcTap}
@@ -1001,6 +991,17 @@ export default function Cashier() {
                     compliance: () => setShowComplianceDrawer(true), printCard: () => openPrintCardFor(selectedPlayer),
                   }}
                 />
+                {venueId && !practiceMode && (
+                  <div className="mt-3 space-y-3" data-testid="cashier-phase6-subpanels">
+                    <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Cage Sub-Ledgers">
+                      <SatinButton variant={activeCageSubPanel === 'chip_runner' ? 'primary' : 'secondary'} size="sm" role="tab" aria-selected={activeCageSubPanel === 'chip_runner'} data-testid="cashier-tab-chip-runner" onClick={() => setActiveCageSubPanel((cur) => (cur === 'chip_runner' ? null : 'chip_runner'))} className="min-h-[44px] px-3.5 text-xs font-semibold">Chip-Runner Custody</SatinButton>
+                      <SatinButton variant={activeCageSubPanel === 'front_money' ? 'primary' : 'secondary'} size="sm" role="tab" aria-selected={activeCageSubPanel === 'front_money'} data-testid="cashier-tab-front-money" onClick={() => setActiveCageSubPanel((cur) => (cur === 'front_money' ? null : 'front_money'))} className="min-h-[44px] px-3.5 text-xs font-semibold">Front-Money &amp; FX</SatinButton>
+                    </div>
+                    {activeCageSubPanel === 'chip_runner' && <ChipRunnerPanel venueId={venueId} />}
+                    {activeCageSubPanel === 'front_money' && <FrontMoneyPanel venueId={venueId} selectedMemberId={selectedPlayer?.id || ''} />}
+                  </div>
+                )}
+                </>
               )}
               {showBlindShiftCount && <BlindShiftCountModal venueId={venueId} drawerOverview={drawerOverview} onClose={() => setShowBlindShiftCount(false)} onNotify={setMessage} onSubmitted={fetchData} />}
               {showLog && (
