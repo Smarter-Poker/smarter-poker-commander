@@ -155,6 +155,20 @@ export async function runCriticalApiCanaryChecks({
     return { ok: true, warnOnly: false, detail: `status=${status}` };
   };
 
+  const evaluateFailClosedNoStore = ({ status, json, cacheControl }) => {
+    const base = evaluateAuthRefusal({ status, json });
+    if (!base.ok) return base;
+    const cc = String(cacheControl || '').toLowerCase();
+    if (!cc.includes('no-store')) {
+      return {
+        ok: false,
+        warnOnly: false,
+        detail: `status=${status} missing Cache-Control no-store (got "${cacheControl || ''}")`,
+      };
+    }
+    return { ok: true, warnOnly: false, detail: `status=${status} no-store` };
+  };
+
   const checks = [
     {
       code: 'commander_canary_verify_pin',
@@ -212,6 +226,49 @@ export async function runCriticalApiCanaryChecks({
       method: 'GET',
       evaluate: evaluateAuthRefusal,
     },
+    {
+      code: 'commander_canary_icm_chop',
+      name: 'critical API canary: tournaments/[id]/icm-chop POST enforces auth + no-store (401/403 JSON, no 5xx)',
+      url: `${baseUrl}/api/commander/tournaments/00000000-0000-0000-0000-000000000000/icm-chop`,
+      method: 'POST',
+      body: '{}',
+      evaluate: evaluateFailClosedNoStore,
+    },
+    {
+      code: 'commander_canary_chip_runner',
+      name: 'critical API canary: cashier/chip-runner GET enforces auth + no-store (401/403 JSON, no 5xx)',
+      url: `${baseUrl}/api/commander/cashier/chip-runner`,
+      method: 'GET',
+      evaluate: evaluateFailClosedNoStore,
+    },
+    {
+      code: 'commander_canary_front_money',
+      name: 'critical API canary: cashier/front-money GET enforces auth + no-store (401/403 JSON, no 5xx)',
+      url: `${baseUrl}/api/commander/cashier/front-money`,
+      method: 'GET',
+      evaluate: evaluateFailClosedNoStore,
+    },
+    {
+      code: 'commander_canary_probe_health',
+      name: 'critical API canary: admin/probe-health GET enforces auth + no-store (401/403 JSON, no 5xx)',
+      url: `${baseUrl}/api/commander/admin/probe-health`,
+      method: 'GET',
+      evaluate: evaluateFailClosedNoStore,
+    },
+    {
+      code: 'commander_canary_hardware_fleet',
+      name: 'critical API canary: system/hardware-fleet GET enforces auth + no-store (401/403 JSON, no 5xx)',
+      url: `${baseUrl}/api/commander/system/hardware-fleet`,
+      method: 'GET',
+      evaluate: evaluateFailClosedNoStore,
+    },
+    {
+      code: 'commander_canary_admin_webhooks',
+      name: 'critical API canary: admin/webhooks GET enforces auth + no-store (401/403 JSON, no 5xx)',
+      url: `${baseUrl}/api/commander/admin/webhooks`,
+      method: 'GET',
+      evaluate: evaluateFailClosedNoStore,
+    },
   ];
 
   const results = [];
@@ -254,7 +311,8 @@ export async function runCriticalApiCanaryChecks({
       }
       const durationMs = Date.now() - started;
       const status = Number(res?.status || 0);
-      const verdict = check.evaluate({ status, json });
+      const cacheControl = typeof res?.headers?.get === 'function' ? (res.headers.get('cache-control') || '') : '';
+      const verdict = check.evaluate({ status, json, cacheControl });
       checkLatenciesMs[check.code] = durationMs;
       results.push({
         leg: 'structural',
