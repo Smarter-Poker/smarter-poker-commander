@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Room Automation Pause Kill Switch API
  * GET /api/commander/promotions/automation-pause?venue_id=... - Read room automation pause state (Staff)
@@ -18,6 +19,7 @@ import {
   setAutomationPause,
 } from '../../../src/lib/commander/automationPause';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -52,9 +54,10 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, staff, { venue_id: requestedVenueId }, 'Automation Pause')) return;
     }
 
+    const staffObj = staff && typeof staff === 'object' ? /** @type {any} */ (staff) : null;
     const venueId =
-      staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null
-        ? staff.venue_id
+      staffObj && staffObj.venue_id !== undefined && staffObj.venue_id !== null
+        ? staffObj.venue_id
         : requestedVenueId;
 
     if (!venueId) {
@@ -93,15 +96,16 @@ export default async function handler(req, res) {
     }
 
     const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 240) : '';
-    const saved = await setAutomationPause(supabase, {
+    const saved = await setAutomationPause(supabase, /** @type {any} */ ({
       venueId,
       paused: body.paused,
-      staff,
+      staff: staffObj,
       reason,
-    });
+    }));
 
     if (!saved.ok) {
-      console.warn('[promotions/automation-pause] save error:', saved.error?.message || saved.error);
+      const saveErr = /** @type {any} */ (saved.error);
+      console.warn('[promotions/automation-pause] save error:', saveErr?.message || saveErr);
       return res.status(500).json({
         success: false,
         error: 'Failed To Update Automation Pause State',
@@ -115,7 +119,7 @@ export default async function handler(req, res) {
       },
       {
         venueId,
-        staffId: staff && staff !== true ? staff.id || null : null,
+        staffId: staffObj ? staffObj.id || null : null,
         targetType: 'commander_venue_settings',
         targetId: String(venueId),
         targetName: 'Auto-Comps & Promo Automation',
@@ -126,13 +130,12 @@ export default async function handler(req, res) {
         },
         req,
       }
-    ).catch((e) => console.warn('[promotions/automation-pause] audit warning:', e?.message || e));
+    ).catch((/** @type {any} */ e) => console.warn('[promotions/automation-pause] audit warning:', e?.message || e));
 
     try {
-      const actor =
-        staff && typeof staff === 'object'
-          ? (staff.display_name || staff.name || staff.email || 'Manager')
-          : 'Manager';
+      const actor = staffObj
+        ? (staffObj.display_name || staffObj.name || staffObj.email || 'Manager')
+        : 'Manager';
       const { error: actErr } = await supabase.from('commander_activity_log').insert({
         venue_id: venueId,
         event_type: body.paused ? 'automation_paused' : 'automation_resumed',
@@ -140,14 +143,14 @@ export default async function handler(req, res) {
           ? 'Auto-Comps & Promo Automation Paused'
           : 'Auto-Comps & Promo Automation Resumed',
         detail: saved.state.reason || (body.paused ? 'Room Kill Switch Activated' : 'Room Kill Switch Cleared'),
-        actor_id: staff && staff !== true ? staff.id || null : null,
+        actor_id: staffObj ? staffObj.id || null : null,
         actor_name: actor,
         metadata: saved.state,
       });
       if (actErr) {
         console.warn('[promotions/automation-pause] activity log warning:', actErr.message || actErr);
       }
-    } catch (actEx) {
+    } catch (/** @type {any} */ actEx) {
       console.warn('[promotions/automation-pause] activity log warning:', actEx?.message || actEx);
     }
 
@@ -162,10 +165,10 @@ export default async function handler(req, res) {
         ? 'Auto-Comps & Promo Automation Paused'
         : 'Auto-Comps & Promo Automation Resumed',
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try {
       reportApiError(err, req);
-    } catch (_e) {
+    } catch (/** @type {any} */ _e) {
       console.warn('[App] Handled exception:', _e?.message || _e);
     }
     console.warn('[promotions/automation-pause] Error:', err?.message || err);

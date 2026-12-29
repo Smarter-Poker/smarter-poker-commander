@@ -33,8 +33,9 @@ import {
 } from '../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 import { resolveIncidentNvrBookmarkUrl } from '../../src/lib/commander/surveillanceBookmark';
+import { csvSafeCell, buildIncidentsExportCsv } from '../../src/lib/commander/csvSafe';
 
-export { resolveIncidentNvrBookmarkUrl };
+export { resolveIncidentNvrBookmarkUrl, csvSafeCell, buildIncidentsExportCsv };
 
 const RulebookLookupModal = dynamic(
   () => import('../../src/components/commander/ops/RulebookLookupModal'),
@@ -1444,31 +1445,8 @@ export default function IncidentsPage() {
   }
 
   function handleExportCsv() {
-    const csvEscape = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
-    const headers = [
-      'ID', 'Created At', 'Status', 'Severity', 'Type', 'Table', 'Players Involved',
-      'Floor Ruling', 'Witnesses', 'Follow-Up', 'Reported By', 'Description', 'Resolution', 'Resolved At',
-    ];
-    const lines = [
-      headers.map(csvEscape).join(','),
-      ...filteredIncidents.map((i) => [
-        i.id,
-        i.created_at || '',
-        i.resolved ? 'Resolved' : 'Open',
-        i.severity || '',
-        i.incident_type || '',
-        i.table_number ? `T${i.table_number}` : '',
-        asArray(i.players_involved).join('; '),
-        i.action_taken || '',
-        i.witnesses || '',
-        i.follow_up_required ? 'Yes' : 'No',
-        i.reported_by_name || '',
-        i.description || '',
-        i.resolution || '',
-        i.resolved_at || '',
-      ].map(csvEscape).join(',')),
-    ];
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const csvText = buildIncidentsExportCsv(filteredIncidents);
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

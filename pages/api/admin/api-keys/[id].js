@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Admin API Key Revocation API
  * DELETE /api/commander/admin/api-keys/[id]
@@ -12,6 +13,9 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -43,7 +47,8 @@ export default async function handler(req, res) {
       return res.status(scope.status || 401).json({ success: false, error: scope.error });
     }
 
-    const { id, venue_id: queryVenueId } = req.query;
+    const { id: rawId, venue_id: queryVenueId } = req.query || {};
+    const id = Array.isArray(rawId) ? String(rawId[0] || '').trim() : String(rawId || '').trim();
     if (!id) {
       return res.status(400).json({ success: false, error: 'Key ID Required' });
     }
@@ -51,6 +56,10 @@ export default async function handler(req, res) {
     if (req.method !== 'DELETE') {
       res.setHeader('Allow', 'DELETE');
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
+    if (!UUID_RE.test(id)) {
+      return res.status(400).json({ success: false, error: 'Valid API Key UUID Is Required' });
     }
 
     const { data: keyRow, error: lookupErr } = await supabase
@@ -87,10 +96,10 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: 'Failed To Revoke API Key' });
     }
     return res.status(200).json({ success: true });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try {
       reportApiError(err, req);
-    } catch (_loggingErr) {
+    } catch (/** @type {any} */ _loggingErr) {
       console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
     }
     console.warn('[API Error]', err);

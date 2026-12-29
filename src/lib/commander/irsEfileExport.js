@@ -1,6 +1,6 @@
 /**
  * IRS IRIS CSV & FIRE Publication 1220 Fixed-Width W-2G Batch Export + Delivery Receipt Helpers
- * (Round 4 — Item #11)
+ * (Round 4 - Item #11)
  *
  * Pure, zero-dependency generators for:
  *  - buildIrsIrisW2gCsv(events, venue):
@@ -12,7 +12,7 @@
  *    existing production columns of `commander_tax_events` (`player_acknowledged`,
  *    `acknowledged_at`, `notes`) + chained audit entries in `commander_audit_logs`.
  */
-import { escapeCsvCell } from './reportExport';
+import { csvSafeCell as escapeCsvCell } from './csvSafe';
 import { yearOfKey } from './businessDate';
 
 export const W2G_DELIVERY_METHODS = Object.freeze(['printed', 'handed', 'emailed']);
@@ -325,7 +325,7 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
   const records = [];
   let seq = 1;
 
-  // T Record — Transmitter (750 chars)
+  // T Record -- Transmitter (750 chars)
   const tRec = [
     'T',                                   // 1
     taxYear,                               // 2-5
@@ -352,7 +352,7 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
   ].join('');
   records.push(finishFireRecord(tRec));
 
-  // A Record — Payer (750 chars)
+  // A Record -- Payer (750 chars)
   const aRec = [
     'A',                                   // 1
     taxYear,                               // 2-5 Payment Year
@@ -378,7 +378,7 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
   ].join('');
   records.push(finishFireRecord(aRec));
 
-  // B Records — Payees (750 chars each)
+  // B Records -- Payees (750 chars each)
   let totalNet = 0;
   let totalWithholding = 0;
 
@@ -429,7 +429,7 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
     records.push(finishFireRecord(bRec));
   }
 
-  // C Record — End of Payer (750 chars)
+  // C Record -- End of Payer (750 chars)
   const cRec = [
     'C',                                   // 1
     padZero(list.length, 8),               // 2-9 Number of Payees
@@ -444,7 +444,7 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
   ].join('');
   records.push(finishFireRecord(cRec));
 
-  // F Record — End of Transmission (750 chars)
+  // F Record -- End of Transmission (750 chars)
   const fRec = [
     'F',                                   // 1
     padZero(1, 8),                         // 2-9 Number of 'A' Records

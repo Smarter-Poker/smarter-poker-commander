@@ -327,23 +327,11 @@ export async function loadVenueLeagueEscrowSummary(
   };
 }
 
+import { csvSafeCell } from './csvSafe';
+
 function escapeCsvCell(val) {
-  if (val === null || val === undefined) return '';
-  if (typeof val === 'number') {
-    return Number.isFinite(val) ? String(val) : '';
-  }
-  if (typeof val === 'boolean') {
-    return val ? 'true' : 'false';
-  }
-  let text = String(val);
-  // Prevent spreadsheet formula injection while keeping negative numbers intact.
-  if (/^[=+\-@\t\r]/.test(text) && !/^-\d+(\.\d+)?$/.test(text)) {
-    text = `'${text}`;
-  }
-  if (/[",\r\n]/.test(text)) {
-    return `"${text.replace(/"/g, '""')}"`;
-  }
-  return text;
+  if (typeof val === 'number' && !Number.isFinite(val)) return '';
+  return csvSafeCell(val);
 }
 
 function encodeCsvSheet(headers, rows) {

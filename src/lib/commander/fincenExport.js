@@ -1,5 +1,5 @@
 /**
- * FinCEN Title 31 CTR Deadline Escalation & CTR Worksheet (Round 4 — Item #6)
+ * FinCEN Title 31 CTR Deadline Escalation & CTR Worksheet (Round 4 - Item #6)
  *
  * Pure, zero-dependency helpers:
  *  - classifyCtrDeadline(dueDate, filedAt, now, ctx):
@@ -14,7 +14,7 @@
  *      E-Filing site. Not a FinCEN batch file.
  */
 import { businessDateKey, diffDaysKeys, isDateKey } from './businessDate';
-import { escapeCsvCell } from './reportExport';
+import { csvSafeCell as escapeCsvCell } from './csvSafe';
 
 export const CTR_FILING_WINDOW_DAYS = 15;
 export const CTR_WARNING_LEAD_DAYS = 3; // Day 12 of a 15-day filing window (3 days left)

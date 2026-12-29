@@ -30,6 +30,7 @@ import {
 import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asObject } from '../../../lib/commander/apiShape';
+import { csvSafeCell } from '../../../lib/commander/csvSafe';
 
 const TABS = [
   { id: 'readiness', label: 'Readiness', icon: ShieldCheck },
@@ -81,12 +82,22 @@ function statusBadgeStyle(status) {
   };
 }
 
-function escapeCsvCell(val) {
-  const str = String(val ?? '');
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
+export function escapeCsvCell(val) {
+  return csvSafeCell(val);
+}
+
+export function buildTdClockAuditCsv(entries = []) {
+  const headers = ['Timestamp', 'Action', 'Actor', 'Level', 'Reason', 'Skew Ms'];
+  const list = Array.isArray(entries) ? entries : [];
+  const rows = list.map((entry) => [
+    entry?.at || '',
+    entry?.action || '',
+    entry?.actor_name || '',
+    entry?.level ?? '',
+    entry?.reason || '',
+    entry?.skew_ms ?? '',
+  ]);
+  return [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\n');
 }
 
 function escapeHtml(val) {
@@ -317,16 +328,7 @@ export default function TdWave2OperationsDrawer({
 
   const handleExportAuditCsv = () => {
     if (typeof window === 'undefined' || auditEntries.length === 0) return;
-    const headers = ['Timestamp', 'Action', 'Actor', 'Level', 'Reason', 'Skew Ms'];
-    const rows = auditEntries.map((entry) => [
-      entry?.at || '',
-      entry?.action || '',
-      entry?.actor_name || '',
-      entry?.level ?? '',
-      entry?.reason || '',
-      entry?.skew_ms ?? '',
-    ]);
-    const csv = [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\n');
+    const csv = buildTdClockAuditCsv(auditEntries);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');

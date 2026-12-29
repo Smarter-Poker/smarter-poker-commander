@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Smart Table-Starter Demand Advisor & Wait-Time Forecaster API
  * GET /api/commander/tables/demand-advisor?venue_id=...
@@ -13,6 +14,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { analyzeRoomDemand } from '../../../src/lib/commander/tableDemandEngine';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -95,10 +97,10 @@ export default async function handler(req, res) {
         ...analysis,
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try {
       reportApiError(err, req);
-    } catch (_loggingErr) {
+    } catch (/** @type {any} */ _loggingErr) {
       console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
     }
     console.error('[DemandAdvisor] Unhandled API error:', err?.message || err);

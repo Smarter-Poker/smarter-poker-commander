@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Close-Day Dealer Toke Pool & Downs Reconciliation API
  * GET /api/commander/reports/close-day-toke-summary?venue_id=...(&date=YYYY-MM-DD)
@@ -18,6 +19,7 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -30,6 +32,7 @@ function getSupabase() {
 
 /**
  * Pure aggregator for dealer toke pool & downs reconciliation.
+ * @param {Array<Record<string, any>>} [rotations]
  */
 export function computeCloseDayTokeSummary(rotations = []) {
   const rows = Array.isArray(rotations) ? rotations : [];
@@ -100,7 +103,7 @@ export default async function handler(req, res) {
     const staff = await guardManager(req, res);
     if (!staff) return;
 
-    const venueId = req.query.venue_id || (staff && staff !== true ? staff.venue_id : null);
+    const venueId = req.query.venue_id || staff.venue_id || null;
     if (!venueId) {
       return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     }
@@ -130,7 +133,7 @@ export default async function handler(req, res) {
         ...summary,
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch { /* non-fatal */ }
     console.warn('[API Error /reports/close-day-toke-summary]', err?.message || err);
     if (!res.headersSent) {

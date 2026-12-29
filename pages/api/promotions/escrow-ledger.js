@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Promo & Bad-Beat Jackpot Trust Escrow Ledger API (#14)
  * GET  /api/commander/promotions/escrow-ledger?venue_id=...[&pool_key=...][&business_date=YYYY-MM-DD]
@@ -17,6 +18,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { businessDateKey, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 export const VALID_ESCROW_ENTRY_TYPES = Object.freeze([
   'drop',
@@ -28,6 +30,7 @@ export const VALID_ESCROW_ENTRY_TYPES = Object.freeze([
 const CREDIT_ENTRY_TYPES = new Set(['drop', 'seed', 'seed_in', 'adjustment_credit', 'transfer_in']);
 const DEBIT_ENTRY_TYPES = new Set(['payout', 'adjustment_debit', 'transfer_out']);
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -55,6 +58,8 @@ function toPositiveCents(amountCents, amountDollars) {
 /**
  * Compute penny-exact escrow summary across `commander_jackpot_ledger` rows.
  * Guarantees `total_drops_cents - total_payouts_cents === held_escrow_balance_cents`.
+ *
+ * @param {Array<Record<string, any>>} [rows]
  */
 export function summarizeEscrowLedgerRows(rows = []) {
   const byPool = new Map();
@@ -169,27 +174,24 @@ export default async function handler(req, res) {
         });
       }
 
-      let q = sb
-        .from('commander_jackpot_ledger')
-        .select('id, venue_id, pool_key, entry_type, amount_cents, balance_after_cents, reference_id, business_date, notes, created_by, created_at')
-        .eq('venue_id', venueId)
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false })
-        .limit(1000);
+      const { rows: rawRows } = await readAllPages(() => {
+        let q = sb
+          .from('commander_jackpot_ledger')
+          .select('id, venue_id, pool_key, entry_type, amount_cents, balance_after_cents, reference_id, business_date, notes, created_by, created_at')
+          .eq('venue_id', venueId);
+        if (poolKey) q = q.eq('pool_key', poolKey);
+        if (businessDate) q = q.eq('business_date', businessDate);
+        return q;
+      });
+      const rows = sortRows(rawRows, [['created_at', 'desc'], ['id', 'desc']]);
 
-      if (poolKey) q = q.eq('pool_key', poolKey);
-      if (businessDate) q = q.eq('business_date', businessDate);
-
-      const { data: rows, error } = await q;
-      if (error) throw error;
-
-      const summary = summarizeEscrowLedgerRows(rows || []);
+      const summary = summarizeEscrowLedgerRows(rows);
       return res.status(200).json({
         success: true,
         data: {
           venue_id: venueId,
           ...summary,
-          entries: (rows || []).slice(0, 200),
+          entries: rows.slice(0, 200),
         },
       });
     }
@@ -262,16 +264,14 @@ export default async function handler(req, res) {
     }
 
     // Re-read full pool totals so caller immediately receives penny-exact held_escrow_balance_cents
-    const { data: poolRows, error: readErr } = await sb
-      .from('commander_jackpot_ledger')
-      .select('id, venue_id, pool_key, entry_type, amount_cents, balance_after_cents, reference_id, business_date, notes, created_by, created_at')
-      .eq('venue_id', venueId)
-      .order('created_at', { ascending: false })
-      .order('id', { ascending: false })
-      .limit(1000);
-
-    if (readErr) throw readErr;
-    const summary = summarizeEscrowLedgerRows(poolRows || []);
+    const { rows: rawPoolRows } = await readAllPages(() =>
+      sb
+        .from('commander_jackpot_ledger')
+        .select('id, venue_id, pool_key, entry_type, amount_cents, balance_after_cents, reference_id, business_date, notes, created_by, created_at')
+        .eq('venue_id', venueId),
+    );
+    const poolRows = sortRows(rawPoolRows, [['created_at', 'desc'], ['id', 'desc']]);
+    const summary = summarizeEscrowLedgerRows(poolRows);
     const replayed = Boolean(rpcResult?.replayed);
 
     return res.status(replayed ? 200 : 201).json({
@@ -282,7 +282,7 @@ export default async function handler(req, res) {
         ...summary,
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch { /* ignore */ }
     console.warn('[promotions/escrow-ledger] error:', err?.message || err);
     if (!res.headersSent) {

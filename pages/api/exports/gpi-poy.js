@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Global Poker Index (GPI) & CardPlayer POY Official Tournament Results Export API (Phase 3 - Item #27)
  * GET /api/commander/exports/gpi-poy?tournament_id=...&format=gpi_csv|cardplayer_csv|json
@@ -15,8 +16,12 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 import { buildGpiAndCardPlayerExport } from '../../../src/lib/commander/seriesOverlayAndGpi';
 
+export { csvSafeCell };
+
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -163,7 +168,7 @@ export default async function handler(req, res) {
       return res.status(200).json(built.payload);
     }
     return res.status(200).send(built.csv);
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try {
       reportApiError(err, req);
     } catch { /* ignore */ }

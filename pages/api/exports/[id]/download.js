@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Streaming Export Job Download API
  * GET /api/commander/exports/[id]/download - Stream CSV or JSON file for a completed export job
@@ -24,6 +25,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { downloadExportFile, isExportObjectPathForVenue } from '../../../../src/lib/commander/exportStorage';
 import { denyExportPermission, logExportAudit } from '../../../../src/lib/commander/exportPermissions';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -128,13 +130,14 @@ async function handler(req, res) {
     if (blob) {
       if (Number.isFinite(blob.size)) res.setHeader('Content-Length', blob.size);
       res.status(200);
-      await pipeline(Readable.fromWeb(blob.stream()), res);
+      await pipeline(Readable.fromWeb(/** @type {any} */ (blob.stream())), res);
       return undefined;
     }
-    res.setHeader('Content-Length', buffer.length);
-    return res.status(200).send(buffer);
-  } catch (error) {
-    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    const safeBuffer = buffer || Buffer.alloc(0);
+    res.setHeader('Content-Length', safeBuffer.length);
+    return res.status(200).send(safeBuffer);
+  } catch (/** @type {any} */ error) {
+    try { reportApiError(error, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Download export error:', error);
     if (!res.headersSent) {
       return res.status(500).json({ success: false, error: 'Internal Server Error' });

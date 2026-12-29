@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Active Promotions API - GET /api/commander/promotions/active
  * Public endpoint for players to view active promotions at a venue
@@ -11,6 +12,7 @@ import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/busin
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { annotateRunningNow } from '../../../src/lib/commander/promotionSchedule';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -78,7 +80,7 @@ export default async function handler(req, res) {
         .eq('status', 'active')
         .order('is_featured', { ascending: false })
         .order('created_at', { ascending: false })
-        .limit(Math.min(Math.max(parseInt(limit, 10) || 20, 1), 500));
+        .limit(Math.min(Math.max(parseInt(String(limit), 10) || 20, 1), 500));
 
       if (promotion_type) {
         query = query.eq('promotion_type', promotion_type);
@@ -88,11 +90,11 @@ export default async function handler(req, res) {
       if (error) throw error;
 
       // Filter by public venue visibility and venue calendar date window (start_date through end_date inclusive)
-      const hasHiddenVenue = (promotions || []).some((p) => p.poker_venues && !isPublicVenueRow(p.poker_venues));
-      const active = (promotions || []).filter(p => {
+      const hasHiddenVenue = (promotions || []).some((/** @type {any} */ p) => p.poker_venues && !isPublicVenueRow(p.poker_venues));
+      const active = (promotions || []).filter((/** @type {any} */ p) => {
         if (p.is_active === false) return false;
         if (p.poker_venues && !isPublicVenueRow(p.poker_venues)) return false;
-        const today = businessDateKey(now, venueTimeZone(p.poker_venues));
+        const today = businessDateKey(now, venueTimeZone(p.poker_venues)) || '';
         if (p.start_date && String(p.start_date).slice(0, 10) > today) return false;
         if (p.end_date && String(p.end_date).slice(0, 10) < today) return false;
         return true;
@@ -103,7 +105,7 @@ export default async function handler(req, res) {
         success: true,
         // running_now / window: whether its hours and weekdays are open now
         // (promotionSchedule.js); players still see one that runs later.
-        data: { promotions: annotateRunningNow(active, now, (p) => venueTimeZone(p.poker_venues)) },
+        data: { promotions: annotateRunningNow(active, now, (/** @type {any} */ p) => venueTimeZone(p.poker_venues)) },
       });
     } catch (error) {
       console.warn('Active promotions error:', error);
@@ -112,8 +114,8 @@ export default async function handler(req, res) {
         error: { code: 'SERVER_ERROR', message: 'Failed To Fetch Active Promotions' },
       });
     }
-  } catch (err) {
-    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ err) {
+    try { reportApiError(err, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

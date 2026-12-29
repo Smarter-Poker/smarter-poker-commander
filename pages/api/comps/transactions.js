@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Comp Transactions API
  * Reference: IMPLEMENTATION_PHASES.md - Phase 5
@@ -25,6 +26,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // comps/balances. This route is a second door to the same balance and had none.
 export const MAX_MANUAL_COMP_AMOUNT = 100000;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -58,8 +60,8 @@ export default async function handler(req, res) {
 
     res.setHeader('Allow', ['GET', 'POST']);
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
-  } catch (err) {
-    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ err) {
+    try { reportApiError(err, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
@@ -93,8 +95,8 @@ async function listTransactions(req, res) {
       offset = '0',
     } = req.query;
 
-    const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
-    const parsedOffset = Math.max(parseInt(offset, 10) || 0, 0);
+    const parsedLimit = Math.min(Math.max(parseInt(String(limit), 10) || 50, 1), 200);
+    const parsedOffset = Math.max(parseInt(String(offset), 10) || 0, 0);
 
     let query = getSupabase()
       .from('commander_comp_transactions')
@@ -114,7 +116,7 @@ async function listTransactions(req, res) {
       }
       query = query.eq('venue_id', verifiedStaff.venue_id);
       if (player_id) query = query.eq('player_id', player_id);
-    } else if (venue_id) {
+    } else if (venue_id && user) {
       const { data: staff, error: staffErr } = await getSupabase()
         .from('commander_staff')
         .select('id, role')
@@ -131,7 +133,7 @@ async function listTransactions(req, res) {
       } else {
         query = query.eq('venue_id', venue_id).eq('player_id', user.id);
       }
-    } else {
+    } else if (user) {
       query = query.eq('player_id', user.id);
     }
 
@@ -142,7 +144,7 @@ async function listTransactions(req, res) {
     const { data, error, count } = await query;
     if (error) throw error;
 
-    const formattedTransactions = (data || []).map(t => ({
+    const formattedTransactions = (data || []).map((/** @type {any} */ t) => ({
       ...t,
       type: t.transaction_type === 'earn' || t.transaction_type === 'bonus' ? 'earn' : 'redeem',
       amount: parseFloat(t.amount || 0),
@@ -193,6 +195,7 @@ async function createTransaction(req, res, terminalStaff) {
       });
     }
 
+    /** @type {any} */
     let staff = terminalStaff && terminalStaff !== true ? terminalStaff : null;
     const rawOverride = req.headers['x-staff-override'] || req.body?.override_staff_session;
     if (rawOverride) {
@@ -285,13 +288,13 @@ async function createTransaction(req, res, terminalStaff) {
       });
     }
 
-    if (await refuseCompSelfDealing(getSupabase(), req, res, {
+    if (await refuseCompSelfDealing(getSupabase(), req, res, /** @type {any} */ ({
       venueId: venue_id,
       actorStaff: staff,
       terminalStaff: terminalStaff && terminalStaff !== true ? terminalStaff : null,
       targetMember,
       targetPlayerId: cleanPlayerId,
-    })) {
+    }))) {
       return;
     }
     const { data, error } = await getSupabase().rpc('issue_manual_comp', {
@@ -331,8 +334,8 @@ async function createTransaction(req, res, terminalStaff) {
         ? `$${parsedAmount.toFixed(2)} Comp Issued Successfully`
         : `$${Math.abs(parsedAmount).toFixed(2)} Adjustment Applied`,
     });
-  } catch (error) {
-    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ error) {
+    try { reportApiError(error, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create transaction error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

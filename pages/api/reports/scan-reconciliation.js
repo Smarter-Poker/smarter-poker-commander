@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * End-of-Shift Signed Scan Reconciliation Report API
  * GET /api/commander/reports/scan-reconciliation?from=<iso>&to=<iso>&format=json|csv
@@ -20,10 +21,11 @@ import {
   signScanReconciliationDigest,
   buildReceiptQrSvgDataUrl,
 } from '../../../src/lib/commander/receiptVerification';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 
 const SCAN_RECONCILIATION_ROLES = Object.freeze([...MANAGER_ROLES, 'gm', 'cashier']);
-const CSV_FORMULA_PREFIX_RE = /^\s*[=+\-@\t\r]/;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -52,14 +54,9 @@ function categorizeEventType(eventType) {
   return 'other_scans';
 }
 
+/** @param {unknown} val @returns {string} */
 export function escapeCsvCell(val) {
-  if (val === null || val === undefined) return '';
-  const raw = String(val);
-  const safe = CSV_FORMULA_PREFIX_RE.test(raw) ? `'${raw}` : raw;
-  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== raw) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
+  return csvSafeCell(val);
 }
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -120,12 +117,14 @@ export default async function handler(req, res) {
     const activityRows = Array.isArray(activityRead.rows) ? activityRead.rows : [];
     const securityRows = Array.isArray(securityRead.rows) ? securityRead.rows : [];
 
+    /** @type {Record<string, { key: string, label: string, count: number }>} */
     const buckets = {};
     for (const cat of CATEGORY_MATCHERS) {
       buckets[cat.key] = { key: cat.key, label: cat.label, count: 0 };
     }
     buckets.other_scans = { key: 'other_scans', label: 'Other Room Activity', count: 0 };
 
+    /** @type {Record<string, number>} */
     const stationCounts = {};
     for (const row of activityRows) {
       const catKey = categorizeEventType(row.event_type);
@@ -192,7 +191,7 @@ export default async function handler(req, res) {
         recent_security_alerts: securityRows.slice(0, 25),
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch { /* ignore */ }
     console.warn('[reports/scan-reconciliation] error:', err?.message || err);
     if (!res.headersSent) {

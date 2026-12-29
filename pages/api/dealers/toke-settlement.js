@@ -16,7 +16,8 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
-import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
+import { csvSafeCell as escapeCsvCell } from '../../../src/lib/commander/csvSafe';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 import { fireServerVenuePulse } from '../../../src/lib/commander/venueRealtimePulse';
 
 const TOKE_SETTLEMENT_ROLES = [...new Set([...CASHIER_ROLES, ...MANAGER_ROLES])];
@@ -268,6 +269,12 @@ export default async function handler(req, res) {
         });
       }
       const tournamentId = req.query?.tournament_id ? String(req.query.tournament_id).trim() : null;
+      if (tournamentId && !UUID_RE.test(tournamentId)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_TOURNAMENT_ID', message: 'Valid Tournament UUID Is Required' },
+        });
+      }
       const range = businessDayRange(requestedDate, timeZone, rolloverHour);
 
       let tournamentTableIds = null;
@@ -285,37 +292,33 @@ export default async function handler(req, res) {
         }
       }
 
-      const [rotRes, settlementsRes, venueRes] = await Promise.all([
-        sb
-          .from('commander_dealer_rotations')
-          .select('id, dealer_id, dealer_name, table_id, table_number, started_at, ended_at')
-          .eq('venue_id', venueId)
-          .gte('started_at', range.start)
-          .lt('started_at', range.end)
-          .order('started_at', { ascending: true })
-          .limit(1000),
-        (() => {
+      const [rotPages, settlementPages, venueRes] = await Promise.all([
+        readAllPages(() =>
+          sb
+            .from('commander_dealer_rotations')
+            .select('id, dealer_id, dealer_name, table_id, table_number, started_at, ended_at')
+            .eq('venue_id', venueId)
+            .gte('started_at', range.start)
+            .lt('started_at', range.end),
+        ),
+        readAllPages(() => {
           let q = sb
             .from('commander_dealer_toke_settlements')
             .select('*')
             .eq('venue_id', venueId)
-            .eq('business_date', requestedDate)
-            .order('created_at', { ascending: false })
-            .limit(1000);
+            .eq('business_date', requestedDate);
           if (tournamentId) q = q.eq('tournament_id', tournamentId);
           return q;
-        })(),
+        }),
         sb.from('poker_venues').select('name').eq('id', venueId).maybeSingle(),
       ]);
 
-      if (rotRes.error) throw rotRes.error;
-      if (settlementsRes.error) throw settlementsRes.error;
-
-      const verifiedDowns = calculateVerifiedDealerDowns(rotRes.data || [], {
+      const orderedRotations = sortRows(rotPages.rows || [], [['started_at', 'asc'], ['id', 'asc']]);
+      const verifiedDowns = calculateVerifiedDealerDowns(orderedRotations, {
         tournamentTableIds,
         tournamentTableNumbers,
       });
-      const settlements = Array.isArray(settlementsRes.data) ? settlementsRes.data : [];
+      const settlements = sortRows(settlementPages.rows || [], [['created_at', 'desc'], ['id', 'desc']]);
 
       if (String(req.query?.format || '').trim().toLowerCase() === 'irs_4070_csv') {
         const csv = buildIrsForm4070Csv(settlements, {
@@ -643,6 +646,14 @@ export default async function handler(req, res) {
     }
 
     if (action === 'distribute_tournament_toke_pool') {
+      const tournamentId = body.tournament_id ? String(body.tournament_id).trim() : null;
+      if (tournamentId && !UUID_RE.test(tournamentId)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_TOURNAMENT_ID', message: 'Valid Tournament UUID Is Required' },
+        });
+      }
+
       const poolCents = toCentsExact(body.pool_amount_cents ?? body.total_pool_cents, body.pool_amount ?? body.total_pool);
       if (!Number.isInteger(poolCents) || poolCents <= 0 || poolCents > 100_000_000) {
         return res.status(400).json({
@@ -651,7 +662,6 @@ export default async function handler(req, res) {
         });
       }
 
-      const tournamentId = body.tournament_id ? String(body.tournament_id).trim() : null;
       const batchIdemKey = String(body.idempotency_key || req.headers?.['x-idempotency-key'] || '').trim();
 
       let candidateDealers = Array.isArray(body.dealers) ? body.dealers : null;
@@ -671,15 +681,15 @@ export default async function handler(req, res) {
             tournamentTableNumbers = new Set(tblRes.data.map((t) => String(t.table_number)).filter(Boolean));
           }
         }
-        const rotRes = await sb
-          .from('commander_dealer_rotations')
-          .select('id, dealer_id, dealer_name, table_id, table_number, started_at, ended_at')
-          .eq('venue_id', venueId)
-          .gte('started_at', range.start)
-          .lt('started_at', range.end)
-          .limit(1000);
-        if (rotRes.error) throw rotRes.error;
-        candidateDealers = calculateVerifiedDealerDowns(rotRes.data || [], {
+        const rotPages = await readAllPages(() =>
+          sb
+            .from('commander_dealer_rotations')
+            .select('id, dealer_id, dealer_name, table_id, table_number, started_at, ended_at')
+            .eq('venue_id', venueId)
+            .gte('started_at', range.start)
+            .lt('started_at', range.end),
+        );
+        candidateDealers = calculateVerifiedDealerDowns(rotPages.rows || [], {
           tournamentTableIds,
           tournamentTableNumbers,
         });
