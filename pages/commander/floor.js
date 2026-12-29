@@ -29,6 +29,7 @@ import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getTableHeatmapStyle } from '../../src/components/commander/floor/FloorHeatmapBar';
 import { SEAT_STATES, SEAT_STATE_ORDER, seatStateInfo, seatAriaLabel } from '../../src/lib/commander/floorLabels';
@@ -913,13 +914,13 @@ export default function FloorMap() {
     mapRefresh.current = reader;
     setSaving(false);
     fetchAll();
-    const poll = setInterval(fetchAll, 30000);
     return () => {
       mapRefresh.current = null;
       reader.stop();
-      clearInterval(poll);
     };
   }, [venueId, readMap, fetchAll]);
+
+  useVisibilityPolling(fetchAll, 30000, { enabled: Boolean(venueId) });
 
   useCommanderSync(venueId, fetchAll, { entities: ['tables', 'games', 'floor_calls', 'dealers', 'waitlist'] });
   useDealerRotationSignal(venueId, fetchAll);

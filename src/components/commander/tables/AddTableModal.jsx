@@ -10,6 +10,7 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
 import { CURATED_TABLE_RULE_TAGS, normalizeRuleTagList } from '../../../lib/commander/tableRuleTags';
 import { tableDisplayName } from '../../../lib/commander/tableLabel';
+import { SatinDialog } from '../shared/Satin';
 
 const STATUS_BADGE = {
   reserved: { bg: 'rgba(16, 84, 174, 0.14)', border: '#1054AE', text: '#F2F7FF', label: 'Escrow Held' },
@@ -396,24 +397,15 @@ export default function AddTableModal({
   );
 
   return (
-    <div
-      style={{
-        position: 'fixed', inset: 0, background: 'rgba(4,13,24,0.78)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        zIndex: 100, padding: '16px',
-      }}
-      onClick={onClose}
+    <SatinDialog
+      id="tables-add-table-modal"
+      open
+      onDismiss={onClose}
+      label="Add Table"
+      className="z-[100] p-4"
+      sheetClassName="w-full max-w-[520px] max-h-[90vh] overflow-y-auto p-0 rounded-[14px]"
+      style={{ background: '#0A1829', border: '1px solid #2A4560' }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Add Table"
-        style={{
-          background: '#0A1829', border: '1px solid #2A4560', borderRadius: '14px',
-          width: '100%', maxWidth: '520px', maxHeight: '90vh', overflowY: 'auto',
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
         <div style={{
           padding: '16px', borderBottom: '1px solid #2A4560',
           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
@@ -880,7 +872,6 @@ export default function AddTableModal({
             )}
           </div>
         )}
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

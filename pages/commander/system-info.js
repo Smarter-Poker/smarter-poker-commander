@@ -53,6 +53,7 @@ import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspa
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { apiData, apiFailed, apiError, asArray, asObject, isPlainObject } from '../../src/lib/commander/apiShape';
@@ -164,14 +165,10 @@ export default function SystemInfoPage() {
     entities: ['settings', 'displays', 'print_jobs'],
   });
 
-  // Optional 30s auto-refresh
-  useEffect(() => {
-    if (!autoRefresh || !staff) return undefined;
-    const id = setInterval(() => {
-      fetchInfo({ showRefresh: true });
-    }, 30000);
-    return () => clearInterval(id);
-  }, [autoRefresh, staff, fetchInfo]);
+  // Optional 30s visibility-aware auto-refresh
+  useVisibilityPolling(() => {
+    fetchInfo({ showRefresh: true });
+  }, 30000, { enabled: Boolean(autoRefresh && staff) });
 
   return (
     <CommanderLayout title={`System Info | ${venueName || 'Commander'}`} backHref="/commander/dashboard?card=reports">

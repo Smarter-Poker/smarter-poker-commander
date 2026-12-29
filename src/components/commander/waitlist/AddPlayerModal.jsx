@@ -8,6 +8,7 @@ import { X, Check, UserPlus, PhoneCall, Smartphone, ArrowRightLeft, Footprints, 
 import { isSamePlayer, normalizePlayerPhone } from '../../../lib/commander/playerIdentity';
 
 import { choiceKey as gameKey, parseGameLabel, gameChoiceTitles, gameLabelFromParts } from '../../../lib/commander/waitlistGameChoices';
+import { SatinDialog } from '../shared/Satin';
 
 const SIGNUP_SOURCES = [
   { id: 'walk_in', label: 'Walk-In', icon: Footprints, hint: 'In-Room Arrival' },
@@ -158,22 +159,16 @@ export default function AddPlayerModal({
   };
 
   return (
-    <div
-      style={{
-        position: 'fixed', inset: 0, zIndex: 55, background: 'rgba(4,13,24,0.85)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px'
-      }}
-      onClick={submitting ? undefined : onClose}
+    <SatinDialog
+      id="waitlist-add-player-modal"
+      open
+      onDismiss={submitting ? undefined : onClose}
+      disableEscape={submitting}
+      label="Add Player To Waitlist"
+      className="z-[55] p-4"
+      sheetClassName="w-full max-w-[500px] max-h-[90vh] overflow-y-auto p-5 rounded-xl"
+      style={{ background: '#0A1829', border: `1px solid ${border}` }}
     >
-      <div
-        role="dialog"
-        aria-label="Add Player To Waitlist"
-        style={{
-          background: '#0A1829', border: `1px solid ${border}`, borderRadius: '12px',
-          width: '100%', maxWidth: '500px', maxHeight: '90vh', overflowY: 'auto', padding: '20px'
-        }}
-        onClick={e => e.stopPropagation()}
-      >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <UserPlus size={18} color={accent} />
@@ -382,7 +377,6 @@ export default function AddPlayerModal({
             </button>
           )}
         </form>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

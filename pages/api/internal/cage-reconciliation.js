@@ -27,6 +27,7 @@
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { authorizeInternalProbe, recordCronRun } from '../../../src/lib/probe/internalJobAuth';
 import { runCageReconciliation, RUNBOOK_PATH } from '../../../src/lib/commander/cageReconciliationCheck';
 import { drawerRecordFindings } from '../../../src/lib/commander/cashierDrawersRead';
@@ -66,6 +67,7 @@ export default async function handler(req, res) {
     res.setHeader('Allow', 'GET');
     return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
   }
+  if (!applyRateLimit(req, res, LIMITS.read)) return;
   const auth = authorizeInternalProbe(req);
   if (!auth.ok) return res.status(auth.status).json({ ...auth.body, request_id: requestId });
 

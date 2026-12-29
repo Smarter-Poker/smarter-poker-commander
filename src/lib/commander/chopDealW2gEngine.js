@@ -20,12 +20,14 @@ const INACTIVE_ENTRY_STATUSES = new Set([
   'surrendered_multi_bag',
 ]);
 
+/** @param {unknown} amount */
 export function toUsdCents(amount) {
   const num = Number(amount);
   if (!Number.isFinite(num) || num < 0) return null;
   return Math.round(num * 100);
 }
 
+/** @param {unknown} cents */
 export function fromUsdCents(cents) {
   return Math.round(Number(cents) || 0) / 100;
 }
@@ -33,6 +35,7 @@ export function fromUsdCents(cents) {
 /**
  * Verify penny-exact chop pool conservation:
  *   sum(payouts) + left_to_play === distributable_pool
+ * @param {{ payoutVector?: Array<any>, leftToPlayAmount?: number | null, distributablePool?: number | null }} [opts]
  */
 export function verifyChopPoolConservation({
   payoutVector = [],
@@ -103,6 +106,7 @@ export function verifyChopPoolConservation({
   };
 }
 
+/** @param {any} entry */
 export function isActiveFinalistEntry(entry) {
   if (!entry || typeof entry !== 'object') return false;
   const status = String(entry.status || 'active').trim().toLowerCase();
@@ -112,6 +116,7 @@ export function isActiveFinalistEntry(entry) {
 
 /**
  * Validate finalist consents against the payout vector and active remaining tournament entries.
+ * @param {{ payoutVector?: Array<any>, playerConsents?: Array<any>, activeEntries?: Array<any>, agreementHash?: string }} [opts]
  */
 export function validateFinalistConsents({
   payoutVector = [],
@@ -191,6 +196,8 @@ export function validateFinalistConsents({
 
 /**
  * Compute a finalist's total tournament buy-in investment in cents (buy-in + fee + rebuys + add-on).
+ * @param {any} [entry]
+ * @param {any} [tournament]
  */
 export function computeEntryTotalInvestedCents(entry = {}, tournament = {}) {
   if (entry && typeof entry === 'object') {
@@ -227,6 +234,10 @@ export function computeEntryTotalInvestedCents(entry = {}, tournament = {}) {
   return buyinCents + (rebuyCount * rebuyUnitCents) + (addonCount * addonUnitCents);
 }
 
+/**
+ * @param {any} [entry]
+ * @param {any} [tournament]
+ */
 export function computeEntryTotalInvestedUsd(entry = {}, tournament = {}) {
   return fromUsdCents(computeEntryTotalInvestedCents(entry, tournament));
 }
@@ -235,6 +246,7 @@ export function computeEntryTotalInvestedUsd(entry = {}, tournament = {}) {
  * Recalculate IRS Form W-2G reporting obligations for every finalist in a locked chop deal.
  * IRS rule for poker tournaments: Form W-2G is required when net winnings
  * (chop_payout_usd - total_invested_usd) strictly exceed $5,000.00.
+ * @param {{ payoutVector?: Array<any>, entries?: Array<any>, tournament?: any, thresholdUsd?: number }} [opts]
  */
 export function recalculateChopW2gObligations({
   payoutVector = [],

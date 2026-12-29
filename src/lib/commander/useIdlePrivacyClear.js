@@ -13,6 +13,7 @@ export const DEFAULT_IDLE_PRIVACY_MS = 45000;
 /**
  * Pure timer + event-listener controller used by `useIdlePrivacyClear`.
  * Returns a cleanup function that clears the active timer and removes all listeners.
+ * @param {{ target?: EventTarget | null, timeoutMs?: number, onIdleClear?: (() => void) | null }} [opts]
  */
 export function attachIdlePrivacyTimer({
   target = typeof window !== 'undefined' ? window : null,
@@ -27,6 +28,7 @@ export function attachIdlePrivacyTimer({
     return () => {};
   }
 
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let timerId = null;
 
   const schedule = () => {
@@ -61,6 +63,9 @@ export function attachIdlePrivacyTimer({
   };
 }
 
+/**
+ * @param {{ enabled?: boolean, timeoutMs?: number, onIdleClear?: (() => void) | null }} [opts]
+ */
 export function useIdlePrivacyClear({
   enabled = true,
   timeoutMs = DEFAULT_IDLE_PRIVACY_MS,

@@ -27,6 +27,7 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, apiError, readJson } from '../../../lib/commander/apiShape';
 import { triggerTextDownload } from '../../../lib/commander/accountingExport';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
+import { SatinDialog } from '../shared/Satin';
 
 function toCents(value) {
   const num = Number(value);
@@ -279,14 +280,6 @@ export default function TokePoolModal({
   const [successMsg, setSuccessMsg] = useState('');
   const [finalizedCsvs, setFinalizedCsvs] = useState(null);
 
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
-
   const loadTokeData = useCallback(async (overrideStart, overrideEnd) => {
     if (!venueId) return;
     setLoading(true);
@@ -448,17 +441,14 @@ export default function TokePoolModal({
   const { rows, summary } = liveDistribution;
 
   return (
-    <div
-      className="fixed inset-0 bg-[#0A1829]/85 flex items-center justify-center z-50 p-3 sm:p-4 overflow-y-auto"
-      onClick={onClose}
+    <SatinDialog
+      id="dealers-toke-pool-modal"
+      open
+      onDismiss={onClose}
+      labelledBy="toke-pool-modal-title"
+      className="z-50 p-3 sm:p-4 overflow-y-auto"
+      sheetClassName="w-full max-w-5xl max-h-[92vh] overflow-y-auto p-0 rounded-2xl bg-[#0D192E] border border-[#445E77] shadow-2xl"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="toke-pool-modal-title"
-        className="w-full max-w-5xl max-h-[92vh] overflow-y-auto rounded-2xl bg-[#0D192E] border border-[#445E77] shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Header */}
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 px-5 py-4 bg-[#0D192E] border-b border-[#1E3A5F]">
           <div className="flex items-center gap-3 min-w-0">
@@ -839,7 +829,6 @@ export default function TokePoolModal({
             </div>
           )}
         </form>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

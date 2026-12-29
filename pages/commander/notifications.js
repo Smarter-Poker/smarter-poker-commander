@@ -63,7 +63,7 @@ import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 import { announcementCountLabel } from '../../src/lib/commander/announcementForm';
 import TestPushPanel from '../../src/components/commander/notifications/TestPushPanel';
 import DeliverabilityHealthPanel from '../../src/components/commander/notifications/DeliverabilityHealthPanel';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 
 const TYPE_CONFIG = {
   seat_available: { icon: Users, color: '#F2F7FF', label: 'Seat Available' },
@@ -1237,17 +1237,14 @@ export default function NotificationCenter() {
 
         {/* ─── BUILT-IN SMS / PUSH / IN-APP / EMAIL COMPOSER MODAL (NT-P1-1) ─── */}
         {showComposer && (
-          <div
-            className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4"
-            onClick={closeComposer}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Send Notification Or Broadcast"
+          <SatinDialog
+            id="notifications-broadcast-composer"
+            onDismiss={closeComposer}
+            disableEscape={composerSending}
+            label="Send Notification Or Broadcast"
+            className="bg-black/75 z-50"
+            sheetClassName="bg-[#0A1829] border border-[#2A4560] rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-0"
           >
-            <div
-              className="bg-[#0A1829] border border-[#2A4560] rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto"
-              onClick={(e) => e.stopPropagation()}
-            >
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#2A4560]">
                 <h2 className="text-base font-bold text-white flex items-center gap-2">
                   <Send className="w-4 h-4 text-[#F2F7FF]" />
@@ -1483,23 +1480,18 @@ export default function NotificationCenter() {
                   Send Now
                 </SatinButton>
               </div>
-            </div>
-          </div>
+          </SatinDialog>
         )}
 
         {/* ─── CREATE / EDIT TV ANNOUNCEMENT MODAL ─── */}
         {showCreateForm && (
-          <div
-            className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4"
-            onClick={() => { setShowCreateForm(false); setEditingAnnouncement(null); }}
-            role="dialog"
-            aria-modal="true"
-            aria-label={editingAnnouncement ? 'Edit Announcement' : 'New Announcement'}
+          <SatinDialog
+            id="notifications-announcement-form"
+            onDismiss={() => { setShowCreateForm(false); setEditingAnnouncement(null); }}
+            label={editingAnnouncement ? 'Edit Announcement' : 'New Announcement'}
+            className="bg-black/75 z-50"
+            sheetClassName="bg-[#0A1829] border border-[#2A4560] rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-0"
           >
-            <div
-              className="bg-[#0A1829] border border-[#2A4560] rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto"
-              onClick={(e) => e.stopPropagation()}
-            >
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#2A4560]">
                 <h2 className="text-base font-bold text-white">
                   {editingAnnouncement ? 'Edit Announcement' : 'New Announcement'}
@@ -1675,8 +1667,7 @@ export default function NotificationCenter() {
                   {editingAnnouncement ? 'Save Changes' : (formData.starts_at ? 'Schedule' : 'Publish')}
                 </SatinButton>
               </div>
-            </div>
-          </div>
+          </SatinDialog>
         )}
       </CobaltWorkspace>
 

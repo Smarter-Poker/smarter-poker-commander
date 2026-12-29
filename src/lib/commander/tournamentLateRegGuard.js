@@ -28,11 +28,11 @@ export const LATE_REG_WARNING_SECONDS = 600; // 10 minutes
 /**
  * Evaluate whether late registration is locked, open, or inside the 10-minute warning window.
  *
- * @param {object} params
- * @param {number|null|undefined} params.currentLevel - 1-based current play level (0 if not started)
- * @param {number|null|undefined} params.lateRegEndLevel - Final play level during which late reg is permitted
- * @param {string|null|undefined} params.status - Tournament status
- * @param {number|null|undefined} params.secondsRemainingInLevel - Seconds remaining in current level
+ * @param {object} [params]
+ * @param {number|string|null|undefined} [params.currentLevel] - 1-based current play level (0 if not started)
+ * @param {number|string|null|undefined} [params.lateRegEndLevel] - Final play level during which late reg is permitted
+ * @param {string|null|undefined} [params.status] - Tournament status
+ * @param {number|string|null|undefined} [params.secondsRemainingInLevel] - Seconds remaining in current level
  * @returns {{ is_locked: boolean, reason: string, warning_under_10m: boolean, levels_remaining: number|null }}
  */
 export function evaluateLateRegWindow({
@@ -62,7 +62,7 @@ export function evaluateLateRegWindow({
       is_locked: false,
       reason: 'REGISTRATION_OPEN',
       warning_under_10m: false,
-      levels_remaining: Number.isFinite(endLevel) && endLevel > 0 ? Math.floor(endLevel) : null,
+      levels_remaining: endLevel !== null && Number.isFinite(endLevel) && endLevel > 0 ? Math.floor(endLevel) : null,
     };
   }
 
@@ -109,10 +109,10 @@ export function evaluateLateRegWindow({
 /**
  * Build a deterministic Color-Up Break Checklist for the Tournament Director clock.
  *
- * @param {object} params
- * @param {Array<object>} params.blindStructure - Blind structure rows (levels and breaks)
- * @param {number} params.currentLevel - 0-based index into blindStructure
- * @param {number} params.totalChipsInPlay - Raw total chips in play
+ * @param {object} [params]
+ * @param {Array<any>} [params.blindStructure] - Blind structure rows (levels and breaks)
+ * @param {number} [params.currentLevel] - 0-based index into blindStructure
+ * @param {number} [params.totalChipsInPlay] - Raw total chips in play
  * @param {number} [params.deadStackChips=0] - Audited dead-stack / color-up burn chips
  * @returns {object}
  */

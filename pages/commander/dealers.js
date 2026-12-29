@@ -364,12 +364,17 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
   }
 
   return (
-    <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      <div className="w-full max-w-md cmd-panel cmd-corner-lights p-6" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
-        <div className="flex items-center justify-between mb-6">
-          <h2 className="text-xl font-bold text-white">
-            {dealer ? 'Edit Dealer' : 'Add Dealer'}
-          </h2>
+    <SatinDialog
+      id="dealers-form-modal"
+      onDismiss={onClose}
+      labelledBy="dealers-form-title"
+      className="bg-black/75 z-50"
+      sheetClassName="w-full max-w-md cmd-panel cmd-corner-lights p-6"
+    >
+      <div className="flex items-center justify-between mb-6">
+        <h2 id="dealers-form-title" className="text-xl font-bold text-white">
+          {dealer ? 'Edit Dealer' : 'Add Dealer'}
+        </h2>
           <button
             type="button"
             onClick={onClose}
@@ -449,8 +454,7 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
 
@@ -478,10 +482,15 @@ function RotateModal({ dealer, tables, onSubmit, onClose }) {
   }
 
   return (
-    <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      <div className="w-full max-w-md cmd-panel cmd-corner-lights p-6" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-xl font-bold text-white">Rotate Dealer</h2>
+    <SatinDialog
+      id="dealers-rotate-modal"
+      onDismiss={onClose}
+      labelledBy="dealers-rotate-title"
+      className="bg-black/75 z-50"
+      sheetClassName="w-full max-w-md cmd-panel cmd-corner-lights p-6"
+    >
+      <div className="flex items-center justify-between mb-4">
+        <h2 id="dealers-rotate-title" className="text-xl font-bold text-white">Rotate Dealer</h2>
           <button
             type="button"
             onClick={onClose}
@@ -585,8 +594,7 @@ function RotateModal({ dealer, tables, onSubmit, onClose }) {
               : !selectedCertOk ? 'Assign Anyway' : 'Confirm Rotation'}
           </button>
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
 
