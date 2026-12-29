@@ -19,13 +19,11 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Loader2 } from 'lucide-react';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
-import { readPayoutCode } from '../../src/lib/commander/payoutScan';
 import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedgeState';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 const LoadError = dynamic(() => import('../../src/components/commander/shared/LoadError'), { ssr: false });
 import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
-import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { hasRole, CASHIER_ROLES, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
 import CobaltCashierActions, { CashierMoreTools } from '../../src/components/commander/cashier/CobaltCashierActions';
@@ -38,7 +36,6 @@ import { useCashierPricing } from '../../src/components/commander/cashier/useCas
 import { useCashierLedger } from '../../src/components/commander/cashier/useCashierLedger';
 import { useCashierPlayerSearch } from '../../src/components/commander/cashier/useCashierPlayerSearch';
 import { useTournamentWindows } from '../../src/components/commander/cashier/useTournamentWindows';
-import { usePlayerHistory } from '../../src/components/commander/cashier/usePlayerHistory';
 import { useCashierMoneyAttempts } from '../../src/components/commander/cashier/useCashierMoneyAttempts';
 import { cashierSnapshotKey } from '../../src/lib/commander/cashierMirror';
 const loadChipActions = () => import('../../src/components/commander/cashier/cashierChipActions');
@@ -52,7 +49,10 @@ import useCashierIdExpiredStop from '../../src/components/commander/cashier/useC
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import { dismissCashierMessage, normalizeScanMode, pushCashierMessage, unpromptedScanFlow } from '../../src/lib/commander/cashierFlow';
 import { expectedDrawerCashFromSummary } from '../../src/lib/commander/expectedDrawerCash';
-import { pairedStationName } from '../../src/lib/commander/cashier/stationName';
+
+const loadPayoutScan = () => import('../../src/lib/commander/payoutScan');
+const loadStationName = () => import('../../src/lib/commander/cashier/stationName');
+const loadPlayerHistoryModule = () => import('../../src/components/commander/cashier/usePlayerHistory');
 
 const loadVoidAction = () => import('../../src/components/commander/cashier/cashierVoidAction');
 const loadCashierDeviceActions = () => import('../../src/components/commander/cashier/cashierDeviceActions');
@@ -99,7 +99,10 @@ const QUICK_AMOUNTS = [50, 100, 200, 300, 500, 1000];
 export default function Cashier() {
   const club = useConfirmationClub();
   const router = useRouter();
-  const { requestConfirm, ConfirmDialog } = useConfirmAction();
+  const confirmRef = useRef(null);
+  const requestConfirm = useCallback((...args) => (
+    typeof confirmRef.current === 'function' ? confirmRef.current(...args) : Promise.resolve(false)
+  ), []);
 
   useEffect(() => {
     import('../../src/engine/EventBus')
@@ -180,9 +183,24 @@ export default function Cashier() {
   const openCancelRegistration = (target) => { setCancelTarget(target); setShowCancelRegistration(true); };
   const [toolsOpened, setToolsOpened] = useState(false);
   const tournamentWindows = useTournamentWindows({ seatOrTournMode, setSeatOrTournMode, showTournamentCashOut, setShowTournamentCashOut });
-  const {
-    showPlayerHistory, setShowPlayerHistory, playerHistory, playerHistoryLoading, loadPlayerHistory,
-  } = usePlayerHistory({ venueId, setMessage, selectedPlayer });
+  const [showPlayerHistory, setShowPlayerHistory] = useState(false);
+  const [playerHistory, setPlayerHistory] = useState([]);
+  const [playerHistoryLoading, setPlayerHistoryLoading] = useState(false);
+  const loadPlayerHistory = async () => {
+    if (!selectedPlayer?.player_name) return;
+    setPlayerHistoryLoading(true);
+    setShowPlayerHistory(true);
+    try {
+      const { fetchPlayerHistoryRows } = await loadPlayerHistoryModule();
+      const out = await fetchPlayerHistoryRows({ venueId, selectedPlayer });
+      if (out.ok) setPlayerHistory(out.rows);
+      else { setPlayerHistory([]); setShowPlayerHistory(false); setMessage({ type: 'error', text: out.error }); }
+    } catch {
+      setPlayerHistory([]); setShowPlayerHistory(false); setMessage({ type: 'error', text: 'Could Not Load Player History' });
+    } finally {
+      setPlayerHistoryLoading(false);
+    }
+  };
   const [showPrintCard, setShowPrintCard] = useState(false);
   const [showComplianceDrawer, setShowComplianceDrawer] = useState(false);
   const [showChipFillsDrawer, setShowChipFillsDrawer] = useState(false);
@@ -257,7 +275,9 @@ export default function Cashier() {
   const idStop = useCashierIdExpiredStop({ requestPinFor: (a) => requestPinFor(a), setPinError, setSelectedPlayer, pinStep });
   const isPinCached = () => Boolean(verifiedStaff && Date.now() < pinCacheExpiry);
   const pinCachedNow = isPinCached();
-  const syncStationName = useCallback(() => setStationName(pairedStationName()), []);
+  const refreshStationName = useCallback(() => {
+    loadStationName().then((m) => setStationName(m.pairedStationName())).catch(() => {});
+  }, []);
 
   const mirrorEmitRef = useRef(null);
   const emitCustomerDisplay = useCallback((snapshot) => {
@@ -301,7 +321,8 @@ export default function Cashier() {
   const closePlayerSearchRef = useRef(null);
   closePlayerSearchRef.current = closePlayerSearch;
 
-  const openPayoutScan = useCallback((code) => {
+  const openPayoutScan = useCallback(async (code) => {
+    const { readPayoutCode } = await loadPayoutScan().catch(() => ({ readPayoutCode: () => null }));
     const ref = readPayoutCode(code);
     if (!ref || busyAtScan.current) {
       announceScanFeedback('error', ref ? 'Close The Open Transaction Before Scanning A Payout' : 'Invalid Payout Code');
@@ -851,7 +872,7 @@ export default function Cashier() {
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <CashierRuntimeEffects
           messages={messages} setMessages={setMessages} verifiedStaff={verifiedStaff} pinCacheExpiry={pinCacheExpiry}
-          onSyncStationName={syncStationName} router={router} venueId={venueId} venueName={venueName}
+          onStationNameChange={setStationName} confirmRef={confirmRef} router={router} venueId={venueId} venueName={venueName}
           venueConfiguration={venueConfiguration} pricingLoading={pricingLoading} showClubFeatures={showClubFeatures}
           pendingAction={pendingAction} setPendingAction={setPendingAction} setPinStep={setPinStep}
           setShowAddTime={setShowAddTime} setShowMembership={setShowMembership} setSelectedTime={setSelectedTime}
@@ -1086,10 +1107,9 @@ export default function Cashier() {
         {idStop.dialog}
         {showTournamentCashOut && <CashierTournamentCashOutModal key={venueId} venueId={venueId} selectedPlayer={payoutScan ? null : selectedPlayer} initialEventId={payoutScan?.tournamentId || tournamentWindows.cashOutEventId} payoutScan={payoutScan} onClose={() => setShowTournamentCashOut(false)} onNotify={setMessage} onPaid={fetchData} onMirrorDisplay={emitCustomerDisplay} onOpenTaxConsole={() => { if (!window.__cashierPractice?.outside()) router.push('/commander/reports/tax-compliance'); }} />}
         {showCancelRegistration && <CashierCancelRegistrationModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer} initial={cancelTarget} onClose={() => setShowCancelRegistration(false)} onNotify={setMessage} onCancelled={fetchData} />}
-        {showDrawers && <CashierDrawersModal key={`drawers-${venueId}`} venueId={venueId} onClose={() => { setShowDrawers(false); setStationName(pairedStationName()); }} onNotify={setMessage} onChanged={fetchData} />}
+        {showDrawers && <CashierDrawersModal key={`drawers-${venueId}`} venueId={venueId} onClose={() => { setShowDrawers(false); refreshStationName(); }} onNotify={setMessage} onChanged={fetchData} />}
         {showBalanceSheet && venueId && <MasterCageBalanceSheetModal venueId={venueId} businessDate={businessDate} onClose={() => setShowBalanceSheet(false)} />}
         {voidDraft && <CashierVoidReasonDialog setVoidDraft={setVoidDraft} voidReason={voidReason} setVoidReason={setVoidReason} authorizeVoid={authorizeVoid} />}
-        <ConfirmDialog />
       </div>
     </CommanderLayout>
     </PageHeaderSlotContext.Provider>

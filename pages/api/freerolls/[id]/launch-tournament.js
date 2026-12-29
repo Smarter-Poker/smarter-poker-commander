@@ -16,6 +16,9 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { normalizeFreerollSettings } from '../../../../src/lib/commander/freerollTemplates';
 import { buildTournamentBlindAndPayoutPayload } from '../../../../src/lib/commander/freerollOperations';
 import { recordStaffAction } from '../../../../src/lib/commander/staffAudit';
+import { UUID_RE, isValidRouteUuid } from '../../../../src/lib/commander/uuidGuard';
+
+export { UUID_RE };
 
 // Allowed values for public.commander_tournaments.tournament_type CHECK constraint
 const TOURNAMENT_TYPE_BY_FORMAT = {
@@ -56,9 +59,10 @@ export default async function handler(req, res) {
     if (!guard) return;
     if (denyUnlessRole(res, guard, SUPERVISOR_ROLES, 'Launching A Freeroll Tournament')) return;
 
-    const freerollId = req.query.id;
-    if (!freerollId) {
-      return res.status(400).json({ success: false, error: { code: 'MISSING_ID', message: 'Freeroll ID Required' } });
+    const rawFreerollId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+    const freerollId = typeof rawFreerollId === 'string' ? rawFreerollId.trim() : '';
+    if (!freerollId || !isValidRouteUuid(freerollId, { allowLegacyTestStub: true })) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_ID', message: 'Valid Freeroll UUID Required' } });
     }
 
     const supabase = getSupabase();

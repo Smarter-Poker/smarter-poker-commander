@@ -19,6 +19,9 @@ import { collectedPrizePool } from './payout';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
 import { isStaleWrite } from '../../../../src/lib/commander/dbErrors';
+import { UUID_RE, isValidRouteUuid } from '../../../../src/lib/commander/uuidGuard';
+
+export { UUID_RE };
 
 // Preview of how duplicate Day 1 bags will merge. Uses the same player matching
 // (playerMatchKey) and chip rules as the POST merge so the preview never disagrees.
@@ -259,10 +262,10 @@ export default async function handler(req, res) {
       if (!staff) return;
 
       const { id: tournamentId } = req.query;
-      if (!tournamentId || typeof tournamentId !== 'string') {
+      if (!tournamentId || typeof tournamentId !== 'string' || !isValidRouteUuid(tournamentId, { allowLegacyTestStub: true })) {
         return res.status(400).json({
           success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'Target Tournament ID Is Required' },
+          error: { code: 'VALIDATION_ERROR', message: 'Valid Target Tournament UUID Is Required' },
         });
       }
 
@@ -379,10 +382,10 @@ export default async function handler(req, res) {
     if (!staff) return;
 
     const { id: tournamentId } = req.query;
-    if (!tournamentId || typeof tournamentId !== 'string') {
+    if (!tournamentId || typeof tournamentId !== 'string' || !isValidRouteUuid(tournamentId, { allowLegacyTestStub: true })) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Target Tournament ID Is Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Target Tournament UUID Is Required' },
       });
     }
 

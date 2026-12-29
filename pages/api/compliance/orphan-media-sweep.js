@@ -19,6 +19,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { PRIVATE_MEMBER_PHOTO_BUCKET } from '../../../src/lib/commander/memberPhotoStorage';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { logAudit } from '../../../src/lib/commander/audit';
 
 const SWEEPABLE_MEDIA_BUCKETS = Object.freeze(['club-logos', 'commander-assets']);
 const MAX_DELETE_PER_CALL = 100;
@@ -172,6 +173,24 @@ export default async function handler(req, res) {
         }
       }
     }
+
+    await logAudit({
+      venueId,
+      staffId: staff.id || null,
+      userId: staff.user_id || staff.linked_user_id || null,
+      actorType: 'staff',
+      action: dryRun ? 'orphan_media_sweep_dry_run' : 'orphan_media_sweep_delete',
+      actionCategory: 'admin',
+      targetType: 'storage_buckets',
+      targetId: bucketsToScan.join(','),
+      changes: {
+        dry_run: dryRun,
+        scanned_count: scannedCount,
+        orphan_count: orphans.length,
+        deleted_count: deletedCount,
+      },
+      req,
+    });
 
     return res.status(200).json({
       success: true,

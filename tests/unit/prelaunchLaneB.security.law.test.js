@@ -929,6 +929,8 @@ describe('H-12..H-16, M-06, M-07, L-01, L-02 — Comps, Promos, High Hands, Time
     expect(escapeChurnCsv('\t@IMPORTXML()')).toBe('"\'\t@IMPORTXML()"');
 
     const repoRoot = path.resolve(__dirname, '../..');
+    const csvHelperSrc = fs.readFileSync(path.join(repoRoot, 'src/lib/commander/csvSafe.js'), 'utf8');
+    expect(csvHelperSrc).toContain('[=+\\-@\\t\\r]');
     for (const rel of [
       'pages/api/incidents.js',
       'pages/api/reports/scan-reconciliation.js',
@@ -937,7 +939,7 @@ describe('H-12..H-16, M-06, M-07, L-01, L-02 — Comps, Promos, High Hands, Time
       'pages/commander/analytics.js',
     ]) {
       const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
-      expect(src).toContain('[=+\\-@\\t\\r]');
+      expect(src.includes('[=+\\-@\\t\\r]') || src.includes('csvSafeCell'), rel).toBe(true);
     }
 
     // L-01: tax-compliance.js never calls localStorage.setItem / getItem for commander_payer_ein_

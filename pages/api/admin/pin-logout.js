@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * POST /api/admin/pin-logout
  *
@@ -8,10 +9,11 @@
  *  - Enforces same-origin / same-site verification via `Sec-Fetch-Site` and
  *    `Origin` (with `Referer` fallback) to block cross-site Logout CSRF.
  */
-import { buildLogoutCookie } from '../../../src/lib/auth/pinSession.js';
+import { buildLogoutCookie, readSessionCookieFromHeader } from '../../../src/lib/auth/pinSession.js';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { ALLOWED_SMARTER_POKER_ORIGINS } from '../../../src/lib/commander/safeRedirectPath';
+import { logAudit } from '../../../src/lib/commander/audit';
 
 function allowedOriginsForRequest(req) {
   const allowed = new Set(ALLOWED_SMARTER_POKER_ORIGINS);
@@ -71,7 +73,23 @@ export default function handler(req, res) {
       });
     }
 
+    const hasCookie = Boolean(readSessionCookieFromHeader(req?.headers?.cookie));
     res.setHeader('Set-Cookie', buildLogoutCookie());
+    Promise.resolve()
+      .then(() =>
+        logAudit({
+          venueId: null,
+          userId: null,
+          staffId: null,
+          actorType: 'user',
+          action: 'admin_pin_logout',
+          actionCategory: 'auth',
+          targetType: 'commander_admin_session',
+          targetId: hasCookie ? 'session_cookie_cleared' : null,
+          req,
+        }),
+      )
+      .catch(() => {});
     return res.status(200).json({ ok: true });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { /* ignore telemetry failure */ }

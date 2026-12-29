@@ -10,7 +10,15 @@ import { formatClientDate } from '../../../hooks/useClientNow';
  * a window (the help, for one) has the keyboard, its digits are not a PIN and its
  * Enter is not a close.
  */
-export const windowHasKeyboard = () => Boolean(document.activeElement?.closest('[role=dialog]'));
+export const windowHasKeyboard = () => {
+  if (typeof document === 'undefined') return false;
+  if (document.activeElement?.closest?.('[role=dialog], dialog[open], [data-satin-dialog]')) {
+    return true;
+  }
+  return Array.from(
+    document.querySelectorAll('[data-satin-dialog], dialog[open], [role=dialog]'),
+  ).some((el) => !el.closest('[hidden]') && el.getClientRects().length > 0);
+};
 
 export const CHIP_DENOMINATIONS = [
   { key: 'chip_1', value: 1, label: '$1 Chip' },

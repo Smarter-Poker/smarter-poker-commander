@@ -256,7 +256,7 @@ export default function CommanderInstall() {
               </div>
             )}
             {installOutcome && (
-              <p className="text-xs text-[#F2F7FF] mt-3 font-medium">{installOutcome}</p>
+              <p role="status" aria-live="polite" className="text-xs text-[#F2F7FF] mt-3 font-medium">{installOutcome}</p>
             )}
           </div>
         </div>

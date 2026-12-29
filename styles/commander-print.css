@@ -71,6 +71,33 @@
       display: none !important;
     }
 
+    /* Explicit print-only suppression utility & data attribute for action buttons and toolbars. */
+    .print\:hidden,
+    [data-no-print] {
+      display: none !important;
+    }
+
+    /* Unclip report, close-day, shift-handoff, and tax ledger scroll regions on paper
+       so multi-page tables and transaction histories never truncate mid-scroll. */
+    .cmd-sd [data-print-unclip],
+    .cmd-sd main [class*="max-h-"],
+    .cmd-sd main [class*="overflow-y-auto"],
+    .cmd-sd main [class*="overflow-x-auto"] {
+      max-height: none !important;
+      overflow: visible !important;
+    }
+
+    /* Repeat ledger headers across printed pages and prevent table/ledger rows from slicing in half. */
+    thead {
+      display: table-header-group !important;
+    }
+
+    tr,
+    [data-print-avoid-break] {
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+    }
+
     /* Cashier Station print cleanup: hide 3D WebP photos/icons, hero ornament
        SVG, practice/toast chrome, action tiles and pagination controls; collapse
        hero height and 3D art grid columns; normalize borders; and unclip

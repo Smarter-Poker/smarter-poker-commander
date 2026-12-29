@@ -276,7 +276,7 @@ export default function PilotVenuesPage() {
 
   async function handleLockAdmin() {
     try {
-      await fetch('/api/commander/admin/pin-logout', { method: 'POST', credentials: 'include' });
+      await commanderFetch('/api/commander/admin/pin-logout', { method: 'POST', credentials: 'include' });
     } catch { /* ignore */ }
     router.replace('/commander/dashboard');
   }

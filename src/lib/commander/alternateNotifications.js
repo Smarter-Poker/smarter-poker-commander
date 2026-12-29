@@ -153,6 +153,7 @@ function buildMessage({ queuePosition, tournamentName, waitMinutes }) {
  * @param {object} args.tournament - { id, venue_id, name }
  * @param {number} [args.limit]    - only the first N in the queue
  * @param {string[]} [args.entryIds] - only these entries (positions stay true)
+ * @param {string} [args.seatHoldGuidance] - seat hold window note
  * @returns {Promise<{ notified, skipped_opt_out, in_app, alternates }>}
  */
 export async function notifyAlternates(supabase, { tournament, limit, entryIds } = {}) {

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Check Every Badge - GET /api/commander/staff/badge-check
  *
@@ -16,6 +17,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { checkEveryBadge } from '../../../src/lib/commander/badgeCheck';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -42,8 +44,8 @@ export default async function handler(req, res) {
 
     const data = await checkEveryBadge(getSupabase(), venueId);
     return res.status(200).json({ success: true, data });
-  } catch (err) {
-    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ err) {
+    try { reportApiError(err, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[staff/badge-check] error:', err?.message || err);
     if (res.headersSent) return undefined;
     return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Could Not Check The Badges. Please Try Again.' } });

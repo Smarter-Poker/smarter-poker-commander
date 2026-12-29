@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Tournament Dinner-Break Pre-Order & Staggered Pickup Waves KDS API (P2-23 + P4-19)
  *
@@ -32,11 +33,13 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { DEFAULT_PAYMENT_METHOD, normalizeCashTxPaymentMethod } from '../../../../src/lib/commander/paymentMethods';
 import { fireServerVenuePulse } from '../../../../src/lib/commander/venueRealtimePulse';
 import { resolveVerifiedMenuOrder } from '../../services/request';
+import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DINNER_WAVE_STAFF_ROLES = Array.from(new Set([...SUPERVISOR_ROLES, ...CASHIER_VIEW_ROLES]));
 const ALLOWED_PICKUP_WAVES = new Set(['wave_1', 'wave_2', 'wave_3', 'dinner_break', 'next_break']);
 const ALLOWED_PAYMENT_METHODS = new Set(['comps', 'prepaid', 'cash_at_counter']);
+/** @type {Readonly<Record<string, readonly string[]>>} */
 const ALLOWED_STATUS_TRANSITIONS = Object.freeze({
   ordered: ['preparing', 'ready', 'cancelled'],
   preparing: ['ready', 'picked_up', 'cancelled'],
@@ -45,6 +48,7 @@ const ALLOWED_STATUS_TRANSITIONS = Object.freeze({
   cancelled: [],
 });
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -53,6 +57,14 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+/** @param {() => any} buildQuery */
+function pagedQuery(buildQuery) {
+  return readAllPages(buildQuery).then(
+    (r) => ({ data: r.rows, error: null }),
+    (error) => ({ data: null, error }),
+  );
 }
 
 function sanitizeText(raw, maxLen = 200) {
@@ -238,28 +250,27 @@ export default async function handler(req, res) {
       const waveFilter = typeof req.query?.pickup_wave === 'string' ? req.query.pickup_wave.trim() : '';
 
       const [tableOrdersRes, kdsOrdersRes] = await Promise.all([
-        sb
-          .from('commander_dinner_preorders')
-          .select('id, venue_id, tournament_id, member_id, player_id, player_name, table_number, seat_number, pickup_wave, items, payment_method, amount_cents, status, notes, created_at, updated_at')
-          .eq('venue_id', venueId)
-          .eq('tournament_id', tournamentId)
-          .order('pickup_wave', { ascending: true })
-          .order('created_at', { ascending: true })
-          .limit(500),
-        sb
-          .from('commander_service_requests')
-          .select('id, venue_id, player_id, request_type, status, kds_status, menu_items, subtotal_cents, details, created_at')
-          .eq('venue_id', venueId)
-          .eq('request_type', 'food')
-          .order('created_at', { ascending: caller.kind === 'staff' })
-          .limit(500),
+        pagedQuery(() =>
+          sb
+            .from('commander_dinner_preorders')
+            .select('id, venue_id, tournament_id, member_id, player_id, player_name, table_number, seat_number, pickup_wave, items, payment_method, amount_cents, status, notes, created_at, updated_at')
+            .eq('venue_id', venueId)
+            .eq('tournament_id', tournamentId),
+        ),
+        pagedQuery(() =>
+          sb
+            .from('commander_service_requests')
+            .select('id, venue_id, player_id, request_type, status, kds_status, menu_items, subtotal_cents, details, created_at')
+            .eq('venue_id', venueId)
+            .eq('request_type', 'food'),
+        ),
       ]);
 
       const tableRows = !tableOrdersRes.error && Array.isArray(tableOrdersRes.data)
-        ? tableOrdersRes.data
+        ? sortRows(tableOrdersRes.data, [['pickup_wave', 'asc'], ['created_at', 'asc']])
         : [];
       const kdsRows = !kdsOrdersRes.error && Array.isArray(kdsOrdersRes.data)
-        ? kdsOrdersRes.data
+        ? sortRows(kdsOrdersRes.data, [['created_at', caller.kind === 'staff' ? 'asc' : 'desc']])
             .filter((r) => {
               const det = r?.details && typeof r.details === 'object' ? r.details : {};
               if (det.order_kind !== 'tournament_dinner_preorder') return false;
@@ -283,7 +294,7 @@ export default async function handler(req, res) {
 
       let visibleTableOrders = tableRows;
       let visibleKdsPreorders = kdsRows;
-      if (caller.kind === 'player') {
+      if (caller.kind === 'player' && caller.user) {
         const userId = String(caller.user.id);
         visibleTableOrders = tableRows.filter((r) => r.player_id && String(r.player_id) === userId);
         visibleKdsPreorders = kdsRows.filter((r) => r.player_id && String(r.player_id) === userId);
@@ -294,6 +305,7 @@ export default async function handler(req, res) {
         ...visibleTableOrders.map(formatTablePreorderRow),
       ];
 
+      /** @type {Record<string, number>} */
       const waveSummary = {};
       for (const p of mergedPreorders) {
         const wKey = String(p.pickup_wave ?? 'wave_1');
@@ -412,19 +424,21 @@ export default async function handler(req, res) {
       let matchedEntry = null;
       let activeMembers = [];
 
-      if (caller.kind === 'player') {
+      if (caller.kind === 'player' && caller.user) {
+        const callerUserId = String(caller.user.id);
         const [entriesRes, membersRes] = await Promise.all([
-          sb
-            .from('commander_tournament_entries')
-            .select('id, tournament_id, player_id, player_name, table_number, seat_number, status, metadata')
-            .eq('tournament_id', tournamentId)
-            .neq('status', 'cancelled')
-            .limit(1000),
+          pagedQuery(() =>
+            sb
+              .from('commander_tournament_entries')
+              .select('id, tournament_id, player_id, player_name, table_number, seat_number, status, metadata')
+              .eq('tournament_id', tournamentId)
+              .neq('status', 'cancelled'),
+          ),
           sb
             .from('commander_members')
             .select('id, user_id, first_name, last_name, membership_status')
             .eq('venue_id', venueId)
-            .eq('user_id', caller.user.id)
+            .eq('user_id', callerUserId)
             .limit(20),
         ]);
 
@@ -444,7 +458,7 @@ export default async function handler(req, res) {
         const allEntries = Array.isArray(entriesRes.data) ? entriesRes.data : [];
         matchedEntry = allEntries.find((ent) => {
           if (!ent || String(ent.status || '').toLowerCase() === 'cancelled') return false;
-          if (ent.player_id && String(ent.player_id) === String(caller.user.id)) return true;
+          if (ent.player_id && String(ent.player_id) === callerUserId) return true;
           const metaMemberId = ent.metadata && typeof ent.metadata === 'object' ? ent.metadata.member_id : null;
           if (metaMemberId && memberIdSet.has(String(metaMemberId))) return true;
           const eName = String(ent.player_name || '').trim().toLowerCase();
@@ -514,7 +528,7 @@ export default async function handler(req, res) {
         .from('commander_service_requests')
         .insert({
           venue_id: venueId,
-          player_id: caller.kind === 'player' ? caller.user.id : (UUID_RE.test(String(body.player_id || '')) ? String(body.player_id) : null),
+          player_id: caller.kind === 'player' && caller.user ? caller.user.id : (UUID_RE.test(String(body.player_id || '')) ? String(body.player_id) : null),
           request_type: 'food',
           status: 'pending',
           kds_status: 'queued',
@@ -592,13 +606,14 @@ export default async function handler(req, res) {
       });
     }
     if (pickupWave === null) {
-      const { data: waveRows, error: waveErr } = await sb
-        .from('commander_dinner_preorders')
-        .select('pickup_wave, status')
-        .eq('venue_id', venueId)
-        .eq('tournament_id', tournamentId)
-        .neq('status', 'cancelled')
-        .limit(500);
+      const { data: waveRows, error: waveErr } = await pagedQuery(() =>
+        sb
+          .from('commander_dinner_preorders')
+          .select('id, pickup_wave, status')
+          .eq('venue_id', venueId)
+          .eq('tournament_id', tournamentId)
+          .neq('status', 'cancelled'),
+      );
       if (waveErr) {
         console.warn('[dinner-preorders] wave load warning:', waveErr.message || waveErr);
         pickupWave = 1;
@@ -607,13 +622,13 @@ export default async function handler(req, res) {
       }
     }
 
-    let resolvedPlayerId = caller.kind === 'player'
+    let resolvedPlayerId = caller.kind === 'player' && caller.user
       ? caller.user.id
       : (UUID_RE.test(String(body.player_id || '')) ? String(body.player_id) : null);
     let resolvedMemberId = UUID_RE.test(String(body.member_id || '')) ? String(body.member_id) : null;
     let memberRow = null;
 
-    if (caller.kind === 'player') {
+    if (caller.kind === 'player' && caller.user) {
       const { data: byUser, error: mErr } = await sb
         .from('commander_members')
         .select('id, venue_id, user_id, first_name, last_name, comp_balance, membership_status')

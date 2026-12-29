@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Member Check-In API Alias (hyphenated route compatibility -> /api/commander/members/check-in)
  * Delegates to pages/api/members/checkin.js with explicit rate-limit, staff auth, and error boundary.
@@ -21,7 +22,7 @@ export default async function handler(req, res) {
     const staff = await guardStaff(req, res);
     if (!staff) return;
     return await checkinHandler(req, res);
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch { /* ignore */ }
     if (!res.headersSent) {
       return res.status(500).json({

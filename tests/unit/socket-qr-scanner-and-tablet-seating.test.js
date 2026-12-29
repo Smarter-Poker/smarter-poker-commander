@@ -913,7 +913,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     expect(read('pages/api/checkin/self.js')).toContain('mintMobilePassToken');
     expect(read('pages/api/checkin/self.js')).toContain('checkMemberScanEligibility');
     expect(read('pages/commander/check-in/[code].js')).toContain('mobile-pass-qr-card');
-    expect(read('pages/commander/check-in/[code].js')).toContain('visibilitychange');
+    expect(read('pages/commander/check-in/[code].js')).toMatch(/visibilitychange|useVisibilityPolling/);
     expect(read('pages/commander/verify-receipt.js')).toContain('extractReceiptVerifyToken');
     expect(read('pages/commander/verify-receipt.js')).toContain('attachWindowHardwareWedge');
     const powerHostSrc = read('src/components/commander/shared/CommanderPowerHost.jsx');

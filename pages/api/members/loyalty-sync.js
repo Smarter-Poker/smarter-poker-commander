@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Unified Live/Online Loyalty Sync & Digital Wallet Pass API
  * GET  /api/commander/members/loyalty-sync?memberId=<uuid>
@@ -15,6 +16,7 @@ import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/r
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 const LOYALTY_TIERS = Object.freeze([
   { name: 'Bronze', minScore: 0 },
@@ -27,6 +29,7 @@ const LOYALTY_TIERS = Object.freeze([
 const VALID_ACTIONS = new Set(['sync', 'issue_wallet_pass']);
 const MAX_ONLINE_POINTS = 10000000;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -35,6 +38,14 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+/** @param {() => any} buildQuery */
+function pagedQuery(buildQuery) {
+  return readAllPages(buildQuery).then(
+    (r) => ({ data: r.rows, error: null }),
+    (error) => ({ data: null, error }),
+  );
 }
 
 function toSafeNumber(val, max = Number.MAX_SAFE_INTEGER) {
@@ -86,11 +97,17 @@ export function computeUnifiedLoyaltyTier({
  * Pure helper building a standards-structured Apple Wallet / Google Wallet
  * pass JSON payload with zero sensitive PII (never includes SSN, phone,
  * email, address, date of birth, or government ID numbers).
+ * @param {Record<string, any>} [opts]
  */
 export function buildDigitalWalletPass({ member, venue, tierInfo, earnedRewards = null } = {}) {
+  /** @type {Record<string, any>} */
   const safeMember = member && typeof member === 'object' ? member : {};
+  /** @type {Record<string, any>} */
   const safeVenue = venue && typeof venue === 'object' ? venue : {};
+  /** @type {Record<string, any>} */
   const safeTier = tierInfo && typeof tierInfo === 'object' ? tierInfo : computeUnifiedLoyaltyTier();
+  /** @type {Record<string, any> | null} */
+  const safeEarned = earnedRewards && typeof earnedRewards === 'object' ? earnedRewards : null;
 
   const memberName = `${safeMember.first_name || ''} ${safeMember.last_name || ''}`.trim() || 'Club Member';
   const memberNumber = typeof safeMember.member_number === 'string' && safeMember.member_number.trim()
@@ -114,10 +131,9 @@ export function buildDigitalWalletPass({ member, venue, tierInfo, earnedRewards 
     : 'Smarter.Poker Commander';
   const venueLocation = [safeVenue.city, safeVenue.state].filter(Boolean).join(', ');
   const hasVenueRewards = Boolean(
-    earnedRewards
-    && typeof earnedRewards === 'object'
-    && earnedRewards.configured === true
-    && earnedRewards.enabled === true
+    safeEarned
+    && safeEarned.configured === true
+    && safeEarned.enabled === true
   );
   const timeBalanceMinutes = Math.round(toSafeNumber(safeMember.time_balance_minutes, 10000000));
 
@@ -136,11 +152,11 @@ export function buildDigitalWalletPass({ member, venue, tierInfo, earnedRewards 
     barcodeFormat: 'PKBarcodeFormatQR',
     venueLocation,
     walletCompatibility: ['Apple Wallet', 'Google Wallet'],
-    ...(hasVenueRewards
+    ...(hasVenueRewards && safeEarned
       ? {
-          venueRewardsProgram: String(earnedRewards.program_name || 'Earned Venue Rewards').slice(0, 80),
-          venueRewardsTier: String(earnedRewards.tier_label || earnedRewards.tier || 'Standard').slice(0, 40),
-          venueRewardsPoints: Math.max(0, Math.round(Number(earnedRewards.points) || 0)),
+          venueRewardsProgram: String(safeEarned.program_name || 'Earned Venue Rewards').slice(0, 80),
+          venueRewardsTier: String(safeEarned.tier_label || safeEarned.tier || 'Standard').slice(0, 40),
+          venueRewardsPoints: Math.max(0, Math.round(Number(safeEarned.points) || 0)),
         }
       : {}),
     issuedAt: new Date().toISOString(),
@@ -210,12 +226,13 @@ async function loadMemberLoyaltyContext(supabase, member) {
       .select('id, name, city, state, timezone')
       .eq('id', member.venue_id)
       .maybeSingle(),
-    supabase
-      .from('commander_table_sessions')
-      .select('id, duration_minutes, started_at, ended_at')
-      .eq('member_id', member.id)
-      .eq('venue_id', member.venue_id)
-      .limit(1000),
+    pagedQuery(() =>
+      supabase
+        .from('commander_table_sessions')
+        .select('id, duration_minutes, started_at, ended_at')
+        .eq('member_id', member.id)
+        .eq('venue_id', member.venue_id),
+    ),
     supabase
       .from('commander_audit_logs')
       .select('id, action, metadata, created_at')
@@ -228,13 +245,14 @@ async function loadMemberLoyaltyContext(supabase, member) {
 
   if (fullName) {
     queries.push(
-      supabase
-        .from('commander_tournament_entries')
-        .select('id, status, commander_tournaments!inner(venue_id)')
-        .ilike('player_name', fullName)
-        .eq('commander_tournaments.venue_id', member.venue_id)
-        .neq('status', 'cancelled')
-        .limit(500)
+      pagedQuery(() =>
+        supabase
+          .from('commander_tournament_entries')
+          .select('id, status, commander_tournaments!inner(venue_id)')
+          .ilike('player_name', fullName)
+          .eq('commander_tournaments.venue_id', member.venue_id)
+          .neq('status', 'cancelled'),
+      )
     );
   }
 

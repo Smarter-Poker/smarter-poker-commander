@@ -14,6 +14,10 @@ import {
   extractEmbargoClearedShowdownCards,
 } from '../../../../src/lib/commander/rfidHandEmbargo';
 
+import { UUID_RE, isValidRouteUuid } from '../../../../src/lib/commander/uuidGuard';
+
+export { UUID_RE };
+
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -425,7 +429,14 @@ export default async function handler(req, res) {
       });
     }
 
-    const { handId } = req.query;
+    const rawHandId = Array.isArray(req.query?.handId) ? req.query.handId[0] : req.query?.handId;
+    const handId = typeof rawHandId === 'string' ? rawHandId.trim() : '';
+    if (!handId || !isValidRouteUuid(handId, { allowLegacyTestStub: true })) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Hand UUID Is Required' }
+      });
+    }
 
     try {
       const supabase = getSupabase();

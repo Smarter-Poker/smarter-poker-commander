@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Dealer Down Fairness & Pro-Rata Toke-Pool Split API (P7-02)
  * GET /api/commander/dealers/toke-fairness?venue_id=&business_date=YYYY-MM-DD
@@ -5,7 +6,7 @@
  * Enforces:
  *   - guardStaff + denyUnlessRole(['owner', 'manager', 'floor', 'dualrate'])
  *   - denyCrossVenue + applyRateLimit + Cache-Control: private, no-store
- *   - Bounded reads (.limit(500)) across commander_toke_drop_seals,
+ *   - Keyset-paged reads (readAllPages) across commander_toke_drop_seals,
  *     commander_dealer_rotations, and commander_dealers
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -18,9 +19,11 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { computeDealerTokeFairness } from '../../../src/lib/commander/dealerTokeFairness';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 export const TOKE_FAIRNESS_ROLES = Object.freeze(['owner', 'manager', 'floor', 'dualrate']);
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -29,6 +32,14 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+/** @param {() => any} buildQuery */
+function pagedQuery(buildQuery) {
+  return readAllPages(buildQuery).then(
+    (r) => ({ data: r.rows, error: null }),
+    (error) => ({ data: null, error }),
+  );
 }
 
 export default async function handler(req, res) {
@@ -75,29 +86,36 @@ export default async function handler(req, res) {
     }
 
     const dayRange = businessDayRange(businessDate, timeZone, rolloverHour);
+    if (!dayRange) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_DATE', message: 'Business Date Must Use YYYY-MM-DD Format' },
+      });
+    }
 
     const [sealsRes, rotationsRes, dealersRes] = await Promise.all([
-      supabase
-        .from('commander_toke_drop_seals')
-        .select('id, venue_id, business_date, table_number, counted_amount_dollars, status, created_at')
-        .eq('venue_id', venueId)
-        .eq('business_date', businessDate)
-        .order('created_at', { ascending: false })
-        .limit(500),
-      supabase
-        .from('commander_dealer_rotations')
-        .select('id, venue_id, dealer_id, dealer_name, table_id, table_number, game_id, rotation_date, started_at, ended_at, duration_minutes, hands_dealt, tips_reported')
-        .eq('venue_id', venueId)
-        .gte('started_at', dayRange.start)
-        .lt('started_at', dayRange.end)
-        .order('started_at', { ascending: false })
-        .limit(500),
-      supabase
-        .from('commander_dealers')
-        .select('id, venue_id, name, employee_id, is_active, current_status, skill_level')
-        .eq('venue_id', venueId)
-        .eq('is_active', true)
-        .limit(500),
+      pagedQuery(() =>
+        supabase
+          .from('commander_toke_drop_seals')
+          .select('id, venue_id, business_date, table_number, counted_amount_dollars, status, created_at')
+          .eq('venue_id', venueId)
+          .eq('business_date', businessDate),
+      ),
+      pagedQuery(() =>
+        supabase
+          .from('commander_dealer_rotations')
+          .select('id, venue_id, dealer_id, dealer_name, table_id, table_number, game_id, rotation_date, started_at, ended_at, duration_minutes, hands_dealt, tips_reported')
+          .eq('venue_id', venueId)
+          .gte('started_at', dayRange.start)
+          .lt('started_at', dayRange.end),
+      ),
+      pagedQuery(() =>
+        supabase
+          .from('commander_dealers')
+          .select('id, venue_id, name, employee_id, is_active, current_status, skill_level')
+          .eq('venue_id', venueId)
+          .eq('is_active', true),
+      ),
     ]);
 
     if (sealsRes?.error || rotationsRes?.error || dealersRes?.error) {
@@ -108,8 +126,8 @@ export default async function handler(req, res) {
     }
 
     const fairness = computeDealerTokeFairness({
-      rotations: Array.isArray(rotationsRes?.data) ? rotationsRes.data : [],
-      tokeSeals: Array.isArray(sealsRes?.data) ? sealsRes.data : [],
+      rotations: sortRows(Array.isArray(rotationsRes?.data) ? rotationsRes.data : [], [['started_at', 'desc']]),
+      tokeSeals: sortRows(Array.isArray(sealsRes?.data) ? sealsRes.data : [], [['created_at', 'desc']]),
       dealers: Array.isArray(dealersRes?.data) ? dealersRes.data : [],
     });
 

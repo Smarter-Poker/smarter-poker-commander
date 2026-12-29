@@ -21,12 +21,14 @@ const CHUNK_ERROR_PATTERNS = [
   /Importing\s+a\s+module\s+script\s+failed/i,
   /error\s+loading\s+dynamically\s+imported\s+module/i,
   /Unable\s+to\s+preload\s+CSS/i,
+  /Failed\s+to\s+load\s+script\b[^\n]*\/_next\/static\//i,
 ];
 
 function extractErrorFields(err) {
   if (!err) return [];
   if (typeof err === 'string') return [err];
   if (typeof err !== 'object') return [];
+  if (err.cancelled === true) return [];
 
   const fields = [];
   if (typeof err.name === 'string') fields.push(err.name);
@@ -258,22 +260,38 @@ export function installVersionSkewRecovery({
   currentVersion,
   pollIntervalMs = 5 * 60 * 1000,
   disablePolling = false,
+  routerEvents = null,
+  healthPath = COMMANDER_HEALTH_PATH,
 } = {}) {
   if (typeof window === 'undefined') return () => {};
 
-  const attemptReload = () => {
-    if (shouldPreserveTvDocument(document, window)) return false;
-    return triggerSafeReload(window.sessionStorage, () => window.location.reload());
+  const safeTargetUrl = (url) => {
+    if (typeof url !== 'string') return null;
+    const trimmed = url.trim();
+    if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return null;
+    return trimmed;
   };
 
-  const recoverMissingFile = async () => {
+  const attemptReload = (targetUrl = null) => {
+    if (shouldPreserveTvDocument(document, window)) return false;
+    const nextUrl = safeTargetUrl(targetUrl);
+    return triggerSafeReload(window.sessionStorage, () => {
+      if (nextUrl && typeof window.location?.assign === 'function') {
+        window.location.assign(nextUrl);
+      } else {
+        window.location.reload();
+      }
+    });
+  };
+
+  const recoverMissingFile = async (targetUrl = null) => {
     if (window.navigator?.onLine === false) return;
     try {
-      await fetch(COMMANDER_HEALTH_PATH, { cache: 'no-store' });
+      await fetch(healthPath || COMMANDER_HEALTH_PATH, { cache: 'no-store' });
     } catch {
       return;
     }
-    attemptReload();
+    attemptReload(targetUrl);
   };
   const onError = (event) => {
     if (isChunkLoadError(event?.error || event?.message)) return recoverMissingFile();
@@ -281,6 +299,11 @@ export function installVersionSkewRecovery({
   };
   const onRejection = (event) => {
     if (isChunkLoadError(event?.reason)) return recoverMissingFile();
+    return undefined;
+  };
+  const onRouteChangeError = (err, url) => {
+    if (err && typeof err === 'object' && err.cancelled === true) return undefined;
+    if (isChunkLoadError(err)) return recoverMissingFile(url);
     return undefined;
   };
 
@@ -311,6 +334,13 @@ export function installVersionSkewRecovery({
 
   window.addEventListener('error', onError);
   window.addEventListener('unhandledrejection', onRejection);
+  const canBindRouter =
+    routerEvents &&
+    typeof routerEvents.on === 'function' &&
+    typeof routerEvents.off === 'function';
+  if (canBindRouter) {
+    routerEvents.on('routeChangeError', onRouteChangeError);
+  }
   if (!disablePolling) {
     document.addEventListener('visibilitychange', onVisibilityChange);
     if (currentVersion && currentVersion !== 'local' && currentVersion !== 'dev' && pollIntervalMs > 0) {
@@ -321,6 +351,9 @@ export function installVersionSkewRecovery({
   return () => {
     window.removeEventListener('error', onError);
     window.removeEventListener('unhandledrejection', onRejection);
+    if (canBindRouter) {
+      routerEvents.off('routeChangeError', onRouteChangeError);
+    }
     if (!disablePolling) {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     }

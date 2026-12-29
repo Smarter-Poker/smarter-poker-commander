@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Hand Analysis API
  * POST /api/commander/hands/[handId]/analyze
@@ -19,6 +20,9 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveHandAccess, scrubHandForPlayer } from './index';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -109,6 +113,7 @@ export function buildDeterministicHandAnalysis(hand, userId) {
   const potSize = Math.max(0, Number(hand?.pot_size ?? hand?.total_pot ?? 0) || 0);
   const stakes = String(hand?.stakes || hand?.blinds || 'Live Cash').trim();
   const gameType = String(hand?.game_type || 'NLH').toUpperCase();
+  /** @type {Record<string, number>} */
   const streetCounts = { preflop: 0, flop: 0, turn: 0, river: 0 };
   for (const act of actions) {
     const st = String(act?.street || 'preflop').toLowerCase();
@@ -170,11 +175,12 @@ export default async function handler(req, res) {
 
     if (!applyRateLimit(req, res, LIMITS.ai)) return;
 
-    const { handId } = req.query;
-    if (!handId) {
+    const rawHandId = Array.isArray(req.query?.handId) ? req.query.handId[0] : req.query?.handId;
+    const handId = typeof rawHandId === 'string' ? rawHandId.trim() : '';
+    if (!handId || !UUID_RE.test(handId)) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Hand ID Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Hand UUID Required' },
       });
     }
 
@@ -311,6 +317,7 @@ export default async function handler(req, res) {
       // 2. Direct OpenAI structured poker strategy analysis when OPENAI_API_KEY is present
       if (process.env.OPENAI_API_KEY) {
         try {
+          /** @type {any} */
           const OpenAIMod = await import('openai');
           const OpenAI = OpenAIMod.default || OpenAIMod;
           const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 15_000 });
@@ -352,7 +359,7 @@ export default async function handler(req, res) {
               }, safeHand.id),
             });
           }
-        } catch (aiErr) {
+        } catch (/** @type {any} */ aiErr) {
           console.warn('[hands/analyze] OpenAI fallback warning:', aiErr?.message || aiErr);
         }
       }
@@ -372,15 +379,15 @@ export default async function handler(req, res) {
         success: true,
         data: buildDeterministicHandAnalysis(safeHand, viewerUserId),
       });
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       console.warn('Analyze API error:', error?.message || error);
       return res.status(500).json({
         success: false,
         error: { code: 'SERVER_ERROR', message: 'Failed To Analyze Hand' },
       });
     }
-  } catch (err) {
-    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ err) {
+    try { reportApiError(err, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err?.message || err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

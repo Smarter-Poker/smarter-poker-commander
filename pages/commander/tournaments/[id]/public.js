@@ -24,6 +24,7 @@ import { Users, DollarSign, Trophy, Loader2, ChevronDown, ChevronUp, Share2, Che
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { countsTowardPrizePool } from '../../../../src/lib/commander/prizePoolCounts';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
+import useVisibilityPolling from '../../../../src/hooks/useVisibilityPolling';
 import { busEmit, eventBus, EventType } from '../../../../src/engine/EventBus';
 import useTrainingBus from '../../../../src/hooks/useTrainingBus';
 import { getAuthData } from '../../../../src/lib/getAuthToken';
@@ -467,7 +468,10 @@ export default function TournamentPublic() {
     return () => { controller.abort(); requestSequence.current += 1; };
   }, [id, fetchData, router.isReady]);
 
-  useTournamentRealtime(id, () => fetchData(), { poll: true, slowMs: 30000 });
+  useTournamentRealtime(id, () => fetchData(), { poll: false });
+  useVisibilityPolling(() => fetchData(), 30000, {
+    enabled: Boolean(router.isReady && id),
+  });
 
   useEffect(() => {
     const unsub = eventBus.on(EventType.DATA_MUTATED, (e) => {

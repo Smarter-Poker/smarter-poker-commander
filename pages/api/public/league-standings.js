@@ -15,7 +15,10 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { loadLeagueBoard } from '../../../src/lib/commander/leagueBoard';
 import { rulesOnly } from '../../../src/lib/commander/leagueConfig';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 import { buildBiggestMoversAndBubbleWatch, computeBoardEtag, etagMatches, formatPublicStandingsCsv } from '../../../src/lib/commander/leaguePhase7';
+
+export { csvSafeCell };
 import { PUBLIC_LEAGUE_STATUSES } from '../leagues/active';
 
 let _supabase = null;

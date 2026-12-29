@@ -7,6 +7,7 @@
  * Zero em-dashes, zero ISO string slicing, zero external telemetry.
  */
 import crypto from 'crypto';
+import { csvSafeCell } from './csvSafe';
 import { normalizeFreerollSettings } from './freerollTemplates';
 import { buildOfficialHouseRulesSpec } from './freerollOperations';
 import { paymentYear } from './w2gRules';
@@ -24,14 +25,7 @@ export function escapeHtml(val) {
 }
 
 export function escapeCsvCell(val) {
-  let s = String(val ?? '');
-  if (FORMULA_PREFIX_RE.test(s)) {
-    s = `'${s}`;
-  }
-  if (/[",\r\n]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
+  return csvSafeCell(val);
 }
 
 function roundCents(amount) {

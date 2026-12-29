@@ -8,6 +8,8 @@
  * critical First-Load JS bundle while preserving 100% runtime parity.
  */
 import { useEffect } from 'react';
+import { useConfirmAction } from '../shared/ConfirmModal';
+import { pairedStationName } from '../../../lib/commander/cashier/stationName';
 import { expireCashierMessages, nextCashierMessageExpiry } from '../../../lib/commander/cashierFlowDeferred';
 import { useCashierDeepLinks } from './useCashierDeepLinks';
 import { useCashierShortcuts } from './useCashierShortcuts';
@@ -22,7 +24,8 @@ export default function CashierRuntimeEffects({
   setMessages,
   verifiedStaff,
   pinCacheExpiry,
-  onSyncStationName,
+  onStationNameChange,
+  confirmRef,
   // Deep links
   router,
   venueId,
@@ -91,6 +94,14 @@ export default function CashierRuntimeEffects({
   membershipPromoOverride = null,
   onOfflineChange,
 }) {
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
+  useEffect(() => {
+    if (confirmRef) confirmRef.current = requestConfirm;
+    return () => {
+      if (confirmRef) confirmRef.current = null;
+    };
+  }, [confirmRef, requestConfirm]);
+
   const { thermalConnected, setThermalConnected } = useThermalPrinterLink();
 
   useEffect(() => {
@@ -241,15 +252,16 @@ export default function CashierRuntimeEffects({
   }, [verifiedStaff, pinCacheExpiry, onLockPin]);
 
   useEffect(() => {
-    if (!onSyncStationName) return undefined;
-    onSyncStationName();
-    window.addEventListener('focus', onSyncStationName);
-    window.addEventListener('storage', onSyncStationName);
+    if (!onStationNameChange) return undefined;
+    const syncStation = () => onStationNameChange(pairedStationName());
+    syncStation();
+    window.addEventListener('focus', syncStation);
+    window.addEventListener('storage', syncStation);
     return () => {
-      window.removeEventListener('focus', onSyncStationName);
-      window.removeEventListener('storage', onSyncStationName);
+      window.removeEventListener('focus', syncStation);
+      window.removeEventListener('storage', syncStation);
     };
-  }, [onSyncStationName]);
+  }, [onStationNameChange]);
 
   useEffect(() => {
     const due = nextCashierMessageExpiry(messages);
@@ -270,5 +282,5 @@ export default function CashierRuntimeEffects({
     };
   }, [onOfflineChange]);
 
-  return null;
+  return <ConfirmDialog />;
 }

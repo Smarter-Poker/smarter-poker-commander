@@ -44,6 +44,10 @@ const TablesWave3OpsDeck = dynamic(
   () => import('../../src/components/commander/tables/SeatWaitlistBridgeModal').then((m) => m.TablesWave3OpsDeck),
   { ssr: false }
 );
+const TablesPitToolsMenu = dynamic(
+  () => import('../../src/components/commander/tables/TablesPitToolsMenu'),
+  { ssr: false }
+);
 
 // Seat badges scale with the seat box; 1050px is its width on a 1280px desktop.
 const sp = seatScale(1050);
@@ -604,85 +608,12 @@ export default function CommanderTablesPage() {
                   Pit Tools <ChevronDown size={15} aria-hidden="true" />
                 </SatinButton>
                 {pitToolsOpen && (
-                  <div
-                    role="menu"
-                    aria-label="Pit Tools"
-                    style={{
-                      position: 'absolute',
-                      right: 0,
-                      top: 'calc(100% + 6px)',
-                      minWidth: 220,
-                      padding: 6,
-                      borderRadius: 12,
-                      background: '#0A1829',
-                      border: '1px solid #445E77',
-                      boxShadow: '0 14px 36px rgba(0, 0, 0, 0.55)',
-                      zIndex: 60,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4,
-                    }}
-                  >
-                    <SatinButton
-                      variant="ghost"
-                      role="menuitem"
-                      onClick={() => { setPitToolsOpen(false); opsToolsRef.current?.openQuickJump?.(); }}
-                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
-                    >
-                      Quick Jump (Cmd+K)
-                    </SatinButton>
-                    <SatinButton
-                      variant="ghost"
-                      role="menuitem"
-                      onClick={() => { setPitToolsOpen(false); opsToolsRef.current?.openAuditLog?.(); }}
-                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
-                    >
-                      Floor Audit Log
-                    </SatinButton>
-                    <SatinButton
-                      variant="ghost"
-                      role="menuitem"
-                      onClick={() => { setPitToolsOpen(false); opsToolsRef.current?.printPitSheet?.(); }}
-                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
-                    >
-                      Print Pit Sheet
-                    </SatinButton>
-                    <SatinButton
-                      variant="ghost"
-                      role="menuitem"
-                      onClick={() => { setPitToolsOpen(false); opsToolsRef.current?.openWallboard?.(); }}
-                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
-                    >
-                      Pit Boss Wallboard
-                    </SatinButton>
-                    <SatinButton
-                      variant="ghost"
-                      role="menuitem"
-                      data-testid="floor-tv-remote-btn"
-                      onClick={() => { setPitToolsOpen(false); opsToolsRef.current?.openTvRemote?.(); }}
-                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
-                    >
-                      TV Remote
-                    </SatinButton>
-                    <SatinButton
-                      variant="ghost"
-                      role="menuitem"
-                      data-testid="tables-open-ai-balance-menu-btn"
-                      onClick={() => { setPitToolsOpen(false); setBalanceAdvisorTab('advisor'); setShowBalanceAdvisor(true); }}
-                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
-                    >
-                      AI Table Balance
-                    </SatinButton>
-                    <SatinButton
-                      variant="ghost"
-                      role="menuitem"
-                      data-testid="tables-open-break-solver-menu-btn"
-                      onClick={() => { setPitToolsOpen(false); setBalanceAdvisorTab('break_solver'); setShowBalanceAdvisor(true); }}
-                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
-                    >
-                      BB-Fair Table-Break Solver
-                    </SatinButton>
-                  </div>
+                  <TablesPitToolsMenu
+                    onClose={() => setPitToolsOpen(false)}
+                    opsToolsRef={opsToolsRef}
+                    onOpenAiBalance={() => { setBalanceAdvisorTab('advisor'); setShowBalanceAdvisor(true); }}
+                    onOpenBreakSolver={() => { setBalanceAdvisorTab('break_solver'); setShowBalanceAdvisor(true); }}
+                  />
                 )}
               </div>
               <SatinButton

@@ -339,6 +339,7 @@ export const SATIN_DIALOG_IDS = {
   'poker-room-closeout': 'pages/commander/poker-room.js',
   'register-phone-verify': 'pages/commander/register.js',
   'tablet-qr-concierge': 'pages/commander/tablet/[tableNumber].js',
+  'waitlist-desk-launch-interest': 'pages/commander/waitlist/desk.js',
   'sandbox-guided-preview': 'src/components/commander/SandboxPreviewModal.jsx',
   'login-auth-modal': 'src/components/commander/auth/LoginAuthModals.jsx',
   'dashboard-room-tools': 'src/components/commander/dashboard/DashboardToolsDialog.jsx',

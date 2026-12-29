@@ -3,7 +3,7 @@
  *
  * One-tap operator drawer for setting curated + custom unconstrained poker room
  * table rule tags (Bomb Pot, Double Board, Mississippi Straddle, Stand-Up, 7-2,
- * Stream Table, etc.) on any table — propagated immediately to Waitlist Desk,
+ * Stream Table, etc.) on any table - propagated immediately to Waitlist Desk,
  * Wall TV Displays, and World Hub live club pages.
  */
 import { useState, useEffect, useCallback } from 'react';

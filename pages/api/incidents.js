@@ -12,6 +12,7 @@ import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { csvSafeCell } from '../../src/lib/commander/csvSafe';
 
 const MAX_REVOKED_TAGS = 12;
 
@@ -171,16 +172,9 @@ function getSupabase() {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TABLE_PREFIX_RE = /^\[Table\s+([^\]]+)\]\s*/i;
 const WITNESSES_TAG_RE = /\n?\[Witnesses:\s*([^\]]+)\]\s*$/i;
-const CSV_FORMULA_PREFIX_RE = /^\s*[=+\-@\t\r]/;
 
 export function escapeCsvCell(val) {
-  if (val === null || val === undefined) return '';
-  const raw = String(val);
-  const safe = CSV_FORMULA_PREFIX_RE.test(raw) ? `'${raw}` : raw;
-  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== raw) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
+  return csvSafeCell(val);
 }
 export const VALID_INCIDENT_TYPES = [
   'dispute',

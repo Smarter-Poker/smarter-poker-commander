@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Multi-Venue Enterprise Freeroll ROI Rollup API
  * GET /api/commander/freerolls/enterprise-roi
@@ -20,7 +21,9 @@ import { normalizeFreerollSettings } from '../../../src/lib/commander/freerollTe
 import { computeProgressivePool } from '../../../src/lib/commander/freerollOperations';
 import { businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -173,6 +176,7 @@ async function discoverOwnerPeerCandidates(supabase, primaryVenueId) {
 
 /**
  * Pure multi-venue Enterprise Freeroll ROI aggregation engine.
+ * @param {Record<string, any>} [opts]
  */
 export function computeEnterpriseFreerollRoi({
   venues = [],
@@ -486,21 +490,19 @@ export default async function handler(req, res) {
       }
     }
 
-    const [venuesRes, freerollsRes] = await Promise.all([
+    const [venuesRes, freerollsPages] = await Promise.all([
       supabase.from('poker_venues').select('id, name').in('id', authorizedVenueIds),
-      (() => {
+      readAllPages(() => {
         let q = supabase
           .from('commander_freerolls')
           .select('id, venue_id, name, status, scheduled_date, prize_pool, progressive_pool_accrued, settings')
           .in('venue_id', authorizedVenueIds);
         if (fromStartIso && typeof q?.gte === 'function') q = q.gte('scheduled_date', fromStartIso);
         if (toEndIso && typeof q?.lt === 'function') q = q.lt('scheduled_date', toEndIso);
-        if (typeof q?.limit === 'function') q = q.limit(1000);
         return q;
-      })(),
+      }),
     ]);
     if (venuesRes.error) throw venuesRes.error;
-    if (freerollsRes.error) throw freerollsRes.error;
 
     const venueRows =
       Array.isArray(venuesRes.data) && venuesRes.data.length > 0
@@ -508,28 +510,21 @@ export default async function handler(req, res) {
         : authorizedVenueIds.map((vid) =>
             vid === primaryVenueId ? primaryVenueRow : { id: vid, name: `Venue #${vid}` }
           );
-    const freerollRows = Array.isArray(freerollsRes.data) ? freerollsRes.data : [];
+    const freerollRows = Array.isArray(freerollsPages.rows) ? freerollsPages.rows : [];
     const freerollIds = freerollRows.map((fr) => fr.id).filter(Boolean);
 
-    const qualificationRows = [];
+    /** @type {Record<string, any>[]} */
+    let qualificationRows = [];
     if (freerollIds.length > 0) {
-      const pageSize = 500;
-      for (let from = 0; from < 20000; from += pageSize) {
-        let q = supabase
+      const qualPages = await readAllPages(() =>
+        supabase
           .from('commander_freeroll_qualifications')
           .select(
             'id, freeroll_id, player_id, player_name, hours_logged, is_qualified, is_alternate, dealer_addon_paid, dealer_addon_amount, voucher_claimed_amount, attendance:commander_freeroll_attendance(checked_in_at)'
           )
-          .in('freeroll_id', freerollIds);
-        if (typeof q?.range === 'function') {
-          q = q.range(from, from + pageSize - 1);
-        }
-        const { data: page, error: qualErr } = await q;
-        if (qualErr) throw qualErr;
-        const list = Array.isArray(page) ? page : [];
-        qualificationRows.push(...list);
-        if (list.length < pageSize || typeof q?.range !== 'function') break;
-      }
+          .in('freeroll_id', freerollIds),
+      );
+      qualificationRows = Array.isArray(qualPages.rows) ? qualPages.rows : [];
     }
 
     const rollup = computeEnterpriseFreerollRoi({

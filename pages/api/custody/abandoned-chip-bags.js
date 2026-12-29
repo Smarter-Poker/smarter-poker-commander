@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Abandoned Table-Chip Seal-Bag & Lost-Property Custody Registry API (Phase 3 - Item #25)
  *
@@ -17,6 +18,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 import {
   evaluateAbandonedBagDormancy,
   validateAbandonedChipSealRequest,
@@ -25,6 +27,7 @@ import {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CUSTODY_ROLES = Object.freeze([...new Set([...CASHIER_ROLES, 'floor'])]);
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -69,19 +72,21 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       const statusFilter = req.query?.status ? String(req.query.status).trim().toLowerCase() : '';
-      let query = supabase
-        .from('commander_abandoned_chip_bags')
-        .select('id, venue_id, seal_bag_number, item_type, table_number, seat_number, member_id, player_id, patron_name, amount_cents, denomination_breakdown, property_description, photo_proof_url, status, sealed_by_staff_id, sealed_by_name, witness_staff_id, witness_name, dormant_after, claimed_at, claimed_id_verified_by, claim_notes, created_at')
-        .eq('venue_id', venueId)
-        .order('created_at', { ascending: false })
-        .limit(500);
-
-      if (statusFilter) {
-        query = query.eq('status', statusFilter);
-      }
-
-      const { data: rows, error: listErr } = await query;
-      if (listErr) {
+      /** @type {any[]} */
+      let rows = [];
+      try {
+        const paged = await readAllPages(() => {
+          let query = supabase
+            .from('commander_abandoned_chip_bags')
+            .select('id, venue_id, seal_bag_number, item_type, table_number, seat_number, member_id, player_id, patron_name, amount_cents, denomination_breakdown, property_description, photo_proof_url, status, sealed_by_staff_id, sealed_by_name, witness_staff_id, witness_name, dormant_after, claimed_at, claimed_id_verified_by, claim_notes, created_at')
+            .eq('venue_id', venueId);
+          if (statusFilter) {
+            query = query.eq('status', statusFilter);
+          }
+          return query;
+        });
+        rows = sortRows(paged.rows, [['created_at', 'desc']]);
+      } catch {
         return res.status(500).json({ success: false, error: 'Could Not Load Abandoned Chip Seal-Bag Registry' });
       }
 

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Freeroll-to-Tournament Seeding Bridge API
  * POST /api/commander/freerolls/[id]/seed-tournament
@@ -22,6 +23,9 @@ import { logAction } from '../../../../src/lib/commander/audit';
 import { normalizeFreerollSettings } from '../../../../src/lib/commander/freerollTemplates';
 import { QUALIFICATION_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -59,9 +63,10 @@ export default async function handler(req, res) {
     if (!guard) return;
     if (denyUnlessRole(res, guard, SUPERVISOR_ROLES, 'Seeding Freeroll Qualifiers')) return;
 
-    const freerollId = req.query.id;
-    if (!freerollId) {
-      return sendError(res, 400, 'MISSING_ID', 'Freeroll ID Required');
+    const rawFreerollId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+    const freerollId = typeof rawFreerollId === 'string' ? rawFreerollId.trim() : '';
+    if (!freerollId || !UUID_RE.test(freerollId)) {
+      return sendError(res, 400, 'INVALID_ID', 'Valid Freeroll UUID Required');
     }
 
     const supabase = getSupabase();

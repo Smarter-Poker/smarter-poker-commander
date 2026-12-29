@@ -22,6 +22,7 @@ import {
   buildReceiptQrSvgDataUrl,
 } from '../../../src/lib/commander/receiptVerification';
 import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
+import { logAudit } from '../../../src/lib/commander/audit';
 
 const SCAN_RECONCILIATION_ROLES = Object.freeze([...MANAGER_ROLES, 'gm', 'cashier']);
 export const CSV_FORMULA_PREFIX_RE = /^\s*[=+\-@\t\r]/;
@@ -169,6 +170,22 @@ export default async function handler(req, res) {
     const witness_qr_data_url = buildReceiptQrSvgDataUrl(qrPayload);
 
     if (String(req.query?.format || '').toLowerCase() === 'csv') {
+      await logAudit({
+        venueId: Number(venueId) || null,
+        staffId: staff?.id || null,
+        userId: staff?.user_id || staff?.linked_user_id || null,
+        actorType: 'staff',
+        action: 'export_scan_reconciliation_csv',
+        actionCategory: 'export',
+        targetType: 'commander_activity_log',
+        targetId: `${fromIso}..${toIso}`,
+        changes: {
+          total_events: activityRows.length,
+          security_alerts_count: securityRows.length,
+          witness_sha256: witness.sha256,
+        },
+        req,
+      });
       const lines = [
         ['Section', 'Category / Event', 'Count / Detail', 'Station / Actor', 'Timestamp'].map(escapeCsvCell).join(','),
         ['WITNESS', 'SHA-256 Digest', witness.sha256, `kid=${witness.kid}`, summaryPayload.generated_at].map(escapeCsvCell).join(','),

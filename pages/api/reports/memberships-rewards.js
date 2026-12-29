@@ -25,7 +25,11 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { gatherRewardsEconomics } from '../../../src/lib/commander/rewardsEconomicsServer';
 import { liabilityCsv } from '../../../src/lib/commander/rewardsEconomics';
 import { detectExpiredMemberships } from '../../../src/lib/commander/memberEvents';
+import { logAudit } from '../../../src/lib/commander/audit';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 import { getPeriodKeys, getDateRange } from './summary';
+
+export { csvSafeCell };
 
 const EXPIRY_SCAN_DAYS = 35;
 
@@ -68,6 +72,21 @@ export default async function handler(req, res) {
     const period = { start: window.start, end: window.end, start_key: keys.startKey, end_key: keys.endKey, label: range, timezone: timeZone };
 
     if (req.query.format === 'csv') {
+      await logAudit({
+        venueId,
+        staffId: staff.id || null,
+        userId: staff.user_id || staff.linked_user_id || null,
+        actorType: 'staff',
+        action: 'export_memberships_rewards_liability_csv',
+        actionCategory: 'export',
+        targetType: 'commander_members',
+        targetId: `${keys.startKey}..${keys.endKey}`,
+        changes: {
+          range,
+          liability_months: Array.isArray(report.liability_rows) ? report.liability_rows.length : 0,
+        },
+        req,
+      });
       const csv = liabilityCsv(report.liability_rows, {
         pointsOutstanding: report.points?.enabled === false ? 0 : report.points?.outstanding ?? null,
         compOutstanding: report.summary.comp_balance_outstanding,

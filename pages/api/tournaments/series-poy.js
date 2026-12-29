@@ -14,11 +14,14 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { attachPlayerPhotos } from '../../../src/lib/commander/playerPhotos';
 import { businessDateKey, yearOfKey, zonedDayStart } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 import {
   POY_FORMULAS,
   aggregateSeriesLeaderboard,
   formatLeaderboardCsv,
 } from '../../../src/lib/commander/seriesPointsEngine';
+
+export { csvSafeCell };
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 

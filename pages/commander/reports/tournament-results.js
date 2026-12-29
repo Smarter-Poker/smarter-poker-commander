@@ -430,7 +430,17 @@ export default function TournamentResultsReport() {
           status={`${filteredTournaments.length} Events`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => window.print()}
+              data-no-print=""
+              style={{ minHeight: 44 }}
+              className="print:hidden min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Printer className="w-4 h-4" aria-hidden="true" /> Print Report
+            </SatinButton>
             {filteredTournaments.length > 0 && (
               <>
                 <SatinButton
@@ -531,7 +541,7 @@ export default function TournamentResultsReport() {
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchTournaments()} />
         ) : (
-          <div className="px-4 pb-8 space-y-4">
+          <div className="px-4 pb-8 space-y-4" data-print-unclip="">
             {/* Summary KPI Strip */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               {[
@@ -592,7 +602,7 @@ export default function TournamentResultsReport() {
                 />
               )
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-3" data-print-unclip="">
                 {filteredTournaments.map((t) => {
                   const isOpen = expanded === t.id;
                   const st = entriesState[t.id] || {};

@@ -37,6 +37,7 @@ import {
 } from '../../src/lib/commander/tierConfig';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import {
   DEFAULT_MEMBERSHIP_PLAN_PRICES,
   buildRewardRulesFromTemplate,
@@ -149,13 +150,13 @@ export default function RegisterPage() {
   const [phoneVerified, setPhoneVerified] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
 
-  useEffect(() => {
-    if (resendCooldown <= 0) return undefined;
-    const timer = setInterval(() => {
+  useVisibilityPolling(
+    () => {
       setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [resendCooldown]);
+    },
+    1000,
+    { enabled: resendCooldown > 0, refreshOnVisible: false }
+  );
   // Server-signed proof from verify-sms; create-subscription requires it (CMD-H, 2026-12-10).
   const [phoneProof, setPhoneProof] = useState(null);
 
@@ -1956,55 +1957,57 @@ export default function RegisterPage() {
       <SatinDialog
         id="register-phone-verify"
         open={Boolean(step === 1 && phoneVerificationHash && !phoneVerified)}
-        onDismiss={prevStep}
+        onDismiss={() => {
+          if (!isVerifyingPhone) prevStep();
+        }}
+        disableEscape={isVerifyingPhone}
         labelledBy="registration-phone-title"
-        className="h-[100dvh] bg-black/80 backdrop-blur-sm z-[1100] p-4"
-        sheetClassName="w-full max-w-md max-h-full overflow-y-auto rounded-2xl bg-[#0A1829] border border-[#1054AE] p-6 sm:p-8 text-center shadow-2xl"
+        sheetClassName="w-full max-w-md p-6 sm:p-8 text-center"
       >
-            <h2 id="registration-phone-title" className="text-xl font-bold text-[#F2F7FF] mb-2">Verify Phone Number</h2>
-            <p className="text-sm text-[#BDD0E2] mb-5">
-              We Sent A 6-Digit Code To <strong className="text-white">{ownerPhone}</strong>.
-            </p>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={phoneVerificationCode}
-              onChange={(e) => setPhoneVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder="000000"
-              maxLength={6}
-              className="w-full px-4 py-3 bg-[#040D18] border border-[#445E77] rounded-lg text-white text-2xl text-center tracking-[0.5em] font-mono mb-4 focus:outline-none focus:border-[#1054AE]"
-            />
-            {smsNotice && (
-              <p className="text-sm text-[#F2F7FF] mb-3 font-medium">{smsNotice}</p>
-            )}
-            {error && (
-              <p className="text-sm text-[#EF4444] mb-3 font-medium">{error}</p>
-            )}
-            <button
-              type="button"
-              onClick={handleResendCode}
-              disabled={isVerifyingPhone || resendCooldown > 0}
-              className="w-full py-2.5 mb-3 rounded-lg border border-[#445E77] text-[#F2F7FF] hover:bg-[#132A42] text-sm font-medium disabled:opacity-50 transition-colors"
-            >
-              {resendCooldown > 0 ? `Resend Code (${resendCooldown}s)` : 'Resend Code'}
-            </button>
-            <div className="flex gap-3">
-              <SatinButton variant="secondary"
-                type="button"
-                onClick={prevStep}
-                className="flex-1 py-3 rounded-lg hover:bg-[#1B3753] text-white text-sm font-medium transition-colors"
-              >
-                Cancel
-              </SatinButton>
-              <SatinButton variant="primary"
-                type="button"
-                onClick={handleVerifyCode}
-                disabled={isVerifyingPhone}
-                className="flex-1 py-3 rounded-lg hover:bg-[#0A4AA8] text-white text-sm font-semibold disabled:opacity-50 transition-colors"
-              >
-                {isVerifyingPhone ? 'Checking...' : 'Verify'}
-              </SatinButton>
-            </div>
+        <h2 id="registration-phone-title" className="text-xl font-bold text-[#F2F7FF] mb-2">Verify Phone Number</h2>
+        <p className="text-sm text-[#BDD0E2] mb-5">
+          We Sent A 6-Digit Code To <strong className="text-white">{ownerPhone}</strong>.
+        </p>
+        <input
+          type="text"
+          inputMode="numeric"
+          value={phoneVerificationCode}
+          onChange={(e) => setPhoneVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+          placeholder="000000"
+          maxLength={6}
+          className="w-full px-4 py-3 bg-[#040D18] border border-[#445E77] rounded-lg text-white text-2xl text-center tracking-[0.5em] font-mono mb-4 focus:outline-none focus:border-[#1054AE]"
+        />
+        {smsNotice && (
+          <p className="text-sm text-[#F2F7FF] mb-3 font-medium">{smsNotice}</p>
+        )}
+        {error && (
+          <p className="text-sm text-[#EF4444] mb-3 font-medium">{error}</p>
+        )}
+        <button
+          type="button"
+          onClick={handleResendCode}
+          disabled={isVerifyingPhone || resendCooldown > 0}
+          className="w-full min-h-[44px] py-2.5 mb-3 rounded-lg border border-[#445E77] text-[#F2F7FF] hover:bg-[#132A42] text-sm font-medium disabled:opacity-50 transition-colors"
+        >
+          {resendCooldown > 0 ? `Resend Code (${resendCooldown}s)` : 'Resend Code'}
+        </button>
+        <div className="flex gap-3">
+          <SatinButton variant="secondary"
+            type="button"
+            onClick={prevStep}
+            className="flex-1 py-3 rounded-lg hover:bg-[#1B3753] text-white text-sm font-medium transition-colors"
+          >
+            Cancel
+          </SatinButton>
+          <SatinButton variant="primary"
+            type="button"
+            onClick={handleVerifyCode}
+            disabled={isVerifyingPhone}
+            className="flex-1 py-3 rounded-lg hover:bg-[#0A4AA8] text-white text-sm font-semibold disabled:opacity-50 transition-colors"
+          >
+            {isVerifyingPhone ? 'Checking...' : 'Verify'}
+          </SatinButton>
+        </div>
       </SatinDialog>
     </main>
   );

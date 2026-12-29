@@ -37,6 +37,9 @@ import {
   sendWinnerDigitalReceipt,
   sendOptedInBigWinRoomAlerts,
 } from '../../../src/lib/commander/promotionCompliance';
+import { UUID_RE, isValidRouteUuid } from '../../../src/lib/commander/uuidGuard';
+
+export { UUID_RE };
 
 let _supabase = null;
 function getSupabase() {
@@ -82,9 +85,10 @@ export default async function handler(req, res) {
       ? denyUnlessRole(res, _g, rolesFor('highhand.view'), 'The High-Hand Board')
       : denyUnlessRole(res, _g, rolesFor('highhand.edit'), 'Changing A High Hand')) return;
 
-    const { id } = req.query;
-    if (!id) {
-      return res.status(400).json({ success: false, error: 'High Hand ID Required' });
+    const rawId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!id || !isValidRouteUuid(id, { allowLegacyTestStub: true })) {
+      return res.status(400).json({ success: false, error: 'Valid High Hand UUID Required' });
     }
 
     if (req.method === 'GET') {

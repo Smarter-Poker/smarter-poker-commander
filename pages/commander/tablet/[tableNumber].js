@@ -31,7 +31,19 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../../src/hooks/useClientNow';
 import { tabletBackground, tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
 import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
-import { tabletControlFeedback } from '../../../src/lib/commander/tabletFeedback';
+let tabletFeedbackMod = null;
+function handleTabletControlFeedback(event) {
+    if (tabletFeedbackMod) {
+        tabletFeedbackMod.tabletControlFeedback?.(event);
+        return;
+    }
+    import('../../../src/lib/commander/tabletFeedback')
+        .then((mod) => {
+            tabletFeedbackMod = mod;
+            mod.tabletControlFeedback?.(event);
+        })
+        .catch(() => {});
+}
 import { seatOccupantKey, timersForSeated } from '../../../src/lib/commander/seatAwayTimer';
 import { cashClockUrgent } from '../../../src/lib/commander/cashClockUrgent';
 const SeatPortrait = dynamic(
@@ -2162,7 +2174,7 @@ export default function TabletDisplay() {
                 <meta name="robots" content="noindex, nofollow" />
             </Head>
 
-            <div className="tt-premium" data-tablet-theme={currentTabletTheme} data-tablet-power-mode={powerProfile.mode} style={screenStyle} onClickCapture={tabletControlFeedback}>
+            <div className="tt-premium" data-tablet-theme={currentTabletTheme} data-tablet-power-mode={powerProfile.mode} style={screenStyle} onClickCapture={handleTabletControlFeedback}>
                 <div ref={toolsBarRef} style={{ position: 'relative', zIndex: 30 }}>
                     <TabletStatusStrip
                         syncStatus={syncStatus}
@@ -2462,7 +2474,7 @@ export default function TabletDisplay() {
                     </>
                 )}
 
-                {/* Automatic Red Escalation Alert — Away / TMW & Meal Lock Timer Expired (0:00) */}
+                {/* Automatic Red Escalation Alert - Away / TMW & Meal Lock Timer Expired (0:00) */}
                 {canUseDealerTools && expiredSeatTimers.length > 0 && (
                     <TabletExpiredTimersAlert
                         expiredSeatTimers={expiredSeatTimers}
@@ -2958,25 +2970,26 @@ export default function TabletDisplay() {
                 )}
 
                 {/* ── Incoming QR Table Concierge Drawer ──────────────────── */}
-                <SatinDialog
-                    id="tablet-qr-concierge"
-                    open={conciergeOpen}
-                    onDismiss={() => setConciergeOpen(false)}
-                    label="QR Table Concierge"
-                    className="z-[43] bg-black/80 p-5"
-                    sheetClassName="!p-0"
-                    style={{ width: '100%', maxWidth: 580, maxHeight: '88vh', overflowY: 'auto' }}
-                >
-                    <TableConciergeQueuePanel
-                        venueId={venueId}
-                        tableNumber={tableNum}
-                        compact={true}
-                        title="QR Table Concierge"
-                        onClose={() => setConciergeOpen(false)}
-                        onNotify={setToastMsg}
-                        onCountChange={setConciergeCount}
-                    />
-                </SatinDialog>
+                {conciergeOpen && (
+                    <SatinDialog
+                        id="tablet-qr-concierge"
+                        open={conciergeOpen}
+                        onDismiss={() => setConciergeOpen(false)}
+                        label="QR Table Concierge"
+                        className="z-[43] bg-black/80 p-5"
+                        sheetClassName="w-full max-w-[580px] !p-0 max-h-[88vh] overflow-y-auto"
+                    >
+                        <TableConciergeQueuePanel
+                            venueId={venueId}
+                            tableNumber={tableNum}
+                            compact={true}
+                            title="QR Table Concierge"
+                            onClose={() => setConciergeOpen(false)}
+                            onNotify={setToastMsg}
+                            onCountChange={setConciergeCount}
+                        />
+                    </SatinDialog>
+                )}
 
                 {/* Persistent Offline-Queue Strip On Main Table Felt */}
                 {offlineScanCount > 0 && !seatScanOpen && (
@@ -3212,7 +3225,10 @@ export default function TabletDisplay() {
                     data-power-mode={powerProfile.mode}
                     style={{
                         position: 'fixed',
-                        inset: 0,
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                        left: 0,
                         background: '#040D18',
                         opacity: powerProfile.dimOpacity,
                         pointerEvents: 'none',
@@ -3254,7 +3270,7 @@ export default function TabletDisplay() {
 }
 
 const fullScreenStyle = {
-    position: 'fixed', inset: 0,
+    position: 'fixed', top: 0, right: 0, bottom: 0, left: 0,
     display: 'flex', flexDirection: 'column',
     background: '#040D18', color: '#F2F7FF',
     fontFamily: 'Inter, sans-serif',

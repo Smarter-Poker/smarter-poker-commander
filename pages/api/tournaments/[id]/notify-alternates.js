@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Notify Alternates API
  * POST /api/commander/tournaments/[id]/notify-alternates
@@ -23,7 +24,9 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { estimateAlternateWaitMinutes } from '../../../../src/lib/commander/tournamentAnalytics';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -109,12 +112,13 @@ export default async function handler(req, res) {
       activePlayers: Number(tournament.players_remaining) || 0,
     });
     try {
-      const { data: entryStatuses, error: statusErr } = await getSupabase()
-        .from('commander_tournament_entries')
-        .select('status')
-        .eq('tournament_id', tournamentId)
-        .limit(1000);
-      if (!statusErr && Array.isArray(entryStatuses)) {
+      const { rows: entryStatuses } = await readAllPages(() =>
+        getSupabase()
+          .from('commander_tournament_entries')
+          .select('id, status')
+          .eq('tournament_id', tournamentId),
+      );
+      if (Array.isArray(entryStatuses)) {
         const alternatesCount = entryStatuses.filter((e) => e.status === 'alternate').length || result.alternates.length;
         const eliminatedCount = entryStatuses.filter((e) => e.status === 'eliminated').length;
         const activePlayers = entryStatuses.filter((e) => ['registered', 'seated', 'active'].includes(e.status)).length

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Historical Club-Calibrated Turnout & Threshold Optimizer API
  * GET / POST /api/commander/freerolls/[id]/optimizer
@@ -16,6 +17,9 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { QUALIFICATION_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
 import { computeHistoricalTurnoutAndOptimizer } from '../../../../src/lib/commander/freerollPhase5Engine';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -49,9 +53,10 @@ export default async function handler(req, res) {
 
     if (denyUnlessRole(res, guard, SUPERVISOR_ROLES, 'Viewing Freeroll Turnout Optimizer')) return;
 
-    const freerollId = req.query.id;
-    if (!freerollId) {
-      return sendError(res, 400, 'MISSING_ID', 'Freeroll ID Required');
+    const rawFreerollId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+    const freerollId = typeof rawFreerollId === 'string' ? rawFreerollId.trim() : '';
+    if (!freerollId || !UUID_RE.test(freerollId)) {
+      return sendError(res, 400, 'INVALID_ID', 'Valid Freeroll UUID Required');
     }
 
     const supabase = getSupabase();

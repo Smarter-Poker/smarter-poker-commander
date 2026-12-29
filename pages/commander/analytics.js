@@ -28,6 +28,7 @@ import {
 import {
   addDaysToKey, businessDateKey, diffDaysKeys, formatDateKey, isDateKey,
 } from '../../src/lib/commander/businessDate';
+import { csvSafeCell } from '../../src/lib/commander/csvSafe';
 
 const RoomEconomicsWinBackPanel = dynamic(
   () => import('../../src/components/commander/analytics/RoomEconomicsWinBackPanel'),
@@ -58,14 +59,7 @@ const AnalyticsReport = dynamic(
 );
 
 export function csvCell(val) {
-  if (val === null || val === undefined) return '';
-  const str = String(val);
-  let safe = str;
-  if (/^\s*[=+\-@\t\r]/.test(safe)) safe = `'${safe}`;
-  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== str) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
+  return csvSafeCell(val);
 }
 
 function escapeHtml(val) {

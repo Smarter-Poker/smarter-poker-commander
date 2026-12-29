@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * End-To-End BBJ & High-Hand Dual-Person Verification + Wall TV Takeover API (P4-19)
  * POST /api/commander/high-hands/[id]/verify-jackpot
@@ -27,12 +28,16 @@ import { fireServerVenuePulse } from '../../../../src/lib/commander/venueRealtim
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { dispatchPartnerWebhook } from '../../../../src/lib/commander/partnerWebhookDispatch';
+import { UUID_RE, isValidRouteUuid } from '../../../../src/lib/commander/uuidGuard';
+
+export { UUID_RE };
 
 export const JACKPOT_W2G_SHARE_THRESHOLD_USD = 5000;
 export const JACKPOT_NVR_PRE_ROLL_MS = 90 * 1000;
 export const JACKPOT_NVR_POST_ROLL_MS = 30 * 1000;
 export const JACKPOT_TV_CELEBRATION_DURATION_MS = 90 * 1000;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -43,6 +48,9 @@ function getSupabase() {
   return _supabase;
 }
 
+/**
+ * @param {Record<string, any>} [opts]
+ */
 export function buildJackpotNvrBookmarkUrl({
   venueId,
   tableNumber = null,
@@ -64,6 +72,10 @@ export function buildJackpotNvrBookmarkUrl({
   return `${prefix}/cameras/${cameraSegment}/bookmark?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}&ref=${encodeURIComponent(String(highHandId || 'jackpot'))}`;
 }
 
+/**
+ * @param {any[]} [recipients]
+ * @param {Record<string, any>} [opts]
+ */
 export function buildSplitW2gDrafts(recipients = [], {
   fallbackPlayerName = 'Winner',
   fallbackPlayerId = null,
@@ -113,10 +125,10 @@ export default async function handler(req, res) {
     }
 
     const highHandId = typeof req.query?.id === 'string' ? req.query.id.trim() : '';
-    if (!highHandId) {
+    if (!highHandId || !isValidRouteUuid(highHandId, { allowLegacyTestStub: true })) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'High Hand ID Is Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Valid High Hand UUID Is Required' },
       });
     }
 

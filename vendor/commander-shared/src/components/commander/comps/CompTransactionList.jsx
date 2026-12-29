@@ -1,18 +1,18 @@
 /**
  * CompTransactionList Component
- * Reference: IMPLEMENTATION_PHASES.md - Phase 5
+ * Reference: IMPLEMENTATION_PHASES.md - Phase 5 / Phase 11 5-Locale & #SMARTERDESIGN Convergence
  * Dark industrial sci-fi gaming theme
  */
 import React from 'react';
 import { TrendingUp, TrendingDown, RefreshCw, Gift, Clock, User } from 'lucide-react';
 
 const TRANSACTION_STYLES = {
-  earn: { icon: TrendingUp, color: '#F2F7FF', label: 'Earned' },
-  bonus: { icon: Gift, color: '#F2F7FF', label: 'Bonus' },
-  redeem: { icon: TrendingDown, color: '#EF4444', label: 'Redeemed' },
-  adjust: { icon: RefreshCw, color: '#F2F7FF', label: 'Adjustment' },
-  expire: { icon: Clock, color: '#6B7280', label: 'Expired' },
-  transfer: { icon: User, color: '#F2F7FF', label: 'Transfer' }
+  earn: { icon: TrendingUp, color: '#F2F7FF', label: 'Earned', labelKey: 'comp_tx_earned' },
+  bonus: { icon: Gift, color: '#F2F7FF', label: 'Bonus', labelKey: 'comp_tx_bonus' },
+  redeem: { icon: TrendingDown, color: '#EF4444', label: 'Redeemed', labelKey: 'comp_tx_redeemed' },
+  adjust: { icon: RefreshCw, color: '#F2F7FF', label: 'Adjustment', labelKey: 'comp_tx_adjustment' },
+  expire: { icon: Clock, color: '#6B7280', label: 'Expired', labelKey: 'comp_tx_expired' },
+  transfer: { icon: User, color: '#F2F7FF', label: 'Transfer', labelKey: 'comp_tx_transfer' },
 };
 
 function CompTransactionList({
@@ -20,12 +20,16 @@ function CompTransactionList({
   isLoading = false,
   showPlayer = false,
   onLoadMore,
-  hasMore = false
+  hasMore = false,
+  t = null,
 }) {
+  const tr = (key, fallback) =>
+    typeof t === 'function' && t(key) && t(key) !== key ? t(key) : fallback;
+
   if (isLoading && transactions.length === 0) {
     return (
       <div className="space-y-3">
-        {[1, 2, 3].map(i => (
+        {[1, 2, 3].map((i) => (
           <div
             key={i}
             className="h-16 rounded-lg animate-pulse bg-[#0D192E]"
@@ -39,7 +43,7 @@ function CompTransactionList({
     return (
       <div className="cmd-panel p-8 text-center">
         <Clock size={32} className="mx-auto text-[#8FA6BE] mb-2" />
-        <p className="text-[#9FB3C8]">No Transactions Yet</p>
+        <p className="text-[#9FB3C8]">{tr('comp_tx_empty', 'No Transactions Yet')}</p>
       </div>
     );
   }
@@ -64,7 +68,7 @@ function CompTransactionList({
     const date = new Date(tx.created_at).toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'long',
-      day: 'numeric'
+      day: 'numeric',
     });
     if (!groups[date]) {
       groups[date] = [];
@@ -84,6 +88,7 @@ function CompTransactionList({
               const Icon = style.icon;
               const amount = parseFloat(tx.amount) || 0;
               const isPositive = amount >= 0;
+              const localizedLabel = tr(style.labelKey, style.label);
 
               return (
                 <div
@@ -102,7 +107,7 @@ function CompTransactionList({
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-white text-sm">
-                        {style.label}
+                        {localizedLabel}
                       </span>
                       {showPlayer && tx.profiles && (
                         <span className="text-xs text-[#8FA6BE]">
@@ -113,7 +118,7 @@ function CompTransactionList({
                     <div className="text-xs text-[#8FA6BE] truncate">
                       {tx.description || (tx.source_type === 'session'
                         ? `${tx.hours_played?.toFixed(1)}h Played`
-                        : style.label
+                        : localizedLabel
                       )}
                     </div>
                   </div>
@@ -141,9 +146,9 @@ function CompTransactionList({
         <button
           onClick={onLoadMore}
           disabled={isLoading}
-          className="w-full py-3 text-center text-sm font-medium text-[#F2F7FF] hover:bg-[#132240] rounded-lg transition-colors"
+          className="w-full min-h-[44px] py-3 text-center text-sm font-medium text-[#F2F7FF] hover:bg-[#132240] rounded-lg transition-colors"
         >
-          {isLoading ? 'Loading...' : 'Load More Transactions'}
+          {isLoading ? 'Loading...' : tr('comp_tx_load_more', 'Load More Transactions')}
         </button>
       )}
     </div>

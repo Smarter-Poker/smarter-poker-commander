@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Freeroll Dealer Add-On Toke Pool Distribution Report API
  * GET /api/commander/freerolls/[id]/toke-report?format=json|csv|html
@@ -9,6 +10,8 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import { csvSafeCell } from '../../../../src/lib/commander/csvSafe';
 import {
   buildDealerTokeDistribution,
   buildDealerTokeReportCsv,
@@ -16,9 +19,12 @@ import {
   formatDateYmd,
 } from '../../../../src/lib/commander/freerollCompliancePack';
 
+export { csvSafeCell };
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_FORMATS = new Set(['json', 'csv', 'html']);
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -72,19 +78,21 @@ export default async function handler(req, res) {
 
     const eventDate = formatDateYmd(freeroll.scheduled_date || freeroll.created_at || new Date());
 
-    const [qualsRes, rotRes, venueRes] = await Promise.all([
-      supabase
-        .from('commander_freeroll_qualifications')
-        .select('id, freeroll_id, player_id, player_name, dealer_addon_paid, dealer_addon_amount')
-        .eq('freeroll_id', freerollId)
-        .eq('dealer_addon_paid', true)
-        .limit(1000),
-      supabase
-        .from('commander_dealer_rotations')
-        .select('id, venue_id, dealer_id, dealer_name, table_number, rotation_date, started_at, ended_at, duration_minutes, tips_reported')
-        .eq('venue_id', freeroll.venue_id)
-        .eq('rotation_date', eventDate)
-        .limit(500),
+    const [qualsPages, rotPages, venueRes] = await Promise.all([
+      readAllPages(() =>
+        supabase
+          .from('commander_freeroll_qualifications')
+          .select('id, freeroll_id, player_id, player_name, dealer_addon_paid, dealer_addon_amount')
+          .eq('freeroll_id', freerollId)
+          .eq('dealer_addon_paid', true),
+      ),
+      readAllPages(() =>
+        supabase
+          .from('commander_dealer_rotations')
+          .select('id, venue_id, dealer_id, dealer_name, table_number, rotation_date, started_at, ended_at, duration_minutes, tips_reported')
+          .eq('venue_id', freeroll.venue_id)
+          .eq('rotation_date', eventDate),
+      ),
       supabase
         .from('poker_venues')
         .select('id, name')
@@ -92,16 +100,14 @@ export default async function handler(req, res) {
         .maybeSingle(),
     ]);
 
-    if (qualsRes.error) throw qualsRes.error;
-    if (rotRes.error) throw rotRes.error;
     if (venueRes.error) {
       console.warn('[freerolls/toke-report] venue lookup error:', venueRes.error.message);
     }
 
     const distribution = buildDealerTokeDistribution({
       freeroll,
-      qualifications: qualsRes.data || [],
-      rotations: rotRes.data || [],
+      qualifications: qualsPages.rows || [],
+      rotations: rotPages.rows || [],
     });
 
     if (format === 'csv') {

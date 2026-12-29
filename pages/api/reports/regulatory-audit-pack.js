@@ -50,6 +50,7 @@ import {
   readVenueAuditAnchors,
 } from '../../../src/lib/commander/auditWitness';
 import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 
 /** Rows read per source before the pack is marked incomplete. */
 export const AUDIT_PACK_ROW_LIMIT = EXPORT_ROW_LIMIT;
@@ -79,16 +80,7 @@ function firstParam(val) {
  * Formula-safe CSV cell escaping (RFC 4180 + spreadsheet injection guard).
  */
 export function escapeCsvCell(val) {
-  if (val === null || val === undefined) return '';
-  const raw = String(val);
-  let safe = raw;
-  if (/^\s*[=+\-@\t\r]/.test(safe)) {
-    safe = `'${safe}`;
-  }
-  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== raw) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
+  return csvSafeCell(val);
 }
 
 function buildRegulatoryCsv({ packChecksum, chainHeadHash, chainValid, chainBreak = null, windowChain = null, erasureTombstones = null, chainWitness = null, venue, period, summary, auditChain, taxEvents }) {

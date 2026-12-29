@@ -12,6 +12,7 @@
  *   - CSV formatter for public standings export
  */
 import crypto from 'crypto';
+import { csvSafeCell } from './csvSafe';
 import { parseLeagueConfig } from './leagueConfig';
 import { isReportable, reportingThreshold } from './w2gRules';
 import { nameKey } from './playerIdentity';
@@ -582,13 +583,8 @@ export function isWithinEarlyBirdWindow(checkInTime, scheduledStart, cutoffMinut
  * CSV formatter for public redacted league standings (no PII, CSV-injection hardened).
  */
 export function formatPublicStandingsCsv(standings = []) {
-  const esc = (v) => {
-    const s = String(v ?? '');
-    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
-    return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-  };
   const header = ['Rank', 'Player', 'Points', 'Events', 'Wins', 'Qualified', 'Clinched', 'Team'];
-  const lines = [header.join(',')];
+  const lines = [header.map(csvSafeCell).join(',')];
   for (const s of standings || []) {
     lines.push([
       s.rank,
@@ -599,7 +595,7 @@ export function formatPublicStandingsCsv(standings = []) {
       s.qualified ? 'Yes' : 'No',
       s.clinched ? 'Yes' : 'No',
       s.team_name || '',
-    ].map(esc).join(','));
+    ].map(csvSafeCell).join(','));
   }
   return `${lines.join('\r\n')}\r\n`;
 }

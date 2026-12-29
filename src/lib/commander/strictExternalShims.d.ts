@@ -98,3 +98,39 @@ declare module '@smarter-poker/commander-shared/lib/commander/audit' {
   export function logAudit(params?: Record<string, any>): Promise<any>;
   export function logAction(auditAction: unknown, params?: Record<string, any>): Promise<any>;
 }
+
+declare module '@smarter-poker/commander-shared/lib/parseBlindStructure' {
+  export function parseBlindStructure(raw: unknown): any[];
+  export function parsePayoutStructure(raw: unknown): any[];
+  export function displayPlayLevelNumber(blindStructure: unknown, currentLevelIdx: unknown): number;
+  export function isWithinConfiguredRegistrationWindow(tournament: any): boolean;
+  const _default: {
+    parseBlindStructure: typeof parseBlindStructure;
+    parsePayoutStructure: typeof parsePayoutStructure;
+    displayPlayLevelNumber: typeof displayPlayLevelNumber;
+    isWithinConfiguredRegistrationWindow: typeof isWithinConfiguredRegistrationWindow;
+  };
+  export default _default;
+}
+
+declare module '@smarter-poker/commander-shared/lib/commander/tournamentAnalytics' {
+  export const SUPPORTED_CURRENCIES: any[];
+  export const DEFAULT_TDA_RULES: Record<string, any>;
+  export const MIXED_GAME_ROTATIONS: Record<string, any[]>;
+  export const PAYOUT_CURVE_PRESETS: any[];
+  export function getCurrencySymbol(currency?: string): string;
+  export function formatTournamentCurrency(amount: unknown, currency?: string, opts?: Record<string, any>): string;
+  export function getDefaultTableMax(gameVariant?: string, tournamentType?: string): number;
+  export function getDefaultRedrawLevels(tableMax?: number): number[];
+  export function getActiveMixedGame(gameVariant?: string, levelOrOrbitIndex?: number): any;
+  export function getDefaultPayoutPreset(template?: Record<string, any>): string;
+  export function computePayoutPreset(presetId?: string, fieldSize?: number, prizePool?: number, opts?: Record<string, any>): any;
+  export function formatMinutesReadable(totalMinutes: unknown): string;
+  export function simulateTournamentRun(opts?: Record<string, any>): any;
+  export function calculateChipsetBreakdown(opts?: Record<string, any>): any;
+  export function calculateTournamentEconomics(opts?: Record<string, any>): any;
+  export function attachLimitStudFields(row: any, gameVariant?: string): any;
+  export function generateReverseStructure(opts?: Record<string, any>): any;
+  export function parseImportedStructure(input: unknown, opts?: Record<string, any>): any;
+  export function estimateAlternateWaitMinutes(opts?: Record<string, any>): any;
+}

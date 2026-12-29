@@ -73,6 +73,7 @@ export function computeDenominationBreakdownCents(breakdown) {
 
 /**
  * Validate a `seal_bag` request enforcing dual-staff witness and denomination sum conservation.
+ * @param {Record<string, any>} [opts]
  */
 export function validateAbandonedChipSealRequest({
   sealBagNumber,

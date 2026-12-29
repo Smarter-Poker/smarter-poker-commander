@@ -75,6 +75,17 @@ import {
 } from '../../../../src/lib/commander/tournamentBuyInSettlement';
 import { claimVoucher, readIssuedVoucher, releaseVoucher } from '../../../../src/lib/commander/crossVenueVouchers';
 import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import { UUID_RE, isValidRouteUuid } from '../../../../src/lib/commander/uuidGuard';
+
+export { UUID_RE };
+
+function pagedQuery(buildQuery) {
+  return readAllPages(buildQuery).then(
+    (r) => ({ data: r.rows, error: null }),
+    (error) => ({ data: null, error }),
+  );
+}
 
 
 
@@ -106,6 +117,12 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'private, no-store');
 
     const { id } = req.query;
+    if (!isValidRouteUuid(id, { allowLegacyTestStub: true })) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Tournament UUID Is Required' },
+      });
+    }
 
     if (req.method === 'GET') {
       return handleFindMySeat(req, res, id, _staff);
@@ -391,12 +408,13 @@ async function handleFindMySeat(req, res, tournamentId, staff) {
   }
   if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
 
-  const { data: seatedRows, error: sErr } = await getSupabase()
-    .from('commander_tournament_entries')
-    .select('id, player_id, player_name, table_number, seat_number, current_chips, status')
-    .eq('tournament_id', tournamentId)
-    .in('status', [...LIVE_SEAT_STATUSES, 'alternate'])
-    .limit(1000);
+  const { data: seatedRows, error: sErr } = await pagedQuery(() =>
+    getSupabase()
+      .from('commander_tournament_entries')
+      .select('id, player_id, player_name, table_number, seat_number, current_chips, status')
+      .eq('tournament_id', tournamentId)
+      .in('status', [...LIVE_SEAT_STATUSES, 'alternate']),
+  );
   if (sErr) {
     return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Load Seat Assignments' } });
   }
@@ -1209,19 +1227,22 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
 
       let cashMinutesPlayed = 0;
       if (memberIdForSessions || player_id) {
-        let sessQuery = getSupabase()
-          .from('commander_table_sessions')
-          .select('id, member_id, duration_minutes, started_at, ended_at')
-          .eq('venue_id', tournament.venue_id)
-          .eq('member_id', memberIdForSessions || player_id);
-
         const lookbackDays = Number(freerollRules?.lookback_days);
-        if (Number.isFinite(lookbackDays) && lookbackDays > 0) {
-          const sinceIso = new Date(Date.now() - lookbackDays * 24 * 3600 * 1000).toISOString();
-          sessQuery = sessQuery.gte('started_at', sinceIso);
-        }
+        const sinceIso = Number.isFinite(lookbackDays) && lookbackDays > 0
+          ? new Date(Date.now() - lookbackDays * 24 * 3600 * 1000).toISOString()
+          : null;
 
-        const { data: sessionRows, error: sessErr } = await sessQuery.limit(500);
+        const { data: sessionRows, error: sessErr } = await pagedQuery(() => {
+          let sessQuery = getSupabase()
+            .from('commander_table_sessions')
+            .select('id, member_id, duration_minutes, started_at, ended_at')
+            .eq('venue_id', tournament.venue_id)
+            .eq('member_id', memberIdForSessions || player_id);
+          if (sinceIso) {
+            sessQuery = sessQuery.gte('started_at', sinceIso);
+          }
+          return sessQuery;
+        });
         if (sessErr) {
           console.warn('[register.js] Freeroll cash sessions lookup warning:', sessErr.message || sessErr);
         }

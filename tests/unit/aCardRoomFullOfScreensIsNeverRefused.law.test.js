@@ -270,7 +270,7 @@ describe('wiring: the routes apply the budget caps and the pages poll at the bud
     ['src/hooks/usePublicWaitlistAccess.js', /setInterval\(refresh, PUBLIC_WAITLIST_POLL_MS\)/],
     ['pages/commander/displays/embed.js', /const POLL_INTERVAL_MS = EMBED_DISPLAY_POLL_MS;/],
     ['pages/commander/desk-display.js', /const STATUS_POLL_MS = DESK_DISPLAY_POLL_MS;/],
-    ['pages/commander/check-in/[code].js', /setInterval\(\(\) => fetchMember\(ctrl\.signal\), CHECKIN_PAGE_POLL_MS\)/],
+    ['pages/commander/check-in/[code].js', /useVisibilityPolling\(\(\) => fetchMember\(\), CHECKIN_PAGE_POLL_MS/],
   ];
   for (const [file, pattern] of pins) {
     it(`${file} is wired to the budget`, () => { expect(read(file)).toMatch(pattern); });

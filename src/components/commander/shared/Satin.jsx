@@ -192,6 +192,7 @@ export function useDialogFocus({ open = true, onDismiss, disableEscape = false, 
         }
         return;
       }
+      if (e.defaultPrevented) return;
       const cur = e.key === 'Tab' && sheetRef.current;
       // A sheet parked under `hidden` (the camera is open) must not hold the keyboard.
       if (!cur || meta.pauseFocusTrap || cur.closest('[hidden]')) return;

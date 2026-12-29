@@ -484,9 +484,9 @@ export default function PublicFreerollStandingsPage() {
     };
   }, [router.isReady, freerollId, fetchStandings, setNow]);
 
-  useVisibilityPolling(() => {
-    fetchStandings();
-  }, 60000, { enabled: Boolean(router.isReady && freerollId) });
+  useVisibilityPolling(() => fetchStandings(), 60000, {
+    enabled: Boolean(router.isReady && freerollId),
+  });
 
   // Lightweight cross-device Supabase Realtime refresh subscription
   useEffect(() => {

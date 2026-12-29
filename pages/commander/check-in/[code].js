@@ -27,6 +27,7 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t as translate } from '../../../src/lib/commander/i18n';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { CHECKIN_PAGE_POLL_MS } from '../../../src/lib/requestPace/publicRoomBudget.mjs';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined || seconds < 0) return '--:--';
@@ -200,25 +201,25 @@ export default function PlayerCheckIn() {
   }, [router.isReady, code]);
 
   useEffect(() => {
-    if (!router.isReady || !code) return;
+    if (!router.isReady || !code) return undefined;
     const ctrl = new AbortController();
     fetchMember(ctrl.signal);
-    const poll = setInterval(() => fetchMember(ctrl.signal), CHECKIN_PAGE_POLL_MS);
     // Refresh immediately when player unlocks/wakes their phone so an expired CMDV2 pass
     // never stays on screen for up to 30 seconds after mobile Safari suspends timers.
     const onWake = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       fetchMember(ctrl.signal);
     };
-    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onWake);
     if (typeof window !== 'undefined') window.addEventListener('focus', onWake);
     return () => {
       ctrl.abort();
-      clearInterval(poll);
-      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onWake);
       if (typeof window !== 'undefined') window.removeEventListener('focus', onWake);
     };
   }, [router.isReady, code, fetchMember]);
+
+  useVisibilityPolling(() => fetchMember(), CHECKIN_PAGE_POLL_MS, {
+    enabled: Boolean(router.isReady && code),
+  });
 
   // Schedule exact rotation right at the CMDV2 window rollover using server refresh_seconds
   useEffect(() => {

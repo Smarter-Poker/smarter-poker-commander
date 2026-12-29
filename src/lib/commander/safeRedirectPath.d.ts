@@ -1,3 +1,5 @@
+export declare const ALLOWED_SMARTER_POKER_ORIGINS: readonly string[];
+
 export interface SafeRedirectOptions {
   allowedPrefixes?: readonly string[];
   disallowPrefixes?: readonly string[];

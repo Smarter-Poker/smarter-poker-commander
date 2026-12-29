@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Automated Venue Qualification Sync API
  * POST /api/commander/freerolls/[id]/sync
@@ -20,6 +21,9 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
 import { runFreerollQualificationSync } from '../../../../src/lib/commander/freerollSyncEngine';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -49,9 +53,10 @@ export default async function handler(req, res) {
     if (!guard) return;
     if (denyUnlessRole(res, guard, SUPERVISOR_ROLES, 'Syncing Freeroll Qualifiers')) return;
 
-    const freerollId = req.query.id;
-    if (!freerollId) {
-      return sendError(res, 400, 'MISSING_ID', 'Freeroll ID Required');
+    const rawFreerollId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+    const freerollId = typeof rawFreerollId === 'string' ? rawFreerollId.trim() : '';
+    if (!freerollId || !UUID_RE.test(freerollId)) {
+      return sendError(res, 400, 'INVALID_ID', 'Valid Freeroll UUID Required');
     }
 
     const supabase = getSupabase();
@@ -70,7 +75,7 @@ export default async function handler(req, res) {
     let summary;
     try {
       summary = await runFreerollQualificationSync(supabase, freeroll);
-    } catch (syncErr) {
+    } catch (/** @type {any} */ syncErr) {
       if (syncErr?.code === 'OPERATOR_CHECK_UNAVAILABLE') {
         console.warn('[freerolls/sync] sister venue ownership check unavailable:', syncErr?.message || syncErr);
         return sendError(
@@ -107,10 +112,10 @@ export default async function handler(req, res) {
         last_full_sync_at: summary.last_full_sync_at,
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try {
       reportApiError(err, req);
-    } catch (_loggingErr) {
+    } catch (/** @type {any} */ _loggingErr) {
       console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
     }
     console.warn('[freerolls/sync] error:', err);

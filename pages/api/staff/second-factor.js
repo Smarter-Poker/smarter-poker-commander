@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * GET /api/commander/staff/second-factor (2026-12-11)
  *
@@ -23,8 +24,8 @@ export default async function handler(req, res) {
     if (!staff) return undefined;
     const status = await staffSecondFactorStatus(staff);
     return res.status(200).json({ success: true, data: status });
-  } catch (err) {
-    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ err) {
+    try { reportApiError(err, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal Server Error' } });
     return undefined;
   }

@@ -15,7 +15,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
-import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
+import { csvSafeCell as escapeCsvCell } from '../../../src/lib/commander/csvSafe';
 
 const SURVEILLANCE_ROLES = [...new Set([...INCIDENT_ROLES, ...CASHIER_ROLES])];
 

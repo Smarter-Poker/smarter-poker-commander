@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Cashier Loss-Prevention, FinCEN Title 31 24h CTR/Structuring Radar & ADP/Gusto Payroll Export API
  * GET /api/commander/reports/loss-prevention?venue_id=X&days=7&format=json|payroll_csv
@@ -22,7 +23,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
-import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
+import { csvSafeCell as escapeCsvCell } from '../../../src/lib/commander/csvSafe';
+import { logAudit } from '../../../src/lib/commander/audit';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { addDaysToKey, businessDateKey, businessDayRange } from '../../../src/lib/commander/businessDate';
 
@@ -32,6 +34,7 @@ const CASH_IN_TYPES = new Set(['buy_in', 'time_purchase', 'membership', 'marker_
 const CASH_OUT_TYPES = new Set(['cash_out', 'payout', 'tournament_payout', 'jackpot_payout', 'withdrawal']);
 const ROLLING_24H_MS = 24 * 60 * 60 * 1000;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -325,6 +328,22 @@ export default async function handler(req, res) {
           roundCents(emp.tips_reported).toFixed(2),
         ]);
       }
+
+      await logAudit({
+        venueId,
+        staffId: staff.id || null,
+        userId: staff.user_id || staff.linked_user_id || null,
+        actorType: 'staff',
+        action: 'export_loss_prevention_payroll_csv',
+        actionCategory: 'export',
+        targetType: 'commander_time_clock',
+        targetId: `${startKey}..${todayKey}`,
+        changes: {
+          days,
+          employee_count: byEmployee.size,
+        },
+        req,
+      });
 
       const csv = `\uFEFF${csvRows.map((r) => r.map(escapeCsvCell).join(',')).join('\n')}`;
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');

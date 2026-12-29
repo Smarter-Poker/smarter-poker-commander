@@ -362,7 +362,9 @@ describe('3. Player History', () => {
     // 2026-12-17 (identity gaps): the member read also opts in to same-name
     // rows, which the server finds from the member record. A waitlist-only
     // player has no member record and is still found by name.
-    expect(src).toContain("qs.set('member_id', historyMemberId);\n        qs.set('include_name_matches', '1');\n      } else qs.set('player_name', historyName);");
+    expect(src).toMatch(
+      /qs\.set\('member_id',\s*historyMemberId\);\s*qs\.set\('include_name_matches',\s*'1'\);\s*\}\s*else\s+qs\.set\('player_name',\s*historyName\);/,
+    );
     expect(src.match(/qs\.set\('player_name'/g)).toHaveLength(1);
     expect(src).not.toContain('&player_name=${encodeURIComponent(selectedPlayer.player_name)}');
   });

@@ -1,3 +1,4 @@
+// @ts-check
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -30,7 +31,7 @@ export default async function handler(req, res) {
       }
     }
     let committed = false;
-    const result = await floorTransaction(res, request_id, async key => {
+    const result = await floorTransaction(res, request_id, async (/** @type {string} */ key) => {
       const answer = await db.rpc('commander_tablet_end_cash_game', {
         p_venue: staff.venue_id, p_table: table_id, p_table_number: table_number, p_game: game_id, p_staff: staff.id, p_key: key,
       });
@@ -51,7 +52,7 @@ export default async function handler(req, res) {
       await broadcastDealerRotationSync({ venueId: staff.venue_id, reason: 'game_ended' });
     }
     return result;
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     reportApiError(err, req);
     return res.status(500).json({ success: false, error: 'Could Not End Game. Refresh And Retry.' });
   }

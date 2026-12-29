@@ -8,6 +8,7 @@
  *  - 1-click "Capture Pre-Close Snapshot" (`POST /api/commander/admin/venue-snapshots` `{ action: 'capture', label: 'Pre-Close Shift Snapshot' }`)
  */
 import { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import {
   ShieldCheck,
   Database,
@@ -16,9 +17,17 @@ import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
+  CloudOff,
+  ArrowRight,
 } from 'lucide-react';
 import { SatinPanel, SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import {
+  OFFLINE_QUEUE_CHANGED_EVENT,
+  flushOfflineQueue,
+  getOfflineOutboxSummary,
+  listIdbMutations,
+} from '../../../lib/commander/offlineQueue';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
 
 const SNAPSHOT_ROLES = ['owner', 'admin'];
@@ -45,6 +54,40 @@ export default function CloseDayPreflightCard({ venueId, staffRole = '' }) {
   const [capturing, setCapturing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
+  const [outbox, setOutbox] = useState(() => getOfflineOutboxSummary());
+  const [flushingOutbox, setFlushingOutbox] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const syncOutbox = () => setOutbox(getOfflineOutboxSummary());
+    syncOutbox();
+    listIdbMutations({ readOnly: true })
+      .then(() => syncOutbox())
+      .catch(() => {});
+    window.addEventListener(OFFLINE_QUEUE_CHANGED_EVENT, syncOutbox);
+    window.addEventListener('storage', syncOutbox);
+    window.addEventListener('online', syncOutbox);
+    window.addEventListener('offline', syncOutbox);
+    return () => {
+      window.removeEventListener(OFFLINE_QUEUE_CHANGED_EVENT, syncOutbox);
+      window.removeEventListener('storage', syncOutbox);
+      window.removeEventListener('online', syncOutbox);
+      window.removeEventListener('offline', syncOutbox);
+    };
+  }, []);
+
+  const handleFlushOutbox = async () => {
+    if (flushingOutbox) return;
+    setFlushingOutbox(true);
+    try {
+      await flushOfflineQueue(commanderFetch);
+    } catch {
+      /* queue event updates summary */
+    } finally {
+      setOutbox(getOfflineOutboxSummary());
+      setFlushingOutbox(false);
+    }
+  };
 
   const loadPreflight = useCallback(async (signal = undefined) => {
     if (!venueId) return;
@@ -175,6 +218,55 @@ export default function CloseDayPreflightCard({ venueId, staffRole = '' }) {
         <SatinPanel depth="inset" role="status" className="p-2.5 border border-[#0C55C0] text-[#F2F7FF] flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-[#0C55C0] shrink-0" aria-hidden="true" />
           <span>{statusMsg}</span>
+        </SatinPanel>
+      )}
+
+      {outbox.totalCount > 0 && (
+        <SatinPanel
+          depth="inset"
+          role="alert"
+          data-testid="close-day-unflushed-outbox-warning"
+          className="p-3 border border-[#EF4444] text-[#F2F7FF] flex flex-wrap items-center justify-between gap-2.5"
+        >
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <CloudOff className="w-4 h-4 text-[#EF4444] shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <div className="font-extrabold text-[#F2F7FF]">
+                <span>Entries Made Here While Offline</span>
+                {` (${outbox.totalCount})`}
+              </div>
+              <div className="text-[#BDD0E2]">
+                {outbox.pendingCount > 0 && `${outbox.pendingCount} `}
+                {outbox.pendingCount > 0 && <span>Pending Sync</span>}
+                {outbox.pendingCount > 0 && outbox.failedCount > 0 && ' · '}
+                {outbox.failedCount > 0 && `${outbox.failedCount} `}
+                {outbox.failedCount > 0 && <span>Needs Attention</span>}
+                {' · '}
+                <span>Room Activity Changed. Recheck Readiness Before Closing</span>
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {outbox.pendingCount > 0 && (
+              <SatinButton
+                variant="primary"
+                size="sm"
+                disabled={flushingOutbox}
+                onClick={handleFlushOutbox}
+                className="min-h-[44px] px-3 text-xs font-bold flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${flushingOutbox ? 'animate-spin' : ''}`} aria-hidden="true" />
+                {flushingOutbox ? 'Syncing...' : 'Sync Now'}
+              </SatinButton>
+            )}
+            <Link
+              href="/commander/print-station#outbox"
+              className="min-h-[44px] px-3 rounded-lg bg-[#1054AE] border border-[#0C55C0] text-[#F2F7FF] text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <span>Open Print Station</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </Link>
+          </div>
         </SatinPanel>
       )}
 

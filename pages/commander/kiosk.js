@@ -79,15 +79,36 @@ import {
   getKioskStrings,
   normalizeKioskLocale,
 } from '@smarter-poker/commander-shared/lib/commander/kioskI18n';
-import {
-  PLAYER_LOCALE_OPTIONS,
-  normalizePlayerLocale,
-  tPlayer,
-} from '@smarter-poker/commander-shared/lib/commander/playerApiContracts';
 import { isWebNfcSupported, startNfcScan, parseCardPayload } from '../../src/lib/commander/nfcReader';
-import { attachWindowHardwareWedge, classifyHardwareScan, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
-import { attachHidScannerWedge, flushOfflineHidOutbox } from '../../src/lib/commander/hidScannerWedge';
 import { computeAdaptivePollIntervalMs } from '../../src/lib/commander/pulsePollBackoff';
+
+// Kiosk-scoped locale pills & Korean welcome subset (mirrors commander-shared
+// playerLocaleCatalog without bundling the 220-key World Hub catalog into the
+// walk-up terminal's First-Load JS).
+const PLAYER_LOCALE_OPTIONS = Object.freeze([
+  { code: 'en', shortLabel: 'EN' },
+  { code: 'es', shortLabel: 'ES' },
+  { code: 'vi', shortLabel: 'VI' },
+  { code: 'zh', shortLabel: '中文' },
+  { code: 'ko', shortLabel: '한국어' },
+]);
+function normalizePlayerLocale(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s.startsWith('es')) return 'es';
+  if (s.startsWith('vi')) return 'vi';
+  if (s.startsWith('zh') || s.startsWith('cmn') || s.startsWith('yue')) return 'zh';
+  if (s.startsWith('ko')) return 'ko';
+  return 'en';
+}
+const KIOSK_KO_STRINGS = Object.freeze({
+  kiosk_welcome: '포커 룸에 오신 것을 환영합니다',
+  kiosk_scan_or_phone: '플레이어 카드를 스캔하거나 전화번호를 입력하세요',
+  kiosk_check_in: '지금 체크인',
+  kiosk_join_waitlist: '웨이팅 리스트 등록',
+});
+function tPlayer(key) {
+  return KIOSK_KO_STRINGS[key] || key;
+}
 import { useIdlePrivacyClear, DEFAULT_IDLE_PRIVACY_MS } from '../../src/lib/commander/useIdlePrivacyClear';
 
 const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive kiosk screens
@@ -1170,6 +1191,10 @@ export default function MembershipKiosk() {
   const lastHidScanRef = useRef({ code: '', at: 0 });
   useEffect(() => {
     if (!venueId) return undefined;
+    let cancelled = false;
+    let detachLegacy = () => {};
+    let detachFocusProofHid = () => {};
+    let hidModule = null;
     const dispatchScan = (rawCode) => {
       const code = String(rawCode || '').trim();
       if (!code) return;
@@ -1178,30 +1203,47 @@ export default function MembershipKiosk() {
       lastHidScanRef.current = { code, at: now };
       kioskWedgeHandlerRef.current?.(code);
     };
-    const detachLegacy = attachWindowHardwareWedge({
-      onScan: (parsed) => {
-        if (!isMemberCardScan(parsed)) return;
-        const code = parsed.code || parsed.raw;
-        if (code) dispatchScan(code);
-      },
-    });
-    const detachFocusProofHid = attachHidScannerWedge({
-      maxIntervalMs: 35,
-      onScan: (rawBurst) => {
-        const classified = classifyHardwareScan(rawBurst);
-        const code = classified?.code || rawBurst;
-        dispatchScan(code);
-      },
-    });
+    Promise.all([
+      import('../../src/lib/commander/hardwareWedge'),
+      import('../../src/lib/commander/hidScannerWedge'),
+    ])
+      .then(([hw, hid]) => {
+        if (cancelled) return;
+        hidModule = hid;
+        detachLegacy = hw.attachWindowHardwareWedge({
+          onScan: (parsed) => {
+            if (!hw.isMemberCardScan(parsed)) return;
+            const code = parsed.code || parsed.raw;
+            if (code) dispatchScan(code);
+          },
+        });
+        detachFocusProofHid = hid.attachHidScannerWedge({
+          maxIntervalMs: 35,
+          onScan: (rawBurst) => {
+            const classified = hw.classifyHardwareScan(rawBurst);
+            const code = classified?.code || rawBurst;
+            dispatchScan(code);
+          },
+        });
+      })
+      .catch(() => {});
     const onOnline = () => {
-      flushOfflineHidOutbox(async (item) => {
-        if (item?.code) dispatchScan(item.code);
-      }).catch(() => {});
+      const flush = hidModule
+        ? Promise.resolve(hidModule)
+        : import('../../src/lib/commander/hidScannerWedge');
+      flush
+        .then((hid) =>
+          hid.flushOfflineHidOutbox(async (item) => {
+            if (item?.code) dispatchScan(item.code);
+          }),
+        )
+        .catch(() => {});
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('online', onOnline);
     }
     return () => {
+      cancelled = true;
       detachLegacy();
       detachFocusProofHid();
       if (typeof window !== 'undefined') {
@@ -1806,17 +1848,24 @@ export default function MembershipKiosk() {
       >
         {isNonEnKiosk ? kioskLocale.toUpperCase() : ''}
       </div>
-      <SatinDialog
-        id="kiosk-unlock-pin"
-        open={Boolean(kioskLocked && unlockPrompt)}
-        onDismiss={() => { setUnlockPrompt(false); setUnlockPin(''); setUnlockError(''); }}
-        label="Unlock Kiosk"
-        className="z-[80] bg-black/70 p-4"
-        sheetClassName="w-full max-w-xs rounded-2xl border border-[#2A4560] bg-[#0A1829] p-5 text-center"
-      >
-        <form
-          onSubmit={(e) => { e.preventDefault(); if (unlockPin) tryUnlock(unlockPin); }}
+      {Boolean(kioskLocked && unlockPrompt) && (
+        <SatinDialog
+          id="kiosk-unlock-pin"
+          open={Boolean(kioskLocked && unlockPrompt)}
+          onDismiss={() => {
+            if (!unlockBusy) {
+              setUnlockPrompt(false);
+              setUnlockPin('');
+              setUnlockError('');
+            }
+          }}
+          disableEscape={unlockBusy}
+          label="Unlock Kiosk"
+          sheetClassName="w-full max-w-xs p-5 text-center"
         >
+          <form
+            onSubmit={(e) => { e.preventDefault(); if (unlockPin) tryUnlock(unlockPin); }}
+          >
             <p className="text-lg font-bold text-white mb-1">Unlock Kiosk</p>
             <p className="text-sm text-[#BDD0E2] mb-3">Enter The Kiosk Exit PIN Set In Settings</p>
             <input
@@ -1832,11 +1881,12 @@ export default function MembershipKiosk() {
             />
             {unlockError && <p className="text-sm text-[#EF4444] mb-2" role="alert">{unlockError}</p>}
             <div className="flex gap-2">
-              <button type="button" onClick={() => { setUnlockPrompt(false); setUnlockPin(''); setUnlockError(''); }} className="flex-1 h-11 rounded-xl border border-[#2A4560] text-[#BDD0E2] font-semibold">Cancel</button>
+              <SatinButton variant="secondary" type="button" onClick={() => { setUnlockPrompt(false); setUnlockPin(''); setUnlockError(''); }} className="flex-1 h-11 rounded-xl font-semibold">Cancel</SatinButton>
               <SatinButton variant="primary" type="submit" disabled={unlockBusy || unlockPin.length < 4} className="flex-1 h-11 rounded-xl text-white font-semibold disabled:opacity-50">Unlock</SatinButton>
             </div>
-        </form>
-      </SatinDialog>
+          </form>
+        </SatinDialog>
+      )}
       <SEOHead
         title={displayVenueName ? `${displayVenueName} - Player Kiosk | Club Commander` : 'Player Kiosk | Club Commander'}
         description="Self-Service Player Check-In, Waiting List, Account Balances And Registration."

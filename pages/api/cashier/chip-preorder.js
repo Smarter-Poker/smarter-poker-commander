@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Pre-Order Chips / Digital Rebuy Queue API
  * GET   /api/commander/cashier/chip-preorder  - List active/recent chip pre-orders
@@ -28,12 +29,32 @@ import {
   summarizePreorders, validateChipPreorderTransition,
 } from '../../../src/lib/commander/chipPreorderRules';
 import { ledgerNameKey, memberNamesToMatch, readOptionalPlayerName } from './title31';
+import * as commanderAudit from '../../../src/lib/commander/audit';
+
+/** @param {Record<string, any>} payload */
+async function logAudit(payload) {
+  try {
+    if (typeof commanderAudit.logAudit === 'function') {
+      return await commanderAudit.logAudit(/** @type {any} */ (payload));
+    }
+  } catch { /* legacy unit test mock without logAudit */ }
+  try {
+    if (typeof commanderAudit.logAction === 'function') {
+      return await commanderAudit.logAction(
+        { action: payload.action, category: payload.actionCategory },
+        payload,
+      );
+    }
+  } catch { /* non-blocking */ }
+  return null;
+}
 
 const PREORDER_PREFIX = '[CHIP_PREORDER] ';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export { CHIP_PREORDER_STAGES, computeDenominationTotal, normalizeDenominations, normalizePreorderMemberId, validateChipPreorderTransition };
 
+/** @type {Readonly<Record<string, string>>} */
 const STAGE_TO_DB_STATUS = Object.freeze({
   requested: 'pending',
   racked: 'acknowledged',
@@ -41,6 +62,7 @@ const STAGE_TO_DB_STATUS = Object.freeze({
   cancelled: 'cancelled',
 });
 
+/** @type {Readonly<Record<string, string>>} */
 const DB_STATUS_TO_STAGE = Object.freeze({
   pending: 'requested',
   acknowledged: 'racked',
@@ -49,6 +71,7 @@ const DB_STATUS_TO_STAGE = Object.freeze({
   cancelled: 'cancelled',
 });
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -79,6 +102,7 @@ export function parseChipPreorderRow(row) {
   const rawDesc = String(row.description || '');
   if (!rawDesc.startsWith(PREORDER_PREFIX)) return null;
 
+  /** @type {Record<string, any>} */
   let payload = {};
   try {
     payload = JSON.parse(rawDesc.slice(PREORDER_PREFIX.length));
@@ -407,6 +431,25 @@ export default async function handler(req, res) {
         });
       }
 
+      await logAudit({
+        venueId,
+        staffId: staff.id || null,
+        userId: staff.user_id || staff.linked_user_id || null,
+        actorType: 'staff',
+        action: 'create_chip_preorder',
+        actionCategory: 'admin',
+        targetType: 'commander_floor_calls',
+        targetId: String(created.id),
+        targetName: playerName,
+        changes: {
+          member_id: memberId,
+          table_number: tableNumber,
+          total_amount: totalAmount,
+          stage: 'requested',
+        },
+        req,
+      });
+
       timer.flush();
       return res.status(201).json({
         success: true,
@@ -478,6 +521,7 @@ export default async function handler(req, res) {
       stage: nextStage,
     });
 
+    /** @type {Record<string, any>} */
     const updates = {
       status: STAGE_TO_DB_STATUS[nextStage],
       description: nextDescription,
@@ -525,6 +569,23 @@ export default async function handler(req, res) {
       });
     }
 
+    await logAudit({
+      venueId,
+      staffId: staff.id || null,
+      userId: staff.user_id || staff.linked_user_id || null,
+      actorType: 'staff',
+      action: 'transition_chip_preorder_stage',
+      actionCategory: 'admin',
+      targetType: 'commander_floor_calls',
+      targetId: String(orderId),
+      targetName: currentOrder.player_name,
+      changes: {
+        stage: { old: currentOrder.stage, new: nextStage },
+        total_amount: currentOrder.total_amount,
+      },
+      req,
+    });
+
     timer.flush();
     return res.status(200).json({
       success: true,
@@ -533,10 +594,10 @@ export default async function handler(req, res) {
       },
       message: `Chip Pre-Order Marked As ${nextStage.charAt(0).toUpperCase() + nextStage.slice(1)}`,
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try {
       reportApiError(err, req);
-    } catch (_loggingErr) {
+    } catch (/** @type {any} */ _loggingErr) {
       console.warn('[cashier/chip-preorder] Error reporting failed:', _loggingErr?.message || _loggingErr);
     }
     timer.flush();

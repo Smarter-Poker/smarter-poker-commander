@@ -18,6 +18,9 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { planTournamentColorUpWorksheet } from '../../../../src/lib/commander/tdaChipRacePlanner';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** @type {any} */
 let _supabase = null;
@@ -79,10 +82,10 @@ export default async function handler(req, res) {
     if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'TDA Rule 55 Color-Up Planner')) return;
 
     const tournamentId = typeof req.query?.id === 'string' ? req.query.id.trim() : '';
-    if (!tournamentId) {
+    if (!tournamentId || !UUID_RE.test(tournamentId)) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Is Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Tournament UUID Is Required' },
       });
     }
 
@@ -122,13 +125,13 @@ export default async function handler(req, res) {
 
     let tablesInput = Array.isArray(params.tables) ? params.tables : null;
     if (!tablesInput) {
-      const { data: entries, error: eErr } = await sb
-        .from('commander_tournament_entries')
-        .select('id, player_name, table_number, seat_number, current_chips, status')
-        .eq('tournament_id', tournamentId)
-        .in('status', ['seated', 'active', 'registered'])
-        .limit(1000);
-      if (eErr) throw eErr;
+      const { rows: entries } = await readAllPages(() =>
+        sb
+          .from('commander_tournament_entries')
+          .select('id, player_name, table_number, seat_number, current_chips, status')
+          .eq('tournament_id', tournamentId)
+          .in('status', ['seated', 'active', 'registered']),
+      );
       tablesInput = buildDefaultTableInputsFromEntries(entries || [], retiringDenom, replacementDenom);
     }
 

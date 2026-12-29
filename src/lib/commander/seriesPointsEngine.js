@@ -4,6 +4,7 @@
  * Pure deterministic scoring, leaderboard aggregation, and formula-safe CSV
  * export for multi-event poker tournament series.
  */
+import { csvSafeCell } from './csvSafe';
 
 export const POY_FORMULAS = Object.freeze({
   wsop_weighted: 'WSOP Field-Weighted',
@@ -237,16 +238,7 @@ export function aggregateSeriesLeaderboard({
  * Prefixes leading =, +, -, @, \t, \r with a single quote.
  */
 function escapeCsvCell(value) {
-  if (value === null || value === undefined) return '';
-  const raw = String(value);
-  let safe = raw;
-  if (/^[=+\-@\t\r]/.test(safe)) {
-    safe = `'${safe}`;
-  }
-  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== raw) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
+  return csvSafeCell(value);
 }
 
 /**

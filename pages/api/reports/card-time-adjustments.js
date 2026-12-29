@@ -22,7 +22,7 @@ import {
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { READ_PAGE_SIZE, sortRows } from '../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { buildCsvString } from '../../../src/lib/commander/reportExport';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 
 const DEFAULT_LIMIT = 500;
 const MAX_LIMIT = 2000;
@@ -619,7 +619,7 @@ export default async function handler(req, res) {
           r.is_high_value ? 'Yes' : 'No',
         ];
       });
-      const csv = buildCsvString({ headers: CSV_HEADERS, rows: csvRows });
+      const csv = [CSV_HEADERS.map(csvSafeCell).join(','), ...csvRows.map((row) => row.map(csvSafeCell).join(','))].join('\n');
       const datePart = window.startKey === window.endKey
         ? window.startKey
         : `${window.startKey}-to-${window.endKey}`;

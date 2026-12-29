@@ -482,10 +482,9 @@ export default function TDControlCenter() {
 
   // Fast 5-second synchronization poll while Hand-For-Hand mode is active
   const isH4hActiveNow = Boolean(floor?.alerts?.hand_for_hand || h4hState?.active);
-  useVisibilityPolling(() => {
-    if (typeof document !== 'undefined' && document.hidden) return;
-    fetchHandForHand();
-  }, 5000, { enabled: Boolean(tournamentId && isH4hActiveNow) });
+  useVisibilityPolling(() => fetchHandForHand(), 5000, {
+    enabled: Boolean(tournamentId && isH4hActiveNow),
+  });
 
 
   // ── Multi-day: close the day / start the next one ──
