@@ -33,10 +33,25 @@ const SAFE_COMPLIANCE_ACTIVITY_META_KEYS = Object.freeze([
   'verifier_name',
 ]);
 
-/** The activity-log row for a staff action (pure, for tests). */
-export function buildStaffActivityRow({ staff, message, detail, tableNumber, category, action, targetType, targetId, targetName, metadata }) {
-  const n = tableNumber !== undefined && tableNumber !== null && tableNumber !== '' ? parseInt(tableNumber, 10) : null;
+/**
+ * The activity-log row for a staff action (pure, for tests).
+ * @param {Record<string, any>} [params]
+ */
+export function buildStaffActivityRow({
+  staff = null,
+  message = '',
+  detail = '',
+  tableNumber = null,
+  category = null,
+  action = null,
+  targetType = null,
+  targetId = null,
+  targetName = null,
+  metadata = null,
+} = {}) {
+  const n = tableNumber !== undefined && tableNumber !== null && tableNumber !== '' ? parseInt(String(tableNumber), 10) : null;
   const srcMeta = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {};
+  /** @type {Record<string, any>} */
   const activityMeta = {
     category: category || null,
     action: action || null,
@@ -59,25 +74,28 @@ export function buildStaffActivityRow({ staff, message, detail, tableNumber, cat
     detail: detail ? String(detail).slice(0, 500) : '',
     actor_id: staff?.id || null,
     actor_name: staff?.display_name || staff?.name || null,
-    table_number: Number.isFinite(n) ? n : null,
+    table_number: n !== null && Number.isFinite(n) ? n : null,
     metadata: activityMeta,
   };
 }
 
+/**
+ * @param {Record<string, any>} [params]
+ */
 export async function recordStaffAction({
-  staff,
-  req,
-  category,
-  action,
-  targetType,
-  targetId,
-  targetName,
-  changes,
-  metadata,
-  message,
-  detail,
-  tableNumber,
-}) {
+  staff = null,
+  req = null,
+  category = null,
+  action = null,
+  targetType = null,
+  targetId = null,
+  targetName = null,
+  changes = null,
+  metadata = null,
+  message = '',
+  detail = '',
+  tableNumber = null,
+} = {}) {
   if (!staff?.venue_id) return;
   const actorName = staff?.display_name || staff?.name || null;
   const userId = staff?.user_id || staff?.linked_user_id || null;

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Club Commander Local-First Offline Mutation Queue (IndexedDB + LocalStorage Fallback)
  *
@@ -28,8 +29,12 @@ export const ADDITIVE_OFFLINE_ACTIONS = Object.freeze([
   'floor_call_create',
   'member_checkin',
   'freeroll_checkin',
+  'kds_ticket_bump',
+  'waitlist_ack_call',
+  'dealer_rotation_push',
 ]);
 
+/** @type {Readonly<Record<string, string>>} */
 export const OFFLINE_ACTION_ROUTE_MAP = Object.freeze({
   waitlist_join: '/api/commander/waitlist',
   cashier_tx: '/api/commander/cashier',
@@ -43,8 +48,47 @@ export const OFFLINE_ACTION_ROUTE_MAP = Object.freeze({
   service_request: '/api/commander/services/request',
   member_checkin: '/api/commander/members/checkin',
   freeroll_checkin: '/api/commander/freerolls',
+  kds_ticket_bump: '/api/commander/services/kds',
+  waitlist_ack_call: '/api/commander/waitlist/ack-call',
+  dealer_rotation_push: '/api/commander/dealers/push-string',
 });
 
+/**
+ * @typedef {object} QueuedMutation
+ * @property {string} id
+ * @property {string | null | undefined} [staff_context]
+ * @property {string} [idempotency_key]
+ * @property {string} url
+ * @property {string} method
+ * @property {any} body
+ * @property {Record<string, string>} headers
+ * @property {string} label
+ * @property {string} [action_type]
+ * @property {string | null} [entity_key]
+ * @property {string | number} [client_timestamp]
+ * @property {number} queuedAt
+ * @property {boolean} [is_additive]
+ * @property {string} [storage]
+ */
+
+/**
+ * @typedef {object} OfflineReceipt
+ * @property {string} id
+ * @property {string} category
+ * @property {number} queuedAt
+ * @property {string} outcome
+ * @property {number} [resolvedAt]
+ * @property {boolean} [attention]
+ * @property {string} [reason]
+ * @property {string} [label]
+ * @property {string} [hold]
+ */
+
+/**
+ * @param {string | null | undefined} actionType
+ * @param {string | null | undefined} [explicitUrl]
+ * @returns {string | null}
+ */
 export function resolveOfflineActionUrl(actionType, explicitUrl = '') {
   const trimmedUrl = typeof explicitUrl === 'string' ? explicitUrl.trim() : '';
   if (trimmedUrl.startsWith('/api/')) {
@@ -52,16 +96,19 @@ export function resolveOfflineActionUrl(actionType, explicitUrl = '') {
   }
   const normalizedAction = typeof actionType === 'string' ? actionType.trim().toLowerCase() : '';
   if (normalizedAction && Object.prototype.hasOwnProperty.call(OFFLINE_ACTION_ROUTE_MAP, normalizedAction)) {
-    return OFFLINE_ACTION_ROUTE_MAP[normalizedAction];
+    return OFFLINE_ACTION_ROUTE_MAP[normalizedAction] || null;
   }
   return null;
 }
 
 /** The practice cashier is open in this tab (practiceWall.js). */
-const practiceOn = () => typeof window !== 'undefined' && Boolean(window.__cashierPractice);
+const practiceOn = () =>
+  typeof window !== 'undefined' && Boolean(Reflect.get(window, '__cashierPractice'));
 
+/** @type {Set<string>} */
 const ADDITIVE_ACTION_SET = new Set(ADDITIVE_OFFLINE_ACTIONS);
 
+/** @type {Promise<{ flushed: number, failed: number, held?: number, signInRequired?: boolean, remaining: number }> | null} */
 let activeFlushPromise = null;
 
 // ── Credentials are never written to device storage ──
@@ -69,7 +116,20 @@ let activeFlushPromise = null;
 // live session of the same person (canReplayHere). A write approved by a PIN is
 // not queued at all, because it could not be sent again without that approval.
 const SESSION_HEADERS = new Set(['authorization', 'cookie', 'x-staff-session', 'x-csrf-token', 'x-device-credential']);
-const APPROVAL_KEYS = new Set(['x-staff-override', 'x-approver-pin', 'x-approver-qr', 'override_staff_session', 'staff_pin', 'approver_pin', 'approver_qr', 'manager_pin', 'owner_pin', 'pin_code', 'second_staff_pin', 'dual_custody_pin']);
+const APPROVAL_KEYS = new Set([
+  'x-staff-override',
+  'x-approver-pin',
+  'x-approver-qr',
+  'override_staff_session',
+  'staff_pin',
+  'approver_pin',
+  'approver_qr',
+  'manager_pin',
+  'owner_pin',
+  'pin_code',
+  'second_staff_pin',
+  'dual_custody_pin',
+]);
 const SCRUBBED_BODY_KEYS = new Set([
   'pin',
   'pin_code',
@@ -92,15 +152,35 @@ const SCRUBBED_BODY_KEYS = new Set([
   'cookie',
 ]);
 
+/**
+ * @param {unknown} value
+ * @returns {boolean}
+ */
 function carriesApproval(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-    && Object.entries(value).some(([k, v]) => APPROVAL_KEYS.has(k.toLowerCase()) && v !== undefined && v !== null && v !== '');
+  return Boolean(value)
+    && typeof value === 'object'
+    && !Array.isArray(value)
+    && Object.entries(/** @type {Record<string, unknown>} */ (value)).some(
+      ([k, v]) => APPROVAL_KEYS.has(k.toLowerCase()) && v !== undefined && v !== null && v !== '',
+    );
 }
 
-const withoutSession = (headers) => Object.fromEntries(
-  Object.entries(headers || {}).filter(([k]) => !SESSION_HEADERS.has(String(k).trim().toLowerCase())),
-);
+/**
+ * @param {Record<string, any> | null | undefined} headers
+ * @returns {Record<string, string>}
+ */
+const withoutSession = (headers) =>
+  Object.fromEntries(
+    Object.entries(headers || {})
+      .filter(([k, v]) => v !== undefined && v !== null && !SESSION_HEADERS.has(String(k).trim().toLowerCase()))
+      .map(([k, v]) => [k, String(v)]),
+  );
 
+/**
+ * @param {any} payload
+ * @param {number} [depth]
+ * @returns {any}
+ */
 export function scrubOfflinePayloadSecrets(payload, depth = 0) {
   if (payload === undefined || payload === null) return null;
   if (depth > 8) return null;
@@ -120,6 +200,7 @@ export function scrubOfflinePayloadSecrets(payload, depth = 0) {
     return payload.map((item) => scrubOfflinePayloadSecrets(item, depth + 1));
   }
   if (typeof payload === 'object') {
+    /** @type {Record<string, any>} */
     const cleaned = {};
     for (const [k, v] of Object.entries(payload)) {
       if (SCRUBBED_BODY_KEYS.has(String(k).trim().toLowerCase())) continue;
@@ -132,6 +213,7 @@ export function scrubOfflinePayloadSecrets(payload, depth = 0) {
 
 // Queued items that wait for staff (a new sign-in). Memory only: the next
 // replay works them out again.
+/** @type {Map<string, { hold: string, reason: string }>} */
 const holds = new Map();
 const SIGN_IN_HOLD = Object.freeze({ hold: 'needs_sign_in', reason: 'Sign In Again, Then Changes Will Sync' });
 
@@ -142,20 +224,40 @@ export { offlineWriteContext };
 
 // Keep only the action category and timing in receipts. Request bodies and
 // credentials belong to the pending request and are never copied to history.
+/**
+ * @param {Record<string, any>} item
+ * @param {string} outcome
+ * @returns {OfflineReceipt}
+ */
 function safeReceipt(item, outcome) {
   const category = String(item.url || '').split('?')[0].match(/\/api\/(?:commander\/)?([a-z-]+)(?:\/|$)/)?.[1];
-  return { id: item.id, category: category || 'Action', queuedAt: item.queuedAt, outcome };
+  return { id: String(item.id || ''), category: category || 'Action', queuedAt: Number(item.queuedAt) || 0, outcome };
 }
 
+/** @param {string} context */
 const receiptKey = (context) => 'commander_offline_receipts:' + context;
+
+/**
+ * @param {string} context
+ * @returns {OfflineReceipt[]}
+ */
 function readReceipts(context) {
   try {
     const values = JSON.parse(window.localStorage.getItem(receiptKey(context)) || '[]');
     return Array.isArray(values) ? values : [];
-  } catch { return []; }
+  } catch {
+    return [];
+  }
 }
+
+/**
+ * @param {Record<string, any>} item
+ * @param {string} outcome
+ * @param {string | null} [reason]
+ */
 function recordOutcome(item, outcome, reason = null) {
   if (!item.staff_context) return;
+  /** @type {OfflineReceipt} */
   const receipt = { ...safeReceipt(item, outcome), resolvedAt: Date.now() };
   if (reason) {
     // A refused replay is never dropped silently: it stays listed as Needs
@@ -165,16 +267,25 @@ function recordOutcome(item, outcome, reason = null) {
     if (item.label) receipt.label = String(item.label).slice(0, 80);
   }
   try {
-    const history = readReceipts(item.staff_context).filter(row => row.id !== item.id);
-    window.localStorage.setItem(receiptKey(item.staff_context), JSON.stringify([receipt, ...history].slice(0, MAX_QUEUE_ITEMS)));
-  } catch { /* Replay can still finish if device storage is unavailable. */ }
+    const history = readReceipts(String(item.staff_context)).filter((row) => row.id !== item.id);
+    window.localStorage.setItem(
+      receiptKey(String(item.staff_context)),
+      JSON.stringify([receipt, ...history].slice(0, MAX_QUEUE_ITEMS)),
+    );
+  } catch {
+    /* Replay can still finish if device storage is unavailable. */
+  }
 }
 
+/**
+ * @returns {Promise<OfflineReceipt[]>}
+ */
 export async function currentClubOfflineActions() {
   const context = offlineWriteContext();
   if (!context) return [];
-  const pending = [...await listIdbMutations(), ...getPendingOfflineActions()];
+  const pending = [...(await listIdbMutations()), ...getPendingOfflineActions()];
   if (offlineWriteContext() !== context) return [];
+  /** @type {Map<string, OfflineReceipt>} */
   const rows = new Map();
   for (const item of pending) {
     if (!canReplayHere(item)) continue;
@@ -187,21 +298,30 @@ export async function currentClubOfflineActions() {
   for (const receipt of readReceipts(context)) {
     if (!rows.has(receipt.id)) rows.set(receipt.id, receipt);
   }
-  return [...rows.values()].sort((a,b) => (b.resolvedAt || b.queuedAt) - (a.resolvedAt || a.queuedAt));
+  return [...rows.values()].sort((a, b) => (b.resolvedAt || b.queuedAt) - (a.resolvedAt || a.queuedAt));
 }
 
-/** Staff acknowledge a Needs Attention receipt (the action was already refused by the server). */
+/**
+ * Staff acknowledge a Needs Attention receipt (the action was already refused by the server).
+ * @param {string} id
+ */
 export function dismissOfflineReceipt(id) {
   const context = offlineWriteContext();
   if (!context || !id) return;
   try {
     const next = readReceipts(context).filter((row) => row.id !== id);
     window.localStorage.setItem(receiptKey(context), JSON.stringify(next));
-  } catch { /* storage unavailable */ }
+  } catch {
+    /* storage unavailable */
+  }
   dispatchQueueChange({ dismissedId: id });
 }
 
-/** Staff discard a held queued item on purpose; it is recorded, never silent. */
+/**
+ * Staff discard a held queued item on purpose; it is recorded, never silent.
+ * @param {string} id
+ * @returns {Promise<boolean>}
+ */
 export async function discardOfflineItem(id) {
   const items = await listIdbMutations();
   const item = items.find((row) => row.id === id);
@@ -212,6 +332,10 @@ export async function discardOfflineItem(id) {
   return true;
 }
 
+/**
+ * @param {Record<string, any>} item
+ * @returns {boolean}
+ */
 function canReplayHere(item) {
   const active = offlineWriteContext();
   if (item.staff_context !== undefined) return item.staff_context === active;
@@ -219,10 +343,17 @@ function canReplayHere(item) {
   // request itself identifies the signed operator and room.
   const header = Object.entries(item.headers || {}).find(([key]) => key.toLowerCase() === 'x-staff-session');
   try {
-    const staff = JSON.parse(header?.[1]);
-    return staff.venue_id != null && JSON.stringify([String(staff.venue_id), staff.user_id, staff.id, staff.role]) === active;
-  } catch { return false; }
+    const staff = JSON.parse(String(header?.[1] || ''));
+    return (
+      staff.venue_id != null
+      && JSON.stringify([String(staff.venue_id), staff.user_id, staff.id, staff.role]) === active
+    );
+  } catch {
+    return false;
+  }
 }
+
+/** @type {QueuedMutation[]} */
 let memoryIdbFallback = [];
 
 function generateActionId() {
@@ -232,6 +363,7 @@ function generateActionId() {
   return `offline_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/** @param {Record<string, any>} detail */
 function dispatchQueueChange(detail) {
   if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
   try {
@@ -243,6 +375,7 @@ function dispatchQueueChange(detail) {
   }
 }
 
+/** @returns {QueuedMutation[]} */
 function readRawQueue() {
   if (typeof window === 'undefined') return [];
   try {
@@ -255,6 +388,10 @@ function readRawQueue() {
   }
 }
 
+/**
+ * @param {QueuedMutation[]} items
+ * @returns {boolean}
+ */
 function writeRawQueue(items) {
   if (typeof window === 'undefined') return false;
   try {
@@ -270,6 +407,11 @@ function writeRawQueue(items) {
   }
 }
 
+/**
+ * @param {any[]} items
+ * @param {number} [now]
+ * @returns {QueuedMutation[]}
+ */
 function filterValidItems(items, now = Date.now()) {
   if (!Array.isArray(items)) return [];
   return items.filter((item) => {
@@ -281,6 +423,10 @@ function filterValidItems(items, now = Date.now()) {
   });
 }
 
+/**
+ * @param {unknown} value
+ * @returns {number | null}
+ */
 function toEpochMs(value) {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value === 'number') {
@@ -294,6 +440,7 @@ function toEpochMs(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/** @returns {IDBFactory | null} */
 function getIndexedDbGlobal() {
   if (typeof window !== 'undefined' && window.indexedDB && typeof window.indexedDB.open === 'function') {
     return window.indexedDB;
@@ -312,6 +459,10 @@ function hasLocalStorageSafe() {
   }
 }
 
+/**
+ * @param {{ readOnly?: boolean }} [opts]
+ * @returns {Promise<IDBDatabase | null>}
+ */
 function openOfflineDatabase({ readOnly = false } = {}) {
   const idb = getIndexedDbGlobal();
   if (!idb) return Promise.resolve(null);
@@ -319,14 +470,18 @@ function openOfflineDatabase({ readOnly = false } = {}) {
   return new Promise((resolve) => {
     try {
       const request = readOnly ? idb.open(IDB_DB_NAME) : idb.open(IDB_DB_NAME, IDB_DB_VERSION);
-      request.onupgradeneeded = (event) => {
+      request.onupgradeneeded = () => {
         if (readOnly) {
           // Diagnostics must not create/upgrade a queue database just to inspect it.
-          try { request.transaction?.abort(); } catch { /* unavailable storage */ }
+          try {
+            request.transaction?.abort();
+          } catch {
+            /* unavailable storage */
+          }
           resolve(null);
           return;
         }
-        const db = event?.target?.result;
+        const db = request.result;
         if (db && !db.objectStoreNames.contains(IDB_STORE_NAME)) {
           const store = db.createObjectStore(IDB_STORE_NAME, { keyPath: 'id' });
           if (typeof store.createIndex === 'function') {
@@ -344,6 +499,7 @@ function openOfflineDatabase({ readOnly = false } = {}) {
   });
 }
 
+/** @returns {QueuedMutation[]} */
 function readFallbackIdbStore() {
   if (hasLocalStorageSafe()) {
     try {
@@ -358,6 +514,10 @@ function readFallbackIdbStore() {
   return [...memoryIdbFallback];
 }
 
+/**
+ * @param {QueuedMutation[]} items
+ * @returns {boolean}
+ */
 function writeFallbackIdbStore(items) {
   const capped = Array.isArray(items) ? items.slice(-MAX_QUEUE_ITEMS) : [];
   memoryIdbFallback = capped;
@@ -376,6 +536,11 @@ function writeFallbackIdbStore(items) {
   return true;
 }
 
+/**
+ * @param {any[]} items
+ * @param {number} [now]
+ * @returns {QueuedMutation[]}
+ */
 function filterValidIdbMutations(items, now = Date.now()) {
   if (!Array.isArray(items)) return [];
   return items.filter((item) => {
@@ -387,12 +552,18 @@ function filterValidIdbMutations(items, now = Date.now()) {
   });
 }
 
+/**
+ * @param {Record<string, any>} [input]
+ * @returns {QueuedMutation | null}
+ */
 function normalizeIdbMutation(input = {}) {
   if (!input || typeof input !== 'object') return null;
   const url = typeof input.url === 'string' ? input.url.trim() : '';
   const actionType = typeof input.action_type === 'string'
     ? input.action_type.trim()
-    : (typeof input.action === 'string' ? input.action.trim() : '');
+    : (typeof input.actionType === 'string'
+      ? input.actionType.trim()
+      : (typeof input.action === 'string' ? input.action.trim() : ''));
 
   const resolvedUrl = resolveOfflineActionUrl(actionType, url);
   if (!resolvedUrl) return null;
@@ -400,24 +571,33 @@ function normalizeIdbMutation(input = {}) {
   const now = Date.now();
   const queuedAt = toEpochMs(input.queuedAt) ?? now;
   const clientTimestamp = input.client_timestamp ?? input.clientTimestamp ?? new Date(queuedAt).toISOString();
+  const rawBody = input.body === undefined ? null : input.body;
+  const bodyAttemptKey =
+    rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody) && typeof rawBody.attempt_key === 'string'
+      ? rawBody.attempt_key.trim()
+      : '';
+  const rawKeyCandidate = [
+    input.idempotency_key,
+    input.idempotencyKey,
+    input.attempt_key,
+    input.attemptKey,
+    bodyAttemptKey,
+  ].find((k) => typeof k === 'string' && k.trim());
   const id = typeof input.id === 'string' && input.id.trim() ? input.id.trim() : generateActionId();
-  const idempotencyKey = typeof input.idempotency_key === 'string' && input.idempotency_key.trim()
-    ? input.idempotency_key.trim()
-    : (typeof input.idempotencyKey === 'string' && input.idempotencyKey.trim()
-      ? input.idempotencyKey.trim()
-      : id);
+  const idempotencyKey = typeof rawKeyCandidate === 'string' ? rawKeyCandidate.trim() : id;
 
   const headers = input.headers && typeof input.headers === 'object' ? input.headers : {};
-  const rawBody = input.body === undefined ? null : input.body;
   if (carriesApproval(headers) || carriesApproval(rawBody)) return null;
   const body = scrubOfflinePayloadSecrets(rawBody);
+
+  const defaultMethod = actionType.toLowerCase() === 'kds_ticket_bump' ? 'PATCH' : 'POST';
 
   return {
     id,
     staff_context: input.staff_context ?? offlineWriteContext(),
     idempotency_key: idempotencyKey,
     url: resolvedUrl,
-    method: String(input.method || 'POST').toUpperCase(),
+    method: String(input.method || defaultMethod).toUpperCase(),
     body,
     headers: withoutSession(headers),
     label: typeof input.label === 'string' && input.label.trim() ? input.label.trim() : 'Queued Mutation',
@@ -433,8 +613,8 @@ function normalizeIdbMutation(input = {}) {
  * Persists an offline mutation into IndexedDB (`commander_offline_v1` -> `mutation_queue`),
  * falling back seamlessly to localStorage or memory when IndexedDB is unavailable.
  * Safe in SSR / Node / private browsing environments.
- * @param {object} mutation
- * @returns {Promise<object | null>}
+ * @param {Record<string, any>} [mutation]
+ * @returns {Promise<QueuedMutation | null>}
  */
 export async function enqueueIdbMutation(mutation = {}) {
   // A practice write is never real work to send later.
@@ -457,14 +637,22 @@ export async function enqueueIdbMutation(mutation = {}) {
         tx.onerror = () => resolve(false);
         tx.onabort = () => resolve(false);
       });
-      try { db.close(); } catch { /* ignore */ }
+      try {
+        db.close();
+      } catch {
+        /* ignore */
+      }
       if (saved) {
         const record = { ...normalized, storage: 'indexeddb' };
         dispatchQueueChange({ storage: 'indexeddb', action: record });
         return record;
       }
     } catch {
-      try { db.close(); } catch { /* ignore */ }
+      try {
+        db.close();
+      } catch {
+        /* ignore */
+      }
     }
   }
 
@@ -479,10 +667,35 @@ export async function enqueueIdbMutation(mutation = {}) {
   return record;
 }
 
-/** Every stored mutation, expired ones too, oldest first. */
+/**
+ * Enqueues a typed offline write operation (supports both object input
+ * `{ action_type, method, body, attempt_key, ... }` and `(actionType, body, options)`).
+ * @param {string | Record<string, any>} actionOrMutation
+ * @param {Record<string, any> | null} [maybeBody]
+ * @param {Record<string, any>} [maybeOptions]
+ * @returns {Promise<QueuedMutation | null>}
+ */
+export async function enqueueOfflineWrite(actionOrMutation, maybeBody = null, maybeOptions = {}) {
+  if (typeof actionOrMutation === 'string') {
+    const opts = maybeOptions && typeof maybeOptions === 'object' ? maybeOptions : {};
+    return enqueueIdbMutation({
+      ...opts,
+      action_type: actionOrMutation,
+      body: maybeBody,
+    });
+  }
+  return enqueueIdbMutation(actionOrMutation && typeof actionOrMutation === 'object' ? actionOrMutation : {});
+}
+
+/**
+ * Every stored mutation, expired ones too, oldest first.
+ * @param {{ readOnly?: boolean }} [opts]
+ * @returns {Promise<QueuedMutation[]>}
+ */
 async function readStoredMutations({ readOnly = false } = {}) {
   const db = await openOfflineDatabase({ readOnly });
   if (db) {
+    /** @type {QueuedMutation[] | null} */
     let all = null;
     try {
       all = await new Promise((resolve) => {
@@ -490,8 +703,14 @@ async function readStoredMutations({ readOnly = false } = {}) {
         req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
         req.onerror = () => resolve(null);
       });
-    } catch { /* fall back below */ }
-    try { db.close(); } catch { /* ignore */ }
+    } catch {
+      /* fall back below */
+    }
+    try {
+      db.close();
+    } catch {
+      /* ignore */
+    }
     if (all) {
       // An entry IndexedDB would not take is in the fallback store: it counts too.
       const ids = new Set(all.map((item) => item?.id));
@@ -523,7 +742,8 @@ async function expireOldMutations() {
  * Lists all non-expired mutations stored in the IndexedDB queue (or fallback store),
  * ordered chronologically by `queuedAt`. `readOnly` preserves expired fallback
  * records and avoids database creation. Safe when `window` / `indexedDB` is undefined.
- * @returns {Promise<Array<object>>}
+ * @param {{ readOnly?: boolean }} [opts]
+ * @returns {Promise<QueuedMutation[]>}
  */
 export async function listIdbMutations({ readOnly = false } = {}) {
   if (!readOnly) await expireOldMutations();
@@ -556,9 +776,17 @@ export async function removeIdbMutation(id) {
         tx.onerror = () => resolve(false);
         tx.onabort = () => resolve(false);
       });
-      try { db.close(); } catch { /* ignore */ }
+      try {
+        db.close();
+      } catch {
+        /* ignore */
+      }
     } catch {
-      try { db.close(); } catch { /* ignore */ }
+      try {
+        db.close();
+      } catch {
+        /* ignore */
+      }
     }
   }
 
@@ -581,7 +809,20 @@ export async function removeIdbMutation(id) {
  * Returns live diagnostics for the offline queue across IndexedDB and localStorage.
  * With `readOnly`, inspection never prunes fallback records or initializes the database.
  * Safe in SSR / Node environments where `window` and `indexedDB` are undefined.
- * @returns {Promise<object>}
+ * @param {{ readOnly?: boolean }} [opts]
+ * @returns {Promise<{
+ *   dbName: string,
+ *   storeName: string,
+ *   storageEngine: string,
+ *   idbAvailable: boolean,
+ *   localStorageAvailable: boolean,
+ *   idbCount: number,
+ *   localStorageCount: number,
+ *   pendingCount: number,
+ *   oldestQueuedAt: number | null,
+ *   maxItems: number,
+ *   ttlMs: number
+ * }>}
  */
 export async function getOfflineQueueStats({ readOnly = false } = {}) {
   const idbGlobal = getIndexedDbGlobal();
@@ -594,9 +835,11 @@ export async function getOfflineQueueStats({ readOnly = false } = {}) {
   if (idbAvailable) storageEngine = 'indexeddb';
   else if (localStorageAvailable) storageEngine = 'localStorage';
 
-  const combinedTimestamps = [...localItems, ...idbItems]
-    .map((item) => toEpochMs(item?.queuedAt ?? item?.client_timestamp))
-    .filter((ts) => ts !== null);
+  const combinedTimestamps = /** @type {number[]} */ (
+    [...localItems, ...idbItems]
+      .map((item) => toEpochMs(item?.queuedAt ?? item?.client_timestamp))
+      .filter((ts) => ts !== null)
+  );
 
   const oldestQueuedAt = combinedTimestamps.length > 0 ? Math.min(...combinedTimestamps) : null;
 
@@ -621,17 +864,17 @@ export async function getOfflineQueueStats({ readOnly = false } = {}) {
  * entity's `server_updated_at`:
  *  - Deduplicates identical `idempotency_key` values -> `'duplicate_skipped'`
  *  - Marks `'apply'` if no newer server edit exists OR the action is additive/idempotent
- *    (e.g. `waitlist_join`, `chip_fill_log`)
+ *    (e.g. `waitlist_join`, `chip_fill_log`, `kds_ticket_bump`)
  *  - Marks `'conflict_server_newer'` if `server_updated_at > client_timestamp` on a mutable
  *    entity field, returning clear conflict metadata so UI never silently overwrites newer server truth.
  *
- * @param {Array<object>} [localMutations]
- * @param {Record<string, object | string | number>} [serverSnapshots]
+ * @param {Array<Record<string, any>>} [localMutations]
+ * @param {Record<string, any>} [serverSnapshots]
  * @returns {{
- *   decisions: Array<object>,
- *   toApply: Array<object>,
- *   conflicts: Array<object>,
- *   duplicatesSkipped: Array<object>,
+ *   decisions: Array<Record<string, any>>,
+ *   toApply: Array<Record<string, any>>,
+ *   conflicts: Array<Record<string, any>>,
+ *   duplicatesSkipped: Array<Record<string, any>>,
  *   summary: { total: number, applyCount: number, conflictCount: number, duplicateCount: number }
  * }}
  */
@@ -639,10 +882,15 @@ export function reconcileOfflineMutations(localMutations = [], serverSnapshots =
   const list = Array.isArray(localMutations) ? localMutations : [];
   const snapshots = serverSnapshots && typeof serverSnapshots === 'object' ? serverSnapshots : {};
 
+  /** @type {Set<string>} */
   const seenIdempotencyKeys = new Set();
+  /** @type {Array<Record<string, any>>} */
   const decisions = [];
+  /** @type {Array<Record<string, any>>} */
   const toApply = [];
+  /** @type {Array<Record<string, any>>} */
   const conflicts = [];
+  /** @type {Array<Record<string, any>>} */
   const duplicatesSkipped = [];
 
   for (const mutation of list) {
@@ -656,18 +904,18 @@ export function reconcileOfflineMutations(localMutations = [], serverSnapshots =
 
     const actionType = String(mutation.action_type || mutation.action || '').trim().toLowerCase();
     const isAdditive = Boolean(
-      mutation.is_additive === true ||
-      mutation.additive === true ||
-      mutation.mode === 'additive' ||
-      ADDITIVE_ACTION_SET.has(actionType)
+      mutation.is_additive === true
+      || mutation.additive === true
+      || mutation.mode === 'additive'
+      || ADDITIVE_ACTION_SET.has(actionType),
     );
 
-    const entityKey = mutation.entity_key ||
-      mutation.entityKey ||
-      (mutation.entity_type && mutation.entity_id ? `${mutation.entity_type}:${mutation.entity_id}` : null) ||
-      mutation.entity_id ||
-      mutation.entityId ||
-      null;
+    const entityKey = mutation.entity_key
+      || mutation.entityKey
+      || (mutation.entity_type && mutation.entity_id ? `${mutation.entity_type}:${mutation.entity_id}` : null)
+      || mutation.entity_id
+      || mutation.entityId
+      || null;
 
     const clientTsRaw = mutation.client_timestamp ?? mutation.clientTimestamp ?? mutation.queuedAt ?? null;
     const clientMs = toEpochMs(clientTsRaw);
@@ -764,7 +1012,7 @@ export function reconcileOfflineMutations(localMutations = [], serverSnapshots =
 /**
  * Returns all non-expired queued offline actions.
  * Prunes expired entries from localStorage if any were encountered.
- * @returns {Array<object>}
+ * @returns {QueuedMutation[]}
  */
 export function getPendingOfflineActions() {
   if (typeof window === 'undefined') return [];
@@ -779,11 +1027,11 @@ export function getPendingOfflineActions() {
 /**
  * Appends an offline write action to the localStorage retry queue.
  * Enforces 24h TTL pruning and a maximum of 50 queued actions.
- * @param {{ url: string, method?: string, body?: any, headers?: Record<string, string>, label?: string }} action
- * @returns {object | null}
+ * @param {{ url?: string, method?: string, body?: any, headers?: Record<string, string>, label?: string }} [action]
+ * @returns {QueuedMutation | null}
  */
 export function enqueueOfflineAction({
-  url,
+  url = '',
   method = 'POST',
   body = null,
   headers = {},
@@ -795,6 +1043,7 @@ export function enqueueOfflineAction({
   const safeHeaders = headers && typeof headers === 'object' ? withoutSession(headers) : {};
   const safeBody = body === undefined || body === null ? null : scrubOfflinePayloadSecrets(body);
 
+  /** @type {QueuedMutation} */
   const item = {
     id: generateActionId(),
     staff_context: offlineWriteContext(),
@@ -836,24 +1085,56 @@ export function clearOfflineQueue() {
         try {
           const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
           tx.objectStore(IDB_STORE_NAME).clear();
-          tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } };
-          tx.onerror = () => { try { db.close(); } catch { /* ignore */ } };
+          tx.oncomplete = () => {
+            try {
+              db.close();
+            } catch {
+              /* ignore */
+            }
+          };
+          tx.onerror = () => {
+            try {
+              db.close();
+            } catch {
+              /* ignore */
+            }
+          };
         } catch {
-          try { db.close(); } catch { /* ignore */ }
+          try {
+            db.close();
+          } catch {
+            /* ignore */
+          }
         }
       })
-      .catch(() => { /* non-fatal */ });
+      .catch(() => {
+        /* non-fatal */
+      });
   }
   dispatchQueueChange({ count: 0 });
 }
 
+/**
+ * @param {number} status
+ * @returns {boolean}
+ */
 function isPermanentClientError(status) {
   return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
 }
 
+/**
+ * @param {any} res
+ * @param {number} status
+ * @returns {Promise<{ code: string | null, text: string }>}
+ */
 async function readRefusal(res, status) {
+  /** @type {any} */
   let json = null;
-  try { json = typeof res?.clone === 'function' ? await res.clone().json() : await res?.json?.(); } catch { json = null; }
+  try {
+    json = typeof res?.clone === 'function' ? await res.clone().json() : await res?.json?.();
+  } catch {
+    json = null;
+  }
   const err = json?.error;
   const text = typeof err === 'string' ? err : (err?.message || json?.message || '');
   return {
@@ -866,22 +1147,26 @@ async function readRefusal(res, status) {
  * One replay at a time on this device: every open tab hears the connection
  * return, and two of them must not send the same entry together. The second
  * waits, then finds the queue already empty.
+ * @template T
+ * @param {() => Promise<T>} run
+ * @returns {Promise<T>}
  */
-function oneReplayAtATime(run) {
+async function oneReplayAtATime(run) {
   const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
-  return typeof locks?.request === 'function' ? locks.request('commander-offline-replay', run) : run();
+  if (typeof locks?.request === 'function') {
+    const lockedResult = await locks.request('commander-offline-replay', () => run());
+    return lockedResult;
+  }
+  return run();
 }
 
 /**
  * Sequentially replays all pending queued actions using fetchImpl (defaults to commanderFetch).
  * - Removes items that succeed (2xx) or fail with permanent 4xx (except 408 / 429).
  * - Keeps items that fail with 5xx, 408, 429, or network errors for the next retry.
- * - Does nothing while the practice cashier is open: a real queued sale sent
- *   into the practice room would be answered "recorded" and dropped. A flush
- *   already running stops before its next item, and an item the practice wall
- *   refuses half way stays queued.
- * @param {typeof commanderFetch} [fetchImpl]
- * @returns {Promise<{ flushed: number, failed: number, remaining: number }>}
+ * - Does nothing while the practice cashier is open.
+ * @param {(url: string, options?: Record<string, any>) => Promise<any>} [fetchImpl]
+ * @returns {Promise<{ flushed: number, failed: number, held?: number, signInRequired?: boolean, remaining: number }>}
  */
 export async function flushOfflineQueue(fetchImpl = commanderFetch) {
   if (practiceOn()) return { flushed: 0, failed: 0, remaining: 0 };
@@ -919,20 +1204,28 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
         continue;
       }
 
+      /** @type {Record<string, string>} */
+      const reqHeaders = item.headers && typeof item.headers === 'object' ? { ...item.headers } : {};
+      if (item.idempotency_key && !reqHeaders['X-Idempotency-Key'] && !reqHeaders['x-idempotency-key']) {
+        reqHeaders['X-Idempotency-Key'] = item.idempotency_key;
+      }
+      /** @type {Record<string, any>} */
       const init = {
         method: item.method || 'POST',
-        headers: item.headers && typeof item.headers === 'object' ? { ...item.headers } : {},
+        headers: reqHeaders,
       };
-      if (item.idempotency_key && !init.headers['X-Idempotency-Key'] && !init.headers['x-idempotency-key']) {
-        init.headers['X-Idempotency-Key'] = item.idempotency_key;
-      }
       if (item.body !== null && item.body !== undefined) {
+        if (!reqHeaders['Content-Type'] && !reqHeaders['content-type']) {
+          reqHeaders['Content-Type'] = 'application/json';
+        }
         init.body = typeof item.body === 'string' ? item.body : JSON.stringify(item.body);
       }
 
       try {
-        const isTabletWrite = item.body?.source === 'table_tablet' &&
-          (resolvedUrl === '/api/commander/services/request' || resolvedUrl === '/api/commander/floor-call');
+        const isTabletWrite =
+          item.body?.source === 'table_tablet'
+          && (resolvedUrl === '/api/commander/services/request' || resolvedUrl === '/api/commander/floor-call');
+        /** @type {(url: string, options?: Record<string, any>) => Promise<any>} */
         let send = fetcher;
         if (isTabletWrite) {
           const { deviceCredentialFetch } = await import('./deviceCredentialClient');
@@ -969,12 +1262,13 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
       } catch (err) {
         failed += 1;
         // No connection again: what is left waits, still in order.
-        if (err?.name === 'TypeError') break;
+        if (typeof err === 'object' && err !== null && 'name' in err && err.name === 'TypeError') break;
       }
     }
 
     // 2. Drain legacy localStorage queue
     const processedLegacyIds = new Set(legacySnapshot.map((item) => item.id));
+    /** @type {QueuedMutation[]} */
     const keptLegacy = [];
 
     for (const item of legacySnapshot) {
@@ -990,12 +1284,18 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
         continue;
       }
 
+      /** @type {Record<string, string>} */
+      const legacyHeaders = item.headers && typeof item.headers === 'object' ? { ...item.headers } : {};
+      /** @type {Record<string, any>} */
       const init = {
         method: item.method || 'POST',
-        headers: item.headers && typeof item.headers === 'object' ? { ...item.headers } : {},
+        headers: legacyHeaders,
       };
 
       if (item.body !== null && item.body !== undefined) {
+        if (!legacyHeaders['Content-Type'] && !legacyHeaders['content-type']) {
+          legacyHeaders['Content-Type'] = 'application/json';
+        }
         init.body = typeof item.body === 'string' ? item.body : JSON.stringify(item.body);
       }
 
@@ -1045,6 +1345,15 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
   }
 }
 
+/**
+ * Alias for `flushOfflineQueue` so screens and reconnect listeners can replay
+ * queued offline mutations sequentially.
+ * @param {(url: string, options?: Record<string, any>) => Promise<any>} [fetchImpl]
+ */
+export async function replayOfflineQueue(fetchImpl = commanderFetch) {
+  return flushOfflineQueue(fetchImpl);
+}
+
 const offlineQueue = {
   STORAGE_KEY,
   OFFLINE_QUEUE_EVENT,
@@ -1058,8 +1367,10 @@ const offlineQueue = {
   OFFLINE_ACTION_ROUTE_MAP,
   resolveOfflineActionUrl,
   enqueueOfflineAction,
+  enqueueOfflineWrite,
   getPendingOfflineActions,
   flushOfflineQueue,
+  replayOfflineQueue,
   clearOfflineQueue,
   reconcileOfflineMutations,
   enqueueIdbMutation,

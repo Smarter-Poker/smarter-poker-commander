@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Promotion Awards API
  * Reference: IMPLEMENTATION_PHASES.md - Phase 5
@@ -130,6 +131,7 @@ async function listAwards(req, res, promotionId, staff) {
 }
 
 async function createAward(req, res, promotionId, terminalStaff) {
+  /** @type {{ active: boolean, handled: boolean, commit: (httpStatus?: any, body?: any) => Promise<void>, fail: () => Promise<void>, [key: string]: any }} */
   let idem = { active: false, handled: false, commit: async () => {}, fail: async () => {} };
   try {
     const resolvedActor = await resolveApprovingStaff(req, terminalStaff);

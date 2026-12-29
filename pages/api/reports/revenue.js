@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Revenue Report API
  * GET /api/commander/reports/revenue?venue_id=X&range=today|week|month|quarter|custom&start=&end=
@@ -16,9 +17,10 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
 import { readVenueAdjustmentsDelta } from '../../../src/lib/commander/accountingPeriodLock';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { computeLeagueEscrowReconciliation, loadVenueLeagueEscrowSummary } from '../../../src/lib/commander/leagueEscrow';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -101,6 +103,15 @@ export function buildDailyChart({ timeByDay = {}, membershipByDay = {}, tourneyF
   }).filter((d) => d.total_revenue !== 0 || d.comps_cost !== 0 || d.adjustments_net_delta !== 0);
 }
 
+/**
+ * @param {() => any} buildQuery
+ * @returns {Promise<Array<Record<string, any>>>}
+ */
+async function readSnapshotRows(buildQuery) {
+  const out = await readAllPages(buildQuery);
+  return Array.isArray(out?.rows) ? out.rows : [];
+}
+
 export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
@@ -127,14 +138,13 @@ export default async function handler(req, res) {
     if (!dateRange) {
       return res.status(400).json({ success: false, error: 'Invalid Date Range' });
     }
-    const { start, end } = dateRange;
-    const startDateKey = businessDateKey(new Date(start), timeZone, rolloverHour);
-    const endDateKey = businessDateKey(new Date(Math.max(new Date(start).getTime(), new Date(end).getTime() - 1)), timeZone, rolloverHour);
+    const start = dateRange.start || new Date(0).toISOString();
+    const end = dateRange.end || new Date().toISOString();
+    const startDateKey = businessDateKey(new Date(start), timeZone, rolloverHour) || '1970-01-01';
+    const endDateKey = businessDateKey(new Date(Math.max(new Date(start).getTime(), new Date(end).getTime() - 1)), timeZone, rolloverHour) || startDateKey;
 
     // 1. Cashier revenue transactions: time_purchase + membership (exclude voided)
-    // Cash, sessions and comps are read page by page to the last row. Each was
-    // capped at 5,000 rows, so a busy room's 90-day report silently
-    // under-reported revenue once it crossed the cap.
+    // Cash, sessions and comps are read page by page via readAllPages to the last row.
     const [cashRows, sessionRows, tournamentsRes, compRows, adjustmentsSummary] = await Promise.all([
       readSnapshotRows(() => getSupabase()
         .from('commander_cash_transactions')
@@ -149,9 +159,6 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .gte('started_at', start)
         .lt('started_at', end)),
-      // Tournaments and their entries are paged too (r3 sweep 2026-12-11):
-      // one .limit(5000) request each was cut to 1,000 rows by PostgREST, so
-      // a month or quarter of entries undercounted tournament fees.
       readSnapshotRows(() => getSupabase()
         .from('commander_tournaments')
         .select('id, name, buyin_amount, buyin_fee, rebuy_amount, addon_amount, status, scheduled_start, actual_start')

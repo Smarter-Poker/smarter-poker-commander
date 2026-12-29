@@ -72,7 +72,9 @@ describe('signed OAuth state', () => {
     body.v = '13';
     const forged = `${Buffer.from(JSON.stringify(body)).toString('base64url')}.${sig}`;
     expect(verifyOAuthState(forged, { now }, env)).toEqual({ ok: false, code: 'STATE_TAMPERED' });
-    expect(verifyOAuthState(`${payload}.${sig.slice(0, -2)}AA`, { now }, env).ok).toBe(false);
+    const sigBytes = Buffer.from(sig, 'base64url');
+    sigBytes[0] ^= 1;
+    expect(verifyOAuthState(`${payload}.${sigBytes.toString('base64url')}`, { now }, env).ok).toBe(false);
     expect(verifyOAuthState(state, { now }, other)).toEqual({ ok: false, code: 'STATE_TAMPERED' });
     expect(verifyOAuthState('', { now }, env)).toEqual({ ok: false, code: 'STATE_MISSING' });
     expect(verifyOAuthState('a.b.c', { now }, env).ok).toBe(false);

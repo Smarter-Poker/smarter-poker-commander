@@ -48,9 +48,12 @@ export function extractCounterfeitSerialPrefix(rawSerial) {
   return norm.slice(0, Math.min(4, norm.length));
 }
 
+/**
+ * @param {Record<string, any>} [opts]
+ */
 export function validateCounterfeitSerialReport({
-  denominationDollars,
-  serialNumber,
+  denominationDollars = null,
+  serialNumber = '',
   detectionMethod = 'bill_counter_mg_uv',
 } = {}) {
   const denom = Number(denominationDollars);
@@ -96,9 +99,10 @@ export function validateCounterfeitSerialReport({
  * Strictly enforces:
  *  - Null / empty `owner_id` NEVER links two unowned venues together!
  *  - Another operator's venues (`owner_B !== owner_A`) are NEVER included!
+ * @param {Record<string, any>} [opts]
  */
 export function resolveSameOwnerSisterVenueScope({
-  venueId,
+  venueId = null,
   venues = [],
   subscriptions = [],
 } = {}) {
@@ -164,10 +168,11 @@ export function resolveSameOwnerSisterVenueScope({
  * Filter & match active counterfeit alerts strictly within `venueId` + same-owner sister venues.
  * Optionally checks a presented bill `{ serialNumber, denominationDollars }` for exact serial or
  * 3-to-4 char batch prefix matches.
+ * @param {Record<string, any>} [opts]
  */
 export function evaluateCounterfeitSerialAlerts({
   alerts = [],
-  venueId,
+  venueId = null,
   venues = [],
   subscriptions = [],
   checkSerialNumber = null,

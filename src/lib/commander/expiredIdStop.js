@@ -71,10 +71,14 @@ export const ID_EXPIRED_OVERRIDE_AUDIT_ACTION = Object.freeze({ action: 'id_expi
  *         { ok: false, status, code, message } to refuse (nothing written).
  * A member record that cannot be read is a refusal (503), never a pass.
  */
+/**
+ * @param {any} supabase
+ * @param {Record<string, any>} [opts]
+ */
 export async function checkExpiredIdStop(supabase, {
-  venueId, memberId, type, paymentMethods, notes = null, body = null, approvingStaff = null, now = new Date(),
+  venueId = null, memberId = null, type = '', paymentMethods = undefined, notes = null, body = null, approvingStaff = null, now = new Date(),
   recordedKey,
-} = {}) {
+} = /** @type {any} */ ({})) {
   if (recordedKey === undefined) throw new Error('checkExpiredIdStop: recordedKey is required (null only where the route answers a repeat first)');
   const cleanMemberId = normalizeMemberId(typeof memberId === 'string' ? memberId : (memberId == null ? '' : String(memberId)));
   const counts = countsTowardTitle31({ type, paymentMethods, notes });
@@ -140,7 +144,7 @@ export async function checkExpiredIdStop(supabase, {
  * is not an override.
  */
 export async function recordExpiredIdOverride(override, {
-  venueId, amount, type, operationKey = null, route = null, req = null,
+  venueId = null, amount = 0, type = '', operationKey = null, route = null, req = null,
 } = {}) {
   if (!override || !override.memberId || !override.manager) return false;
   const manager = override.manager;
@@ -188,7 +192,7 @@ export const OVERRIDE_NOT_RECORDED = Object.freeze({
  * placed on these rows; the audit row (with the operation key) records it.
  */
 export async function refuseTournamentChargeIfIdExpired(supabase, req, res, {
-  venueId, entry, staff, type, amount, paymentMethod = 'cash', operationKey = null, route = null,
+  venueId = null, entry = null, staff = null, type = '', amount = 0, paymentMethod = 'cash', operationKey = null, route = null,
 } = {}) {
   if (!(Number(amount) > 0)) return false;
   const send = (status, code, message) => {

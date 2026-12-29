@@ -196,7 +196,7 @@ export function validateFeltPhotoProof(rawInput) {
  * Fail-closed: DB errors return `{ eligible: false, status: 503 }`.
  */
 export async function checkPromoPlayerEligibility(supabase, {
-  venueId,
+  venueId = null,
   memberId = null,
   playerId = null,
 } = {}) {
@@ -389,7 +389,7 @@ export async function checkPromoPlayerEligibility(supabase, {
 /**
  * Writes HTTP 403 / 503 and returns `{ refused: true, verdict }` if player is ineligible.
  */
-export async function refuseIneligiblePromoPlayer(supabase, res, { venueId, memberId = null, playerId = null } = {}) {
+export async function refuseIneligiblePromoPlayer(supabase, res, { venueId = null, memberId = null, playerId = null } = {}) {
   const verdict = await checkPromoPlayerEligibility(supabase, { venueId, memberId, playerId });
   if (!verdict.eligible) {
     res.status(verdict.status || 403).json({
@@ -515,15 +515,17 @@ export function normalizeIdempotencyUuid(rawKey, operation = 'promo') {
  * status & JSON payload (`handled: true`).
  */
 export async function beginPromoIdempotency(supabase, req, res, { venueId, operation, intent }) {
+  /** @type {(httpStatus?: any, body?: any) => Promise<void>} */
+  const noopCommit = async (_httpStatus, _body) => {};
   const rawKey = readIdempotencyKey(req);
   if (!rawKey) {
-    return { active: false, handled: false, commit: async () => {}, fail: async () => {} };
+    return { active: false, handled: false, commit: noopCommit, fail: async () => {} };
   }
 
   const requestId = normalizeIdempotencyUuid(rawKey, operation);
   const venueInt = toVenueIdInt(venueId);
   if (!requestId || !Number.isInteger(venueInt)) {
-    return { active: false, handled: false, commit: async () => {}, fail: async () => {} };
+    return { active: false, handled: false, commit: noopCommit, fail: async () => {} };
   }
 
   let claim;
@@ -531,7 +533,7 @@ export async function beginPromoIdempotency(supabase, req, res, { venueId, opera
     claim = await claimFloorReceipt(supabase, venueInt, requestId, operation, intent || {});
   } catch (err) {
     if (isMissingTableError(err)) {
-      return { active: false, handled: false, commit: async () => {}, fail: async () => {} };
+      return { active: false, handled: false, commit: noopCommit, fail: async () => {} };
     }
     throw err;
   }
@@ -542,12 +544,12 @@ export async function beginPromoIdempotency(supabase, req, res, { venueId, opera
     const body = stored.body !== undefined ? stored.body : stored;
     res.setHeader('Idempotency-Replayed', 'true');
     res.status(status).json(body);
-    return { active: true, handled: true, replayed: true, commit: async () => {}, fail: async () => {} };
+    return { active: true, handled: true, replayed: true, commit: noopCommit, fail: async () => {} };
   }
 
   if (claim.state !== 'claimed') {
     receiptConflict(res, claim);
-    return { active: true, handled: true, replayed: false, commit: async () => {}, fail: async () => {} };
+    return { active: true, handled: true, replayed: false, commit: noopCommit, fail: async () => {} };
   }
 
   let settled = false;
@@ -603,7 +605,7 @@ function sameStaffIdentity(a, b) {
  * and the expired-ID manager override (promoPayoutIdStop.js): one verifier.
  */
 export async function verifyPromoStaffPin(supabase, res, {
-  pin, venueId, actorStaff, tag = 'promo-dual-custody', verifyPinFn = verifyPin,
+  pin = '', venueId = null, actorStaff = null, tag = 'promo-dual-custody', verifyPinFn = verifyPin,
   codes = { invalid: 'INVALID_APPROVER_PIN', wrongVenue: 'DUAL_CUSTODY_WRONG_VENUE' }, extra = {}, who = 'Second Staff',
 } = {}) {
   const pinGate = await openPinGate(supabase, { staff: actorStaff, venueId, tag });
@@ -747,9 +749,9 @@ export async function refuseCompSelfDealing(supabase, req, res, {
 }
 
 export async function enforcePromoDualCustody(supabase, req, res, {
-  venueId,
-  amount,
-  actorStaff,
+  venueId = null,
+  amount = 0,
+  actorStaff = null,
   what = 'Promotion Payout',
   verifyPinFn = verifyPin,
 } = {}) {
@@ -875,7 +877,7 @@ export async function resolveMemberUserId(supabase, venueId, memberId, playerId)
 }
 
 export async function resolvePromoTaxContext(supabase, {
-  venueId,
+  venueId = null,
   amount = 0,
   paidAt = null,
   timeZone = null,
@@ -910,7 +912,7 @@ export async function resolvePromoTaxContext(supabase, {
  * `minimumReportingAmount()` (w2gRules.js).
  */
 export async function draftPromoW2gTaxEvent(supabase, {
-  venueId,
+  venueId = null,
   eventType = 'promotion',
   amount = 0,
   playerId = null,
@@ -1022,7 +1024,7 @@ export async function draftPromoW2gTaxEvent(supabase, {
  * Deletes ungenerated drafts (`w2g_generated` falsy) and appends `[VOIDED]` to
  * already-generated W-2G records so IRS audit trails stay accurate.
  */
-export async function voidPromoW2gTaxEvents(supabase, { venueId, sourceKey } = {}) {
+export async function voidPromoW2gTaxEvents(supabase, { venueId = null, sourceKey = '' } = {}) {
   const result = { matched: 0, deleted: 0, annotated: 0 };
   try {
     const cleanSource = String(sourceKey || '').trim();
@@ -1156,16 +1158,19 @@ export function buildPromoPayoutSlipPayload({
     lines,
   };
 
+  /** @type {Record<string, any>} */
+  const meta = {
+    slip_type: 'payout_slip',
+    kind,
+    reference_id: referenceId || null,
+    w2g_required: Boolean(w2gRequired),
+  };
+
   return {
     title: `${kindLabel}: ${winnerName || 'Winner'} ($${amt.toLocaleString('en-US')})`,
     source: 'promotions_payout',
     receipts: [receipt],
-    meta: {
-      slip_type: 'payout_slip',
-      kind,
-      reference_id: referenceId || null,
-      w2g_required: Boolean(w2gRequired),
-    },
+    meta,
   };
 }
 
@@ -1175,7 +1180,7 @@ export function buildPromoPayoutSlipPayload({
  * payload. Non-blocking; never throws.
  */
 export async function enqueuePromoPayoutSlip(supabase, {
-  venueId,
+  venueId = null,
   kind = 'promotion',
   winnerName = 'Winner',
   amount = 0,
@@ -1234,7 +1239,7 @@ export async function enqueuePromoPayoutSlip(supabase, {
  * Non-blocking; never fails a payout.
  */
 export async function sendWinnerDigitalReceipt(supabase, {
-  venueId,
+  venueId = null,
   playerId = null,
   memberId = null,
   winnerName = 'Winner',
@@ -1322,7 +1327,7 @@ export async function sendWinnerDigitalReceipt(supabase, {
  * `desk_customization.big_win_player_alerts_enabled === true`.
  */
 export async function sendOptedInBigWinRoomAlerts(supabase, {
-  venueId,
+  venueId = null,
   winnerUserId = null,
   winnerName = '',
   kind = 'high_hand',

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Dealer Toke Pool & Payroll Export API
  * GET  /api/commander/dealers/toke-pool - Load dealer downs, worked hours, and saved toke pool runs
@@ -65,7 +66,7 @@ function isMissingRelationOrColumnError(err) {
 
 /**
  * Strict RFC-4180 + spreadsheet formula-injection-safe CSV cell serializer.
- * Neutralizes any cell beginning with ', =, +, -, @, \t, or \r by prefixing a single quote.
+ * Neutralizes any cell beginning with ', =, +, -, '@', \t, or \r by prefixing a single quote.
  */
 export function escapePayrollCsvCell(value) {
   if (value === null || value === undefined) return '';

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * IRS Form 8027 & GITCA Dealer Toke Reporting API (P5-14)
  * GET /api/commander/tax/form-8027

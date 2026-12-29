@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Built-In Final-Table ICM & Chip-Chop API (P5-10)
  * POST /api/commander/tournaments/[id]/icm-chop

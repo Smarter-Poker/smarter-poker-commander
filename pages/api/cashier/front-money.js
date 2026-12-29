@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Front-Money / Wire Sub-Ledgers & Multi-Currency FX Cage API (P5-12)
  * GET  /api/commander/cashier/front-money

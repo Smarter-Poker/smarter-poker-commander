@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Venue-Wide Scanner & Station Health Dashboard API
  * GET /api/commander/reports/scanner-health?hours=24
@@ -16,7 +17,9 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { CASHIER_FAILURE_EVENT, summarizeCashierFailures } from '../../../src/lib/commander/cashierFailureLog';
 import { SCAN_TELEMETRY_EVENT_TYPES } from '../../../src/lib/commander/scanFeedback';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -38,7 +41,6 @@ const SCAN_EVENTS = new Set(SCAN_TELEMETRY_EVENT_TYPES);
 export function isScanEvent(eventType) {
   return SCAN_EVENTS.has(String(eventType || ''));
 }
-const CASHIER_FAILURE_LIMIT = 1000;
 const STALE_STATION_MS = 4 * 60 * 60 * 1000;
 
 export default async function handler(req, res) {
@@ -67,42 +69,48 @@ export default async function handler(req, res) {
     const sinceIso = new Date(nowMs - hours * 60 * 60 * 1000).toISOString();
     const sb = getSupabase();
 
-    const [activityRes, displaysRes, cashierRes] = await Promise.all([
-      sb
-        .from('commander_activity_log')
-        .select('id, event_type, table_number, metadata, created_at')
-        .eq('venue_id', venueId)
-        .neq('event_type', CASHIER_FAILURE_EVENT)
-        .gte('created_at', sinceIso)
-        .order('created_at', { ascending: false })
-        .limit(1000),
-      sb
-        .from('commander_table_displays')
-        .select('id, device_name, device_type, display_mode, is_online, last_heartbeat, table_id')
-        .eq('venue_id', venueId)
-        .limit(100),
-      sb
-        .from('commander_activity_log')
-        .select('event_type, message, detail, metadata, created_at')
-        .eq('venue_id', venueId)
-        .eq('event_type', CASHIER_FAILURE_EVENT)
-        .gte('created_at', sinceIso)
-        .order('created_at', { ascending: false })
-        .limit(CASHIER_FAILURE_LIMIT),
+    const [activityPages, displaysPages, cashierPagesOutcome] = await Promise.all([
+      readAllPages(() =>
+        sb
+          .from('commander_activity_log')
+          .select('id, event_type, table_number, metadata, created_at')
+          .eq('venue_id', venueId)
+          .neq('event_type', CASHIER_FAILURE_EVENT)
+          .gte('created_at', sinceIso)
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_table_displays')
+          .select('id, device_name, device_type, display_mode, is_online, last_heartbeat, table_id')
+          .eq('venue_id', venueId)
+      ).then((out) => ({ rows: out.rows, error: null }), (error) => ({ rows: [], error })),
+      readAllPages(() =>
+        sb
+          .from('commander_activity_log')
+          .select('id, event_type, message, detail, metadata, created_at')
+          .eq('venue_id', venueId)
+          .eq('event_type', CASHIER_FAILURE_EVENT)
+          .gte('created_at', sinceIso)
+      ).then((out) => ({ rows: out.rows, truncated: out.truncated, error: null }), (error) => ({ rows: null, truncated: false, error })),
     ]);
 
-    if (activityRes.error) throw activityRes.error;
-    if (displaysRes.error) {
-      console.warn('[reports/scanner-health] display query warning:', displaysRes.error.message || displaysRes.error);
+    if (displaysPages.error) {
+      console.warn('[reports/scanner-health] display query warning:', displaysPages.error.message || displaysPages.error);
     }
-    const rows = (Array.isArray(activityRes.data) ? activityRes.data : []).filter((r) => isScanEvent(r?.event_type));
-    if (cashierRes.error) console.warn('[reports/scanner-health] cashier failures unavailable:', cashierRes.error.message || cashierRes.error);
+    const sortedActivity = sortRows([...(activityPages?.rows || [])], [['created_at', 'desc']]);
+    const rows = sortedActivity.filter((r) => isScanEvent(r?.event_type));
+    if (cashierPagesOutcome.error) {
+      console.warn('[reports/scanner-health] cashier failures unavailable:', cashierPagesOutcome.error.message || cashierPagesOutcome.error);
+    }
+    const sortedCashierFailures = cashierPagesOutcome.rows
+      ? sortRows([...cashierPagesOutcome.rows], [['created_at', 'desc']])
+      : null;
     // Unreadable is null and says so on the panel; it is never shown as zero failures.
-    const cashier = cashierRes.error ? null : {
-      ...summarizeCashierFailures(cashierRes.data),
-      truncated: (cashierRes.data || []).length >= CASHIER_FAILURE_LIMIT,
+    const cashier = cashierPagesOutcome.error || !sortedCashierFailures ? null : {
+      ...summarizeCashierFailures(sortedCashierFailures),
+      truncated: Boolean(cashierPagesOutcome.truncated),
     };
-    const displays = Array.isArray(displaysRes.data) ? displaysRes.data : [];
+    const displays = Array.isArray(displaysPages.rows) ? displaysPages.rows : [];
 
     const stationMap = new Map();
     const ensureStation = (id, label) => {

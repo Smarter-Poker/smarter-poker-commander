@@ -38,7 +38,7 @@ export function isManagerRole(staff) {
 
 /**
  * @param {any} staff
- * @param {string[] | null | undefined} roles
+ * @param {ReadonlyArray<string> | null | undefined} roles
  */
 export function hasRole(staff, roles) {
   return (roles || []).includes(String(staff?.role || '').toLowerCase());
@@ -48,7 +48,7 @@ export function hasRole(staff, roles) {
  * Writes the 403 and returns true when the caller must stop.
  * @param {any} res
  * @param {any} staff
- * @param {string[]} roles
+ * @param {ReadonlyArray<string> | null | undefined} roles
  * @param {string} [label]
  */
 export function denyUnlessRole(res, staff, roles, label = 'This Action') {

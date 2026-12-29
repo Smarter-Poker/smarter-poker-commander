@@ -40,8 +40,8 @@ export function requireManager(req: unknown, res: unknown, venueId: number | str
 export function requireFloor(req: unknown, res: unknown, venueId: number | string): Promise<CommanderStaffIdentity | null>;
 export function isStaffAnywhere(userId: string): Promise<boolean>;
 export function getStaffVenues(userId: string): Promise<Array<Record<string, unknown>>>;
-export function verifyStaffSession(req: unknown): Promise<{ staff?: CommanderStaffIdentity | null; error?: { status?: number; code?: string; message?: string } | null }>;
-export function verifyManagerSession(req: unknown, venueId?: number | string | null): Promise<{ staff?: CommanderStaffIdentity | null; error?: { status?: number; code?: string; message?: string } | null }>;
+export function verifyStaffSession(req: unknown): Promise<{ staff?: CommanderStaffIdentity | null; receiptAuthorization?: string | null; error?: { status?: number; code?: string; message?: string } | null }>;
+export function verifyManagerSession(req: unknown, venueId?: number | string | null): Promise<{ staff?: CommanderStaffIdentity | null; receiptAuthorization?: string | null; error?: { status?: number; code?: string; message?: string } | null }>;
 export function signStaffSession(payload: Record<string, unknown>): Record<string, unknown> & { sig: string; session_ts: number };
 export function signWaitlistSelfToken(waitlistId: string): string;
 export function verifyWaitlistSelfToken(waitlistId: string, token: string): boolean;

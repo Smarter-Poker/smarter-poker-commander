@@ -91,6 +91,8 @@ const DisputeEvidencePacketModal = dynamic(() => import('../../src/components/co
 const ChipRunnerPanel = dynamic(() => import('../../src/components/commander/cashier/ChipRunnerPanel'), { ssr: false });
 const FrontMoneyPanel = dynamic(() => import('../../src/components/commander/cashier/FrontMoneyPanel'), { ssr: false });
 const MasterCageBalanceSheetModal = dynamic(() => import('../../src/components/commander/cashier/MasterCageBalanceSheetModal'), { ssr: false });
+const EmergencyPaperSheet = dynamic(() => import('../../src/components/commander/EmergencyPaperSheet'), { ssr: false, loading: () => null });
+const UnclaimedEscrowPanel = dynamic(() => import('../../src/components/commander/tournaments/UnclaimedEscrowPanel'), { ssr: false, loading: () => null });
 
 const QUICK_AMOUNTS = [50, 100, 200, 300, 500, 1000];
 
@@ -188,6 +190,8 @@ export default function Cashier() {
   const [showLeagueEscrowPanel, setShowLeagueEscrowPanel] = useState(false);
   const [showBlindShiftCount, setShowBlindShiftCount] = useState(false);
   const [showBalanceSheet, setShowBalanceSheet] = useState(false);
+  const [extraTools, setExtraTools] = useState({ chipRunner: false, frontMoney: false, emergencySheet: false, unclaimedEscrow: false });
+  const toggleExtraTool = (key) => setExtraTools((p) => ({ ...p, [key]: !p[key] }));
   const [activeCageSubPanel, setActiveCageSubPanel] = useState(null); // null | 'chip_runner' | 'front_money'
   const [nfcListening, setNfcListening] = useState(false);
   const stopNfcRef = useRef(null);
@@ -218,21 +222,14 @@ export default function Cashier() {
   const [memberPayMethod, setMemberPayMethod] = useState('cash');
   const [pendingVoucherToken, setPendingVoucherToken] = useState('');
   const [quoteSnapshot, setQuoteSnapshot] = useState({
-    membershipPromoInput: '',
-    membershipPromo: '',
-    membershipQuote: null,
-    membershipQuoteError: '',
-    membershipQuoteLoading: false,
+    membershipPromoInput: '', membershipPromo: '', membershipQuote: null, membershipQuoteError: '', membershipQuoteLoading: false,
   });
   const quoteControllersRef = useRef({});
   const handleMembershipQuoteState = useCallback((st) => {
     quoteControllersRef.current = st;
     setQuoteSnapshot({
-      membershipPromoInput: st.membershipPromoInput,
-      membershipPromo: st.membershipPromo,
-      membershipQuote: st.membershipQuote,
-      membershipQuoteError: st.membershipQuoteError,
-      membershipQuoteLoading: st.membershipQuoteLoading,
+      membershipPromoInput: st.membershipPromoInput, membershipPromo: st.membershipPromo,
+      membershipQuote: st.membershipQuote, membershipQuoteError: st.membershipQuoteError, membershipQuoteLoading: st.membershipQuoteLoading,
     });
   }, []);
 
@@ -958,21 +955,12 @@ export default function Cashier() {
             <PrinterHealthBanner className="mt-3" />
             {venueId && !practiceMode && <OfflineDeskOutboxBanner venueId={venueId} surface="cashier" onSelectCachedMember={selectMember} onNotify={setMessage} onReplayed={fetchData} />}
             {selectedPlayer && venueId && !practiceMode && <MarkerCashoutInterceptBanner venueId={venueId} selectedPlayer={selectedPlayer} onOpenVaultMarkers={() => setShowVaultMarkersDrawer(true)} />}
-            {venueId && !practiceMode && (
-              <CashierTitle31RadarBanner venueId={venueId} fallbackAlertCount={title31AlertCount} />
-            )}
-            {venueId && !practiceMode && (
-              <CounterfeitSerialRadarBanner venueId={venueId} />
-            )}
+            {venueId && !practiceMode && <CashierTitle31RadarBanner venueId={venueId} fallbackAlertCount={title31AlertCount} />}
+            {venueId && !practiceMode && <CounterfeitSerialRadarBanner venueId={venueId} />}
 
             {!showMoreTools && (preorderCount > 0 || runnerFillCount > 0 || title31AlertCount > 0) && (
-              <CashierOperationalAlerts
-                visible={!showMoreTools} preorderCount={preorderCount} runnerFillCount={runnerFillCount}
-                title31AlertCount={title31AlertCount}
-                onOpenPreorders={() => { setToolsOpened(true); setShowMoreTools(true); }}
-                onOpenRunnerFills={() => setShowChipFillsDrawer(true)}
-                onOpenTitle31={() => setShowComplianceDrawer(true)}
-              />
+              <CashierOperationalAlerts visible={!showMoreTools} preorderCount={preorderCount} runnerFillCount={runnerFillCount} title31AlertCount={title31AlertCount}
+                onOpenPreorders={() => { setToolsOpened(true); setShowMoreTools(true); }} onOpenRunnerFills={() => setShowChipFillsDrawer(true)} onOpenTitle31={() => setShowComplianceDrawer(true)} />
             )}
 
             <CashierMoreTools expanded={showMoreTools} onToggle={() => { setToolsOpened(true); setShowMoreTools(value => !value); }} alertCount={title31AlertCount}>
@@ -984,13 +972,18 @@ export default function Cashier() {
                   thermalConnected={thermalConnected} onThermalPrint={handleThermalToolbarPrint}
                   onOpenDrawer={() => requestPinFor({ type: 'open_drawer_no_sale' })} actionLoading={actionLoading}
                   scanMode={defaultScanMode} onScanMode={handleChangeScanMode} alertCount={title31AlertCount}
-                  open={{ log: showLog, fills: showChipFillsDrawer, vault: showVaultMarkersDrawer, compliance: showComplianceDrawer, leagues: showLeagueEscrowPanel, blindShiftCount: showBlindShiftCount }}
+                  open={{
+                    log: showLog, fills: showChipFillsDrawer, vault: showVaultMarkersDrawer, compliance: showComplianceDrawer,
+                    leagues: showLeagueEscrowPanel, blindShiftCount: showBlindShiftCount, ...extraTools,
+                  }}
                   on={{
                     chipFill: () => setCageOpMode('chip_fill'), tableCredit: () => setCageOpMode('table_credit'),
                     fills: () => setShowChipFillsDrawer(true), cancelRegistration: () => openCancelRegistration(null),
                     leagues: () => setShowLeagueEscrowPanel((prev) => !prev), log: () => setShowLog((prev) => !prev),
                     vault: () => setShowVaultMarkersDrawer(true), blindShiftCount: () => setShowBlindShiftCount((prev) => !prev),
                     compliance: () => setShowComplianceDrawer(true), printCard: () => openPrintCardFor(selectedPlayer),
+                    chipRunner: () => toggleExtraTool('chipRunner'), frontMoney: () => toggleExtraTool('frontMoney'),
+                    emergencySheet: () => toggleExtraTool('emergencySheet'), unclaimedEscrow: () => toggleExtraTool('unclaimedEscrow'),
                   }}
                 />
                 {venueId && !practiceMode && (
@@ -1006,6 +999,10 @@ export default function Cashier() {
                 )}
                 </>
               )}
+              {extraTools.chipRunner && <div className="mt-3"><ChipRunnerPanel venueId={venueId} /></div>}
+              {extraTools.frontMoney && <div className="mt-3"><FrontMoneyPanel venueId={venueId} selectedMemberId={selectedPlayer?.id || ''} /></div>}
+              {!practiceMode && extraTools.unclaimedEscrow && <div className="mt-3"><UnclaimedEscrowPanel venueId={venueId} onClose={() => toggleExtraTool('unclaimedEscrow')} onRefresh={fetchData} onToast={setMessage} /></div>}
+              {!practiceMode && extraTools.emergencySheet && <div className="mt-3"><EmergencyPaperSheet venueId={venueId} /></div>}
               {showBlindShiftCount && <BlindShiftCountModal venueId={venueId} drawerOverview={drawerOverview} onClose={() => setShowBlindShiftCount(false)} onNotify={setMessage} onSubmitted={fetchData} />}
               {showLog && (
                 <>

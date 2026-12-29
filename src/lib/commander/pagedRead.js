@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Paged reads (2026-12-11).
  *
@@ -26,13 +27,44 @@ export async function readAllPages(buildQuery, { keyColumn = 'id', pageSize = RE
   if (typeof buildQuery !== 'function') throw new Error('readAllPages: buildQuery must be a function');
   const size = Math.max(1, Math.floor(Number(pageSize) || READ_PAGE_SIZE));
   const ceiling = Number.isFinite(Number(maxRows)) && Number(maxRows) > 0 ? Math.floor(Number(maxRows)) : Infinity;
+  /** @type {Record<string, any>[]} */
   const rows = [];
+  /** @type {any} */
   let lastKey = null;
   let pages = 0;
   for (;;) {
     let query = buildQuery();
-    if (lastKey !== null) query = query.gt(keyColumn, lastKey);
-    const { data, error } = await query.order(keyColumn, { ascending: true }).limit(size);
+    if (!query) return { rows, truncated: false, pages };
+    if (lastKey !== null) {
+      if (typeof query.gt !== 'function') {
+        if (typeof query.range === 'function') {
+          const offset = pages * size;
+          const orderedRange = typeof query.order === 'function'
+            ? query.order(keyColumn, { ascending: true })
+            : query;
+          const { data: rangeData, error: rangeErr } = await orderedRange.range(offset, offset + size - 1);
+          if (rangeErr) throw rangeErr;
+          pages += 1;
+          const rangePage = Array.isArray(rangeData) ? rangeData : [];
+          for (const row of rangePage) {
+            if (rows.length >= ceiling) return { rows, truncated: true, pages };
+            rows.push(row);
+          }
+          if (rangePage.length < size) return { rows, truncated: false, pages };
+          lastKey = rangePage[rangePage.length - 1]?.[keyColumn] ?? offset;
+          continue;
+        }
+        return { rows, truncated: false, pages };
+      }
+      query = query.gt(keyColumn, lastKey);
+    }
+    const ordered = typeof query.order === 'function'
+      ? query.order(keyColumn, { ascending: true })
+      : query;
+    const terminal = typeof ordered.limit === 'function'
+      ? ordered.limit(size)
+      : (typeof ordered.range === 'function' ? ordered.range(0, size - 1) : ordered);
+    const { data, error } = await terminal;
     if (error) throw error;
     pages += 1;
     const page = Array.isArray(data) ? data : [];
@@ -62,15 +94,23 @@ export async function readAllOffsetPages(buildQuery, { orderColumns = [], pageSi
   if (typeof buildQuery !== 'function') throw new Error('readAllOffsetPages: buildQuery must be a function');
   const size = Math.max(1, Math.floor(Number(pageSize) || READ_PAGE_SIZE));
   const ceiling = Number.isFinite(Number(maxRows)) && Number(maxRows) > 0 ? Math.floor(Number(maxRows)) : Infinity;
+  /** @type {Record<string, any>[]} */
   const rows = [];
   let offset = 0;
   let pages = 0;
   for (;;) {
     let query = buildQuery();
-    for (const [col, ascending = true] of orderColumns) {
-      query = query.order(col, { ascending });
+    if (!query) return { rows, truncated: false, pages };
+    if (typeof query.order === 'function') {
+      for (const [col, ascending = true] of orderColumns) {
+        query = query.order(col, { ascending });
+      }
     }
-    const { data, error } = await query.range(offset, offset + size - 1);
+    const canRange = typeof query.range === 'function';
+    const terminal = canRange
+      ? query.range(offset, offset + size - 1)
+      : (typeof query.limit === 'function' ? query.limit(size) : query);
+    const { data, error } = await terminal;
     if (error) throw error;
     pages += 1;
     const page = Array.isArray(data) ? data : [];
@@ -78,7 +118,7 @@ export async function readAllOffsetPages(buildQuery, { orderColumns = [], pageSi
       if (rows.length >= ceiling) return { rows, truncated: true, pages };
       rows.push(row);
     }
-    if (page.length < size) return { rows, truncated: false, pages };
+    if (!canRange || page.length < size) return { rows, truncated: false, pages };
     offset += size;
   }
 }

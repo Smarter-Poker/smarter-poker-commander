@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Unclaimed Prize Escrow Closeout Gate API (P5-02)
  * GET  /api/commander/tournaments/[id]/unclaimed-escrow

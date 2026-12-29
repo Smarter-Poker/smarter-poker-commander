@@ -47,7 +47,7 @@ const send = (res, status, code, error, extra = {}) => {
  * where the route answers a repeat before this, with a comment).
  */
 export async function refusePromoPayoutIfIdExpired(supabase, req, res, {
-  venueId, winners = [], actorStaff, recordedKey, route, verifyPinFn = verifyPin,
+  venueId = null, winners = [], actorStaff = null, recordedKey = undefined, route = null, verifyPinFn = verifyPin,
 } = {}) {
   if (recordedKey === undefined) throw new Error('refusePromoPayoutIfIdExpired: recordedKey is required');
   const paid = (Array.isArray(winners) ? winners : [winners]).filter((w) => Number(w?.amount) > 0 && (w.memberId || w.playerId));

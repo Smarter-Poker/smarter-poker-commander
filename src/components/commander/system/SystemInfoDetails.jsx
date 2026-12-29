@@ -47,6 +47,22 @@ const RegulatorVerificationPanel = dynamic(
   () => import('../compliance/RegulatorVerificationPanel'),
   { ssr: false }
 );
+const HardwareFleetWidget = dynamic(
+  () => import('../HardwareFleetWidget'),
+  { ssr: false }
+);
+const OutboundWebhooksPanel = dynamic(
+  () => import('./OutboundWebhooksPanel'),
+  { ssr: false }
+);
+const OrphanMediaSweepPanel = dynamic(
+  () => import('./OrphanMediaSweepPanel'),
+  { ssr: false }
+);
+const GoLiveReadinessChecklist = dynamic(
+  () => import('./GoLiveReadinessChecklist'),
+  { ssr: false }
+);
 function safeFormatDateTime(raw, options) {
   if (!raw) return 'Unavailable';
   const d = new Date(raw);
@@ -88,6 +104,10 @@ export default function SystemInfoDetails({
   const [sloCanaryBusy, setSloCanaryBusy] = useState(false);
   const [sloCanaryResult, setSloCanaryResult] = useState(null);
   const [sloCanaryError, setSloCanaryError] = useState('');
+  const [showGoLiveChecklist, setShowGoLiveChecklist] = useState(false);
+  const [showHardwareWatchdog, setShowHardwareWatchdog] = useState(false);
+  const [showPartnerWebhooks, setShowPartnerWebhooks] = useState(false);
+  const [showOrphanMediaSweep, setShowOrphanMediaSweep] = useState(false);
   const staffRoleLower = String(staff?.role || '').toLowerCase();
   const isOwner = staffRoleLower === 'owner';
   const isManagerOrOwner = ['owner', 'manager', 'admin'].includes(staffRoleLower);
@@ -430,6 +450,73 @@ export default function SystemInfoDetails({
       </CobaltSection>
 
       <GoLiveReadinessCard venueId={staff?.venue_id} />
+
+      {(info?.venue?.id || staff?.venue_id) && (
+        <CobaltSection title="Operator Pre-Opening, Fleet &amp; Storage Maintenance">
+          <div className="flex flex-wrap items-center gap-2">
+            <SatinButton
+              variant={showGoLiveChecklist ? 'primary' : 'secondary'}
+              size="sm"
+              aria-expanded={showGoLiveChecklist}
+              data-testid="sysinfo-toggle-golive-checklist"
+              onClick={() => setShowGoLiveChecklist((prev) => !prev)}
+              className="min-h-[44px] px-3 text-xs font-semibold"
+            >
+              {showGoLiveChecklist ? 'Hide Go-Live Checklist' : 'Pre-Opening Go-Live Checklist'}
+            </SatinButton>
+            <SatinButton
+              variant={showHardwareWatchdog ? 'primary' : 'secondary'}
+              size="sm"
+              aria-expanded={showHardwareWatchdog}
+              data-testid="sysinfo-toggle-hardware-fleet"
+              onClick={() => setShowHardwareWatchdog((prev) => !prev)}
+              className="min-h-[44px] px-3 text-xs font-semibold"
+            >
+              {showHardwareWatchdog ? 'Hide Hardware Watchdog' : 'Floor Hardware Watchdog'}
+            </SatinButton>
+            {isManagerOrOwner && (
+              <>
+                <SatinButton
+                  variant={showPartnerWebhooks ? 'primary' : 'secondary'}
+                  size="sm"
+                  aria-expanded={showPartnerWebhooks}
+                  data-testid="sysinfo-toggle-outbound-webhooks"
+                  onClick={() => setShowPartnerWebhooks((prev) => !prev)}
+                  className="min-h-[44px] px-3 text-xs font-semibold"
+                >
+                  {showPartnerWebhooks ? 'Hide Partner Webhooks' : 'Outbound Partner Webhooks'}
+                </SatinButton>
+                <SatinButton
+                  variant={showOrphanMediaSweep ? 'primary' : 'secondary'}
+                  size="sm"
+                  aria-expanded={showOrphanMediaSweep}
+                  data-testid="sysinfo-toggle-orphan-media-sweep"
+                  onClick={() => setShowOrphanMediaSweep((prev) => !prev)}
+                  className="min-h-[44px] px-3 text-xs font-semibold"
+                >
+                  {showOrphanMediaSweep ? 'Hide Orphan Media Sweep' : 'Orphan Media Sweep'}
+                </SatinButton>
+              </>
+            )}
+          </div>
+        </CobaltSection>
+      )}
+
+      {showGoLiveChecklist && (info?.venue?.id || staff?.venue_id) && (
+        <GoLiveReadinessChecklist venueId={info?.venue?.id || staff?.venue_id} />
+      )}
+
+      {showHardwareWatchdog && (info?.venue?.id || staff?.venue_id) && (
+        <HardwareFleetWidget venueId={info?.venue?.id || staff?.venue_id} />
+      )}
+
+      {isManagerOrOwner && showPartnerWebhooks && (info?.venue?.id || staff?.venue_id) && (
+        <OutboundWebhooksPanel venueId={info?.venue?.id || staff?.venue_id} />
+      )}
+
+      {isManagerOrOwner && showOrphanMediaSweep && (info?.venue?.id || staff?.venue_id) && (
+        <OrphanMediaSweepPanel venueId={info?.venue?.id || staff?.venue_id} />
+      )}
 
       <SystemHealthOpsPanel venueId={staff?.venue_id} />
 

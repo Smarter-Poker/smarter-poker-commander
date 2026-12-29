@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Multi-Property Corporate Command Wallboard API (P3-25)
  * GET /api/commander/reports/corporate-wallboard
@@ -29,11 +30,13 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { evaluateTitle31DailyCash } from '../../../src/lib/commander/complianceGuard';
 import { evaluateMemberExclusionRecord } from '../../../src/lib/commander/selfExclusionGuard';
+import { readAllPages, readAllOffsetPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 const WALLBOARD_ROLES = ['owner', 'manager', 'admin'];
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const MAX_CORPORATE_PROPERTIES = 25;
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -173,90 +176,96 @@ export default async function handler(req, res) {
 
     const [
       venuesRes,
-      tablesRes,
-      tableSeatsRes,
-      sessionsRes,
-      waitlistRes,
-      cash24hRes,
-      closesRes,
-      duressRes,
-      exclusionsRes,
-      exclusionAuditRes,
-      blindShiftCountsRes,
+      tablesPages,
+      tableSeatsPages,
+      sessionsPages,
+      waitlistPages,
+      cash24hPages,
+      closesPages,
+      duressPages,
+      exclusionsPages,
+      exclusionAuditPages,
+      blindShiftCountsPages,
     ] = await Promise.all([
       sb
         .from('poker_venues')
         .select('id, name, city, state, timezone')
         .in('id', targetVenueIds)
         .limit(MAX_CORPORATE_PROPERTIES),
-      sb
-        .from('commander_tables')
-        .select('id, venue_id, status, max_seats, mode')
-        .in('venue_id', targetVenueIds)
-        .limit(1000),
-      sb
-        .from('commander_table_seats')
-        .select('venue_id, table_number, seat_number, status')
-        .in('venue_id', targetVenueIds)
-        .eq('status', 'occupied')
-        .limit(1000),
-      sb
-        .from('commander_table_sessions')
-        .select('id, venue_id, status')
-        .in('venue_id', targetVenueIds)
-        .in('status', ['active', 'paused', 'meal_break'])
-        .limit(1000),
-      sb
-        .from('commander_waitlist')
-        .select('id, venue_id, status')
-        .in('venue_id', targetVenueIds)
-        .in('status', ['waiting', 'called'])
-        .limit(1000),
-      sb
-        .from('commander_cash_transactions')
-        .select('id, venue_id, player_name, type, amount, payment_method, notes, voided_at, created_at')
-        .in('venue_id', targetVenueIds)
-        .is('voided_at', null)
-        .gte('created_at', since24hIso)
-        .limit(1000),
-      sb
-        .from('commander_day_closes')
-        .select('id, venue_id, close_date, totals, created_at')
-        .in('venue_id', targetVenueIds)
-        .gte('close_date', since7dDateKey)
-        .order('close_date', { ascending: false })
-        .limit(200),
-      sb
-        .from('commander_duress_alerts')
-        .select('id, venue_id, acknowledged_at, created_at, surface')
-        .in('venue_id', targetVenueIds)
-        .is('acknowledged_at', null)
-        .limit(200),
-      sb
-        .from('commander_self_exclusions')
-        .select('id, venue_id, exclusion_type, exclusion_status, scope, expires_at, lifted_at, created_at')
-        .in('venue_id', targetVenueIds)
-        .is('lifted_at', null)
-        .limit(500),
-      sb
-        .from('commander_audit_logs')
-        .select('id, venue_id, action, created_at')
-        .in('venue_id', targetVenueIds)
-        .gte('created_at', since24hIso)
-        .ilike('action', '%exclusion%')
-        .limit(500),
-      Promise.resolve()
-        .then(() => {
-          const q = sb
-            .from('commander_shift_blind_counts')
-            .select('id, venue_id, variance_cents, status, created_at');
-          if (!q || typeof q.in !== 'function') return { data: [], error: null };
-          return q
-            .in('venue_id', targetVenueIds)
-            .gte('created_at', since24hIso)
-            .limit(500);
-        })
-        .catch(() => ({ data: [], error: null })),
+      readAllPages(() =>
+        sb
+          .from('commander_tables')
+          .select('id, venue_id, status, max_seats, mode')
+          .in('venue_id', targetVenueIds)
+      ),
+      readAllOffsetPages(() =>
+        sb
+          .from('commander_table_seats')
+          .select('venue_id, table_number, seat_number, status')
+          .in('venue_id', targetVenueIds)
+          .eq('status', 'occupied'),
+        { orderColumns: [['venue_id', true], ['table_number', true], ['seat_number', true]] }
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_table_sessions')
+          .select('id, venue_id, status')
+          .in('venue_id', targetVenueIds)
+          .in('status', ['active', 'paused', 'meal_break'])
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_waitlist')
+          .select('id, venue_id, status')
+          .in('venue_id', targetVenueIds)
+          .in('status', ['waiting', 'called'])
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_cash_transactions')
+          .select('id, venue_id, player_name, type, amount, payment_method, notes, voided_at, created_at')
+          .in('venue_id', targetVenueIds)
+          .is('voided_at', null)
+          .gte('created_at', since24hIso)
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_day_closes')
+          .select('id, venue_id, close_date, totals, created_at')
+          .in('venue_id', targetVenueIds)
+          .gte('close_date', since7dDateKey)
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_duress_alerts')
+          .select('id, venue_id, acknowledged_at, created_at, surface')
+          .in('venue_id', targetVenueIds)
+          .is('acknowledged_at', null)
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_self_exclusions')
+          .select('id, venue_id, exclusion_type, exclusion_status, scope, expires_at, lifted_at, created_at')
+          .in('venue_id', targetVenueIds)
+          .is('lifted_at', null)
+      ),
+      readAllPages(() =>
+        sb
+          .from('commander_audit_logs')
+          .select('id, venue_id, action, created_at')
+          .in('venue_id', targetVenueIds)
+          .gte('created_at', since24hIso)
+          .ilike('action', '%exclusion%')
+      ),
+      readAllPages(() => {
+        const q = sb
+          .from('commander_shift_blind_counts')
+          .select('id, venue_id, variance_cents, status, created_at');
+        if (!q || typeof q.in !== 'function') return null;
+        return q
+          .in('venue_id', targetVenueIds)
+          .gte('created_at', since24hIso);
+      }).catch(() => ({ rows: [], truncated: false, pages: 0 })),
     ]);
 
     if (venuesRes.error) throw venuesRes.error;
@@ -275,16 +284,17 @@ export default async function handler(req, res) {
       return map;
     };
 
-    const tablesByVenue = groupByVenue(tablesRes?.data);
-    const tableSeatsByVenue = groupByVenue(tableSeatsRes?.data);
-    const sessionsByVenue = groupByVenue(sessionsRes?.data);
-    const waitlistByVenue = groupByVenue(waitlistRes?.data);
-    const cashByVenue = groupByVenue(cash24hRes?.data);
-    const closesByVenue = groupByVenue(closesRes?.data);
-    const duressByVenue = groupByVenue(duressRes?.data);
-    const exclusionsByVenue = groupByVenue(exclusionsRes?.data);
-    const exclusionAuditByVenue = groupByVenue(exclusionAuditRes?.data);
-    const blindShiftCountsByVenue = groupByVenue(blindShiftCountsRes?.data);
+    const sortedCloses = sortRows([...(closesPages?.rows || [])], [['close_date', 'desc']]);
+    const tablesByVenue = groupByVenue(tablesPages?.rows);
+    const tableSeatsByVenue = groupByVenue(tableSeatsPages?.rows);
+    const sessionsByVenue = groupByVenue(sessionsPages?.rows);
+    const waitlistByVenue = groupByVenue(waitlistPages?.rows);
+    const cashByVenue = groupByVenue(cash24hPages?.rows);
+    const closesByVenue = groupByVenue(sortedCloses);
+    const duressByVenue = groupByVenue(duressPages?.rows);
+    const exclusionsByVenue = groupByVenue(exclusionsPages?.rows);
+    const exclusionAuditByVenue = groupByVenue(exclusionAuditPages?.rows);
+    const blindShiftCountsByVenue = groupByVenue(blindShiftCountsPages?.rows);
 
     const primaryStaffVenueId = toPosInt(staff.venue_id);
 

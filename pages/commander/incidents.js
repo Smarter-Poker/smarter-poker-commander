@@ -20,6 +20,7 @@ import { SatinButton, SatinChip, SatinDialog } from '../../src/components/comman
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useDebounce from '../../src/hooks/useDebounce';
 import useClientNow from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { hasRole, INCIDENT_ROLES } from '../../src/lib/commander/roleGuard';
@@ -1093,7 +1094,7 @@ const INCIDENT_STEPS = [
 
 export default function IncidentsPage() {
   const router = useRouter();
-  const [now] = useClientNow({ intervalMs: 30000 });
+  const [now, setNow] = useClientNow();
 
   useEffect(() => { busEmit.sessionStart('commander-incidents'); }, []);
   const [staff, setStaff] = useState(null);
@@ -1224,9 +1225,9 @@ export default function IncidentsPage() {
     return undefined;
   }, [router]);
 
-  const fetchIncidents = useCallback(async (signal) => {
+  const fetchIncidents = useCallback(async (signal, silent = false) => {
     if (!venueId) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const opts = signal instanceof AbortSignal ? { signal } : {};
       const [incRes, tblRes, settingsRes] = await Promise.all([
@@ -1273,7 +1274,9 @@ export default function IncidentsPage() {
   }, [venueId, fetchIncidents]);
 
   // Commander Data Bus - wrap callback to avoid passing entity string as AbortSignal
-  useCommanderSync(venueId || '', () => fetchIncidents(), { entities: ['incidents'] });
+  useCommanderSync(venueId || '', () => fetchIncidents(undefined, true), { entities: ['incidents'] });
+  useVisibilityPolling(() => { fetchIncidents(undefined, true); }, 30000, { enabled: Boolean(venueId) });
+  useVisibilityPolling(() => setNow(new Date()), 30000);
 
   async function handleCreateIncident(payload) {
     const { suspend_member_card, ...incidentPayload } = payload || {};

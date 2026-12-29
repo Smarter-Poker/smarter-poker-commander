@@ -113,6 +113,10 @@ const AnnouncerClockSettingsPanel = dynamic(
   () => import('../../src/components/commander/settings/AnnouncerClockSettingsPanel'),
   { ssr: false }
 );
+const OutboundWebhooksPanel = dynamic(
+  () => import('../../src/components/commander/system/OutboundWebhooksPanel'),
+  { ssr: false }
+);
 const PartnerWebhooksPanel = dynamic(
   () => import('../../src/components/commander/settings/PartnerWebhooksPanel'),
   { ssr: false }
@@ -485,6 +489,7 @@ export default function CommanderSettingsPage() {
   const [isDirty, setIsDirty] = useState(false);
   const [remoteUpdatePending, setRemoteUpdatePending] = useState(false);
   const [showFloorReadiness, setShowFloorReadiness] = useState(false);
+  const [showOutboundWebhooks, setShowOutboundWebhooks] = useState(false);
 
   // Test SMS state
   const [testSmsPhone, setTestSmsPhone] = useState('');
@@ -1811,6 +1816,27 @@ export default function CommanderSettingsPage() {
   <RetainedSettingsPanel active={currentTab.id === 'alerts'}>
     <SettingsSecondarySections section="alerts" active={currentTab.id === 'alerts'} {...secondarySectionProps} />
   </RetainedSettingsPanel>
+  {currentTab.id === 'alerts' && canManageSettings && venueId && (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#0A1829] border border-[#445E77] p-4">
+        <div>
+          <h3 className="text-sm font-semibold text-white">Partner Webhooks &amp; Event Subscriptions</h3>
+          <p className="text-xs text-[#BDD0E2]">Configure Outbound HTTPS Webhooks And Replay Failed Deliveries</p>
+        </div>
+        <SatinButton
+          variant={showOutboundWebhooks ? 'primary' : 'secondary'}
+          size="sm"
+          aria-expanded={showOutboundWebhooks}
+          data-testid="settings-toggle-outbound-webhooks"
+          onClick={() => setShowOutboundWebhooks((prev) => !prev)}
+          className="min-h-[44px] px-3.5 text-xs font-semibold"
+        >
+          {showOutboundWebhooks ? 'Hide Partner Webhooks' : 'Manage Partner Webhooks'}
+        </SatinButton>
+      </div>
+      {showOutboundWebhooks && <OutboundWebhooksPanel venueId={venueId} />}
+    </div>
+  )}
 </div>
 <div role="tabpanel" id="settings-panel-floor" aria-labelledby="settings-tab-floor" hidden={currentTab.id !== 'floor'} className="space-y-5">
   <RetainedSettingsPanel active={currentTab.id === 'floor'}>

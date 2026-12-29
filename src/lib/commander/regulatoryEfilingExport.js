@@ -261,7 +261,7 @@ function finalizeFireRecord(buf, recordType, recordSequenceNumber) {
 /**
  * Build exact 750-character fixed-width IRS FIRE Publication 1220 W-2G file (`T`, `A`, `B`, `C`, `F`).
  */
-export function buildIrsFirePub1220W2gFile({ venue = {}, taxYear, records = [], transmitter = {} } = {}) {
+export function buildIrsFirePub1220W2gFile({ venue = {}, taxYear = null, records = [], transmitter = {} } = {}) {
   const year = Number(taxYear);
   if (!Number.isInteger(year) || year < 2020 || year > 2100) {
     throw new Error('Valid 4-Digit Tax Year (2020-2100) Is Required For IRS FIRE Pub. 1220 Export');

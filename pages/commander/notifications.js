@@ -57,6 +57,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { toDateTimeLocalValue } from '../../src/lib/commander/businessDate';
 import useClientNow, { formatClientDateTime } from '../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import useDebounce from '../../src/hooks/useDebounce';
 import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 import { announcementCountLabel } from '../../src/lib/commander/announcementForm';
@@ -148,7 +149,7 @@ function extractApiError(json, fallback) {
 
 export default function NotificationCenter() {
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
-  const [nowMs] = useClientNow({ asNumber: true, intervalMs: 30000 });
+  const [nowMs, setNowMs] = useClientNow({ asNumber: true });
   const router = useRouter();
 
   useEffect(() => { busEmit.sessionStart('commander-notifications'); }, []);
@@ -377,6 +378,8 @@ export default function NotificationCenter() {
   }, [activeTab, fetchNotifications, fetchAnnouncements]);
 
   useCommanderSync(venueId || '', handleSyncRefresh, { entities: ['notifications', 'announcements'] });
+  useVisibilityPolling(handleSyncRefresh, 30000, { enabled: Boolean(venueId) });
+  useVisibilityPolling(() => setNowMs(Date.now()), 30000);
 
   const markAsRead = async (id) => {
     try {

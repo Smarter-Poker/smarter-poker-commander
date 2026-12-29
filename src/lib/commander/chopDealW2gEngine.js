@@ -37,7 +37,7 @@ export function fromUsdCents(cents) {
 export function verifyChopPoolConservation({
   payoutVector = [],
   leftToPlayAmount = 0,
-  distributablePool,
+  distributablePool = undefined,
 } = {}) {
   if (!Array.isArray(payoutVector) || payoutVector.length < 2) {
     return {

@@ -31,8 +31,8 @@ const KIND_TO_PRIORITY = {
 export async function maybeTriggerAutomatedTvTakeover(
   supabase,
   {
-    venueId,
-    flagKey,
+    venueId = null,
+    flagKey = '',
     kind = 'announcement',
     headline = '',
     subtext = '',

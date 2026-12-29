@@ -59,7 +59,10 @@ export function encodeSafeCsvRows(rows, options = {}) {
   return body ? `${prefix}${body}${lineEnding}` : prefix;
 }
 
+export const csvSafeCell = csvEscape;
+
 export default {
   csvEscape,
+  csvSafeCell,
   encodeSafeCsvRows,
 };

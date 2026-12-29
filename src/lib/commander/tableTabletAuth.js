@@ -364,7 +364,7 @@ export async function hydrateTableHouseRules(
  * Never throws or blocks the HTTP response when Realtime is unreachable or env is unset.
  */
 export function broadcastTableSync({
-  venueId,
+  venueId = null,
   tournamentId = null,
   tableNumber = null,
   table_number = null,

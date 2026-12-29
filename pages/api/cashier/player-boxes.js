@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Player Safety Boxes / Front-Money Chip Vault API
  * GET  /api/commander/cashier/player-boxes?venue_id=...
