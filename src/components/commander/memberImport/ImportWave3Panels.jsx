@@ -8,7 +8,7 @@
  *
  * No emoji, no em-dashes, Title Case UI text.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   GitMerge,
   FileDiff,
@@ -33,7 +33,19 @@ export function MultiFileJoinPanel({
   const [secondaryKeyCol, setSecondaryKeyCol] = useState(0);
   const [keyType, setKeyType] = useState('member_number');
 
+  useEffect(() => {
+    setPrimaryKeyCol(0);
+  }, [primaryHeaders?.length]);
+
+  useEffect(() => {
+    setSecondaryKeyCol(0);
+  }, [secondaryTable]);
+
   if (!Array.isArray(primaryHeaders) || primaryHeaders.length === 0) return null;
+
+  const safePrimaryKeyCol = primaryKeyCol >= 0 && primaryKeyCol < primaryHeaders.length ? primaryKeyCol : 0;
+  const secondaryHeaderLen = Array.isArray(secondaryTable?.headers) ? secondaryTable.headers.length : 0;
+  const safeSecondaryKeyCol = secondaryKeyCol >= 0 && secondaryKeyCol < secondaryHeaderLen ? secondaryKeyCol : 0;
 
   return (
     <div data-testid="multi-file-join-panel" className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-3">
@@ -83,7 +95,7 @@ export function MultiFileJoinPanel({
             <label className="text-xs text-[#BDD0E2] space-y-1">
               <span>Primary Roster Key Column</span>
               <select
-                value={primaryKeyCol}
+                value={safePrimaryKeyCol}
                 onChange={(e) => setPrimaryKeyCol(Number(e.target.value))}
                 data-testid="join-primary-col"
                 className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-2 text-xs text-white"
@@ -96,7 +108,7 @@ export function MultiFileJoinPanel({
             <label className="text-xs text-[#BDD0E2] space-y-1">
               <span>Second File Key Column</span>
               <select
-                value={secondaryKeyCol}
+                value={safeSecondaryKeyCol}
                 onChange={(e) => setSecondaryKeyCol(Number(e.target.value))}
                 data-testid="join-secondary-col"
                 className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-2 text-xs text-white"
@@ -124,7 +136,7 @@ export function MultiFileJoinPanel({
             variant="primary"
             type="button"
             data-testid="apply-multi-file-join-btn"
-            onClick={() => onApplyJoin({ primaryKeyCol, secondaryKeyCol, keyType })}
+            onClick={() => onApplyJoin({ primaryKeyCol: safePrimaryKeyCol, secondaryKeyCol: safeSecondaryKeyCol, keyType })}
             className="min-h-[44px] px-4 text-xs font-semibold"
           >
             Merge Second File Into Roster

@@ -54,6 +54,7 @@ export default function ImportLaunchpad({
     finished: false,
   });
   const pauseRef = useRef(false);
+  const activeQueueRef = useRef({ list: [], nextIndex: 0 });
   const [cacheMsg, setCacheMsg] = useState('');
 
   useEffect(() => {
@@ -82,11 +83,13 @@ export default function ImportLaunchpad({
 
   const runInviteQueue = async (queueList, startIndex = 0, prior = { done: 0, linked: 0, sent: 0, failed: 0, failedMembers: [] }) => {
     pauseRef.current = false;
+    activeQueueRef.current = { list: queueList, nextIndex: startIndex };
     let { done, linked, sent, failed, failedMembers } = prior;
     failedMembers = [...failedMembers];
     setInviteState({ running: true, paused: false, done, linked, sent, failed, failedMembers, finished: false });
     for (let i = startIndex; i < queueList.length; i += INVITE_BATCH_SIZE) {
       if (pauseRef.current) {
+        activeQueueRef.current = { list: queueList, nextIndex: i };
         setInviteState({ running: false, paused: true, done, linked, sent, failed, failedMembers, finished: false });
         return;
       }
@@ -116,6 +119,7 @@ export default function ImportLaunchpad({
           failedMembers.push(r.member);
         }
       }
+      activeQueueRef.current = { list: queueList, nextIndex: Math.min(queueList.length, i + INVITE_BATCH_SIZE) };
       setInviteState({ running: true, paused: false, done, linked, sent, failed, failedMembers, finished: false });
     }
     setInviteState({ running: false, paused: false, done, linked, sent, failed, failedMembers, finished: true });
@@ -127,8 +131,9 @@ export default function ImportLaunchpad({
   };
 
   const resumeInvites = () => {
-    const list = invitable.slice(0, INVITE_CAP);
-    runInviteQueue(list, inviteState.done, inviteState);
+    const { list, nextIndex } = activeQueueRef.current;
+    if (!Array.isArray(list) || nextIndex >= list.length) return;
+    runInviteQueue(list, nextIndex, inviteState);
   };
 
   const retryFailedInvites = () => {
@@ -159,9 +164,11 @@ export default function ImportLaunchpad({
           className="w-full min-h-[44px] py-2.5 text-sm font-semibold inline-flex items-center justify-center gap-2"
         >
           <Printer className="w-4 h-4" />
-          {printedThrough >= printable.length
-            ? `All ${printable.length} Cards Sent To The Printer`
-            : `Print Member Cards ${printedThrough + 1} To ${Math.min(printedThrough + PRINT_BATCH, printable.length)} Of ${printable.length}`}
+          {printable.length === 0
+            ? 'No Printable Member Cards'
+            : (printedThrough >= printable.length
+              ? `All ${printable.length} Cards Sent To The Printer`
+              : `Print Member Cards ${printedThrough + 1} To ${Math.min(printedThrough + PRINT_BATCH, printable.length)} Of ${printable.length}`)}
         </SatinButton>
         {printMsg && <p className="text-[11px] text-[#BDD0E2]" role="status">{printMsg}</p>}
       </div>
@@ -172,7 +179,10 @@ export default function ImportLaunchpad({
           type="button"
           disabled={printable.length === 0}
           data-testid="launchpad-print-qr-sheet-btn"
-          onClick={() => openQrBadgeSheetWindow(printable.slice(0, 200), venueName)}
+          onClick={() => {
+            const win = openQrBadgeSheetWindow(printable.slice(0, 200), venueName);
+            if (!win) setPrintMsg('Pop-Up Blocked. Allow Pop-Ups For This Site To Print.');
+          }}
           className="min-h-[44px] py-2.5 text-xs font-semibold inline-flex items-center justify-center gap-2"
         >
           <QrCode className="w-4 h-4" /> Print QR Welcome Badge Sheet
@@ -182,7 +192,10 @@ export default function ImportLaunchpad({
             variant="secondary"
             type="button"
             data-testid="launchpad-print-certificate-btn"
-            onClick={() => openOpeningBalanceCertificateWindow(certificateData)}
+            onClick={() => {
+              const win = openOpeningBalanceCertificateWindow(certificateData);
+              if (!win) setPrintMsg('Pop-Up Blocked. Allow Pop-Ups For This Site To Print.');
+            }}
             className="min-h-[44px] py-2.5 text-xs font-semibold inline-flex items-center justify-center gap-2"
           >
             <FileCheck2 className="w-4 h-4" /> Print Opening Balance Certificate
@@ -223,7 +236,7 @@ export default function ImportLaunchpad({
                 onClick={resumeInvites}
                 className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
               >
-                <Play className="w-4 h-4" /> Resume ({inviteTotal - inviteState.done} Left)
+                <Play className="w-4 h-4" /> Resume ({Math.max(0, (activeQueueRef.current.list.length || inviteTotal) - activeQueueRef.current.nextIndex)} Left)
               </SatinButton>
             )}
             {inviteState.finished && inviteState.failedMembers.length > 0 && (

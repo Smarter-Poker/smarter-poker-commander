@@ -195,19 +195,22 @@ export default async function handler(req, res) {
       }
 
       try {
-        await logAudit(sb, {
-          venue_id: venueId,
-          staff_id: actorId,
-          staff_name: actorName,
+        await logAudit({
+          venueId,
+          staffId: actorId,
+          actorType: 'staff',
           action: 'member_import_job_staged',
-          category: normalizeAuditCategory('members'),
-          details: {
+          actionCategory: normalizeAuditCategory('members'),
+          targetType: 'venue',
+          targetId: String(venueId),
+          metadata: {
             job_id: job.job_id,
             file_sha256: job.file_sha256,
             valid_rows: job.valid_rows,
             opening_comp_dollars: job.opening_comp_dollars,
             opening_time_minutes: job.opening_time_minutes,
           },
+          req,
         });
       } catch { /* non-fatal */ }
 
@@ -240,16 +243,19 @@ export default async function handler(req, res) {
       if (resolved.error) {
         return res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
       }
+      // FA-01: The approving caller is actorStaff; the original stager is terminalStaff/processedBy
+      // so distinct-person cross-device approval records the ACTUAL approver's identity & role.
       if (
         await refuseWithoutDualCustody(sb, res, {
           venueId,
           amount: target.opening_comp_dollars,
-          actorStaff: {
+          actorStaff: resolved.staff,
+          terminalStaff: {
             id: target.staged_by_id || resolved.staff.id,
             role: target.staged_by_role || resolved.staff.role,
             display_name: target.staged_by_name || resolved.staff.display_name,
           },
-          terminalStaff: staff,
+          processedBy: target.staged_by_id || null,
           req,
           what: 'Approving Staged Member Import',
           forceDualCustody: true,
@@ -258,7 +264,7 @@ export default async function handler(req, res) {
       ) {
         return;
       }
-      const approverRole = String(approvalOut.approver_role || actorRole || '').toLowerCase();
+      const approverRole = String(approvalOut.approver_role || resolved.staff?.role || actorRole || '').toLowerCase();
       if (ownerOnlyOpeningBalances && needsOpeningApproval && approverRole !== 'owner') {
         return res.status(403).json({
           success: false,
@@ -269,8 +275,8 @@ export default async function handler(req, res) {
       const updatedJob = {
         ...target,
         status: 'approved',
-        approved_by_id: approvalOut.approver_id ? String(approvalOut.approver_id) : actorId,
-        approved_by_name: cleanText(approvalOut.approver_name || actorName, 80),
+        approved_by_id: approvalOut.approver_id ? String(approvalOut.approver_id) : (resolved.staff?.id ? String(resolved.staff.id) : actorId),
+        approved_by_name: cleanText(approvalOut.approver_name || resolved.staff?.display_name || actorName, 80),
         approved_by_role: approverRole || 'owner',
         approved_at: new Date().toISOString(),
         rejection_reason: null,
@@ -289,27 +295,41 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Could Not Save Approval' });
       }
       try {
-        await logAudit(sb, {
-          venue_id: venueId,
-          staff_id: updatedJob.approved_by_id,
-          staff_name: updatedJob.approved_by_name,
+        await logAudit({
+          venueId,
+          staffId: updatedJob.approved_by_id,
+          actorType: 'staff',
           action: 'member_import_job_approved',
-          category: normalizeAuditCategory('members'),
-          details: {
+          actionCategory: normalizeAuditCategory('members'),
+          targetType: 'venue',
+          targetId: String(venueId),
+          metadata: {
             job_id: updatedJob.job_id,
             file_sha256: updatedJob.file_sha256,
             approver_role: updatedJob.approved_by_role,
           },
+          req,
         });
       } catch { /* non-fatal */ }
       return res.status(200).json({ success: true, data: { job: updatedJob, jobs: nextJobs } });
     }
 
     if (action === 'reject') {
+      if (target.status !== 'pending_approval') {
+        return res.status(409).json({ success: false, error: 'Only Pending Staged Import Jobs Can Be Rejected' });
+      }
+      const needsOpeningApproval = target.opening_comp_dollars > 0 || target.opening_time_minutes > 0;
+      if (ownerOnlyOpeningBalances && needsOpeningApproval && actorRole !== 'owner') {
+        return res.status(403).json({
+          success: false,
+          code: 'OWNER_APPROVAL_REQUIRED',
+          error: 'Only An Owner Can Reject Staged Opening Balances For This Club',
+        });
+      }
       const updatedJob = {
         ...target,
         status: 'rejected',
-        rejection_reason: cleanText(input.reason || 'Rejected By Owner', 200),
+        rejection_reason: cleanText(input.reason || (actorRole === 'owner' ? 'Rejected By Owner' : 'Rejected By Manager'), 200),
       };
       const nextJobs = jobs.slice();
       nextJobs[targetIdx] = updatedJob;
@@ -322,10 +342,30 @@ export default async function handler(req, res) {
       });
       if (written.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
       if (written.error) return res.status(500).json({ success: false, error: 'Could Not Reject Staged Job' });
+      try {
+        await logAudit({
+          venueId,
+          staffId: actorId,
+          actorType: 'staff',
+          action: 'member_import_job_rejected',
+          actionCategory: normalizeAuditCategory('members'),
+          targetType: 'venue',
+          targetId: String(venueId),
+          metadata: { job_id: updatedJob.job_id, reason: updatedJob.rejection_reason },
+          req,
+        });
+      } catch { /* non-fatal */ }
       return res.status(200).json({ success: true, data: { job: updatedJob, jobs: nextJobs } });
     }
 
-    // cancel
+    // cancel: owner can cancel any job; stager can cancel their own pending job
+    const isStager = Boolean(actorId && target.staged_by_id && String(target.staged_by_id) === String(actorId));
+    if (actorRole !== 'owner' && !(isStager && target.status === 'pending_approval')) {
+      return res.status(403).json({
+        success: false,
+        error: 'Only The Owner Or Original Stager Of A Pending Job Can Cancel It',
+      });
+    }
     const nextJobs = jobs.filter((j) => j.job_id !== jobId);
     const written = await patchDeskKeyIfUnchanged(sb, {
       venueId,
@@ -336,6 +376,19 @@ export default async function handler(req, res) {
     });
     if (written.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
     if (written.error) return res.status(500).json({ success: false, error: 'Could Not Cancel Staged Job' });
+    try {
+      await logAudit({
+        venueId,
+        staffId: actorId,
+        actorType: 'staff',
+        action: 'member_import_job_cancelled',
+        actionCategory: normalizeAuditCategory('members'),
+        targetType: 'venue',
+        targetId: String(venueId),
+        metadata: { job_id: jobId },
+        req,
+      });
+    } catch { /* non-fatal */ }
     return res.status(200).json({ success: true, data: { cancelled: jobId, jobs: nextJobs } });
   } catch (err) {
     try { reportApiError(err, req); } catch { /* ignore */ }
