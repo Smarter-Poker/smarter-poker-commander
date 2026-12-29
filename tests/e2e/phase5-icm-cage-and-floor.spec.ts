@@ -76,7 +76,7 @@ async function installPhase6Room(
     if (path === `/tournaments/${TOURNAMENT_ID}/entries`) {
       return { entries: activeEntries, total: activeEntries.length };
     }
-    if (path === `/tournaments/${TOURNAMENT_ID}/payouts`) {
+    if (path === `/tournaments/${TOURNAMENT_ID}/payout` || path === `/tournaments/${TOURNAMENT_ID}/payouts`) {
       return {
         tournament: tournamentPayload,
         payouts: payoutStructure,
