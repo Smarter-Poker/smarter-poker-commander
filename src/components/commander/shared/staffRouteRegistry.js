@@ -346,6 +346,18 @@ export const SATIN_DIALOG_IDS = {
   'security-second-factor': 'src/components/commander/security/SecondFactorDialog.jsx',
   'power-host-command-palette': 'src/components/commander/shared/CommanderPowerHost.jsx',
   'power-host-keyboard-shortcuts': 'src/components/commander/shared/CommanderPowerHost.jsx',
+  'page-help-tutorial': 'src/components/commander/shared/PageHelp.jsx',
+  'tables-seat-action-drawer': 'src/components/commander/tables/SeatActionDrawer.jsx',
+  'tables-rule-tags-drawer': 'src/components/commander/tables/TableRuleTagsDrawer.jsx',
+  'tablet-floor-tools-change': 'src/components/commander/tablet/TabletFloorToolsBar.jsx',
+  'tournaments-director-action-sheet': 'src/components/commander/tournaments/DirectorActionSheet.jsx',
+  'tournaments-pro-math-drawer': 'src/components/commander/tournaments/TournamentProMathDrawer.jsx',
+  'tournaments-readiness-dialog': 'src/components/commander/tournaments/TournamentReadiness.jsx',
+  'tournaments-schedule-dialog': 'src/components/commander/tournaments/TournamentScheduleDialog.jsx',
+  'waitlist-table-change-drawer': 'src/components/commander/waitlist/TableChangeDrawer.jsx',
+  'waitlist-fairness-drawer': 'src/components/commander/waitlist/WaitlistFairnessDrawer.jsx',
+  'waitlist-history-drawer': 'src/components/commander/waitlist/WaitlistHistoryDrawer.jsx',
+  'waitlist-seat-picker': 'src/components/commander/waitlist/WaitlistSeatPicker.jsx',
 };
 
 /**
@@ -353,17 +365,4 @@ export const SATIN_DIALOG_IDS = {
  * entry per file with the number of dialog roots in it. This list may only
  * shrink: migrate a file to SatinDialog, then lower or delete its entry.
  */
-export const LEGACY_POPUPS = [
-  { id: 'shared-page-help', file: 'src/components/commander/shared/PageHelp.jsx', count: 2 },
-  { id: 'tables-seat-action-drawer', file: 'src/components/commander/tables/SeatActionDrawer.jsx', count: 1 },
-  { id: 'tables-table-rule-tags-drawer', file: 'src/components/commander/tables/TableRuleTagsDrawer.jsx', count: 1 },
-  { id: 'tablet-tablet-floor-tools-bar', file: 'src/components/commander/tablet/TabletFloorToolsBar.jsx', count: 1 },
-  { id: 'tournaments-director-action-sheet', file: 'src/components/commander/tournaments/DirectorActionSheet.jsx', count: 1 },
-  { id: 'tournaments-tournament-pro-math-drawer', file: 'src/components/commander/tournaments/TournamentProMathDrawer.jsx', count: 1 },
-  { id: 'tournaments-tournament-readiness', file: 'src/components/commander/tournaments/TournamentReadiness.jsx', count: 1 },
-  { id: 'tournaments-tournament-schedule-dialog', file: 'src/components/commander/tournaments/TournamentScheduleDialog.jsx', count: 1 },
-  { id: 'waitlist-table-change-drawer', file: 'src/components/commander/waitlist/TableChangeDrawer.jsx', count: 1 },
-  { id: 'waitlist-waitlist-fairness-drawer', file: 'src/components/commander/waitlist/WaitlistFairnessDrawer.jsx', count: 1 },
-  { id: 'waitlist-waitlist-history-drawer', file: 'src/components/commander/waitlist/WaitlistHistoryDrawer.jsx', count: 1 },
-  { id: 'waitlist-waitlist-seat-picker', file: 'src/components/commander/waitlist/WaitlistSeatPicker.jsx', count: 1 },
-];
+export const LEGACY_POPUPS = [];

@@ -10,6 +10,7 @@ import { titleCase } from '../../../lib/commander/formatters';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
+import { SatinDialog } from '../shared/Satin';
 
 function parseTransferOrigin(notes) {
   if (!notes || typeof notes !== 'string') return { origin: null, cleanNote: '' };
@@ -139,23 +140,17 @@ export default function TableChangeDrawer({
   const text = custom.textColor || '#F2F7FF';
 
   return (
-    <div
+    <SatinDialog
+      id="waitlist-table-change-drawer"
+      open
+      onDismiss={onClose}
+      label="Table Change Queue"
+      className="!z-[55] !justify-end !items-stretch !p-0"
+      sheetClassName="!w-full !max-w-[460px] !h-full !max-h-full !rounded-none !p-0 flex flex-col overflow-y-auto"
       style={{
-        position: 'fixed', inset: 0, zIndex: 55, background: 'rgba(4,13,24,0.8)',
-        display: 'flex', justifyContent: 'flex-end'
+        borderLeft: `2px solid ${border}`,
       }}
-      onClick={onClose}
     >
-      <div
-        role="dialog"
-        aria-label="Table Change Queue"
-        style={{
-          width: '100%', maxWidth: '460px', height: '100%', background: '#0A1829',
-          borderLeft: `2px solid ${border}`, display: 'flex', flexDirection: 'column',
-          overflowY: 'auto'
-        }}
-        onClick={e => e.stopPropagation()}
-      >
         {/* Header */}
         <div style={{
           padding: '16px 20px', borderBottom: `1px solid ${border}`,
@@ -464,7 +459,6 @@ export default function TableChangeDrawer({
             );
           })}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
