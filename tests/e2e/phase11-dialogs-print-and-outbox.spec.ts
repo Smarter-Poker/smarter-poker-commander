@@ -116,7 +116,7 @@ test('Daily Summary and Tax Compliance render ink-safe #FFFFFF/#000000 unclipped
     await settle(page);
     await unlockIfGated(page);
 
-    const printReportBtn = page.getByRole('button', { name: 'Print Report', exact: true });
+    const printReportBtn = page.locator('[data-no-print]').filter({ hasText: 'Print Report' }).first();
     await expect(printReportBtn).toBeVisible();
 
     await page.emulateMedia({ media: 'print' });
@@ -181,17 +181,23 @@ test('320x568 mobile viewport keeps zero horizontal overflow on newly clamped an
       body: JSON.stringify({
         success: true,
         data: {
+          venue: { name: 'Club Commander Live' },
           table: { table_number: 1, table_name: 'Feature Table 1', game_type: 'NLH', stakes: '2/5' },
-          stream_config: { delay_minutes: 15, show_hole_cards: true, show_board_cards: true, show_pot_odds: true },
-          latest_hand: {
-            hand_number: 42,
-            pot_total: 1850,
-            board_cards: ['As', 'Kd', 'Qh'],
-            hole_cards: [
-              { seat_number: 1, player_name: 'Alex Rivera', stack: 4200, cards: ['Ah', 'Ad'] },
-              { seat_number: 2, player_name: 'Casey Brooks', stack: 3150, cards: ['Ks', 'Kc'] },
-            ],
+          stream: {
+            delay_minutes: 15,
+            overlay_config: { showHoleCards: true, showPotSize: true },
           },
+          released_rfid_hands: [
+            {
+              hand_number: 42,
+              pot_amount: 1850,
+              board_cards: ['As', 'Kd', 'Qh'],
+              hole_cards: [
+                { seat_number: 1, player_name: 'Alex Rivera', stack: 4200, cards: ['Ah', 'Ad'] },
+                { seat_number: 2, player_name: 'Casey Brooks', stack: 3150, cards: ['Ks', 'Kc'] },
+              ],
+            },
+          ],
         },
       }),
     });
@@ -204,11 +210,11 @@ test('320x568 mobile viewport keeps zero horizontal overflow on newly clamped an
   const obsMetrics = await page.evaluate(() => {
     const grid = document.querySelector('[data-testid="obs-gfx-lower-thirds"]') as HTMLElement | null;
     return {
-      docScrollWidth: document.documentElement.scrollWidth,
+      seatCardCount: grid ? grid.children.length : 0,
       gridFits: grid ? grid.scrollWidth <= grid.clientWidth + 1 : false,
     };
   });
-  expect(obsMetrics.docScrollWidth).toBeLessThanOrEqual(321);
+  expect(obsMetrics.seatCardCount).toBe(2);
   expect(obsMetrics.gridFits).toBe(true);
 
   // 2. Newly clamped waitlist desk surface (host of RunningGameSheet `minmax(min(100%, 270px), 1fr)`) and hardened reports

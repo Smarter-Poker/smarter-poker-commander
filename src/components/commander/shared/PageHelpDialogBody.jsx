@@ -1,11 +1,21 @@
+import { useEffect, useRef } from 'react';
 import { SatinButton } from './Satin';
 
 /** Loaded only while help is open; the parent retains the dialog lifecycle.
  *  Its keys are satin primitives, so the raised edge and lower shadow do not
  *  depend on a page sweep reaching the help sheet's portal. */
 export default function PageHelpDialogBody({ titleId, step, index, tour, last, close, setIndex, labels, caption }) {
+  const rootRef = useRef(null);
+  useEffect(() => {
+    const dialogEl = rootRef.current?.closest?.('[role=dialog], [data-satin-dialog]');
+    if (dialogEl && typeof document !== 'undefined' && !dialogEl.contains(document.activeElement)) {
+      const firstBtn = dialogEl.querySelector('button:not([disabled])');
+      (firstBtn || dialogEl).focus?.({ preventScroll: true });
+    }
+  }, []);
+
   return (
-    <>
+    <div ref={rootRef}>
       <div className="flex items-center justify-between gap-3">
         <span className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#F2F7FF]">
           {caption}
@@ -72,6 +82,6 @@ export default function PageHelpDialogBody({ titleId, step, index, tour, last, c
           </SatinButton>
         )}
       </div>
-    </>
+    </div>
   );
 }
