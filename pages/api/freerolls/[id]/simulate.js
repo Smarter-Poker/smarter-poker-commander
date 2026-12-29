@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Safe Dry-Run Freeroll Event-Day Simulator API
  * POST /api/commander/freerolls/[id]/simulate
@@ -16,6 +17,9 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { QUALIFICATION_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
 import { simulateFreerollEventDay } from '../../../../src/lib/commander/freerollPhase5Engine';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -47,9 +51,10 @@ export default async function handler(req, res) {
     const guard = await guardStaff(req, res);
     if (!guard) return;
 
-    const freerollId = req.query.id;
-    if (!freerollId) {
-      return sendError(res, 400, 'MISSING_ID', 'Freeroll ID Required');
+    const rawFreerollId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+    const freerollId = typeof rawFreerollId === 'string' ? rawFreerollId.trim() : '';
+    if (!freerollId || !UUID_RE.test(freerollId)) {
+      return sendError(res, 400, 'INVALID_ID', 'Valid Freeroll UUID Required');
     }
 
     const supabase = getSupabase();
@@ -83,6 +88,7 @@ export default async function handler(req, res) {
     const rawOverrides =
       body.overrides && typeof body.overrides === 'object' ? body.overrides : body;
 
+    /** @type {Record<string, number>} */
     const overrides = {};
     for (const key of [
       'qualification_threshold',

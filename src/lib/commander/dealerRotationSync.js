@@ -80,6 +80,7 @@ export function broadcastTvDealerRotation({ venueId, reason = 'dealer_rotation',
 /**
  * Tell the table tablets AND the wall TVs that the rotation changed.
  * tableNumber null means the whole room (a string push): every tablet refreshes.
+ * @param {{ venueId?: any, tableNumber?: any, reason?: string, eventType?: string, downMinutes?: any }} [opts]
  */
 export function broadcastDealerRotationSync({ venueId, tableNumber = null, reason = 'dealer_rotation', eventType = 'dealer_rotation', downMinutes = null } = {}) {
   if (venueId === undefined || venueId === null || venueId === '') return Promise.resolve();

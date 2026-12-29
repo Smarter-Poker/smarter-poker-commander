@@ -12,6 +12,7 @@ import { resolveAdminScope, isVenueAllowedInScope } from '../../../../src/lib/co
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { logAudit } from '../../../../src/lib/commander/audit';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -95,6 +96,20 @@ export default async function handler(req, res) {
     if (error) {
       return res.status(500).json({ success: false, error: 'Failed To Revoke API Key' });
     }
+
+    await logAudit({
+      venueId: Number(keyRow.venue_id) || null,
+      staffId: staff?.id || null,
+      userId: scope.user?.id || staff?.user_id || null,
+      actorType: 'staff',
+      action: 'revoke_api_key',
+      actionCategory: 'admin',
+      targetType: 'commander_api_keys',
+      targetId: String(id),
+      changes: { is_active: { old: true, new: false } },
+      req,
+    });
+
     return res.status(200).json({ success: true });
   } catch (/** @type {any} */ err) {
     try {

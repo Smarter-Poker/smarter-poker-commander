@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Table Tablet Per-Seat Live Freeroll Qualification Meter API
  * GET /api/commander/freerolls/seat-progress?venue_id=&table_number=
@@ -23,7 +24,9 @@ import { normalizeFreerollSettings } from '../../../src/lib/commander/freerollTe
 import { computeProgressivePool } from '../../../src/lib/commander/freerollOperations';
 import { computeOffPeakOverlapMinutes } from '../../../src/lib/commander/freerollOffPeak';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -65,13 +68,12 @@ function round2(val) {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
-async function safeRows(buildQuery) {
+async function safePagedRows(buildQuery) {
   try {
-    const q = buildQuery();
-    if (!q || typeof q.then !== 'function') return [];
-    const res = await q.then((r) => r, () => ({ data: [], error: null }));
-    if (res?.error || !Array.isArray(res?.data)) return [];
-    return res.data;
+    const probe = buildQuery();
+    if (!probe || typeof probe.then !== 'function') return [];
+    const out = await readAllPages(() => buildQuery());
+    return Array.isArray(out?.rows) ? out.rows : [];
   } catch {
     return [];
   }
@@ -109,6 +111,7 @@ export function selectNextActiveFreeroll(freerolls = [], nowMs = Date.now()) {
 
 /**
  * Pure per-seat live freeroll qualification calculator.
+ * @param {Record<string, any>} [opts]
  */
 export function computeTableSeatFreerollProgress({
   freeroll,
@@ -122,7 +125,7 @@ export function computeTableSeatFreerollProgress({
   timeZone,
 } = {}) {
   if (!freeroll || !freeroll.id) return [];
-  const tableNum = parseInt(tableNumber, 10);
+  const tableNum = parseInt(String(tableNumber), 10);
   if (!Number.isInteger(tableNum) || tableNum < 1) return [];
 
   const settings = normalizeFreerollSettings(freeroll.settings);
@@ -391,42 +394,34 @@ export default async function handler(req, res) {
     }
 
     const [tableSeats, tableSessions, openPlayerSessions, qualifications] = await Promise.all([
-      safeRows(() => {
-        let q = supabase
+      safePagedRows(() =>
+        supabase
           .from('commander_table_seats')
           .select('*')
           .eq('venue_id', resolvedVenueId)
-          .eq('table_number', tableNum);
-        if (typeof q?.limit === 'function') q = q.limit(20);
-        return q;
-      }),
-      safeRows(() => {
-        let q = supabase
+          .eq('table_number', tableNum),
+      ),
+      safePagedRows(() =>
+        supabase
           .from('commander_table_sessions')
           .select('id, member_id, player_name, table_number, seat_number, status, started_at, paused_at, total_paused_minutes')
           .eq('venue_id', resolvedVenueId)
           .eq('table_number', tableNum)
-          .in('status', ['active', 'paused', 'meal_break']);
-        if (typeof q?.limit === 'function') q = q.limit(20);
-        return q;
-      }),
-      safeRows(() => {
-        let q = supabase
+          .in('status', ['active', 'paused', 'meal_break']),
+      ),
+      safePagedRows(() =>
+        supabase
           .from('commander_player_sessions')
           .select('*')
           .eq('venue_id', resolvedVenueId)
-          .is('check_out_at', null);
-        if (typeof q?.limit === 'function') q = q.limit(250);
-        return q;
-      }),
-      safeRows(() => {
-        let q = supabase
+          .is('check_out_at', null),
+      ),
+      safePagedRows(() =>
+        supabase
           .from('commander_freeroll_qualifications')
           .select('id, freeroll_id, player_id, player_name, hours_logged, points_earned, is_qualified, is_alternate, session_breakdown')
-          .eq('freeroll_id', activeFreeroll.id);
-        if (typeof q?.limit === 'function') q = q.limit(1000);
-        return q;
-      }),
+          .eq('freeroll_id', activeFreeroll.id),
+      ),
     ]);
 
     const memberIds = Array.from(
@@ -439,17 +434,16 @@ export default async function handler(req, res) {
         ].filter(Boolean)
       )
     );
+    /** @type {Record<string, string>} */
     const memberUserIdByMemberId = {};
     if (memberIds.length > 0) {
-      const memberRows = await safeRows(() => {
-        let q = supabase
+      const memberRows = await safePagedRows(() =>
+        supabase
           .from('commander_members')
           .select('id, user_id')
           .eq('venue_id', resolvedVenueId)
-          .in('id', memberIds);
-        if (typeof q?.limit === 'function') q = q.limit(50);
-        return q;
-      });
+          .in('id', memberIds),
+      );
       for (const m of memberRows) {
         if (m?.id && m?.user_id) {
           memberUserIdByMemberId[String(m.id)] = String(m.user_id);

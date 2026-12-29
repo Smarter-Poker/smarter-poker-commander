@@ -15,10 +15,14 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { logAudit } from '../../../src/lib/commander/audit';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 import {
   generateForm8027TokeReport,
   formatForm8027Csv,
 } from '../../../src/lib/commander/irsIrisGenerator';
+
+export { csvSafeCell };
 
 /** @type {any} */
 let _supabase = null;
@@ -136,6 +140,23 @@ export default async function handler(req, res) {
     });
 
     if (format === 'csv') {
+      await logAudit({
+        venueId,
+        staffId: staff.id || null,
+        userId: staff.user_id || staff.linked_user_id || null,
+        actorType: 'staff',
+        action: 'export_irs_form_8027_csv',
+        actionCategory: 'export',
+        targetType: 'commander_dealer_toke_settlements',
+        targetId: `${periodStart}..${periodEnd}`,
+        changes: {
+          format: 'csv',
+          period_start: periodStart,
+          period_end: periodEnd,
+          dealer_count: report.dealerCount,
+        },
+        req,
+      });
       const csv = formatForm8027Csv(report);
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="form-8027-gitca-${venueId}-${periodStart}-to-${periodEnd}.csv"`);

@@ -57,6 +57,7 @@ import {
 } from '../../../../src/lib/commander/freerollDelivery';
 import { buildWinnerSpotlightRecap } from '../../../../src/lib/commander/freerollPhase5Engine';
 import { isMissingTableError } from '../../../../src/lib/commander/dedicatedLedgerAdapter';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const W2G_WRITE_ROLES = ['owner', 'manager', 'admin', 'gm', 'cashier'];
@@ -99,24 +100,17 @@ async function safeAudit(actionName, params) {
 }
 
 async function loadAllQualificationsWithAttendance(supabase, freerollId) {
-  const rows = [];
-  const pageSize = 500;
   const cols = `${QUALIFICATION_COLUMNS},attendance:commander_freeroll_attendance(registered_at,checked_in_at)`;
-  for (let from = 0; ; from += pageSize) {
-    const { data: page, error } = await supabase
+  const { rows: list } = await readAllPages(() =>
+    supabase
       .from('commander_freeroll_qualifications')
       .select(cols)
-      .eq('freeroll_id', freerollId)
-      .range(from, from + pageSize - 1);
-    if (error) throw error;
-    const list = page || [];
-    for (const r of list) {
-      const att = Array.isArray(r.attendance) ? r.attendance[0] : r.attendance;
-      rows.push({ ...r, attendance: att || null });
-    }
-    if (list.length < pageSize) break;
-  }
-  return rows;
+      .eq('freeroll_id', freerollId),
+  );
+  return (list || []).map((r) => {
+    const att = Array.isArray(r.attendance) ? r.attendance[0] : r.attendance;
+    return { ...r, attendance: att || null };
+  });
 }
 
 async function recordPromoLedgerEntry(
@@ -201,9 +195,10 @@ export default async function handler(req, res) {
     const guard = await guardStaff(req, res);
     if (!guard) return;
 
-    const freerollId = req.query.id;
-    if (!freerollId) {
-      return sendError(res, 400, 'MISSING_ID', 'Freeroll ID Required');
+    const rawFreerollId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+    const freerollId = typeof rawFreerollId === 'string' ? rawFreerollId.trim() : '';
+    if (!freerollId || !UUID_RE.test(freerollId)) {
+      return sendError(res, 400, 'INVALID_ID', 'Valid Freeroll UUID Required');
     }
 
     const supabase = getSupabase();
@@ -2623,11 +2618,15 @@ async function handleGenerateWinnerRecap(req, res, supabase, freeroll, guard) {
       .select('id, name, social_hub_page_id')
       .eq('id', freeroll.venue_id)
       .maybeSingle(),
-    supabase
-      .from('commander_freeroll_qualifications')
-      .select('hours_logged, is_qualified, is_alternate')
-      .eq('freeroll_id', freeroll.id)
-      .limit(1000),
+    readAllPages(() =>
+      supabase
+        .from('commander_freeroll_qualifications')
+        .select('id, hours_logged, is_qualified, is_alternate')
+        .eq('freeroll_id', freeroll.id),
+    ).then(
+      (r) => ({ data: r.rows, error: null }),
+      (error) => ({ data: null, error }),
+    ),
     supabase
       .from('commander_freerolls')
       .select('id, name, scheduled_date, prize_pool')

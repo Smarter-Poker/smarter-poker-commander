@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Cage Down Slip Entry API (2026-12-22)
  * GET  /api/commander/cashier/cage-down?venue_id=X&serial=CD-...
@@ -26,8 +27,28 @@ import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
 import {
   cageDownStoredKeyPrefix, normalizeCageDownSerial, summarizeCageDownSlip,
 } from '../../../src/lib/commander/cashier/cageDownSlip';
+import * as commanderAudit from '../../../src/lib/commander/audit';
 import { handlePost, resolveVerifiedActor } from '../cashier';
 
+/** @param {Record<string, any>} payload */
+async function logAudit(payload) {
+  try {
+    if (typeof commanderAudit.logAudit === 'function') {
+      return await commanderAudit.logAudit(/** @type {any} */ (payload));
+    }
+  } catch { /* legacy unit test mock without logAudit */ }
+  try {
+    if (typeof commanderAudit.logAction === 'function') {
+      return await commanderAudit.logAction(
+        { action: payload.action, category: payload.actionCategory },
+        payload,
+      );
+    }
+  } catch { /* non-blocking */ }
+  return null;
+}
+
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -73,9 +94,28 @@ export default async function cageDown(req, res) {
     const staff = await guardStaff(req, res);
     if (!staff) return undefined;
     if (req.method === 'GET') return await handleGet(req, res, staff);
-    return await handlePost(req, res, staff, 'cage_down');
-  } catch (error) {
-    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[cashier/cage-down] report failed:', _loggingErr?.message || _loggingErr); }
+    const postResult = await handlePost(req, res, staff, 'cage_down');
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      await logAudit({
+        venueId: Number(req.body?.venue_id ?? staff.venue_id) || null,
+        staffId: staff.id || null,
+        userId: staff.user_id || staff.linked_user_id || null,
+        actorType: 'staff',
+        action: 'cage_down_slip_entry',
+        actionCategory: 'admin',
+        targetType: 'commander_cash_transactions',
+        targetId: String(req.body?.cage_down?.serial || ''),
+        changes: {
+          row: req.body?.cage_down?.row ?? null,
+          type: req.body?.type || null,
+          amount: req.body?.amount ?? null,
+        },
+        req,
+      });
+    }
+    return postResult;
+  } catch (/** @type {any} */ error) {
+    try { reportApiError(error, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[cashier/cage-down] report failed:', _loggingErr?.message || _loggingErr); }
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
     return undefined;
   }

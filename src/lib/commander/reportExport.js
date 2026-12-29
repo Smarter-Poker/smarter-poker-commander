@@ -9,17 +9,10 @@
  *  - openPrintReport: Clean, HTML-escaped print view without premature win.close()
  */
 
+import { csvSafeCell } from './csvSafe';
+
 export function escapeCsvCell(value) {
-  if (value === null || value === undefined) return '';
-  const raw = String(value);
-  let v = raw;
-  if (/^[\s]*[=+\-@]|^[\t\r]/.test(v)) {
-    v = `'${v}`;
-  }
-  if (v.includes(',') || v.includes('"') || v.includes('\n') || v.includes('\r') || v !== raw) {
-    return `"${v.replace(/"/g, '""')}"`;
-  }
-  return v;
+  return csvSafeCell(value);
 }
 
 export function buildCsvString({ headers = [], rows = [], sections = null } = {}) {

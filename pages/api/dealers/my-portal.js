@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Mobile Dealer Self-Service Portal & Certified Shift-Swap Marketplace API
  * Phase 3 Wave 2 - Item #3
@@ -27,9 +28,11 @@ import {
   normalizeCertificationList,
   summarizeDealerYtd4070Tips,
 } from '../../../src/lib/commander/dealerPortalQualification';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 export const DEALER_PORTAL_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'dealer'];
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -38,6 +41,14 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+/** @param {() => any} buildQuery */
+function pagedQuery(buildQuery) {
+  return readAllPages(buildQuery).then(
+    (r) => ({ data: r.rows, error: null }),
+    (error) => ({ data: null, error }),
+  );
 }
 
 async function loadVenueShiftSwaps(sb, venueId) {
@@ -93,14 +104,13 @@ async function resolveDealerProfileForStaff(sb, venueId, staff) {
   const linkedUserId = staff?.linked_user_id || staff?.user_id || null;
   const displayName = String(staff?.display_name || staff?.name || '').trim().toLowerCase();
 
-  const { data: dealers, error } = await sb
-    .from('commander_dealers')
-    .select('id, name, employee_id, user_id, current_status, certified_games, skill_level, is_active')
-    .eq('venue_id', venueId)
-    .eq('is_active', true)
-    .limit(500);
-
-  if (error) throw error;
+  const { rows: dealers } = await readAllPages(() =>
+    sb
+      .from('commander_dealers')
+      .select('id, name, employee_id, user_id, current_status, certified_games, skill_level, is_active')
+      .eq('venue_id', venueId)
+      .eq('is_active', true),
+  );
   const list = Array.isArray(dealers) ? dealers : [];
 
   const byUser = linkedUserId
@@ -155,30 +165,29 @@ export default async function handler(req, res) {
       const dealerCertifications = normalizeCertificationList(dealerProfile?.certified_games || []);
 
       const [shiftsRes, rotationsRes, tokesRes, swaps] = await Promise.all([
-        sb
-          .from('commander_staff_shifts')
-          .select('id, venue_id, staff_id, staff_name, staff_role, shift_date, start_time, end_time, notes')
-          .eq('venue_id', String(venueId))
-          .eq('staff_id', staff.id)
-          .gte('shift_date', todayKey)
-          .order('shift_date', { ascending: true })
-          .order('start_time', { ascending: true })
-          .limit(500),
+        pagedQuery(() =>
+          sb
+            .from('commander_staff_shifts')
+            .select('id, venue_id, staff_id, staff_name, staff_role, shift_date, start_time, end_time, notes')
+            .eq('venue_id', String(venueId))
+            .eq('staff_id', staff.id)
+            .gte('shift_date', todayKey),
+        ),
         dealerProfile?.id
-          ? sb
-              .from('commander_dealer_rotations')
-              .select('id, dealer_id, dealer_name, table_number, started_at, ended_at, duration_minutes, hands_dealt, rotation_date')
-              .eq('venue_id', venueId)
-              .eq('dealer_id', dealerProfile.id)
-              .order('started_at', { ascending: false })
-              .limit(500)
+          ? pagedQuery(() =>
+              sb
+                .from('commander_dealer_rotations')
+                .select('id, dealer_id, dealer_name, table_number, started_at, ended_at, duration_minutes, hands_dealt, rotation_date')
+                .eq('venue_id', venueId)
+                .eq('dealer_id', dealerProfile.id),
+            )
           : Promise.resolve({ data: [], error: null }),
-        sb
-          .from('commander_dealer_toke_settlements')
-          .select('id, business_date, settlement_type, dealer_id, staff_id, dealer_name, downs_dealt, gross_amount_cents, declared_tips_cents, payment_method, created_at')
-          .eq('venue_id', venueId)
-          .order('business_date', { ascending: false })
-          .limit(1000),
+        pagedQuery(() =>
+          sb
+            .from('commander_dealer_toke_settlements')
+            .select('id, business_date, settlement_type, dealer_id, staff_id, dealer_name, downs_dealt, gross_amount_cents, declared_tips_cents, payment_method, created_at')
+            .eq('venue_id', venueId),
+        ),
         loadVenueShiftSwaps(sb, venueId),
       ]);
 
@@ -186,14 +195,23 @@ export default async function handler(req, res) {
       if (rotationsRes.error) throw rotationsRes.error;
       if (tokesRes.error) throw tokesRes.error;
 
-      const myTokes = (Array.isArray(tokesRes.data) ? tokesRes.data : []).filter((row) => {
+      const sortedShifts = sortRows(Array.isArray(shiftsRes.data) ? shiftsRes.data : [], [
+        ['shift_date', 'asc'],
+        ['start_time', 'asc'],
+      ]);
+      const sortedTokes = sortRows(Array.isArray(tokesRes.data) ? tokesRes.data : [], [
+        ['business_date', 'desc'],
+      ]);
+      const myTokes = sortedTokes.filter((row) => {
         if (row.staff_id && String(row.staff_id) === String(staff.id)) return true;
         if (dealerProfile?.id && row.dealer_id && String(row.dealer_id) === String(dealerProfile.id)) return true;
         return false;
       });
 
       const ytd4070 = summarizeDealerYtd4070Tips(myTokes, { taxYear: currentTaxYear });
-      const rotations = Array.isArray(rotationsRes.data) ? rotationsRes.data : [];
+      const rotations = sortRows(Array.isArray(rotationsRes.data) ? rotationsRes.data : [], [
+        ['started_at', 'desc'],
+      ]);
       const completedRotations = rotations.filter((r) => Boolean(r.ended_at));
 
       const decoratedSwaps = swaps
@@ -232,7 +250,7 @@ export default async function handler(req, res) {
                 certified_games: dealerCertifications,
               }
             : null,
-          upcoming_shifts: Array.isArray(shiftsRes.data) ? shiftsRes.data : [],
+          upcoming_shifts: sortedShifts,
           verified_downs: {
             recent_count: completedRotations.length,
             active_down: rotations.find((r) => !r.ended_at) || null,

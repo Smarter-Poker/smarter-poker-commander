@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * POST /api/commander/waitlist/split-table
  * The reverse of a merge: one table of a game that runs on several becomes
@@ -38,16 +39,16 @@ export default async function handler(req, res) {
     if (table === null) return res.status(400).json({ success: false, error: 'Choose A Table To Split Out' });
     const to = readGameName(body.new_game_type, body.new_stakes);
     if (!to) return res.status(400).json({ success: false, error: 'Enter A Game And Its Stakes' });
-    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, requireServiceRoleKey('waitlist/split-table'));
+    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || '', requireServiceRoleKey('waitlist/split-table'));
     const signer = await requireDeskGameSigner({ supabase: db, res, staff, venueId, pin: body.staff_pin });
     if (!signer) return;
     // A split renames a game in play and changes must-move links; both are supervisor work everywhere else.
     if (denyUnlessRole(res, signer, SUPERVISOR_ROLES, 'Splitting A Table Out')) return;
-    return await floorTransaction(res, body.request_id, key => db.rpc('commander_waitlist_split_table', {
+    return await floorTransaction(res, body.request_id, (/** @type {string} */ key) => db.rpc('commander_waitlist_split_table', {
       p_venue: Number(venueId), p_key: key, p_signer: signer.id, p_table: table,
       p_new_type: to.type, p_new_stakes: to.stakes, p_new_label: gameLabelFromParts(to.type, to.stakes),
     }));
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     console.warn('[Waitlist] Table split failed', error?.code || 'UNAVAILABLE');
     return res.status(500).json({ success: false, error: 'The Split Could Not Be Confirmed. Retry With The Same Request.' });
   }

@@ -25,18 +25,12 @@ import {
 } from '../../../src/lib/commander/selfExclusionGuard';
 import { isLawfullyErasedMember } from '../../../src/lib/commander/erasedMember';
 import { isActiveVoluntaryLimit } from '../../../src/lib/commander/rgSuppression';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CSV_FORMULA_PREFIX_RE = /^\s*[=+\-@\t\r]/;
 
 export function escapeCsvCell(val) {
-  if (val === null || val === undefined) return '';
-  const raw = String(val);
-  const safe = CSV_FORMULA_PREFIX_RE.test(raw) ? `'${raw}` : raw;
-  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== raw) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
+  return csvSafeCell(val);
 }
 
 function isDisqualifiedMemberRow(member, nowMs) {

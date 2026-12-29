@@ -21,13 +21,14 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { addDaysToKey, businessDateKey, isDateKey, zonedTimeToDate } from '../../../src/lib/commander/businessDate';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { logAudit } from '../../../src/lib/commander/audit';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 import {
   SUPPORTED_PAYROLL_FORMATS,
   aggregateVenuePayroll,
   formatPayrollCsv,
 } from '../exports/payroll';
 
-export { SUPPORTED_PAYROLL_FORMATS, aggregateVenuePayroll, formatPayrollCsv };
+export { SUPPORTED_PAYROLL_FORMATS, aggregateVenuePayroll, formatPayrollCsv, csvSafeCell };
 
 /** @type {any} */
 let _supabase = null;

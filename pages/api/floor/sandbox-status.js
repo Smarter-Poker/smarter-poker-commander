@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Floor sandbox status - GET /api/commander/floor/sandbox-status (2026-12-11)
  *
@@ -28,7 +29,7 @@ export default async function handler(req, res) {
     if (req.query.venue_id !== undefined && String(req.query.venue_id) !== String(venueId)) {
       return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
     }
-    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, requireServiceRoleKey('floor/sandbox-status'));
+    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || '', requireServiceRoleKey('floor/sandbox-status'));
     const { data, error } = await db.rpc('commander_floor_sandbox_audit', { p_venue: venueId });
     if (error || !data) return res.status(503).json({ success: false, error: 'Sandbox Status Unavailable' });
     const payload = { success: true, data };

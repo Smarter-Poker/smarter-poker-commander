@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * POST /api/admin/pin-setup
  *
@@ -28,9 +29,11 @@ import { verifyPinSession, readSessionCookieFromHeader } from '../../../src/lib/
 import { isPlatformSuperAdmin, hasActiveDbPlatformAdminRole } from '../../../src/lib/commander/adminAuth';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey, ServiceRoleKeyMissingError } from '../../../src/lib/commander/serviceRoleKey';
+import { logAudit } from '../../../src/lib/commander/audit';
 
 export const runtime = 'nodejs';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -116,6 +119,7 @@ function resolveAdminPinPepper(env = process.env) {
       || ''
   ).trim();
   if (!pepper) {
+    /** @type {Error & { code?: string }} */
     const err = new Error('Admin PIN server pepper is not configured');
     err.code = 'ADMIN_PIN_PEPPER_MISSING';
     throw err;
@@ -185,7 +189,7 @@ export default async function handler(req, res) {
   let isPlatformAdmin;
   try {
     ({ eligible, isPlatformAdmin } = await resolveAdminEligibility(supabase, user));
-  } catch (eligErr) {
+  } catch (/** @type {any} */ eligErr) {
     console.warn('[pin-setup] eligibility lookup error:', eligErr?.message || eligErr);
     return res.status(500).json({ error: 'PIN Setup Failed' });
   }
@@ -278,8 +282,21 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: 'PIN Setup Failed' });
   }
 
+  await logAudit({
+    venueId: null,
+    userId: user.id,
+    staffId: null,
+    actorType: 'user',
+    action: existingPin ? 'admin_pin_rotate' : 'admin_pin_enroll',
+    actionCategory: 'auth',
+    targetType: 'commander_admin_pins',
+    targetId: String(user.id),
+    metadata: { is_platform_admin: Boolean(isPlatformAdmin) },
+    req,
+  });
+
     return res.status(200).json({ ok: true, is_platform_admin: isPlatformAdmin });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     if (
       err instanceof ServiceRoleKeyMissingError
       || err?.code === 'SERVICE_ROLE_KEY_MISSING'

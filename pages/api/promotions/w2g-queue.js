@@ -21,7 +21,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 import { logAction } from '../../../src/lib/commander/audit';
 import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
-import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
+import { csvSafeCell as escapeCsvCell } from '../../../src/lib/commander/csvSafe';
 import { businessDateKey, yearOfKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import {

@@ -10,12 +10,15 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { normalizeFreerollSettings } from '../../../../src/lib/commander/freerollTemplates';
+import { csvSafeCell } from '../../../../src/lib/commander/csvSafe';
 import {
   buildIrsTaxFormHtml,
   buildIrsIrisBatchCsv,
   buildRegulatoryCloseoutDossierHtml,
   classifyIrsReportableWinners,
 } from '../../../../src/lib/commander/freerollCompliancePack';
+
+export { csvSafeCell };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_FORMATS = new Set(['json', 'html', 'iris_csv', 'tax_form_html']);

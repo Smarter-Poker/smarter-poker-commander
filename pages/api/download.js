@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * GET /api/download?platform=<key>  (also /api/commander/download via the
  * rewrite in next.config.js)
@@ -25,7 +26,8 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
     }
 
-    const { platform } = req.query;
+    const rawPlatform = Array.isArray(req.query?.platform) ? req.query.platform[0] : req.query?.platform;
+    const platform = typeof rawPlatform === 'string' ? rawPlatform : '';
     if (!platform || !LEGACY_PLATFORM_KEYS.includes(platform)) {
       return res.status(400).json({ error: 'Invalid Platform', valid: LEGACY_PLATFORM_KEYS });
     }
@@ -34,8 +36,8 @@ export default async function handler(req, res) {
     const pick = pickDownload(catalog, platform);
     res.setHeader('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=3600');
     return res.redirect(302, pick ? pick.url : RELEASES_PAGE_URL);
-  } catch (err) {
-    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ err) {
+    try { reportApiError(err, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     if (!res.headersSent) return res.redirect(302, RELEASES_PAGE_URL);
   }
 }

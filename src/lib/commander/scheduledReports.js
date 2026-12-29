@@ -333,6 +333,9 @@ export function buildScheduledReportEmail({ venueName, period, sections }) {
  * `closedKey` is the business day just closed (daily). `resend` sends a
  * recorded period again (a manager's Send Now). Never throws.
  * Returns { venue_id, cadence, sent, skipped, period_start?, recipients?, error? }.
+ * @param {any} sb
+ * @param {number} venueId
+ * @param {Record<string, any>} [opts]
  */
 export async function runScheduledReports(sb, venueId, { cadence, closedKey, resend = false, dry = false, now = new Date(), venue: knownVenue, settings: knownSettings, sendImpl = sendCommanderEmail } = {}) {
   const row = { venue_id: venueId, cadence, sent: 0, skipped: null };

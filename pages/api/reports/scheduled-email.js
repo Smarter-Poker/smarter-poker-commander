@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * POST /api/commander/reports/scheduled-email
  *
@@ -16,12 +17,14 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardManager } from '../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { emailConfigured } from '../../../src/lib/commander/emailSender';
+import { logAudit } from '../../../src/lib/commander/audit';
 import {
   SCHEDULED_REPORTS_SETTING, latestClosedDay, normalizeScheduledReports, runScheduledReports,
 } from '../../../src/lib/commander/scheduledReports';
 
 export const config = { maxDuration: 60 };
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -31,6 +34,7 @@ function getSupabase() {
   return _supabase;
 }
 
+/** @type {Readonly<Record<string, string>>} */
 export const SEND_NOW_REASONS = {
   switched_off: 'Owner Email Reports Are Switched Off',
   not_scheduled: 'Choose At Least One Report And Save Settings First',
@@ -50,7 +54,7 @@ export default async function handler(req, res) {
     if (!applyRateLimit(req, res, LIMITS.write)) return;
     const staff = await guardManager(req, res);
     if (!staff) return;
-    const venueId = parseInt(staff.venue_id, 10);
+    const venueId = parseInt(String(staff.venue_id ?? ''), 10);
     if (!Number.isInteger(venueId)) return res.status(400).json({ success: false, error: 'Venue ID Required' });
     if (!emailConfigured()) return res.status(503).json({ success: false, error: SEND_NOW_REASONS.email_not_configured });
 
@@ -66,16 +70,33 @@ export default async function handler(req, res) {
 
     const row = await runScheduledReports(sb, venueId, { cadence, closedKey, resend: true, settings });
     if (row.sent > 0) {
+      await logAudit({
+        venueId,
+        staffId: staff.id || null,
+        userId: staff.user_id || staff.linked_user_id || null,
+        actorType: 'staff',
+        action: 'send_scheduled_owner_report_now',
+        actionCategory: 'export',
+        targetType: 'commander_venue_settings',
+        targetId: String(venueId),
+        changes: {
+          sent: row.sent,
+          cadence,
+          period_start: row.period_start || null,
+        },
+        req,
+      });
       return res.status(200).json({ success: true, data: { sent: row.sent, cadence, period_start: row.period_start } });
     }
-    const status = row.skipped === 'error' || row.skipped === 'send_failed' ? 502 : 409;
+    const skippedKey = String(row.skipped || '');
+    const status = skippedKey === 'error' || skippedKey === 'send_failed' ? 502 : 409;
     return res.status(status).json({
       success: false,
-      error: SEND_NOW_REASONS[row.skipped] || 'The Reports Could Not Be Sent',
+      error: SEND_NOW_REASONS[skippedKey] || 'The Reports Could Not Be Sent',
       skipped: row.skipped || null,
     });
-  } catch (err) {
-    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ err) {
+    try { reportApiError(err, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error] reports/scheduled-email:', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

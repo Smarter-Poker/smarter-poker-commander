@@ -54,6 +54,25 @@ import {
   buildOwnerExecutiveZBriefing,
 } from '../../src/lib/commander/closeDayExecutiveBriefing';
 import { dispatchPartnerWebhook } from '../../src/lib/commander/partnerWebhookDispatch';
+import { readAllPages, sortRows } from '../../src/lib/commander/pagedRead';
+
+function pagedQuery(buildQuery, opts) {
+  return readAllPages(buildQuery, opts).then(
+    (r) => ({ data: r.rows, error: null, truncated: r.truncated }),
+    (error) => ({ data: null, error, truncated: false }),
+  );
+}
+
+async function safePagedRows(buildQuery, opts) {
+  try {
+    const probe = buildQuery();
+    if (!probe || typeof probe.then !== 'function') return [];
+    const out = await readAllPages(() => buildQuery(), opts);
+    return Array.isArray(out?.rows) ? out.rows : [];
+  } catch {
+    return [];
+  }
+}
 
 async function runWithConcurrency(items, concurrency, worker) {
   const list = Array.isArray(items) ? items : [];
@@ -203,35 +222,21 @@ export async function fetchFreerollDayReconciliation(supabase, venueId, dayStart
   }
 
   try {
-    const safeAwaitRows = async (buildQuery) => {
-      try {
-        const q = buildQuery();
-        if (!q || typeof q.then !== 'function') return [];
-        const res = await q.then((r) => r, () => ({ data: [], error: null }));
-        if (res?.error || !Array.isArray(res?.data)) return [];
-        return res.data;
-      } catch {
-        return [];
-      }
-    };
-
     const [freerollRows, ledgerRows] = await Promise.all([
-      safeAwaitRows(() => {
+      safePagedRows(() => {
         let q = supabase
           .from('commander_freerolls')
           .select('id, venue_id, status, prize_pool, completed_payout_total, settings, updated_at');
         if (typeof q?.eq === 'function') q = q.eq('venue_id', venueId);
-        if (typeof q?.limit === 'function') q = q.limit(500);
         return q;
       }),
-      safeAwaitRows(() => {
+      safePagedRows(() => {
         let q = supabase
           .from('commander_jackpot_ledger')
           .select('id, venue_id, entry_type, amount_cents, idempotency_key, created_at');
         if (typeof q?.eq === 'function') q = q.eq('venue_id', venueId);
         if (typeof q?.gte === 'function') q = q.gte('created_at', dayStartIso);
         if (typeof q?.lt === 'function') q = q.lt('created_at', dayEndIso);
-        if (typeof q?.limit === 'function') q = q.limit(500);
         return q;
       }),
     ]);
@@ -282,14 +287,13 @@ export async function fetchFreerollDayReconciliation(supabase, venueId, dayStart
     let vouchersIssuedTotal = 0;
 
     if (freerollIds.length > 0) {
-      const qualRows = await safeAwaitRows(() => {
+      const qualRows = await safePagedRows(() => {
         let q = supabase
           .from('commander_freeroll_qualifications')
           .select('id, freeroll_id, dealer_addon_paid, dealer_addon_amount, voucher_claimed_amount, updated_at');
         if (typeof q?.in === 'function') q = q.in('freeroll_id', freerollIds);
         if (typeof q?.gte === 'function') q = q.gte('updated_at', dayStartIso);
         if (typeof q?.lt === 'function') q = q.lt('updated_at', dayEndIso);
-        if (typeof q?.limit === 'function') q = q.limit(1000);
         return q;
       });
 
@@ -599,11 +603,12 @@ async function forceCloseRoom(req, res, staff) {
     const tableMetaByNumber = new Map();
     const gameMetaById = new Map();
     const [{ data: preCloseTables, error: preTablesErr }, { data: preCloseGames, error: preGamesErr }] = await Promise.all([
-      supabase
-        .from('commander_tables')
-        .select('table_number, mode, table_purpose, tournament_id, game_type, stakes, current_game_id')
-        .eq('venue_id', venueId)
-        .limit(500),
+      pagedQuery(() =>
+        supabase
+          .from('commander_tables')
+          .select('id, table_number, mode, table_purpose, tournament_id, game_type, stakes, current_game_id')
+          .eq('venue_id', venueId),
+      ),
       supabase
         .from('commander_games')
         .select('id, game_type, stakes')
@@ -678,12 +683,13 @@ async function forceCloseRoom(req, res, staff) {
     counts.tables_released = (releasedTables || []).length;
 
     // 3. End all active/paused/meal_break table sessions cleanly
-    const { data: openSessions, error: sessionsFetchErr } = await supabase
-      .from('commander_table_sessions')
-      .select('*')
-      .eq('venue_id', venueId)
-      .in('status', ['active', 'paused', 'meal_break'])
-      .limit(500);
+    const { data: openSessions, error: sessionsFetchErr } = await pagedQuery(() =>
+      supabase
+        .from('commander_table_sessions')
+        .select('*')
+        .eq('venue_id', venueId)
+        .in('status', ['active', 'paused', 'meal_break']),
+    );
     if (sessionsFetchErr) throw sessionsFetchErr;
 
     const { data: venueSettings, error: venueSettingsErr } = await supabase
@@ -1592,24 +1598,20 @@ async function computeCloseDayBriefingAndJournal(supabase, {
   } catch { /* non-fatal */ }
 
   try {
-    let q = supabase
-      .from('commander_jackpot_ledger')
-      .select('pool_key, balance_after_cents, created_at, id')
-      .eq('venue_id', Number(venueId));
-    if (typeof q?.order === 'function') {
-      q = q.order('created_at', { ascending: false }).order('id', { ascending: false });
-    }
-    if (typeof q?.limit === 'function') q = q.limit(500);
-    const escRes = await q.then((r) => r, () => ({ data: [] }));
-    if (Array.isArray(escRes?.data)) {
-      const seen = new Set();
-      for (const row of escRes.data) {
-        const pk = String(row?.pool_key || 'main_jackpot');
-        if (seen.has(pk)) continue;
-        seen.add(pk);
-        const bal = Math.round(Number(row?.balance_after_cents) || 0);
-        if (bal > 0) promoEscrowBalanceCents += bal;
-      }
+    const escRows = await safePagedRows(() =>
+      supabase
+        .from('commander_jackpot_ledger')
+        .select('pool_key, balance_after_cents, created_at, id')
+        .eq('venue_id', Number(venueId)),
+    );
+    const orderedEscRows = sortRows(escRows, [['created_at', 'desc'], ['id', 'desc']]);
+    const seen = new Set();
+    for (const row of orderedEscRows) {
+      const pk = String(row?.pool_key || 'main_jackpot');
+      if (seen.has(pk)) continue;
+      seen.add(pk);
+      const bal = Math.round(Number(row?.balance_after_cents) || 0);
+      if (bal > 0) promoEscrowBalanceCents += bal;
     }
   } catch { /* non-fatal */ }
 
@@ -1701,18 +1703,15 @@ export async function computeBusinessDayAuditChainAnchor(supabase, {
     let latestHeadSeq = null;
 
     if (range?.start && range?.end) {
-      let q = supabase
-        .from('commander_audit_logs')
-        .select('id, chain_seq, entry_hash, created_at')
-        .eq('venue_id', venueId)
-        .gte('created_at', range.start)
-        .lt('created_at', range.end);
-      if (typeof q?.order === 'function') {
-        q = q.order('chain_seq', { ascending: true }).order('created_at', { ascending: true });
-      }
-      if (typeof q?.limit === 'function') q = q.limit(1000);
-      const logsRes = await Promise.resolve(q).catch(() => ({ data: [], error: null }));
-      const rows = !logsRes?.error && Array.isArray(logsRes?.data) ? logsRes.data : [];
+      const rawRows = await safePagedRows(() =>
+        supabase
+          .from('commander_audit_logs')
+          .select('id, chain_seq, entry_hash, created_at')
+          .eq('venue_id', venueId)
+          .gte('created_at', range.start)
+          .lt('created_at', range.end),
+      );
+      const rows = sortRows(rawRows, [['chain_seq', 'asc'], ['created_at', 'asc']]);
       for (const r of rows) {
         const h = r?.entry_hash ? String(r.entry_hash) : crypto.createHash('sha256').update(String(r?.id || ''), 'utf8').digest('hex');
         entryHashes.push(h);

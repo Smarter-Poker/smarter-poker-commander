@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Station Check API (2026-12-18)
  * GET  /api/commander/cashier/station-check?venue_id=X   the newest check of each station
@@ -14,6 +15,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { STATION_CHECK_EVENT, failedSteps, latestByStation, readStationCheck } from '../../../src/lib/commander/stationCheck';
+import { logAudit } from '../../../src/lib/commander/audit';
 
 const KEEP_DAYS = 90;
 const LAN_BRIDGE_DEFAULT_URL = 'http://127.0.0.1:18100';
@@ -30,6 +32,7 @@ function sanitizeLanBridgeTelemetry(raw) {
   };
 }
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -90,7 +93,7 @@ export default async function handler(req, res) {
     if (req.method !== 'POST') return refuse(res, 405, 'METHOD_NOT_ALLOWED', 'Method Not Allowed');
     if (denyUnlessRole(res, staff, CASHIER_ROLES, 'Station Check')) return undefined;
     const { check, error: invalid } = readStationCheck(req.body);
-    if (invalid) return refuse(res, 400, 'VALIDATION_ERROR', invalid);
+    if (invalid || !check) return refuse(res, 400, 'VALIDATION_ERROR', invalid || 'Invalid Station Check');
     const failed = failedSteps(check.results);
     const lanBridgeTelemetry = sanitizeLanBridgeTelemetry(req.body?.lan_bridge);
     const metadataPayload = lanBridgeTelemetry ? { ...check, lan_bridge: lanBridgeTelemetry } : check;
@@ -101,6 +104,22 @@ export default async function handler(req, res) {
       actor_id: staff.id || null, actor_name: staff.display_name || 'Staff', metadata: metadataPayload,
     });
     if (error) throw error;
+    await logAudit({
+      venueId,
+      staffId: staff.id || null,
+      userId: staff.user_id || staff.linked_user_id || null,
+      actorType: 'staff',
+      action: 'record_cage_station_check',
+      actionCategory: 'admin',
+      targetType: 'commander_activity_log',
+      targetId: String(check.station),
+      targetName: check.station,
+      changes: {
+        device: check.device,
+        failed_steps: failed,
+      },
+      req,
+    });
     return res.status(201).json({
       success: true,
       data: {
@@ -109,7 +128,7 @@ export default async function handler(req, res) {
         ...(lanBridgeTelemetry ? { lan_bridge: lanBridgeTelemetry } : {}),
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch { /* the answer below still goes out */ }
     console.error('[cashier/station-check]', err?.message || err);
     if (!res.headersSent) return refuse(res, 500, 'SERVER_ERROR', 'The Station Check Was Not Saved. Try Again');

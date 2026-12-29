@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * One Player's Entries Across Tournaments (read only)
  * GET /api/commander/tournaments/player-entries
@@ -34,6 +35,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 // The dialog lists up to 500 open tournaments (2026-12-17: the cap was 100,
 // so the 101st onward was never checked). 500 ids in ONE PostgREST `in` list
@@ -51,6 +53,7 @@ const OPEN_STATUSES = ['scheduled', 'registration', 'running', 'paused'];
 const NOT_AN_ENTRY = new Set(['cancelled', 'voided']);
 const ENTRY_COLUMNS = 'id, tournament_id, status, table_number, seat_number, addon_taken, rebuy_count, registered_at';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -59,6 +62,14 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+/** @param {() => any} buildQuery */
+function pagedEntries(buildQuery) {
+  return readAllPages(buildQuery).then(
+    (r) => ({ data: sortRows(r.rows, [['registered_at', 'desc']]), error: null }),
+    (error) => ({ data: null, error }),
+  );
 }
 
 const one = (value) => (Array.isArray(value) ? value[0] : value);
@@ -121,6 +132,7 @@ export default async function handler(req, res) {
     if (!memberId && !playerId) return invalid(res, 'member_id Or player_id Is Required');
 
     const openEvents = one(req.query.open) === '1';
+    /** @type {Record<string, { name: string, status: string }>} */
     const tournaments = {};
     let rawIds = String(one(req.query.tournament_ids) || '').split(',').map((id) => id.trim()).filter(Boolean);
     if (openEvents) {
@@ -191,10 +203,10 @@ export default async function handler(req, res) {
         .in('tournament_id', ids);
       return [
         playerIds.size > 0
-          ? entryRead().in('player_id', [...playerIds]).order('registered_at', { ascending: false }).limit(1000)
+          ? pagedEntries(() => entryRead().in('player_id', [...playerIds]))
           : Promise.resolve({ data: [], error: null }),
         venueMemberId
-          ? entryRead().eq('metadata->>member_id', venueMemberId).order('registered_at', { ascending: false }).limit(1000)
+          ? pagedEntries(() => entryRead().eq('metadata->>member_id', venueMemberId))
           : Promise.resolve({ data: [], error: null }),
       ];
     }));

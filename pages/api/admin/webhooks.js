@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Outbound Partner Webhooks Management API (Phase 5 - P5-19)
  * GET    /api/admin/webhooks - List venue partner webhooks (never returns secret)
@@ -13,6 +14,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { logAudit } from '../../../src/lib/commander/audit';
 import {
   SUPPORTED_WEBHOOK_EVENTS,
   validateWebhookUrl,
@@ -24,6 +26,7 @@ import {
 
 const WEBHOOK_ADMIN_ROLES = ['owner', 'manager'];
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -106,9 +109,11 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       const urlCheck = validateWebhookUrl(body.endpoint_url ?? body.target_url);
       if (!urlCheck.valid) {
+        const errCode = 'code' in urlCheck ? urlCheck.code : 'INVALID_WEBHOOK_URL';
+        const errMsg = 'error' in urlCheck ? urlCheck.error : 'Invalid Webhook URL';
         return res.status(400).json({
           success: false,
-          error: { code: urlCheck.code, message: urlCheck.error },
+          error: { code: errCode, message: errMsg },
         });
       }
 
@@ -152,6 +157,24 @@ export default async function handler(req, res) {
         });
       }
 
+      await logAudit({
+        venueId,
+        staffId: staff.id || null,
+        userId: staff.user_id || staff.linked_user_id || null,
+        actorType: 'staff',
+        action: 'create_partner_webhook',
+        actionCategory: 'admin',
+        targetType: 'commander_partner_webhooks',
+        targetId: String(webhookId),
+        targetName: insertRow.name,
+        changes: {
+          endpoint_url: insertRow.endpoint_url,
+          subscribed_events: insertRow.subscribed_events,
+          is_active: insertRow.is_active,
+        },
+        req,
+      });
+
       return res.status(201).json({
         success: true,
         data: {
@@ -171,14 +194,17 @@ export default async function handler(req, res) {
         });
       }
 
+      /** @type {Record<string, any>} */
       const updates = { updated_at: new Date().toISOString() };
       const rawUrl = body.endpoint_url !== undefined ? body.endpoint_url : body.target_url;
       if (rawUrl !== undefined) {
         const urlCheck = validateWebhookUrl(rawUrl);
         if (!urlCheck.valid) {
+          const errCode = 'code' in urlCheck ? urlCheck.code : 'INVALID_WEBHOOK_URL';
+          const errMsg = 'error' in urlCheck ? urlCheck.error : 'Invalid Webhook URL';
           return res.status(400).json({
             success: false,
-            error: { code: urlCheck.code, message: urlCheck.error },
+            error: { code: errCode, message: errMsg },
           });
         }
         updates.endpoint_url = urlCheck.normalizedUrl;
@@ -215,6 +241,20 @@ export default async function handler(req, res) {
         });
       }
 
+      await logAudit({
+        venueId,
+        staffId: staff.id || null,
+        userId: staff.user_id || staff.linked_user_id || null,
+        actorType: 'staff',
+        action: 'update_partner_webhook',
+        actionCategory: 'admin',
+        targetType: 'commander_partner_webhooks',
+        targetId: String(id),
+        targetName: data.name || null,
+        changes: updates,
+        req,
+      });
+
       return res.status(200).json({
         success: true,
         data: { webhook: sanitizeWebhookRow(data) },
@@ -243,11 +283,23 @@ export default async function handler(req, res) {
       });
     }
 
+    await logAudit({
+      venueId,
+      staffId: staff.id || null,
+      userId: staff.user_id || staff.linked_user_id || null,
+      actorType: 'staff',
+      action: 'delete_partner_webhook',
+      actionCategory: 'admin',
+      targetType: 'commander_partner_webhooks',
+      targetId: String(id),
+      req,
+    });
+
     return res.status(200).json({
       success: true,
       data: { deleted: true, id },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try { reportApiError(err, req); } catch { /* ignore */ }
     console.warn('[api/admin/webhooks] error:', err?.message || err);
     if (!res.headersSent) {

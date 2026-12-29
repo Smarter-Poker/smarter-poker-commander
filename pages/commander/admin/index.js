@@ -33,6 +33,7 @@ import { getToken, getStaffSession } from '../../../src/lib/commander/clientAuth
 import { busEmit } from '../../../src/engine/EventBus';
 import { broadcastChange, useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 import { mintStaffSession, currentAccessToken } from '../../../src/lib/commander/staffSession';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { apiData, asArray, asObject } from '../../../src/lib/commander/apiShape';
@@ -866,18 +867,18 @@ export default function AdminDashboard() {
       if (format === 'json') {
         content = JSON.stringify(promoRows, null, 2);
       } else {
-        const { escapeCsvCell: csvCell } = await import('../../../src/lib/commander/reportExport');
+        const { csvSafeCell } = await import('../../../src/lib/commander/csvSafe');
         const headers = ['ID', 'Name', 'Type', 'Status', 'Prize', 'Start Date', 'End Date'];
-        const lines = [headers.join(',')];
+        const lines = [headers.map(csvSafeCell).join(',')];
         for (const p of promoRows) {
           lines.push([
-            csvCell(p.id),
-            csvCell(p.name || p.title),
-            csvCell(p.promotion_type || p.type),
-            csvCell(p.status),
-            csvCell(p.prize_value ?? p.prize_amount ?? ''),
-            csvCell(p.start_date || p.starts_at || ''),
-            csvCell(p.end_date || p.ends_at || ''),
+            csvSafeCell(p.id),
+            csvSafeCell(p.name || p.title),
+            csvSafeCell(p.promotion_type || p.type),
+            csvSafeCell(p.status),
+            csvSafeCell(p.prize_value ?? p.prize_amount ?? ''),
+            csvSafeCell(p.start_date || p.starts_at || ''),
+            csvSafeCell(p.end_date || p.ends_at || ''),
           ].join(','));
         }
         content = lines.join('\n');
@@ -962,19 +963,18 @@ export default function AdminDashboard() {
   };
 
   const handleExportAuditCsv = async () => {
-    const { escapeCsvCell: csvCell } = await import('../../../src/lib/commander/reportExport');
     const headers = ['Timestamp', 'Venue ID', 'Action', 'Category', 'Actor', 'Target Type', 'Target ID', 'Status'];
-    const lines = [headers.join(',')];
+    const lines = [headers.map(csvSafeCell).join(',')];
     for (const log of auditLogs) {
       lines.push([
-        csvCell(log.created_at),
-        csvCell(log.venue_id),
-        csvCell(log.action),
-        csvCell(log.action_category || log.category),
-        csvCell(log.actor_name || log.staff_name || log.actor_type || 'System'),
-        csvCell(log.target_type),
-        csvCell(log.target_id),
-        csvCell(log.status || 'success'),
+        csvSafeCell(log.created_at),
+        csvSafeCell(log.venue_id),
+        csvSafeCell(log.action),
+        csvSafeCell(log.action_category || log.category),
+        csvSafeCell(log.actor_name || log.staff_name || log.actor_type || 'System'),
+        csvSafeCell(log.target_type),
+        csvSafeCell(log.target_id),
+        csvSafeCell(log.status || 'success'),
       ].join(','));
     }
     const blob = new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
@@ -993,7 +993,7 @@ export default function AdminDashboard() {
     if (lockingAdmin) return;
     setLockingAdmin(true);
     try {
-      await fetch('/api/commander/admin/pin-logout', {
+      await commanderFetch('/api/commander/admin/pin-logout', {
         method: 'POST',
         credentials: 'include',
       });

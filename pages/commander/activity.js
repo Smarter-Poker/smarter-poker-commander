@@ -33,6 +33,7 @@ import { getStaffData } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { apiData, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
+import { csvSafeCell } from '../../src/lib/commander/csvSafe';
 import useClientNow from '../../src/hooks/useClientNow';
 
 const EVENT_TYPES = {
@@ -114,14 +115,7 @@ function formatRelativeTime(dateStr, nowDate) {
 }
 
 function csvCell(val) {
-  if (val === null || val === undefined) return '';
-  const str = String(val);
-  let safe = str;
-  if (/^[=+\-@\t\r]/.test(safe)) safe = `'${safe}`;
-  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe !== str) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
+  return csvSafeCell(val);
 }
 
 /**
@@ -465,7 +459,7 @@ export default function ActivityFeed() {
       e.tableNumber ?? '',
       e.actor || '',
     ].map(csvCell).join(','));
-    const csv = [header.join(','), ...rows].join('\n');
+    const csv = [header.map(csvSafeCell).join(','), ...rows].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

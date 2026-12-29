@@ -44,7 +44,9 @@ const STATUS_CONFIG = {
   lost: { label: 'Lost', dot: 'bg-slate-500', badge: 'bg-slate-500/20 text-slate-300 border-slate-500/40', textColor: 'text-slate-400' },
 };
 
-import { escapeCsvCell as csvCell } from '../../../src/lib/commander/reportExport';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
+
+const csvCell = csvSafeCell;
 
 function safeDate(raw, withTime = false) {
   if (!raw) return '-';
@@ -252,7 +254,7 @@ export default function LeadManagementPage() {
 
   function handleExportCsv() {
     const headers = ['Venue', 'Contact', 'Email', 'Phone', 'City', 'State', 'Tables', 'Status', 'Source', 'Created', 'Notes'];
-    const lines = [headers.join(',')];
+    const lines = [headers.map(csvSafeCell).join(',')];
     for (const lead of filteredLeads) {
       lines.push([
         csvCell(lead.venue_name || 'Landing Page Lead'),
@@ -281,7 +283,7 @@ export default function LeadManagementPage() {
 
   async function handleLockAdmin() {
     try {
-      await fetch('/api/commander/admin/pin-logout', { method: 'POST', credentials: 'include' });
+      await commanderFetch('/api/commander/admin/pin-logout', { method: 'POST', credentials: 'include' });
     } catch { /* ignore */ }
     router.replace('/commander/dashboard');
   }

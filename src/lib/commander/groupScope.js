@@ -7,7 +7,8 @@
  * across venues, and exports a balanced multi-venue accounting journal CSV.
  */
 import { MANAGER_ROLES } from './roleGuard';
-import { buildAccountingJournalLines, csvCell } from './accountingExport';
+import { buildAccountingJournalLines } from './accountingExport';
+import { csvSafeCell as csvCell } from './csvSafe';
 import { businessDateKey, isDateKey } from './businessDate';
 
 export const MAX_GROUP_VENUES = 25;

@@ -34,6 +34,9 @@ import {
   buildRecurrenceRuleFromSettings,
   verifyFeederTargetFreeroll,
 } from '../index';
+import { UUID_RE, isValidRouteUuid } from '../../../../src/lib/commander/uuidGuard';
+
+export { UUID_RE };
 
 let _supabase = null;
 function getSupabase() {
@@ -57,9 +60,10 @@ export default async function handler(req, res) {
     const guard = await guardStaff(req, res);
     if (!guard) return;
 
-    const freerollId = req.query.id;
-    if (!freerollId) {
-      return res.status(400).json({ success: false, error: { code: 'MISSING_ID', message: 'Freeroll ID Required' } });
+    const rawFreerollId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+    const freerollId = typeof rawFreerollId === 'string' ? rawFreerollId.trim() : '';
+    if (!freerollId || !isValidRouteUuid(freerollId, { allowLegacyTestStub: true })) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_ID', message: 'Valid Freeroll UUID Required' } });
     }
 
     const { data: existing, error: fetchErr } = await getSupabase()

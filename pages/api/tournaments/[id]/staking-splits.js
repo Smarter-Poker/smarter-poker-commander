@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Verified Tournament Staking / Action-Selling Ledger + Cage & IRS Form 5754 Split API
  * Phase 3 Wave 2 - Item #16
@@ -20,15 +21,18 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { entryTotalInvested } from '../../../../src/lib/commander/taxEvents';
+import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 import {
   computeTournamentStakingPayoutSplit,
   isRegistrationLocked,
   validateStakingSplitSubmission,
 } from '../../../../src/lib/commander/tournamentStakingSplit';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STAKING_READ_ROLES = Array.from(new Set([...SUPERVISOR_ROLES, ...CASHIER_VIEW_ROLES]));
 const STAKING_WRITE_ROLES = Array.from(new Set([...SUPERVISOR_ROLES, 'cashier']));
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -37,6 +41,14 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+/** @param {() => any} buildQuery */
+function pagedQuery(buildQuery) {
+  return readAllPages(buildQuery).then(
+    (r) => ({ data: r.rows, error: null }),
+    (error) => ({ data: null, error }),
+  );
 }
 
 export default async function handler(req, res) {
@@ -54,10 +66,10 @@ export default async function handler(req, res) {
     if (!applyRateLimit(req, res, req.method === 'GET' ? LIMITS.read : LIMITS.write)) return;
 
     const tournamentId = typeof req.query?.id === 'string' ? req.query.id.trim() : '';
-    if (!tournamentId) {
+    if (!tournamentId || !UUID_RE.test(tournamentId)) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Is Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Tournament UUID Is Required' },
       });
     }
 
@@ -142,24 +154,26 @@ export default async function handler(req, res) {
 
       if (isAuthorizedVenueStaff) {
         const [splitsRes, entriesRes] = await Promise.all([
-          sb
-            .from('commander_tournament_staking_splits')
-            .select('id, venue_id, tournament_id, entry_id, seller_member_id, seller_player_id, seller_name, backer_member_id, backer_player_id, backer_name, backer_tin_last4, share_bps, markup, status, locked_at, payout_share_cents, withholding_cents, created_at')
-            .eq('tournament_id', tournamentId)
-            .order('created_at', { ascending: true })
-            .limit(1000),
-          sb
-            .from('commander_tournament_entries')
-            .select('id, player_id, player_name, total_invested, rebuy_count, addon_taken, payout_amount, bounty_winnings, status, metadata')
-            .eq('tournament_id', tournamentId)
-            .neq('status', 'cancelled')
-            .limit(1000),
+          pagedQuery(() =>
+            sb
+              .from('commander_tournament_staking_splits')
+              .select('id, venue_id, tournament_id, entry_id, seller_member_id, seller_player_id, seller_name, backer_member_id, backer_player_id, backer_name, backer_tin_last4, share_bps, markup, status, locked_at, payout_share_cents, withholding_cents, created_at')
+              .eq('tournament_id', tournamentId),
+          ),
+          pagedQuery(() =>
+            sb
+              .from('commander_tournament_entries')
+              .select('id, player_id, player_name, total_invested, rebuy_count, addon_taken, payout_amount, bounty_winnings, status, metadata')
+              .eq('tournament_id', tournamentId)
+              .neq('status', 'cancelled'),
+          ),
         ]);
 
         if (splitsRes.error) throw splitsRes.error;
         if (entriesRes.error) throw entriesRes.error;
 
-        const splits = (Array.isArray(splitsRes.data) ? splitsRes.data : []).map((r) => enrichSplitRow(r, false));
+        const splits = sortRows(Array.isArray(splitsRes.data) ? splitsRes.data : [], [['created_at', 'asc']])
+          .map((r) => enrichSplitRow(r, false));
         const entries = Array.isArray(entriesRes.data) ? entriesRes.data : [];
         const entryMap = new Map(entries.map((e) => [String(e.id), e]));
 
@@ -221,18 +235,19 @@ export default async function handler(req, res) {
           .eq('venue_id', tournament.venue_id)
           .eq('user_id', user.id)
           .limit(20),
-        sb
-          .from('commander_tournament_staking_splits')
-          .select('id, venue_id, tournament_id, entry_id, seller_member_id, seller_player_id, seller_name, backer_member_id, backer_player_id, backer_name, share_bps, markup, status, locked_at, payout_share_cents, withholding_cents, created_at')
-          .eq('tournament_id', tournamentId)
-          .order('created_at', { ascending: true })
-          .limit(1000),
-        sb
-          .from('commander_tournament_entries')
-          .select('id, player_id, player_name, payout_amount, bounty_winnings, status, metadata')
-          .eq('tournament_id', tournamentId)
-          .neq('status', 'cancelled')
-          .limit(1000),
+        pagedQuery(() =>
+          sb
+            .from('commander_tournament_staking_splits')
+            .select('id, venue_id, tournament_id, entry_id, seller_member_id, seller_player_id, seller_name, backer_member_id, backer_player_id, backer_name, share_bps, markup, status, locked_at, payout_share_cents, withholding_cents, created_at')
+            .eq('tournament_id', tournamentId),
+        ),
+        pagedQuery(() =>
+          sb
+            .from('commander_tournament_entries')
+            .select('id, player_id, player_name, payout_amount, bounty_winnings, status, metadata')
+            .eq('tournament_id', tournamentId)
+            .neq('status', 'cancelled'),
+        ),
       ]);
 
       if (membersRes.error) throw membersRes.error;
@@ -255,7 +270,7 @@ export default async function handler(req, res) {
         || (row?.backer_member_id && memberIdSet.has(String(row.backer_member_id)))
       );
 
-      const rawAllSplits = Array.isArray(splitsRes.data) ? splitsRes.data : [];
+      const rawAllSplits = sortRows(Array.isArray(splitsRes.data) ? splitsRes.data : [], [['created_at', 'asc']]);
       const playerSplits = rawAllSplits
         .filter((row) => matchesPlayerSeller(row) || matchesPlayerBacker(row))
         .map((row) => enrichSplitRow(row, true));
@@ -334,13 +349,14 @@ export default async function handler(req, res) {
           .eq('id', entryId)
           .eq('tournament_id', tournamentId)
           .maybeSingle(),
-        sb
-          .from('commander_tournament_staking_splits')
-          .select('id, share_bps, status')
-          .eq('tournament_id', tournamentId)
-          .eq('entry_id', entryId)
-          .neq('status', 'cancelled')
-          .limit(500),
+        pagedQuery(() =>
+          sb
+            .from('commander_tournament_staking_splits')
+            .select('id, share_bps, status')
+            .eq('tournament_id', tournamentId)
+            .eq('entry_id', entryId)
+            .neq('status', 'cancelled'),
+        ),
       ]);
 
       if (entryRes.error) throw entryRes.error;
@@ -360,11 +376,12 @@ export default async function handler(req, res) {
 
       if (!validation.valid) {
         const status = validation.code === 'REGISTRATION_CLOSED_LOCK' ? 409 : 422;
+        const errMsg = 'message' in validation ? validation.message : 'Invalid Staking Split';
         return res.status(status).json({
           success: false,
           error: {
             code: validation.code,
-            message: validation.message,
+            message: errMsg,
           },
         });
       }
@@ -461,13 +478,14 @@ export default async function handler(req, res) {
           .eq('id', entryId)
           .eq('tournament_id', tournamentId)
           .maybeSingle(),
-        sb
-          .from('commander_tournament_staking_splits')
-          .select('id, seller_member_id, seller_player_id, seller_name, backer_member_id, backer_player_id, backer_name, backer_tin_last4, share_bps, markup, status')
-          .eq('tournament_id', tournamentId)
-          .eq('entry_id', entryId)
-          .neq('status', 'cancelled')
-          .limit(500),
+        pagedQuery(() =>
+          sb
+            .from('commander_tournament_staking_splits')
+            .select('id, seller_member_id, seller_player_id, seller_name, backer_member_id, backer_player_id, backer_name, backer_tin_last4, share_bps, markup, status')
+            .eq('tournament_id', tournamentId)
+            .eq('entry_id', entryId)
+            .neq('status', 'cancelled'),
+        ),
       ]);
 
       if (entryRes.error) throw entryRes.error;

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * GET /api/desktop-release  (also /api/commander/desktop-release via the
  * rewrite in next.config.js, which is what the page calls)
@@ -27,8 +28,8 @@ export default async function handler(req, res) {
     }
     res.setHeader('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=3600');
     return res.status(200).json({ available: true, stale, releasesUrl: RELEASES_PAGE_URL, release: catalog });
-  } catch (err) {
-    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+  } catch (/** @type {any} */ err) {
+    try { reportApiError(err, req); } catch (/** @type {any} */ _loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     if (!res.headersSent) return res.status(500).json({ available: false, releasesUrl: RELEASES_PAGE_URL, error: 'Internal Server Error' });
   }
 }

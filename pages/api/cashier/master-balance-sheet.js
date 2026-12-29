@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Master End-of-Day Cage Balance Sheet API (P7-03)
  * GET /api/commander/cashier/master-balance-sheet?venue_id=&business_date=YYYY-MM-DD
@@ -20,6 +21,7 @@ import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/c
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { classifyCashTxType, openingBankForDay, roundMoney } from '../../../src/lib/commander/cageReport';
 import { computeMasterCageBalanceSheet } from '../../../src/lib/commander/masterCageBalanceSheet';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 export const MASTER_BALANCE_SHEET_ROLES = Object.freeze(['owner', 'manager', 'cashier']);
 
@@ -27,6 +29,7 @@ const FRONT_MONEY_DEPOSIT_TYPES = new Set(['wire_deposit', 'cash_deposit', 'fx_d
 const FRONT_MONEY_WITHDRAWAL_TYPES = new Set(['draw_buyin', 'draw_tournament', 'wire_return', 'cash_return']);
 const ACTIVE_RUNNER_FILL_STATUSES = new Set(['picked_up', 'cage_filled', 'delivered']);
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -35,6 +38,14 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+/** @param {() => any} buildQuery */
+function pagedQuery(buildQuery) {
+  return readAllPages(buildQuery).then(
+    (r) => ({ data: r.rows, error: null, truncated: r.truncated }),
+    (error) => ({ data: null, error, truncated: false }),
+  );
 }
 
 export default async function handler(req, res) {
@@ -81,6 +92,12 @@ export default async function handler(req, res) {
     }
 
     const dayRange = businessDayRange(businessDate, timeZone, rolloverHour);
+    if (!dayRange) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_DATE', message: 'Business Date Must Use YYYY-MM-DD Format' },
+      });
+    }
 
     const [settingsRes, txRes, frontMoneyRes, runnerRes, blindCountRes] = await Promise.all([
       supabase
@@ -88,27 +105,30 @@ export default async function handler(req, res) {
         .select('desk_customization')
         .eq('venue_id', venueId)
         .maybeSingle(),
-      supabase
-        .from('commander_cash_transactions')
-        .select('id, venue_id, type, amount, payment_method, notes, voided_at, created_at')
-        .eq('venue_id', venueId)
-        .gte('created_at', dayRange.start)
-        .lt('created_at', dayRange.end)
-        .limit(1000),
-      supabase
-        .from('commander_front_money_ledger')
-        .select('id, venue_id, entry_type, usd_amount, created_at')
-        .eq('venue_id', venueId)
-        .gte('created_at', dayRange.start)
-        .lt('created_at', dayRange.end)
-        .limit(1000),
-      supabase
-        .from('commander_chip_runner_tickets')
-        .select('id, venue_id, amount_dollars, status, cash_transaction_id, created_at')
-        .eq('venue_id', venueId)
-        .gte('created_at', dayRange.start)
-        .lt('created_at', dayRange.end)
-        .limit(500),
+      pagedQuery(() =>
+        supabase
+          .from('commander_cash_transactions')
+          .select('id, venue_id, type, amount, payment_method, notes, voided_at, created_at')
+          .eq('venue_id', venueId)
+          .gte('created_at', dayRange.start)
+          .lt('created_at', dayRange.end),
+      ),
+      pagedQuery(() =>
+        supabase
+          .from('commander_front_money_ledger')
+          .select('id, venue_id, entry_type, usd_amount, created_at')
+          .eq('venue_id', venueId)
+          .gte('created_at', dayRange.start)
+          .lt('created_at', dayRange.end),
+      ),
+      pagedQuery(() =>
+        supabase
+          .from('commander_chip_runner_tickets')
+          .select('id, venue_id, amount_dollars, status, cash_transaction_id, created_at')
+          .eq('venue_id', venueId)
+          .gte('created_at', dayRange.start)
+          .lt('created_at', dayRange.end),
+      ),
       supabase
         .from('commander_shift_blind_counts')
         .select('id, venue_id, business_date, blind_cash_cents, blind_chips_cents, blind_total_cents, status, attestation_hash, outgoing_staff_name, incoming_staff_name, created_at')

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * POST /api/commander/waitlist/main-game
  * Names the main table of one game from the waitlist desk. Every other table
@@ -35,17 +36,18 @@ export default async function handler(req, res) {
     }
     const main = readMainTable(body.main_table);
     if (!main.ok) return res.status(400).json({ success: false, error: 'Choose A Table Number For The Main Game' });
-    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, requireServiceRoleKey('waitlist/main-game'));
+    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || '', requireServiceRoleKey('waitlist/main-game'));
     const signer = await requireDeskGameSigner({ supabase: db, res, staff, venueId, pin: body.staff_pin });
     if (!signer) return;
     // The roles the room allows to merge games (desk_customization.mergeRoles; supervisors by default,
     // the same authority as the Must Move page).
     if (denyUnlessRole(res, signer, await loadMergeRoles(db, venueId), 'Changing Must-Move Links')) return;
-    return await floorTransaction(res, body.request_id, key => db.rpc('commander_waitlist_assign_main_game', {
+    const mainTableValue = 'value' in main ? main.value : null;
+    return await floorTransaction(res, body.request_id, (/** @type {string} */ key) => db.rpc('commander_waitlist_assign_main_game', {
       p_venue: Number(venueId), p_key: key, p_signer: signer.id,
-      p_type: body.game_type.trim().toUpperCase(), p_stakes: body.stakes.trim(), p_main_table: main.value,
+      p_type: body.game_type.trim().toUpperCase(), p_stakes: body.stakes.trim(), p_main_table: mainTableValue,
     }));
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     console.warn('[Waitlist] Main game change failed', error?.code || 'UNAVAILABLE');
     return res.status(500).json({ success: false, error: 'The Main Game Could Not Be Confirmed. Retry With The Same Request.' });
   }

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Signed Player Card QR Minting API
  * GET /api/commander/player-card/qr
@@ -33,10 +34,10 @@ export default async function handler(req, res) {
       success: true,
       data: minted,
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try {
       reportApiError(err, req);
-    } catch (_loggingErr) {
+    } catch (/** @type {any} */ _loggingErr) {
       console.warn('[player-card/qr] reportApiError failed:', _loggingErr?.message || _loggingErr);
     }
     console.warn('[player-card/qr] error:', err?.message || err);

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Single Dealer API - GET/PATCH/DELETE /api/commander/dealers/[id]
  * Enforces strict venue ownership (zero cross-venue IDOR) and explicit PATCH allowlist.
@@ -11,7 +12,11 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
+import { UUID_RE, isValidRouteUuid } from '../../../src/lib/commander/uuidGuard';
 
+export { UUID_RE };
+
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -48,9 +53,10 @@ export default async function handler(req, res) {
 
     res.setHeader('Cache-Control', 'private, no-store');
 
-    const { id } = req.query;
-    if (!id) {
-      return res.status(400).json({ success: false, error: 'Dealer ID Is Required' });
+    const rawId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!id || !isValidRouteUuid(id, { allowLegacyTestStub: true })) {
+      return res.status(400).json({ success: false, error: 'Valid Dealer UUID Is Required' });
     }
 
     if (!['GET', 'PATCH', 'DELETE'].includes(req.method)) {
@@ -77,6 +83,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'PATCH') {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
+      /** @type {Record<string, any>} */
       const updates = {};
 
       for (const field of ALLOWED_PATCH_FIELDS) {

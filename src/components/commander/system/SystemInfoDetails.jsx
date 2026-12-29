@@ -67,6 +67,10 @@ const SandboxIsolationAuditCard = dynamic(
   () => import('./SandboxIsolationAuditCard'),
   { ssr: false }
 );
+const StripeCatalogProvisionerCard = dynamic(
+  () => import('./StripeCatalogProvisionerCard'),
+  { ssr: false }
+);
 function safeFormatDateTime(raw, options) {
   if (!raw) return 'Unavailable';
   const d = new Date(raw);
@@ -115,6 +119,7 @@ export default function SystemInfoDetails({
   const [showSandboxAudit, setShowSandboxAudit] = useState(false);
   const staffRoleLower = String(staff?.role || '').toLowerCase();
   const isOwner = staffRoleLower === 'owner';
+  const isOwnerOrAdmin = ['owner', 'admin'].includes(staffRoleLower);
   const isManagerOrOwner = ['owner', 'manager', 'admin'].includes(staffRoleLower);
 
   async function handleRunSloCanary() {
@@ -541,6 +546,8 @@ export default function SystemInfoDetails({
       <SystemHealthOpsPanel venueId={staff?.venue_id} />
 
       {isOwner && <CredentialExpiryRadarCard />}
+
+      {isOwnerOrAdmin && <StripeCatalogProvisionerCard staffRole={staffRoleLower} />}
 
       {isManagerOrOwner && (info?.venue?.id || staff?.venue_id) && (
         <RegulatorVerificationPanel venueId={info?.venue?.id || staff?.venue_id} />

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * GET /api/commander/waitlist/split-lists?venue_id=
  * Lists that are split from their own running game: waiting or called cash
@@ -31,7 +32,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Valid Venue Context Is Required' } });
     }
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Waitlist')) return;
-    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, requireServiceRoleKey('waitlist/split-lists'));
+    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || '', requireServiceRoleKey('waitlist/split-lists'));
     const [context, waitlist] = await Promise.all([
       readCashWaitlistContext(db, venueId),
       readWaitlistPages(() => db.from('commander_waitlist').select('id, game_id, game_type, stakes, status')
@@ -44,7 +45,7 @@ export default async function handler(req, res) {
       splits,
       data: { venue_id: venueId, splits },
     });
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     console.warn('[Waitlist] Split list scan failed', error?.code || 'UNAVAILABLE');
     return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'The Split List Check Could Not Be Completed' } });
   }

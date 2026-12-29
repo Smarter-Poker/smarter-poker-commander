@@ -21,7 +21,7 @@ import {
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { buildCsvString } from '../../../src/lib/commander/reportExport';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 
 export const MAX_FLOOR_AUDIT_LIMIT = 200;
 export const DEFAULT_FLOOR_AUDIT_LIMIT = 100;
@@ -244,19 +244,18 @@ export function mergeAndFilterFloorAuditEntries({
 }
 
 export function buildFloorAuditCsv(entries = []) {
-  return buildCsvString({
-    headers: ['Timestamp', 'Action Type', 'Action', 'Table', 'Staff', 'Summary', 'Details', 'Source'],
-    rows: (Array.isArray(entries) ? entries : []).map((e) => [
-      e.created_at || '',
-      e.action_label || e.action_type || '',
-      e.raw_action || '',
-      e.table_number !== null && e.table_number !== undefined ? `Table ${e.table_number}` : '',
-      e.actor_name || '',
-      e.summary || '',
-      e.details || '',
-      e.source || '',
-    ]),
-  });
+  const headers = ['Timestamp', 'Action Type', 'Action', 'Table', 'Staff', 'Summary', 'Details', 'Source'];
+  const rows = (Array.isArray(entries) ? entries : []).map((e) => [
+    e.created_at || '',
+    e.action_label || e.action_type || '',
+    e.raw_action || '',
+    e.table_number !== null && e.table_number !== undefined ? `Table ${e.table_number}` : '',
+    e.actor_name || '',
+    e.summary || '',
+    e.details || '',
+    e.source || '',
+  ]);
+  return [headers.map(csvSafeCell).join(','), ...rows.map((r) => r.map(csvSafeCell).join(','))].join('\n');
 }
 
 // Auth: STAFF - requires floor supervisor or report permission scoped to venue

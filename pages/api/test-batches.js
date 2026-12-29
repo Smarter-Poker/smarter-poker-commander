@@ -1,3 +1,4 @@
+// @ts-check
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
@@ -16,7 +17,7 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, input, 'Test batch')) return;
     if (typeof input.batch !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(input.batch)) return res.status(400).json({ error: 'Invalid Batch' });
     if (req.method === 'POST' && !/^[a-f0-9]{32}$/.test(input.confirm || '')) return res.status(400).json({ error: 'Preview The Batch First' });
-    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, requireServiceRoleKey('test-batches'));
+    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || '', requireServiceRoleKey('test-batches'));
     const { data, error } = await db.rpc('commander_test_batch_review', {
       p_venue: staff.venue_id, p_operator: String(staff.id || staff.user_id), p_batch: input.batch,
       p_confirm: req.method === 'POST' ? input.confirm : null,

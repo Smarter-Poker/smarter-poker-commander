@@ -14,7 +14,7 @@
  *     - Multi-winner Form 5754 allocation JSON (penny-exact basis-point allocation + remainder reconciliation)
  *     - Formula-safe CSV export via `escapeCsvCell`
  */
-import { escapeCsvCell } from './reportExport';
+import { csvSafeCell as escapeCsvCell } from './csvSafe';
 import { businessDateKey } from './businessDate';
 
 const IRS_FIRE_RECORD_LEN = 750;

@@ -14,6 +14,7 @@ import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { validateWebhookUrl } from '../../../../../src/lib/commander/partnerWebhooks';
+import { logAudit } from '../../../../../src/lib/commander/audit';
 
 const WEBHOOK_ADMIN_ROLES = ['owner', 'manager'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -156,6 +157,22 @@ export default async function handler(req, res) {
         replayedIds.push(item.id);
       }
     }
+
+    await logAudit({
+      venueId,
+      staffId: staff.id || null,
+      userId: staff.user_id || staff.linked_user_id || null,
+      actorType: 'staff',
+      action: 'replay_partner_webhook_dead_letters',
+      actionCategory: 'admin',
+      targetType: 'commander_partner_webhooks',
+      targetId: webhookId,
+      changes: {
+        replayed_count: replayedIds.length,
+        replayed_delivery_ids: replayedIds,
+      },
+      req,
+    });
 
     return res.status(200).json({
       success: true,

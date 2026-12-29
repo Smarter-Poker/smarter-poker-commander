@@ -49,6 +49,7 @@ function getSupabase() {
   return _supabase;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'expired']);
 
 export default async function handler(req, res) {
@@ -69,11 +70,11 @@ export default async function handler(req, res) {
     if (!staff) return;
 
     const { id } = req.query || {};
-    const jobId = id !== undefined && id !== null ? String(id).trim() : '';
-    if (!jobId || jobId.length > 80) {
+    const jobId = id !== undefined && id !== null ? String(Array.isArray(id) ? id[0] : id).trim() : '';
+    if (!jobId || !UUID_RE.test(jobId)) {
       return res.status(400).json({
         success: false,
-        error: { code: 'MISSING_FIELDS', message: 'Export ID Required' },
+        error: { code: 'INVALID_EXPORT_ID', message: 'Valid Export UUID Required' },
       });
     }
 

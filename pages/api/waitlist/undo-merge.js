@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * POST /api/commander/waitlist/undo-merge
  * Puts a merge of two desk lists back: game, table and player names, every
@@ -34,15 +35,15 @@ export default async function handler(req, res) {
     if (!isFloorRequestId(body.merge_request_id)) {
       return res.status(400).json({ success: false, error: 'Choose The Merge To Undo' });
     }
-    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, requireServiceRoleKey('waitlist/undo-merge'));
+    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || '', requireServiceRoleKey('waitlist/undo-merge'));
     const signer = await requireDeskGameSigner({ supabase: db, res, staff, venueId, pin: body.staff_pin });
     if (!signer) return;
     // The same roles that may merge.
     if (denyUnlessRole(res, signer, await loadMergeRoles(db, venueId), 'Undoing A Merge')) return;
-    return await floorTransaction(res, body.request_id, key => db.rpc('commander_waitlist_undo_merge', {
+    return await floorTransaction(res, body.request_id, (/** @type {string} */ key) => db.rpc('commander_waitlist_undo_merge', {
       p_venue: Number(venueId), p_key: key, p_signer: signer.id, p_merge_request: body.merge_request_id,
     }));
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     console.warn('[Waitlist] Merge undo failed', error?.code || 'UNAVAILABLE');
     return res.status(500).json({ success: false, error: 'The Undo Could Not Be Confirmed. Retry With The Same Request.' });
   }

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * GET /api/staff-session/verify   (also /api/commander/staff-session/verify)
  *
@@ -34,7 +35,7 @@ export default async function handler(req, res) {
         role: staff.role,
       },
     });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try {
       reportApiError(err, req);
     } catch (_e) {

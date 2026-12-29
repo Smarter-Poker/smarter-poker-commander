@@ -24,6 +24,9 @@ import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTi
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { downloadExportFile, isExportObjectPathForVenue } from '../../../../src/lib/commander/exportStorage';
 import { denyExportPermission, logExportAudit } from '../../../../src/lib/commander/exportPermissions';
+import { UUID_RE, isValidRouteUuid } from '../../../../src/lib/commander/uuidGuard';
+
+export { UUID_RE };
 
 /** @type {any} */
 let _supabase = null;
@@ -59,9 +62,10 @@ async function handler(req, res) {
     const staff = await guardStaff(req, res);
     if (!staff) return;
 
-    const { id } = req.query;
-    if (!id) {
-      return res.status(400).json({ success: false, error: 'Export ID Required' });
+    const rawId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!id || !isValidRouteUuid(id, { allowLegacyTestStub: true })) {
+      return res.status(400).json({ success: false, error: 'Valid Export UUID Required' });
     }
 
     const sb = getSupabase();

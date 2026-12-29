@@ -26,6 +26,7 @@ import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/c
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { readTitle31Day, recordCtrsForDay, shapeCtrFiling } from '../../../src/lib/commander/ctrTracking';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { logAudit } from '../../../src/lib/commander/audit';
 import {
   ctrDueDate,
   TITLE31_MTL_THRESHOLD,
@@ -118,6 +119,24 @@ export default async function handler(req, res) {
         ctr_due_date: p.ctr ? ctrDueDate(businessDate) : null,
         ctr_filing: filing,
       };
+    });
+
+    await logAudit({
+      venueId: Number(venueId) || null,
+      staffId: staff.id || null,
+      userId: staff.user_id || staff.linked_user_id || null,
+      actorType: 'staff',
+      action: 'evaluate_title31_currency_report',
+      actionCategory: 'admin',
+      targetType: 'commander_ctr_filings',
+      targetId: String(businessDate),
+      changes: {
+        business_date: businessDate,
+        ctr_count: day.ctr_count,
+        mtl_count: players.filter((p) => p.mtl).length,
+        structuring_count: day.structuring_alert_count,
+      },
+      req,
     });
 
     return res.status(200).json({

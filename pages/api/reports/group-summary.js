@@ -21,12 +21,15 @@ import { periodInstants, presetPeriodKeys } from '../../../src/lib/commander/per
 import { computePeriodMetrics } from '../../../src/lib/commander/periodMetrics';
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
 import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
+import { csvSafeCell } from '../../../src/lib/commander/csvSafe';
 import {
   resolveAuthorizedGroupVenues,
   validateRequestedGroupVenues,
   consolidateVenueSummaries,
   buildGroupAccountingJournalCsv,
 } from '../../../src/lib/commander/groupScope';
+
+export { csvSafeCell };
 
 const ROW_CAP = 50000;
 const ALLOWED_DAYS = new Set([1, 7, 30, 90]);

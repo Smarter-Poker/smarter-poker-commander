@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Admin API Keys API
  * GET  /api/commander/admin/api-keys?venue_id=...
@@ -14,7 +15,9 @@ import crypto from 'crypto';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { logAudit } from '../../../src/lib/commander/audit';
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -125,6 +128,25 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Failed To Create API Key' });
       }
 
+      await logAudit({
+        venueId: Number(vid) || null,
+        staffId: scope.staff?.id || null,
+        userId: scope.user?.id || scope.staff?.user_id || null,
+        actorType: 'staff',
+        action: 'create_api_key',
+        actionCategory: 'admin',
+        targetType: 'commander_api_keys',
+        targetId: String(data.id),
+        targetName: data.name,
+        changes: {
+          key_prefix: data.key_prefix,
+          permissions: safePermissions,
+          rate_limit: safeRateLimit,
+          expires_at: safeExpiresAt,
+        },
+        req,
+      });
+
       return res.status(200).json({
         success: true,
         data: {
@@ -136,10 +158,10 @@ export default async function handler(req, res) {
     }
 
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     try {
       reportApiError(err, req);
-    } catch (_loggingErr) {
+    } catch (/** @type {any} */ _loggingErr) {
       console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
     }
     console.warn('[API Error]', err);

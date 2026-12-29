@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * End-Of-Event Compliance And Results Packet
  * GET /api/commander/tournaments/:id/export?format=json|csv|hendon_json|hendon_csv
@@ -36,7 +37,12 @@ import { businessDateKey, venueTimeZone } from '../../../../src/lib/commander/bu
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import { csvSafeCell } from '../../../../src/lib/commander/csvSafe';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -62,10 +68,7 @@ function money(value) {
  * spreadsheet treats a crafted name as text instead of a formula.
  */
 function csvCell(value) {
-  if (value === null || value === undefined) return '""';
-  let s = String(value);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return `"${s.replace(/"/g, '""')}"`;
+  return csvSafeCell(value);
 }
 
 function isoDate(ts) {
@@ -101,13 +104,14 @@ export default async function handler(req, res) {
       });
     }
 
-    const { id } = req.query;
+    const rawId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
     const format = String(req.query.format || 'json').toLowerCase();
 
-    if (!id) {
+    if (!id || !UUID_RE.test(id)) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Tournament Id Required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Tournament UUID Required' }
       });
     }
     if (!FORMATS.includes(format)) {
@@ -249,13 +253,14 @@ async function loadTaxEvents(tournament, entries) {
     w2g_generated, w2g_document_url, player_acknowledged, acknowledged_at, notes, created_at`;
 
   try {
-    const { data, error } = await getSupabase()
-      .from('commander_tax_events')
-      .select(COLUMNS)
-      .eq('tournament_id', tournament.id)
-      .limit(500);
-    if (!error) return data || [];
-  } catch (e) { console.warn('[export] tax event read by tournament failed:', e?.message || e); }
+    const { rows } = await readAllPages(() =>
+      getSupabase()
+        .from('commander_tax_events')
+        .select(COLUMNS)
+        .eq('tournament_id', tournament.id),
+    );
+    return rows || [];
+  } catch (/** @type {any} */ e) { console.warn('[export] tax event read by tournament failed:', e?.message || e); }
 
   const playerIds = [...new Set(entries.map(e => e.player_id).filter(Boolean))];
   if (playerIds.length === 0 || tournament.venue_id == null) return [];
@@ -271,19 +276,16 @@ async function loadTaxEvents(tournament, entries) {
   ])];
 
   try {
-    const { data, error: fallbackErr } = await getSupabase()
-      .from('commander_tax_events')
-      .select(COLUMNS)
-      .eq('venue_id', tournament.venue_id)
-      .in('event_date', days)
-      .in('player_id', playerIds)
-      .limit(500);
-    if (fallbackErr) {
-      console.error('[export] tax event fallback read error:', fallbackErr.message || fallbackErr);
-      return [];
-    }
-    return data || [];
-  } catch (e) {
+    const { rows } = await readAllPages(() =>
+      getSupabase()
+        .from('commander_tax_events')
+        .select(COLUMNS)
+        .eq('venue_id', tournament.venue_id)
+        .in('event_date', days)
+        .in('player_id', playerIds),
+    );
+    return rows || [];
+  } catch (/** @type {any} */ e) {
     console.warn('[export] tax event fallback read failed:', e?.message || e);
     return [];
   }
