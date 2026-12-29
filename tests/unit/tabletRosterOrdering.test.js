@@ -129,7 +129,9 @@ it.each([['dealer', dealer], ['tablet', tablet]])('%s invalidates pending QR and
   expect(redemption).toContain('credentialEpoch.current === epoch');
   expect(redemption).toContain('if (!currentAttempt()) return');
   expect(redemption).toContain('Number(targetTable) === Number(tableNumber)');
-  const pin = source.indexOf("fetch('/api/commander/staff/verify-pin'");
+  const pinMatch = source.match(/\b(?:commanderFetch|fetch)\('\/api\/commander\/staff\/verify-pin'/);
+  const pin = pinMatch && typeof pinMatch.index === 'number' ? pinMatch.index : -1;
+  expect(pin).toBeGreaterThanOrEqual(0);
   const request = source.indexOf('await pairDevice(', pin);
   expect(source.slice(pin, request)).toContain('epoch !== credentialEpoch.current');
   expect(source.slice(request, request + 350)).toContain('epoch !== credentialEpoch.current');

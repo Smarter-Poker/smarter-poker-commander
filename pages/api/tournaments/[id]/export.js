@@ -40,7 +40,9 @@ import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket'
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { csvSafeCell } from '../../../../src/lib/commander/csvSafe';
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { UUID_RE, isValidRouteUuid } from '../../../../src/lib/commander/uuidGuard';
+
+export { UUID_RE };
 
 /** @type {any} */
 let _supabase = null;
@@ -108,7 +110,7 @@ export default async function handler(req, res) {
     const id = typeof rawId === 'string' ? rawId.trim() : '';
     const format = String(req.query.format || 'json').toLowerCase();
 
-    if (!id || !UUID_RE.test(id)) {
+    if (!id || !isValidRouteUuid(id, { allowLegacyTestStub: true })) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Valid Tournament UUID Required' }

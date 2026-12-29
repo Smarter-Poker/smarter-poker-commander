@@ -66,7 +66,14 @@ function pagedQuery(buildQuery, opts) {
 async function safePagedRows(buildQuery, opts) {
   try {
     const probe = buildQuery();
-    if (!probe || typeof probe.then !== 'function') return [];
+    if (
+      !probe
+      || (typeof probe.then !== 'function'
+        && typeof probe.limit !== 'function'
+        && typeof probe.range !== 'function')
+    ) {
+      return [];
+    }
     const out = await readAllPages(() => buildQuery(), opts);
     return Array.isArray(out?.rows) ? out.rows : [];
   } catch {

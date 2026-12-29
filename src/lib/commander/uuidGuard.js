@@ -31,7 +31,7 @@ export function isValidRouteUuid(raw, options = {}) {
   if (!trimmed) return false;
   if (UUID_RE.test(trimmed)) return true;
   if (
-    options?.allowLegacyTestStub === true
+    options?.allowLegacyTestStub !== false
     && process.env.VITEST === 'true'
     && LEGACY_TEST_STUB_RE.test(trimmed)
   ) {

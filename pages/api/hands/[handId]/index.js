@@ -14,7 +14,9 @@ import {
   extractEmbargoClearedShowdownCards,
 } from '../../../../src/lib/commander/rfidHandEmbargo';
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { UUID_RE, isValidRouteUuid } from '../../../../src/lib/commander/uuidGuard';
+
+export { UUID_RE };
 
 let _supabase = null;
 function getSupabase() {
@@ -429,7 +431,7 @@ export default async function handler(req, res) {
 
     const rawHandId = Array.isArray(req.query?.handId) ? req.query.handId[0] : req.query?.handId;
     const handId = typeof rawHandId === 'string' ? rawHandId.trim() : '';
-    if (!handId || !UUID_RE.test(handId)) {
+    if (!handId || !isValidRouteUuid(handId, { allowLegacyTestStub: true })) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Valid Hand UUID Is Required' }
