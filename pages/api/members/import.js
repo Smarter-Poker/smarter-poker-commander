@@ -76,7 +76,7 @@ function getSupabase() {
 // 500 rows per request halves the roster reads a large casino migration needs
 // (each request reads the whole roster once to find duplicates).
 const MAX_BATCH_SIZE = 500;
-const ROSTER_COLUMNS = 'id, user_id, first_name, last_name, email, phone, member_number, qr_code, membership_tier, membership_status, member_type, payment_hold, notes, comp_balance, time_balance_minutes, date_of_birth, total_visits, total_hours_played, comp_lifetime_earned, comp_lifetime_redeemed, last_visit, household_primary_member_id, referred_by_member_id, signed_waiver_at';
+const ROSTER_COLUMNS = 'id, user_id, first_name, last_name, email, phone, member_number, qr_code, membership_tier, membership_status, member_type, payment_hold, notes, comp_balance, time_balance_minutes, date_of_birth, total_visits, total_hours_played, comp_lifetime_earned, comp_lifetime_redeemed, last_visit, household_primary_member_id, referred_by_member_id, signed_waiver_at, waiver_signed_at';
 const SAFE_SESSION_RE = /^[A-Za-z0-9._:-]{8,120}$/;
 const SAFE_IDEMPOTENCY_RE = /^[A-Za-z0-9._:-]{8,160}$/;
 const UUID_VALUE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -292,9 +292,33 @@ async function handleExpireMissing(req, res, { venueId, staff }) {
     return;
   }
   const nowIso = new Date().toISOString();
-  let expiredCount = 0;
+  // FA-08: Pre-select candidate rows and strictly exclude staff/admin, lawfully erased,
+  // and note-tagged self-excluded members before expiring active players.
+  const eligibleIds = [];
   for (let i = 0; i < memberIds.length; i += 100) {
     const slice = memberIds.slice(i, i + 100);
+    const { data: candidates, error: selErr } = await getSupabase()
+      .from('commander_members')
+      .select('id, membership_status, member_type, notes')
+      .eq('venue_id', venueId)
+      .in('id', slice);
+    if (selErr) {
+      console.warn('[members/import] expire_missing pre-select failed:', selErr.message || selErr);
+      return res.status(500).json({ success: false, error: 'Could Not Verify Members For Roster Sync' });
+    }
+    for (const m of candidates || []) {
+      const st = String(m.membership_status || '').toLowerCase();
+      const mt = String(m.member_type || '').toLowerCase();
+      if (st !== 'active') continue;
+      if (mt && mt !== 'player') continue;
+      if (isLawfullyErasedMember(m)) continue;
+      if (evaluateMemberSelfExclusionNotes(m).excluded || /\[SELF_EXCLUSION:[^\]]*\]/i.test(String(m.notes || ''))) continue;
+      eligibleIds.push(m.id);
+    }
+  }
+  let expiredCount = 0;
+  for (let i = 0; i < eligibleIds.length; i += 100) {
+    const slice = eligibleIds.slice(i, i + 100);
     const { data: updatedRows, error: updErr } = await getSupabase()
       .from('commander_members')
       .update({
@@ -316,14 +340,17 @@ async function handleExpireMissing(req, res, { venueId, staff }) {
     expiredCount += Array.isArray(updatedRows) ? updatedRows.length : 0;
   }
   try {
-    await logAudit(getSupabase(), {
-      venue_id: venueId,
-      staff_id: staff.id || null,
-      staff_name: staff.display_name || 'Manager',
+    await logAudit({
+      venueId,
+      staffId: staff.id || null,
+      actorType: 'staff',
       action: 'members_roster_sync_expired_missing',
-      category: normalizeAuditCategory('members'),
-      details: {
+      actionCategory: normalizeAuditCategory('members'),
+      targetType: 'venue',
+      targetId: String(venueId),
+      metadata: {
         requested_count: memberIds.length,
+        eligible_count: eligibleIds.length,
         expired_count: expiredCount,
         approver_id: approvalOut.approver_id || null,
         approver_role: approvalOut.approver_role || null,
@@ -801,6 +828,9 @@ export default async function handler(req, res) {
       for (const k of Array.isArray(priorSeen.numbers) ? priorSeen.numbers : []) seenBatchNumbers.add(String(k));
       for (const k of Array.isArray(priorSeen.phones) ? priorSeen.phones : []) seenBatchPhones.add(String(k));
       for (const k of Array.isArray(priorSeen.qr_codes) ? priorSeen.qr_codes : []) seenBatchQr.add(String(k));
+      for (const id of Array.isArray(priorSeen.matched_existing_ids) ? priorSeen.matched_existing_ids : []) {
+        matchedExistingIds.add(String(id));
+      }
     }
 
     for (let i = 0; i < rows.length; i++) {
@@ -918,12 +948,14 @@ export default async function handler(req, res) {
       }
       const rawSelfExclFlag = raw.self_excluded ?? raw.self_excl_flag ?? raw.exclusion_code;
       const rawBanFlag = raw.is_banned ?? raw.bar_flag ?? raw.ban_code;
+      let autoSuspendedExpiredId = false;
       if (isTruthyComplianceFlag(rawSelfExclFlag) || (rawSelfExclFlag && normalizeImportStatus(rawSelfExclFlag) === 'self_excluded')) {
         membershipStatus = 'self_excluded';
       } else if (membershipStatus === 'active' && (isTruthyComplianceFlag(rawBanFlag) || (rawBanFlag && normalizeImportStatus(rawBanFlag) === 'banned'))) {
         membershipStatus = 'banned';
       } else if (complianceFlag.expired_id && suspendExpiredIds && membershipStatus === 'active') {
         membershipStatus = 'suspended';
+        autoSuspendedExpiredId = true;
         notices.push({ row: rowNum, name: displayName, reason: `Auto-Suspended Due To Expired ID (${idExpiry.value})` });
       }
 
@@ -1063,7 +1095,23 @@ export default async function handler(req, res) {
       }
       const rowMergeOrUpdate = Boolean(explicitMergeTarget) || dedupMode === 'update';
       if (matchedKeys.length && rowMergeOrUpdate) {
-        if (!explicitMergeTarget) {
+        if (explicitMergeTarget) {
+          // FA-06: Ensure explicit merge never hijacks or collides with another member's
+          // member_number, email, or phone (or an earlier row in this same batch).
+          const targetIdStr = String(explicitMergeTarget.id);
+          const hasOtherOwner = (set) => Boolean(set && [...set].some((m) => String(m.id) !== targetIdStr));
+          if ((numKey && (hasOtherOwner(byNumber.get(numKey)) || seenBatchNumbers.has(numKey)))
+            || (emailKey && (hasOtherOwner(byEmail.get(emailKey)) || seenBatchEmails.has(emailKey)))
+            || (phoneKey && (hasOtherOwner(byPhone.get(phoneKey)) || seenBatchPhones.has(phoneKey)))) {
+            errors.push({
+              row: rowNum,
+              name: displayName,
+              reason: 'Member Identifiers Conflict With Another Existing Record',
+              raw,
+            });
+            continue;
+          }
+        } else {
           const candidates = [...matchedKeys[0]].filter(member => matchedKeys.every(matches => matches.has(member)));
           if (candidates.length !== 1) {
             errors.push({ row: rowNum, name: displayName, reason: 'Member Identifiers Match Multiple Records', raw });
@@ -1134,8 +1182,11 @@ export default async function handler(req, res) {
             }
           }
           queuedUpdateMemberIds.add(existingMatch.id);
+          if (numKey) seenBatchNumbers.add(numKey);
+          if (emailKey) seenBatchEmails.add(emailKey);
+          if (phoneKey) seenBatchPhones.add(phoneKey);
           const nowIso = new Date().toISOString();
-          const hasExplicitStatusInput = Boolean(rawStatusStr || rawSelfExclFlag !== undefined || rawBanFlag !== undefined || (rawNotesText && /\[SELF_EXCLUSION:[^\]]*\]/i.test(rawNotesText)));
+          const hasExplicitStatusInput = Boolean(rawStatusStr || autoSuspendedExpiredId || rawSelfExclFlag !== undefined || rawBanFlag !== undefined || (rawNotesText && /\[SELF_EXCLUSION:[^\]]*\]/i.test(rawNotesText)));
           const patch = {
             updated_at: nowIso,
             last_edited_by: staff.display_name || 'CSV Import',
@@ -1177,7 +1228,7 @@ export default async function handler(req, res) {
             patch.payment_hold = true;
             patch.payment_hold_reason = holdRes.reason || 'Imported Payment Hold';
           }
-          if (waiverRes.value && !existingMatch.signed_waiver_at) {
+          if (waiverRes.value && !(existingMatch.signed_waiver_at || existingMatch.waiver_signed_at)) {
             patch.signed_waiver_at = waiverRes.value.signed_at;
             patch.waiver_signed_at = waiverRes.value.signed_at;
             if (waiverRes.value.version) {
@@ -1481,6 +1532,7 @@ export default async function handler(req, res) {
             numbers: [...seenBatchNumbers],
             phones: [...seenBatchPhones],
             qr_codes: [...seenBatchQr],
+            matched_existing_ids: [...matchedExistingIds],
           },
           duplicates: duplicates.slice(0, 50),
           notices,
@@ -1507,24 +1559,58 @@ export default async function handler(req, res) {
       const stagedFileSha = sanitizeImportText(req.body?.file_sha256 || '').toLowerCase();
       let satisfiedByStagedJob = false;
       if (stagedJobId && stagedFileSha) {
+        const nowMs = Date.now();
+        const stagedTtlMs = 24 * 60 * 60 * 1000;
         const stagedList = Array.isArray(settingsRes.data?.desk_customization?.member_import_jobs)
           ? settingsRes.data.desk_customization.member_import_jobs
           : [];
-        const matchedJob = stagedList.find((j) => (
-          j && j.job_id === stagedJobId
-          && j.status === 'approved'
-          && String(j.file_sha256 || '').toLowerCase() === stagedFileSha
-          && Number(j.opening_comp_dollars || 0) >= totalOpeningCompDollars
-          && Number(j.opening_time_minutes || 0) >= totalOpeningTimeMinutes
-          && (!ownerApprovalRequired || String(j.approved_by_role || '').toLowerCase() === 'owner')
-        ));
+        const matchedJob = stagedList.find((j) => {
+          if (!j || j.job_id !== stagedJobId || j.status !== 'approved') return false;
+          const stagedTs = Date.parse(j.staged_at || '');
+          const approvedTs = Date.parse(j.approved_at || '');
+          if (!Number.isFinite(stagedTs) || !Number.isFinite(approvedTs)) return false;
+          if ((nowMs - stagedTs) > stagedTtlMs) return false;
+          if (String(j.file_sha256 || '').toLowerCase() !== stagedFileSha) return false;
+          if (ownerApprovalRequired && String(j.approved_by_role || '').toLowerCase() !== 'owner') return false;
+          return true;
+        });
         if (matchedJob) {
-          satisfiedByStagedJob = true;
-          openingApprovalOut.dual_custody_verified = true;
-          openingApprovalOut.approver_id = matchedJob.approved_by_id || null;
-          openingApprovalOut.approver_name = matchedJob.approved_by_name || null;
-          openingApprovalOut.approver_role = matchedJob.approved_by_role || 'owner';
-          openingApprovalOut.staged_job_id = matchedJob.job_id;
+          // FA-02: Sum any opening balances already committed under this staged_job_id
+          // so a multi-chunk or replayed commit can never exceed the approved ceiling.
+          let committedComps = 0;
+          let committedTime = 0;
+          let usageCheckOk = true;
+          try {
+            const { data: priorStagedLogs, error: usageErr } = await getSupabase()
+              .from('commander_system_log')
+              .select('details')
+              .eq('venue_id', venueId)
+              .eq('action', 'members_csv_import_batch')
+              .order('created_at', { ascending: false })
+              .limit(200);
+            if (usageErr) {
+              usageCheckOk = false;
+            } else {
+              for (const row of priorStagedLogs || []) {
+                if (row?.details?.staged_job_id === matchedJob.job_id) {
+                  committedComps += Number(row.details.opening_comp_dollars || 0);
+                  committedTime += Number(row.details.opening_time_minutes || 0);
+                }
+              }
+            }
+          } catch {
+            usageCheckOk = false;
+          }
+          const withinCompCeiling = (committedComps + totalOpeningCompDollars) <= (Number(matchedJob.opening_comp_dollars || 0) + 0.005);
+          const withinTimeCeiling = (committedTime + totalOpeningTimeMinutes) <= Number(matchedJob.opening_time_minutes || 0);
+          if (usageCheckOk && withinCompCeiling && withinTimeCeiling) {
+            satisfiedByStagedJob = true;
+            openingApprovalOut.dual_custody_verified = true;
+            openingApprovalOut.approver_id = matchedJob.approved_by_id || null;
+            openingApprovalOut.approver_name = matchedJob.approved_by_name || null;
+            openingApprovalOut.approver_role = matchedJob.approved_by_role || 'owner';
+            openingApprovalOut.staged_job_id = matchedJob.job_id;
+          }
         }
       }
       if (!satisfiedByStagedJob) {
@@ -2073,6 +2159,7 @@ export default async function handler(req, res) {
           actor_name: createdByName,
           ...(openingApprovalOut.approver_id ? { dual_custody_approver_id: openingApprovalOut.approver_id } : {}),
           ...(openingApprovalOut.approver_role ? { dual_custody_approver_role: openingApprovalOut.approver_role } : {}),
+          ...(openingApprovalOut.staged_job_id ? { staged_job_id: openingApprovalOut.staged_job_id } : {}),
           ...(openingApprovalOut.solo_owner_self_approval ? { solo_owner_self_approval: true } : {}),
         },
         req,
@@ -2162,6 +2249,11 @@ export default async function handler(req, res) {
             details: {
               idempotency_key: idemKey || null,
               import_session_id: importSessionId,
+              ...(openingApprovalOut.staged_job_id ? {
+                staged_job_id: openingApprovalOut.staged_job_id,
+                opening_comp_dollars: totalOpeningCompDollars,
+                opening_time_minutes: totalOpeningTimeMinutes,
+              } : {}),
               file_label: sanitizeImportText(fileName).replace(/[^A-Za-z0-9 ._-]/g, '').slice(0, 80) || null,
               training_batch: trainingBatch,
               chunk_row_offset: baseOffset,

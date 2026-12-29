@@ -26521,5 +26521,8 @@
   "Could Not Stage Import ({{1}}": "No Se Pudo Preparar La Importacion ({{1}}",
   "Could Not Approve Staged Job ({{1}}": "No Se Pudo Aprobar La Importacion Preparada ({{1}}",
   "Join A Second File (Optional": "Unir Un Segundo Archivo (Opcional",
-  "Master Roster Sync (Optional": "Sincronizacion De Lista Maestra (Opcional"
+  "Master Roster Sync (Optional": "Sincronizacion De Lista Maestra (Opcional",
+  "No Printable Member Cards": "No Hay Tarjetas De Miembro Para Imprimir",
+  "Pop-Up Blocked. Allow Pop-Ups For This Site To Print": "Ventana Emergente Bloqueada. Permite Ventanas Emergentes Para Este Sitio Para Imprimir",
+  "Pop-Up Blocked. Allow Pop-Ups For This Site To Print.": "Ventana Emergente Bloqueada. Permite Ventanas Emergentes Para Este Sitio Para Imprimir."
 }

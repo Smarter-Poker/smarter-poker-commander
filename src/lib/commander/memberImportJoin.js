@@ -168,29 +168,34 @@ export function joinRosterTables(primary, secondary, options = {}) {
     if (!entry.matched) unmatchedSecondary += 1;
   }
 
-  // Map primary headers case-insensitively.
+  // Map primary headers case-insensitively (skip blank/whitespace headers so they never falsely collide).
   const primaryHeaderMap = new Map();
   const usedHeadersLower = new Set();
   for (let i = 0; i < primaryHeaders.length; i += 1) {
     const lower = primaryHeaders[i].trim().toLowerCase();
-    if (!primaryHeaderMap.has(lower)) {
-      primaryHeaderMap.set(lower, i);
+    if (lower) {
+      if (!primaryHeaderMap.has(lower)) {
+        primaryHeaderMap.set(lower, i);
+      }
+      usedHeadersLower.add(lower);
     }
-    usedHeadersLower.add(lower);
   }
 
   // Determine how each secondary column merges into the output table.
   const outHeaders = [...primaryHeaders];
   const fillOperations = []; // { pIdx, sIdx }
   const appendColumns = []; // { sIdx }
+  const matchedPrimaryCols = new Set();
 
   for (let sIdx = 0; sIdx < secondaryHeaders.length; sIdx += 1) {
     if (sIdx === sKeyIdx) continue;
-    const sHeader = secondaryHeaders[sIdx] || `Column ${sIdx + 1}`;
-    const lower = sHeader.trim().toLowerCase();
+    const rawHeader = String(secondaryHeaders[sIdx] ?? '').trim();
+    const sHeader = rawHeader || `Column ${sIdx + 1}`;
+    const lower = sHeader.toLowerCase();
 
-    if (primaryHeaderMap.has(lower)) {
+    if (rawHeader && primaryHeaderMap.has(lower) && !matchedPrimaryCols.has(primaryHeaderMap.get(lower))) {
       const pIdx = primaryHeaderMap.get(lower);
+      matchedPrimaryCols.add(pIdx);
       fillOperations.push({ pIdx, sIdx });
 
       // Check whether both primary and secondary carry data on any matched row.
