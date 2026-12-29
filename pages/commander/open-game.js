@@ -1364,20 +1364,25 @@ export default function OpenGame() {
                           key={item.key}
                           className="rounded-xl border border-[#2A4560] bg-[#040D18] p-3 flex flex-wrap items-center justify-between gap-2.5"
                         >
-                          <div className="flex items-center gap-2.5">
+                          <SatinButton
+                            variant="secondary"
+                            type="button"
+                            onClick={() => quickPickInterestList(item)}
+                            className="min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#1054AE]/40 hover:border-[#1054AE] text-left flex items-center gap-2.5 transition-colors"
+                          >
                             <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: item.color }} />
                             <span className="text-sm font-bold text-white">{item.type} {item.stakes}</span>
                             <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#1054AE]/20 text-[#F2F7FF]">
                               {item.count} Waiting
                             </span>
-                          </div>
+                          </SatinButton>
                           <div className="flex flex-wrap items-center gap-2">
                             {availableTables.length > 0 && (
                               <select
                                 aria-label={`Table For ${item.type} ${item.stakes}`}
                                 value={chosenTableId}
                                 onChange={(e) => setInterestTableByKey((prev) => ({ ...prev, [item.key]: e.target.value }))}
-                                className="min-h-[40px] rounded-xl border border-[#445E77] bg-[#0A1829] px-2.5 text-xs font-semibold text-[#F2F7FF]"
+                                className="min-h-[44px] rounded-xl border border-[#445E77] bg-[#0A1829] px-2.5 text-xs font-semibold text-[#F2F7FF]"
                               >
                                 {availableTables.map((tbl) => {
                                   const tNum = tbl.table_number ?? tbl.number;
@@ -1389,15 +1394,6 @@ export default function OpenGame() {
                                 })}
                               </select>
                             )}
-                            <SatinButton
-                              variant="secondary"
-                              size="sm"
-                              type="button"
-                              onClick={() => quickPickInterestList(item)}
-                              className="min-h-[44px] px-3 text-xs font-semibold"
-                            >
-                              Configure Step-By-Step
-                            </SatinButton>
                             <SatinButton
                               variant="primary"
                               size="sm"

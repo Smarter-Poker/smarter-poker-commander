@@ -205,6 +205,7 @@ describe('P8-06 - Dynamic Floor/System Mounts, .wl-toolbar 4-Button Law, Webhook
     const openGameSrc = read('pages/commander/open-game.js');
     expect(openGameSrc).toContain("'/api/commander/waitlist/launch-interest-list'");
     expect(openGameSrc).toContain('1-Tap Launch From Interest List');
+    expect(openGameSrc).toMatch(/<SatinButton[\s\S]{0,300}onClick=\{\(\) => quickPickInterestList\(item\)\}[\s\S]{0,500}\{item\.type\} \{item\.stakes\}[\s\S]{0,300}\{item\.count\} Waiting[\s\S]{0,120}<\/SatinButton>/);
 
     const tabletsSrc = read('pages/commander/table-tablets.js');
     expect(tabletsSrc).toMatch(/HardwareFleetWidget\s*=\s*dynamic\(/);
