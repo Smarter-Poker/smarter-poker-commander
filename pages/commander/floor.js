@@ -85,6 +85,18 @@ const TableChangeBoardPanel = dynamic(
   () => import('../../src/components/commander/waitlist/TableChangeBoardPanel'),
   { ssr: false }
 );
+const FloorPaController = dynamic(
+  () => import('../../src/components/commander/FloorPaController'),
+  { ssr: false }
+);
+const EmergencyPaperSheet = dynamic(
+  () => import('../../src/components/commander/EmergencyPaperSheet'),
+  { ssr: false }
+);
+const ChipRunnerPanel = dynamic(
+  () => import('../../src/components/commander/cashier/ChipRunnerPanel'),
+  { ssr: false }
+);
 
 const STATUS_CONFIG = {
   in_use: { color: '#F2F7FF', glow: '0 0 12px rgba(16, 84, 174,0.45)', label: 'Active' },
@@ -545,6 +557,9 @@ export default function FloorMap() {
   const [transferRequestsCount, setTransferRequestsCount] = useState(0);
   const [mustMoveOpen, setMustMoveOpen] = useState(false);
   const [balanceAdvisorOpen, setBalanceAdvisorOpen] = useState(false);
+  const [floorPaOpen, setFloorPaOpen] = useState(false);
+  const [paperSheetOpen, setPaperSheetOpen] = useState(false);
+  const [chipRunnerOpen, setChipRunnerOpen] = useState(false);
 
   // Lazy-arm FloorQrSpotlightBar only on the first hardware scan so /commander/floor pays 0 chunk overhead on idle load
   useEffect(() => {
@@ -1383,6 +1398,45 @@ export default function FloorMap() {
                 AI Table Balance
               </SatinButton>
             )}
+            {venueId && !editMode && (
+              <SatinButton
+                type="button"
+                variant={floorPaOpen ? 'primary' : 'secondary'}
+                size="sm"
+                aria-expanded={floorPaOpen}
+                onClick={() => setFloorPaOpen((prev) => !prev)}
+                data-testid="floor-toggle-pa-controller"
+                style={{ ...btnStyle, width: 'auto', padding: '0 10px' }}
+              >
+                {floorPaOpen ? 'Hide Floor PA' : 'Floor PA'}
+              </SatinButton>
+            )}
+            {venueId && !editMode && (
+              <SatinButton
+                type="button"
+                variant={chipRunnerOpen ? 'primary' : 'secondary'}
+                size="sm"
+                aria-expanded={chipRunnerOpen}
+                onClick={() => setChipRunnerOpen((prev) => !prev)}
+                data-testid="floor-toggle-chip-runner"
+                style={{ ...btnStyle, width: 'auto', padding: '0 10px' }}
+              >
+                {chipRunnerOpen ? 'Hide Chip Runner' : 'Chip Runner'}
+              </SatinButton>
+            )}
+            {venueId && !editMode && (
+              <SatinButton
+                type="button"
+                variant={paperSheetOpen ? 'primary' : 'secondary'}
+                size="sm"
+                aria-expanded={paperSheetOpen}
+                onClick={() => setPaperSheetOpen((prev) => !prev)}
+                data-testid="floor-toggle-emergency-paper-sheet"
+                style={{ ...btnStyle, width: 'auto', padding: '0 10px' }}
+              >
+                {paperSheetOpen ? 'Hide Paper DR' : 'Paper DR Sheet'}
+              </SatinButton>
+            )}
             <SatinButton onClick={() => fetchAll()} style={btnStyle} aria-label="Refresh Floor Map">
               <RefreshCw size={15} color="#BDD0E2" />
             </SatinButton>
@@ -1607,6 +1661,24 @@ export default function FloorMap() {
               onClose={() => setConciergeOpen(false)}
               onNotify={(msg) => setToast({ type: msg?.type || 'success', text: msg?.text || String(msg || '') })}
             />
+          </div>
+        )}
+
+        {venueId && !editMode && floorPaOpen && (
+          <div style={{ maxWidth: 1200, margin: '8px auto 0', padding: '0 16px', width: '100%' }}>
+            <FloorPaController />
+          </div>
+        )}
+
+        {venueId && !editMode && chipRunnerOpen && (
+          <div style={{ maxWidth: 1200, margin: '8px auto 0', padding: '0 16px', width: '100%' }}>
+            <ChipRunnerPanel venueId={venueId} />
+          </div>
+        )}
+
+        {venueId && !editMode && paperSheetOpen && (
+          <div style={{ maxWidth: 1200, margin: '8px auto 0', padding: '0 16px', width: '100%' }}>
+            <EmergencyPaperSheet venueId={venueId} />
           </div>
         )}
 

@@ -25,6 +25,10 @@ import {
   normalizePlayerLocale,
   formatLocalizedWaitlistSms,
 } from '@smarter-poker/commander-shared/lib/commander/playerApiContracts';
+import {
+  classifyInboundFreerollSms,
+  processFreerollSmsReply,
+} from '../../../../src/lib/commander/freerollSmsReplyProcessor';
 
 let _supabase = null;
 function getSupabase() {
@@ -515,8 +519,9 @@ export default async function handler(req, res) {
 
     const last10 = normalizePhoneLast10(fromPhone);
     const cmd = parseInboundSmsCommand(bodyText);
+    const freerollIntent = classifyInboundFreerollSms(bodyText);
 
-    if (cmd.action === 'help') {
+    if (cmd.action === 'help' && !freerollIntent.isExplicitFreeroll && !freerollIntent.isGenericFallback) {
       return sendTwiml(
         res,
         'Club Commander Waitlist SMS: Reply 1 To Confirm Seat, 2 To Push Back 2 Spots, 9 Or LEAVE To Cancel Waitlist, STATUS For Queue Position, JOIN <ClubCode> <Stakes Game> To Join, Or STOP To Opt Out Of All SMS.'
@@ -733,6 +738,22 @@ export default async function handler(req, res) {
       );
     }
 
+    // ── EXPLICIT FREEROLL RSVP KEYWORDS (RSVP / FREEROLL / CONFIRM FREEROLL / DECLINE FREEROLL / CANCEL RSVP) ──
+    if (freerollIntent.isExplicitFreeroll && freerollIntent.freerollCommand) {
+      const frExplicit = await processFreerollSmsReply({
+        supabase,
+        fromPhone,
+        command: freerollIntent.freerollCommand,
+        venueId: resolvedVenueId,
+        prematchedMembers: matchedMembers,
+        locale: resolveEffectiveSmsLocale(resolvedVenueId),
+      });
+      if (frExplicit.statusCode >= 500) {
+        return res.status(500).json({ error: 'Webhook Handler Failed' });
+      }
+      return completeAndSendTwiml(frExplicit.localizedReply);
+    }
+
     // Refuse outbound waitlist enrollment if phone is actively opted out
     if (cmd.action === 'join') {
       try {
@@ -777,9 +798,25 @@ export default async function handler(req, res) {
       primaryEntry = fullEntry || primarySummary;
     }
 
-    // ── CONFIRM (1 / YES / CONFIRM / HOLD) ───────────────────────────────────
-    if (cmd.action === 'confirm') {
+    // ── CONFIRM (1 / YES / CONFIRM / HOLD, plus Y when active waitlist row exists) ──
+    if (cmd.action === 'confirm' || (freerollIntent.token === 'Y' && primaryEntry)) {
       if (!primaryEntry) {
+        if (freerollIntent.isGenericFallback && freerollIntent.freerollCommand) {
+          const frConfirmFallback = await processFreerollSmsReply({
+            supabase,
+            fromPhone,
+            command: freerollIntent.freerollCommand,
+            venueId: resolvedVenueId,
+            prematchedMembers: matchedMembers,
+            locale: resolveEffectiveSmsLocale(resolvedVenueId),
+          });
+          if (frConfirmFallback.statusCode >= 500) {
+            return res.status(500).json({ error: 'Webhook Handler Failed' });
+          }
+          if (frConfirmFallback.matched) {
+            return completeAndSendTwiml(frConfirmFallback.localizedReply);
+          }
+        }
         return completeAndSendTwiml(
           'No Active Waitlist Entry Was Found For Your Number. Reply JOIN <Game> Or Visit The Front Desk.'
         );
@@ -817,6 +854,22 @@ export default async function handler(req, res) {
     // ── PASS / PUSH BACK 2 SPOTS (2 / PUSH BACK / LATER / PASS / DELAY) ─────
     if (cmd.action === 'pass') {
       if (!primaryEntry) {
+        if (freerollIntent.isGenericFallback && freerollIntent.freerollCommand) {
+          const frPassFallback = await processFreerollSmsReply({
+            supabase,
+            fromPhone,
+            command: freerollIntent.freerollCommand,
+            venueId: resolvedVenueId,
+            prematchedMembers: matchedMembers,
+            locale: resolveEffectiveSmsLocale(resolvedVenueId),
+          });
+          if (frPassFallback.statusCode >= 500) {
+            return res.status(500).json({ error: 'Webhook Handler Failed' });
+          }
+          if (frPassFallback.matched) {
+            return completeAndSendTwiml(frPassFallback.localizedReply);
+          }
+        }
         return completeAndSendTwiml(
           'No Active Waitlist Entry Was Found For Your Number. Reply JOIN <Game> Or Visit The Front Desk.'
         );
@@ -1095,6 +1148,27 @@ export default async function handler(req, res) {
           { gameLabel, position },
           matchedGame.venue_id,
         )
+      );
+    }
+
+    // ── GENERIC FREEROLL RSVP FALLBACK (Y / NO / N / DECLINE / DEFER when no waitlist command handled it) ──
+    if (freerollIntent.isGenericFallback && freerollIntent.freerollCommand) {
+      const frGeneric = await processFreerollSmsReply({
+        supabase,
+        fromPhone,
+        command: freerollIntent.freerollCommand,
+        venueId: resolvedVenueId,
+        prematchedMembers: matchedMembers,
+        locale: resolveEffectiveSmsLocale(resolvedVenueId),
+      });
+      if (frGeneric.statusCode >= 500) {
+        return res.status(500).json({ error: 'Webhook Handler Failed' });
+      }
+      if (frGeneric.matched) {
+        return completeAndSendTwiml(frGeneric.localizedReply);
+      }
+      return completeAndSendTwiml(
+        'No Active Waitlist Or Free Roll Entry Was Found For Your Number. Reply JOIN <Game> Or Visit The Front Desk.'
       );
     }
 

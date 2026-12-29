@@ -145,6 +145,20 @@ export default async function handler(req, res) {
   const ready = detail.staff_session_secret && detail.supabase_jwt_secret && detail.supabase_url
     && detail.supabase_service_role && credential.valid === true;
   const auth = mayReadHealthDetail(req) ? { ready, ...detail } : { ready };
+  const webpushConfigured = Boolean(
+    String(process.env.VAPID_PRIVATE_KEY || '').trim()
+    && String(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '').trim(),
+  );
+  // Direct Twilio webhook/REST credentials check (outbound SMS relay readiness also checks isTwilioConfigured / smsTransport in /api/readiness).
+  const capabilities = {
+    tin_crypto_configured: Boolean(String(process.env.ACCOUNTING_TOKEN_KEY || '').trim()),
+    twilio_configured: Boolean(
+      String(process.env.TWILIO_ACCOUNT_SID || '').trim()
+      && String(process.env.TWILIO_AUTH_TOKEN || '').trim(),
+    ),
+    webpush_configured: webpushConfigured,
+    stripe_configured: Boolean(String(process.env.STRIPE_SECRET_KEY || '').trim()),
+  };
 
   return res.status(200).json({
     // 'degraded' when a key is configured and does NOT work. The header
@@ -155,8 +169,9 @@ export default async function handler(req, res) {
     request_id: reqId,
     environment: process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? 'development',
     timestamp: new Date().toISOString(),
-    // Presence only: never expose VAPID key values.
-    webpush_configured: Boolean(process.env.VAPID_PRIVATE_KEY && process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY),
+    // Presence only: never expose VAPID or provider key values.
+    webpush_configured: webpushConfigured,
+    capabilities,
     // Public: one boolean. Per-secret presence only for the probe (above).
     auth,
   });
