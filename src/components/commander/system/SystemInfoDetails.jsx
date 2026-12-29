@@ -484,7 +484,7 @@ export default function SystemInfoDetails({
           </p>
           {diagNotice && <p role="status" className="mt-1 text-xs font-semibold text-[#F2F7FF]">{diagNotice}</p>}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <SatinButton
             variant="primary"
             size="sm"
