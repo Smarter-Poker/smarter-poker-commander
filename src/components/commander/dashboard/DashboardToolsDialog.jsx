@@ -3,6 +3,7 @@ import { ArrowRight, Lock, Search, X } from 'lucide-react';
 import DisplayWallArtwork from './DisplayWallArtwork';
 import PokerToolArtwork from './PokerToolArtwork';
 import FloorAttention from '../floor/FloorAttention';
+import { SatinDialog } from '../shared/Satin';
 import styles from './DashboardToolsDialog.module.css';
 
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
@@ -106,19 +107,24 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
     controls[(index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();
   };
   useEffect(() => {
-    const dialog = dialogRef.current;
-    const opener = document.activeElement;
     const previousOverflow = document.body.style.overflow;
-    if (!dialog.open) dialog.showModal();
     document.body.style.overflow = 'hidden';
     return () => {
-      if (dialog.open) dialog.close();
       document.body.style.overflow = previousOverflow;
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
   return (
-    <dialog ref={dialogRef} className={styles.dialog} aria-labelledby="dashboard-tools-title" aria-describedby="dashboard-tools-description" data-tools-category={card.id} onKeyDown={containTab} onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if (event.target === dialogRef.current) onClose(); }}>
+    <SatinDialog
+      id="dashboard-room-tools"
+      open={true}
+      onDismiss={onClose}
+      pauseFocusTrap={true}
+      labelledBy="dashboard-tools-title"
+      className="!p-0"
+      sheetClassName="!p-0 !max-w-none !max-h-none !w-auto !bg-transparent !border-0 !shadow-none !overflow-visible"
+      style={{ padding: 0, maxWidth: 'none', maxHeight: 'none', width: 'auto', background: 'transparent', border: 0, boxShadow: 'none', overflow: 'visible' }}
+    >
+      <div ref={dialogRef} className={styles.dialog} aria-describedby="dashboard-tools-description" data-tools-category={card.id} onKeyDown={containTab}>
       <div className={styles.content}>
         <header className={styles.heading} data-cobalt-tools-hero="" data-dark-surface="">
           {card.id === 'reports' ? <picture className={styles.artwork}>
@@ -165,6 +171,7 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
           </div>
         </div>
       </div>
-    </dialog>
+      </div>
+    </SatinDialog>
   );
 }

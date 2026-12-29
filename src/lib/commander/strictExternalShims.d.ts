@@ -12,6 +12,7 @@ declare module '@smarter-poker/commander-shared/lib/commander/playerApiContracts
     min_minutes: number;
     max_minutes: number;
   }): string;
+  export function normalizePlayerLocale(locale?: unknown): string;
 }
 
 declare module '@smarter-poker/commander-shared/lib/apiErrorHandler' {

@@ -24,6 +24,7 @@ import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { getScoringLabel, parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderboardPrizes';
@@ -703,10 +704,13 @@ export default function LeaderboardDisplay() {
     if (!venueId) return;
     const controller = new AbortController();
     fetchData(controller.signal);
-    const p = setInterval(() => fetchData(controller.signal), 30000);
     const c = setInterval(() => setNow(new Date()), 1000);
-    return () => { controller.abort(); clearInterval(p); clearInterval(c); };
+    return () => { controller.abort(); clearInterval(c); };
   }, [venueId, fetchData, setNow]);
+
+  useVisibilityPolling(() => {
+    fetchData();
+  }, 30000, { enabled: Boolean(venueId) });
 
   useEffect(() => {
     if (boards.length <= 1) {

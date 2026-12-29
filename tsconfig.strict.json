@@ -73,7 +73,22 @@
     "src/lib/commander/chopDealW2gEngine.js",
     "src/lib/commander/csvSafe.js",
     "src/lib/commander/counterfeitSerialAlert.js",
-    "src/lib/commander/expiredIdStop.js"
+    "src/lib/commander/expiredIdStop.js",
+    "src/lib/commander/cageReconciliationCheck.js",
+    "src/lib/commander/ctrTracking.js",
+    "src/lib/commander/dailyAnalyticsRollup.js",
+    "src/lib/commander/irsEfileExport.js",
+    "src/lib/commander/regulatoryEfilingExport.js",
+    "src/lib/commander/financialHolds.js",
+    "src/lib/commander/promoPayoutIdStop.js",
+    "src/lib/commander/physicalSafeLockers.js",
+    "src/lib/commander/offlineQueue.js",
+    "src/lib/commander/printQueue.js",
+    "src/lib/commander/staffAudit.js",
+    "src/lib/commander/cageExceptionWatchRead.js",
+    "src/lib/commander/cashierDrawersRead.js",
+    "src/lib/commander/freerollPhase5Engine.js",
+    "src/lib/commander/freerollSmsReplyProcessor.js"
   ],
   "exclude": [
     "node_modules"

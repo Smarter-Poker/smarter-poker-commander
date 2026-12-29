@@ -8,6 +8,7 @@
  */
 import { useState, useMemo } from 'react';
 import { FlaskConical, X, Plus, PhoneCall, Trophy, Tv, RotateCcw, CheckCircle2 } from 'lucide-react';
+import { SatinDialog } from './shared/Satin';
 import {
   SANDBOX_TOUR_STEPS,
   createSandboxState,
@@ -60,13 +61,14 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="60-Second Guided Sandbox Preview"
-      className="fixed inset-0 z-[95] bg-black/75 flex items-center justify-center p-4"
+    <SatinDialog
+      id="sandbox-guided-preview"
+      open={isOpen}
+      onDismiss={onClose}
+      label="60-Second Guided Sandbox Preview"
+      className="z-[95] bg-black/75 p-4"
+      sheetClassName="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#0A1829] border border-[#1054AE]/60 !p-0 shadow-2xl"
     >
-      <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#0A1829] border border-[#1054AE]/60 shadow-2xl">
         <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#1054AE]/15 flex items-center justify-center">
@@ -244,7 +246,6 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
             </ul>
           </div>
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

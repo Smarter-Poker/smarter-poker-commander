@@ -9,6 +9,7 @@
  */
 import { useState, useEffect } from 'react';
 import { X, Mail, KeyRound, Loader2, CheckCircle2, Delete, ArrowRight } from 'lucide-react';
+import { SatinDialog } from '../shared/Satin';
 import { supabase } from '../../../lib/supabase';
 import { storeCommanderSession, consumeReturnUrl } from '../../../lib/commander/staffSession';
 import { clearAdminPinSession, purgeSensitiveOperatorState } from '../../../lib/commanderLogout';
@@ -201,17 +202,14 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[1100] flex items-center justify-center overflow-y-auto bg-black/80 backdrop-blur-sm p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={mode === 'forgot' ? 'Reset Password' : 'Staff Quick-PIN Login'}
-      onClick={() => onClose?.()}
+    <SatinDialog
+      id="login-auth-modal"
+      open={true}
+      onDismiss={() => onClose?.()}
+      label={mode === 'forgot' ? 'Reset Password' : 'Staff Quick-PIN Login'}
+      className="z-[1100] overflow-y-auto bg-black/80 backdrop-blur-sm p-4"
+      sheetClassName="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col rounded-2xl bg-[#0A1829] border border-[#445E77] !p-0 shadow-2xl overflow-hidden font-sans"
     >
-      <div
-        className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col rounded-2xl bg-[#0A1829] border border-[#445E77] shadow-2xl overflow-hidden font-sans"
-        onClick={(e) => e.stopPropagation()}
-      >
         <div className="flex shrink-0 items-center justify-between px-5 py-4 border-b border-[#445E77]">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/20 flex items-center justify-center">
@@ -377,7 +375,6 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
             </form>
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

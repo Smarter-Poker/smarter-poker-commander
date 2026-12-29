@@ -24,6 +24,7 @@ export const VALID_LOCKER_STATUSES = Object.freeze([
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** @param {unknown} numOrLabel */
 export function formatSafeLockerNumber(numOrLabel) {
   const raw = String(numOrLabel ?? '').trim();
   const digits = raw.replace(/\D/g, '');
@@ -184,8 +185,8 @@ export function validateDualKeyLockerAccess({
  * @param {Record<string, any>} [opts]
  */
 export function computeNextLockerBillingDate(currentBillingDate = null, { now = new Date(), timeZone = undefined } = {}) {
-  const todayKey = businessDateKey(now, timeZone);
-  const baseKey = isDateKey(currentBillingDate) && currentBillingDate >= todayKey
+  const todayKey = businessDateKey(now, timeZone) || '';
+  const baseKey = currentBillingDate && isDateKey(currentBillingDate) && currentBillingDate >= todayKey
     ? currentBillingDate
     : todayKey;
   return addDaysToKey(baseKey, 30);

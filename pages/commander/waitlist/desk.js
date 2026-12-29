@@ -821,7 +821,7 @@ export default function WaitlistDesk() {
         setShowMore(false);
         return;
       }
-      if (accessDenied || modalOpen || e.target?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
+      if (accessDenied || modalOpen || e.target?.closest?.('[aria-modal="true"], [data-satin-dialog]')) return;
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
       if (pendingShortcutTimer !== null) {
         cancelPendingShortcut();

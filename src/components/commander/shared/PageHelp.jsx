@@ -27,6 +27,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/compat/router';
 import { usePageHelpHost } from './PageHelpHost';
+import { SatinDialog } from './Satin';
 import { SD_HEADER_HELP_ICON } from './sdHeaderHelp';
 
 export const FOCUS_ATTR = 'data-tutorial-focus';
@@ -70,7 +71,7 @@ function isVisible(el) {
 }
 
 const SKIP_HEADING =
-  'li, [role="dialog"], [aria-modal="true"], [data-page-help], [data-page-bar], [data-artwork="approved-global-header"]';
+  'li, [role=dialog], [aria-modal="true"], [data-page-help], [data-page-bar], [data-artwork="approved-global-header"]';
 
 /**
  * A tour built from the page in front of the user: its section headings, in
@@ -250,33 +251,33 @@ export default function PageHelp({ title, summary, steps, className = '', embedd
         step &&
         typeof document !== 'undefined' &&
         createPortal(
-          <div
-            id={panelId}
-            ref={panelRef}
-            className="cmd-tutorial-panel sd-panel max-w-[560px]"
+          <SatinDialog
+            id="page-help-tutorial"
+            open={open}
+            onDismiss={close}
+            labelledBy={titleId}
+            className="!bg-transparent !backdrop-blur-none pointer-events-none !items-end !p-0"
+            sheetClassName="cmd-tutorial-panel sd-panel max-w-[560px] pointer-events-auto"
             style={{
               bottom: 'max(12px, env(safe-area-inset-bottom))',
             }}
-            role="dialog"
-            aria-modal="false"
-            aria-labelledby={titleId}
-            tabIndex={-1}
-            data-page-help=""
           >
-            <Suspense fallback={<><h2 id={titleId}>{step.title}</h2><p>{step.body}</p><button type="button" aria-label={TUTORIAL_LABELS.close} onClick={close}>Close</button></>}>
-              <PageHelpDialogBody
-                titleId={titleId}
-                step={step}
-                index={index}
-                tour={tour}
-                last={last}
-                close={close}
-                setIndex={setIndex}
-                labels={TUTORIAL_LABELS}
-                caption={index === 0 ? 'About This Page' : `Step ${index} Of ${tour.length - 1}`}
-              />
-            </Suspense>
-          </div>,
+            <div id={panelId} ref={panelRef} tabIndex={-1} data-page-help="">
+              <Suspense fallback={<><h2 id={titleId}>{step.title}</h2><p>{step.body}</p><button type="button" aria-label={TUTORIAL_LABELS.close} onClick={close}>Close</button></>}>
+                <PageHelpDialogBody
+                  titleId={titleId}
+                  step={step}
+                  index={index}
+                  tour={tour}
+                  last={last}
+                  close={close}
+                  setIndex={setIndex}
+                  labels={TUTORIAL_LABELS}
+                  caption={index === 0 ? 'About This Page' : `Step ${index} Of ${tour.length - 1}`}
+                />
+              </Suspense>
+            </div>
+          </SatinDialog>,
           document.body
         )}
     </>

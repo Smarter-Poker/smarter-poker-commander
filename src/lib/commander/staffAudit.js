@@ -15,6 +15,7 @@ import { createClient } from '../supabaseServerClient';
 import { logAudit } from './audit';
 import { requireServiceRoleKey } from './serviceRoleKey';
 
+/** @type {any} */
 let _sb = null;
 function sb() {
   if (!_sb) {
@@ -119,7 +120,7 @@ export async function recordStaffAction({
       req,
     });
   } catch (err) {
-    console.warn('[staffAudit] audit log warning:', err?.message || err);
+    console.warn('[staffAudit] audit log warning:', /** @type {any} */ (err)?.message || err);
   }
   try {
     const row = buildStaffActivityRow({
@@ -137,6 +138,6 @@ export async function recordStaffAction({
     const { error } = await sb().from('commander_activity_log').insert(row);
     if (error) console.warn('[staffAudit] activity log warning:', error.message || error);
   } catch (err) {
-    console.warn('[staffAudit] activity log warning:', err?.message || err);
+    console.warn('[staffAudit] activity log warning:', /** @type {any} */ (err)?.message || err);
   }
 }

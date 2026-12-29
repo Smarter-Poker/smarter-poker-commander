@@ -637,7 +637,7 @@ test('approved Reports & System artwork, order and four-column desktop panel', a
   }))).toBe(true);
   const geometry = await dialog.locator('[data-cobalt-tool-card]').evaluateAll(items => {
     const boxes = items.map(item => item.getBoundingClientRect());
-    const frame = items[0].closest('dialog')!.getBoundingClientRect();
+    const frame = items[0].closest('[role="dialog"], dialog')!.getBoundingClientRect();
     return { columns: new Set(boxes.map(box => Math.round(box.x))).size,
       rows: new Set(boxes.map(box => Math.round(box.y))).size,
       finalBottom: boxes[19].bottom, frameBottom: frame.bottom };

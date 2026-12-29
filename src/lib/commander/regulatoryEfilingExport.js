@@ -21,6 +21,7 @@ const IRS_FIRE_RECORD_LEN = 750;
 
 /**
  * Strip illegal XML 1.0 control chars and escape `&`, `<`, `>`, `"`, `'`.
+ * @param {unknown} raw
  */
 export function escapeXmlText(raw) {
   return String(raw ?? '')
@@ -32,10 +33,12 @@ export function escapeXmlText(raw) {
     .replace(/'/g, '&apos;');
 }
 
+/** @param {unknown} raw */
 function digitsOnly(raw) {
   return String(raw ?? '').replace(/\D/g, '');
 }
 
+/** @param {unknown} rawDate */
 function compactYyyyMmDd(rawDate) {
   const s = String(rawDate ?? '').trim();
   if (/^\d{8}$/.test(s)) return s;
@@ -45,6 +48,10 @@ function compactYyyyMmDd(rawDate) {
   return String(key || '2026-01-01').replace(/-/g, '');
 }
 
+/**
+ * @param {unknown} amountUsdOrCents
+ * @param {{ isCents?: boolean }} [opts]
+ */
 function toWholeCtrDollars(amountUsdOrCents, { isCents = false } = {}) {
   const num = Number(amountUsdOrCents);
   if (!Number.isFinite(num) || num <= 0) return 0;
@@ -55,6 +62,7 @@ function toWholeCtrDollars(amountUsdOrCents, { isCents = false } = {}) {
 
 /**
  * Build FinCEN BSA E-Filing CTR Batch XML 2.0 (`FormTypeCode` = `CTRX`).
+ * @param {Record<string, any>} [opts]
  */
 export function buildFincenCtrBatchXml({ venue = {}, filings = [], transmitter = {} } = {}) {
   if (!Array.isArray(filings) || filings.length === 0) {
@@ -214,6 +222,7 @@ export function buildFincenCtrBatchXml({ venue = {}, filings = [], transmitter =
 // IRS FIRE Publication 1220 Fixed-Width 750-Character Record Builder (W-2G)
 // ---------------------------------------------------------------------------
 
+/** @param {unknown} raw */
 function sanitizeFireAlpha(raw) {
   return String(raw ?? '')
     .replace(/[\r\n\t]/g, ' ')
@@ -221,10 +230,18 @@ function sanitizeFireAlpha(raw) {
     .toUpperCase();
 }
 
+/**
+ * @param {unknown} raw
+ * @param {number} len
+ */
 function padRightAlpha(raw, len) {
   return sanitizeFireAlpha(raw).slice(0, len).padEnd(len, ' ');
 }
 
+/**
+ * @param {unknown} num
+ * @param {number} len
+ */
 function padLeftDigits(num, len) {
   const clean = digitsOnly(num);
   return clean.slice(-len).padStart(len, '0');
@@ -236,6 +253,10 @@ function makeBlankFireBuffer() {
 
 /**
  * Write `value` into 1-based inclusive `[startPos, endPos]` positions of a 750-char buffer.
+ * @param {string[]} buf
+ * @param {number} startPos1Based
+ * @param {number} len
+ * @param {unknown} value
  */
 function putFireField(buf, startPos1Based, len, value) {
   const s = String(value ?? '');
@@ -247,6 +268,11 @@ function putFireField(buf, startPos1Based, len, value) {
   }
 }
 
+/**
+ * @param {string[]} buf
+ * @param {string} recordType
+ * @param {number} recordSequenceNumber
+ */
 function finalizeFireRecord(buf, recordType, recordSequenceNumber) {
   putFireField(buf, 1, 1, recordType);
   // Pub. 1220 Pos 500-507: 8-digit Record Sequence Number (00000001..99999999)
@@ -260,6 +286,7 @@ function finalizeFireRecord(buf, recordType, recordSequenceNumber) {
 
 /**
  * Build exact 750-character fixed-width IRS FIRE Publication 1220 W-2G file (`T`, `A`, `B`, `C`, `F`).
+ * @param {Record<string, any>} [opts]
  */
 export function buildIrsFirePub1220W2gFile({ venue = {}, taxYear = null, records = [], transmitter = {} } = {}) {
   const year = Number(taxYear);
@@ -422,6 +449,7 @@ export function buildIrsFirePub1220W2gFile({ venue = {}, taxYear = null, records
  *
  * `splits` is an array of backer/partner entries `{ name, backer_name, share_bps, tin_last4, member_id, buy_in_share_cents }`.
  * Primary winner retains `10000 - sum(backer.share_bps)`. Throws if `sum(share_bps) > 10000`.
+ * @param {Record<string, any>} [opts]
  */
 export function buildIrsForm5754SplitSchedule({
   tournament = {},
@@ -497,6 +525,7 @@ export function buildIrsForm5754SplitSchedule({
       buy_in_allocated_cents: buyInShare,
       federal_withholding_cents: withholdingShare,
       net_winnings_cents: 0,
+      w2g_reportable: false,
     };
   });
 

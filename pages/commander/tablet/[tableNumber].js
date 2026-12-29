@@ -49,7 +49,7 @@ import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape'
 import useAppHeaderOffset from '../../../src/hooks/useAppHeaderOffset';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import { clearDeviceCredential, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/tabletCredentialClient';
-import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
 import {
     useTabletBatteryTelemetry,
@@ -2958,35 +2958,25 @@ export default function TabletDisplay() {
                 )}
 
                 {/* ── Incoming QR Table Concierge Drawer ──────────────────── */}
-                {conciergeOpen && (
-                    <div
-                        onClick={() => setConciergeOpen(false)}
-                        style={{
-                            position: 'fixed', inset: 0, zIndex: 43,
-                            background: 'rgba(0,0,0,0.82)',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            padding: 20
-                        }}
-                    >
-                        <div
-                            onClick={(e) => e.stopPropagation()}
-                            role="dialog"
-                            aria-modal="true"
-                            aria-label="QR Table Concierge"
-                            style={{ width: '100%', maxWidth: 580, maxHeight: '88vh', overflowY: 'auto' }}
-                        >
-                            <TableConciergeQueuePanel
-                                venueId={venueId}
-                                tableNumber={tableNum}
-                                compact={true}
-                                title="QR Table Concierge"
-                                onClose={() => setConciergeOpen(false)}
-                                onNotify={setToastMsg}
-                                onCountChange={setConciergeCount}
-                            />
-                        </div>
-                    </div>
-                )}
+                <SatinDialog
+                    id="tablet-qr-concierge"
+                    open={conciergeOpen}
+                    onDismiss={() => setConciergeOpen(false)}
+                    label="QR Table Concierge"
+                    className="z-[43] bg-black/80 p-5"
+                    sheetClassName="!p-0"
+                    style={{ width: '100%', maxWidth: 580, maxHeight: '88vh', overflowY: 'auto' }}
+                >
+                    <TableConciergeQueuePanel
+                        venueId={venueId}
+                        tableNumber={tableNum}
+                        compact={true}
+                        title="QR Table Concierge"
+                        onClose={() => setConciergeOpen(false)}
+                        onNotify={setToastMsg}
+                        onCountChange={setConciergeCount}
+                    />
+                </SatinDialog>
 
                 {/* Persistent Offline-Queue Strip On Main Table Felt */}
                 {offlineScanCount > 0 && !seatScanOpen && (

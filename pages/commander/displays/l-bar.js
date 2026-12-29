@@ -21,6 +21,7 @@ import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
+import useVisibilityPolling from '../../../src/hooks/useVisibilityPolling';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
@@ -235,12 +236,14 @@ export default function SportsLBarDisplay() {
   useEffect(() => {
     if (!venueId) return undefined;
     fetchBoard();
-    const poll = setInterval(() => fetchBoard(), 15000);
     return () => {
-      clearInterval(poll);
       try { fetchCtrlRef.current?.abort(); } catch { /* ignore */ }
     };
   }, [venueId, fetchBoard]);
+
+  useVisibilityPolling(() => {
+    fetchBoard();
+  }, 15000, { enabled: Boolean(venueId) });
 
   useCommanderSync(venueId || '', () => fetchBoard(), {
     entities: ['waitlist', 'tables', 'high_hands', 'promotions', 'announcements'],

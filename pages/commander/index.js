@@ -21,7 +21,7 @@ import {
 import { COMMANDER_FREE_MODE, COMMANDER_FREE_TAGLINE } from '../../src/lib/commander/tierConfig';
 import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
 import entryStyles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 
 const FEATURES = [
   { icon: Users, title: 'Digital Waitlist', description: 'Players Join From Their Phone. Staff Manage Everything From One Screen. No More Paper Lists.' },
@@ -519,18 +519,14 @@ export default function CommanderLanding() {
         </footer>
 
         {/* Interactive Walkthrough Modal */}
-        {showDemo && (
-          <div
-            className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4"
-            onClick={() => setShowDemo(false)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="commander-walkthrough-title"
-              className="cmd-panel cmd-corner-lights cmd-device-form-sheet w-full max-w-4xl overflow-x-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
+        <SatinDialog
+          id="commander-landing-walkthrough"
+          open={showDemo}
+          onDismiss={() => setShowDemo(false)}
+          labelledBy="commander-walkthrough-title"
+          className="bg-black/75 z-50 p-4"
+          sheetClassName="cmd-panel cmd-corner-lights cmd-device-form-sheet w-full max-w-4xl !p-0 overflow-x-hidden"
+        >
               <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
                 <h3 id="commander-walkthrough-title" className="text-lg font-semibold text-white">Club Commander Interactive Walkthrough</h3>
                 <button
@@ -611,9 +607,7 @@ export default function CommanderLanding() {
                   </button>
                 </div>
               </div>
-            </div>
-          </div>
-        )}
+        </SatinDialog>
       </div>
     </>
   );

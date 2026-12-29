@@ -7,6 +7,7 @@
  */
 import { useEffect } from 'react';
 import InlineStyle from '../shared/InlineStyle';
+import { SatinDialog } from '../shared/Satin';
 import {
   COMMANDER_FREE_MODE, COMMANDER_FREE_TAGLINE, NAV_ROUTE_FEATURES,
   displayTierPeriod, displayTierPrice, getMinimumTier, getTierConfig,
@@ -37,14 +38,14 @@ export default function DashboardUpgradeModal({
 
   return (
     <>
-      <div className="cmd-upgrade" role="presentation">
-        <div className="cmd-upgrade__scrim" onClick={onClose} />
-        <div
-          className="sd-panel cmd-upgrade__card"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="cmd-upgrade-title"
-        >
+      <SatinDialog
+        id="dashboard-upgrade-required"
+        open={Boolean(feature)}
+        onDismiss={onClose}
+        labelledBy="cmd-upgrade-title"
+        className="cmd-upgrade"
+        sheetClassName="sd-panel cmd-upgrade__card"
+      >
           <h2 id="cmd-upgrade-title" className="sd-section-title">Upgrade Required</h2>
           <p className="cmd-upgrade__body">
             {feature.label} Requires The <strong>{tierName}</strong> Plan
@@ -67,8 +68,7 @@ export default function DashboardUpgradeModal({
               View Plans
             </button>
           </div>
-        </div>
-      </div>
+      </SatinDialog>
       <InlineStyle css={`
         .cmd-upgrade { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 16px; }
         .cmd-upgrade__scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .7); }

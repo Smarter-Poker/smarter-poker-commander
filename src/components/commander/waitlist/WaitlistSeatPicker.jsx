@@ -5,6 +5,7 @@ import ClubArenaTableFelt, {
   clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass,
   SEAT_BOX_CLASS, SEAT_BOX_STYLE
 } from '../shared/ClubArenaTable';
+import { SatinDialog } from '../shared/Satin';
 
 // Seat Player badges scale with the seat box; ~658px is its width in the 700px modal on desktop.
 const sp = seatScale(658);
@@ -97,8 +98,15 @@ export default function WaitlistSeatPicker({
   const tablesWithOpen = tablesToShow.filter(table => occupiedSeats(table).length < (table.max_seats || 9));
 
   return (
-    <div style={overlayStyle} onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Seat Player" style={{ ...modalStyle(c), maxWidth: '700px', padding: '20px' }} onClick={e => e.stopPropagation()}>
+    <SatinDialog
+      id="waitlist-seat-picker"
+      open
+      onDismiss={onClose}
+      label="Seat Player"
+      className="!z-50 !items-center !justify-center !p-4"
+      sheetClassName="!w-full !max-w-[700px] !rounded-[10px] !p-5"
+      style={{ borderColor: c.borderColor }}
+    >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
           <div>
             <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Seat Player</h3>
@@ -303,21 +311,8 @@ export default function WaitlistSeatPicker({
             );
           })}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
-}
-
-const overlayStyle = {
-  position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(4,13,24,0.85)',
-  display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px'
-};
-
-function modalStyle(c) {
-  return {
-    background: '#0A1829', border: `1px solid ${c.borderColor}`, borderRadius: '10px',
-    width: '100%', maxWidth: '420px', padding: '20px'
-  };
 }
 
 function modalCloseStyle(c) {

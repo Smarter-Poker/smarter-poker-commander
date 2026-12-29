@@ -1,0 +1,16 @@
+export function calculateDealerStaffingForecast(params?: Record<string, any>): any;
+export function computePreFlightReadiness(freeroll: any, rows?: any[]): any;
+export function computeTaxThresholdFlags(prizePool: number, payoutConfig?: Record<string, any>, taxConfig?: Record<string, any>): any;
+export function computeConsolationTickets(hoursLogged: number, threshold: number, config?: Record<string, any>): any;
+export function computeRolloverHours(hoursLogged: number, threshold: number, config?: Record<string, any>): any;
+export function isWithinOffPeakWindow(nowIso: string, schedule: string, timeZone?: string): boolean;
+export function detectAntiStallingFlag(sessions?: any[]): any;
+export function generateSeatDrawAssignments(rows?: any[], seatsPerTable?: number): any;
+export function computeFreerollRoi(freeroll: any, rows?: any[], opts?: Record<string, any>): any;
+export function computeProgressivePool(freeroll: any, totalHoursLogged?: number): any;
+export function computeNoShowReliability(historyRows?: any[], noShowConfig?: Record<string, any>): any;
+export function computeSeriesTrendMetrics(seriesEvents?: any[]): any;
+export function computeMultiFlightBagMerge(flightRows?: any[], mode?: string, multiBagBonusAmount?: number): any;
+export function buildOfficialHouseRulesSpec(freeroll?: any, venueName?: string): any;
+export function computeFreerollChop(params?: Record<string, any>): any;
+export function buildTournamentBlindAndPayoutPayload(freeroll?: any, settingsInput?: any): any;

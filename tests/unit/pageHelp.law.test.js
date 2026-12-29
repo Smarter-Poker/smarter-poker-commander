@@ -92,8 +92,8 @@ describe('PageHelp contract', () => {
     expect(help).toMatch(/<img src=\{SD_HEADER_HELP_ICON\}/);
     expect(help).toMatch(/embedded \? 'sd-header-help' : `cmd-page-help/);
     expect(help).not.toMatch(/<span aria-hidden="true">\?<\/span>/);
-    expect(help).toMatch(/role="dialog"/);
-    expect(help).toMatch(/aria-modal="false"/);
+    expect(help).toMatch(/<SatinDialog[\s\S]*?id="page-help-tutorial"/);
+    expect(help).toMatch(/sheetClassName="cmd-tutorial-panel sd-panel max-w-\[560px\]/);
     expect(help).toMatch(/bottom: 'max\(12px, env\(safe-area-inset-bottom\)\)'/);
     expect(help).toMatch(/max-w-\[560px\]/);
     expect(help).toMatch(/createPortal\(/);
@@ -126,7 +126,7 @@ describe('PageHelp contract', () => {
   it('builds a tour from the page when no steps are passed, skipping row and dialog headings', () => {
     expect(help).toMatch(/querySelectorAll\('h2, h3'\)/);
     expect(help).toMatch(/MAX_SECTION_STEPS = 6/);
-    expect(help).toMatch(/'li, \[role="dialog"\]/);
+    expect(help).toMatch(/'li, \[role=dialog\]/);
   });
 
   it('PageBar hides the title, keeps live children and pins the help top right', () => {

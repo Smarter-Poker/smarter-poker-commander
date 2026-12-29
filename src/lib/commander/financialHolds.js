@@ -24,6 +24,7 @@ export const VALID_FINANCIAL_HOLD_RESOLUTIONS = Object.freeze([
 export const FINANCIAL_HOLD_MESSAGE =
   'Account Has An Active Cashier Hold. Please Settle At The Cashier Cage.';
 
+/** @param {any} err */
 function isIgnorableMissingSchemaError(err) {
   const code = String(err?.code || '');
   const msg = String(err?.message || '');
@@ -38,6 +39,8 @@ function isIgnorableMissingSchemaError(err) {
 
 /**
  * Check whether a patron has an active financial hold at `venueId`.
+ * @param {any} supabase
+ * @param {Record<string, any>} [opts]
  */
 export async function checkActiveFinancialHold(
   supabase,
@@ -112,6 +115,10 @@ export async function checkActiveFinancialHold(
   const effectivePlayerId = cleanPlayerId || (resolvedMemberRow?.user_id ? String(resolvedMemberRow.user_id) : null);
 
   // 2. Query active holds in commander_financial_holds for member_id and/or player_id
+  /**
+   * @param {string} col
+   * @param {string | null} val
+   */
   const runHoldQuery = async (col, val) => {
     if (!val) return { rows: [], error: null };
     try {
@@ -188,6 +195,8 @@ export async function checkActiveFinancialHold(
 /**
  * Send canonical `403 FINANCIAL_HOLD_ACTIVE` HTTP response when `holdResult.blocked` is true.
  * Returns `true` if response was sent, `false` otherwise.
+ * @param {any} res
+ * @param {any} holdResult
  */
 export function enforceFinancialHoldGate(res, holdResult) {
   if (!holdResult?.blocked) return false;

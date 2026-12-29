@@ -12,6 +12,7 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { CURATED_TABLE_RULE_TAGS, normalizeRuleTagList } from '../../../lib/commander/tableRuleTags';
+import { SatinDialog } from '../shared/Satin';
 
 function extractDrawerError(json, fallback) {
   if (!json) return fallback;
@@ -129,12 +130,14 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
   const activeTable = tables.find((t) => String(t.table_id) === String(selectedTableId));
 
   return (
-    <div
-      role="dialog"
-      aria-label="Table Rule Tags Editor"
-      className="fixed inset-0 z-50 flex items-center justify-end bg-black/60 backdrop-blur-xs"
+    <SatinDialog
+      id="tables-rule-tags-drawer"
+      open={open}
+      onDismiss={onClose}
+      label="Table Rule Tags Editor"
+      className="!items-center !justify-end !p-0 !z-50"
+      sheetClassName="!w-full !max-w-md !h-full !max-h-full !rounded-none !border-l !border-[#445E77] !p-5 flex flex-col overflow-y-auto"
     >
-      <div className="w-full max-w-md h-full bg-[#1C1D1F] border-l border-[#445E77] p-5 flex flex-col overflow-y-auto">
         <div className="flex items-center justify-between pb-3 border-b border-[#445E77]">
           <div className="flex items-center gap-2">
             <Tag className="w-5 h-5 text-[#F2F7FF]" />
@@ -280,7 +283,6 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
             </div>
           </>
         )}
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

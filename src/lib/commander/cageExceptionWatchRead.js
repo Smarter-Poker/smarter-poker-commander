@@ -26,14 +26,25 @@ export const WATCH_ROW_COLUMNS = 'id, type, amount, payment_method, player_name,
 /** Default time budget for the nightly log, so it never crowds the reconciliation's own 60 s. */
 export const LOG_BUDGET_MS = 15000;
 
-/** The window [dayKey - BASELINE_DAYS start, dayKey end) as ISO instants. */
+/**
+ * The window [dayKey - BASELINE_DAYS start, dayKey end) as ISO instants.
+ * @param {string} dayKey
+ * @param {string} timeZone
+ * @param {number} rolloverHour
+ */
 export function watchWindow(dayKey, timeZone, rolloverHour) {
   const first = businessDayRange(addDaysToKey(dayKey, -BASELINE_DAYS), timeZone, rolloverHour);
   const last = businessDayRange(dayKey, timeZone, rolloverHour);
-  return { start: first.start, end: last.end };
+  return { start: first?.start || '', end: last?.end || '' };
 }
 
+/**
+ * @param {any} db
+ * @param {any} venueId
+ * @param {string[]} ids
+ */
 async function readStaffNames(db, venueId, ids) {
+  /** @type {Record<string, string>} */
   const names = {};
   for (let i = 0; i < ids.length; i += 200) {
     const { data, error } = await db.from('commander_staff').select('id, display_name')
@@ -48,6 +59,8 @@ async function readStaffNames(db, venueId, ids) {
  * Returns true if the venue is flagged `poker_venues.is_sandbox = true`
  * (e.g. Venue 3712 "Cashier Probe"). Throws on DB read error so callers
  * never silently swallow a failed read as non-sandbox.
+ * @param {any} db
+ * @param {any} venueId
  */
 export async function isSandboxVenue(db, venueId) {
   const res = await db.from('poker_venues')
@@ -61,9 +74,11 @@ export async function isSandboxVenue(db, venueId) {
 /**
  * Returns the Set of numeric venue IDs from `venueIds` where
  * `poker_venues.is_sandbox = true`. Throws on DB read error.
+ * @param {any} db
+ * @param {any[]} venueIds
  */
 export async function readSandboxVenueIds(db, venueIds) {
-  const ids = [...new Set((venueIds || []).map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0))];
+  const ids = [...new Set((venueIds || []).map((/** @type {any} */ v) => Number(v)).filter((/** @type {number} */ n) => Number.isInteger(n) && n > 0))];
   const sandbox = new Set();
   for (let i = 0; i < ids.length; i += 200) {
     const res = await db.from('poker_venues')
@@ -82,6 +97,10 @@ export async function readSandboxVenueIds(db, venueIds) {
  * One venue's watch for dayKey. ctx: { timeZone, rolloverHour }.
  * Throws on any failed read. Sandbox venues (`poker_venues.is_sandbox = true`)
  * are excluded from anomaly flags so synthetic probes never pollute alerts.
+ * @param {any} db
+ * @param {any} venueId
+ * @param {string} dayKey
+ * @param {{ timeZone: string, rolloverHour: number }} ctx
  */
 export async function readCageExceptionWatch(db, venueId, dayKey, ctx) {
   const { timeZone, rolloverHour } = ctx;
@@ -110,9 +129,13 @@ export async function readCageExceptionWatch(db, venueId, dayKey, ctx) {
   });
 }
 
-/** One line per finding, for a run record. */
+/**
+ * One line per finding, for a run record.
+ * @param {any} venueId
+ * @param {any} watch
+ */
 export function describeFlags(venueId, watch) {
-  return watch.findings.map((f) => ({
+  return watch.findings.map((/** @type {any} */ f) => ({
     venue_id: venueId,
     business_date: watch.business_date,
     staff_id: f.staff_id,
@@ -133,19 +156,22 @@ export function describeFlags(venueId, watch) {
  *   { ok, flags: [...], errors: [{ venue_id?, error }], venues_checked, skipped_for_time }
  * where ok only says whether every venue could be read.
  * deps: { now?, fetchVenueBusinessContext?, budgetMs? }
+ * @param {any} db
+ * @param {Record<string, any>} [deps]
  */
 export async function cageExceptionFlagsForLog(db, deps = {}) {
   const started = Date.now();
   const budget = Number.isFinite(deps.budgetMs) ? deps.budgetMs : LOG_BUDGET_MS;
   const now = deps.now ? new Date(deps.now) : new Date();
   const contextFor = deps.fetchVenueBusinessContext || fetchVenueBusinessContext;
+  /** @type {{ ok: boolean, flags: any[], errors: any[], venues_checked: number, skipped_for_time: number, sandbox_venues_excluded: any[] }} */
   const out = { ok: true, flags: [], errors: [], venues_checked: 0, skipped_for_time: 0, sandbox_venues_excluded: [] };
   let venues;
   try {
     venues = await venuesWithRecentCageActivity(db, now);
   } catch (err) {
     out.ok = false;
-    out.errors.push({ error: `Cage Exception Watch Could Not List Venues: ${String(err?.message || err).slice(0, 200)}` });
+    out.errors.push({ error: `Cage Exception Watch Could Not List Venues: ${String(/** @type {any} */ (err)?.message || err).slice(0, 200)}` });
     return out;
   }
   let sandboxIds;
@@ -153,7 +179,7 @@ export async function cageExceptionFlagsForLog(db, deps = {}) {
     sandboxIds = await readSandboxVenueIds(db, venues);
   } catch (err) {
     out.ok = false;
-    out.errors.push({ error: `Cage Exception Watch Could Not Check Sandbox Venues: ${String(err?.message || err).slice(0, 200)}` });
+    out.errors.push({ error: `Cage Exception Watch Could Not Check Sandbox Venues: ${String(/** @type {any} */ (err)?.message || err).slice(0, 200)}` });
     return out;
   }
   const liveVenues = [];
@@ -165,13 +191,13 @@ export async function cageExceptionFlagsForLog(db, deps = {}) {
     if (Date.now() - started > budget) { out.skipped_for_time += 1; continue; }
     try {
       const { timeZone, rolloverHour } = await contextFor(db, venueId);
-      const dayKey = addDaysToKey(businessDateKey(now, timeZone, rolloverHour), -1);
+      const dayKey = addDaysToKey(businessDateKey(now, timeZone, rolloverHour), -1) || '';
       const watch = await readCageExceptionWatch(db, venueId, dayKey, { timeZone, rolloverHour });
       out.flags.push(...describeFlags(venueId, watch));
       out.venues_checked += 1;
     } catch (err) {
       out.ok = false;
-      out.errors.push({ venue_id: venueId, error: String(err?.message || err).slice(0, 200) });
+      out.errors.push({ venue_id: venueId, error: String(/** @type {any} */ (err)?.message || err).slice(0, 200) });
     }
   }
   if (out.skipped_for_time) out.ok = false;

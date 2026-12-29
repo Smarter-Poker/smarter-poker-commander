@@ -19,6 +19,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
+import useVisibilityPolling from '../../../../src/hooks/useVisibilityPolling';
 import ConnectionPill from '../../../../src/components/commander/shared/ConnectionPill';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../../src/engine/EventBus';
@@ -481,14 +482,10 @@ export default function TDControlCenter() {
 
   // Fast 5-second synchronization poll while Hand-For-Hand mode is active
   const isH4hActiveNow = Boolean(floor?.alerts?.hand_for_hand || h4hState?.active);
-  useEffect(() => {
-    if (!tournamentId || !isH4hActiveNow) return;
-    const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      fetchHandForHand();
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [tournamentId, isH4hActiveNow, fetchHandForHand]);
+  useVisibilityPolling(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    fetchHandForHand();
+  }, 5000, { enabled: Boolean(tournamentId && isH4hActiveNow) });
 
 
   // ── Multi-day: close the day / start the next one ──
