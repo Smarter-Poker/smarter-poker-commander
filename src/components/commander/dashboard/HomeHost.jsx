@@ -223,6 +223,8 @@ function Workspace({group, userId, role, reload}) {
       </div>
       {sharing && board && <Invite url={group.events.length ? board+'?lineupEvent='+encodeURIComponent(group.events[0].id)+'#lineup' : board} name={group.name} when={flyerWhen(group.events[0],group.zone)}/>}
       <LinkKey href={manage+'?tab=night'}>Recaps, Seasons And Analytics</LinkKey>
+      <LinkKey href={manage+'?tab=night#phase5-ops'}>Waitlist Policy, Rules And Sub-Host Audit</LinkKey>
+      {group.slug && <LinkKey href={hub+'/hg/'+encodeURIComponent(group.slug)}>Short Table-Tent Link</LinkKey>}
       {(tab==='My Games'||view!=='Simple') && <LinkKey href={manage+'?tab=events'}>Manage Schedule And RSVPs</LinkKey>}
       {tab==='Dashboard' && view==='Advanced' && <HomeKit/>}
     </>}
