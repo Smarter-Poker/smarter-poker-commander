@@ -791,7 +791,6 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
   html:not([data-sd-theme="light"]) .cmd-sd :is(.cmd-menu-panel, .standalone-approved-menu) {
     --sd-control: linear-gradient(#122944, #081a30 16%, #06172b 82%, #041224);
     --sd-cobalt: linear-gradient(#245fae, #103f82 12%, #072958 60%, #061b35);
-    --sd-silver: #b9def8;
   }
   html:not([data-sd-theme="light"]) .cmd-sd :is(.cmd-menu-panel, .standalone-approved-menu) .cmd-theme-toggle__btn.is-active {
     background: linear-gradient(#317ad6, #1054ae 32%, #092f62);
