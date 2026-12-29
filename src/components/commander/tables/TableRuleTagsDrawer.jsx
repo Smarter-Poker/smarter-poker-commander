@@ -3,11 +3,12 @@
  *
  * One-tap operator drawer for setting curated + custom unconstrained poker room
  * table rule tags (Bomb Pot, Double Board, Mississippi Straddle, Stand-Up, 7-2,
- * Stream Table, etc.) on any table — propagated immediately to Waitlist Desk,
+ * Stream Table, etc.) on any table - propagated immediately to Waitlist Desk,
  * Wall TV Displays, and World Hub live club pages.
  */
 import { useState, useEffect, useCallback } from 'react';
 import { Tag, X, Plus, Check, Loader2 } from 'lucide-react';
+import { SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
@@ -129,12 +130,14 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
   const activeTable = tables.find((t) => String(t.table_id) === String(selectedTableId));
 
   return (
-    <div
-      role="dialog"
-      aria-label="Table Rule Tags Editor"
-      className="fixed inset-0 z-50 flex items-center justify-end bg-black/60 backdrop-blur-xs"
+    <SatinDialog
+      id="tables-table-rule-tags-drawer"
+      open={Boolean(open)}
+      onDismiss={onClose}
+      label="Table Rule Tags Editor"
+      className="!items-stretch !justify-end !p-0"
+      sheetClassName="w-full !max-w-md h-full !max-h-none !rounded-none border-l border-[#445E77] !p-5 flex flex-col overflow-y-auto"
     >
-      <div className="w-full max-w-md h-full bg-[#1C1D1F] border-l border-[#445E77] p-5 flex flex-col overflow-y-auto">
         <div className="flex items-center justify-between pb-3 border-b border-[#445E77]">
           <div className="flex items-center gap-2">
             <Tag className="w-5 h-5 text-[#F2F7FF]" />
@@ -280,7 +283,6 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
             </div>
           </>
         )}
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

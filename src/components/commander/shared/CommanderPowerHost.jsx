@@ -25,7 +25,7 @@ import {
   Table2, Users, CheckCircle2, Command, AlertTriangle, Sparkles, FlaskConical,
   BookOpen, Copy, Contrast, Moon, Sun, Monitor,
 } from 'lucide-react';
-import { SatinButton } from './Satin';
+import { SatinButton, SatinDialog } from './Satin';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { identifyScannedMember, ID_LOOKUP_FAILED } from '../../../lib/commander/identifyScannedMember';
 import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
@@ -2308,18 +2308,14 @@ export default function CommanderPowerHost() {
       )}
 
       {/* Global Command Palette Modal (Cmd/Ctrl+K) */}
-      {paletteOpen && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/75 flex items-start justify-center pt-[10vh] px-4 print:hidden"
-          onClick={() => setPaletteOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Commander Command Palette"
-            className="w-full max-w-2xl rounded-2xl bg-[#0A1829] border border-[#445E77] shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <SatinDialog
+        id="power-host-command-palette"
+        open={paletteOpen}
+        onDismiss={() => setPaletteOpen(false)}
+        label="Commander Command Palette"
+        className="!items-start !pt-[10vh] !px-4 print:hidden"
+        sheetClassName="w-full !max-w-2xl !p-0 overflow-hidden"
+      >
             {/* Search Input Bar */}
             <div className="cmd-field-shell flex items-center gap-3 px-4 py-3 border-b border-[#2A4560] bg-[#040D18]">
               <Search className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
@@ -2493,23 +2489,17 @@ export default function CommanderPowerHost() {
                 ))}
               </div>
             </div>
-          </div>
-        </div>
-      )}
+      </SatinDialog>
 
       {/* Keyboard Shortcuts Cheat Sheet Modal ('?') */}
-      {shortcutsOpen && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/75 flex items-center justify-center p-4 print:hidden"
-          onClick={() => setShortcutsOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Commander Keyboard Shortcuts"
-            className="w-full max-w-xl rounded-2xl bg-[#0A1829] border border-[#445E77] shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <SatinDialog
+        id="power-host-keyboard-shortcuts"
+        open={shortcutsOpen}
+        onDismiss={() => setShortcutsOpen(false)}
+        label="Commander Keyboard Shortcuts"
+        className="!items-center !p-4 print:hidden"
+        sheetClassName="w-full !max-w-xl !p-0 overflow-hidden"
+      >
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#2A4560] bg-[#040D18]">
               <div className="flex items-center gap-2">
                 <Keyboard className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
@@ -2546,9 +2536,7 @@ export default function CommanderPowerHost() {
                 </div>
               ))}
             </div>
-          </div>
-        </div>
-      )}
+      </SatinDialog>
 
       {/* Lazy-Loaded 2024/2026 Poker TDA Rulebook Lookup Modal */}
       {rulebookOpen && (

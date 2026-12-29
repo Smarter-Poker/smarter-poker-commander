@@ -13,6 +13,7 @@ import { offlineWriteContext } from './offlineContext';
 
 export const STORAGE_KEY = 'commander_offline_write_queue';
 export const OFFLINE_QUEUE_EVENT = 'commander-offline-queue-change';
+export const OFFLINE_QUEUE_CHANGED_EVENT = 'commander:offline-queue-changed';
 export const MAX_QUEUE_ITEMS = 50;
 export const QUEUE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -275,6 +276,7 @@ function recordOutcome(item, outcome, reason = null) {
   } catch {
     /* Replay can still finish if device storage is unavailable. */
   }
+  dispatchQueueChange({ outcome, id: String(item.id || '') });
 }
 
 /**
@@ -356,6 +358,9 @@ function canReplayHere(item) {
 /** @type {QueuedMutation[]} */
 let memoryIdbFallback = [];
 
+/** @type {Map<string, QueuedMutation>} */
+const knownIdbEntries = new Map();
+
 function generateActionId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -363,12 +368,13 @@ function generateActionId() {
   return `offline_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** @param {Record<string, any>} detail */
-function dispatchQueueChange(detail) {
+/** @param {Record<string, any>} [detail] */
+function dispatchQueueChange(detail = {}) {
   if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
   try {
     if (typeof CustomEvent === 'function') {
       window.dispatchEvent(new CustomEvent(OFFLINE_QUEUE_EVENT, { detail }));
+      window.dispatchEvent(new CustomEvent(OFFLINE_QUEUE_CHANGED_EVENT, { detail }));
     }
   } catch {
     // ignore event dispatch errors in restricted environments
@@ -643,6 +649,7 @@ export async function enqueueIdbMutation(mutation = {}) {
         /* ignore */
       }
       if (saved) {
+        knownIdbEntries.set(normalized.id, normalized);
         const record = { ...normalized, storage: 'indexeddb' };
         dispatchQueueChange({ storage: 'indexeddb', action: record });
         return record;
@@ -747,9 +754,14 @@ async function expireOldMutations() {
  */
 export async function listIdbMutations({ readOnly = false } = {}) {
   if (!readOnly) await expireOldMutations();
-  return filterValidIdbMutations(await readStoredMutations({ readOnly }))
+  const valid = filterValidIdbMutations(await readStoredMutations({ readOnly }))
     .sort((a, b) => (Number(a.queuedAt) || 0) - (Number(b.queuedAt) || 0))
     .slice(0, MAX_QUEUE_ITEMS);
+  knownIdbEntries.clear();
+  for (const item of valid) {
+    knownIdbEntries.set(item.id, item);
+  }
+  return valid;
 }
 
 /**
@@ -799,6 +811,7 @@ export async function removeIdbMutation(id) {
 
   const removed = removedFromIdb || removedFromFallback;
   holds.delete(targetId);
+  knownIdbEntries.delete(targetId);
   if (removed) {
     dispatchQueueChange({ removedId: targetId });
   }
@@ -1067,6 +1080,7 @@ export function enqueueOfflineAction({
  */
 export function clearOfflineQueue() {
   memoryIdbFallback = [];
+  knownIdbEntries.clear();
   holds.clear();
   if (typeof window !== 'undefined') {
     try {
@@ -1346,6 +1360,60 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
 }
 
 /**
+ * Fast synchronous summary of this device's offline outbox for the active
+ * staff context (or device-wide when no staff context is active yet).
+ *
+ * @returns {{ pendingCount: number, failedCount: number, totalCount: number }}
+ */
+export function getOfflineOutboxSummary() {
+  if (typeof window === 'undefined' || practiceOn()) {
+    return { pendingCount: 0, failedCount: 0, totalCount: 0 };
+  }
+  const now = Date.now();
+  const activeContext = offlineWriteContext();
+  /** @type {Map<string, QueuedMutation>} */
+  const pendingById = new Map();
+
+  for (const item of filterValidIdbMutations([...knownIdbEntries.values()], now)) {
+    if (activeContext ? !canReplayHere(item) : Boolean(item.staff_context)) continue;
+    pendingById.set(item.id, item);
+  }
+  for (const item of filterValidIdbMutations(readFallbackIdbStore(), now)) {
+    if (activeContext ? !canReplayHere(item) : Boolean(item.staff_context)) continue;
+    pendingById.set(item.id, item);
+  }
+  for (const item of filterValidItems(readRawQueue(), now)) {
+    if (activeContext ? !canReplayHere(item) : Boolean(item.staff_context)) continue;
+    if (!pendingById.has(item.id)) pendingById.set(item.id, item);
+  }
+
+  let pendingCount = 0;
+  let failedCount = 0;
+  for (const [id] of pendingById) {
+    if (holds.has(id)) {
+      failedCount += 1;
+    } else {
+      pendingCount += 1;
+    }
+  }
+
+  if (activeContext && hasLocalStorageSafe()) {
+    for (const receipt of readReceipts(activeContext)) {
+      if (!receipt || typeof receipt !== 'object' || pendingById.has(receipt.id)) continue;
+      if (receipt.attention) {
+        failedCount += 1;
+      }
+    }
+  }
+
+  return {
+    pendingCount,
+    failedCount,
+    totalCount: pendingCount + failedCount,
+  };
+}
+
+/**
  * Alias for `flushOfflineQueue` so screens and reconnect listeners can replay
  * queued offline mutations sequentially.
  * @param {(url: string, options?: Record<string, any>) => Promise<any>} [fetchImpl]
@@ -1357,6 +1425,7 @@ export async function replayOfflineQueue(fetchImpl = commanderFetch) {
 const offlineQueue = {
   STORAGE_KEY,
   OFFLINE_QUEUE_EVENT,
+  OFFLINE_QUEUE_CHANGED_EVENT,
   MAX_QUEUE_ITEMS,
   QUEUE_TTL_MS,
   IDB_DB_NAME,
@@ -1369,6 +1438,7 @@ const offlineQueue = {
   enqueueOfflineAction,
   enqueueOfflineWrite,
   getPendingOfflineActions,
+  getOfflineOutboxSummary,
   flushOfflineQueue,
   replayOfflineQueue,
   clearOfflineQueue,

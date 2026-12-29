@@ -7,6 +7,7 @@
  *  2. Chip-Set Vault Inventory Planner (rack breakdown per denomination, color-up reserve, printable pull sheet)
  */
 import { useState, useEffect, useMemo } from 'react';
+import { SatinDialog } from '../shared/Satin';
 import {
   X,
   Radar,
@@ -155,18 +156,6 @@ export default function TournamentProMathDrawer({
     seededStartingChips,
   ]);
 
-  // Escape key closes drawer cleanly.
-  useEffect(() => {
-    if (!isOpen || typeof window === 'undefined') return undefined;
-    const onKeyDown = (event) => {
-      if (event.key === 'Escape' && typeof onClose === 'function') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
-
   const radar = useMemo(
     () =>
       calculateOverlayRadar({
@@ -255,17 +244,14 @@ export default function TournamentProMathDrawer({
   const barWidthPct = Math.min(100, Math.max(0, radar.coveragePercent));
 
   return (
-    <div
-      className="fixed inset-0 z-[70] bg-black/75 flex justify-end print:static print:bg-white"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Tournament Pro Math Drawer"
-      onClick={() => typeof onClose === 'function' && onClose()}
+    <SatinDialog
+      id="tournaments-pro-math-drawer"
+      open={Boolean(isOpen)}
+      onDismiss={() => typeof onClose === 'function' && onClose()}
+      label="Tournament Pro Math Drawer"
+      className="!items-stretch !justify-end !p-0 print:!static print:!bg-white"
+      sheetClassName="w-full !max-w-2xl border-l border-[#445E77] h-full !max-h-none !rounded-none !p-0 flex flex-col overflow-hidden text-[#F2F7FF] print:!max-w-none print:!border-0 print:!bg-white print:text-black"
     >
-      <div
-        className="w-full max-w-2xl bg-[#040D18] border-l border-[#445E77] h-full flex flex-col overflow-hidden text-[#F2F7FF] print:max-w-none print:border-0 print:bg-white print:text-black"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Drawer Header */}
         <div className="bg-[#0A1829] border-b border-[#445E77] px-5 py-4 flex items-center justify-between gap-3 flex-shrink-0 print:bg-white print:border-b print:border-black">
           <div className="min-w-0">
@@ -761,7 +747,6 @@ export default function TournamentProMathDrawer({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

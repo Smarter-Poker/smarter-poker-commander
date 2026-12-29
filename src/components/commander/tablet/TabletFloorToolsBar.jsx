@@ -9,6 +9,7 @@
  */
 import { useState, useMemo, useEffect } from 'react';
 import { AlertTriangle, ArrowLeftRight, Clock, CreditCard, PlusCircle, CheckCircle2 } from 'lucide-react';
+import { SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { deviceCredentialFetch, getDeviceCredential } from '../../../lib/commander/deviceCredentialClient';
@@ -219,13 +220,14 @@ export default function TabletFloorToolsBar({
         </button>
       </div>
 
-      {changeModalOpen && (
-        <div
-          role="dialog"
-          aria-label="Submit Seat Or Table Change"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-        >
-          <div className="w-full max-w-sm rounded-xl bg-[#0A1829] border border-[#445E77] p-4 space-y-3">
+      <SatinDialog
+        id="tablet-floor-seat-change"
+        open={changeModalOpen}
+        onDismiss={() => setChangeModalOpen(false)}
+        label="Submit Seat Or Table Change"
+        className="!items-center !p-4"
+        sheetClassName="w-full !max-w-sm !p-4 space-y-3"
+      >
             <h3 className="text-sm font-bold text-[#F2F7FF]">
               Table {tableNumber} - Seat / Table Change
             </h3>
@@ -310,9 +312,7 @@ export default function TabletFloorToolsBar({
                 Send To Podium
               </button>
             </div>
-          </div>
-        </div>
-      )}
+      </SatinDialog>
     </div>
   );
 }
