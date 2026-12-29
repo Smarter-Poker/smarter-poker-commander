@@ -186,10 +186,10 @@ test('ICM Chop button is hidden before the money and visible in the money with e
   await modal.getByLabel('Chips For Cara Chen').fill('20000');
 
   // Exact Malmuth-Harville ICM payouts for 50k/30k/20k on [5000, 3000, 2000]:
-  // Alice = $3,914, Bob = $3,310, Cara = $2,776 (sum = $10,000)
-  await expect(modal).toContainText('$3,914');
-  await expect(modal).toContainText('$3,310');
-  await expect(modal).toContainText('$2,776');
+  // Alice = $3,839, Bob = $3,275, Cara = $2,886 (sum = $10,000)
+  await expect(modal).toContainText('$3,839');
+  await expect(modal).toContainText('$3,275');
+  await expect(modal).toContainText('$2,886');
 
   // Verify /commander/tablet/1 loads cleanly without page errors
   await page.goto(`/commander/tablet/1?venue=${VENUE_ID}`);
