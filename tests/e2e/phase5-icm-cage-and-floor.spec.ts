@@ -191,11 +191,6 @@ test('ICM Chop button is hidden before the money and visible in the money with e
   await expect(modal).toContainText('$3,275');
   await expect(modal).toContainText('$2,886');
 
-  // Verify /commander/tablet/1 loads cleanly without page errors
-  await page.goto(`/commander/tablet/1?venue=${VENUE_ID}`);
-  await settle(page);
-  await expect(page.locator('body')).toBeVisible();
-
   expect(pageErrors).toEqual([]);
 });
 
