@@ -27,7 +27,7 @@ function toSafeText(value, fallback = '') {
   return fallback;
 }
 
-function resolveVariant(opts) {
+export function resolveVariant(opts) {
   const raw = opts?.variant || opts?.tone;
   if (raw === 'danger' || raw === 'warning' || raw === 'info') return raw;
   if (opts?.danger === true || opts?.destructive === true) return 'danger';
@@ -41,7 +41,7 @@ function resolveVariant(opts) {
  *   - requestConfirm({ title?, message, confirmLabel?, cancelLabel?, variant?, tone?, onConfirm?, timeoutMs? }) -> Promise<boolean>
  *   <ConfirmDialog /> — renders the modal when active
  */
-export function useConfirmAction() {
+export function useConfirmAction({ SheetComponent = null } = {}) {
   const [state, setState] = useState(null);
   const pendingRef = useRef(null);
 
@@ -155,16 +155,31 @@ export function useConfirmAction() {
   const ConfirmDialog = useCallback(() => {
     if (!state) return null;
 
+    const safeTitle = toSafeText(state.title, '');
+    const safeMessage = toSafeText(state.message, '');
+    const safeConfirmLabel = toSafeText(state.confirmLabel, 'Confirm') || 'Confirm';
+    const safeCancelLabel = toSafeText(state.cancelLabel, 'Cancel') || 'Cancel';
+
+    if (SheetComponent) {
+      return (
+        <SheetComponent
+          title={safeTitle}
+          message={safeMessage}
+          confirmLabel={safeConfirmLabel}
+          cancelLabel={safeCancelLabel}
+          variant={state.variant}
+          onConfirm={handleConfirm}
+          onCancel={handleCancel}
+        />
+      );
+    }
+
     const colors = {
       danger: { bg: '#EF4444', border: '#EF444444', text: '#EF4444' },
       warning: { bg: '#1054AE', border: '#1054AE44', text: '#F2F7FF' },
       info: { bg: '#1054AE', border: '#1054AE44', text: '#F2F7FF' },
     };
     const c = colors[state.variant] || colors.danger;
-    const safeTitle = toSafeText(state.title, '');
-    const safeMessage = toSafeText(state.message, '');
-    const safeConfirmLabel = toSafeText(state.confirmLabel, 'Confirm') || 'Confirm';
-    const safeCancelLabel = toSafeText(state.cancelLabel, 'Cancel') || 'Cancel';
 
     return (
       <div
@@ -231,7 +246,7 @@ export function useConfirmAction() {
         </div>
       </div>
     );
-  }, [state, handleConfirm, handleCancel]);
+  }, [state, handleConfirm, handleCancel, SheetComponent]);
 
   return { requestConfirm, ConfirmDialog };
 }

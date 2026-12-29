@@ -1,6 +1,6 @@
 {
   "name": "@smarter-poker/commander-shared",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "Shared code package for Smarter-Poker World Hub and Commander - UI components, hooks, engine utilities, lib helpers. Single source of truth eliminates copy-paste drift between repos.",
   "private": false,
   "main": "src/index.js",
