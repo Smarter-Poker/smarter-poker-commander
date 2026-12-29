@@ -62,7 +62,7 @@ const VenuePushBridge = dynamic(
   () => import('../src/components/commander/shared/VenuePushBridge'),
   { ssr: false }
 );
-const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/choose-club', '/commander/login', '/commander/register', '/commander/install', '/commander/downloads', '/commander/verify-receipt', '/commander/pass/[token]', '/commander/prefill', '/commander/rewards/[venueId]', '/commander/desk-display', '/commander/freerolls/public/[id]']);
+const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/choose-club', '/commander/login', '/commander/register', '/commander/install', '/commander/downloads', '/commander/verify-receipt', '/commander/pass/[token]', '/commander/prefill', '/commander/rewards/[venueId]', '/commander/desk-display', '/commander/freerolls/public/[id]', '/commander/status']);
 function shouldMountVenuePush(pathname) {
   return Boolean(pathname) && pathname.startsWith('/commander/') && !VENUE_PUSH_EXCLUDED_ROUTES.has(pathname);
 }
@@ -118,6 +118,7 @@ const STAFF_LANGUAGE_EXCLUDED_ROUTES = new Set([
   '/commander/tournaments/[id]/seating-display',
   '/commander/tournaments/[id]/structure-display',
   '/commander/streaming/[tableId]/obs-gfx',
+  '/commander/status',
 ]);
 export function shouldMountStaffLanguage(pathname) {
   if (!pathname || !pathname.startsWith('/commander/')) return false;
@@ -182,6 +183,7 @@ const PUBLIC_SCREEN_ROUTES = new Set([
   '/commander/tournaments/[id]/seating-display',
   '/commander/tournaments/[id]/structure-display',
   '/commander/streaming/[tableId]/obs-gfx',
+  '/commander/status',
 ]);
 export function isPublicScreenRoute(pathname) {
   if (!pathname) return false;

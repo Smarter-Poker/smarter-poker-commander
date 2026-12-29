@@ -39,6 +39,7 @@ export function IcmChopModal({
   players = [],
   remainingPrizes = [],
   expectedTotalChips = 0,
+  deadStackChips = 0,
   canCommit = true,
   onCommitted,
 }) {
@@ -80,10 +81,15 @@ export function IcmChopModal({
     });
   }, [players, stacksByKey]);
 
+  const safeDeadStackChips = Math.max(0, Math.round(Number(deadStackChips) || 0));
+  const adjustedExpectedTotalChips = expectedTotalChips > 0
+    ? Math.max(0, expectedTotalChips - safeDeadStackChips)
+    : 0;
+
   const chipCheck = useMemo(() => validateChipsInPlay({
     enteredStacks: normalizedPlayers.map((p) => p.chips),
-    expectedTotalChips,
-  }), [normalizedPlayers, expectedTotalChips]);
+    expectedTotalChips: adjustedExpectedTotalChips,
+  }), [normalizedPlayers, adjustedExpectedTotalChips]);
 
   const calculation = useMemo(() => {
     if (normalizedPlayers.length < 2) return { icm: null, chipChop: null, calcError: 'At Least 2 Remaining Players Are Required.' };
@@ -129,7 +135,8 @@ export function IcmChopModal({
           deal_method: dealMethod,
           save_for_first: Math.max(0, Number(saveForFirst) || 0),
           remaining_prizes: remainingPrizes,
-          expected_total_chips: expectedTotalChips,
+          expected_total_chips: adjustedExpectedTotalChips,
+          dead_stack_chips: safeDeadStackChips,
           td_override_reason: tdOverrideReason.trim() || undefined,
           players: normalizedPlayers.map((p) => ({
             entry_id: p.entryId,
@@ -172,9 +179,14 @@ export function IcmChopModal({
           </div>
           <div className="rounded-lg border border-white/10 bg-white/5 p-3">
             <div className="text-xs text-[#9FB3C8]">Expected Chips In Play</div>
-            <div className="text-lg font-bold text-white">
-              {expectedTotalChips > 0 ? Math.round(expectedTotalChips).toLocaleString() : '-'}
+            <div className="text-lg font-bold text-white" data-testid="icm-expected-chips">
+              {adjustedExpectedTotalChips > 0 ? Math.round(adjustedExpectedTotalChips).toLocaleString() : '-'}
             </div>
+            {safeDeadStackChips > 0 && (
+              <div className="text-[11px] text-[#BDD0E2] mt-0.5" data-testid="icm-dead-stack-note">
+                -{safeDeadStackChips.toLocaleString()} Dead Stack Chips Deducted
+              </div>
+            )}
           </div>
           <div className="rounded-lg border border-white/10 bg-white/5 p-3">
             <label htmlFor="icm-save-for-first" className="block text-xs text-[#9FB3C8] mb-1">
@@ -182,6 +194,7 @@ export function IcmChopModal({
             </label>
             <input
               id="icm-save-for-first"
+              aria-label="Save For 1st Place Dollars"
               type="number"
               min="0"
               step="1"
@@ -201,6 +214,7 @@ export function IcmChopModal({
             {canCommit && (
               <input
                 type="text"
+                aria-label="TD Override Reason"
                 placeholder="TD Override Reason (e.g. Color-Up Chip Race Variance)"
                 value={tdOverrideReason}
                 onChange={(e) => setTdOverrideReason(e.target.value)}
@@ -334,6 +348,7 @@ export function IcmChopButton({
   players = [],
   remainingPrizes = [],
   expectedTotalChips = 0,
+  deadStackChips = 0,
   canCommit = true,
   onCommitted,
   className = '',
@@ -361,6 +376,7 @@ export function IcmChopButton({
         players={players}
         remainingPrizes={remainingPrizes}
         expectedTotalChips={expectedTotalChips}
+        deadStackChips={deadStackChips}
         canCommit={canCommit}
         onCommitted={(payload) => {
           if (typeof onCommitted === 'function') onCommitted(payload);

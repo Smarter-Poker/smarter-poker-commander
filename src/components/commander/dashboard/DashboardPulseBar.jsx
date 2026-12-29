@@ -5,6 +5,7 @@
  * NO EMOJIS - Lucide icons only. #SMARTERDESIGN compliant.
  */
 import { useState, useEffect, useCallback, useRef, useId } from 'react';
+import Link from 'next/link';
 import { roomDayStatus } from '../../../lib/commander/roomDayStatus';
 import { useRouter } from 'next/router';
 import {
@@ -85,6 +86,8 @@ export default function DashboardPulseBar({
     dailyCageNet: null,
     openIncidents: 0,
     pendingHandoffs: 0,
+    fleetLowBattery: 0,
+    fleetPrinterAlert: 0,
   });
 
   const fetchPulse = useCallback(async (signal) => {
@@ -112,6 +115,7 @@ export default function DashboardPulseBar({
         incidentsJson,
         handoffsJson,
         settingsJson,
+        fleetJson,
       ] = await Promise.all([
         safeGet(`/api/commander/tables?venue_id=${venueId}`),
         safeGet(`/api/commander/waitlist?venue_id=${venueId}`),
@@ -121,6 +125,7 @@ export default function DashboardPulseBar({
         safeGet('/api/commander/incidents?status=open'),
         safeGet(`/api/commander/shift-handoff?venue_id=${venueId}&status=pending`),
         safeGet(`/api/commander/settings?venue_id=${venueId}`),
+        safeGet(`/api/system/hardware-fleet?venue_id=${venueId}`),
       ]);
 
       if (signal?.aborted) return;
@@ -166,6 +171,14 @@ export default function DashboardPulseBar({
         ? settingsData.room_open !== false
         : null;
 
+      const fleetSummary = fleetJson ? asObject(apiData(fleetJson).summary) : null;
+      const fleetLowBattery = fleetSummary
+        ? asNumber(fleetSummary.low_battery, asNumber(fleetSummary.low_battery_count, 0))
+        : 0;
+      const fleetPrinterAlert = fleetSummary
+        ? asNumber(fleetSummary.printer_alert, asNumber(fleetSummary.printer_alert_count, 0))
+        : 0;
+
       setCoreDataReady([tablesJson, waitlistJson, tournamentsJson, settingsJson].every(json => json && json.success !== false && json.ok !== false)
         && Array.isArray(apiData(tablesJson).tables)
         && (Array.isArray(waitlistJson.data) || Array.isArray(apiData(waitlistJson).entries))
@@ -183,6 +196,8 @@ export default function DashboardPulseBar({
           dailyCageNet: dailyCageNet !== null ? dailyCageNet : (prev?.dailyCageNet ?? null),
           openIncidents: openIncidents !== null ? openIncidents : (prev?.openIncidents ?? 0),
           pendingHandoffs: pendingHandoffs !== null ? pendingHandoffs : (prev?.pendingHandoffs ?? 0),
+          fleetLowBattery,
+          fleetPrinterAlert,
         };
         return next;
       });
@@ -324,6 +339,10 @@ export default function DashboardPulseBar({
     hasRoomControls ? roomControlsId : null,
   ].filter(Boolean).join(' ');
   const showHardStop = Boolean(hardStop && hardStop.enabled !== false && hardStop.timeFormatted);
+  const hasFleetAlert = (pulse.fleetLowBattery || 0) > 0 || (pulse.fleetPrinterAlert || 0) > 0;
+  const fleetAlertParts = [];
+  if ((pulse.fleetLowBattery || 0) > 0) fleetAlertParts.push(`${pulse.fleetLowBattery} Low Battery`);
+  if ((pulse.fleetPrinterAlert || 0) > 0) fleetAlertParts.push(`${pulse.fleetPrinterAlert} Printer Alert`);
   const hardStopWarning = showHardStop && Number.isFinite(hardStop.minutesLeft) && hardStop.minutesLeft <= 30;
   const hardStopUrgent = hardStopWarning && hardStop.minutesLeft <= 15;
   const roomStatusClass = dayStatus?.tone === 'is-open'
@@ -370,6 +389,17 @@ export default function DashboardPulseBar({
                   {hardStopWarning ? `Hard Stop In ${hardStop.minutesLeft} Min. (${hardStop.timeFormatted})` : `Hard Stop ${hardStop.timeFormatted}`}
                 </span>
               </span>
+            )}
+            {hasFleetAlert && (
+              <Link
+                href="/commander/system-info"
+                data-testid="pulse-hardware-fleet-alert"
+                className={styles.fleetAlertPill}
+                title="View Floor Hardware Fleet Alerts In System Info"
+              >
+                <CircleAlert size={13} aria-hidden="true" />
+                <span>{fleetAlertParts.join(' · ')}</span>
+              </Link>
             )}
           </header>
 

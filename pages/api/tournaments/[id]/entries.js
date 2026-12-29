@@ -6,6 +6,8 @@
  * DELETE /api/commander/tournaments/[id]/entries - Unregister player
  */
 import { isInProgress, registrationRefusal } from '../../../../src/lib/commander/registrationWindow';
+import { evaluateLateRegWindow } from '../../../../src/lib/commander/tournamentLateRegGuard';
+import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 // 2026-07-25 audit fix: POST and DELETE support both staff sessions (PIN & owner)
 // and authenticated players (self-registration / self-unregister); GET redacts PII
@@ -279,8 +281,33 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 
+    const isManagerOverride = Boolean(
+      isStaffCaller &&
+      hasRole(auth.staff, ['owner', 'manager', 'admin', 'gm', 'td']) &&
+      req.body?.manager_override === true
+    );
+    const lateRegCheck = evaluateLateRegWindow({
+      currentLevel: displayPlayLevelNumber(tournament.blind_structure, tournament.current_level),
+      lateRegEndLevel: tournament.late_registration_levels,
+      status: tournament.status,
+      secondsRemainingInLevel:
+        tournament.clock_state?.remaining_seconds ??
+        tournament.settings?.clock_state?.remaining_seconds ??
+        null,
+    });
+    if (lateRegCheck.is_locked && !isManagerOverride) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'LATE_REG_CLOSED',
+          message: 'Late Registration Is Locked For This Tournament',
+          reason: lateRegCheck.reason,
+        },
+      });
+    }
+
     const refusal = registrationRefusal(tournament);
-    if (refusal) return res.status(400).json({ success: false, error: refusal });
+    if (refusal && !isManagerOverride) return res.status(400).json({ success: false, error: refusal });
     const isInProgressStatus = isInProgress(tournament);
 
     // Check physical capacity (only count people taking up a chair).

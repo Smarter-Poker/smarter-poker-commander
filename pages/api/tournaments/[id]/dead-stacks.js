@@ -23,6 +23,7 @@ const VALID_REASONS = new Set([
   'color_up_rounding',
 ]);
 
+/** @type {any} */
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -33,6 +34,10 @@ function getSupabase() {
   return _supabase;
 }
 
+/**
+ * @param {any} tournament
+ * @param {any} entries
+ */
 function computeExpectedChipsInPlay(tournament, entries) {
   const start = Number(tournament?.starting_chips) || 0;
   const rebuyChips = Number(tournament?.rebuy_chips) || start;
@@ -46,6 +51,10 @@ function computeExpectedChipsInPlay(tournament, entries) {
   return computed > 0 ? computed : (Number(tournament?.total_chips_in_play) || 0);
 }
 
+/**
+ * @param {any} req
+ * @param {any} res
+ */
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -113,7 +122,7 @@ export default async function handler(req, res) {
       if (entriesRes.error) throw entriesRes.error;
 
       const records = Array.isArray(deadRes.data) ? deadRes.data : [];
-      const totalDeadChips = records.reduce((sum, r) => sum + (Number(r.blinded_off_chips) || 0), 0);
+      const totalDeadChips = records.reduce((/** @type {number} */ sum, /** @type {any} */ r) => sum + (Number(r.blinded_off_chips) || 0), 0);
       const rawExpectedChips = computeExpectedChipsInPlay(tournament, entriesRes.data);
       const adjustedExpectedChips = Math.max(0, rawExpectedChips - totalDeadChips);
 

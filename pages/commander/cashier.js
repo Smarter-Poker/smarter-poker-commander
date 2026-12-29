@@ -90,6 +90,7 @@ const DisputeEvidenceExportButton = dynamic(() => import('../../src/components/c
 const DisputeEvidencePacketModal = dynamic(() => import('../../src/components/commander/cashier/DisputeEvidencePacketModal'), { ssr: false });
 const ChipRunnerPanel = dynamic(() => import('../../src/components/commander/cashier/ChipRunnerPanel'), { ssr: false });
 const FrontMoneyPanel = dynamic(() => import('../../src/components/commander/cashier/FrontMoneyPanel'), { ssr: false });
+const MasterCageBalanceSheetModal = dynamic(() => import('../../src/components/commander/cashier/MasterCageBalanceSheetModal'), { ssr: false });
 const EmergencyPaperSheet = dynamic(() => import('../../src/components/commander/EmergencyPaperSheet'), { ssr: false, loading: () => null });
 const UnclaimedEscrowPanel = dynamic(() => import('../../src/components/commander/tournaments/UnclaimedEscrowPanel'), { ssr: false, loading: () => null });
 
@@ -188,9 +189,10 @@ export default function Cashier() {
   const [showVaultMarkersDrawer, setShowVaultMarkersDrawer] = useState(false);
   const [showLeagueEscrowPanel, setShowLeagueEscrowPanel] = useState(false);
   const [showBlindShiftCount, setShowBlindShiftCount] = useState(false);
+  const [showBalanceSheet, setShowBalanceSheet] = useState(false);
   const [extraTools, setExtraTools] = useState({ chipRunner: false, frontMoney: false, emergencySheet: false, unclaimedEscrow: false });
   const toggleExtraTool = (key) => setExtraTools((p) => ({ ...p, [key]: !p[key] }));
-  const [activeCageSubPanel, setActiveCageSubPanel] = useState(null);
+  const [activeCageSubPanel, setActiveCageSubPanel] = useState(null); // null | 'chip_runner' | 'front_money'
   const [nfcListening, setNfcListening] = useState(false);
   const stopNfcRef = useRef(null);
 
@@ -989,6 +991,7 @@ export default function Cashier() {
                     <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Cage Sub-Ledgers">
                       <SatinButton variant={activeCageSubPanel === 'chip_runner' ? 'primary' : 'secondary'} size="sm" role="tab" aria-selected={activeCageSubPanel === 'chip_runner'} data-testid="cashier-tab-chip-runner" onClick={() => setActiveCageSubPanel((cur) => (cur === 'chip_runner' ? null : 'chip_runner'))} className="min-h-[44px] px-3.5 text-xs font-semibold">Chip-Runner Custody</SatinButton>
                       <SatinButton variant={activeCageSubPanel === 'front_money' ? 'primary' : 'secondary'} size="sm" role="tab" aria-selected={activeCageSubPanel === 'front_money'} data-testid="cashier-tab-front-money" onClick={() => setActiveCageSubPanel((cur) => (cur === 'front_money' ? null : 'front_money'))} className="min-h-[44px] px-3.5 text-xs font-semibold">Front-Money &amp; FX</SatinButton>
+                      <SatinButton variant="secondary" size="sm" data-testid="cashier-tab-balance-sheet" onClick={() => setShowBalanceSheet(true)} className="min-h-[44px] px-3.5 py-2 text-xs font-semibold">Master Balance Sheet</SatinButton>
                     </div>
                     {activeCageSubPanel === 'chip_runner' && <ChipRunnerPanel venueId={venueId} />}
                     {activeCageSubPanel === 'front_money' && <FrontMoneyPanel venueId={venueId} selectedMemberId={selectedPlayer?.id || ''} />}
@@ -1084,6 +1087,7 @@ export default function Cashier() {
         {showTournamentCashOut && <CashierTournamentCashOutModal key={venueId} venueId={venueId} selectedPlayer={payoutScan ? null : selectedPlayer} initialEventId={payoutScan?.tournamentId || tournamentWindows.cashOutEventId} payoutScan={payoutScan} onClose={() => setShowTournamentCashOut(false)} onNotify={setMessage} onPaid={fetchData} onMirrorDisplay={emitCustomerDisplay} onOpenTaxConsole={() => { if (!window.__cashierPractice?.outside()) router.push('/commander/reports/tax-compliance'); }} />}
         {showCancelRegistration && <CashierCancelRegistrationModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer} initial={cancelTarget} onClose={() => setShowCancelRegistration(false)} onNotify={setMessage} onCancelled={fetchData} />}
         {showDrawers && <CashierDrawersModal key={`drawers-${venueId}`} venueId={venueId} onClose={() => { setShowDrawers(false); setStationName(pairedStationName()); }} onNotify={setMessage} onChanged={fetchData} />}
+        {showBalanceSheet && venueId && <MasterCageBalanceSheetModal venueId={venueId} businessDate={businessDate} onClose={() => setShowBalanceSheet(false)} />}
         {voidDraft && <CashierVoidReasonDialog setVoidDraft={setVoidDraft} voidReason={voidReason} setVoidReason={setVoidReason} authorizeVoid={authorizeVoid} />}
         <ConfirmDialog />
       </div>

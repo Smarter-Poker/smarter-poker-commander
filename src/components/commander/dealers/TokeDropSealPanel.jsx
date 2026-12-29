@@ -10,7 +10,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { ShieldCheck, Lock, RefreshCw, AlertTriangle } from 'lucide-react';
 import { SatinPanel, SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asNumber, readJson } from '../../../lib/commander/apiShape';
 
 function formatUsd(val) {
   return `$${Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -19,6 +19,7 @@ function formatUsd(val) {
 export default function TokeDropSealPanel({ venueId, currentStaffId = '' }) {
   const [seals, setSeals] = useState([]);
   const [totalCounted, setTotalCounted] = useState(0);
+  const [fairness, setFairness] = useState(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -38,16 +39,23 @@ export default function TokeDropSealPanel({ venueId, currentStaffId = '' }) {
     setLoading(true);
     setLoadError('');
     try {
-      const res = await commanderFetch(
-        `/api/commander/dealers/toke-seals?venue_id=${encodeURIComponent(venueId)}&limit=50`,
-      );
-      const json = await readJson(res);
-      if (apiFailed(res, json)) {
-        setLoadError(apiError(json, 'Could Not Load Toke Drop-Box Seals'));
+      const [sealRes, fairRes] = await Promise.all([
+        commanderFetch(`/api/commander/dealers/toke-seals?venue_id=${encodeURIComponent(venueId)}&limit=50`),
+        commanderFetch(`/api/commander/dealers/toke-fairness?venue_id=${encodeURIComponent(venueId)}`),
+      ]);
+      const sealJson = await readJson(sealRes);
+      if (apiFailed(sealRes, sealJson)) {
+        setLoadError(apiError(sealJson, 'Could Not Load Toke Drop-Box Seals'));
         return;
       }
-      setSeals(asArray(json?.data?.seals));
-      setTotalCounted(Number(json?.data?.total_counted_dollars) || 0);
+      const sealData = apiData(sealJson);
+      setSeals(asArray(sealData.seals));
+      setTotalCounted(asNumber(sealData.total_counted_dollars, 0));
+
+      const fairJson = await readJson(fairRes);
+      if (!apiFailed(fairRes, fairJson)) {
+        setFairness(apiData(fairJson));
+      }
     } catch {
       setLoadError('Network Error Loading Toke Drop-Box Seals');
     } finally {
@@ -140,12 +148,51 @@ export default function TokeDropSealPanel({ venueId, currentStaffId = '' }) {
           <span className="text-xs font-bold text-[#F2F7FF]">
             Total Logged: {formatUsd(totalCounted)}
           </span>
-          <SatinButton variant="secondary" size="sm" onClick={loadSeals} disabled={loading}>
-            <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <SatinButton variant="secondary" size="sm" onClick={loadSeals} disabled={loading} className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1">
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
             Refresh
           </SatinButton>
         </div>
       </div>
+
+      {fairness && (
+        <div
+          data-testid="shift-toke-split-summary"
+          className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold uppercase tracking-wider text-[#F2F7FF]">
+              Shift Toke Split
+            </span>
+            <div className="flex flex-wrap items-center gap-3 text-[#BDD0E2]">
+              <span>
+                Verified Pool: <strong className="text-[#F2F7FF] font-mono">{formatUsd(fairness.verified_pool_dollars)}</strong>
+              </span>
+              <span>
+                Total Downs: <strong className="text-[#F2F7FF] font-mono">{asNumber(fairness.total_downs, 0)}</strong>
+              </span>
+              <span>
+                Fairness Index: <strong className="text-[#F2F7FF] font-mono">{asNumber(fairness.fairness_variance_index, 0).toFixed(2)}</strong>
+              </span>
+            </div>
+          </div>
+          {asArray(fairness.dealers).length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {asArray(fairness.dealers).slice(0, 8).map((d) => (
+                <div
+                  key={d.dealer_id}
+                  className="bg-[#040D18] border border-[#445E77] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F7FF]"
+                >
+                  <span className="font-bold">{d.dealer_name}</span>
+                  <span className="text-[#BDD0E2] ml-1.5">
+                    {asNumber(d.total_downs, 0)} Downs ({asNumber(d.high_stakes_downs, 0)} High) · <strong className="text-[#F2F7FF] font-mono">{formatUsd(d.payout_dollars)}</strong>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="bg-[#040D18] border border-[#445E77] rounded-xl p-3 space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -161,7 +208,8 @@ export default function TokeDropSealPanel({ venueId, currentStaffId = '' }) {
               value={tableNumber}
               onChange={(e) => setTableNumber(e.target.value)}
               placeholder="e.g. 4"
-              className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+              aria-label="Table Number"
+              className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
             />
           </div>
           <div>
@@ -175,7 +223,8 @@ export default function TokeDropSealPanel({ venueId, currentStaffId = '' }) {
               value={removedSeal}
               onChange={(e) => setRemovedSeal(e.target.value)}
               placeholder="SEAL-OLD-001"
-              className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+              aria-label="Removed Seal Number"
+              className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
             />
           </div>
           <div>
@@ -189,7 +238,8 @@ export default function TokeDropSealPanel({ venueId, currentStaffId = '' }) {
               value={replacementSeal}
               onChange={(e) => setReplacementSeal(e.target.value)}
               placeholder="SEAL-NEW-002"
-              className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+              aria-label="Replacement Seal Number"
+              className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
             />
           </div>
           <div>
@@ -205,7 +255,8 @@ export default function TokeDropSealPanel({ venueId, currentStaffId = '' }) {
               value={countedAmount}
               onChange={(e) => setCountedAmount(e.target.value)}
               placeholder="0.00"
-              className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+              aria-label="Counted Amount Dollars"
+              className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
             />
           </div>
           <div>
@@ -219,7 +270,8 @@ export default function TokeDropSealPanel({ venueId, currentStaffId = '' }) {
               value={verifiedBy}
               onChange={(e) => setVerifiedBy(e.target.value)}
               placeholder="Verifier Staff UUID"
-              className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+              aria-label="Second Verifier Staff ID"
+              className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
             />
           </div>
           <div>
@@ -230,7 +282,8 @@ export default function TokeDropSealPanel({ venueId, currentStaffId = '' }) {
               id="toke-seal-status"
               value={status}
               onChange={(e) => setStatus(e.target.value)}
-              className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+              aria-label="Verification Status"
+              className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
             >
               <option value="verified">Verified</option>
               <option value="disputed">Disputed</option>
@@ -249,7 +302,8 @@ export default function TokeDropSealPanel({ venueId, currentStaffId = '' }) {
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Shift Note Or Discrepancy Context"
-            className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+            aria-label="Count Notes"
+            className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
           />
         </div>
 
@@ -267,7 +321,7 @@ export default function TokeDropSealPanel({ venueId, currentStaffId = '' }) {
         )}
 
         <div className="flex justify-end">
-          <SatinButton type="submit" variant="primary" size="md" disabled={submitting}>
+          <SatinButton type="submit" variant="primary" size="md" disabled={submitting} className="min-h-[44px] px-4 py-2 text-xs font-bold">
             {submitting ? 'Recording Seal...' : 'Record Dual-Custody Seal'}
           </SatinButton>
         </div>

@@ -424,7 +424,7 @@ describe('law: practice teaches the real rules', () => {
     // (reconciliation) reads the real ledger and is left out of practice.
     expect(readFileSync(`${dir}CashierToolsPanel.jsx`, 'utf8')).toMatch(/window\.__cashierPractice \? \[\] : \[\{ label: 'Cage Down Slips'/);
     expect(readFileSync(`${dir}useCashierLedger.js`, 'utf8')).toMatch(/if \(!venueId \|\| practiceOn\(\) \|\| !memberId\) \{[\s\S]{0,400}session-totals/);
-    expect(closed.sort()).toEqual(['cashier/cage-down', 'cashier/session-totals', 'cashier/table-cash', 'print-jobs', 'tournaments/${encodeURIComponent(tournamentId)}/reconciliation']);
+    expect(closed.sort()).toEqual(['cashier/cage-down', 'cashier/master-balance-sheet', 'cashier/session-totals', 'cashier/table-cash', 'print-jobs', 'tournaments/${encodeURIComponent(tournamentId)}/reconciliation']);
   });
 });
 

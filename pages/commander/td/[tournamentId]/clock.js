@@ -53,6 +53,8 @@ import {
   previewAnnouncerVoice,
 } from '../../../../src/lib/commander/announcementVoices';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
+import { evaluateLateRegWindow, buildColorUpChecklist } from '../../../../src/lib/commander/tournamentLateRegGuard';
+import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
 import { advanceMixedGame, buildMixedGameBanner, runPaSoundcheck, setMysteryVault } from '../../../../src/lib/commander/tdClockActions';
 import useRoomReadiness from '../../../../src/hooks/useRoomReadiness';
 import { SatinButton, SatinChip, SatinDialog } from '../../../../src/components/commander/shared/Satin';
@@ -360,6 +362,7 @@ export default function TDClock() {
   const [soundcheckBusy, setSoundcheckBusy] = useState(false);
   const [customClipBusyId, setCustomClipBusyId] = useState(null);
   const [wave2OpsOpen, setWave2OpsOpen] = useState(false);
+  const [colorUpChecked, setColorUpChecked] = useState({});
   const readiness = useRoomReadiness(tournamentId, isOnline);
 
   const announcerVoiceChoices = useMemo(() => {
@@ -2030,6 +2033,94 @@ export default function TDClock() {
             />
 
             <TdaColorUpPlannerPanel tournamentId={tournamentId} onNotify={setToast} />
+
+            {/* P7-08: Late-Reg Countdown Warning & Color-Up Break Checklist Strip */}
+            {(() => {
+              const currentPlayLevel = displayPlayLevelNumber(
+                tournament.blind_structure,
+                clock.current_level || 0
+              );
+              const lateRegEval = evaluateLateRegWindow({
+                currentLevel: currentPlayLevel,
+                lateRegEndLevel: tournament.late_registration_levels,
+                status: tournament.status,
+                secondsRemainingInLevel: clockSeconds ?? clockState.remaining_seconds ?? null,
+              });
+              const colorUpPlan = buildColorUpChecklist({
+                blindStructure: tournament.blind_structure,
+                currentLevel: clock.current_level || 0,
+                totalChipsInPlay: Number(stats.total_chips_in_play || tournament.total_chips_in_play || 0),
+                deadStackChips: Number(stats.total_dead_chips || 0),
+              });
+              if (!lateRegEval.warning_under_10m && !lateRegEval.is_locked && !colorUpPlan.has_upcoming_color_up) {
+                return null;
+              }
+              return (
+                <div
+                  data-testid="td-clock-late-reg-colorup-strip"
+                  className="w-full max-w-lg mb-4 p-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                        Late-Reg &amp; Color-Up Guard
+                      </span>
+                    </div>
+                    <span
+                      data-testid="td-clock-late-reg-badge"
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                        lateRegEval.is_locked
+                          ? 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#EF4444]'
+                          : lateRegEval.warning_under_10m
+                            ? 'bg-[#EF4444]/20 border-[#EF4444] text-[#F2F7FF]'
+                            : 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
+                      }`}
+                    >
+                      {lateRegEval.is_locked
+                        ? 'Late Reg Auto-Locked'
+                        : lateRegEval.warning_under_10m
+                          ? 'Late Reg Closing (< 10 Min)'
+                          : `Late Reg Open (${lateRegEval.levels_remaining ?? 0} Lvl Left)`}
+                    </span>
+                  </div>
+
+                  {colorUpPlan.has_upcoming_color_up && (
+                    <div className="space-y-2 pt-2 border-t border-[#445E77]/60">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#F2F7FF]">
+                          {colorUpPlan.next_color_up_label}
+                          {colorUpPlan.retired_denomination ? ` (${colorUpPlan.retired_denomination})` : ''}
+                        </span>
+                        <span className="text-[#BDD0E2]">
+                          {colorUpPlan.is_color_up_now
+                            ? 'Active Break'
+                            : `In ${colorUpPlan.levels_until_color_up} Level${colorUpPlan.levels_until_color_up === 1 ? '' : 's'}`}
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {colorUpPlan.items.map((item) => {
+                          const done = Boolean(colorUpChecked[item.id]);
+                          return (
+                            <SatinButton
+                              key={item.id}
+                              variant={done ? 'primary' : 'secondary'}
+                              type="button"
+                              pressed={done}
+                              onClick={() => setColorUpChecked((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
+                              className="min-h-[44px] w-full px-3 py-2 rounded-lg text-left text-xs font-medium flex items-center gap-2 text-[#F2F7FF]"
+                            >
+                              <CheckCircle2 className={`w-4 h-4 flex-shrink-0 ${done ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`} />
+                              <span className={done ? 'line-through opacity-80' : ''}>{item.label}</span>
+                            </SatinButton>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Final Table Blind Rollback / Heads-Up Level Halving 1-Tap Banner */}
             {toolSwitches.isOn('final_table_rollback') && (ftAdjustment.rollbackRecommended || ftAdjustment.headsUpHalvingRecommended) && (
