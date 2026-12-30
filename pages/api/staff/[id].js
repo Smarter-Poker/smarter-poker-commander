@@ -26,6 +26,12 @@ import {
   verifyDuressPinHash,
   validateDistinctDuressPin,
 } from '../../../src/lib/commander/duressPin';
+import {
+  JAQK_VENUE_ID,
+  JAQK_REAL_OWNER_EMAIL,
+  isClubJaqkDemoEmail,
+  isClubJaqkDemoStaff,
+} from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 let _supabase = null;
 function getSupabase() {
@@ -131,7 +137,7 @@ async function handlePatch(req, res, id) {
 
     const { data: target, error: fetchError } = await getSupabase()
       .from('commander_staff')
-      .select('id, venue_id, role, permissions, is_active, user_id, linked_user_id, display_name, qr_code, member_id, pin_code, duress_pin_hash, hourly_rate_cents, dual_rate_floor_cents, training_only, training_certified_at')
+      .select('id, venue_id, role, email, permissions, is_active, user_id, linked_user_id, display_name, qr_code, member_id, pin_code, duress_pin_hash, hourly_rate_cents, dual_rate_floor_cents, training_only, training_certified_at')
       .eq('id', id)
       .maybeSingle();
 
@@ -151,6 +157,25 @@ async function handlePatch(req, res, id) {
     }
 
     if (denyCrossVenue(res, authResult.staff, target, 'Staff Member')) return;
+
+    const targetIsProtectedJaqkIdentity =
+      Number(target.venue_id) === JAQK_VENUE_ID
+      && (
+        target.role === 'owner'
+        || String(target.email || '').trim().toLowerCase() === JAQK_REAL_OWNER_EMAIL
+        || isClubJaqkDemoEmail(target.email)
+        || isClubJaqkDemoStaff(target)
+      );
+    if (targetIsProtectedJaqkIdentity && isClubJaqkDemoStaff(authResult.staff)) {
+      return res.status(403).json({
+        success: false,
+        demo_protected: true,
+        error: {
+          code: 'DEMO_PROTECTED',
+          message: 'Protected Account Cannot Be Modified Or Deactivated In Club JAQK Demo Mode',
+        },
+      });
+    }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const {
@@ -680,7 +705,7 @@ async function handleDelete(req, res, id) {
 
     const { data: target, error: fetchError } = await getSupabase()
       .from('commander_staff')
-      .select('id, venue_id, role')
+      .select('id, venue_id, role, email, display_name')
       .eq('id', id)
       .maybeSingle();
 
@@ -701,11 +726,50 @@ async function handleDelete(req, res, id) {
 
     if (denyCrossVenue(res, authResult.staff, target, 'Staff Member')) return;
 
+    const targetIsProtectedJaqkIdentity =
+      Number(target.venue_id) === JAQK_VENUE_ID
+      && (
+        target.role === 'owner'
+        || String(target.email || '').trim().toLowerCase() === JAQK_REAL_OWNER_EMAIL
+        || isClubJaqkDemoEmail(target.email)
+        || isClubJaqkDemoStaff(target)
+      );
+    if (targetIsProtectedJaqkIdentity && isClubJaqkDemoStaff(authResult.staff)) {
+      return res.status(403).json({
+        success: false,
+        demo_protected: true,
+        error: {
+          code: 'DEMO_PROTECTED',
+          message: 'Protected Account Cannot Be Modified Or Deactivated In Club JAQK Demo Mode',
+        },
+      });
+    }
+
     // Strict role hierarchy: only owners can deactivate an owner account.
     if (target.role === 'owner' && authResult.staff?.role !== 'owner') {
       return res.status(403).json({
         success: false,
         error: { code: 'FORBIDDEN', message: 'Only Owners Can Deactivate Owner Accounts' }
+      });
+    }
+
+    if (
+      Number(target.venue_id) === JAQK_VENUE_ID
+      && authResult.staff?.role !== 'owner'
+      && (
+        target.role === 'owner'
+        || String(target.email || '').trim().toLowerCase() === JAQK_REAL_OWNER_EMAIL
+        || isClubJaqkDemoEmail(target.email)
+        || isClubJaqkDemoStaff(target)
+      )
+    ) {
+      return res.status(403).json({
+        success: false,
+        demo_protected: true,
+        error: {
+          code: 'DEMO_PROTECTED',
+          message: 'Protected Account Cannot Be Deactivated In Club JAQK Demo Mode',
+        },
       });
     }
 

@@ -44,25 +44,13 @@ const CommanderPowerHost = dynamic(
   { ssr: false }
 );
 
-const POWER_HOST_EXCLUDED_ROUTES = new Set([
-  '/',
-  '/auth/sso',
-  '/commander',
-  '/commander/login',
-  '/commander/choose-club',
-  '/commander/register',
-  '/commander/onboarding',
-  '/commander/admin/pin-entry',
-  '/commander/my-promos',
-]);
-
 // Live-update relay for every Commander screen that knows its venue, including
 // TVs, tablets and kiosks (which the power host is deliberately kept off).
 const VenuePushBridge = dynamic(
   () => import('../src/components/commander/shared/VenuePushBridge'),
   { ssr: false }
 );
-const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/choose-club', '/commander/login', '/commander/register', '/commander/install', '/commander/downloads', '/commander/verify-receipt', '/commander/pass/[token]', '/commander/prefill', '/commander/rewards/[venueId]', '/commander/desk-display', '/commander/freerolls/public/[id]', '/commander/status']);
+const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/choose-club', '/commander/login', '/commander/demo', '/commander/register', '/commander/install', '/commander/downloads', '/commander/verify-receipt', '/commander/pass/[token]', '/commander/prefill', '/commander/rewards/[venueId]', '/commander/desk-display', '/commander/freerolls/public/[id]', '/commander/status']);
 function shouldMountVenuePush(pathname) {
   return Boolean(pathname) && pathname.startsWith('/commander/') && !VENUE_PUSH_EXCLUDED_ROUTES.has(pathname);
 }
@@ -89,6 +77,11 @@ const FieldFocusBridge = dynamic(
 
 const ThemeSyncBridge = dynamic(
   () => import('../src/components/commander/shared/ThemeSyncBridge'),
+  { ssr: false }
+);
+
+const ClubJaqkDemoSandboxBar = dynamic(
+  () => import('../src/components/commander/demo/ClubJaqkDemoSandboxBar'),
   { ssr: false }
 );
 
@@ -127,9 +120,9 @@ export function shouldMountStaffLanguage(pathname) {
 }
 
 function shouldMountPowerHost(pathname) {
-  if (!pathname || !pathname.startsWith('/commander/')) return false;
-  if (isPublicScreenRoute(pathname)) return false;
-  return !POWER_HOST_EXCLUDED_ROUTES.has(pathname);
+  if (!pathname || !pathname.startsWith('/commander/') || isPublicScreenRoute(pathname)) return false;
+  if (pathname === '/commander/waitlist/desk' || pathname === '/commander/streaming/[tableId]/commentator') return true;
+  return !COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(pathname);
 }
 
 // #SMARTERDESIGN title face (World Hub uses the same font as --font-rajdhani).
@@ -143,6 +136,7 @@ const COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT = new Set([
   '/commander/admin/pin-entry',
   '/commander',
   '/commander/login',
+  '/commander/demo',
   '/commander/choose-club',
   '/commander/onboarding',
   '/commander/register',
@@ -309,6 +303,7 @@ export default function CommanderApp({ Component, pageProps }) {
             <ThemeSyncBridge pathname={router.pathname} asPath={router.asPath} isOutputOnly={isOutputOnlyScreen(router.pathname, router.query)} isDisplayRoute={isDisplayRoute} />
             {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
             {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}
+            <ClubJaqkDemoSandboxBar />
           </div>
         </PageHeaderSlotContext.Provider>
       </PageHelpHost>

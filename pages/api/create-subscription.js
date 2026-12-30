@@ -29,6 +29,7 @@ import { verifyPhoneProof } from '../../src/lib/commander/phoneProof';
 import { ensureVenueSocialPage } from '../../src/lib/commander/clubAccountLink';
 import { invalidateCommanderStaffCache } from '../../src/lib/commander/auth';
 import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
+import { isClubJaqkDemoEmail } from '../../src/lib/commander/clubJaqkDemo24x7';
 // Note: No auth guard - this route is called during REGISTRATION before any session exists.
 // It creates the user account itself, so no pre-existing auth is possible.
 // What it may NOT do is attach a room that already has an owner to the caller:
@@ -271,6 +272,26 @@ export default async function handler(req, res) {
     const { paymentMethodId, selectedTier, existingAccount } = body;
     const clubInfo = body.clubInfo && typeof body.clubInfo === 'object' ? body.clubInfo : {};
     const ownerInfo = body.ownerInfo && typeof body.ownerInfo === 'object' ? body.ownerInfo : {};
+
+    if (isClubJaqkDemoEmail(ownerInfo.email) || isClubJaqkDemoEmail(clubInfo.email)) {
+      return res.status(403).json({
+        error: 'Subscription Creation Is Disabled For The Club JAQK Sample Account',
+        demo_protected: true,
+      });
+    }
+    const demoAuthHeader = String(req.headers?.authorization || '');
+    if (demoAuthHeader.startsWith('Bearer ')) {
+      const demoBearer = demoAuthHeader.slice(7).trim();
+      if (demoBearer) {
+        const { data: demoBearerData, error: demoBearerErr } = await getSupabase().auth.getUser(demoBearer);
+        if (!demoBearerErr && demoBearerData?.user && isClubJaqkDemoEmail(demoBearerData.user.email)) {
+          return res.status(403).json({
+            error: 'Subscription Creation Is Disabled For The Club JAQK Sample Account',
+            demo_protected: true,
+          });
+        }
+      }
+    }
     const rawRewardsSetup = body.rewardsSetup;
     const rawMembershipPlansSetup = body.membershipPlansSetup;
     const rewardsSetup = rawRewardsSetup && typeof rawRewardsSetup === 'object' && !Array.isArray(rawRewardsSetup)

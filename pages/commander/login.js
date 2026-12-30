@@ -78,6 +78,24 @@ function SpinnerIcon({ className }) {
   );
 }
 
+function PlayIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polygon points="6 3 20 12 6 21 6 3" />
+    </svg>
+  );
+}
+
 const HUB_ORIGIN = process.env.NEXT_PUBLIC_MAIN_HUB_URL || 'https://smarter.poker';
 
 function loadSupabase() {
@@ -760,6 +778,41 @@ export default function CommanderLogin() {
           onClose={() => setActiveAuthModal(null)}
         />
       )}
+
+      <div
+        style={{
+          position: 'fixed',
+          bottom: '16px',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 25,
+          maxWidth: 'calc(100vw - 24px)',
+        }}
+      >
+        <Link
+          href="/commander/demo"
+          title="Try 24/7 Live Sample Floor (Club JAQK)"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            minHeight: '44px',
+            padding: '8px 18px',
+            borderRadius: '9999px',
+            background: 'linear-gradient(180deg, rgba(15, 23, 42, 0.96) 0%, rgba(7, 11, 20, 0.98) 100%)',
+            border: '1px solid rgba(37, 99, 235, 0.55)',
+            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.55)',
+            color: '#E2E8F0',
+            fontSize: '13px',
+            fontWeight: 700,
+            textDecoration: 'none',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <PlayIcon />
+          <span>Try 24/7 Live Sample Floor (Club JAQK)</span>
+        </Link>
+      </div>
     </>
   );
 }

@@ -30,6 +30,7 @@ import { isPlatformSuperAdmin, hasActiveDbPlatformAdminRole } from '../../../src
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey, ServiceRoleKeyMissingError } from '../../../src/lib/commander/serviceRoleKey';
 import { logAudit } from '../../../src/lib/commander/audit';
+import { isClubJaqkDemoEmail } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 export const runtime = 'nodejs';
 
@@ -178,6 +179,13 @@ export default async function handler(req, res) {
   const user = authData?.user;
   if (authError || !user) {
     return res.status(401).json({ error: 'Invalid Token' });
+  }
+
+  if (isClubJaqkDemoEmail(user.email)) {
+    return res.status(403).json({
+      error: 'Sample PIN 1234 Is Locked In Club JAQK Demo Mode',
+      demo_protected: true,
+    });
   }
 
   const { pin, current_pin } = req.body || {};

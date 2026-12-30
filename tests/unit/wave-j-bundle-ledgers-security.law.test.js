@@ -503,6 +503,8 @@ describe('Wave J.4 — Repo-Wide API Security, Rate-Limit, Cache-Control & Dead-
     'pages/api/tournaments/[id]/break-alert.js',
     'pages/api/venues/index.js',
     'pages/api/waitlist/eta.js',
+    'pages/api/demo/jaqk-launch.js',
+    'pages/api/demo/jaqk-status.js',
   ]);
 
   it('auditAllApiRoutes executes cleanly across the repo, audits >= 300 API routes, and reports zero unguarded or undocumented public routes', () => {

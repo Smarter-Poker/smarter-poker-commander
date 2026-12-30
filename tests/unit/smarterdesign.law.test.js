@@ -37,7 +37,7 @@ const route = (file) => '/' + relative('pages', file).replace(/\.js$/, '').repla
 // Routes that are deliberately headerless: wall displays, kiosks, table
 // tablets, public check-in / tournament screens, sign-in and onboarding.
 const HEADERLESS = new Set([
-  '/commander', '/commander/login', '/commander/choose-club', '/commander/register', '/commander/onboarding',
+  '/commander', '/commander/login', '/commander/demo', '/commander/choose-club', '/commander/register', '/commander/onboarding',
   '/commander/kiosk', '/commander/desk-display', '/commander/lobby', '/commander/tv', '/commander/check-in/[code]', '/commander/my-promos', '/commander/rewards/[venueId]', '/commander/verify-receipt', '/commander/pass/[token]', '/commander/prefill', '/commander/status',
   '/commander/dealer/[tableNumber]', '/commander/player/[tableNumber]',
   '/commander/tablet/[tableNumber]', '/commander/table/[id]',

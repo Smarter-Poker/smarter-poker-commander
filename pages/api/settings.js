@@ -67,6 +67,7 @@ import {
   sanitizeRequiredWaiverVersion,
   sanitizeClubBylawsText,
 } from '../../src/lib/commander/waiverVersionGate';
+import { isClubJaqkDemoStaff } from '../../src/lib/commander/clubJaqkDemo24x7';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
 // The canonical venue type is read-only here. It controls the cashier's club
@@ -2156,6 +2157,19 @@ export default async function handler(req, res) {
         clearVenueRolloverCache(staff.venue_id);
 
         // Optional venue profile update (scoped strictly to staff.venue_id)
+        if (
+          updates.venue_profile
+          && typeof updates.venue_profile === 'object'
+          && updates.venue_profile.name !== undefined
+          && isClubJaqkDemoStaff(staff)
+          && String(updates.venue_profile.name || '').trim() !== 'Club JAQK'
+        ) {
+          return res.status(403).json({
+            success: false,
+            demo_protected: true,
+            error: 'Venue Name Cannot Be Changed Away From Club JAQK In Sample Mode',
+          });
+        }
         let updatedVenue = null;
         if (updates.venue_profile && typeof updates.venue_profile === 'object') {
           const venuePatch = buildExtendedVenueProfilePatch(updates.venue_profile);
