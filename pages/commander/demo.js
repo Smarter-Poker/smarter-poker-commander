@@ -36,7 +36,7 @@ import {
   JAQK_OUTREACH_TOKEN_RE,
   PROSPECT_CONTEXT_SESSION_KEY,
   resolveJaqkDemoSurfaceKey,
-} from '../../src/lib/commander/clubJaqkDemo24x7';
+} from '../../src/lib/commander/clubJaqkDemoProspect';
 import {
   readOutreachCookieToken,
   readTabProspectContext,

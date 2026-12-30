@@ -15,6 +15,22 @@
  * `crypto-browserify`.
  */
 
+import {
+  PROSPECT_CONTEXT_SESSION_KEY,
+  JAQK_OUTREACH_COOKIE_NAME,
+  JAQK_OUTREACH_TOKEN_RE,
+  resolveJaqkDemoSurfaceKey,
+  mergeExploredDemoSurfaces,
+} from './clubJaqkDemoProspect';
+
+export {
+  PROSPECT_CONTEXT_SESSION_KEY,
+  JAQK_OUTREACH_COOKIE_NAME,
+  JAQK_OUTREACH_TOKEN_RE,
+  resolveJaqkDemoSurfaceKey,
+  mergeExploredDemoSurfaces,
+};
+
 export const JAQK_VENUE_ID = 1996;
 export const JAQK_DEMO_EMAIL = 'demo@clubjaqk.com';
 export const JAQK_DEMO_PASSWORD = process.env.CLUB_JAQK_DEMO_PASSWORD || 'ClubJAQK247!';
@@ -23,113 +39,8 @@ export const JAQK_DEMO_DISPLAY_NAME = 'Marcus Sterling';
 export const LEGACY_JAQK_DEMO_DISPLAY_NAME = 'Club JAQK Sample Manager';
 export const JAQK_REAL_OWNER_EMAIL = 'daniel@bekavactrading.com';
 export const DEMO_TWO_FACTOR_DECLINED_KEY = 'commander_two_factor_prompt_declined';
-export const PROSPECT_CONTEXT_SESSION_KEY = 'jaqk_prospect_context';
-export const JAQK_OUTREACH_COOKIE_NAME = 'sp_jaqk_outreach';
-export const JAQK_OUTREACH_TOKEN_RE = /^ao_[0-9a-f]{24,40}$/i;
 export const JAQK_OWNER_ALERT_USER_ID = '47965354-0e56-43ef-931c-ddaab82af765';
 export const DEFAULT_WORLD_HUB_ORIGIN = 'https://smarter.poker';
-
-const ALLOWED_DEMO_SURFACE_KEYS = new Set([
-  'dashboard',
-  'waitlist',
-  'tables',
-  'tournaments',
-  'tv',
-  'ipad',
-  'cashier',
-  'kiosk',
-  'members',
-  'promotions',
-  'reports',
-  'analytics',
-  'settings',
-  'staff',
-  'floor',
-  'dealers',
-]);
-
-/**
- * Normalizes a `/commander/*` route or surface alias into a canonical surface key
- * (`'dashboard'`, `'waitlist'`, `'tables'`, `'tournaments'`, `'tv'`, `'ipad'`,
- * `'cashier'`, `'kiosk'`, etc.) for `growth_auto_outreach_queue.demo_surfaces_explored`.
- */
-export function resolveJaqkDemoSurfaceKey(rawSurface, fallback = null) {
-  if (!rawSurface || typeof rawSurface !== 'string') return fallback;
-  const cleaned = rawSurface.split('?')[0].split('#')[0].trim().toLowerCase();
-  if (!cleaned) return fallback;
-
-  if (cleaned === 'dashboard' || cleaned === 'menu' || cleaned === '/commander' || cleaned === '/commander/dashboard') {
-    return 'dashboard';
-  }
-  if (cleaned === 'waitlist' || cleaned === 'desk' || cleaned.startsWith('/commander/waitlist')) {
-    return 'waitlist';
-  }
-  if (cleaned === 'tables' || cleaned === 'cash' || cleaned.startsWith('/commander/tables')) {
-    return 'tables';
-  }
-  if (
-    cleaned === 'tournaments'
-    || cleaned === 'clock'
-    || cleaned === 'controls'
-    || cleaned.startsWith('/commander/tournament')
-  ) {
-    return 'tournaments';
-  }
-  if (cleaned === 'tv' || cleaned === 'displays' || cleaned.startsWith('/commander/displays')) {
-    return 'tv';
-  }
-  if (cleaned === 'ipad' || cleaned === 'tablets' || cleaned.startsWith('/commander/table-tablets')) {
-    return 'ipad';
-  }
-  if (cleaned === 'cashier' || cleaned.startsWith('/commander/cashier')) {
-    return 'cashier';
-  }
-  if (cleaned === 'kiosk' || cleaned.startsWith('/commander/kiosk')) {
-    return 'kiosk';
-  }
-
-  if (ALLOWED_DEMO_SURFACE_KEYS.has(cleaned)) {
-    return cleaned;
-  }
-
-  if (cleaned.startsWith('/commander/')) {
-    const seg = cleaned.slice('/commander/'.length).split('/')[0];
-    if (ALLOWED_DEMO_SURFACE_KEYS.has(seg)) {
-      return seg;
-    }
-  }
-
-  return fallback;
-}
-
-/**
- * Appends `nextSurfaceKey` into `demo_surfaces_explored` (`text[]`), preserving
- * insertion order, deduplicating entries, and capping at `maxItems` (default 12).
- */
-export function mergeExploredDemoSurfaces(existingList, nextSurfaceKey, maxItems = 12) {
-  const cap = Math.max(1, Number(maxItems) || 12);
-  const seen = new Set();
-  const merged = [];
-
-  if (Array.isArray(existingList)) {
-    for (const item of existingList) {
-      const norm = resolveJaqkDemoSurfaceKey(typeof item === 'string' ? item : '', null);
-      if (norm && !seen.has(norm)) {
-        seen.add(norm);
-        merged.push(norm);
-        if (merged.length >= cap) return merged;
-      }
-    }
-  }
-
-  const normalizedNext = resolveJaqkDemoSurfaceKey(nextSurfaceKey, null);
-  if (normalizedNext && !seen.has(normalizedNext) && merged.length < cap) {
-    seen.add(normalizedNext);
-    merged.push(normalizedNext);
-  }
-
-  return merged;
-}
 
 /**
  * Reports Club JAQK demo launch & surface switches to World Hub's canonical

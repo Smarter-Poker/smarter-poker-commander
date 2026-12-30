@@ -604,10 +604,11 @@ describe('5. Static Source Laws (completeCommanderLogin authority & zero-emoji l
     );
   });
 
-  it('contains zero emoji pictographs across all Phase 11 Club JAQK source files', () => {
+  it('contains zero emoji pictographs and keeps client bundles free of server-only clubJaqkDemo24x7 imports', () => {
     const emojiRe = /\p{Extended_Pictographic}/u;
     const files = [
       'src/lib/commander/clubJaqkDemo24x7.js',
+      'src/lib/commander/clubJaqkDemoProspect.js',
       'src/lib/commander/twilio.js',
       'pages/api/demo/jaqk-status.js',
       'pages/api/demo/jaqk-launch.js',
@@ -620,6 +621,9 @@ describe('5. Static Source Laws (completeCommanderLogin authority & zero-emoji l
       expect(emojiRe.test(read(f)), `${f} must contain zero emojis`).toBe(false);
     }
     expect(emojiRe.test(read('src/components/commander/security/StaffTwoFactorPrompt.jsx'))).toBe(false);
+    expect(read('src/lib/commander/clubJaqkDemoProspect.js')).not.toMatch(/\bnode:/);
+    expect(read('pages/commander/demo.js')).not.toContain('clubJaqkDemo24x7');
+    expect(read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx')).not.toContain('clubJaqkDemo24x7');
   });
 
   it('uses human manager display name Marcus Sterling, stamps 2FA opt-out metadata, purges synthetic Test member names, and renders sleek collapsible Hide/Show dock', async () => {

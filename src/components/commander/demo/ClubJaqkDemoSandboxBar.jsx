@@ -36,7 +36,7 @@ import {
   JAQK_OUTREACH_TOKEN_RE,
   resolveJaqkDemoSurfaceKey,
   mergeExploredDemoSurfaces,
-} from '../../../lib/commander/clubJaqkDemo24x7';
+} from '../../../lib/commander/clubJaqkDemoProspect';
 
 export {
   PROSPECT_CONTEXT_SESSION_KEY,
