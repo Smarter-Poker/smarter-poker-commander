@@ -1,3 +1,4 @@
+import { organizerId } from '../../src/lib/commander/organizerSetup';
 import { loginWithDeviceClub } from '../../src/lib/commander/deviceClub';
 /**
  * Commander SSO Landing Page - /auth/sso
@@ -102,6 +103,22 @@ export default function SSOPage() {
           await purgeSensitiveOperatorState({ preserveReturnUrl: true });
         }
       } catch { /* ignore corrupt prior localStorage */ }
+
+      // Invited operators have a platform session before they have a staff
+      // session. Go only to the fixed setup destination. Its API rechecks
+      // the user and invitation before exposing any prefill.
+      if (mergedQuery.organizer !== undefined) {
+        if (!organizerId(mergedQuery.organizer) || !ssoUid || ssoUid !== user?.id || !user.email_confirmed_at) {
+          setError('Return To Poker Near Me And Open Your Verified Invitation.');
+          setStatus('error');
+          return false;
+        }
+        sessionStorage.removeItem('commander_return_url');
+        localStorage.removeItem('commander_staff');
+        localStorage.removeItem('commander_venue');
+        window.location.replace('/commander/register?organizer=' + encodeURIComponent(mergedQuery.organizer));
+        return true;
+      }
 
       const result = await loginWithDeviceClub(user, options => completeCommanderLogin(user, accessToken, options));
       if (result === true) {

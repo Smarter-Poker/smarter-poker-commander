@@ -1,3 +1,4 @@
+import { organizerId, organizerSetup, matchesOrganizer, finishOrganizer } from '../../src/lib/commander/organizerSetup';
 // pages/api/commander/create-subscription.js
 import { randomUUID } from 'node:crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
@@ -270,8 +271,28 @@ export default async function handler(req, res) {
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const { paymentMethodId, selectedTier, existingAccount } = body;
-    const clubInfo = body.clubInfo && typeof body.clubInfo === 'object' ? body.clubInfo : {};
-    const ownerInfo = body.ownerInfo && typeof body.ownerInfo === 'object' ? body.ownerInfo : {};
+    const clubInfo = body.clubInfo && typeof body.clubInfo === 'object' ? { ...body.clubInfo } : {};
+    const ownerInfo = body.ownerInfo && typeof body.ownerInfo === 'object' ? { ...body.ownerInfo } : {};
+
+    const invited = Object.hasOwn(body, 'organizer');
+    let organizerUser = null;
+    let reservation = null;
+    const pending = () => res.status(409).json({ code: 'ORGANIZER_PENDING', error: 'Refresh To Check Setup Status' });
+    if (invited) {
+      if (!organizerId(body.organizer) || existingAccount !== true || paymentMethodId || ownerInfo.password
+          || body.termsAccepted !== true || body.dpaAccepted !== true || body.dpaVersion !== OPERATOR_DPA_VERSION
+          || typeof clubInfo.name !== 'string' || !clubInfo.name.trim()) {
+        return res.status(400).json({ error: 'Invalid Organizer Registration' });
+      }
+      // The private organizer contact is never the public listing contact.
+      clubInfo.email = null;
+      if (selectedTier === 'home_game') {
+        Object.assign(clubInfo, { address: '', zip: '', website: '', phone: '', tables: '' });
+        if (typeof clubInfo.city !== 'string' || typeof clubInfo.state !== 'string' || !clubInfo.city.trim() || !clubInfo.state.trim()) {
+          return res.status(400).json({ error: 'City And State Are Required' });
+        }
+      }
+    }
 
     if (isClubJaqkDemoEmail(ownerInfo.email) || isClubJaqkDemoEmail(clubInfo.email)) {
       return res.status(403).json({
@@ -357,6 +378,9 @@ export default async function handler(req, res) {
     let existingVenueRollbackSnapshot = null;
 
     const doRollback = async () => {
+      // A timed-out write can already be committed. Never delete an invited
+      // venue or release its reservation on an ambiguous acknowledgement.
+      if (invited) return;
       try {
         if (createdVenue && venueId) {
           console.warn('[Rollback] Deleting orphaned venue:', venueId);
@@ -488,6 +512,14 @@ export default async function handler(req, res) {
             code: 'EMAIL_MISMATCH'
           });
         }
+        if (invited) {
+          const setup = await organizerSetup(getSupabase(), authedUser, body.organizer);
+          if (setup?.started) return pending();
+          if (!matchesOrganizer(setup, body)) return res.status(403).json({ error: 'Invitation Unavailable' });
+          organizerUser = authedUser;
+          ownerInfo.name = setup.name;
+          ownerInfo.phone = setup.phone;
+        }
         userId = authedUser.id;
       }
 
@@ -508,7 +540,10 @@ export default async function handler(req, res) {
       if (claim.refuse) return res.status(claim.refuse.status).json(claim.refuse.body);
       const existingVenue = claim.venue;
 
-      if (existingAccount) {
+      if (invited && existingVenue && (!claim.owned || existingVenue.id !== body.venue_id || existingVenue.claimed_by !== userId)) {
+        return res.status(409).json({ error: VENUE_TAKEN_MESSAGE, code: 'VENUE_ALREADY_CLAIMED' });
+      }
+      if (existingAccount && !invited) {
         // Update their metadata to include venue_owner role
         try {
           await getSupabase().auth.admin.updateUserById(userId, {
@@ -519,7 +554,7 @@ export default async function handler(req, res) {
             }
           });
         } catch (e) { console.warn('[create-subscription] Metadata update non-critical error:', e.message); }
-      } else {
+      } else if (!existingAccount) {
         // ─── Path B: New account - create user ─────────────────────────
         // A new account asks the banned-network rule first: admin.createUser
         // skips the Auth hook every public signup runs (signupNetwork.js).
@@ -608,6 +643,12 @@ export default async function handler(req, res) {
         }
       }
 
+      if (invited) {
+        if (preExistingVenueSub) return pending();
+        reservation = await organizerSetup(getSupabase(), organizerUser, body.organizer, true);
+        if (!matchesOrganizer(reservation, body) || reservation.started) return pending();
+      }
+
       if (existingVenue) {
         venueId = existingVenue.id;
         existingVenueRollbackSnapshot = {
@@ -635,7 +676,7 @@ export default async function handler(req, res) {
           ...(!existingVenue.commander_activated_at ? { commander_activated_at: nowIso } : {}),
           ...(clubInfo.email && String(clubInfo.email).trim()
             ? { email: String(clubInfo.email).trim() }
-            : (!existingVenue.email && email ? { email } : {})),
+            : (!invited && !existingVenue.email && email ? { email } : {})),
           registration_completed_at: nowIso,
           onboarding_step: 5,
           ...(clubInfo.phone && String(clubInfo.phone).trim() ? { phone: String(clubInfo.phone).trim() } : {}),
@@ -650,10 +691,14 @@ export default async function handler(req, res) {
         if (claim.owned) {
           // The caller already owns this room: refresh its details, never
           // its owner.
-          noteWrite(await getSupabase()
-            .from('poker_venues')
-            .update(venuePatch)
-            .eq('id', venueId), 'create-subscription:poker_venues.update');
+          const update = getSupabase().from('poker_venues').update(venuePatch).eq('id', venueId);
+          if (invited) {
+            const verified = await update.eq('claimed_by', userId).eq('is_active', true)
+              .is('canonical_venue_id', null).is('retired_at', null).select('id').maybeSingle();
+            if (verified.error || verified.data?.id !== venueId) return pending();
+          } else {
+            noteWrite(await update, 'create-subscription:poker_venues.update');
+          }
         } else {
           // Unclaimed directory listing: the claim is one conditional update,
           // so a second registration racing this one finds nothing to take.
@@ -678,12 +723,14 @@ export default async function handler(req, res) {
             : 'poker_room';
         const venueInsert = {
           name: clubInfo.name,
-          phone: clubInfo.phone || ownerInfo.phone,
-          email: clubInfo.email || email,
+          phone: clubInfo.phone || (invited ? null : ownerInfo.phone),
+          email: invited ? null : clubInfo.email || email,
+          ...(reservation?.listing.groupId ? { home_group_id: reservation.listing.groupId } : {}),
           website: clubInfo.website || null,
           poker_tables: parseInt(clubInfo.tables) || null,
           games_offered: clubInfo.gamesOffered,
           venue_type: resolvedVenueType,
+          ...(invited && tier === 'home_game' ? { is_suppressed: true } : {}),
           is_active: true,
           is_claimed: true,
           claimed_by: userId,
@@ -700,7 +747,7 @@ export default async function handler(req, res) {
         if (venueZip) venueInsert.zip = venueZip;
         venueInsert.city = venueCity || '';
         venueInsert.state = venueState || '';
-        venueInsert.country = 'US';
+        venueInsert.country = reservation?.listing.country || 'US';
 
         const { data: newVenue, error: venueError } = await getSupabase()
           .from('poker_venues')
@@ -837,6 +884,7 @@ export default async function handler(req, res) {
 
       let subscriptionData;
 
+      if (invited && existingSub) return pending();
       if (existingSub) {
         // Never rewrite the owner of an existing subscription from this route.
         // resolveVenueClaim already required owner_id === userId; a row that
@@ -927,7 +975,10 @@ export default async function handler(req, res) {
             billing_name: ownerInfo.name,
             billing_address: { city: venueCity || '', state: venueState || '', country: 'US' },
             trial_ends_at: initialTrialEndsAt,
-            ...(dpaRecord ? { features: dpaRecord } : {}),
+            ...(dpaRecord ? { features: {
+              ...dpaRecord,
+              ...(invited ? { organizer_invite_id: body.organizer } : {}),
+            } } : {}),
           })
           .select()
           .maybeSingle();
@@ -940,6 +991,19 @@ export default async function handler(req, res) {
         if (!newSub) {
           await doRollback();
           return res.status(500).json({ error: 'Subscription Creation Returned No Data' });
+        }
+        // set_tier_features_on_insert replaces the entire features object.
+        // Keep all server-assigned tier entitlements, and compare the fresh
+        // row before restoring the receipt. Never update tier in this write.
+        if (invited && newSub.features?.organizer_invite_id !== body.organizer) {
+          const features = { ...newSub.features, ...dpaRecord, organizer_invite_id: body.organizer };
+          const restore = getSupabase().from('commander_subscriptions')
+            .update({ features }).eq('id', newSub.id).eq('owner_id', userId)
+            .eq('venue_id', venueId).eq('tier', tier);
+          if (newSub.updated_at) restore.eq('updated_at', newSub.updated_at);
+          const { data: saved, error: receiptError } = await restore.select('features').maybeSingle();
+          if (receiptError || saved?.features?.organizer_invite_id !== body.organizer
+              || saved.features.dpa_version !== OPERATOR_DPA_VERSION) return pending();
         }
         subscriptionData = newSub;
       }
@@ -980,6 +1044,8 @@ export default async function handler(req, res) {
           .update({ linked_user_id: userId })
           .eq('id', existingStaff.id), 'create-subscription:commander_staff.update');
       }
+
+      if (invited && !await finishOrganizer(getSupabase(), body.organizer, userId, venueId)) return pending();
 
       invalidateCommanderStaffCache({
         staffId: existingStaff?.id,
@@ -1132,30 +1198,32 @@ export default async function handler(req, res) {
 
       // ─── 6. Social Hub page (best-effort) ────────────────────────────
       let provisionedSocialPage = null;
-      try {
-        const socialRes = await ensureVenueSocialPage(getSupabase(), {
-          venueId,
-          venueName: clubInfo.name,
-          ownerUserId: userId,
-          city: venueCity || null,
-          state: venueState || null,
-          country: 'US',
-          phone: (clubInfo.phone && String(clubInfo.phone).trim())
-            ? String(clubInfo.phone).trim()
-            : (existingVenue ? null : (ownerInfo.phone || null)),
-          website: clubInfo.website || null,
-        });
-        if (socialRes?.socialPage?.id) {
-          provisionedSocialPage = socialRes.socialPage;
+      if (!(invited && tier === 'home_game')) {
+        try {
+          const socialRes = await ensureVenueSocialPage(getSupabase(), {
+            venueId,
+            venueName: clubInfo.name,
+            ownerUserId: userId,
+            city: venueCity || null,
+            state: venueState || null,
+            country: 'US',
+            phone: (clubInfo.phone && String(clubInfo.phone).trim())
+              ? String(clubInfo.phone).trim()
+              : (invited || existingVenue ? null : (ownerInfo.phone || null)),
+            website: clubInfo.website || null,
+          });
+          if (socialRes?.socialPage?.id) {
+            provisionedSocialPage = socialRes.socialPage;
+          }
+          if (!socialRes?.ok) {
+            console.warn(
+              '[create-subscription] Social page provisioning warning:',
+              socialRes?.error?.message || socialRes?.error || socialRes?.action || 'unknown',
+            );
+          }
+        } catch (e) {
+          console.warn('[create-subscription] Social page provisioning warning:', e?.message || e);
         }
-        if (!socialRes?.ok) {
-          console.warn(
-            '[create-subscription] Social page provisioning warning:',
-            socialRes?.error?.message || socialRes?.error || socialRes?.action || 'unknown',
-          );
-        }
-      } catch (e) {
-        console.warn('[create-subscription] Social page provisioning warning:', e?.message || e);
       }
       void provisionedSocialPage;
 

@@ -422,3 +422,73 @@ test('populated dealer cards fit the phone viewport and keep all actions accessi
     }
   }
 });
+
+test('organizer SSO opens the accepted listing before staff access and preserves consent', async ({ page, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  expect(origin).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.context().routeWebSocket('**/*', socket => socket.close());
+  const id = 'ee941ab2-81f4-4228-9b4b-090cd7efa732';
+  const user = { id: 'fixture-owner', email: 'owner@example.test', email_confirmed_at: '2026-12-30' };
+  const fixture = {
+    id, name: 'Test Owner', email: user.email, phone: '5125550100', tier: 'home_game',
+    listing: { name: 'Weekly Game', city: 'Austin', state: 'TX', game: 'NLH', stakes: '1/2' },
+    venueId: null, started: false, completedVenueId: null as number | null,
+  };
+  const writes: unknown[] = [];
+  await page.route('**/*', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname === '/auth/v1/verify') {
+      const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
+      if (req.method() === 'OPTIONS') return route.fulfill({ headers, status: 204 });
+      return route.fulfill({ headers, json: { user, token_type: 'bearer', expires_in: 3600, access_token: 'local-access', refresh_token: 'local-refresh' } });
+    }
+    if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
+    if (url.pathname === '/api/auth/sso-exchange') return route.fulfill({ json: { token: 'fixture' } });
+    if (url.pathname.endsWith('/check-access') && url.searchParams.get('organizer') === id) {
+      expect(req.headers().authorization).toBe('Bearer local-access');
+      return route.fulfill({ json: { organizer: fixture } });
+    }
+    if (url.pathname.endsWith('/check-subscription')) {
+      expect(req.postDataJSON()).toMatchObject({ preferred_venue_id: 7, userId: user.id });
+      return route.fulfill({ json: { subscription: { venue_id: 8 }, staff_session: { venue_id: 8 } } });
+    }
+    if (url.pathname.endsWith('/create-subscription')) {
+      expect(req.headers().authorization).toBe('Bearer local-access');
+      writes.push(req.postDataJSON());
+      return route.fulfill({ json: { success: true, venueId: 7 } });
+    }
+    if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
+    return route.continue();
+  });
+  await page.goto('/auth/sso?uid=' + user.id + '&token=fixture&organizer=' + id);
+  await expect(page).toHaveURL(origin + '/commander/register?organizer=' + id);
+  await expect(page.locator('#reg-club-name')).toHaveValue('Weekly Game');
+  await expect(page.locator('#reg-city')).toHaveValue('Austin');
+  await expect(page.getByText('Search Address Or City', { exact: false })).toHaveCount(0);
+  const link = page.getByRole('button', { name: 'Link My Account' });
+  await expect(link).toBeDisabled();
+  await page.locator('#terms-inline').check();
+  await expect(link).toBeDisabled();
+  await page.locator('#dpa-inline').check();
+  await link.click();
+  await expect(page.getByText('This Listing Is Linked To Your Smarter.Poker Account.')).toBeVisible();
+  expect(writes).toMatchObject([{
+    organizer: id, existingAccount: true, termsAccepted: true, dpaAccepted: true,
+    venue_id: null, selectedTier: 'home_game', ownerInfo: { email: user.email, password: null },
+    clubInfo: { name: 'Weekly Game', gamesOffered: ['NLH'], email: null, phone: '' },
+  }]);
+  fixture.started = true;
+  await page.reload();
+  await expect(page.getByRole('status').filter({ hasText: 'Already Started' })).toBeVisible();
+  fixture.completedVenueId = 7;
+  await page.reload();
+  await expect(page.getByText('Your Commander Account Is Already Linked.')).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open Club Commander' }).click();
+  await expect(page.getByText('This Club Is No Longer Available To Your Account.')).toBeVisible();
+  await page.goto('/commander/register?organizer=invalid&venue_id=7');
+  await expect(page.getByText('Unable To Verify This Invitation.', { exact: false })).toBeVisible();
+  await expect(page.locator('#reg-club-name')).toHaveCount(0);
+});
