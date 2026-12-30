@@ -1,3 +1,4 @@
+import { organizerSetup } from '../../src/lib/commander/organizerSetup';
 /**
  * Check if the logged-in user has Commander access (staff or subscription)
  * GET /api/commander/check-access
@@ -51,6 +52,16 @@ export default async function handler(req, res) {
 
       if (authError || !user) {
         return res.status(401).json({ hasAccess: false, error: 'Invalid Or Expired Session' });
+      }
+
+      if (req.query?.organizer !== undefined) {
+        try {
+          const organizer = await organizerSetup(supabase, user, req.query.organizer);
+          if (!organizer) return res.status(403).json({ error: 'Invitation Unavailable' });
+          return res.status(200).json({ organizer });
+        } catch {
+          return res.status(503).json({ error: 'Unable To Verify Invitation' });
+        }
       }
 
       // Check 1: commander_staff table — match BOTH user_id AND linked_user_id

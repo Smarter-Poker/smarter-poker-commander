@@ -4,7 +4,7 @@
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-30",
   "tableCount": 220,
-  "rpcCount": 178,
+  "rpcCount": 181,
   "tables": {
     "club_arena_audit_logs": {
       "action_type": "string",
@@ -5924,6 +5924,28 @@
         "p_max_hours",
         "p_venue_id"
       ]
+    },
+    "organizer_invite_setup": {
+      "params": [
+        "p_id",
+        "p_user"
+      ],
+      "sourceMigration": "20261230194015_organizer_invitation_access.sql"
+    },
+    "organizer_invite_begin": {
+      "params": [
+        "p_id",
+        "p_user"
+      ],
+      "sourceMigration": "20261230194015_organizer_invitation_access.sql"
+    },
+    "organizer_invite_finish": {
+      "params": [
+        "p_id",
+        "p_user",
+        "p_venue"
+      ],
+      "sourceMigration": "20261230194015_organizer_invitation_access.sql"
     }
   }
 }

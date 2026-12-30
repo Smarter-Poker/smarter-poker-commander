@@ -8,6 +8,9 @@
  *  - ?existing=1                   -> pre-select existing Smarter.Poker account
  */
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { supabase } from '../../src/lib/supabase';
+import { completeCommanderLogin } from '../../src/lib/commander/staffSession';
+import { organizerId } from '../../src/lib/commander/organizerSetup';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import Image from 'next/image';
@@ -112,16 +115,24 @@ function sanitizeReturnPath(raw) {
 export default function RegisterPage() {
   const router = useRouter();
 
+  return <Registration key={JSON.stringify(router.query.organizer)} router={router} />;
+}
+
+function Registration({ router }) {
+  const organizer = router.query.organizer;
+  const invited = organizer !== undefined;
+  const [setup, setSetup] = useState(null);
+  const [notice, setNotice] = useState('');
   const queryTier = typeof router.query.tier === 'string' ? router.query.tier : null;
-  const queryVenueId = typeof router.query.venue_id === 'string' && /^\d+$/.test(router.query.venue_id.trim())
+  const queryVenueId = !invited && typeof router.query.venue_id === 'string' && /^\d+$/.test(router.query.venue_id.trim())
     ? Number.parseInt(router.query.venue_id.trim(), 10)
     : null;
   const queryReturn = useMemo(
-    () => sanitizeReturnPath(router.query.return),
-    [router.query.return]
+    () => invited ? null : sanitizeReturnPath(router.query.return),
+    [invited, router.query.return]
   );
   const queryExisting = router.query.existing === '1' || router.query.existing === 'true';
-  const lockedTier = queryTier && TIERS[queryTier] ? queryTier : null;
+  const lockedTier = invited ? setup?.tier : queryTier && TIERS[queryTier] ? queryTier : null;
   const isHomeGameFlow = lockedTier === 'home_game';
   const [linkedVenueId, setLinkedVenueId] = useState(null);
   const [linkedVenueMeta, setLinkedVenueMeta] = useState(null);
@@ -312,6 +323,57 @@ export default function RegisterPage() {
     if (!router.isReady) return;
     if (typeof window === 'undefined') return;
 
+    if (invited) {
+      let cancelled = false;
+      let account = null;
+      const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+        if (event === 'SIGNED_OUT' || (account && account !== session?.user?.id)) {
+          cancelled = true;
+          setSetup(null);
+          setNotice('Account Changed. Open The Invitation Again From Poker Near Me.');
+        }
+      });
+      (async () => {
+        try {
+          if (!organizerId(organizer)) throw new Error();
+          const { data } = await supabase.auth.getSession();
+          if (!data.session?.access_token) throw new Error();
+          account = data.session.user.id;
+          const response = await fetch('/api/commander/check-access?organizer=' + encodeURIComponent(organizer), {
+            headers: { Authorization: 'Bearer ' + data.session.access_token }, cache: 'no-store',
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!response.ok) throw new Error();
+          const { organizer: invite } = await response.json();
+          if (cancelled) return;
+          if (invite?.id !== organizer || !TIERS[invite.tier]) throw new Error();
+          setSetup(invite);
+          if (invite.completedVenueId) return setNotice('Your Commander Account Is Already Linked.');
+          if (invite.started) return setNotice('Setup Has Already Started. Refresh To Check Its Status. If It Stays Pending, Contact Support.');
+          const listing = invite.listing;
+          setOwnerName(invite.name);
+          setOwnerEmail(invite.email);
+          setOwnerPhone(invite.phone);
+          setExistingAccount(true);
+          setLinkedVenueId(invite.venueId);
+          setSelectedTier(invite.tier);
+          setPaidMembershipsEnabled(invite.tier === 'club');
+          const games = (listing.game || '').toLowerCase().split(',').map(g => g.trim());
+          setClubInfo(prev => ({
+            ...prev, name: listing.name, address: listing.address || '', city: listing.city,
+            state: listing.state, zip: listing.zip || '', website: listing.website || '',
+            tables: String(listing.tableCount || ''),
+            gamesOffered: GAMES_LIST.filter(game => games.includes(game.toLowerCase())),
+          }));
+          setStep(2);
+          setPreCheckDone(true);
+        } catch {
+          if (!cancelled) setNotice('Unable To Verify This Invitation. Open It From Poker Near Me With The Invited Account.');
+        }
+      })();
+      return () => { cancelled = true; listener.subscription.unsubscribe(); };
+    }
+
     let authBlob = {};
     try {
       authBlob = JSON.parse(window.localStorage.getItem('smarter-poker-auth') || '{}');
@@ -367,7 +429,7 @@ export default function RegisterPage() {
       });
 
     return () => { cancelled = true; };
-  }, [router.isReady, queryReturn]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [router.isReady, queryReturn, invited, organizer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const validatePromoCode = async (code) => {
     if (!code.trim()) {
@@ -710,6 +772,7 @@ export default function RegisterPage() {
           null;
       } catch { /* no session */ }
 
+      if (invited) sessionToken = (await supabase.auth.getSession()).data.session?.access_token;
       if (existingAccount && !sessionToken) {
         clearTimeout(fetchTimeout);
         setError('Please Sign In To Your Smarter.Poker Account First, Then Return Here To Finish Registration.');
@@ -725,10 +788,11 @@ export default function RegisterPage() {
         },
         body: JSON.stringify({
           venue_id: linkedVenueId || null,
+          ...(invited ? { organizer, termsAccepted: agreedToTerms } : {}),
           clubInfo: {
             ...clubInfo,
-            email: ownerEmail,
-            phone: clubInfo.phone || ownerPhone,
+            email: invited ? null : ownerEmail,
+            phone: invited ? clubInfo.phone : clubInfo.phone || ownerPhone,
           },
           ownerInfo: {
             name: ownerName,
@@ -762,6 +826,10 @@ export default function RegisterPage() {
       });
       clearTimeout(fetchTimeout);
       const data = await res.json().catch(() => ({}));
+      if (invited && (res.status >= 500 || data.code === 'ORGANIZER_PENDING')) {
+        setNotice('Setup Could Not Be Confirmed. Refresh To Check Its Status Before Trying Again.');
+        return;
+      }
       if (!res.ok || !data.success) {
         const msg =
           typeof data.error === 'string'
@@ -791,6 +859,10 @@ export default function RegisterPage() {
       setRegistrationResult(data);
       setStep(4);
     } catch (err) {
+      if (invited && (err.name === 'AbortError' || err instanceof TypeError)) {
+        setNotice('Setup Could Not Be Confirmed. Refresh To Check Its Status Before Trying Again.');
+        return;
+      }
       if (err.name === 'AbortError') {
         setError('Registration Timed Out. Please Check Your Connection And Try Again.');
       } else {
@@ -801,7 +873,29 @@ export default function RegisterPage() {
     }
   };
 
-  const handleCompletionCta = () => {
+  const handleCompletionCta = async () => {
+    if (invited) {
+      if (loading) return;
+      setLoading(true);
+      setError('');
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        const preferredVenueId = registrationResult?.venueId || setup?.completedVenueId;
+        if (!session?.access_token || !preferredVenueId || session.user.email !== setup?.email) {
+          setError('Open This Invitation Again With The Verified Account.');
+          return;
+        }
+        const result = await completeCommanderLogin(session.user, session.access_token, {
+          preferredVenueId, requirePreferredVenue: true, redirectTo: '/commander/dashboard',
+        });
+        if (result !== true) setError(result?.error || 'Unable To Open Your Dashboard.');
+      } catch {
+        setError('Unable To Open Your Dashboard. Check Your Connection And Try Again.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     if (queryReturn) {
       if (isHomeGameFlow && queryReturn.startsWith('/hub/')) window.location.assign('https://smarter.poker' + queryReturn);
       else router.push(queryReturn);
@@ -828,6 +922,19 @@ export default function RegisterPage() {
     : (isHomeGameFlow
       ? 'Host Your Own Poker Home Game - First Month $1'
       : 'Set Up Your Poker Room In Minutes - First Month $1');
+
+  if (notice) return (
+    <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] flex items-center justify-center px-6">
+      <div className="max-w-md space-y-5 text-center">
+        <h1 className="text-xl font-bold">Club Commander Setup</h1>
+        <p role="status">{notice}</p>
+        {error && <p role="alert">{error}</p>}
+        {setup?.completedVenueId
+          ? <button className="underline" disabled={loading} onClick={handleCompletionCta}>Open Club Commander</button>
+          : <button className="underline" onClick={() => window.location.reload()}>Check Again</button>}
+      </div>
+    </main>
+  );
 
   if (!preCheckDone) {
     return (
@@ -1147,7 +1254,17 @@ export default function RegisterPage() {
                   : 'Tell Us About Your Poker Room. Street Address Is Optional For Home Games And Charity Events.'}
               </p>
 
-              {(linkedVenueId || linkedVenueMeta) && (
+              {invited && (
+                <section className="bg-[#132A42] border border-[#5A7590] rounded-lg p-4 space-y-2 break-words">
+                  <h3 className="font-semibold">Poker Near Me · {setup.listing.name}</h3>
+                  <p>{[setup.listing.game, setup.listing.stakes, setup.listing.frequency].filter(Boolean).join(' · ')}</p>
+                  <p className="text-sm text-[#BDD0E2]">Signed In As {ownerName} ({ownerEmail}). Review The Details Below Before Linking This Account.</p>
+                  <p className="text-sm">{isHomeGameFlow
+                    ? 'Share Only A Public Game Name, City And State. Leave Private Addresses Out Of The Listing.'
+                    : 'Use Only Business Details You Want Players To See On The Public Listing.'}</p>
+                </section>
+              )}
+              {!invited && (linkedVenueId || linkedVenueMeta) && (
                 <div
                   data-testid="register-claim-listing-banner"
                   className="rounded-xl p-3.5 border border-[#1054AE]/50 bg-[#0A1829] space-y-2"
@@ -1229,7 +1346,7 @@ export default function RegisterPage() {
                 </div>
               </div>
 
-              <div>
+              {!(invited && isHomeGameFlow) && <div>
                 <label className="block text-sm text-[#BDD0E2] mb-1.5">
                   Search Address Or City {(isAddressRequired || isHomeGameFlow) ? '*' : '(Optional)'}
                 </label>
@@ -1241,7 +1358,7 @@ export default function RegisterPage() {
                   className={inputClass}
                   style={{ position: 'relative', width: '100%', zIndex: 20 }}
                 />
-              </div>
+              </div>}
 
               {/* Explicit City / State / Zip inputs so users can always edit or enter directly */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1276,7 +1393,7 @@ export default function RegisterPage() {
                     ))}
                   </select>
                 </div>
-                <div>
+                {!(invited && isHomeGameFlow) && <div>
                   <label htmlFor="reg-zip" className="block text-sm text-[#BDD0E2] mb-1.5">
                     ZIP Code {isAddressRequired ? '*' : ''}
                   </label>
@@ -1289,7 +1406,7 @@ export default function RegisterPage() {
                     className={inputClass}
                     placeholder="ZIP"
                   />
-                </div>
+                </div>}
               </div>
 
               {!isHomeGameFlow && (
@@ -1776,7 +1893,7 @@ export default function RegisterPage() {
                 {isHomeGameFlow ? 'You Are All Set!' : 'Welcome To Club Commander!'}
               </h2>
               <p className="text-[#BDD0E2]">
-                {isHomeGameFlow
+                {invited ? 'This Listing Is Linked To Your Smarter.Poker Account.' : isHomeGameFlow
                   ? 'Your Home Games Host Account Is Active. Create Your First Home Game Next.'
                   : (COMMANDER_FREE_MODE
                     ? `Your Account Has Been Created. ${COMMANDER_FREE_TAGLINE} - All Features Unlocked.`
@@ -1874,9 +1991,10 @@ export default function RegisterPage() {
               <SatinButton variant={registrationResult?.checkoutUrl ? 'secondary' : 'primary'}
                 type="button"
                 onClick={handleCompletionCta}
+                disabled={loading}
                 className={`w-full py-4 ${registrationResult?.checkoutUrl ? 'border border-[#445E77] hover:bg-[#1B3654]' : 'hover:bg-[#0A4AA8]'} text-white rounded-xl font-semibold text-lg transition-colors`}
               >
-                {queryReturn
+                {invited ? 'Open Club Commander' : queryReturn
                   ? (isHomeGameFlow ? 'Continue To Create Your Home Game' : 'Continue')
                   : 'Sign In To Dashboard'}
               </SatinButton>
@@ -1899,13 +2017,13 @@ export default function RegisterPage() {
           )}
           {step === 2 && (
             <div className="flex justify-between mt-8">
-              <SatinButton variant="secondary"
+              {!invited && <SatinButton variant="secondary"
                 type="button"
                 onClick={prevStep}
                 className="px-6 py-3 rounded-lg text-[#F2F7FF] hover:bg-[#1B3753] transition-colors"
               >
                 Back
-              </SatinButton>
+              </SatinButton>}
               <SatinButton variant="primary"
                 type="button"
                 onClick={nextStep}
@@ -1913,7 +2031,7 @@ export default function RegisterPage() {
                 className="px-8 py-3 hover:bg-[#0A4AA8] text-white rounded-lg font-semibold disabled:opacity-50 flex items-center gap-2 transition-colors"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                {lockedTier
+                {invited ? (loading ? 'Linking...' : 'Link My Account') : lockedTier
                   ? (loading ? 'Creating...' : (isHomeGameFlow ? 'Create My Home Games Host Account' : 'Create Account'))
                   : 'Continue To Plan Selection'}
               </SatinButton>
