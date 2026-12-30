@@ -1,0 +1,3 @@
+# Service-only player listing filters
+
+Commander venues can contain sandbox memberships linked to otherwise legitimate accounts. Exclude the venue record without modifying the account, membership, guest cards or ledger. Service-role PostgREST computed fields use the platform eligibility rule plus venue, membership, archived label and fixture-event evidence. The league summary counts eligible players and events while keeping all paid dues and withholding. The PostgreSQL 17 proof runs in the existing postgres job. Regenerate the schema contract after installation for the dependent reader change.

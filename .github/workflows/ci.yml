@@ -306,6 +306,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: |
           node scripts/ci/test-room-opening-invariants.mjs
+          bash scripts/ci/test-commander-player-listing.sh
           node scripts/ci/test-waitlist-deadlines.mjs
           node scripts/ci/test-tv-assignment.mjs
           bash scripts/ci/test-floor-operations.sh
