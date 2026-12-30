@@ -32,6 +32,17 @@ import {
 import SEOHead from '../../src/components/seo/SEOHead';
 import { completeCommanderLogin } from '../../src/lib/commander/staffSession';
 import { safeRedirectPath } from '../../src/lib/commander/safeRedirectPath';
+import {
+  JAQK_OUTREACH_TOKEN_RE,
+  PROSPECT_CONTEXT_SESSION_KEY,
+  resolveJaqkDemoSurfaceKey,
+} from '../../src/lib/commander/clubJaqkDemo24x7';
+import {
+  readOutreachCookieToken,
+  readTabProspectContext,
+  saveTabProspectContext,
+  buildUseInMyRoomHref,
+} from '../../src/components/commander/demo/ClubJaqkDemoSandboxBar';
 
 const SURFACE_SHORTCUT_MAP = Object.freeze({
   dashboard: '/commander/dashboard',
@@ -98,6 +109,39 @@ function formatClockMmSs(seconds) {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function firstQueryString(val) {
+  if (Array.isArray(val)) return typeof val[0] === 'string' ? val[0].trim() : '';
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+export function extractDemoQueryProspect(query = {}, cookieSource = null) {
+  const rawQueryOutreach = firstQueryString(query?.outreach);
+  const cookieOutreach = readOutreachCookieToken(cookieSource);
+  const outreachToken = JAQK_OUTREACH_TOKEN_RE.test(rawQueryOutreach)
+    ? rawQueryOutreach
+    : JAQK_OUTREACH_TOKEN_RE.test(cookieOutreach)
+      ? cookieOutreach
+      : '';
+
+  const organizationName = firstQueryString(query?.org) || null;
+  const city = firstQueryString(query?.city) || null;
+  const rawState = firstQueryString(query?.state).toUpperCase();
+  const state = /^[A-Z]{2}$/.test(rawState) ? rawState : null;
+  const venueSlug = firstQueryString(query?.venue) || null;
+  const rawTables = Number(firstQueryString(query?.tables));
+  const pokerTables =
+    Number.isFinite(rawTables) && rawTables >= 1 ? Math.min(300, Math.round(rawTables)) : null;
+
+  return {
+    outreachToken,
+    organizationName,
+    city,
+    state,
+    venueSlug,
+    pokerTables,
+  };
+}
+
 function loadSupabase() {
   return import('../../src/lib/supabase').then((m) => m.supabase);
 }
@@ -109,7 +153,34 @@ export default function ClubJaqkDemoLauncherPage() {
   const [launching, setLaunching] = useState(false);
   const [statusMessage, setStatusMessage] = useState('Connecting To Club JAQK 24/7 Live Floor...');
   const [error, setError] = useState(null);
+  const [prospectCtx, setProspectCtx] = useState(null);
   const autoLaunchedRef = useRef(false);
+
+  // Hydrate tab-isolated prospect context from URL query / sp_jaqk_outreach cookie on mount
+  useEffect(() => {
+    if (!router.isReady) return;
+    const fromQuery = extractDemoQueryProspect(router.query);
+    if (
+      fromQuery.outreachToken
+      || fromQuery.organizationName
+      || fromQuery.city
+      || fromQuery.state
+      || fromQuery.venueSlug
+      || fromQuery.pokerTables
+    ) {
+      const saved = saveTabProspectContext({
+        outreachToken: fromQuery.outreachToken || null,
+        organizationName: fromQuery.organizationName,
+        city: fromQuery.city,
+        state: fromQuery.state,
+        venueSlug: fromQuery.venueSlug,
+        pokerTables: fromQuery.pokerTables,
+      });
+      setProspectCtx(saved);
+    } else {
+      setProspectCtx(readTabProspectContext());
+    }
+  }, [router.isReady, router.query]);
 
   // Fetch live floor snapshot for display cards
   useEffect(() => {
@@ -162,11 +233,16 @@ export default function ClubJaqkDemoLauncherPage() {
           || (Array.isArray(router.query.next) ? router.query.next[0] : router.query.next)
           || null;
         const safeTarget = resolveDemoSurfaceTarget(rawQueryTarget);
+        const queryProspect = extractDemoQueryProspect(router.query);
+        const existingTabProspect = readTabProspectContext();
+        const outreachToken =
+          queryProspect.outreachToken || existingTabProspect?.outreachToken || '';
+        const launchSurface = safeTarget || '/commander/dashboard';
 
         const res = await fetch('/api/commander/demo/jaqk-launch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ surface: safeTarget || '/commander/dashboard' }),
+          body: JSON.stringify({ surface: launchSurface, outreachToken }),
         });
         const data = await res.json().catch(() => ({}));
 
@@ -185,6 +261,30 @@ export default function ClubJaqkDemoLauncherPage() {
         try {
           localStorage.setItem('commander_demo_mode', 'jaqk');
           localStorage.setItem('commander_active_venue_id', '1996');
+          const serverPrefill =
+            data.prospectPrefill && typeof data.prospectPrefill === 'object'
+              ? data.prospectPrefill
+              : null;
+          const initialSurfaceKey = resolveJaqkDemoSurfaceKey(launchSurface, 'dashboard');
+          const mergedProspect = saveTabProspectContext({
+            outreachToken: serverPrefill?.outreachToken || outreachToken || null,
+            organizationName:
+              serverPrefill?.organizationName || queryProspect.organizationName || null,
+            city: serverPrefill?.city || queryProspect.city || null,
+            state: serverPrefill?.state || queryProspect.state || null,
+            venueId: serverPrefill?.venueId || null,
+            venueSlug: serverPrefill?.venueSlug || queryProspect.venueSlug || null,
+            pokerTables: serverPrefill?.pokerTables || queryProspect.pokerTables || null,
+            vertical: serverPrefill?.vertical || 'poker_clubs',
+            exploredSurfaces: [initialSurfaceKey],
+          });
+          if (mergedProspect) {
+            window.sessionStorage.setItem(
+              PROSPECT_CONTEXT_SESSION_KEY,
+              JSON.stringify(mergedProspect),
+            );
+            setProspectCtx(mergedProspect);
+          }
           if (safeTarget) {
             sessionStorage.setItem('commander_return_url', safeTarget);
           }
@@ -206,7 +306,7 @@ export default function ClubJaqkDemoLauncherPage() {
         setLaunching(false);
       }
     },
-    [launching, router.query.next, router.query.surface],
+    [launching, router.query],
   );
 
   // Auto-trigger 1-click sign-in on mount unless ?manual=1 is requested
@@ -331,7 +431,13 @@ export default function ClubJaqkDemoLauncherPage() {
             </Link>
 
             <a
-              href="https://smarter.poker/start/poker-club?demo=jaqk"
+              href={buildUseInMyRoomHref(prospectCtx)}
+              title={
+                prospectCtx?.organizationName
+                  ? `Launch Club Commander For ${prospectCtx.organizationName}`
+                  : 'Use Club Commander In My Room'
+              }
+              data-testid="jaqk-use-in-my-room-link"
               className="ml-auto inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-blue-500/50 px-4 py-3 text-sm font-bold text-blue-300 hover:border-blue-400 hover:text-white transition-colors"
             >
               <span>Use In My Room</span>
