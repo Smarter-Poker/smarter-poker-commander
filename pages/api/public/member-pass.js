@@ -114,7 +114,7 @@ export default async function handler(req, res) {
             const { rows: stRows } = await readAllPages(
               () => sb
                 .from('commander_league_standings')
-                .select('id, player_key, points, events_played')
+                .select('id, player_key, points, events_played').neq('commander_unlisted', true)
                 .eq('league_id', lg.id),
               { maxRows: 20000 }
             );

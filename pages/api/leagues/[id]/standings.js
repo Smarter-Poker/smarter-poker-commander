@@ -120,6 +120,11 @@ export default async function handler(req, res) {
       }
 
       const { event_rows: _rows, memberships: _m, ...rest } = board;
+      // Signed-off payment snapshots belong on the cage endpoint only.
+      if (rest.finalization) {
+        const { snapshot, frozen_payouts, ...review } = rest.finalization;
+        rest.finalization = review;
+      }
       // Player pictures for the rows a board shows (leaderboard TV, 2026-12-23).
       rest.standings = await attachPlayerPhotos(getSupabase(), rest.standings);
       const payload = { success: true, data: _authResult.isTvDevice ? tvLeagueBoard(rest) : rest };

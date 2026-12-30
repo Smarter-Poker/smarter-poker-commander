@@ -57,7 +57,7 @@ export default async function handler(req, res) {
       .select('id, player_key, points_delta, events_delta, wins_delta, cashes_delta, earnings_delta, knockouts_delta')
       .eq('league_id', id), { maxRows: 50000 });
     const { rows: fullRows } = await readAllPages(() => sb.from('commander_league_event_results')
-      .select('id, tournament_id, player_key, player_name, finish_position, points, cashed, knockouts, event_date')
+      .select('id, tournament_id, player_key, player_name, finish_position, points, cashed, knockouts, event_date').neq('commander_unlisted', true)
       .eq('league_id', id), { maxRows: 100000 });
     const names = new Map(board.events.map(e => [e.tournament_id, e.name]));
     const myRows = fullRows.filter(r => r.player_key === myKey);

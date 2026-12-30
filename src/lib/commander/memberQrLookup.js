@@ -152,6 +152,7 @@ export async function lookupVenueMemberByScan(
     allowUuid = false,
     allowPhone = false,
     detectOtherClubQr = true,
+    listedOnly = false,
   } = {}
 ) {
   const token = parseScanPayload(rawInput);
@@ -235,12 +236,12 @@ export async function lookupVenueMemberByScan(
         token,
       };
     }
-    const { data: mobileMember, error: mobileErr } = await supabase
-      .from('commander_members')
+    const mobileQuery = supabase.from('commander_members')
       .select('*')
       .eq('venue_id', venueId)
-      .eq('id', parsed.memberId)
-      .maybeSingle();
+      .eq('id', parsed.memberId);
+    if (listedOnly) mobileQuery.neq('commander_unlisted', true);
+    const { data: mobileMember, error: mobileErr } = await mobileQuery.maybeSingle();
     if (mobileErr) throw mobileErr;
     if (!mobileMember) {
       // Fail closed without leaking whether a memberId exists: still verify signature

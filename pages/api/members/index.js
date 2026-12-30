@@ -189,6 +189,7 @@ async function handleList(req, res, staff) {
       .from('commander_members')
       .select('*', { count: 'exact' });
   query = query
+    .neq('commander_unlisted', true)
     .eq('venue_id', venue_id)
     .order(sortCol, { ascending, nullsFirst: false })
     .order('id', { ascending: true });
@@ -388,7 +389,7 @@ async function handleList(req, res, staff) {
   if (error && String(error.code || '') === '42703' && String(needs_card) === 'true' && !earnedTier) {
     let fallbackQuery = getSupabase()
       .from('commander_members')
-      .select('*', { count: 'exact' })
+      .select('*', { count: 'exact' }).neq('commander_unlisted', true)
       .eq('venue_id', venue_id)
       .order(sortCol, { ascending, nullsFirst: false })
       .order('id', { ascending: true })

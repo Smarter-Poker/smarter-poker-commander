@@ -190,7 +190,8 @@ describe('Member Paid Enrollment, Birth Month/Year Search & Print', () => {
   });
 
   it('GET /api/members/profiles-search returns display_full_name and birth_month_year without leaking day, email, or phone', async () => {
-    setupEnrollDb();
+    const { db } = setupEnrollDb();
+    db.tables.hub_listed_profiles = db.tables.profiles.slice();
     const res = await call(profilesSearchHandler, {
       method: 'GET',
       query: { q: EXISTING_USER_ID, venue_id: String(VENUE_ID) },

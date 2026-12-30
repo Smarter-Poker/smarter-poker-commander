@@ -15,6 +15,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => ({
     fixture.reads.push(read);
     const query = {
       select(columns) { read.columns = columns; return query; },
+      neq(key, value) { expect([key, value]).toEqual(['commander_unlisted', true]); return query; },
       eq(key, value) { read.filters[key] = value; return query; },
       order() { return query; },
       range(offset, end) { read.range = [offset, end]; return query; },

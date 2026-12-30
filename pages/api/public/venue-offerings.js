@@ -190,7 +190,7 @@ export default async function handler(req, res) {
           const { rows: standingRows } = await readAllPages(
             () => db
               .from('commander_league_standings')
-              .select('id, league_id')
+              .select('id, league_id').neq('commander_unlisted', true)
               .in('league_id', leagueIds),
             { maxRows: 20000 }
           );

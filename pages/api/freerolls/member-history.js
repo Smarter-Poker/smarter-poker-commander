@@ -83,7 +83,7 @@ export default async function handler(req, res) {
       const idSlice = venueFreerollIds.slice(i, i + idChunkSize);
       const { data: qRows, error: qErr } = await supabase
         .from('commander_freeroll_qualifications')
-        .select(selectCols)
+        .select(selectCols).neq('commander_unlisted', true)
         .eq('player_id', playerId)
         .in('freeroll_id', idSlice)
         .limit(500);

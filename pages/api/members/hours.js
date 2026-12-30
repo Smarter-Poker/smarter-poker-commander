@@ -128,7 +128,7 @@ export default async function handler(req, res) {
           const { rows: allMembers } = await readAllPages(() =>
               sb
                   .from('commander_members')
-                  .select('id, user_id, first_name, last_name, member_number, photo_url, total_visits, total_hours_played, last_visit, membership_tier, membership_status, notes, created_at')
+                  .select('id, user_id, first_name, last_name, member_number, photo_url, total_visits, total_hours_played, last_visit, membership_tier, membership_status, notes, created_at').neq('commander_unlisted', true)
                   .eq('venue_id', venue_id)
                   .eq('membership_status', 'active'),
               { maxRows: 25000 }
@@ -178,7 +178,7 @@ export default async function handler(req, res) {
               // The staff roster stays a staff read: the TV gets only the members on its visit boards.
               const { rows } = await readAllPages(() => getSupabase()
                   .from('commander_members')
-                  .select('id, first_name, last_name, photo_url, total_visits, last_visit, membership_tier, membership_status, created_at')
+                  .select('id, first_name, last_name, photo_url, total_visits, last_visit, membership_tier, membership_status, created_at').neq('commander_unlisted', true)
                   .eq('venue_id', venue_id)
                   .eq('membership_status', 'active'), { maxRows: 50000 });
               // The picture staff see (linked Smarter.Poker photo first) travels as photo_url; ids stay here.
@@ -212,7 +212,7 @@ export default async function handler(req, res) {
           try {
               const { data: members, error: membersErr } = await getSupabase()
                   .from('commander_members')
-                  .select('id, first_name, last_name, member_number, photo_url, total_visits, total_hours_played, last_visit, membership_tier, created_at')
+                  .select('id, first_name, last_name, member_number, photo_url, total_visits, total_hours_played, last_visit, membership_tier, created_at').neq('commander_unlisted', true)
                   .eq('venue_id', venue_id)
                   .eq('membership_status', 'active')
                   .gt('total_visits', 0)

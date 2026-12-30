@@ -82,7 +82,7 @@ export function entryClockExtras(entries, { tiles = CLOCK_EXTRA_TILES, fullNames
   }
   if (tiles.includes('last_eliminated')) {
     const time = entry => { const at = Date.parse(entry.eliminated_at || ''); return Number.isFinite(at) ? at : 0; };
-    const last = list.filter(entry => entry.status === 'eliminated')
+    const last = list.filter(entry => !entry.commander_unlisted && entry.status === 'eliminated')
       .sort((a, b) => time(b) - time(a) || (num(a.finish_position) || Infinity) - (num(b.finish_position) || Infinity))[0];
     out.last_eliminated = last ? { name: shownName(entryName(last), fullNames), place: num(last.finish_position) || null } : null;
   }
@@ -116,7 +116,7 @@ export async function loadClockExtras(supabase, { tournament, tiles, fullNames =
   if (want('re_entries') || want('last_eliminated') || want('seating')) jobs.push(part('entries', async () => {
     const { rows } = await readAllPages(() => supabase
       .from('commander_tournament_entries')
-      .select('id, player_name, status, table_number, seat_number, finish_position, eliminated_at, is_reentry, metadata')
+      .select('commander_unlisted, id, player_name, status, table_number, seat_number, finish_position, eliminated_at, is_reentry, metadata')
       .eq('tournament_id', tournament.id)
       .neq('status', 'cancelled'), { maxRows: 50000 });
     const seatsByTable = {};
@@ -138,7 +138,7 @@ export async function loadClockExtras(supabase, { tournament, tiles, fullNames =
     if (!league || (!fullNames && league.config?.public_standings === false)) { extras.league = null; return; }
     const cfg = league.config || parseLeagueConfig(league.scoring_system);
     const { data, error } = await supabase.from('commander_league_standings')
-      .select('player_name, points, wins, cashes, earnings, events_played, profiles(display_name)')
+      .select('player_name, points, wins, cashes, earnings, events_played, profiles(display_name)').neq('commander_unlisted', true)
       .eq('league_id', league.id).gt('points', 0)
       .order('points', { ascending: false }).order('wins', { ascending: false }).limit(100);
     if (error) throw error;

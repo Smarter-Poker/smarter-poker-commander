@@ -537,6 +537,7 @@ describe('Phase 5 Worker 2 API Route Handlers (mocked Supabase & Auth)', () => {
         }
         if (table === 'commander_members') {
           const chain = {
+            neq: (col, val) => { expect([col, val]).toEqual(['commander_unlisted', true]); return chain; },
             select: () => chain,
             eq: () => chain,
             or: () => chain,
@@ -546,6 +547,7 @@ describe('Phase 5 Worker 2 API Route Handlers (mocked Supabase & Auth)', () => {
         }
         if (table === 'commander_freeroll_qualifications') {
           const chain = {
+            neq: (col, val) => { expect([col, val]).toEqual(['commander_unlisted', true]); return chain; },
             select: () => chain,
             in: () => chain,
             ilike: () => chain,

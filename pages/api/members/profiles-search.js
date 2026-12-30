@@ -93,7 +93,7 @@ export default async function handler(req, res) {
 
     if (UUID_RE.test(q)) {
       const { data, error } = await sb
-        .from('profiles')
+        .from('hub_listed_profiles')
         .select(PROFILE_SELECT)
         .eq('id', q)
         .or('is_horse.is.null,is_horse.eq.false')
@@ -109,17 +109,17 @@ export default async function handler(req, res) {
       const pattern = `%${escapeIlike(q)}%`;
       const tokens = q.split(/\s+/).filter(Boolean);
       const queries = [
-        sb.from('profiles').select(PROFILE_SELECT).ilike('username', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
-        sb.from('profiles').select(PROFILE_SELECT).ilike('display_name', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
-        sb.from('profiles').select(PROFILE_SELECT).ilike('full_name', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
-        sb.from('profiles').select(PROFILE_SELECT).ilike('first_name', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
-        sb.from('profiles').select(PROFILE_SELECT).ilike('last_name', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
+        sb.from('hub_listed_profiles').select(PROFILE_SELECT).ilike('username', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
+        sb.from('hub_listed_profiles').select(PROFILE_SELECT).ilike('display_name', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
+        sb.from('hub_listed_profiles').select(PROFILE_SELECT).ilike('full_name', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
+        sb.from('hub_listed_profiles').select(PROFILE_SELECT).ilike('first_name', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
+        sb.from('hub_listed_profiles').select(PROFILE_SELECT).ilike('last_name', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
       ];
       if (tokens.length >= 2) {
         const firstPattern = `%${escapeIlike(tokens[0])}%`;
         const lastPattern = `%${escapeIlike(tokens.slice(1).join(' '))}%`;
         queries.push(
-          sb.from('profiles')
+          sb.from('hub_listed_profiles')
             .select(PROFILE_SELECT)
             .ilike('first_name', firstPattern)
             .ilike('last_name', lastPattern)
@@ -156,13 +156,14 @@ export default async function handler(req, res) {
       })
       .slice(0, limitNum);
 
+    const hiddenInVenue = new Set();
     const linkedByUserId = new Map();
     const memberDobByUserId = new Map();
     if (sorted.length > 0) {
       const userIds = sorted.map((p) => p.id);
       const { data: existingLinks, error: linkErr } = await sb
         .from('commander_members')
-        .select('id, user_id, first_name, last_name, member_number, date_of_birth')
+        .select('id, user_id, first_name, last_name, member_number, date_of_birth, commander_unlisted')
         .eq('venue_id', venueId)
         .in('user_id', userIds);
 
@@ -173,6 +174,7 @@ export default async function handler(req, res) {
 
       for (const row of existingLinks || []) {
         if (row?.user_id) {
+          if (row.commander_unlisted) { hiddenInVenue.add(String(row.user_id)); continue; }
           linkedByUserId.set(String(row.user_id), {
             id: row.id,
             name: `${row.first_name || ''} ${row.last_name || ''}`.trim() || 'Member',
@@ -187,7 +189,7 @@ export default async function handler(req, res) {
       // other venues for players who are not members of this requesting venue.
     }
 
-    const profiles = sorted.map((p) => {
+    const profiles = sorted.filter(p => !hiddenInVenue.has(String(p.id))).map((p) => {
       const dobSource = p.birthday || memberDobByUserId.get(String(p.id)) || null;
       return {
         id: p.id,

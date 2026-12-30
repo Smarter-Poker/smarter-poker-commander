@@ -243,7 +243,7 @@ export default async function handler(req, res) {
         .limit(100),
       supabase
         .from('commander_high_hands')
-        .select('id, venue_id, player_name, cards, hand_rank, prize_amount, table_number, notes, status, verified, created_at')
+        .select('id, venue_id, player_name, cards, hand_rank, prize_amount, table_number, notes, status, verified, created_at').neq('commander_unlisted', true)
         .in('venue_id', venueIds)
         .eq('verified', true)
         .in('status', PUBLIC_HIGH_HAND_STATUSES)
@@ -257,18 +257,18 @@ export default async function handler(req, res) {
         .limit(50),
       supabase
         .from('commander_leaderboard_entries')
-        .select('id, leaderboard_id, member_id, player_id, player_key, player_name, rank, score, points_earned, hours_played, sessions_count, qualifying_events, prize_won, prize_paid, last_updated')
+        .select('id, leaderboard_id, member_id, player_id, player_key, player_name, rank, score, points_earned, hours_played, sessions_count, qualifying_events, prize_won, prize_paid, last_updated').neq('commander_unlisted', true)
         .eq('player_id', userId)
         .limit(100),
       supabase
         .from('commander_leaderboard_entries')
-        .select('id, leaderboard_id, member_id, player_id, player_key, player_name, rank, score, points_earned, hours_played, sessions_count, qualifying_events, prize_won, prize_paid, last_updated')
+        .select('id, leaderboard_id, member_id, player_id, player_key, player_name, rank, score, points_earned, hours_played, sessions_count, qualifying_events, prize_won, prize_paid, last_updated').neq('commander_unlisted', true)
         .in('player_key', playerKeys)
         .limit(100),
       memberIds.length > 0
         ? supabase
             .from('commander_leaderboard_entries')
-            .select('id, leaderboard_id, member_id, player_id, player_key, player_name, rank, score, points_earned, hours_played, sessions_count, qualifying_events, prize_won, prize_paid, last_updated')
+            .select('id, leaderboard_id, member_id, player_id, player_key, player_name, rank, score, points_earned, hours_played, sessions_count, qualifying_events, prize_won, prize_paid, last_updated').neq('commander_unlisted', true)
             .in('member_id', memberIds)
             .limit(100)
         : Promise.resolve({ data: [], error: null }),

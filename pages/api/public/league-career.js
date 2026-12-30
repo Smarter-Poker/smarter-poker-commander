@@ -67,7 +67,7 @@ export async function readVenueCareer(sb, venueId, limit) {
       const { rows } = await readAllPages(
         () => sb
           .from('commander_league_standings')
-          .select('id, league_id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, earnings, final_tables, knockouts')
+          .select('id, league_id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, earnings, final_tables, knockouts').neq('commander_unlisted', true)
           .in('league_id', chunk),
         { maxRows: 25000 }
       );
@@ -189,7 +189,7 @@ export default async function handler(req, res) {
       seasons: result.seasons || [],
     };
     const etag = computeBoardEtag(payload);
-    res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=300');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('ETag', etag);
     if (etagMatches(req.headers['if-none-match'], etag)) {
       return res.status(304).end();

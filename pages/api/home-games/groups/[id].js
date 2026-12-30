@@ -312,7 +312,7 @@ async function getGroup(req, res, id) {
     if (access.mayReadMembers) {
       let memberQuery = getSupabase()
         .from('commander_home_members')
-        .select(MEMBER_SELECT)
+        .select(MEMBER_SELECT).neq('commander_unlisted', true)
         .eq('group_id', group.id)
         .limit(100);
       if (!access.isAdmin) memberQuery = memberQuery.eq('status', 'approved');

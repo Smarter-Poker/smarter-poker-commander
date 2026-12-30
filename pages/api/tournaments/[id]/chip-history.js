@@ -70,7 +70,7 @@ export default async function handler(req, res) {
       readAllPages(
         () => getSupabase()
           .from('commander_tournament_entries')
-          .select('id, player_name, status, current_chips, profiles (display_name)')
+          .select('id, player_name, status, current_chips, profiles (display_name)').neq('commander_unlisted', true)
           .eq('tournament_id', tournamentId),
         { maxRows: 50000 }
       ),

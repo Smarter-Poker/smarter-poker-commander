@@ -78,7 +78,7 @@ export default async function handler(req, res) {
       // Get exact player count
       const { count: playerCount, error: countErr } = await getSupabase()
         .from('commander_league_standings')
-        .select('id', { count: 'exact', head: true })
+        .select('id', { count: 'exact', head: true }).neq('commander_unlisted', true)
         .eq('league_id', id);
       if (countErr) {
         console.error('[leagues/[id]] player count error:', countErr.message || countErr);
@@ -106,8 +106,8 @@ export default async function handler(req, res) {
           // joined has a roster row but no standings yet.
           const myKey = resolvePlayerAlias(`p:${user.id}`, parseLeagueConfig(league.scoring_system).player_aliases);
           const [{ data: standing, error: standingErr }, { data: membership, error: membershipErr }] = await Promise.all([
-            getSupabase().from('commander_league_standings').select('id').eq('league_id', id).eq('player_key', myKey).maybeSingle(),
-            getSupabase().from('commander_league_memberships').select('id, enrolled').eq('league_id', id).eq('player_key', myKey).maybeSingle(),
+            getSupabase().from('commander_league_standings').select('id').neq('commander_unlisted', true).eq('league_id', id).eq('player_key', myKey).maybeSingle(),
+            getSupabase().from('commander_league_memberships').select('id, enrolled').neq('commander_unlisted', true).eq('league_id', id).eq('player_key', myKey).maybeSingle(),
           ]);
           if (standingErr) console.error('[leagues/[id]] standing lookup error:', standingErr.message || standingErr);
           if (membershipErr) console.error('[leagues/[id]] membership lookup error:', membershipErr.message || membershipErr);

@@ -62,7 +62,7 @@ export default async function handler(req, res) {
     // Get member info
     const { data: member, error: memberErr } = await getSupabase()
       .from('commander_members')
-      .select('id, user_id, venue_id')
+      .select('id, user_id, venue_id').neq('commander_unlisted', true)
       .eq('id', member_id)
       .maybeSingle();
 
@@ -105,7 +105,7 @@ export default async function handler(req, res) {
     const buildHistoryQuery = (cols) => {
       let q = getSupabase()
         .from('commander_tournament_entries')
-        .select(cols)
+        .select(cols).neq('commander_unlisted', true)
         .eq('commander_tournaments.venue_id', member.venue_id)
         .neq('status', 'cancelled');
       q = member.user_id

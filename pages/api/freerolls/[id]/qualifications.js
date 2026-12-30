@@ -1287,7 +1287,7 @@ async function listQualifications(req, res, freerollId, freerollRow, caller) {
     for (let from = 0; ; from += pageSize) {
       let query = getSupabase()
         .from('commander_freeroll_qualifications')
-        .select(columns)
+        .select(columns).neq('commander_unlisted', true)
         .eq('freeroll_id', freerollId)
         .order('is_qualified', { ascending: false })
         .order('points_earned', { ascending: false })

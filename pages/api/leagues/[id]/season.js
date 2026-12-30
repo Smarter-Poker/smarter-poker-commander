@@ -198,7 +198,7 @@ async function handleView(req, res, league, staff) {
   if (view === 'members') {
     const { rows } = await readAllPages(
       () => sb.from('commander_league_memberships')
-        .select('id, player_key, player_id, member_id, player_name, team_name, enrolled, dues_paid, dues_amount, dues_paid_at, dues_receipt_ref, created_at')
+        .select('id, player_key, player_id, member_id, player_name, team_name, enrolled, dues_paid, dues_amount, dues_paid_at, dues_receipt_ref, created_at').neq('commander_unlisted', true)
         .eq('league_id', league.id),
       { maxRows: 20000 }
     );
@@ -213,7 +213,7 @@ async function handleView(req, res, league, staff) {
   if (view === 'insights') {
     const { rows } = await readAllPages(
       () => sb.from('commander_league_event_results')
-        .select('id, tournament_id, player_key, player_id, member_id, player_name, event_date')
+        .select('id, tournament_id, player_key, player_id, member_id, player_name, event_date').neq('commander_unlisted', true)
         .eq('league_id', league.id),
       { maxRows: 100000 }
     );
@@ -252,7 +252,7 @@ async function handleView(req, res, league, staff) {
     if (!KEY_RE.test(key)) return sendError(res, 400, 'VALIDATION_ERROR', 'Player Required');
     const [{ rows: evRows }, { rows: adjRows }] = await Promise.all([
       readAllPages(() => sb.from('commander_league_event_results')
-        .select('id, tournament_id, finish_position, points, knockouts, cashed, won, earnings, event_date, multiplier, early_bird')
+        .select('id, tournament_id, finish_position, points, knockouts, cashed, won, earnings, event_date, multiplier, early_bird').neq('commander_unlisted', true)
         .eq('league_id', league.id).eq('player_key', key), { maxRows: 5000 }),
       readAllPages(() => sb.from('commander_league_adjustments')
         .select('id, adjustment_type, points_delta, reason, staff_name, created_at')
@@ -279,7 +279,7 @@ async function handleView(req, res, league, staff) {
 
   if (view === 'payouts') {
     if (!requireRole(res, staff, CASHIER_VIEW_ROLES, 'Viewing Season Payouts')) return;
-    const board = await loadLeagueBoard(sb, league, { sync: false });
+    const board = await loadLeagueBoard(sb, league, { sync: false, forSettlement: true });
     const plan = payoutPlan(board);
     const { data: paid, error } = await sb.from('commander_league_audit_log')
       .select('id, payload, created_at, actor_name')
@@ -490,7 +490,7 @@ async function handleView(req, res, league, staff) {
     for (let i = 0; i < ids.length; i += 25) {
       const { rows } = await readAllPages(
         () => sb.from('commander_league_standings')
-          .select('id, league_id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, final_tables, knockouts')
+          .select('id, league_id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, final_tables, knockouts').neq('commander_unlisted', true)
           .in('league_id', ids.slice(i, i + 25)),
         { maxRows: 25000 }
       );
@@ -575,7 +575,7 @@ async function seasonEvents(sb, league) {
       .select('id, tournament_id, excluded, points_multiplier, label, notes')
       .eq('league_id', league.id), { maxRows: 5000 }),
     readAllPages(() => sb.from('commander_league_event_results')
-      .select('id, tournament_id, points')
+      .select('id, tournament_id, points').neq('commander_unlisted', true)
       .eq('league_id', league.id), { maxRows: 100000 }),
   ]);
   const ovBy = new Map(ovs.map(o => [o.tournament_id, o]));
@@ -994,7 +994,7 @@ async function memberFromCode(staff, code) {
   const sb = getSupabase();
   for (const col of ['qr_code', 'member_number']) {
     const { data, error } = await sb.from('commander_members')
-      .select('id, user_id, first_name, last_name').eq('venue_id', venueId).eq(col, c).limit(1);
+      .select('id, user_id, first_name, last_name').neq('commander_unlisted', true).eq('venue_id', venueId).eq(col, c).limit(1);
     if (error) throw error;
     if (data && data[0]) return data[0];
   }
@@ -1448,7 +1448,7 @@ async function actPayPlace(req, res, league, staff, body) {
   const { data: prior, error: pErr } = await sb.from('commander_league_audit_log').select('id, payload').eq('league_id', league.id).eq('action', 'season_payout');
   if (pErr) throw pErr;
   if ((prior || []).some(p => Number(p.payload?.place) === place)) return sendError(res, 409, 'ALREADY_PAID', `Place ${place} Was Already Paid`);
-  const board = await loadLeagueBoard(sb, league, { sync: false });
+  const board = await loadLeagueBoard(sb, league, { sync: false, forSettlement: true });
   if (board.summary.exclusion_check_failed) return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', 'The Self-Exclusion Check Is Unavailable. Payouts Are Held Until It Answers');
   if (!board.finalization.finalized) return sendError(res, 409, 'NOT_FINALIZED', 'Finalize The Standings First So Players Can Review Them');
   if (board.finalization.window_open) return sendError(res, 409, 'REVIEW_WINDOW_OPEN', `Players Can Review The Final Standings Until ${new Date(board.finalization.review_until).toLocaleString('en-US')}`);

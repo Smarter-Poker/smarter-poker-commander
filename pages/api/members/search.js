@@ -171,6 +171,7 @@ export default async function handler(req, res) {
         venueId: venueFilter,
         rawInput: searchQuery,
         detectOtherClubQr: true,
+        listedOnly: true,
       });
       if (!mobileLookup.ok) {
         return res.status(200).json({
@@ -227,7 +228,7 @@ export default async function handler(req, res) {
     try {
       let staffQ = getSupabase()
         .from('commander_staff')
-        .select('id, display_name, role, user_id, linked_user_id, is_active')
+        .select('id, display_name, role, user_id, linked_user_id, is_active').neq('commander_unlisted', true)
         .eq('venue_id', venueFilter)
         .eq('is_active', true)
         .in('role', ['owner', 'manager', 'floor'])
@@ -250,13 +251,13 @@ export default async function handler(req, res) {
           const [byIdRes, byUserRes] = await Promise.all([
             getSupabase()
               .from('commander_members')
-              .select(MEMBER_SEARCH_SELECT)
+              .select(MEMBER_SEARCH_SELECT).neq('commander_unlisted', true)
               .eq('venue_id', venueFilter)
               .in('id', staffUserIds)
               .limit(100),
             getSupabase()
               .from('commander_members')
-              .select(MEMBER_SEARCH_SELECT)
+              .select(MEMBER_SEARCH_SELECT).neq('commander_unlisted', true)
               .eq('venue_id', venueFilter)
               .in('user_id', staffUserIds)
               .limit(100),
@@ -329,7 +330,7 @@ export default async function handler(req, res) {
             if (matchedIds.length > 0) {
               const byIdsRes = await getSupabase()
                 .from('commander_members')
-                .select(MEMBER_SEARCH_SELECT)
+                .select(MEMBER_SEARCH_SELECT).neq('commander_unlisted', true)
                 .eq('venue_id', venueFilter)
                 .in('id', matchedIds)
                 .order('last_visit', { ascending: false, nullsFirst: false })
@@ -343,7 +344,7 @@ export default async function handler(req, res) {
         if (members === null) {
           const fallbackRes = await getSupabase()
             .from('commander_members')
-            .select(MEMBER_SEARCH_SELECT)
+            .select(MEMBER_SEARCH_SELECT).neq('commander_unlisted', true)
             .eq('venue_id', venueFilter)
             .or(`phone.ilike.%${digits}%,member_number.ilike.%${digits}%`)
             .order('last_visit', { ascending: false, nullsFirst: false })
@@ -358,7 +359,7 @@ export default async function handler(req, res) {
         const fullName = rest.length ? `,and(first_name.ilike.${first}%,last_name.ilike.${rest.join(' ')}%)` : '';
         const textRes = await getSupabase()
           .from('commander_members')
-          .select(MEMBER_SEARCH_SELECT)
+          .select(MEMBER_SEARCH_SELECT).neq('commander_unlisted', true)
           .eq('venue_id', venueFilter)
           .or(
             `first_name.ilike.%${safeTerm}%,last_name.ilike.%${safeTerm}%,member_number.ilike.%${safeTerm}%,qr_code.ilike.%${safeTerm}%,phone.ilike.%${safeTerm}%,email.ilike.%${safeTerm}%${fullName}`
@@ -384,7 +385,7 @@ export default async function handler(req, res) {
       try {
         const { data: recentMembers, error: recentMembersErr } = await getSupabase()
           .from('commander_members')
-          .select(MEMBER_SEARCH_SELECT)
+          .select(MEMBER_SEARCH_SELECT).neq('commander_unlisted', true)
           .eq('venue_id', venueFilter)
           .order('last_visit', { ascending: false, nullsFirst: false })
           .limit(Math.max(limitNum - results.length, 5));
@@ -407,7 +408,7 @@ export default async function handler(req, res) {
       try {
         let wlQuery = getSupabase()
           .from('commander_waitlist')
-          .select('id, player_id, player_name, player_phone, signup_method, status, created_at')
+          .select('id, player_id, player_name, player_phone, signup_method, status, created_at').neq('commander_unlisted', true)
           .eq('venue_id', venueFilter)
           .in('status', ['waiting', 'called'])
           .limit(limitNum);
@@ -463,7 +464,7 @@ export default async function handler(req, res) {
       const variants = [...variantSet];
       const prevQuery = getSupabase()
         .from('commander_members')
-        .select('id, first_name, last_name, card_version, previous_qr_codes')
+        .select('id, first_name, last_name, card_version, previous_qr_codes').neq('commander_unlisted', true)
         .eq('venue_id', venueFilter);
       if (typeof prevQuery?.overlaps === 'function') {
         const { data: prevRows, error: prevErr } = await prevQuery.overlaps('previous_qr_codes', variants).limit(1);
@@ -494,7 +495,7 @@ export default async function handler(req, res) {
 
       const { data: revRows, error: revErr } = await getSupabase()
         .from('commander_members')
-        .select('id, first_name, last_name')
+        .select('id, first_name, last_name').neq('commander_unlisted', true)
         .eq('venue_id', venueFilter)
         .ilike('notes', `%[REVOKED_QR:${escapeIlikeExact(searchQuery)}]%`)
         .limit(1);

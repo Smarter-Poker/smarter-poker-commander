@@ -79,7 +79,7 @@ export default async function handler(req, res) {
       const cfg = parseLeagueConfig(lg.scoring_system);
       const mine = new Set([...keys].map(k => resolvePlayerAlias(k, cfg.player_aliases)));
       const { rows } = await readAllPages(() => sb.from('commander_league_standings')
-        .select('id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, earnings, knockouts, final_tables, previous_rank, best_finish')
+        .select('id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, earnings, knockouts, final_tables, previous_rank, best_finish').neq('commander_unlisted', true)
         .eq('league_id', lg.id), { maxRows: 20000 });
       if (cfg.practice) continue;
       const live = rows.filter(r => (Number(r.events_played) || 0) > 0 || (Number(r.points) || 0) !== 0);

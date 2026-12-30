@@ -38,6 +38,12 @@ describe('buildChipPlayback', () => {
     expect(out.last_at).toBe('2026-12-08T10:25:00.000Z');
   });
 
+  it('removes an unlisted entry and its stack history before the top-N cut', () => {
+    const out = buildChipPlayback(rows, entries.slice(1), names, { top: 1 });
+    expect(out.players_tracked).toBe(2);
+    expect(out.series.map(s => s.entry_id)).toEqual(['c']);
+  });
+
   it('keeps only the top N', () => {
     expect(buildChipPlayback(rows, entries, names, { top: 1 }).series.map((s) => s.entry_id)).toEqual(['a']);
   });

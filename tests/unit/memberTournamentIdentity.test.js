@@ -18,9 +18,10 @@ describe('tournament history uses the identifiers recorded at registration', () 
       { id: 'second', tournament_id: tournament.id, commander_tournaments: tournament, payout_amount: 600, bounty_winnings: '75.50', finish_position: 2, total_invested: 80 },
       { id: 'first', tournament_id: tournament.id, commander_tournaments: tournament, bounty_winnings: '125.55', finish_position: 44, total_invested: 80 },
     ], error: null }));
-    const memberQuery = { select: vi.fn(), eq: vi.fn(), maybeSingle: () => promiseLike({ data: member }) };
+    const memberQuery = { select: vi.fn(), eq: vi.fn(), neq: vi.fn(), maybeSingle: () => promiseLike({ data: member }) };
     memberQuery.select.mockReturnValue(memberQuery);
     memberQuery.eq.mockReturnValue(memberQuery);
+    memberQuery.neq.mockReturnValue(memberQuery);
     createClient.mockReturnValue({ from: name => name === 'commander_members' ? memberQuery : query });
     guardStaff.mockResolvedValue({ venue_id: 7, role: 'owner' });
     const res = { setHeader: vi.fn(), status: vi.fn(), json: vi.fn() };
@@ -36,6 +37,8 @@ describe('tournament history uses the identifiers recorded at registration', () 
     expect(query.select.mock.calls[0][0]).toContain('tournament_type');
     expect(memberQuery.select.mock.calls[0][0]).toContain('user_id');
     expect(query.eq).toHaveBeenCalledWith('commander_tournaments.venue_id', 7);
+    expect(memberQuery.neq).toHaveBeenCalledWith('commander_unlisted', true);
+    expect(query.neq).toHaveBeenCalledWith('commander_unlisted', true);
     expect(query.ilike).not.toHaveBeenCalled();
     if (userId) {
       expect(query.or).toHaveBeenCalledWith('metadata->>member_id.eq.card-2,and(metadata->>member_id.is.null,player_id.eq.player-9)');

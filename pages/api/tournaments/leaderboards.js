@@ -175,7 +175,7 @@ async function listLeaderboards(req, res, staff) {
             const { rows: chunkPoints } = await readAllPages(
                 () => getSupabase()
                     .from('commander_tournament_points')
-                    .select('id, leaderboard_id, tournament_id, player_id, player_name, points, entry_points, finish_position')
+                    .select('id, leaderboard_id, tournament_id, player_id, player_name, points, entry_points, finish_position').neq('commander_unlisted', true)
                     .in('leaderboard_id', chunk),
                 { maxRows: 100000 }
             );

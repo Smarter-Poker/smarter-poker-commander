@@ -78,6 +78,7 @@ export default async function handler(req, res) {
             poker_venues:venue_id (id, name, city, state)
           )
         `, { count: 'exact' })
+        .neq('commander_unlisted', true)
         .eq('player_id', user.id)
         .order('registered_at', { ascending: false })
         .range(offset, offset + limit - 1);

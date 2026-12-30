@@ -353,9 +353,10 @@ describe('Fix 4 & Fix 5: Public Leaderboards member/walk-in names & Display Cont
         start_date: '2026-12-01',
       }],
       commander_leaderboard_entries: [
-        { id: 'e1', leaderboard_id: 'lb-pub', rank: 1, score: 42, hours_played: 42, member_id: 'mem-1', player_id: null, player_name: null },
-        { id: 'e2', leaderboard_id: 'lb-pub', rank: 2, score: 30, hours_played: 30, member_id: null, player_id: null, player_name: 'Derek Jeter' },
-        { id: 'e3', leaderboard_id: 'lb-pub', rank: 3, score: 20, hours_played: 20, member_id: null, player_id: 'prof-1', player_name: null, profiles: { display_name: 'Elena Vance', avatar_url: 'https://cdn/e.png' } },
+        { id: 'retired', leaderboard_id: 'lb-pub', rank: 1, score: 999, commander_unlisted: true, player_name: 'Old Alias' },
+        { id: 'e1', leaderboard_id: 'lb-pub', rank: 2, score: 42, hours_played: 42, member_id: 'mem-1', player_id: null, player_name: null },
+        { id: 'e2', leaderboard_id: 'lb-pub', rank: 3, score: 30, hours_played: 30, member_id: null, player_id: null, player_name: 'Derek Jeter' },
+        { id: 'e3', leaderboard_id: 'lb-pub', rank: 4, score: 20, hours_played: 20, member_id: null, player_id: 'prof-1', player_name: null, profiles: { display_name: 'Elena Vance', avatar_url: 'https://cdn/e.png' } },
       ],
       commander_members: [
         { id: 'mem-1', venue_id: 12, first_name: 'Marcus', last_name: 'Holloway', photo_url: 'https://cdn/m.png' },
@@ -366,6 +367,7 @@ describe('Fix 4 & Fix 5: Public Leaderboards member/walk-in names & Display Cont
     expect(res.statusCode).toBe(200);
     const entries = res.body.data.leaderboards[0].entries;
     expect(entries.map((e) => e.player_name)).toEqual(['Marcus H.', 'Derek J.', 'Elena V.']);
+    expect(entries.map(e => e.rank)).toEqual([1, 2, 3]);
     expect(entries[0].profiles.avatar_url).toBe('https://cdn/m.png');
     for (const e of entries) {
       expect(e.player_id).toBeUndefined();

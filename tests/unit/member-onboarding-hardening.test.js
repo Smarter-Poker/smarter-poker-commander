@@ -175,7 +175,7 @@ function buildWildcardProfilesClient(db) {
   return {
     ...base,
     from(table) {
-      if (table !== 'profiles') return base.from(table);
+      if (table !== 'hub_listed_profiles') return base.from(table);
       const filters = [];
       let limitVal = null;
       const run = () => {

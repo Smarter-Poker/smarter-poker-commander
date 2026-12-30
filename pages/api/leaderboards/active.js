@@ -101,7 +101,7 @@ export default async function handler(req, res) {
     const withEntries = await Promise.all((boards || []).map(async (board) => {
       const { data: entries, error: entriesError } = await getSupabase()
         .from('commander_leaderboard_entries')
-        .select(INTERNAL_ENTRY_COLUMNS)
+        .select(INTERNAL_ENTRY_COLUMNS).neq('commander_unlisted', true)
         .eq('leaderboard_id', board.id)
         .order('rank', { ascending: true, nullsFirst: false })
         .order('score', { ascending: false })
@@ -146,7 +146,7 @@ export default async function handler(req, res) {
           );
           return {
             ...publicFields,
-            rank: publicFields.rank || idx + 1,
+            rank: idx + 1,
             player_name: displayName,
             ...(isMe ? { is_me: true } : {}),
             profiles: {
@@ -161,7 +161,7 @@ export default async function handler(req, res) {
 
     res.setHeader(
       'Cache-Control',
-      viewerId ? 'private, no-store' : 'public, s-maxage=60, stale-while-revalidate=300'
+      'private, no-store'
     );
     return res.status(200).json({ success: true, data: { leaderboards: withEntries } });
   } catch (err) {

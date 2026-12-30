@@ -15,9 +15,11 @@
 const ELIMINATED = new Set(['eliminated', 'busted', 'cancelled']);
 
 export function buildChipPlayback(rows, entries, names, { top = 10 } = {}) {
+  // History has no foreign key. Only the current eligible roster can admit a series.
+  const entryById = new Map((entries || []).map((e) => [e.id, e]));
   const byEntry = new Map();
   for (const r of rows || []) {
-    if (!r || !r.entry_id || !Number.isFinite(Number(r.chips))) continue;
+    if (!r || !entryById.has(r.entry_id) || !Number.isFinite(Number(r.chips))) continue;
     if (!byEntry.has(r.entry_id)) byEntry.set(r.entry_id, []);
     byEntry.get(r.entry_id).push({
       at: new Date(r.recorded_at).toISOString(),
@@ -25,10 +27,9 @@ export function buildChipPlayback(rows, entries, names, { top = 10 } = {}) {
       level: Number.isFinite(Number(r.level_index)) ? Number(r.level_index) + 1 : null,
     });
   }
-  const entryById = new Map((entries || []).map((e) => [e.id, e]));
   const ranked = [...byEntry.keys()]
     .map((id) => {
-      const e = entryById.get(id) || {};
+      const e = entryById.get(id);
       const live = !ELIMINATED.has(String(e.status || '').toLowerCase());
       const points = byEntry.get(id);
       const last = points[points.length - 1];

@@ -430,7 +430,7 @@ async function getHighHandContent(venueId, businessContext = null) {
   // hand_cards:cards).
   const { data: highHands, error: hhError } = await getSupabase()
     .from('commander_high_hands')
-    .select('id, player_name, hand_rank, notes, cards, board_cards, table_number, prize_amount, verified_at, created_at')
+    .select('id, player_name, hand_rank, notes, cards, board_cards, table_number, prize_amount, verified_at, created_at').neq('commander_unlisted', true)
     .eq('venue_id', venueId)
     .gte('created_at', today)
     .not('verified_at', 'is', null)
@@ -509,7 +509,7 @@ async function getLeaderboardContent(venueId) {
         display_name,
         avatar_url
       )
-    `)
+    `).neq('commander_unlisted', true)
     .eq('leaderboard_id', leaderboard.id)
     .order('score', { ascending: false })
     .limit(10);
@@ -555,7 +555,7 @@ async function getLeaderboardContent(venueId) {
       const memberName = member ? `${member.first_name || ''} ${member.last_name || ''}`.trim() : null;
       const numericScore = Number(e.score ?? e.points_earned ?? 0) || 0;
       return {
-        rank: e.rank || i + 1,
+        rank: i + 1,
         // 2026-07-25 audit fix: redacted for public display
         name: redactName(memberName || e.profiles?.display_name || e.player_name),
         score: numericScore,
