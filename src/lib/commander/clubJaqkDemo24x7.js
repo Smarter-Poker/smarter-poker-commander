@@ -19,8 +19,48 @@ export const JAQK_VENUE_ID = 1996;
 export const JAQK_DEMO_EMAIL = 'demo@clubjaqk.com';
 export const JAQK_DEMO_PASSWORD = process.env.CLUB_JAQK_DEMO_PASSWORD || 'ClubJAQK247!';
 export const JAQK_DEMO_PIN = '1234';
-export const JAQK_DEMO_DISPLAY_NAME = 'Club JAQK Sample Manager';
+export const JAQK_DEMO_DISPLAY_NAME = 'Marcus Sterling';
+export const LEGACY_JAQK_DEMO_DISPLAY_NAME = 'Club JAQK Sample Manager';
 export const JAQK_REAL_OWNER_EMAIL = 'daniel@bekavactrading.com';
+export const DEMO_TWO_FACTOR_DECLINED_KEY = 'commander_two_factor_prompt_declined';
+
+const SYNTHETIC_PERSON_NAME_RE = /^(?:test|sample|dummy|fake|qa|e2e|demo|placeholder)\b|\b(?:test\s*(?:player|agent|user|account|member|aspen|birch|cedar|elm|maple|willow)|sample\s+manager|pat\s+cashier|ray\s+security|alex\s+dual\s+rate|expired\s+caller)\b/i;
+const SYNTHETIC_MEMBER_EMAIL_RE = /^(?:test[._-]|qa[._-]|e2e[._-]|dummy[._-]|sample[._-])|@(?:example\.com|test\.local|invalid)$/i;
+const SYNTHETIC_TOURNAMENT_NAME_RE = /\b(?:test|qa|e2e|dummy|sample\s+test|freeroll\s+test)\b/i;
+
+const STAFF_PLACEHOLDER_RENAMES = Object.freeze({
+  'club jaqk sample manager': JAQK_DEMO_DISPLAY_NAME,
+  'pat cashier': 'Patrick Callahan',
+  'ray security': 'Raymond Vance',
+  'alex dual rate': 'Alex Mercer',
+});
+
+const JAQK_SEED_MEMBERS = Object.freeze([
+  { member_number: 'JAQK-00001', first_name: 'Marcus', last_name: 'Chen', email: 'marcus.chen@gmail.com', phone: '+15559001101', membership_tier: 'vip', membership_status: 'active' },
+  { member_number: 'JAQK-00002', first_name: 'Sarah', last_name: 'Rodriguez', email: 'sarah.rodriguez@gmail.com', phone: '+15559001102', membership_tier: 'gold', membership_status: 'active' },
+  { member_number: 'JAQK-00003', first_name: 'James', last_name: 'Williams', email: 'james.williams@outlook.com', phone: '+15559001103', membership_tier: 'standard', membership_status: 'active' },
+  { member_number: 'JAQK-00004', first_name: 'Emily', last_name: 'Nakamura', email: 'emily.nakamura@gmail.com', phone: '+15559001104', membership_tier: 'vip', membership_status: 'active' },
+  { member_number: 'JAQK-00005', first_name: 'David', last_name: 'Okonkwo', email: 'david.okonkwo@gmail.com', phone: '+15559001105', membership_tier: 'gold', membership_status: 'active' },
+  { member_number: 'JAQK-00006', first_name: 'Olivia', last_name: 'Martin', email: 'olivia.martin@icloud.com', phone: '+15559001106', membership_tier: 'standard', membership_status: 'active' },
+  { member_number: 'JAQK-00007', first_name: 'Michael', last_name: 'Patel', email: 'michael.patel@gmail.com', phone: '+15559001107', membership_tier: 'gold', membership_status: 'active' },
+  { member_number: 'JAQK-00008', first_name: 'Jessica', last_name: 'Thompson', email: 'jessica.thompson@outlook.com', phone: '+15559001108', membership_tier: 'standard', membership_status: 'active' },
+]);
+
+/**
+ * True when a member/player/staff name or email carries synthetic test markers
+ * ("Test Aspen", "Test Player 01", "Club JAQK Sample Manager", "Pat Cashier", etc.).
+ */
+export function isSyntheticCommanderPersonName(firstOrFull, lastName = '', email = '') {
+  const combined = `${String(firstOrFull || '').trim()} ${String(lastName || '').trim()}`.trim();
+  if (combined && SYNTHETIC_PERSON_NAME_RE.test(combined)) return true;
+  if (firstOrFull && SYNTHETIC_PERSON_NAME_RE.test(String(firstOrFull).trim())) return true;
+  if (lastName && /^(?:test|sample|dummy|fake|qa|e2e|demo)\b/i.test(String(lastName).trim())) return true;
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (cleanEmail && cleanEmail !== JAQK_DEMO_EMAIL && SYNTHETIC_MEMBER_EMAIL_RE.test(cleanEmail)) {
+    return true;
+  }
+  return false;
+}
 
 export const JAQK_MANAGER_PERMISSIONS = Object.freeze({
   manage_games: true,
@@ -127,11 +167,13 @@ export function isClubJaqkDemoStaff(staff, user = null) {
     return false;
   }
 
+  const displayName = String(staff.display_name || '').trim();
   return Boolean(
     staff.is_demo === true
     || isClubJaqkDemoEmail(staffEmail)
     || isClubJaqkDemoEmail(userEmail)
-    || String(staff.display_name || '').trim() === JAQK_DEMO_DISPLAY_NAME
+    || displayName === JAQK_DEMO_DISPLAY_NAME
+    || displayName === LEGACY_JAQK_DEMO_DISPLAY_NAME
   );
 }
 
@@ -250,20 +292,30 @@ export async function ensureClubJaqkDemoAccount(
     }
   }
 
-  // 3. Create dedicated Auth user if missing; only update password on existing user when resetPassword === true.
+  // 3. Create dedicated Auth user if missing; keep 2FA reminder permanently suppressed on demoUser metadata.
   if (demoUser) {
-    if (resetPassword && supabaseAdmin.auth?.admin?.updateUserById) {
+    const existingMeta = demoUser.user_metadata || {};
+    const needsMetaSync = (
+      existingMeta.is_demo_sandbox !== true
+      || existingMeta.full_name !== JAQK_DEMO_DISPLAY_NAME
+      || existingMeta[DEMO_TWO_FACTOR_DECLINED_KEY] !== demoUser.id
+    );
+    if ((resetPassword || needsMetaSync) && supabaseAdmin.auth?.admin?.updateUserById) {
+      const updatePayload = {
+        email_confirm: true,
+        user_metadata: {
+          ...existingMeta,
+          full_name: JAQK_DEMO_DISPLAY_NAME,
+          is_demo_sandbox: true,
+          [DEMO_TWO_FACTOR_DECLINED_KEY]: demoUser.id,
+        },
+      };
+      if (resetPassword) {
+        updatePayload.password = JAQK_DEMO_PASSWORD;
+      }
       const { data: updatedAuth, error: updateAuthErr } = await supabaseAdmin.auth.admin.updateUserById(
         demoUser.id,
-        {
-          password: JAQK_DEMO_PASSWORD,
-          email_confirm: true,
-          user_metadata: {
-            ...(demoUser.user_metadata || {}),
-            full_name: JAQK_DEMO_DISPLAY_NAME,
-            is_demo_sandbox: true,
-          },
-        },
+        updatePayload,
       );
       if (updateAuthErr) {
         console.warn('[clubJaqkDemo24x7] updateUserById warning:', updateAuthErr.message || updateAuthErr);
@@ -296,6 +348,20 @@ export async function ensureClubJaqkDemoAccount(
       }
     } else {
       demoUser = createdAuth?.user || null;
+    }
+
+    if (demoUser?.id && supabaseAdmin.auth?.admin?.updateUserById) {
+      const { data: stampedAuth } = await supabaseAdmin.auth.admin.updateUserById(demoUser.id, {
+        user_metadata: {
+          ...(demoUser.user_metadata || {}),
+          full_name: JAQK_DEMO_DISPLAY_NAME,
+          is_demo_sandbox: true,
+          [DEMO_TWO_FACTOR_DECLINED_KEY]: demoUser.id,
+        },
+      });
+      if (stampedAuth?.user) {
+        demoUser = stampedAuth.user;
+      }
     }
   }
 
@@ -494,9 +560,138 @@ export function computeLiveTournamentClockState(tournament, nowMs) {
 }
 
 /**
+ * Purges synthetic "Test ..." / "Sample ..." / placeholder member, waitlist,
+ * tournament, and staff rows on `venue_id = 1996` so Club Commander surfaces
+ * always display realistic human member and staff rosters.
+ */
+export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQK_VENUE_ID) {
+  if (!supabaseAdmin) return { deletedMembers: 0, deletedWaitlist: 0, deletedTournaments: 0, renamedStaff: 0 };
+  let deletedMembers = 0;
+  let deletedWaitlist = 0;
+  let deletedTournaments = 0;
+  let renamedStaff = 0;
+
+  try {
+    const { data: memberRows, error: memberReadErr } = await supabaseAdmin
+      .from('commander_members')
+      .select('id, venue_id, member_number, first_name, last_name, email')
+      .eq('venue_id', venueId)
+      .limit(400);
+    if (memberReadErr) {
+      console.warn('[clubJaqkDemo24x7] member read warning:', memberReadErr.message || memberReadErr);
+    }
+
+    const members = Array.isArray(memberRows) ? memberRows : [];
+    const badMembers = members.filter((m) =>
+      isSyntheticCommanderPersonName(m.first_name, m.last_name, m.email),
+    );
+    for (const bad of badMembers) {
+      const { error: delErr } = await supabaseAdmin
+        .from('commander_members')
+        .delete()
+        .eq('id', bad.id)
+        .eq('venue_id', venueId);
+      if (!delErr) deletedMembers += 1;
+    }
+
+    const cleanCount = members.length - deletedMembers;
+    if (venueId === JAQK_VENUE_ID && cleanCount < 8) {
+      const existingNumbers = new Set(members.map((m) => String(m.member_number || '')));
+      const missingSeeds = JAQK_SEED_MEMBERS
+        .filter((seed) => !existingNumbers.has(seed.member_number))
+        .map((seed) => ({ venue_id: JAQK_VENUE_ID, ...seed }));
+      if (missingSeeds.length > 0) {
+        const { error: seedMembersErr } = await supabaseAdmin
+          .from('commander_members')
+          .insert(missingSeeds);
+        if (seedMembersErr) {
+          console.warn('[clubJaqkDemo24x7] member seed warning:', seedMembersErr.message || seedMembersErr);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] member hygiene warning:', err?.message || err);
+  }
+
+  try {
+    const { data: wlRows, error: wlReadErr } = await supabaseAdmin
+      .from('commander_waitlist')
+      .select('id, player_name')
+      .eq('venue_id', venueId)
+      .limit(200);
+    if (wlReadErr) {
+      console.warn('[clubJaqkDemo24x7] waitlist hygiene read warning:', wlReadErr.message || wlReadErr);
+    }
+    for (const row of Array.isArray(wlRows) ? wlRows : []) {
+      if (isSyntheticCommanderPersonName(row.player_name)) {
+        const { error: delWlErr } = await supabaseAdmin
+          .from('commander_waitlist')
+          .delete()
+          .eq('id', row.id)
+          .eq('venue_id', venueId);
+        if (!delWlErr) deletedWaitlist += 1;
+      }
+    }
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] waitlist hygiene warning:', err?.message || err);
+  }
+
+  try {
+    const { data: tRows, error: tReadErr } = await supabaseAdmin
+      .from('commander_tournaments')
+      .select('id, name')
+      .eq('venue_id', venueId)
+      .limit(120);
+    if (tReadErr) {
+      console.warn('[clubJaqkDemo24x7] tournament hygiene read warning:', tReadErr.message || tReadErr);
+    }
+    for (const row of Array.isArray(tRows) ? tRows : []) {
+      if (SYNTHETIC_TOURNAMENT_NAME_RE.test(String(row.name || ''))) {
+        const { error: delTErr } = await supabaseAdmin
+          .from('commander_tournaments')
+          .delete()
+          .eq('id', row.id)
+          .eq('venue_id', venueId);
+        if (!delTErr) deletedTournaments += 1;
+      }
+    }
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] tournament hygiene warning:', err?.message || err);
+  }
+
+  try {
+    const { data: staffRows, error: staffReadErr } = await supabaseAdmin
+      .from('commander_staff')
+      .select('id, display_name, role')
+      .eq('venue_id', venueId)
+      .limit(60);
+    if (staffReadErr) {
+      console.warn('[clubJaqkDemo24x7] staff hygiene read warning:', staffReadErr.message || staffReadErr);
+    }
+    for (const sRow of Array.isArray(staffRows) ? staffRows : []) {
+      if (String(sRow.role || '').toLowerCase() === 'owner') continue;
+      const key = String(sRow.display_name || '').trim().toLowerCase();
+      const replacement = STAFF_PLACEHOLDER_RENAMES[key];
+      if (replacement && sRow.display_name !== replacement) {
+        const { error: renErr } = await supabaseAdmin
+          .from('commander_staff')
+          .update({ display_name: replacement })
+          .eq('id', sRow.id)
+          .eq('venue_id', venueId);
+        if (!renErr) renamedStaff += 1;
+      }
+    }
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] staff hygiene warning:', err?.message || err);
+  }
+
+  return { deletedMembers, deletedWaitlist, deletedTournaments, renamedStaff };
+}
+
+/**
  * Autonomous 24/7 floor heartbeat for Club JAQK (`venue_id = 1996`).
  * Idempotently maintains 6 active cash games, 14-20 active demo waitlist players,
- * and a 3-state live tournament schedule (1 running clock, 1 registering, 1 completed today).
+ * clean human-named member/staff rosters, and a 3-state live tournament schedule.
  */
 export async function runClubJaqk24x7FloorHeartbeat(
   supabaseAdmin,
@@ -505,6 +700,8 @@ export async function runClubJaqk24x7FloorHeartbeat(
   if (!supabaseAdmin) {
     throw new Error('Supabase Admin Client Is Required');
   }
+
+  await purgeSyntheticClubJaqkRecords(supabaseAdmin, JAQK_VENUE_ID);
 
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = nowDate.getTime();

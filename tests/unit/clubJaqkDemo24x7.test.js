@@ -33,9 +33,12 @@ import {
   JAQK_DEMO_PASSWORD,
   JAQK_DEMO_PIN,
   JAQK_DEMO_DISPLAY_NAME,
+  DEMO_TWO_FACTOR_DECLINED_KEY,
   isClubJaqkDemoEmail,
   isClubJaqkDemoStaff,
   isClubJaqkDemoPhone,
+  isSyntheticCommanderPersonName,
+  purgeSyntheticClubJaqkRecords,
   ensureClubJaqkDemoAccount,
   runClubJaqk24x7FloorHeartbeat,
 } from '../../src/lib/commander/clubJaqkDemo24x7';
@@ -327,7 +330,7 @@ describe('3. ensureClubJaqkDemoAccount & 24/7 Autonomous Floor Heartbeat', () =>
       venue_id: JAQK_VENUE_ID,
       game_type: 'nlh',
       stakes: '1/2',
-      player_name: 'Expired Caller',
+      player_name: 'Harrison Reed',
       player_phone: '+15559001099',
       position: 1,
       status: 'called',
@@ -606,5 +609,59 @@ describe('5. Static Source Laws (completeCommanderLogin authority & zero-emoji l
     for (const f of files) {
       expect(emojiRe.test(read(f)), `${f} must contain zero emojis`).toBe(false);
     }
+    expect(emojiRe.test(read('src/components/commander/security/StaffTwoFactorPrompt.jsx'))).toBe(false);
+  });
+
+  it('uses human manager display name Marcus Sterling, stamps 2FA opt-out metadata, purges synthetic Test member names, and renders sleek collapsible Hide/Show dock', async () => {
+    expect(JAQK_DEMO_DISPLAY_NAME).toBe('Marcus Sterling');
+    expect(isSyntheticCommanderPersonName('Test', 'Aspen')).toBe(true);
+    expect(isSyntheticCommanderPersonName('Test Player 04')).toBe(true);
+    expect(isSyntheticCommanderPersonName('Club JAQK Sample Manager')).toBe(true);
+    expect(isSyntheticCommanderPersonName('Pat Cashier')).toBe(true);
+    expect(isSyntheticCommanderPersonName('Marcus', 'Chen', 'marcus.chen@gmail.com')).toBe(false);
+    expect(isSyntheticCommanderPersonName('Marcus Sterling', '', JAQK_DEMO_EMAIL)).toBe(false);
+
+    harness.db.tables.commander_members = [
+      { id: 'm-bad-1', venue_id: JAQK_VENUE_ID, member_number: 'JAQK-T1', first_name: 'Test', last_name: 'Aspen', email: 'test.aspen@clubjaqk.local' },
+      { id: 'm-bad-2', venue_id: JAQK_VENUE_ID, member_number: 'JAQK-T2', first_name: 'Sample', last_name: 'User', email: 'user@example.com' },
+      { id: 'm-good-1', venue_id: JAQK_VENUE_ID, member_number: 'JAQK-00099', first_name: 'Gavin', last_name: 'Sharp', email: 'gavin.sharp@gmail.com' },
+    ];
+    harness.db.tables.commander_waitlist.push({
+      id: 'wl-bad-1',
+      venue_id: JAQK_VENUE_ID,
+      player_name: 'Test Player 12',
+      player_phone: '+15559001088',
+      status: 'waiting',
+    });
+    harness.db.tables.commander_tournaments.push({
+      id: 't-bad-1',
+      venue_id: JAQK_VENUE_ID,
+      name: 'Test Freeroll E2E',
+      status: 'cancelled',
+    });
+    harness.db.tables.commander_staff.push(
+      staffRow('staff-pat', JAQK_VENUE_ID, 'cashier', { display_name: 'Pat Cashier' }),
+    );
+
+    const purgeResult = await purgeSyntheticClubJaqkRecords(harness.client(), JAQK_VENUE_ID);
+    expect(purgeResult).toMatchObject({
+      deletedMembers: 2,
+      deletedWaitlist: 1,
+      deletedTournaments: 1,
+      renamedStaff: 1,
+    });
+    expect(harness.db.tables.commander_members.some((m) => isSyntheticCommanderPersonName(m.first_name, m.last_name, m.email))).toBe(false);
+    expect(harness.db.tables.commander_members.length).toBeGreaterThanOrEqual(8);
+    expect(harness.db.tables.commander_staff.find((s) => s.id === 'staff-pat').display_name).toBe('Patrick Callahan');
+
+    const ensured = await ensureClubJaqkDemoAccount(harness.client());
+    expect(ensured.staff.display_name).toBe('Marcus Sterling');
+
+    const barSrc = read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx');
+    expect(barSrc).toContain('data-testid="jaqk-demo-collapse-btn"');
+    expect(barSrc).toContain('overflow-x-auto');
+    expect(barSrc).toContain('flex-nowrap');
+    expect(barSrc).toContain('window.localStorage?.setItem(COLLAPSED_STORAGE_KEY');
+    expect(DEMO_TWO_FACTOR_DECLINED_KEY).toBe('commander_two_factor_prompt_declined');
   });
 });

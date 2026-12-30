@@ -30,6 +30,53 @@ export const DECLINED_METADATA_KEY = 'commander_two_factor_prompt_declined';
 /** How long a page is open before the prompt's checks start. */
 export const PROMPT_DELAY_MS = 10000;
 
+const JAQK_DEMO_VENUE_ID = 1996;
+const JAQK_DEMO_EMAIL = 'demo@clubjaqk.com';
+const JAQK_REAL_OWNER_EMAIL = 'daniel@bekavactrading.com';
+
+/**
+ * Suppresses the automatic 2FA onboarding reminder ONLY for the shared public
+ * Club JAQK 24/7 test account (`demo@clubjaqk.com`), while keeping the 2FA
+ * reminder 100% active for all real Club Commander accounts (including the
+ * real Club JAQK owner `daniel@bekavactrading.com`).
+ */
+export function isClubJaqkDemoPromptSession({ store = null, sessionUser = null, freshUser = null } = {}) {
+  const sessionEmail = String(sessionUser?.email || '').trim().toLowerCase();
+  const freshEmail = String(freshUser?.email || '').trim().toLowerCase();
+  if (sessionEmail === JAQK_REAL_OWNER_EMAIL || freshEmail === JAQK_REAL_OWNER_EMAIL) {
+    return false;
+  }
+  if (sessionEmail === JAQK_DEMO_EMAIL || freshEmail === JAQK_DEMO_EMAIL) {
+    return true;
+  }
+  if (sessionUser?.user_metadata?.is_demo_sandbox === true || freshUser?.user_metadata?.is_demo_sandbox === true) {
+    return true;
+  }
+  try {
+    const rawStaff = store?.getItem?.('commander_staff');
+    if (rawStaff) {
+      const parsed = JSON.parse(rawStaff);
+      const staffEmail = String(parsed?.email || '').trim().toLowerCase();
+      const staffRole = String(parsed?.role || '').trim().toLowerCase();
+      if (staffEmail === JAQK_REAL_OWNER_EMAIL) return false;
+      if (staffRole === 'owner' && parsed?.is_demo !== true) return false;
+      if (
+        Number(parsed?.venue_id) === JAQK_DEMO_VENUE_ID
+        && (
+          parsed?.is_demo === true
+          || staffEmail === JAQK_DEMO_EMAIL
+          || store?.getItem?.('commander_demo_mode') === 'jaqk'
+        )
+      ) {
+        return true;
+      }
+    }
+  } catch {
+    /* unreadable cache falls through to normal checks */
+  }
+  return false;
+}
+
 /** Pages where a staff member is not "in" their staff area: sign-in, install, screens on the wall. */
 const NOT_STAFF_AREA = /^\/commander\/(?:login|install)(?:\/|$)|^\/(?:display|displays-live|kiosk|tablet)(?:\/|$)/;
 export function isPromptPage(pathname) {
@@ -70,9 +117,12 @@ async function readRole() {
  */
 export async function shouldPrompt({ client, store, now, role, pathname = '' }) {
   if (!isPromptPage(pathname)) return { show: false };
+  if (isClubJaqkDemoPromptSession({ store })) return { show: false };
   const { data } = await client.auth.getSession();
-  const userId = data?.session?.user?.id;
+  const sessionUser = data?.session?.user;
+  const userId = sessionUser?.id;
   if (!userId) return { show: false };
+  if (isClubJaqkDemoPromptSession({ store, sessionUser })) return { show: false };
   const day = promptDay(now());
   const key = PROMPT_KEY_PREFIX + userId;
   try { if (store?.getItem(key) === day) return { show: false }; } catch { /* read as not shown */ }
@@ -80,7 +130,14 @@ export async function shouldPrompt({ client, store, now, role, pathname = '' }) 
   // server is authoritative for permanent opt-out. If it cannot be read,
   // suppress this optional prompt rather than nagging an opted-out account.
   const { data: fresh, error } = await client.auth.getUser();
-  if (error || fresh?.user?.id !== userId || fresh.user.user_metadata?.[DECLINED_METADATA_KEY] === userId) return { show: false };
+  if (
+    error
+    || fresh?.user?.id !== userId
+    || fresh.user.user_metadata?.[DECLINED_METADATA_KEY] === userId
+    || isClubJaqkDemoPromptSession({ store, sessionUser, freshUser: fresh.user })
+  ) {
+    return { show: false };
+  }
   if (await findVerifiedTotpFactor(client.auth.mfa)) return { show: false };
   if (!PROMPTED_ROLES.includes(await role())) return { show: false };
   try { store?.setItem(key, day); } catch { /* private mode */ }
