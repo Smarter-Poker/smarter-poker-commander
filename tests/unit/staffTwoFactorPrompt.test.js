@@ -15,7 +15,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 vi.mock('../../src/lib/supabase', () => ({ supabase: { auth: {} } }));
 vi.mock('../../src/lib/commander/commanderFetch', () => ({ commanderFetch: vi.fn() }));
 
-const { default: StaffTwoFactorPrompt, shouldPrompt, declinePrompt, promptDay, PROMPT_KEY_PREFIX, DECLINED_METADATA_KEY } = await import('../../src/components/commander/security/StaffTwoFactorPrompt.jsx');
+const { default: StaffTwoFactorPrompt, shouldPrompt, declinePrompt, promptDay, isClubJaqkDemoPromptSession, PROMPT_KEY_PREFIX, DECLINED_METADATA_KEY } = await import('../../src/components/commander/security/StaffTwoFactorPrompt.jsx');
 
 function memoryStore() {
   const m = new Map();
@@ -193,5 +193,47 @@ describe('StaffTwoFactorPrompt', () => {
     await expect(declinePrompt(c, 'u1')).resolves.toBeUndefined();
     expect(c.auth.updateUser).toHaveBeenCalledTimes(1);
     expect(account[DECLINED_METADATA_KEY]).toBe('u1');
+  });
+
+  it('suppresses the 2FA reminder ONLY on the Club JAQK test account while keeping it active for real club owners, managers, and cashiers', async () => {
+    // 1. Demo cached staff session on venue 1996 never prompts and skips Auth calls
+    const demoStore = memoryStore();
+    demoStore.setItem('commander_staff', JSON.stringify({
+      id: 'demo-staff',
+      venue_id: 1996,
+      role: 'manager',
+      email: 'demo@clubjaqk.com',
+      is_demo: true,
+    }));
+    const demoClient = client({ userId: 'demo-u1' });
+    expect(isClubJaqkDemoPromptSession({ store: demoStore })).toBe(true);
+    expect((await shouldPrompt({ client: demoClient, store: demoStore, now: NOW, role: async () => 'manager', pathname: '/commander/dashboard' })).show).toBe(false);
+    expect(demoClient.auth.getUser).not.toHaveBeenCalled();
+
+    // 2. Demo auth user metadata (`is_demo_sandbox: true` or `demo@clubjaqk.com`) suppresses prompt even with empty localStorage
+    const metaDemoClient = client({ userId: 'demo-u2', account: { is_demo_sandbox: true } });
+    expect((await shouldPrompt({ client: metaDemoClient, store: memoryStore(), now: NOW, role: async () => 'manager', pathname: '/commander/dashboard' })).show).toBe(false);
+
+    // 3. Real Club JAQK owner (`daniel@bekavactrading.com`, role: 'owner' on venue 1996) STILL gets the 2FA reminder!
+    const ownerStore = memoryStore();
+    ownerStore.setItem('commander_staff', JSON.stringify({
+      id: 'real-owner',
+      venue_id: 1996,
+      role: 'owner',
+      email: 'daniel@bekavactrading.com',
+    }));
+    ownerStore.setItem('commander_demo_mode', 'jaqk'); // stale flag must never suppress real owner
+    expect(isClubJaqkDemoPromptSession({ store: ownerStore })).toBe(false);
+    expect((await shouldPrompt({ client: client({ userId: 'real-owner-uid' }), store: ownerStore, now: NOW, role: async () => 'owner', pathname: '/commander/dashboard' })).show).toBe(true);
+
+    // 4. Real managers and cashiers on other Club Commander venues STILL get the 2FA reminder!
+    const realManagerStore = memoryStore();
+    realManagerStore.setItem('commander_staff', JSON.stringify({
+      id: 'real-mgr',
+      venue_id: 2045,
+      role: 'manager',
+      email: 'floor@texascardhouse.com',
+    }));
+    expect((await shouldPrompt({ client: client({ userId: 'real-mgr-uid' }), store: realManagerStore, now: NOW, role: async () => 'manager', pathname: '/commander/dashboard' })).show).toBe(true);
   });
 });
