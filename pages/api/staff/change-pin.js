@@ -30,6 +30,7 @@ import { redactErrorForLog } from '../../../src/lib/commander/logRedaction';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { isEnterableStaffPin, validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
 import { openPinGate, sendPinRefusal } from '../../../src/lib/commander/pinGuessBudget';
+import { isClubJaqkDemoStaff } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 let _supabase = null;
 function getSupabase() {
@@ -75,6 +76,14 @@ export default async function handler(req, res) {
     }
     const authStaff = sessionResult.staff;
     const incomingSession = parseHeaderSession(req);
+
+    if (isClubJaqkDemoStaff(authStaff) || isClubJaqkDemoStaff(incomingSession)) {
+      return res.status(403).json({
+        success: false,
+        demo_protected: true,
+        error: { code: 'DEMO_PROTECTED', message: 'Sample PIN 1234 Is Locked In Club JAQK Demo Mode' },
+      });
+    }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const cleanCurrent = body.current_pin !== undefined && body.current_pin !== null

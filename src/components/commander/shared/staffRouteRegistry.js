@@ -50,6 +50,7 @@ export const HEADLESS_STAFF_ROUTES = {
 export const EXCLUDED_ROUTES = {
   '/commander': 'Marketing Landing Page, Redirected For Signed-In Staff',
   '/commander/login': 'Sign-In Flow, Covered By The Login Bridge Probe',
+  '/commander/demo': '1-Click 24/7 Club JAQK Live Sample Account Launcher That Redirects Into The Signed-In Floor',
   '/commander/register': 'Public Self-Serve Registration Wizard',
   '/commander/onboarding': 'First-Run Venue Onboarding Wizard',
   '/commander/choose-club': 'Club Picker That Redirects To The Dashboard',

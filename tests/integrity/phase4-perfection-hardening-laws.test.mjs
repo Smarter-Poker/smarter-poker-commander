@@ -120,7 +120,8 @@ test('LAW-RC29: tsconfig.strict.json enforces checkJs:true on >=14 production mo
   );
 
   const overrides = JSON.parse(read('scripts/ci/vendor-local-overrides.json'));
-  assert.ok(overrides.overrides.length <= 11, `vendor-local-overrides.json regressed above 11 (${overrides.overrides.length})`);
+  // <= 12: 11 baseline overrides + src/lib/commander/twilio.js (Phase 11 Club JAQK 24/7 Demo SMS quarantine).
+  assert.ok(overrides.overrides.length <= 12, `vendor-local-overrides.json regressed above 12 (${overrides.overrides.length})`);
   assert.equal(overrides.overrides.includes('src/components/commander/members/ScanMemberModal.jsx'), false);
 
   const specs = read('scripts/ci/browser-specs.txt');

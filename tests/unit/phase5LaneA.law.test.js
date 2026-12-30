@@ -314,7 +314,8 @@ describe('LAW-RC38 (P5-08 & P5-07): Ratchet burn-downs, strict TypeScript expans
 
   it('syncs commander-shared v0.1.12 tournamentAutoBreak and preserves local KDS reroute hook', () => {
     const { overrides } = JSON.parse(read('scripts/ci/vendor-local-overrides.json'));
-    expect(overrides.length).toBeLessThanOrEqual(11);
+    // <= 12: 11 baseline overrides + src/lib/commander/twilio.js (Phase 11 Club JAQK 24/7 Demo SMS quarantine).
+    expect(overrides.length).toBeLessThanOrEqual(12);
     expect(read('vendor/commander-shared/src/lib/commander/tournamentAutoBreak.js')).toContain('buildAutoBreakMovePatch');
     expect(read('src/lib/commander/tournamentAutoBreak.js')).toContain(
       "export * from '@smarter-poker/commander-shared/lib/commander/tournamentAutoBreak';"

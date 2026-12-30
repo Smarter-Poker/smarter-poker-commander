@@ -1,0 +1,142 @@
+/**
+ * POST /api/commander/demo/jaqk-launch
+ *
+ * 1-click sample launcher for Club JAQK (`venue_id = 1996`, `demo@clubjaqk.com`).
+ *  1. Ensures the dedicated `demo@clubjaqk.com` account, manager staff row, and
+ *     PIN `1234` hash exist (`ensureClubJaqkDemoAccount`).
+ *  2. Pulses the 24/7 floor heartbeat (`runClubJaqk24x7FloorHeartbeat`).
+ *  3. Signs in via an isolated non-persisting Supabase client (recovering once
+ *     via `updateUserById` if the password ever drifted).
+ *  4. Mints the HttpOnly `commander_admin_session` PIN cookie (best-effort).
+ *  5. Returns `{ ok: true, access_token, refresh_token, user, floor }` so the
+ *     browser can call `supabase.auth.setSession` + `completeCommanderLogin()`.
+ */
+// Auth: PUBLIC - rate-limited 1-click sandbox launcher strictly scoped to demo@clubjaqk.com (venue 1996)
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { resolveAnonKey } from '../../../src/lib/supabaseKeys';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
+import { createPinSession, buildSessionCookie } from '../../../src/lib/auth/pinSession.js';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  JAQK_DEMO_EMAIL,
+  JAQK_DEMO_PASSWORD,
+  JAQK_DEMO_DISPLAY_NAME,
+  ensureClubJaqkDemoAccount,
+  runClubJaqk24x7FloorHeartbeat,
+} from '../../../src/lib/commander/clubJaqkDemo24x7';
+
+const DEFAULT_SUPABASE_URL = 'https://kuklfnapbkmacvwxktbh.supabase.co';
+
+let _adminSupabase = null;
+function getAdminSupabase() {
+  if (!_adminSupabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || DEFAULT_SUPABASE_URL;
+    const key = requireServiceRoleKey('demo/jaqk-launch');
+    _adminSupabase = createClient(url, key);
+  }
+  return _adminSupabase;
+}
+
+function buildIsolatedAuthClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || DEFAULT_SUPABASE_URL;
+  const anonKey = resolveAnonKey(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY).key;
+  return createClient(url, anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
+  try {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
+      return res.status(405).json({ error: 'Method Not Allowed' });
+    }
+
+    if (!applyRateLimit(req, res, LIMITS.auth)) return;
+
+    const ip = trustedClientAddress(req);
+    const rl = checkMemoryRateLimit(`jaqk-launch:${ip}`, 20, 60000);
+    if (!rl.allowed) {
+      return res.status(429).json({ error: 'Too Many Sample Launch Requests. Please Try Again Shortly.' });
+    }
+
+    const adminSupabase = getAdminSupabase();
+    const ensured = await ensureClubJaqkDemoAccount(adminSupabase);
+    const floor = await runClubJaqk24x7FloorHeartbeat(adminSupabase);
+
+    const authClient = buildIsolatedAuthClient();
+    let signInRes = await authClient.auth.signInWithPassword({
+      email: JAQK_DEMO_EMAIL,
+      password: JAQK_DEMO_PASSWORD,
+    });
+
+    // Self-heal once if the sample account password ever drifted in GoTrue
+    if ((signInRes.error || !signInRes.data?.session) && ensured?.user?.id && adminSupabase.auth?.admin?.updateUserById) {
+      const { error: resetErr } = await adminSupabase.auth.admin.updateUserById(ensured.user.id, {
+        password: JAQK_DEMO_PASSWORD,
+        email_confirm: true,
+        user_metadata: {
+          full_name: JAQK_DEMO_DISPLAY_NAME,
+          is_demo_sandbox: true,
+        },
+      });
+      if (resetErr) {
+        console.warn('[demo/jaqk-launch] password self-heal warning:', resetErr.message || resetErr);
+      } else {
+        signInRes = await authClient.auth.signInWithPassword({
+          email: JAQK_DEMO_EMAIL,
+          password: JAQK_DEMO_PASSWORD,
+        });
+      }
+    }
+
+    const session = signInRes.data?.session;
+    const sessionUser = signInRes.data?.user || session?.user;
+    if (signInRes.error || !session?.access_token || !sessionUser?.id) {
+      console.warn('[demo/jaqk-launch] signInWithPassword failed:', signInRes.error?.message || 'no session');
+      return res.status(503).json({ error: 'Sample Floor Sign-In Is Temporarily Unavailable. Please Try Again.' });
+    }
+
+    // Best-effort admin PIN session cookie so PIN-gated surfaces open seamlessly
+    try {
+      const cookieVal = await createPinSession(sessionUser.id);
+      res.setHeader('Set-Cookie', buildSessionCookie(cookieVal));
+    } catch {
+      /* PIN secret optional in local/test builds */
+    }
+
+    return res.status(200).json({
+      ok: true,
+      access_token: session.access_token,
+      refresh_token: session.refresh_token,
+      user: {
+        id: sessionUser.id,
+        email: sessionUser.email || JAQK_DEMO_EMAIL,
+        user_metadata: sessionUser.user_metadata || {
+          full_name: JAQK_DEMO_DISPLAY_NAME,
+          is_demo_sandbox: true,
+        },
+      },
+      floor,
+    });
+  } catch (err) {
+    try {
+      reportApiError(err, req);
+    } catch {
+      /* ignore reporting error */
+    }
+    console.warn('[demo/jaqk-launch] error:', err?.message || err);
+    if (!res.headersSent) {
+      return res.status(500).json({ error: 'Internal Server Error' });
+    }
+  }
+}

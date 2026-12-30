@@ -11,10 +11,11 @@
  */
 import Stripe from 'stripe';
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { verifyStaffSession } from '../../src/lib/commander/auth';
+import { getUser, verifyStaffSession } from '../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { isClubJaqkDemoEmail, isClubJaqkDemoStaff } from '../../src/lib/commander/clubJaqkDemo24x7';
 
 let _supabase = null;
 function getSupabase() {
@@ -115,11 +116,27 @@ export default async function handler(req, res) {
 
     if (!applyRateLimit(req, res, LIMITS.write)) return;
 
+    const authReq = await verifyStaffSession(req);
+    if (!authReq.error && isClubJaqkDemoStaff(authReq.staff)) {
+      return res.status(403).json({
+        error: 'Billing Portal Is Disabled In Club JAQK Sample Mode',
+        demo_protected: true,
+      });
+    }
+    if (req.headers?.authorization) {
+      const bearerUser = await getUser(req, res);
+      if (bearerUser && isClubJaqkDemoEmail(bearerUser.email)) {
+        return res.status(403).json({
+          error: 'Billing Portal Is Disabled In Club JAQK Sample Mode',
+          demo_protected: true,
+        });
+      }
+    }
+
     if (!stripe) {
       return res.status(503).json({ error: 'Stripe Is Not Configured On This Server.' });
     }
 
-    const authReq = await verifyStaffSession(req);
     if (authReq.error) {
       return res.status(authReq.error.status || 401).json({ error: authReq.error.message });
     }

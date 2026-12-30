@@ -9,6 +9,7 @@
     "src/lib/commander/commanderFetch.js",
     "src/lib/commander/rateLimit.js",
     "src/lib/commander/tournamentAutoBreak.js",
+    "src/lib/commander/twilio.js",
     "src/lib/home-games/rpcBridge.js",
     "src/lib/supabase.js",
     "src/lib/supabaseServerClient.js"

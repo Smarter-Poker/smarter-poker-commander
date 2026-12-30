@@ -4,6 +4,15 @@
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { signStaffSession, sessionVenueName, tokenSessionId } from '../../src/lib/commander/auth';
+import { createPinSession, buildSessionCookie } from '../../src/lib/auth/pinSession.js';
+import {
+  JAQK_VENUE_ID,
+  JAQK_DEMO_DISPLAY_NAME,
+  JAQK_MANAGER_PERMISSIONS,
+  isClubJaqkDemoEmail,
+  ensureClubJaqkDemoAccount,
+  sanitizeClubJaqkVenueForDemo,
+} from '../../src/lib/commander/clubJaqkDemo24x7';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { trustedClientAddress } from '../../src/lib/trustedClientAddress';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
@@ -187,8 +196,8 @@ export default async function handler(req, res) {
           subs = (subs || []).map(normalizeLiveShiftSubscription).filter(Boolean);
 
           // Preferred venue no longer valid for owner - check if user is staff at preferred venue
-          // before falling back to another owned venue.
-          if (!subs?.length && hasPreferred) {
+          // before falling back to another owned venue. (Club JAQK sample account uses its dedicated sanitized branch below.)
+          if (!subs?.length && hasPreferred && !isClubJaqkDemoEmail(user.email)) {
               const { data: prefStaff, error: prefStaffErr } = await getSupabase()
                   .from('commander_staff')
                   .select('id, venue_id, role, display_name, permissions, is_active')
@@ -259,6 +268,47 @@ export default async function handler(req, res) {
               return typeof security_gate_enabled === 'boolean'
                 ? res.status(200).json({ subscription, staff_session, security_gate_enabled })
                 : res.status(200).json({ subscription, staff_session });
+          }
+
+          if (isClubJaqkDemoEmail(user.email)) {
+              const ensuredDemo = await ensureClubJaqkDemoAccount(getSupabase());
+              const demoStaff = ensuredDemo?.staff || null;
+              const { data: jaqkVenueRow, error: jaqkVenueErr } = await getSupabase()
+                  .from('poker_venues')
+                  .select('id, name, city, state, country, address, zip, website, logo_url, cover_photo_url, poker_tables, games_offered, stakes_cash, commander_enabled, commander_tier, is_active, timezone, hours')
+                  .eq('id', JAQK_VENUE_ID)
+                  .maybeSingle();
+              if (jaqkVenueErr) {
+                  console.warn('[check-subscription] Club JAQK venue read warning:', jaqkVenueErr.message || jaqkVenueErr);
+              }
+              const venue = sanitizeClubJaqkVenueForDemo(jaqkVenueRow);
+              const demoSubscription = {
+                  id: 'club-jaqk-demo-sub-1996',
+                  venue_id: JAQK_VENUE_ID,
+                  tier: 'club',
+                  status: 'active',
+                  billing_name: 'Club JAQK 24/7 Sample Account',
+                  is_demo: true,
+                  venue,
+              };
+              try {
+                  const pinCookieVal = await createPinSession(userId);
+                  res.setHeader('Set-Cookie', buildSessionCookie(pinCookieVal));
+              } catch {
+                  // PIN session secret is optional in isolated test environments
+              }
+              const demo_staff_session = signStaffSession({
+                  sid,
+                  id: demoStaff?.id,
+                  user_id: userId,
+                  venue_id: JAQK_VENUE_ID,
+                  role: 'manager',
+                  display_name: JAQK_DEMO_DISPLAY_NAME,
+                  permissions: demoStaff?.permissions || { ...JAQK_MANAGER_PERMISSIONS },
+                  venue_name: sessionVenueName(demoSubscription),
+                  is_demo: true,
+              });
+              return res.status(200).json({ subscription: demoSubscription, staff_session: demo_staff_session });
           }
 
           // Path 2: Non-owner commander_staff member (managers, floor, brush, dualrate, dealers)
