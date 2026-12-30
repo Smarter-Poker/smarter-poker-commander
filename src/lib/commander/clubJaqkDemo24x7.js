@@ -572,11 +572,14 @@ export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQ
   let renamedStaff = 0;
 
   try {
-    const { data: memberRows } = await supabaseAdmin
+    const { data: memberRows, error: memberReadErr } = await supabaseAdmin
       .from('commander_members')
       .select('id, venue_id, member_number, first_name, last_name, email')
       .eq('venue_id', venueId)
       .limit(400);
+    if (memberReadErr) {
+      console.warn('[clubJaqkDemo24x7] member read warning:', memberReadErr.message || memberReadErr);
+    }
 
     const members = Array.isArray(memberRows) ? memberRows : [];
     const badMembers = members.filter((m) =>
@@ -598,7 +601,12 @@ export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQ
         .filter((seed) => !existingNumbers.has(seed.member_number))
         .map((seed) => ({ venue_id: JAQK_VENUE_ID, ...seed }));
       if (missingSeeds.length > 0) {
-        await supabaseAdmin.from('commander_members').insert(missingSeeds);
+        const { error: seedMembersErr } = await supabaseAdmin
+          .from('commander_members')
+          .insert(missingSeeds);
+        if (seedMembersErr) {
+          console.warn('[clubJaqkDemo24x7] member seed warning:', seedMembersErr.message || seedMembersErr);
+        }
       }
     }
   } catch (err) {
@@ -606,11 +614,14 @@ export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQ
   }
 
   try {
-    const { data: wlRows } = await supabaseAdmin
+    const { data: wlRows, error: wlReadErr } = await supabaseAdmin
       .from('commander_waitlist')
       .select('id, player_name')
       .eq('venue_id', venueId)
       .limit(200);
+    if (wlReadErr) {
+      console.warn('[clubJaqkDemo24x7] waitlist hygiene read warning:', wlReadErr.message || wlReadErr);
+    }
     for (const row of Array.isArray(wlRows) ? wlRows : []) {
       if (isSyntheticCommanderPersonName(row.player_name)) {
         const { error: delWlErr } = await supabaseAdmin
@@ -626,11 +637,14 @@ export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQ
   }
 
   try {
-    const { data: tRows } = await supabaseAdmin
+    const { data: tRows, error: tReadErr } = await supabaseAdmin
       .from('commander_tournaments')
       .select('id, name')
       .eq('venue_id', venueId)
       .limit(120);
+    if (tReadErr) {
+      console.warn('[clubJaqkDemo24x7] tournament hygiene read warning:', tReadErr.message || tReadErr);
+    }
     for (const row of Array.isArray(tRows) ? tRows : []) {
       if (SYNTHETIC_TOURNAMENT_NAME_RE.test(String(row.name || ''))) {
         const { error: delTErr } = await supabaseAdmin
@@ -646,11 +660,14 @@ export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQ
   }
 
   try {
-    const { data: staffRows } = await supabaseAdmin
+    const { data: staffRows, error: staffReadErr } = await supabaseAdmin
       .from('commander_staff')
       .select('id, display_name, role')
       .eq('venue_id', venueId)
       .limit(60);
+    if (staffReadErr) {
+      console.warn('[clubJaqkDemo24x7] staff hygiene read warning:', staffReadErr.message || staffReadErr);
+    }
     for (const sRow of Array.isArray(staffRows) ? staffRows : []) {
       if (String(sRow.role || '').toLowerCase() === 'owner') continue;
       const key = String(sRow.display_name || '').trim().toLowerCase();

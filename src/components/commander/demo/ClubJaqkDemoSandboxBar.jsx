@@ -138,7 +138,7 @@ export default function ClubJaqkDemoSandboxBar() {
     if (!visible || collapsed) return undefined;
     const onKeyDown = (event) => {
       if (event.key !== 'Escape') return;
-      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"], dialog[open]')) {
+      if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]')) {
         return;
       }
       toggleCollapsed(true);
