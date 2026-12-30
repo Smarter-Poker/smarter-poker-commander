@@ -34,14 +34,24 @@ import {
   JAQK_DEMO_PIN,
   JAQK_DEMO_DISPLAY_NAME,
   DEMO_TWO_FACTOR_DECLINED_KEY,
+  PROSPECT_CONTEXT_SESSION_KEY,
+  JAQK_OUTREACH_COOKIE_NAME,
   isClubJaqkDemoEmail,
   isClubJaqkDemoStaff,
   isClubJaqkDemoPhone,
   isSyntheticCommanderPersonName,
+  resolveJaqkDemoSurfaceKey,
+  mergeExploredDemoSurfaces,
+  recordJaqkOutreachDemoEngagement,
   purgeSyntheticClubJaqkRecords,
   ensureClubJaqkDemoAccount,
   runClubJaqk24x7FloorHeartbeat,
 } from '../../src/lib/commander/clubJaqkDemo24x7';
+import {
+  readTabProspectContext,
+  saveTabProspectContext,
+  buildUseInMyRoomHref,
+} from '../../src/components/commander/demo/ClubJaqkDemoSandboxBar';
 
 const ROOT = process.cwd();
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -594,10 +604,11 @@ describe('5. Static Source Laws (completeCommanderLogin authority & zero-emoji l
     );
   });
 
-  it('contains zero emoji pictographs across all Phase 11 Club JAQK source files', () => {
+  it('contains zero emoji pictographs and keeps client bundles free of server-only clubJaqkDemo24x7 imports', () => {
     const emojiRe = /\p{Extended_Pictographic}/u;
     const files = [
       'src/lib/commander/clubJaqkDemo24x7.js',
+      'src/lib/commander/clubJaqkDemoProspect.js',
       'src/lib/commander/twilio.js',
       'pages/api/demo/jaqk-status.js',
       'pages/api/demo/jaqk-launch.js',
@@ -610,6 +621,9 @@ describe('5. Static Source Laws (completeCommanderLogin authority & zero-emoji l
       expect(emojiRe.test(read(f)), `${f} must contain zero emojis`).toBe(false);
     }
     expect(emojiRe.test(read('src/components/commander/security/StaffTwoFactorPrompt.jsx'))).toBe(false);
+    expect(read('src/lib/commander/clubJaqkDemoProspect.js')).not.toMatch(/\bnode:/);
+    expect(read('pages/commander/demo.js')).not.toContain('clubJaqkDemo24x7');
+    expect(read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx')).not.toContain('clubJaqkDemo24x7');
   });
 
   it('uses human manager display name Marcus Sterling, stamps 2FA opt-out metadata, purges synthetic Test member names, and renders sleek collapsible Hide/Show dock', async () => {
@@ -659,9 +673,273 @@ describe('5. Static Source Laws (completeCommanderLogin authority & zero-emoji l
 
     const barSrc = read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx');
     expect(barSrc).toContain('data-testid="jaqk-demo-collapse-btn"');
+    expect(barSrc).toContain('data-testid="jaqk-use-in-my-room-link"');
     expect(barSrc).toContain('overflow-x-auto');
     expect(barSrc).toContain('flex-nowrap');
     expect(barSrc).toContain('window.localStorage?.setItem(COLLAPSED_STORAGE_KEY');
+    expect(barSrc).not.toMatch(/role\s*=\s*["']dialog["']/i);
+    expect(barSrc).not.toMatch(/localStorage\??\.setItem\(\s*PROSPECT_CONTEXT_SESSION_KEY/);
     expect(DEMO_TWO_FACTOR_DECLINED_KEY).toBe('commander_two_factor_prompt_declined');
+  });
+});
+
+describe('6. Phase 13 Outreach Attribution, Tab Isolation & In-Place Multi-Visitor Reset (#5b, #10, #19)', () => {
+  it('isolates prospect context strictly in window.sessionStorage per tab and builds 1-click Use In My Room prefill URLs (#10, #19)', () => {
+    expect(PROSPECT_CONTEXT_SESSION_KEY).toBe('jaqk_prospect_context');
+    expect(JAQK_OUTREACH_COOKIE_NAME).toBe('sp_jaqk_outreach');
+    expect(buildUseInMyRoomHref(null)).toBe('https://smarter.poker/start/poker-club?demo=jaqk');
+
+    const sharedLocal = new Map();
+    const tabASession = new Map();
+    const tabBSession = new Map();
+    const makeStore = (map) => ({
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, String(v)),
+      removeItem: (k) => map.delete(k),
+    });
+
+    // Tab A: Prospect from Lone Star Card House
+    vi.stubGlobal('window', {
+      localStorage: makeStore(sharedLocal),
+      sessionStorage: makeStore(tabASession),
+    });
+    vi.stubGlobal('document', { cookie: '' });
+
+    const tokenA = 'ao_0123456789abcdef0123456789ab';
+    const savedA = saveTabProspectContext({
+      outreachToken: tokenA,
+      organizationName: 'Lone Star Card House',
+      city: 'Houston',
+      state: 'tx',
+      venueId: 2104,
+      venueSlug: 'lone-star-card-house',
+      pokerTables: 18,
+    });
+    expect(savedA).toMatchObject({
+      outreachToken: tokenA,
+      organizationName: 'Lone Star Card House',
+      city: 'Houston',
+      state: 'TX',
+      venueId: 2104,
+      venueSlug: 'lone-star-card-house',
+      pokerTables: 18,
+    });
+    expect(sharedLocal.size).toBe(0);
+    expect(tabASession.has('jaqk_prospect_context')).toBe(true);
+
+    const hrefA = buildUseInMyRoomHref(readTabProspectContext());
+    const parsedA = new URL(hrefA);
+    expect(parsedA.origin + parsedA.pathname).toBe('https://smarter.poker/start/poker-club');
+    expect(parsedA.searchParams.get('demo')).toBe('jaqk');
+    expect(parsedA.searchParams.get('outreach')).toBe(tokenA);
+    expect(parsedA.searchParams.get('org')).toBe('Lone Star Card House');
+    expect(parsedA.searchParams.get('city')).toBe('Houston');
+    expect(parsedA.searchParams.get('state')).toBe('TX');
+    expect(parsedA.searchParams.get('venue')).toBe('lone-star-card-house');
+    expect(parsedA.searchParams.get('tables')).toBe('18');
+
+    // Tab B: Concurrent anonymous manager in separate tab sees ZERO bleed from Tab A
+    vi.stubGlobal('window', {
+      localStorage: makeStore(sharedLocal),
+      sessionStorage: makeStore(tabBSession),
+    });
+    expect(readTabProspectContext()).toBeNull();
+    expect(buildUseInMyRoomHref(readTabProspectContext())).toBe(
+      'https://smarter.poker/start/poker-club?demo=jaqk',
+    );
+
+    // Cookie fallback when sp_jaqk_outreach cookie was set on redirect in Tab B
+    const tokenB = 'ao_fedcba9876543210fedcba987654';
+    vi.stubGlobal('document', { cookie: `other=1; sp_jaqk_outreach=${tokenB}` });
+    expect(readTabProspectContext()).toMatchObject({ outreachToken: tokenB });
+  });
+
+  it('bridges demo launch & surface switches to World Hub record_demo_engagement with PII scrubbing & fault isolation (#5b)', async () => {
+    const token = 'ao_abcdef0123456789abcdef012345';
+    let storedLaunchedAt = null;
+    let storedSurfaces = [];
+    const hubRequests = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        const body = JSON.parse(String(init.body || '{}'));
+        hubRequests.push({ url: String(url), method: init.method, body });
+        const isFirstDemoLaunch = !storedLaunchedAt;
+        if (!storedLaunchedAt) {
+          storedLaunchedAt = '2026-12-30T22:35:00.000Z';
+        }
+        storedSurfaces = mergeExploredDemoSurfaces(storedSurfaces, body.surface, 12);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            isFirstDemoLaunch,
+            surfacesExplored: storedSurfaces,
+            prefill: {
+              outreachToken: token,
+              organizationName: 'Austin Social Card Club',
+              city: 'Austin',
+              state: 'TX',
+              venueId: 2290,
+              venueSlug: 'austin-social-card-club',
+              pokerTables: 24,
+              vertical: 'poker_clubs',
+              // Simulate extra sensitive keys to prove Commander strips any unexpected PII
+              prospectEmail: 'private.owner@austincardroom.com',
+              prospectPhone: '+15125550177',
+            },
+          }),
+        };
+      }),
+    );
+
+    // 1. First launch on Waitlist Desk bridges to World Hub and returns sanitized room prefill
+    const firstLaunch = await call(routes.jaqkLaunch, {
+      method: 'POST',
+      body: { surface: '/commander/waitlist/desk', outreachToken: token },
+    });
+    expect(firstLaunch.statusCode).toBe(200);
+    expect(hubRequests).toHaveLength(1);
+    expect(hubRequests[0]).toMatchObject({
+      url: 'https://smarter.poker/api/growth/capture',
+      method: 'POST',
+      body: {
+        action: 'record_demo_engagement',
+        outreachToken: token,
+        surface: 'waitlist',
+      },
+    });
+    expect(firstLaunch.body.prospectPrefill).toEqual({
+      outreachToken: token,
+      organizationName: 'Austin Social Card Club',
+      city: 'Austin',
+      state: 'TX',
+      venueId: 2290,
+      venueSlug: 'austin-social-card-club',
+      pokerTables: 24,
+      vertical: 'poker_clubs',
+    });
+    const rawJson = JSON.stringify(firstLaunch.body);
+    expect(rawJson).not.toContain('private.owner@austincardroom.com');
+    expect(rawJson).not.toContain('+15125550177');
+
+    // 2. Second launch by same prospect on Cashier appends surface idempotently
+    const secondLaunch = await call(routes.jaqkLaunch, {
+      method: 'POST',
+      body: { surface: '/commander/cashier', outreachToken: token },
+    });
+    expect(secondLaunch.statusCode).toBe(200);
+    expect(storedSurfaces).toEqual(['waitlist', 'cashier']);
+
+    // 3. Lightweight surface tracking via jaqk-heartbeat appends unique surfaces (capped at 12)
+    const trackRes1 = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: { authorization: 'Bearer demo-token' },
+      body: { trackSurface: '/commander/tournaments', outreachToken: token },
+    });
+    expect(trackRes1.statusCode).toBe(200);
+    expect(trackRes1.body).toMatchObject({
+      ok: true,
+      trackedSurface: 'tournaments',
+      demoSurfacesExplored: ['waitlist', 'cashier', 'tournaments'],
+    });
+
+    // Duplicate surface post is idempotent
+    const trackDup = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: { authorization: 'Bearer demo-token' },
+      body: { trackSurface: 'waitlist', outreachToken: token },
+    });
+    expect(trackDup.body.demoSurfacesExplored).toEqual(['waitlist', 'cashier', 'tournaments']);
+
+    // 4. Fault isolation: if World Hub fetch rejects, jaqk-launch still succeeds with 200 OK
+    const failingEngagement = await recordJaqkOutreachDemoEngagement({
+      outreachToken: token,
+      surface: 'kiosk',
+      fetchImpl: async () => {
+        throw new Error('Upstream Hub Timeout');
+      },
+    });
+    expect(failingEngagement).toBeNull();
+
+    // Max-12 cap helper verification
+    expect(resolveJaqkDemoSurfaceKey('/commander/displays/waitlist')).toBe('tv');
+    expect(resolveJaqkDemoSurfaceKey('/commander/table-tablets')).toBe('ipad');
+    const twelve = mergeExploredDemoSurfaces(
+      ['dashboard', 'waitlist', 'tables', 'tournaments', 'tv', 'ipad', 'cashier', 'kiosk', 'members', 'promotions', 'reports', 'analytics'],
+      'settings',
+      12,
+    );
+    expect(twelve).toHaveLength(12);
+    expect(twelve).not.toContain('settings');
+  });
+
+  it('re-hydrates cash games, waitlist, and live tournaments IN-PLACE on forceReset without deleting active row IDs under concurrent visitors (#19)', async () => {
+    const t0 = new Date('2026-12-30T20:00:00.000Z');
+    const initial = await runClubJaqk24x7FloorHeartbeat(harness.client(), { now: t0 });
+    expect(initial.runningCashGamesCount).toBe(6);
+
+    const initialGameIds = harness.db.tables.commander_games
+      .filter((g) => g.status === 'running')
+      .map((g) => g.id)
+      .sort();
+    const initialWaitlistIds = harness.db.tables.commander_waitlist
+      .filter((w) => ['waiting', 'called'].includes(w.status))
+      .map((w) => w.id)
+      .sort();
+    const initialRunningTourneyId = initial.liveTournament.id;
+    const initialRegTourneyId = initial.registeringTournament.id;
+
+    // Simulate Visitor A mutating a running game's seat count, opening an extra rogue game, and adding a synthetic test waitlist player
+    harness.db.tables.commander_games[0].current_players = 2;
+    harness.db.tables.commander_games.push({
+      id: 'rogue-extra-game-99',
+      venue_id: JAQK_VENUE_ID,
+      table_id: 'tbl-15',
+      game_type: 'nlh',
+      stakes: '10/25',
+      status: 'running',
+      current_players: 4,
+    });
+    harness.db.tables.commander_waitlist.push({
+      id: 'wl-synthetic-99',
+      venue_id: JAQK_VENUE_ID,
+      player_name: 'Test Player 99',
+      player_phone: '+15559001999',
+      status: 'waiting',
+      game_type: 'nlh',
+      stakes: '1/2',
+      position: 99,
+    });
+
+    const tReset = new Date(t0.getTime() + 18 * 60 * 1000);
+    const afterReset = await runClubJaqk24x7FloorHeartbeat(harness.client(), {
+      forceReset: true,
+      now: tReset,
+    });
+
+    expect(afterReset.runningCashGamesCount).toBe(6);
+    const resetGameIds = harness.db.tables.commander_games
+      .filter((g) => g.status === 'running')
+      .map((g) => g.id)
+      .sort();
+    expect(resetGameIds).toEqual(initialGameIds);
+    expect(harness.db.tables.commander_games.find((g) => g.id === 'rogue-extra-game-99').status).toBe('closed');
+    expect(harness.db.tables.commander_games[0].current_players).toBeGreaterThanOrEqual(7);
+
+    // Synthetic waitlist row purged while all 16 canonical waitlist row IDs stayed stable in-place
+    expect(harness.db.tables.commander_waitlist.find((w) => w.id === 'wl-synthetic-99')).toBeUndefined();
+    const resetWaitlistIds = harness.db.tables.commander_waitlist
+      .filter((w) => ['waiting', 'called'].includes(w.status))
+      .map((w) => w.id)
+      .sort();
+    expect(resetWaitlistIds).toEqual(initialWaitlistIds);
+
+    // Running & registering tournament IDs preserved in-place for concurrent visitors
+    expect(afterReset.liveTournament.id).toBe(initialRunningTourneyId);
+    expect(afterReset.liveTournament.currentLevel).toBe(3);
+    expect(afterReset.registeringTournament.id).toBe(initialRegTourneyId);
   });
 });

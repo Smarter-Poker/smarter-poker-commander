@@ -24,6 +24,9 @@ import {
   JAQK_DEMO_EMAIL,
   JAQK_DEMO_PASSWORD,
   JAQK_DEMO_DISPLAY_NAME,
+  JAQK_OUTREACH_TOKEN_RE,
+  resolveJaqkDemoSurfaceKey,
+  recordJaqkOutreachDemoEngagement,
   ensureClubJaqkDemoAccount,
   runClubJaqk24x7FloorHeartbeat,
 } from '../../../src/lib/commander/clubJaqkDemo24x7';
@@ -73,6 +76,21 @@ export default async function handler(req, res) {
     const ensured = await ensureClubJaqkDemoAccount(adminSupabase);
     const floor = await runClubJaqk24x7FloorHeartbeat(adminSupabase);
 
+    const rawSurface = typeof req.body?.surface === 'string' ? req.body.surface.trim() : '/commander/dashboard';
+    const outreachToken = typeof req.body?.outreachToken === 'string' ? req.body.outreachToken.trim() : '';
+    let prospectPrefill = null;
+
+    if (JAQK_OUTREACH_TOKEN_RE.test(outreachToken)) {
+      const initialSurfaceKey = resolveJaqkDemoSurfaceKey(rawSurface, 'dashboard');
+      const engagement = await recordJaqkOutreachDemoEngagement({
+        outreachToken,
+        surface: initialSurfaceKey,
+      });
+      if (engagement?.prefill) {
+        prospectPrefill = engagement.prefill;
+      }
+    }
+
     const authClient = buildIsolatedAuthClient();
     let signInRes = await authClient.auth.signInWithPassword({
       email: JAQK_DEMO_EMAIL,
@@ -87,6 +105,7 @@ export default async function handler(req, res) {
         user_metadata: {
           full_name: JAQK_DEMO_DISPLAY_NAME,
           is_demo_sandbox: true,
+          commander_two_factor_prompt_declined: ensured.user.id,
         },
       });
       if (resetErr) {
@@ -127,6 +146,7 @@ export default async function handler(req, res) {
         },
       },
       floor,
+      prospectPrefill,
     });
   } catch (err) {
     try {

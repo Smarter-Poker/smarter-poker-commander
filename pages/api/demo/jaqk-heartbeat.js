@@ -23,6 +23,9 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import {
   isClubJaqkDemoEmail,
   isClubJaqkDemoStaff,
+  JAQK_OUTREACH_TOKEN_RE,
+  resolveJaqkDemoSurfaceKey,
+  recordJaqkOutreachDemoEngagement,
   ensureClubJaqkDemoAccount,
   runClubJaqk24x7FloorHeartbeat,
 } from '../../../src/lib/commander/clubJaqkDemo24x7';
@@ -60,11 +63,18 @@ export default async function handler(req, res) {
     const ticketVerdict = verifyProbeTicket(req.headers?.['x-probe-ticket'], ticketSecret);
     const isInternalScheduler = ticketVerdict.ok || bearerCronMatches(req, cronSecret);
 
+    const forceReset = Boolean(req.body?.forceReset);
+    const rawTrackSurface = typeof req.body?.trackSurface === 'string' ? req.body.trackSurface.trim() : '';
+    const outreachToken = typeof req.body?.outreachToken === 'string' ? req.body.outreachToken.trim() : '';
+    const isSurfaceTrackOnly = Boolean(rawTrackSurface) && !forceReset && !isInternalScheduler;
+
     if (!isInternalScheduler) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
 
       const ip = trustedClientAddress(req);
-      const rl = checkMemoryRateLimit(`jaqk-heartbeat:${ip}`, 6, 60000);
+      const rl = isSurfaceTrackOnly
+        ? checkMemoryRateLimit(`jaqk-surface:${ip}`, 30, 60000)
+        : checkMemoryRateLimit(`jaqk-heartbeat:${ip}`, 6, 60000);
       if (!rl.allowed) {
         return res.status(429).json({ error: 'Sample Floor Was Just Reset. Please Wait A Moment Before Resetting Again.' });
       }
@@ -88,7 +98,31 @@ export default async function handler(req, res) {
     }
 
     const adminSupabase = getSupabase();
-    const forceReset = Boolean(req.body?.forceReset);
+    let trackedSurface = null;
+    let demoSurfacesExplored = null;
+
+    if (rawTrackSurface && JAQK_OUTREACH_TOKEN_RE.test(outreachToken)) {
+      const surfaceKey = resolveJaqkDemoSurfaceKey(rawTrackSurface, null);
+      if (surfaceKey) {
+        trackedSurface = surfaceKey;
+        const engagement = await recordJaqkOutreachDemoEngagement({
+          outreachToken,
+          surface: surfaceKey,
+        });
+        if (Array.isArray(engagement?.surfacesExplored)) {
+          demoSurfacesExplored = engagement.surfacesExplored;
+        }
+      }
+    }
+
+    if (isSurfaceTrackOnly) {
+      return res.status(200).json({
+        ok: true,
+        auth: 'demo-session',
+        trackedSurface,
+        demoSurfacesExplored,
+      });
+    }
 
     await ensureClubJaqkDemoAccount(adminSupabase);
     const floor = await runClubJaqk24x7FloorHeartbeat(adminSupabase, { forceReset });
@@ -97,6 +131,7 @@ export default async function handler(req, res) {
       ok: true,
       auth: isInternalScheduler ? 'internal-scheduler' : 'demo-session',
       forceReset,
+      ...(trackedSurface ? { trackedSurface, demoSurfacesExplored } : {}),
       floor,
     });
   } catch (err) {
