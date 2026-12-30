@@ -25,9 +25,8 @@ import {
   JAQK_DEMO_PASSWORD,
   JAQK_DEMO_DISPLAY_NAME,
   JAQK_OUTREACH_TOKEN_RE,
-  JAQK_OWNER_ALERT_USER_ID,
   resolveJaqkDemoSurfaceKey,
-  mergeExploredDemoSurfaces,
+  recordJaqkOutreachDemoEngagement,
   ensureClubJaqkDemoAccount,
   runClubJaqk24x7FloorHeartbeat,
 } from '../../../src/lib/commander/clubJaqkDemo24x7';
@@ -82,116 +81,13 @@ export default async function handler(req, res) {
     let prospectPrefill = null;
 
     if (JAQK_OUTREACH_TOKEN_RE.test(outreachToken)) {
-      try {
-        const { data: row, error: outreachErr } = await adminSupabase
-          .from('growth_auto_outreach_queue')
-          .select(
-            'id, tracking_token, organization_name, city, state, venue_id, vertical, captured_lead_id, demo_launched_at, demo_surfaces_explored, metadata',
-          )
-          .eq('tracking_token', outreachToken)
-          .maybeSingle();
-
-        if (outreachErr) {
-          console.warn('[demo/jaqk-launch] outreach lookup warning:', outreachErr.message || outreachErr);
-        } else if (row) {
-          const nowIso = new Date().toISOString();
-          const isFirstLaunch = !row.demo_launched_at;
-          const initialSurfaceKey = resolveJaqkDemoSurfaceKey(rawSurface, 'dashboard');
-          const nextSurfaces = mergeExploredDemoSurfaces(row.demo_surfaces_explored, initialSurfaceKey, 12);
-
-          const { error: updateOutreachErr } = await adminSupabase
-            .from('growth_auto_outreach_queue')
-            .update({
-              demo_launched_at: row.demo_launched_at || nowIso,
-              demo_surfaces_explored: nextSurfaces,
-              updated_at: nowIso,
-            })
-            .eq('id', row.id);
-
-          if (updateOutreachErr) {
-            console.warn('[demo/jaqk-launch] outreach telemetry update warning:', updateOutreachErr.message || updateOutreachErr);
-          }
-
-          if (row.captured_lead_id) {
-            const { data: leadRow, error: leadReadErr } = await adminSupabase
-              .from('growth_captured_leads')
-              .select('id, triage_status, tool_config')
-              .eq('id', row.captured_lead_id)
-              .maybeSingle();
-
-            if (leadReadErr) {
-              console.warn('[demo/jaqk-launch] captured lead lookup warning:', leadReadErr.message || leadReadErr);
-            } else if (
-              leadRow
-              && (!leadRow.triage_status || leadRow.triage_status === 'new' || leadRow.triage_status === 'contacted')
-            ) {
-              const prevTc =
-                leadRow.tool_config && typeof leadRow.tool_config === 'object' && !Array.isArray(leadRow.tool_config)
-                  ? leadRow.tool_config
-                  : {};
-              const { error: leadUpdateErr } = await adminSupabase
-                .from('growth_captured_leads')
-                .update({
-                  triage_status: 'vip_starred',
-                  tool_config: {
-                    ...prevTc,
-                    triageStatus: 'vip_starred',
-                    jaqkDemoLaunchedAt: prevTc.jaqkDemoLaunchedAt || nowIso,
-                  },
-                  updated_at: nowIso,
-                })
-                .eq('id', leadRow.id);
-
-              if (leadUpdateErr) {
-                console.warn('[demo/jaqk-launch] captured lead vip_starred update warning:', leadUpdateErr.message || leadUpdateErr);
-              }
-            }
-          }
-
-          if (isFirstLaunch) {
-            const orgTitle = row.organization_name || 'Poker Room Prospect';
-            const locationLabel = [row.city, row.state].filter(Boolean).join(', ');
-            const alertUrl = '/admin/growth-leads?tab=auto_outreach';
-            const { error: notifErr } = await adminSupabase
-              .from('notifications')
-              .insert({
-                user_id: JAQK_OWNER_ALERT_USER_ID,
-                type: 'admin_alert',
-                title: `Club JAQK Live Demo Launched: ${orgTitle}`,
-                message: `${orgTitle}${locationLabel ? ` (${locationLabel})` : ''} opened the 24/7 Club JAQK live sample floor on ${initialSurfaceKey}.`,
-                action_url: alertUrl,
-                link: alertUrl,
-                read: false,
-                is_read: false,
-                data: {
-                  kind: 'jaqk_demo_launched',
-                  url: alertUrl,
-                  outreachId: row.id,
-                  trackingToken: row.tracking_token,
-                  organizationName: row.organization_name || null,
-                  initialSurface: initialSurfaceKey,
-                },
-              });
-
-            if (notifErr) {
-              console.warn('[demo/jaqk-launch] owner notification insert warning:', notifErr.message || notifErr);
-            }
-          }
-
-          const meta = row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata) ? row.metadata : {};
-          prospectPrefill = {
-            outreachToken: row.tracking_token,
-            organizationName: row.organization_name || null,
-            city: row.city || null,
-            state: row.state || null,
-            venueId: row.venue_id || null,
-            venueSlug: meta.venueSlug || null,
-            pokerTables: meta.pokerTables || null,
-            vertical: row.vertical || 'poker_clubs',
-          };
-        }
-      } catch (telemetryErr) {
-        console.warn('[demo/jaqk-launch] outreach telemetry error:', telemetryErr?.message || telemetryErr);
+      const initialSurfaceKey = resolveJaqkDemoSurfaceKey(rawSurface, 'dashboard');
+      const engagement = await recordJaqkOutreachDemoEngagement({
+        outreachToken,
+        surface: initialSurfaceKey,
+      });
+      if (engagement?.prefill) {
+        prospectPrefill = engagement.prefill;
       }
     }
 

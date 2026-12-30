@@ -25,7 +25,7 @@ import {
   isClubJaqkDemoStaff,
   JAQK_OUTREACH_TOKEN_RE,
   resolveJaqkDemoSurfaceKey,
-  mergeExploredDemoSurfaces,
+  recordJaqkOutreachDemoEngagement,
   ensureClubJaqkDemoAccount,
   runClubJaqk24x7FloorHeartbeat,
 } from '../../../src/lib/commander/clubJaqkDemo24x7';
@@ -105,33 +105,12 @@ export default async function handler(req, res) {
       const surfaceKey = resolveJaqkDemoSurfaceKey(rawTrackSurface, null);
       if (surfaceKey) {
         trackedSurface = surfaceKey;
-        try {
-          const { data: outreachRow, error: outreachReadErr } = await adminSupabase
-            .from('growth_auto_outreach_queue')
-            .select('id, demo_launched_at, demo_surfaces_explored')
-            .eq('tracking_token', outreachToken)
-            .maybeSingle();
-
-          if (outreachReadErr) {
-            console.warn('[demo/jaqk-heartbeat] outreach surface lookup warning:', outreachReadErr.message || outreachReadErr);
-          } else if (outreachRow) {
-            const nowIso = new Date().toISOString();
-            const merged = mergeExploredDemoSurfaces(outreachRow.demo_surfaces_explored, surfaceKey, 12);
-            demoSurfacesExplored = merged;
-            const { error: outreachUpdErr } = await adminSupabase
-              .from('growth_auto_outreach_queue')
-              .update({
-                demo_launched_at: outreachRow.demo_launched_at || nowIso,
-                demo_surfaces_explored: merged,
-                updated_at: nowIso,
-              })
-              .eq('id', outreachRow.id);
-            if (outreachUpdErr) {
-              console.warn('[demo/jaqk-heartbeat] outreach surface update warning:', outreachUpdErr.message || outreachUpdErr);
-            }
-          }
-        } catch (surfaceErr) {
-          console.warn('[demo/jaqk-heartbeat] surface tracking error:', surfaceErr?.message || surfaceErr);
+        const engagement = await recordJaqkOutreachDemoEngagement({
+          outreachToken,
+          surface: surfaceKey,
+        });
+        if (Array.isArray(engagement?.surfacesExplored)) {
+          demoSurfacesExplored = engagement.surfacesExplored;
         }
       }
     }

@@ -27,6 +27,7 @@ export const PROSPECT_CONTEXT_SESSION_KEY = 'jaqk_prospect_context';
 export const JAQK_OUTREACH_COOKIE_NAME = 'sp_jaqk_outreach';
 export const JAQK_OUTREACH_TOKEN_RE = /^ao_[0-9a-f]{24,40}$/i;
 export const JAQK_OWNER_ALERT_USER_ID = '47965354-0e56-43ef-931c-ddaab82af765';
+export const DEFAULT_WORLD_HUB_ORIGIN = 'https://smarter.poker';
 
 const ALLOWED_DEMO_SURFACE_KEYS = new Set([
   'dashboard',
@@ -128,6 +129,98 @@ export function mergeExploredDemoSurfaces(existingList, nextSurfaceKey, maxItems
   }
 
   return merged;
+}
+
+/**
+ * Reports Club JAQK demo launch & surface switches to World Hub's canonical
+ * `POST /api/growth/capture` (`action: 'record_demo_engagement'`) endpoint so
+ * Commander never reaches across service boundaries into World Hub's
+ * `growth_*` schema tables, while returning strictly PII-redacted room prefill.
+ */
+export async function recordJaqkOutreachDemoEngagement({
+  outreachToken,
+  surface,
+  hubOrigin = process.env.WORLD_HUB_ORIGIN || process.env.NEXT_PUBLIC_WORLD_HUB_ORIGIN || DEFAULT_WORLD_HUB_ORIGIN,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 2500,
+} = {}) {
+  const token = typeof outreachToken === 'string' ? outreachToken.trim() : '';
+  if (!JAQK_OUTREACH_TOKEN_RE.test(token) || typeof fetchImpl !== 'function') {
+    return null;
+  }
+
+  const surfaceKey = resolveJaqkDemoSurfaceKey(surface, null);
+  const cleanOrigin = String(hubOrigin || DEFAULT_WORLD_HUB_ORIGIN).replace(/\/+$/, '');
+  const endpoint = `${cleanOrigin}/api/growth/capture`;
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer =
+    controller && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        action: 'record_demo_engagement',
+        outreachToken: token,
+        ...(surfaceKey ? { surface: surfaceKey } : {}),
+      }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+
+    if (!response || !response.ok) {
+      return null;
+    }
+
+    const payload = await response.json().catch(() => null);
+    if (!payload || payload.ok !== true) {
+      return null;
+    }
+
+    const rawPrefill =
+      payload.prefill && typeof payload.prefill === 'object' && !Array.isArray(payload.prefill)
+        ? payload.prefill
+        : null;
+    const prefill = rawPrefill
+      ? {
+          outreachToken:
+            typeof rawPrefill.outreachToken === 'string' && rawPrefill.outreachToken.trim()
+              ? rawPrefill.outreachToken.trim()
+              : token,
+          organizationName: rawPrefill.organizationName || null,
+          city: rawPrefill.city || null,
+          state: rawPrefill.state || null,
+          venueId: rawPrefill.venueId || null,
+          venueSlug: rawPrefill.venueSlug || null,
+          pokerTables: rawPrefill.pokerTables || null,
+          vertical: rawPrefill.vertical || 'poker_clubs',
+        }
+      : null;
+
+    const surfacesExplored = Array.isArray(payload.surfacesExplored)
+      ? mergeExploredDemoSurfaces(payload.surfacesExplored, null, 12)
+      : surfaceKey
+        ? [surfaceKey]
+        : [];
+
+    return {
+      ok: true,
+      isFirstDemoLaunch: Boolean(payload.isFirstDemoLaunch),
+      surfacesExplored,
+      prefill,
+    };
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] outreach engagement bridge warning:', err?.message || err);
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 const SYNTHETIC_PERSON_NAME_RE = /^(?:test|sample|dummy|fake|qa|e2e|demo|placeholder)\b|\b(?:test\s*(?:player|agent|user|account|member|aspen|birch|cedar|elm|maple|willow)|sample\s+manager|pat\s+cashier|ray\s+security|alex\s+dual\s+rate|expired\s+caller)\b/i;

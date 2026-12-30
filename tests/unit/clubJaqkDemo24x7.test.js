@@ -36,13 +36,13 @@ import {
   DEMO_TWO_FACTOR_DECLINED_KEY,
   PROSPECT_CONTEXT_SESSION_KEY,
   JAQK_OUTREACH_COOKIE_NAME,
-  JAQK_OWNER_ALERT_USER_ID,
   isClubJaqkDemoEmail,
   isClubJaqkDemoStaff,
   isClubJaqkDemoPhone,
   isSyntheticCommanderPersonName,
   resolveJaqkDemoSurfaceKey,
   mergeExploredDemoSurfaces,
+  recordJaqkOutreachDemoEngagement,
   purgeSyntheticClubJaqkRecords,
   ensureClubJaqkDemoAccount,
   runClubJaqk24x7FloorHeartbeat,
@@ -203,9 +203,6 @@ beforeEach(() => {
     commander_tournaments: [],
     commander_admin_pins: [],
     commander_venue_settings: [{ venue_id: JAQK_VENUE_ID, room_open: true }],
-    growth_auto_outreach_queue: [],
-    growth_captured_leads: [],
-    notifications: [],
     profiles: [],
   });
   installPinLimiter(db);
@@ -753,38 +750,63 @@ describe('6. Phase 13 Outreach Attribution, Tab Isolation & In-Place Multi-Visit
     expect(readTabProspectContext()).toMatchObject({ outreachToken: tokenB });
   });
 
-  it('tracks first demo launch, promotes captured lead to vip_starred, alerts owner once, redacts PII, and appends explored surfaces (#5b)', async () => {
+  it('bridges demo launch & surface switches to World Hub record_demo_engagement with PII scrubbing & fault isolation (#5b)', async () => {
     const token = 'ao_abcdef0123456789abcdef012345';
-    harness.db.tables.growth_captured_leads.push({
-      id: 'cap-lead-101',
-      triage_status: 'new',
-      tool_config: { existingFlag: true },
-    });
-    harness.db.tables.growth_auto_outreach_queue.push({
-      id: 'outreach-row-101',
-      tracking_token: token,
-      prospect_email: 'private.owner@austincardroom.com',
-      prospect_phone: '+15125550177',
-      organization_name: 'Austin Social Card Club',
-      city: 'Austin',
-      state: 'TX',
-      venue_id: 2290,
-      vertical: 'poker_clubs',
-      captured_lead_id: 'cap-lead-101',
-      demo_launched_at: null,
-      demo_surfaces_explored: null,
-      metadata: {
-        venueSlug: 'austin-social-card-club',
-        pokerTables: 24,
-      },
-    });
+    let storedLaunchedAt = null;
+    let storedSurfaces = [];
+    const hubRequests = [];
 
-    // 1. First launch on Waitlist Desk
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        const body = JSON.parse(String(init.body || '{}'));
+        hubRequests.push({ url: String(url), method: init.method, body });
+        const isFirstDemoLaunch = !storedLaunchedAt;
+        if (!storedLaunchedAt) {
+          storedLaunchedAt = '2026-12-30T22:35:00.000Z';
+        }
+        storedSurfaces = mergeExploredDemoSurfaces(storedSurfaces, body.surface, 12);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            isFirstDemoLaunch,
+            surfacesExplored: storedSurfaces,
+            prefill: {
+              outreachToken: token,
+              organizationName: 'Austin Social Card Club',
+              city: 'Austin',
+              state: 'TX',
+              venueId: 2290,
+              venueSlug: 'austin-social-card-club',
+              pokerTables: 24,
+              vertical: 'poker_clubs',
+              // Simulate extra sensitive keys to prove Commander strips any unexpected PII
+              prospectEmail: 'private.owner@austincardroom.com',
+              prospectPhone: '+15125550177',
+            },
+          }),
+        };
+      }),
+    );
+
+    // 1. First launch on Waitlist Desk bridges to World Hub and returns sanitized room prefill
     const firstLaunch = await call(routes.jaqkLaunch, {
       method: 'POST',
       body: { surface: '/commander/waitlist/desk', outreachToken: token },
     });
     expect(firstLaunch.statusCode).toBe(200);
+    expect(hubRequests).toHaveLength(1);
+    expect(hubRequests[0]).toMatchObject({
+      url: 'https://smarter.poker/api/growth/capture',
+      method: 'POST',
+      body: {
+        action: 'record_demo_engagement',
+        outreachToken: token,
+        surface: 'waitlist',
+      },
+    });
     expect(firstLaunch.body.prospectPrefill).toEqual({
       outreachToken: token,
       organizationName: 'Austin Social Card Club',
@@ -799,38 +821,13 @@ describe('6. Phase 13 Outreach Attribution, Tab Isolation & In-Place Multi-Visit
     expect(rawJson).not.toContain('private.owner@austincardroom.com');
     expect(rawJson).not.toContain('+15125550177');
 
-    const qRowAfter1 = harness.db.tables.growth_auto_outreach_queue[0];
-    expect(typeof qRowAfter1.demo_launched_at).toBe('string');
-    const firstLaunchedAt = qRowAfter1.demo_launched_at;
-    expect(qRowAfter1.demo_surfaces_explored).toEqual(['waitlist']);
-
-    const capLeadAfter1 = harness.db.tables.growth_captured_leads[0];
-    expect(capLeadAfter1.triage_status).toBe('vip_starred');
-    expect(capLeadAfter1.tool_config).toMatchObject({
-      existingFlag: true,
-      triageStatus: 'vip_starred',
-    });
-
-    expect(harness.db.tables.notifications).toHaveLength(1);
-    expect(harness.db.tables.notifications[0]).toMatchObject({
-      user_id: JAQK_OWNER_ALERT_USER_ID,
-      type: 'admin_alert',
-      title: 'Club JAQK Live Demo Launched: Austin Social Card Club',
-      action_url: '/admin/growth-leads?tab=auto_outreach',
-    });
-
-    // 2. Second launch by same prospect on Cashier appends surface without re-alerting owner or overwriting demo_launched_at
+    // 2. Second launch by same prospect on Cashier appends surface idempotently
     const secondLaunch = await call(routes.jaqkLaunch, {
       method: 'POST',
       body: { surface: '/commander/cashier', outreachToken: token },
     });
     expect(secondLaunch.statusCode).toBe(200);
-    expect(harness.db.tables.growth_auto_outreach_queue[0].demo_launched_at).toBe(firstLaunchedAt);
-    expect(harness.db.tables.growth_auto_outreach_queue[0].demo_surfaces_explored).toEqual([
-      'waitlist',
-      'cashier',
-    ]);
-    expect(harness.db.tables.notifications).toHaveLength(1);
+    expect(storedSurfaces).toEqual(['waitlist', 'cashier']);
 
     // 3. Lightweight surface tracking via jaqk-heartbeat appends unique surfaces (capped at 12)
     const trackRes1 = await call(routes.jaqkHeartbeat, {
@@ -852,6 +849,16 @@ describe('6. Phase 13 Outreach Attribution, Tab Isolation & In-Place Multi-Visit
       body: { trackSurface: 'waitlist', outreachToken: token },
     });
     expect(trackDup.body.demoSurfacesExplored).toEqual(['waitlist', 'cashier', 'tournaments']);
+
+    // 4. Fault isolation: if World Hub fetch rejects, jaqk-launch still succeeds with 200 OK
+    const failingEngagement = await recordJaqkOutreachDemoEngagement({
+      outreachToken: token,
+      surface: 'kiosk',
+      fetchImpl: async () => {
+        throw new Error('Upstream Hub Timeout');
+      },
+    });
+    expect(failingEngagement).toBeNull();
 
     // Max-12 cap helper verification
     expect(resolveJaqkDemoSurfaceKey('/commander/displays/waitlist')).toBe('tv');
