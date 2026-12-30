@@ -23,13 +23,7 @@ import { sameOperatorVenueIds } from './crossVenueVouchers';
 import {
   computeStreaksByPlayer,
   decorateRowWithDivisionAndBadges,
-  getCachedLeagueBoard,
-  setCachedLeagueBoard,
 } from './leaguePhase6';
-import {
-  readDbBoardSnapshot,
-  writeDbBoardSnapshot,
-} from './leaguePhase7';
 
 export const LEAGUE_BOARD_SELECT = 'id, name, description, season, status, venue_id, venues, prize_pool, scoring_system, season_start, season_end, start_date, end_date, created_at';
 
@@ -279,7 +273,7 @@ export async function readHallOfFame(supabase, venueIds) {
   const { data, error } = await supabase
     .from('commander_league_audit_log')
     .select('id, league_id, venue_id, payload, created_at')
-    .eq('action', 'season_archived')
+    .eq('action', 'season_archived').neq('commander_unlisted', true)
     .in('venue_id', ids)
     .order('created_at', { ascending: false })
     .limit(200);
@@ -312,25 +306,9 @@ export function titleCounts(hallOfFame) {
  * Read and assemble the full board for one league.
  * Options: sync (bring finished events in first), forceRecompute.
  */
-export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, forceRecompute = false, limit = 500, now = new Date(), includeIntegrity = true, useCache = false } = {}) {
-  const cacheKey = typeof leagueOrId === 'object' ? leagueOrId?.id : leagueOrId;
-  if (useCache && !sync && !forceRecompute && !includeIntegrity && cacheKey) {
-    const cached = getCachedLeagueBoard(cacheKey);
-    if (cached) {
-      return {
-        ...cached,
-        standings: (cached.standings || []).slice(0, Math.max(1, Math.min(Number(limit) || 500, 5000))),
-      };
-    }
-    const dbSnap = await readDbBoardSnapshot(supabase, cacheKey);
-    if (dbSnap?.board) {
-      setCachedLeagueBoard(cacheKey, dbSnap.board);
-      return {
-        ...dbSnap.board,
-        standings: (dbSnap.board.standings || []).slice(0, Math.max(1, Math.min(Number(limit) || 500, 5000))),
-      };
-    }
-  }
+export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, forceRecompute = false, limit = 500, now = new Date(), includeIntegrity = true, forSettlement = false } = {}) {
+  // Account deletions and venue erasure do not change a league revision.
+  // Recheck eligibility before computing ranks, awards or field sizes.
   let league = leagueOrId;
   if (!league || typeof league !== 'object') {
     const { data, error } = await supabase.from('commander_leagues').select(LEAGUE_BOARD_SELECT).eq('id', leagueOrId).maybeSingle();
@@ -350,30 +328,37 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
     }
   }
 
-  const [{ rows: standings }, { rows: eventRows }, { rows: memberships }] = await Promise.all([
+  const [{ rows: allStandings }, { rows: allEventRows }, { rows: allMemberships }] = await Promise.all([
     readAllPages(
       () => supabase
         .from('commander_league_standings')
-        .select('id, player_id, player_key, player_name, member_id, points, events_played, cashes, wins, earnings, knockouts, final_tables, previous_rank, best_finish, team_name, updated_at')
+        .select('id, player_id, player_key, player_name, member_id, points, events_played, cashes, wins, earnings, knockouts, final_tables, previous_rank, best_finish, team_name, updated_at, commander_unlisted')
         .eq('league_id', league.id),
       { maxRows: 50000 }
     ),
     readAllPages(
       () => supabase
         .from('commander_league_event_results')
-        .select('id, tournament_id, player_key, player_name, finish_position, points, knockouts, event_date, multiplier, withheld_amount')
+        .select('id, tournament_id, player_key, player_name, finish_position, points, knockouts, event_date, multiplier, withheld_amount, commander_unlisted')
         .eq('league_id', league.id),
       { maxRows: 100000 }
     ),
     readAllPages(
       () => supabase
         .from('commander_league_memberships')
-        .select('id, player_key, player_id, player_name, team_name, enrolled, dues_paid, dues_amount, dues_paid_at')
+        .select('id, player_key, player_id, player_name, team_name, enrolled, dues_paid, dues_amount, dues_paid_at, commander_unlisted')
         .eq('league_id', league.id),
       { maxRows: 50000 }
     ),
   ]);
 
+  // Full-season reads feed both the public board and the cage. Keep paid
+  // dues, withholding, frozen payees and exclusion checks on the complete
+  // ledger. Filter names and participation before computing display ranks.
+  const visible = row => forSettlement || !row.commander_unlisted;
+  const standings = allStandings.filter(visible);
+  const eventRows = allEventRows.filter(visible);
+  const memberships = allMemberships.filter(visible);
   const tournamentIds = [...new Set(eventRows.map(r => r.tournament_id).filter(Boolean))];
   const fieldByEvent = new Map();
   for (const r of eventRows) fieldByEvent.set(r.tournament_id, (fieldByEvent.get(r.tournament_id) || 0) + 1);
@@ -458,8 +443,8 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
   const titles = titleCounts(hallOfFame);
   for (const s of allRanked) s.titles = titles.get(s.player_key) || 0;
 
-  const withheld = eventRows.reduce((sum, r) => sum + (Number(r.withheld_amount) || 0), 0);
-  const duesCollected = memberships.reduce((sum, m) => sum + (m.dues_paid ? Number(m.dues_amount) || 0 : 0), 0);
+  const withheld = allEventRows.reduce((sum, r) => sum + (Number(r.withheld_amount) || 0), 0);
+  const duesCollected = allMemberships.reduce((sum, m) => sum + (m.dues_paid ? Number(m.dues_amount) || 0 : 0), 0);
   const basePool = Number(league.prize_pool) || 0;
   const accrued = Math.round((withheld + (cfg.funding_source === 'dues' ? duesCollected : 0)) * 100) / 100;
   const pool = cfg.funding_source === 'withholding' || cfg.funding_source === 'dues' ? Math.max(basePool, accrued) : basePool;
@@ -547,12 +532,6 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
     finalization,
     disputes,
   };
-  // A board built without the exclusion check is never stored.
-  if (useCache && !includeIntegrity && league?.id && !exclusionCheckFailed) {
-    const fullSnap = { ...boardResult, standings: allRanked };
-    setCachedLeagueBoard(league.id, fullSnap);
-    writeDbBoardSnapshot(supabase, league.id, league.venue_id ?? null, fullSnap).catch(() => {});
-  }
   return boardResult;
 }
 
@@ -657,7 +636,7 @@ export async function loadRegionalCircuitStandings(supabase, parentLeagueId, { l
   const { rows: standingRows } = await readAllPages(
     () => supabase
       .from('commander_league_standings')
-      .select('id, league_id, player_key, player_id, member_id, player_name, points, events_played, cashes, wins, earnings, knockouts, final_tables, best_finish')
+      .select('id, league_id, player_key, player_id, member_id, player_name, points, events_played, cashes, wins, earnings, knockouts, final_tables, best_finish').neq('commander_unlisted', true)
       .in('league_id', allLeagueIds),
     { maxRows: 50000 }
   );

@@ -95,7 +95,7 @@ async function getLeaderboard(req, res, id, staff) {
         const { rows: rawPoints } = await readAllPages(
             () => getSupabase()
                 .from('commander_tournament_points')
-                .select('*')
+                .select('*').neq('commander_unlisted', true)
                 .eq('leaderboard_id', id),
             { maxRows: 100000 }
         );

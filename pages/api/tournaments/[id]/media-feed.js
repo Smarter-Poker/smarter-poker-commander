@@ -23,6 +23,7 @@ import {
   validateAndSanitizeMediaPostInput,
   filterAndSanitizePublicMediaUpdates,
   rankPublicChipLeaders,
+  resolvePublicEntrantName,
   buildTournamentWinnerShareCard,
 } from '../../../../src/lib/commander/tournamentMediaFeed';
 
@@ -89,7 +90,7 @@ export default async function handler(req, res) {
           .eq('is_published', true)),
         readAllPages(() => sb
           .from('commander_tournament_entries')
-          .select('id, player_id, player_name, table_number, seat_number, current_chips, status, finish_position, payout_amount, metadata, notes, rebuy_count, addon_taken, reentry_of')
+          .select('id, player_id, player_name, table_number, seat_number, current_chips, status, finish_position, payout_amount, metadata, notes, rebuy_count, addon_taken, reentry_of').neq('commander_unlisted', true)
           .eq('tournament_id', tournamentId)),
       ]);
 
@@ -112,6 +113,9 @@ export default async function handler(req, res) {
       const entries = entryRows.filter(countsTowardPrizePool).map((entry) => ({
         ...entry, player_name: recapName(entry),
       }));
+      // Archived chip-count posts have no account key. Match against eligible
+      // names in this tournament before reducing a display name to its initials.
+      const listedNames = new Set(entryRows.flatMap(e => [e.player_name, resolvePublicEntrantName(e)]));
       const chipLeaders = rankPublicChipLeaders(entries, { limit: 25 });
       const recap = tournament.status === 'completed' ? tournamentRecap(tournament, entries) : null;
       const winnerEntry = recap?.champion && entries.find((e) => Number(e.finish_position) === 1);
@@ -137,7 +141,7 @@ export default async function handler(req, res) {
           recap,
           updates: updates.map((row) => ({
             ...row,
-            chip_counts: row.chip_counts.map((stack) => ({ ...stack, player_name: publicAlias(stack.player_name) })),
+            chip_counts: row.chip_counts.filter(stack => listedNames.has(stack.player_name)).map((stack) => ({ ...stack, player_name: publicAlias(stack.player_name) })),
             share_card_meta: {
               photo_url: publicTournamentPhotoUrl(row.share_card_meta.photo_url, tournament),
               report: publicReport(row.share_card_meta.report),

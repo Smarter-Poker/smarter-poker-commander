@@ -140,7 +140,7 @@ async function listHighHands(req, res, staff) {
 
     let query = getSupabase()
       .from('commander_high_hands')
-      .select('*', { count: 'exact' })
+      .select('*', { count: 'exact' }).neq('commander_unlisted', true)
       .eq('venue_id', resolvedVenueId)
       .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);
@@ -181,7 +181,7 @@ async function listHighHands(req, res, staff) {
 
     let verifiedQuery = getSupabase()
       .from('commander_high_hands')
-      .select('*')
+      .select('*').neq('commander_unlisted', true)
       .eq('venue_id', resolvedVenueId)
       .gte('created_at', intervalStart)
       .not('verified_at', 'is', null);

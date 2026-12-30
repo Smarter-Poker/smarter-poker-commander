@@ -282,7 +282,7 @@ export default async function handler(req, res) {
           .limit(120),
         supabase
           .from('commander_high_hands')
-          .select('id, player_name, hand_rank, notes, prize_amount, table_number, created_at, status, verified_at')
+          .select('id, player_name, hand_rank, notes, prize_amount, table_number, created_at, status, verified_at').neq('commander_unlisted', true)
           .eq('venue_id', venueId)
           .not('verified_at', 'is', null)
           .gte('created_at', businessDayStartISO(new Date(), venueTz, rolloverHour))

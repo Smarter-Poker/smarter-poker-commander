@@ -129,7 +129,7 @@ async function listMembers(req, res, groupId) {
 
     let query = getSupabase()
       .from('commander_home_members')
-      .select(MEMBER_SELECT)
+      .select(MEMBER_SELECT).neq('commander_unlisted', true)
       .eq('group_id', groupId)
       .order('joined_at', { ascending: false })
           .limit(100);

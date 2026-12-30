@@ -419,7 +419,7 @@ export default async function handler(req, res) {
       safePagedRows(() =>
         supabase
           .from('commander_freeroll_qualifications')
-          .select('id, freeroll_id, player_id, player_name, hours_logged, points_earned, is_qualified, is_alternate, session_breakdown')
+          .select('id, freeroll_id, player_id, player_name, hours_logged, points_earned, is_qualified, is_alternate, session_breakdown').neq('commander_unlisted', true)
           .eq('freeroll_id', activeFreeroll.id),
       ),
     ]);

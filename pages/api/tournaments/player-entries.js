@@ -182,7 +182,7 @@ export default async function handler(req, res) {
     if (memberId && UUID_RE.test(memberId)) {
       const { data: member, error: memberErr } = await getSupabase()
         .from('commander_members')
-        .select('id, venue_id, user_id')
+        .select('id, venue_id, user_id').neq('commander_unlisted', true)
         .eq('id', memberId)
         .maybeSingle();
       if (memberErr) {
@@ -199,7 +199,7 @@ export default async function handler(req, res) {
     const entryReads = await Promise.all(chunksOf(tournamentIds).flatMap((ids) => {
       const entryRead = () => getSupabase()
         .from('commander_tournament_entries')
-        .select(ENTRY_COLUMNS)
+        .select(ENTRY_COLUMNS).neq('commander_unlisted', true)
         .in('tournament_id', ids);
       return [
         playerIds.size > 0

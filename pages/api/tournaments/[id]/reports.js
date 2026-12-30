@@ -111,7 +111,7 @@ async function registrationReport(req, res, tournamentId, staff) {
         // this report keeps working on a deploy that lands before it, in which
         // case the numbers come out of metadata instead.
         const BASE_ENTRY_COLUMNS = `
-        id, player_id, player_name, status, table_number, seat_number,
+        commander_unlisted, id, player_id, player_name, status, table_number, seat_number,
         registration_method, payment_method, cashier_staff_id,
         rebuy_count, rebuy_fees, addon_taken, payout_amount, payout_status, paid_at, finish_position,
         registered_at, eliminated_at, current_chips,
@@ -214,6 +214,9 @@ async function registrationReport(req, res, tournamentId, staff) {
                 .filter(r => r.knockouts > 0 || r.bounty_winnings > 0)
                 .sort((a, b) => b.bounty_winnings - a.bounty_winnings || b.knockouts - a.knockouts)
             : [];
+        // Compute the financial summary on the complete ledger, before display filtering.
+        const listedEntries = (entries || []).filter(e => !e.commander_unlisted);
+        const listedIds = new Set(listedEntries.map(e => e.id));
         const totalBountyWinnings = bountyLeaderboard.reduce((s, r) => s + r.bounty_winnings, 0);
 
         return res.status(200).json({
@@ -221,7 +224,7 @@ async function registrationReport(req, res, tournamentId, staff) {
             data: {
                 tournament_name: tournament?.name,
                 tournament_date: tournament?.scheduled_start,
-                entries: entries || [],
+                entries: listedEntries,
                 summary: {
                     total_entries: totalEntries,
                     total_rebuys: totalRebuys,
@@ -243,7 +246,7 @@ async function registrationReport(req, res, tournamentId, staff) {
                     bounty_pool: bountyPool,
                     total_bounty_winnings: totalBountyWinnings
                 },
-                bounty_leaderboard: bountyLeaderboard
+                bounty_leaderboard: bountyLeaderboard.filter(e => listedIds.has(e.entry_id))
             }
         });
     } catch (error) {

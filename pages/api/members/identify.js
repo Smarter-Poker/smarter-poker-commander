@@ -35,7 +35,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Scan A Complete ID Or Search The Directory' });
     }
     db ??= createClient();
-    const candidates = () => db.from('commander_members').select(COLUMNS).eq('venue_id', venue).limit(LIMIT + 1);
+    const candidates = () => db.from('commander_members').select(COLUMNS).neq('commander_unlisted', true).eq('venue_id', venue).limit(LIMIT + 1);
     const publicRow = row => Object.fromEntries(PUBLIC_FIELDS.split(',').map(field => [field, row[field]]));
     // The records that could be this person, for staff to choose from. Same
     // public fields as a match: never the ID number or date of birth.

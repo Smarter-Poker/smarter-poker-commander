@@ -565,7 +565,7 @@ export default async function handler(req, res) {
           .limit(10),
         supabase
           .from('commander_high_hands')
-          .select('id, hand_rank, notes, cards, prize_amount, table_number, created_at, verified_at')
+          .select('id, hand_rank, notes, cards, prize_amount, table_number, created_at, verified_at').neq('commander_unlisted', true)
           .eq('venue_id', venueId)
           .not('verified_at', 'is', null)
           .gte('created_at', lookbackIso)

@@ -1104,6 +1104,7 @@ describe('P1-8, P2-1, P2-4 — wallet-pass RBAC/RG/erasure, profiles-search cros
 
     const cashierHeaders = await staffHeader(CASHIER);
 
+    harness.db.tables.hub_listed_profiles = harness.db.tables.profiles.slice();
     const crossRes = await call(profilesSearchHandler, {
       method: 'GET',
       headers: cashierHeaders,

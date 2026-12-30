@@ -57,7 +57,7 @@ export default async function handler(req, res) {
     if (board.summary?.exclusion_check_failed) {
       return res.status(503).json({ success: false, error: { code: 'RG_CHECK_UNAVAILABLE', message: 'Standings Temporarily Unavailable' } });
     }
-    res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=120');
+    res.setHeader('Cache-Control', 'private, no-store');
     const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 25));
     const standingsOut = board.standings.slice(0, limit).map(s => ({
       rank: s.rank,

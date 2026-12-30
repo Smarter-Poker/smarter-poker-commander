@@ -75,6 +75,7 @@ beforeEach(() => {
     commander_games: [],
     commander_seats: [],
   });
+  db.tables.hub_listed_profiles = db.tables.profiles.slice();
   installPinLimiter(db);
   db.rpcHandlers.fn_sms_number_is_suppressed = () => ({ data: false, error: null });
 });
@@ -193,6 +194,20 @@ describe('GET /api/members/profiles-search and /api/members/search', () => {
     });
     expect(byIdRes.statusCode).toBe(200);
     expect(byIdRes.body.data.profiles[0].linked_member).toBeNull();
+  });
+
+  it('keeps retired accounts out of direct UUID, text and local searches', async () => {
+    const tables = harness.db.tables;
+    tables.commander_members[0].commander_unlisted = true;
+    tables.hub_listed_profiles = tables.hub_listed_profiles.filter(p => p.id !== HORSE_2);
+    for (const q of [HORSE_1, 'lucky', HORSE_2, 'river']) {
+      const res = await call(profilesSearch, { method: 'GET', query: { q }, headers: await staffHeader(MANAGER) });
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data.profiles).toEqual([]);
+    }
+    const local = await call(memberSearch, { method: 'GET', query: { q: 'Alice', venue_id: '12' }, headers: await staffHeader(MANAGER) });
+    expect(local.statusCode).toBe(200);
+    expect(local.body.data).toEqual([]);
   });
 
   it('refuses dealer role on profiles-search', async () => {

@@ -441,7 +441,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         ? readAllPages(
             () => getSupabase()
               .from('commander_tournament_entries')
-              .select('id, player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, finish_position, payout_amount, payout_status, paid_at, created_at, eliminated_at')
+              .select('commander_unlisted, id, player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, finish_position, payout_amount, payout_status, paid_at, created_at, eliminated_at')
               .eq('tournament_id', tournamentId)
               .neq('status', 'cancelled'),
             { maxRows: 50000 }
@@ -587,11 +587,12 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     if (wantsEntries) {
       if (entriesRes?.error) throw entriesRes.error;
       const entries = entriesRes.data || [];
-      loadedEntries = entries;
+      // Keep actual entry and payout totals while omitting retired names from telemetry.
+      loadedEntries = entries.map(e => e.commander_unlisted ? { ...e, player_name: null } : e);
 
       if (include.includes('chips')) {
         publicChips = buildPublicChipsPayload({
-          entries,
+          entries: entries.filter(e => !e.commander_unlisted),
           tournament,
           fullNames: Boolean(fullNamesResolved),
         });

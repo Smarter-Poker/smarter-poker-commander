@@ -425,6 +425,20 @@ describe('Item #7 - Live Tournament Media Blog, PII Redaction, 15m RFID Embargo 
     expect((await read()).statusCode).toBe(404);
   });
 
+  it('stops showing an archived stack when its entry leaves the listed roster', async () => {
+    const entry = harness.db.tables.commander_tournament_entries[0];
+    entry.player_name = 'Retired Guest';
+    entry.commander_unlisted = true;
+    harness.db.tables.commander_tournament_media_updates.push({
+      id: 'archive', tournament_id: TEST_TOURNEY_ID, venue_id: VENUE_A, is_published: true,
+      chip_counts: [{ player_name: 'Retired Guest', chips: 900000 }],
+    });
+    const res = await call(mediaFeedHandler, { method: 'GET', query: { id: TEST_TOURNEY_ID } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.updates[0].chip_counts).toEqual([]);
+    expect(JSON.stringify(res.body.data)).not.toContain('Retired');
+  });
+
   it('returns recorded prizes, rebuy totals and only event-owned photos to QR readers', async () => {
     const event = harness.db.tables.commander_tournaments[0];
     event.status = 'completed';

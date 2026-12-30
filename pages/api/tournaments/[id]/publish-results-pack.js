@@ -102,7 +102,7 @@ export default async function handler(req, res) {
     const [entriesRes, taxRes] = await Promise.all([
       supabase
         .from('commander_tournament_entries')
-        .select('id, player_id, player_name, finish_position, payout_position, payout_amount, payout_status, paid_at, total_invested, status, bounty_winnings')
+        .select('id, player_id, player_name, finish_position, payout_position, payout_amount, payout_status, paid_at, total_invested, status, bounty_winnings, commander_unlisted')
         .eq('tournament_id', tournamentId),
       supabase
         .from('commander_tax_events')
@@ -198,35 +198,39 @@ export default async function handler(req, res) {
         });
       }
 
-      hendonMobRows.push({
-        place,
-        player_name: displayName,
-        payout_usd: payoutUsd,
-        currency: 'USD',
-        event_name: tournament.name,
-        event_date: eventDate,
-        buyin_usd: buyinTotal,
-        entries_count: entriesCount,
-      });
+      // Receipt and tax totals retain every payment. Results omit retired
+      // identities and fixtures without changing any finish positions.
+      if (!entry.commander_unlisted) {
+        hendonMobRows.push({
+          place,
+          player_name: displayName,
+          payout_usd: payoutUsd,
+          currency: 'USD',
+          event_name: tournament.name,
+          event_date: eventDate,
+          buyin_usd: buyinTotal,
+          entries_count: entriesCount,
+        });
 
-      gpiRows.push({
-        rank: place,
-        player_name: displayName,
-        prize_usd: payoutUsd,
-        currency: 'USD',
-        event_name: tournament.name,
-        event_date: eventDate,
-        variant: tournament.variant || 'NLH',
-        buyin_usd: buyinTotal,
-        total_entries: entriesCount,
-      });
+        gpiRows.push({
+          rank: place,
+          player_name: displayName,
+          prize_usd: payoutUsd,
+          currency: 'USD',
+          event_name: tournament.name,
+          event_date: eventDate,
+          variant: tournament.variant || 'NLH',
+          buyin_usd: buyinTotal,
+          total_entries: entriesCount,
+        });
 
-      // Public Club Recap: STRICTLY ZERO PII (display name + place + payout only)
-      publicFinishers.push({
-        place,
-        display_name: displayName,
-        payout_usd: payoutUsd,
-      });
+        // Public Club Recap: STRICTLY ZERO PII (display name + place + payout only)
+        publicFinishers.push({
+          place,
+          display_name: displayName,
+          payout_usd: payoutUsd,
+        });
+      }
 
       const taxRow = taxByEntryId.get(String(entry.id)) || null;
       if (netWinUsd >= W2G_NET_THRESHOLD_USD || taxRow) {

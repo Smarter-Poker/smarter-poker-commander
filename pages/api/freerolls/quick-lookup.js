@@ -74,7 +74,7 @@ export default async function handler(req, res) {
         .limit(20),
       supabase
         .from('commander_members')
-        .select('id, user_id, first_name, last_name, member_number')
+        .select('id, user_id, first_name, last_name, member_number').neq('commander_unlisted', true)
         .eq('venue_id', venueId)
         .or(`member_number.ilike.%${rawQuery}%,first_name.ilike.%${rawQuery}%,last_name.ilike.%${rawQuery}%`)
         .limit(25),
@@ -102,7 +102,7 @@ export default async function handler(req, res) {
     const qualQueries = [
       supabase
         .from('commander_freeroll_qualifications')
-        .select('id, freeroll_id, player_id, player_name, hours_logged, points_earned, is_qualified, is_alternate, rsvp_status, seat_draw_table, seat_draw_seat, streak_weeks')
+        .select('id, freeroll_id, player_id, player_name, hours_logged, points_earned, is_qualified, is_alternate, rsvp_status, seat_draw_table, seat_draw_seat, streak_weeks').neq('commander_unlisted', true)
         .in('freeroll_id', freerollIds)
         .ilike('player_name', `%${rawQuery}%`)
         .limit(100),
@@ -112,7 +112,7 @@ export default async function handler(req, res) {
       qualQueries.push(
         supabase
           .from('commander_freeroll_qualifications')
-          .select('id, freeroll_id, player_id, player_name, hours_logged, points_earned, is_qualified, is_alternate, rsvp_status, seat_draw_table, seat_draw_seat, streak_weeks')
+          .select('id, freeroll_id, player_id, player_name, hours_logged, points_earned, is_qualified, is_alternate, rsvp_status, seat_draw_table, seat_draw_seat, streak_weeks').neq('commander_unlisted', true)
           .in('freeroll_id', freerollIds)
           .in('player_id', memberPlayerIds)
           .limit(100)

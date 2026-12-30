@@ -16,32 +16,11 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parsePublicTables } from '../generate-commander-schema-manifest.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..', '..');
 const MANIFEST_PATH = join(ROOT, 'scripts', 'ci', 'commander-schema-manifest.json');
-
-function parsePublicTables(schemaTs) {
-  const lines = schemaTs.split('\n');
-  let inTables = false;
-  let currentTable = null;
-  let inRow = false;
-  const tables = {};
-  for (const line of lines) {
-    if (/^\s{4}Tables:\s*\{/.test(line)) { inTables = true; continue; }
-    if (inTables && /^\s{4}\}/.test(line)) break;
-    if (!inTables) continue;
-    const tblMatch = line.match(/^\s{6}([a-zA-Z0-9_]+):\s*\{/);
-    if (tblMatch) { currentTable = tblMatch[1]; tables[currentTable] = {}; inRow = false; continue; }
-    if (currentTable && /^\s{8}Row:\s*\{/.test(line)) { inRow = true; continue; }
-    if (inRow && /^\s{8}\}/.test(line)) { inRow = false; continue; }
-    if (inRow && currentTable) {
-      const colMatch = line.match(/^\s{10}([a-zA-Z0-9_]+):\s*(.+)$/);
-      if (colMatch) tables[currentTable][colMatch[1]] = colMatch[2].trim();
-    }
-  }
-  return tables;
-}
 
 export function checkFreshness({ manifest, liveSchemaTs = null, migrationsDir = null }) {
   const issues = [];

@@ -173,7 +173,7 @@ async function listEntries(req, res, tournamentId) {
           .select(`
             *,
             profiles (id, display_name, avatar_url)
-          `)
+          `).neq('commander_unlisted', true)
           .eq('tournament_id', tournamentId);
         // 2026-08-20 fix: callers pass ?status=all to mean "no status filter"
         if (status && status !== 'all') {
@@ -220,7 +220,7 @@ async function listEntries(req, res, tournamentId) {
       if (user) {
         const { data: myEntry, error: myEntryErr } = await getSupabase()
           .from('commander_tournament_entries')
-          .select('*')
+          .select('*').neq('commander_unlisted', true)
           .eq('tournament_id', tournamentId)
           .eq('player_id', user.id)
           .neq('status', 'cancelled')

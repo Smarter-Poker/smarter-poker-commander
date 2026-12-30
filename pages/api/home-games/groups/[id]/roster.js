@@ -85,7 +85,7 @@ export default async function handler(req, res) {
                     games_attended,
                     last_attended,
                     is_roster_only
-                `)
+                `).neq('commander_unlisted', true)
                 .eq('group_id', groupId)
                 .limit(1000),
             getSupabase()

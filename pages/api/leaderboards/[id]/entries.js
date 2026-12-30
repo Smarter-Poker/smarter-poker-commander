@@ -181,7 +181,7 @@ async function listEntries(req, res, leaderboardId, staff) {
       .select(`
         *,
         profiles:player_id (id, display_name, avatar_url)
-      `)
+      `).neq('commander_unlisted', true)
       .eq('leaderboard_id', leaderboardId)
       .order('rank', { ascending: true, nullsFirst: false })
       .order('score', { ascending: false })
@@ -221,7 +221,7 @@ async function listEntries(req, res, leaderboardId, staff) {
         const memberName = member ? `${member.first_name || ''} ${member.last_name || ''}`.trim() : null;
         return {
           ...e,
-          rank: e.rank || idx + 1,
+          rank: idx + 1,
           player_name: memberName || profileName || e.player_name || 'Player',
           photo_url: member?.photo_url || e.profiles?.avatar_url || null,
           membership_tier: member?.membership_tier || null,

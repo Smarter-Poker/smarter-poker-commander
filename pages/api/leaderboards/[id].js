@@ -91,7 +91,7 @@ async function getLeaderboard(req, res, id, staff) {
       .select(`
         *,
         profiles:player_id (id, display_name, avatar_url)
-      `)
+      `).neq('commander_unlisted', true)
       .eq('leaderboard_id', id)
       .order('rank', { ascending: true, nullsFirst: false })
       .order('score', { ascending: false })
@@ -102,7 +102,7 @@ async function getLeaderboard(req, res, id, staff) {
       throw entriesErr;
     }
 
-    const list = entries || [];
+    const list = (entries || []).map((entry, index) => ({ ...entry, rank: index + 1 }));
     return res.status(200).json({
       success: true,
       leaderboard,

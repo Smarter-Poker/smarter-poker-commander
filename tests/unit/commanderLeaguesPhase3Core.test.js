@@ -338,6 +338,7 @@ describe('3. RG self-exclusion marketing protection, playoff stage & regional ro
         let returnedStandings = false;
         const q = {
           select: () => q,
+          neq: (col, val) => { expect([col, val]).toEqual(['commander_unlisted', true]); return q; },
           in: (col, ids) => {
             expect(ids).toEqual(['L-parent', 'L-austin']);
             return q;
@@ -381,6 +382,7 @@ describe('4. Post-event recap alerts, RG-safe reminders & venue social feed reca
       from() {
         const q = {
           select: () => q,
+          neq: (col, val) => { expect([col, val]).toEqual(['commander_unlisted', true]); return q; },
           eq: () => q,
           in: () => q,
           order: () => q,
@@ -475,6 +477,7 @@ describe('5. Season, Active & Public-Standings API Phase 3 execution', () => {
         from(table) {
           const q = {
             select: () => q,
+            neq: (col, val) => { expect([col, val]).toEqual(['commander_unlisted', true]); return q; },
             eq: () => q,
             or: () => q,
             in: () => q,
@@ -638,6 +641,7 @@ describe('5. Season, Active & Public-Standings API Phase 3 execution', () => {
             let returned = false;
             const q = {
               select: () => q,
+              neq: (col, val) => { expect([col, val]).toEqual(['commander_unlisted', true]); return q; },
               eq: () => q,
               gt: () => q,
               order: () => q,

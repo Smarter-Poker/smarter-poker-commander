@@ -143,7 +143,7 @@ export default async function handler(req, res) {
           const { rows: entryRows } = await readAllPages(
             () => supabase
               .from('commander_tournament_entries')
-              .select('id, tournament_id, player_id, player_name, status, payout_amount, payout_position, finish_position')
+              .select('id, tournament_id, player_id, player_name, status, payout_amount, payout_position, finish_position').neq('commander_unlisted', true)
               .in('tournament_id', chunk)
               .neq('status', 'cancelled'),
             { maxRows: 100000 }

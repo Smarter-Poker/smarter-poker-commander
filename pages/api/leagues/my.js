@@ -31,7 +31,7 @@ export default async function handler(req, res) {
 
     const { data: standings, error } = await getSupabase()
       .from('commander_league_standings')
-      .select('league_id, player_key, player_name, points, events_played, wins, cashes, earnings, knockouts, final_tables, best_finish, updated_at, commander_leagues!inner(id, name, venue_id, venues, season, status, scoring_system)')
+      .select('league_id, player_key, player_name, points, events_played, wins, cashes, earnings, knockouts, final_tables, best_finish, updated_at, commander_leagues!inner(id, name, venue_id, venues, season, status, scoring_system)').neq('commander_unlisted', true)
       .eq('player_id', _u.id)
       .in('commander_leagues.status', PUBLIC_LEAGUE_STATUSES)
       .order('updated_at', { ascending: false })

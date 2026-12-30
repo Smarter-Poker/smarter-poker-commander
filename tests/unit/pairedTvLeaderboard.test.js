@@ -27,8 +27,11 @@ describe('a paired TV fills its own Leaderboard', () => {
   }));
 
   it('reads hours and the visit boards, with names shortened and nothing personal', async () => {
+    const roster = harness.db.tables.commander_members;
+    roster.unshift({ ...roster[0], id: 'retired', first_name: 'Hidden', total_hours_played: 999, commander_unlisted: true });
     const res = await call(hours, { method: 'GET', query: { venue_id: '42', limit: '500' }, headers: tv() });
     expect(res.statusCode).toBe(200);
+    expect(res.body.data.players).toHaveLength(1);
     expect(res.body.data.players[0]).toMatchObject({ first_name: 'Sophia', last_name: 'Z', total_hours: 31, visit_count: 9 });
     expect(res.body.data).toMatchObject({ roster_total: 1, roster: [{ first_name: 'Sophia', last_name: 'Z', total_visits: 9 }] });
     clean(res.body);

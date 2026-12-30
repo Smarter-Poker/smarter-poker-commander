@@ -146,6 +146,16 @@ describe('Expand-and-contract migration column-safety law', () => {
       '        }',
       '      }',
       '    }',
+      '    Views: {',
+      '      hub_listed_profiles: {',
+      '        Row: {',
+      '          id: string',
+      '        }',
+      '        Insert: {',
+      '          id?: string',
+      '        }',
+      '      }',
+      '    }',
       '    Functions: {',
       '      add_player_to_waitlist: {',
       '        Args: {',
@@ -164,6 +174,7 @@ describe('Expand-and-contract migration column-safety law', () => {
     ].join('\n');
 
     const tables = parsePublicTables(sampleTs);
+    expect(tables.hub_listed_profiles).toEqual({ id: 'string (computed)' });
     expect(tables.poker_venues).toEqual({ id: 'number', name: 'string' });
 
     const funcs = parsePublicFunctions(sampleTs);

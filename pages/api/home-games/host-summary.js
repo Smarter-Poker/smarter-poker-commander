@@ -48,7 +48,7 @@ export default async function handler(req, res) {
     const games = () => db.from('commander_home_games').select(fields).eq('group_id', id)
       .order('scheduled_date').order('start_time').order('id').limit(12);
     const count = async status => {
-      const result = await db.from('commander_home_members').select('id',{count:'exact',head:true}).eq('group_id',id).eq('status',status);
+      const result = await db.from('commander_home_members').select('id',{count:'exact',head:true}).neq('commander_unlisted', true).eq('group_id',id).eq('status',status);
       if (result.error || result.count == null) throw result.error || new Error('Missing Membership Count');
       return result.count;
     };
@@ -59,7 +59,7 @@ export default async function handler(req, res) {
       count('pending'),
       read(games().eq('status','in_progress')),
       read(games().in('status',['scheduled','confirmed']).gte('scheduled_date',today)),
-      db.from('commander_home_members').select('user_id',{count:'exact'}).eq('group_id',id)
+      db.from('commander_home_members').select('user_id',{count:'exact'}).neq('commander_unlisted', true).eq('group_id',id)
         .eq('status','approved'),
     ]);
     if (approvedRes.error || approvedRes.count == null) {

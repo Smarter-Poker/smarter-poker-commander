@@ -46,6 +46,7 @@ export const COMPUTED = ' (computed)';
 export function parsePublicTables(schemaTs) {
   const lines = schemaTs.split('\n');
   let inTables = false;
+  let inViews = false;
   let currentTable = null;
   let inRow = false;
   let inInsert = false;
@@ -53,11 +54,17 @@ export function parsePublicTables(schemaTs) {
   const tables = {};
 
   for (const line of lines) {
-    if (/^\s{4}Tables:\s*\{/.test(line)) {
+    if (/^\s{4}(Tables|Views):\s*\{/.test(line)) {
       inTables = true;
+      inViews = line.includes('Views:');
+      currentTable = null;
       continue;
     }
-    if (inTables && /^\s{4}\}/.test(line)) break;
+    if (inTables && /^\s{4}\}/.test(line)) {
+      inTables = false;
+      if (inViews) break;
+      continue;
+    }
     if (!inTables) continue;
 
     const tblMatch = line.match(/^\s{6}([a-zA-Z0-9_]+):\s*\{/);
@@ -75,7 +82,7 @@ export function parsePublicTables(schemaTs) {
       inRow = false;
       continue;
     }
-    if (currentTable && /^\s{8}Insert:\s*\{/.test(line)) {
+    if (!inViews && currentTable && /^\s{8}Insert:\s*\{/.test(line)) {
       inInsert = true;
       insertable = new Set();
       continue;
@@ -95,7 +102,8 @@ export function parsePublicTables(schemaTs) {
     if (inRow && currentTable) {
       const colMatch = line.match(/^\s{10}([a-zA-Z0-9_]+):\s*(.+)$/);
       if (colMatch) {
-        tables[currentTable][colMatch[1]] = colMatch[2].trim().replace(/^NonNullable<Json>/, 'Json');
+        // A view may expose an Insert type but Commander only reads views.
+        tables[currentTable][colMatch[1]] = colMatch[2].trim().replace(/^NonNullable<Json>/, 'Json') + (inViews ? COMPUTED : '');
       }
     }
   }

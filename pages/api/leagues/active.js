@@ -125,7 +125,7 @@ export default async function handler(req, res) {
         const { rows: standingRows } = await readAllPages(
           () => getSupabase()
             .from('commander_league_standings')
-            .select('id, league_id')
+            .select('id, league_id').neq('commander_unlisted', true)
             .in('league_id', leagueIds),
           { maxRows: 50000 }
         );
@@ -152,12 +152,12 @@ export default async function handler(req, res) {
     });
 
     const etagHash = createHash('sha1')
-      .update(JSON.stringify({ v: venueId || 'all', u: maxUpdatedMs, list: counted.map(l => [l.id, l.status, l.player_count, l.events_count, l.accrued_prize_pool]) }))
+      .update(JSON.stringify({ v: venueId || 'all', u: maxUpdatedMs, list: counted.map(l => [l.id, l.status, l.player_count, l.events_count, l.accrued_prize_pool, l.champion_name]) }))
       .digest('hex')
       .slice(0, 20);
     const etag = `W/"lg-act-${etagHash}"`;
     res.setHeader('ETag', etag);
-    res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+    res.setHeader('Cache-Control', 'private, no-store');
     const inm = req.headers?.['if-none-match'];
     if (inm && String(inm).trim() === etag) {
       return res.status(304).end();
@@ -182,7 +182,7 @@ export async function leagueCardExtras(supabase, leagueIds, { skipEvents = false
   if (!skipEvents) {
     try {
       const { rows } = await readAllPages(() => supabase.from('commander_league_event_results')
-        .select('id, league_id, tournament_id').in('league_id', leagueIds), { maxRows: 100000 });
+        .select('id, league_id, tournament_id').neq('commander_unlisted', true).in('league_id', leagueIds), { maxRows: 100000 });
       const seen = new Map();
       for (const r of rows) {
         const k = String(r.league_id);
@@ -196,7 +196,7 @@ export async function leagueCardExtras(supabase, leagueIds, { skipEvents = false
   }
   try {
     const { data, error } = await supabase.from('commander_league_audit_log')
-      .select('league_id, payload, created_at').eq('action', 'season_archived').in('league_id', leagueIds)
+      .select('league_id, payload, created_at').eq('action', 'season_archived').neq('commander_unlisted', true).in('league_id', leagueIds)
       .order('created_at', { ascending: false }).limit(500);
     if (error) throw error;
     for (const r of data || []) {

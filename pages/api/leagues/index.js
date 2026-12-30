@@ -173,7 +173,7 @@ async function listLeagues(req, res, staff) {
           const { rows: standingRows } = await readAllPages(
             () => getSupabase()
               .from('commander_league_standings')
-              .select('id, league_id')
+              .select('id, league_id').neq('commander_unlisted', true)
               .in('league_id', chunk),
             { maxRows: 50000 }
           );
@@ -189,7 +189,7 @@ async function listLeagues(req, res, staff) {
           const { rows: eventRows } = await readAllPages(
             () => getSupabase()
               .from('commander_league_event_results')
-              .select('id, league_id, tournament_id')
+              .select('id, league_id, tournament_id').neq('commander_unlisted', true)
               .in('league_id', chunk),
             { maxRows: 100000 }
           );
