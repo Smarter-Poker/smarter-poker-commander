@@ -14,6 +14,7 @@ import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { withChipsIssued } from '../../../src/lib/commander/chipsIssued';
 import {
   JAQK_VENUE_ID,
   JAQK_DEMO_EMAIL,
@@ -84,7 +85,7 @@ export default async function handler(req, res) {
 
     const runningCashList = Array.isArray(cashGames) ? cashGames : [];
     const activeWaitlistList = Array.isArray(waitlistRows) ? waitlistRows : [];
-    const tourneyList = Array.isArray(tourneys) ? tourneys : [];
+    const tourneyList = await withChipsIssued(db, Array.isArray(tourneys) ? tourneys : []);
     const runningTourney = tourneyList.find((t) => t.status === 'running') || null;
     const updatedMs = runningTourney ? Date.parse(runningTourney.updated_at || runningTourney.actual_start) : NaN;
     const heartbeatStale = !runningTourney || !Number.isFinite(updatedMs) || nowMs - updatedMs > STALE_HEARTBEAT_MS;
@@ -110,6 +111,8 @@ export default async function handler(req, res) {
           levelTimeRemaining: liveClock.levelTimeRemaining,
           entries: liveClock.entries,
           playersRemaining: liveClock.playersRemaining,
+          totalChipsInPlay: Number(runningTourney.total_chips_in_play) || 0,
+          averageStack: Number(runningTourney.average_stack) || 0,
           prizePool: Number(runningTourney.actual_prizepool || runningTourney.guaranteed_pool) || 10800,
         },
         registeringTournament: regTourney
