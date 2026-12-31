@@ -78,7 +78,7 @@ describe('no card is ever taken by Commander', () => {
     // Nothing can open a payment for it later either.
     expect(read('pages/api/billing/index.js')).toMatch(/const PLANS = \['charity', 'club'\];/);
     expect(read('pages/api/setup-stripe-products.js')).not.toMatch(/tier: 'home_game'/);
-    for (const f of ['pages/commander/register.js', 'pages/commander/index.js', 'src/components/commander/settings/PlanBillingPanel.jsx']) expect(read(f), f).not.toMatch(/Months? At|First 3 Months|tierIntroMonths|intro_months/);
+    for (const f of ['pages/commander/register.js', 'pages/commander/index.js', 'src/components/commander/settings/PlanBillingPanel.jsx']) expect(read(f), f).not.toMatch(/Months? At|First 3 Months|A Month For \d|On Any Plan|tierIntroMonths|intro_months/);
   });
   it('the relay signs its exact body for the billing purpose', async () => {
     let seen;

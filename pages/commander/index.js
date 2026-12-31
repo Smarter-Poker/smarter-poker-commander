@@ -443,7 +443,7 @@ export default function CommanderLanding() {
               <p className="text-xl text-[#BDD0E2] max-w-2xl mx-auto">
                 {COMMANDER_FREE_MODE
                   ? `${COMMANDER_FREE_TAGLINE}. Launch Self-Serve In Minutes With No Credit Card Required.`
-                  : 'Your First Month Is $1 On Any Plan, And Home Game Is $1 A Month For 3 Months. Then One Flat Monthly Price. Cancel Anytime.'}
+                  : 'Home Games Are Free. Rooms Pay $1 For The First Month, Then One Flat Monthly Price. Cancel Anytime.'}
               </p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8 max-w-5xl mx-auto">
