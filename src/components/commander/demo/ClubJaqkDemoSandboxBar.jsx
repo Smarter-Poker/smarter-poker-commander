@@ -13,9 +13,9 @@
  * #SMARTERDESIGN Cobalt palette).
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
-import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
+import ClubJaqkShiftTryoutDrawer from './ClubJaqkShiftTryoutDrawer';
 import {
   LayoutDashboard,
   Users,
@@ -72,11 +72,6 @@ export {
   buildSelfServeTrialRegisterHref,
   normalizeProspectCallbackPhone,
 };
-
-const ClubJaqkShiftTryoutDrawer = dynamic(
-  () => import('./ClubJaqkShiftTryoutDrawer'),
-  { ssr: false },
-);
 
 export const JAQK_VENUE_ID = 1996;
 export const JAQK_DEMO_EMAIL = 'demo@clubjaqk.com';

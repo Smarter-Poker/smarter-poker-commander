@@ -791,17 +791,20 @@ describe('5. Phase 19 Static Guardrails (Bundle Isolation, Same-Origin CORS Brid
     'vendor/commander-shared/src/components/commander/modals/CreateTournamentModal.jsx',
   ];
 
-  it('lazy-loads ClubJaqkShiftTryoutDrawer via next/dynamic({ ssr: false }) and keeps /commander/tables free of tournament importer modules', () => {
-    const barSrc = read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx');
-    expect(barSrc).toMatch(
-      /const\s+ClubJaqkShiftTryoutDrawer\s*=\s*dynamic\(\s*\(\)\s*=>\s*import\(['"]\.\/ClubJaqkShiftTryoutDrawer['"]\)\s*,\s*\{\s*ssr:\s*false\s*\}/,
+  it('co-bundles ClubJaqkShiftTryoutDrawer inside _app.js deferred ClubJaqkDemoSandboxBar chunk and keeps /commander/tables free of tournament importer modules', () => {
+    const appSrc = read('pages/_app.js');
+    expect(appSrc).toMatch(
+      /const\s+ClubJaqkDemoSandboxBar\s*=\s*dynamic\(/,
     );
+    const barSrc = read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx');
+    expect(barSrc).toContain("import ClubJaqkShiftTryoutDrawer from './ClubJaqkShiftTryoutDrawer'");
 
     const drawerSrc = read('src/components/commander/demo/ClubJaqkShiftTryoutDrawer.jsx');
     expect(drawerSrc).not.toMatch(/fetch\(\s*['"`]https:\/\/smarter\.poker/);
     expect(drawerSrc).toContain("'/api/commander/demo/jaqk-heartbeat'");
 
     const tablesSrc = read('pages/commander/tables.js');
+    expect(tablesSrc).toContain('TablesDeferredModals');
     expect(tablesSrc).not.toContain('ClubJaqkShiftTryoutDrawer');
     expect(tablesSrc).not.toContain('blindStructurePasteParser');
     expect(tablesSrc).not.toContain('BlindStructureEditor');

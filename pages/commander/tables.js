@@ -28,9 +28,7 @@ import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import { fallbackPlayerAvatar, resolvePlayerAvatar } from '../../src/lib/commander/playerAvatar';
 
 const SeatActionDrawer = dynamic(() => import('../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });
-const AddTableModal = dynamic(() => import('../../src/components/commander/tables/AddTableModal'), { ssr: false });
-const BatchProvisionTablesModal = dynamic(() => import('../../src/components/commander/tables/BatchProvisionTablesModal'), { ssr: false });
-const BulkTimeCreditModal = dynamic(() => import('../../src/components/commander/tables/BulkTimeCreditModal'), { ssr: false });
+const TablesDeferredModals = dynamic(() => import('../../src/components/commander/tables/TablesDeferredModals'), { ssr: false });
 const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
 // Hosts TableMaintenanceModal, TableHistoryPanel, TableRuleTagsDrawer, LoadError, filters, idle grid & online reconcile banner.
 const TablesSecondaryDrawers = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryDrawers'), { ssr: false });
@@ -1085,36 +1083,54 @@ export default function CommanderTablesPage() {
           </main>
         </div>
 
-        {/* Add Table Modal (includes Rule Tags + Private Table inside) */}
-        {showAddModal && (
-          <AddTableModal
-            defaultStartNumber={nextTableNumber}
-            venueId={venueId}
-            tables={tables}
-            selectedTable={selectedTable}
-            requestConfirm={requestConfirm}
-            onClose={() => setShowAddModal(false)}
-            onSubmit={handleAddTables}
-            onToast={(t) => setToast(t)}
-            onBookingChange={() => {
-              fetchTables();
-              broadcastChange('tables');
+        {(showAddModal || showBatchProvisionModal || showBulkCreditModal) && (
+          <TablesDeferredModals
+            showAddModal={showAddModal}
+            addProps={{
+              defaultStartNumber: nextTableNumber,
+              venueId,
+              tables,
+              selectedTable,
+              requestConfirm,
+              onClose: () => setShowAddModal(false),
+              onSubmit: handleAddTables,
+              onToast: (t) => setToast(t),
+              onBookingChange: () => {
+                fetchTables();
+                broadcastChange('tables');
+              },
             }}
-          />
-        )}
-
-        {/* Lazy-Loaded 1-Click Batch Table Provisioning Modal */}
-        {showBatchProvisionModal && (
-          <BatchProvisionTablesModal
-            open={showBatchProvisionModal}
-            venueId={venueId}
-            existingTables={tables}
-            onClose={() => setShowBatchProvisionModal(false)}
-            onProvisioned={async () => {
-              broadcastChange('tables');
-              await fetchTables();
+            showBatchProvisionModal={showBatchProvisionModal}
+            batchProps={{
+              open: showBatchProvisionModal,
+              venueId,
+              existingTables: tables,
+              onClose: () => setShowBatchProvisionModal(false),
+              onProvisioned: async () => {
+                broadcastChange('tables');
+                await fetchTables();
+              },
+              onToast: (t) => setToast(t),
             }}
-            onToast={(t) => setToast(t)}
+            showBulkCreditModal={showBulkCreditModal}
+            bulkCreditProps={{
+              open: showBulkCreditModal,
+              venueId,
+              tables,
+              sessions,
+              onClose: () => setShowBulkCreditModal(false),
+              onComplete: (result) => {
+                const credited = Number(result?.credited_count || 0);
+                const mins = Number(result?.minutes || 0);
+                setToast({
+                  type: 'success',
+                  text: credited > 0
+                    ? `Credited +${mins}m To ${credited} Seated Member${credited === 1 ? '' : ''}`
+                    : 'Bulk Time Credit Processed',
+                });
+                fetchTables();
+              },
+            }}
           />
         )}
 
@@ -1156,28 +1172,6 @@ export default function CommanderTablesPage() {
                   seatNumber: Number(sug.player.seat),
                 });
               }
-            }}
-          />
-        )}
-
-        {/* Lazy-Loaded Manager Bulk Seated-Player Time Credit Modal */}
-        {showBulkCreditModal && (
-          <BulkTimeCreditModal
-            open={showBulkCreditModal}
-            venueId={venueId}
-            tables={tables}
-            sessions={sessions}
-            onClose={() => setShowBulkCreditModal(false)}
-            onComplete={(result) => {
-              const credited = Number(result?.credited_count || 0);
-              const mins = Number(result?.minutes || 0);
-              setToast({
-                type: 'success',
-                text: credited > 0
-                  ? `Credited +${mins}m To ${credited} Seated Member${credited === 1 ? '' : 's'}`
-                  : 'Bulk Time Credit Processed',
-              });
-              fetchTables();
             }}
           />
         )}
