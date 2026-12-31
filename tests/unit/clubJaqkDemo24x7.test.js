@@ -75,6 +75,9 @@ const {
   buildUseInMyRoomHref,
   buildAbsoluteSelfServeTrialUrl,
   copySelfServeTrialLinkToClipboard,
+  normalizeOwnerProposalEmail,
+  resolveOwnerProposalPrefill,
+  buildOwnerProposalRequestPayload,
 } = sandboxBarMod;
 
 function loadDemoPageExports() {
@@ -187,7 +190,11 @@ beforeAll(async () => {
   routes.jaqkLaunch = jaqkLaunchMod.default;
   routes.extractOutreachTokenFromLaunchRequest =
     jaqkLaunchMod.extractOutreachTokenFromLaunchRequest;
-  routes.jaqkHeartbeat = (await import('../../pages/api/demo/jaqk-heartbeat')).default;
+  const jaqkHeartbeatMod = await import('../../pages/api/demo/jaqk-heartbeat');
+  routes.jaqkHeartbeat = jaqkHeartbeatMod.default;
+  routes.dispatchJaqkOwnerProposalToHub = jaqkHeartbeatMod.dispatchJaqkOwnerProposalToHub;
+  routes.validateOwnerProposalEmail = jaqkHeartbeatMod.validateOwnerProposalEmail;
+  routes.extractOwnerProposalOutreachToken = jaqkHeartbeatMod.extractOwnerProposalOutreachToken;
   routes.pinSetup = (await import('../../pages/api/admin/pin-setup')).default;
   routes. pinVerifyMod = await import('../../pages/api/admin/pin-verify');
   routes.changePin = (await import('../../pages/api/staff/change-pin')).default;
@@ -2013,5 +2020,379 @@ describe('9. Phase 16 Cookie Attribution Hydration & 1-Click GM Trial Link Share
     expect(trialLinkIdx).toBeGreaterThan(tourIdx);
     expect(copyBtnIdx).toBeGreaterThan(trialLinkIdx);
     expect(useInRoomIdx).toBeGreaterThan(copyBtnIdx);
+  });
+});
+
+describe('10. Phase 17 1-Click Send Owner Proposal & Custom ROI Email Micro-Conversion', () => {
+  it('dispatchJaqkOwnerProposalToHub validates email, falls back to sp_jaqk_outreach cookie, bridges to /api/growth/capture send_commander_owner_proposal, scrubs PII, and fails soft on timeout', async () => {
+    const validToken = 'ao_0123456789abcdef0123456789ab';
+    const cookieToken = 'ao_88889999aaaabbbbccccddddeeee';
+
+    // 1. Email validation rejects malformed addresses, 1-char TLDs, and demo@clubjaqk.com with zero fetch calls
+    const neverFetch = vi.fn();
+    for (const badEmail of ['', null, 'not-an-email', 'a@b.c', 'demo@clubjaqk.com', 'bad<tag>@room.com']) {
+      const invalidRes = await routes.dispatchJaqkOwnerProposalToHub({
+        recipientEmail: badEmail,
+        organizationName: 'Lone Star Card House',
+        fetchImpl: neverFetch,
+      });
+      expect(invalidRes.proposalSent).toBe(false);
+      expect(invalidRes.error).toBe('Valid Owner Email Required');
+    }
+    expect(neverFetch).not.toHaveBeenCalled();
+
+    // 2. Sanitizes organizationName (max 120 chars), city, state, pokerTables (1..200), bridges to /api/growth/capture, and scrubs all PII
+    const capturedCalls = [];
+    const overlongOrgName = `${'Texas Card House Championship Room '.repeat(5)}Extra Tail`;
+    expect(overlongOrgName.length).toBeGreaterThan(120);
+
+    const directRes = await routes.dispatchJaqkOwnerProposalToHub({
+      outreachToken: `  ${validToken}  `,
+      organizationName: overlongOrgName,
+      city: '  Austin  ',
+      state: 'tx',
+      pokerTables: 275,
+      recipientEmail: '  Owner.Partner@TexasCardHouse.com ',
+      isSyntheticProbe: false,
+      hubOrigin: 'https://smarter.poker/',
+      fetchImpl: async (url, init) => {
+        capturedCalls.push({
+          url,
+          method: init.method,
+          hasAbortSignal: Boolean(init.signal),
+          body: JSON.parse(init.body),
+        });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            proposalSent: true,
+            modeledAnnualSavingsDollars: 28800,
+            // Simulated upstream PII that MUST NEVER echo back from Commander
+            recipientEmail: 'owner.partner@texascardhouse.com',
+            prospectEmail: 'gm.secret@texascardhouse.com',
+            prospectPhone: '+15125550199',
+            leadId: 'secret-lead-uuid-17',
+          }),
+        };
+      },
+    });
+
+    expect(capturedCalls).toHaveLength(1);
+    expect(capturedCalls[0].url).toBe('https://smarter.poker/api/growth/capture');
+    expect(capturedCalls[0].method).toBe('POST');
+    expect(capturedCalls[0].hasAbortSignal).toBe(true);
+    expect(capturedCalls[0].body.organizationName.length).toBeLessThanOrEqual(120);
+    expect(capturedCalls[0].body).toEqual({
+      action: 'send_commander_owner_proposal',
+      outreachToken: validToken,
+      organizationName: overlongOrgName.trim().replace(/\s+/g, ' ').slice(0, 120),
+      city: 'Austin',
+      state: 'TX',
+      pokerTables: 200,
+      recipientEmail: 'owner.partner@texascardhouse.com',
+      isSyntheticProbe: false,
+    });
+    expect(directRes).toEqual({
+      proposalSent: true,
+      modeledAnnualSavingsDollars: 28800,
+    });
+    const serializedDirect = JSON.stringify(directRes);
+    expect(serializedDirect).not.toContain('owner.partner@texascardhouse.com');
+    expect(serializedDirect).not.toContain('gm.secret@texascardhouse.com');
+    expect(serializedDirect).not.toContain('5125550199');
+    expect(serializedDirect).not.toContain('secret-lead-uuid-17');
+
+    // 3. Falls back to sp_jaqk_outreach cookie on req.headers.cookie when outreachToken is omitted/empty, and rejects forged tokens
+    const cookieCalls = [];
+    const cookieRes = await routes.dispatchJaqkOwnerProposalToHub({
+      outreachToken: '',
+      organizationName: 'Alamo City Poker Club',
+      city: 'San Antonio',
+      state: 'invalid',
+      pokerTables: '18',
+      recipientEmail: 'partner@alamocitypoker.com',
+      isSyntheticProbe: 1,
+      req: {
+        headers: {
+          cookie: `sp_consent=1; sp_jaqk_outreach=${encodeURIComponent(cookieToken)}; theme=dark`,
+        },
+      },
+      fetchImpl: async (_url, init) => {
+        cookieCalls.push(JSON.parse(init.body));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, proposalSent: true, modeledAnnualSavingsDollars: 24000 }),
+        };
+      },
+    });
+    expect(cookieCalls).toHaveLength(1);
+    expect(cookieCalls[0]).toEqual({
+      action: 'send_commander_owner_proposal',
+      outreachToken: cookieToken,
+      organizationName: 'Alamo City Poker Club',
+      city: 'San Antonio',
+      state: null,
+      pokerTables: 18,
+      recipientEmail: 'partner@alamocitypoker.com',
+      isSyntheticProbe: true,
+    });
+    expect(cookieRes).toEqual({
+      proposalSent: true,
+      modeledAnnualSavingsDollars: 24000,
+    });
+
+    // Forged non-empty body outreachToken resolves to null (does not forward forged value)
+    expect(
+      routes.extractOwnerProposalOutreachToken('forged_token', {
+        headers: { cookie: `sp_jaqk_outreach=${cookieToken}` },
+      }),
+    ).toBeNull();
+
+    // 4. Fail-soft on 3500ms AbortController timeout or upstream 503
+    const timeoutRes = await routes.dispatchJaqkOwnerProposalToHub({
+      recipientEmail: 'owner@timeoutclub.com',
+      organizationName: 'Timeout Poker Club',
+      timeoutMs: 25,
+      fetchImpl: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => {
+            reject(new Error('AbortError: The operation was aborted'));
+          });
+        }),
+    });
+    expect(timeoutRes).toEqual({
+      proposalSent: false,
+      modeledAnnualSavingsDollars: null,
+    });
+  });
+
+  it('POST /api/demo/jaqk-heartbeat handles sendOwnerProposal with 401 auth guard, 400 email validation, cookie fallback, zero PII echo, and zero floor reset', async () => {
+    const cookieToken = 'ao_abcdef0123456789abcdef012345';
+    const upstreamBodies = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        const parsed = JSON.parse(String(init.body || '{}'));
+        upstreamBodies.push({ url: String(url), body: parsed });
+        if (parsed.organizationName === 'Upstream Offline Room') {
+          throw new Error('Upstream Timeout');
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            proposalSent: true,
+            modeledAnnualSavingsDollars: 26400,
+            recipientEmail: parsed.recipientEmail,
+            prospectPhone: '+17135550188',
+          }),
+        };
+      }),
+    );
+
+    // 1. Unauthenticated caller rejected with 401
+    const unauthRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      body: {
+        sendOwnerProposal: true,
+        ownerEmail: 'owner@lonestarcardhouse.com',
+      },
+    });
+    expect(unauthRes.statusCode).toBe(401);
+    expect(unauthRes.body).toEqual({ error: 'Authentication Required' });
+
+    // 2. Real venue owner token rejected with 401 (only Club JAQK demo session permitted)
+    const realOwnerRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: { authorization: 'Bearer owner-token' },
+      body: {
+        sendOwnerProposal: true,
+        ownerEmail: 'owner@lonestarcardhouse.com',
+      },
+    });
+    expect(realOwnerRes.statusCode).toBe(401);
+
+    // 3. Invalid ownerEmail returns HTTP 400 { error: 'Valid Owner Email Required' }
+    const badEmailRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: { authorization: 'Bearer demo-token' },
+      body: {
+        sendOwnerProposal: true,
+        ownerEmail: 'not-a-valid-email',
+        organizationName: 'Lone Star Card House',
+      },
+    });
+    expect(badEmailRes.statusCode).toBe(400);
+    expect(badEmailRes.body).toEqual({ error: 'Valid Owner Email Required' });
+    expect(upstreamBodies).toHaveLength(0);
+
+    // 4. Valid authenticated demo session dispatches proposal with sp_jaqk_outreach cookie fallback, zero floor reset, and zero PII echoed
+    const gamesBefore = harness.db.tables.commander_games.length;
+    const validRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer demo-token',
+        cookie: `sp_jaqk_outreach=${cookieToken}`,
+      },
+      body: {
+        sendOwnerProposal: true,
+        ownerEmail: 'ManagingPartner@LoneStarCardHouse.com',
+        organizationName: 'Lone Star Card House',
+        city: 'Houston',
+        state: 'TX',
+        pokerTables: 18,
+      },
+    });
+    expect(validRes.statusCode).toBe(200);
+    expect(validRes.body).toEqual({
+      ok: true,
+      proposalSent: true,
+      modeledAnnualSavingsDollars: 26400,
+    });
+    // Did NOT execute runClubJaqk24x7FloorHeartbeat full floor reset
+    expect(harness.db.tables.commander_games.length).toBe(gamesBefore);
+    expect(upstreamBodies).toHaveLength(1);
+    expect(upstreamBodies[0]).toEqual({
+      url: 'https://smarter.poker/api/growth/capture',
+      body: {
+        action: 'send_commander_owner_proposal',
+        outreachToken: cookieToken,
+        organizationName: 'Lone Star Card House',
+        city: 'Houston',
+        state: 'TX',
+        pokerTables: 18,
+        recipientEmail: 'managingpartner@lonestarcardhouse.com',
+        isSyntheticProbe: false,
+      },
+    });
+    const rawBodyStr = JSON.stringify(validRes.body);
+    expect(rawBodyStr).not.toContain('managingpartner@lonestarcardhouse.com');
+    expect(rawBodyStr).not.toContain('7135550188');
+
+    // 5. Fail-soft upstream rejection returns HTTP 200 with proposalSent: false
+    const failSoftRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: { authorization: 'Bearer demo-token' },
+      body: {
+        sendOwnerProposal: true,
+        ownerEmail: 'owner@offlineclub.com',
+        organizationName: 'Upstream Offline Room',
+      },
+    });
+    expect(failSoftRes.statusCode).toBe(200);
+    expect(failSoftRes.body).toEqual({
+      ok: true,
+      proposalSent: false,
+      modeledAnnualSavingsDollars: null,
+    });
+  });
+
+  it('pre-fills room name & table count from sessionStorage in ClubJaqkDemoSandboxBar and obeys #SMARTERDESIGN & client-bundle laws', () => {
+    const token = 'ao_0123456789abcdef0123456789ab';
+    const tabSession = new Map();
+    const sharedLocal = new Map();
+    const makeStore = (map) => ({
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, String(v)),
+      removeItem: (k) => map.delete(k),
+    });
+
+    vi.stubGlobal('window', {
+      localStorage: makeStore(sharedLocal),
+      sessionStorage: makeStore(tabSession),
+    });
+    vi.stubGlobal('document', { cookie: '' });
+
+    saveTabProspectContext({
+      outreachToken: token,
+      organizationName: 'Bayou City Card House',
+      city: 'Houston',
+      state: 'tx',
+      pokerTables: 22,
+    });
+
+    expect(normalizeOwnerProposalEmail('  Partner@BayouCardHouse.com ')).toBe(
+      'partner@bayoucardhouse.com',
+    );
+    expect(normalizeOwnerProposalEmail('demo@clubjaqk.com')).toBeNull();
+    expect(normalizeOwnerProposalEmail('invalid')).toBeNull();
+
+    const prefill = resolveOwnerProposalPrefill();
+    expect(prefill).toEqual({
+      organizationName: 'Bayou City Card House',
+      pokerTables: '22',
+      city: 'Houston',
+      state: 'TX',
+      outreachToken: token,
+    });
+
+    const invalidBuilt = buildOwnerProposalRequestPayload({
+      ownerEmail: 'bad-email',
+      organizationName: prefill.organizationName,
+      pokerTables: prefill.pokerTables,
+    });
+    expect(invalidBuilt).toEqual({
+      ok: false,
+      error: 'Valid Owner Email Required',
+    });
+
+    const validBuilt = buildOwnerProposalRequestPayload({
+      ownerEmail: 'Owner@BayouCardHouse.com',
+      organizationName: '',
+      pokerTables: '240',
+    });
+    expect(validBuilt).toEqual({
+      ok: true,
+      payload: {
+        sendOwnerProposal: true,
+        ownerEmail: 'owner@bayoucardhouse.com',
+        organizationName: 'Bayou City Card House',
+        city: 'Houston',
+        state: 'TX',
+        pokerTables: 200,
+        outreachToken: token,
+      },
+    });
+    expect(sharedLocal.size).toBe(0);
+
+    // UI static source-contract assertions on ClubJaqkDemoSandboxBar.jsx
+    const barSrc = read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx');
+    expect(barSrc).toContain('data-testid="jaqk-open-owner-proposal-btn"');
+    expect(barSrc).toContain('data-testid="jaqk-gm-tour-step-proposal"');
+    expect(barSrc).toContain('data-testid="jaqk-owner-proposal-popover"');
+    expect(barSrc).toContain('data-testid="jaqk-owner-proposal-org-input"');
+    expect(barSrc).toContain('data-testid="jaqk-owner-proposal-tables-input"');
+    expect(barSrc).toContain('data-testid="jaqk-owner-proposal-email-input"');
+    expect(barSrc).toContain('data-testid="jaqk-submit-owner-proposal-btn"');
+    expect(barSrc).toContain('data-testid="jaqk-owner-proposal-sent-badge"');
+    expect(barSrc).toContain('Send Owner Proposal');
+    expect(barSrc).toContain('Send Proposal & ROI');
+    expect(barSrc).toContain('Proposal Sent');
+    expect(barSrc).toContain('sendOwnerProposal: true');
+
+    // Zero Node built-ins, zero server-only imports, zero dialog roles, zero prohibited palette classes
+    expect(barSrc).not.toMatch(/\bnode:/);
+    expect(barSrc).not.toContain('clubJaqkDemo24x7');
+    expect(barSrc).not.toMatch(/role\s*=\s*["']dialog["']/i);
+    expect(barSrc).not.toMatch(/\b(?:sky|cyan|amber|emerald|green|yellow|purple|violet|pink|fuchsia)-/);
+    expect(barSrc).not.toMatch(/[\u2013\u2014]/);
+    expect(/\p{Extended_Pictographic}/u.test(barSrc)).toBe(false);
+
+    // Confirm jaqk-open-owner-proposal-btn sits inside jaqk-gm-guided-tour alongside Start Free Trial and Copy Trial Link
+    const tourIdx = barSrc.indexOf('data-testid="jaqk-gm-guided-tour"');
+    const trialIdx = barSrc.indexOf('data-testid="jaqk-launch-self-serve-trial-link"');
+    const copyIdx = barSrc.indexOf('data-testid="jaqk-copy-trial-link-btn"');
+    const proposalBtnIdx = barSrc.indexOf('data-testid="jaqk-open-owner-proposal-btn"');
+    const useInMyRoomIdx = barSrc.indexOf('data-testid="jaqk-use-in-my-room-link"');
+    expect(tourIdx).toBeGreaterThan(-1);
+    expect(trialIdx).toBeGreaterThan(tourIdx);
+    expect(copyIdx).toBeGreaterThan(trialIdx);
+    expect(proposalBtnIdx).toBeGreaterThan(copyIdx);
+    expect(useInMyRoomIdx).toBeGreaterThan(proposalBtnIdx);
   });
 });

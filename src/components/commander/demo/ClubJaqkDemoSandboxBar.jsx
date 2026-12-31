@@ -31,6 +31,7 @@ import {
   Sparkles,
   CheckCircle2,
   Copy,
+  Send,
   X,
 } from 'lucide-react';
 import { readStaffSession, currentAccessToken } from '../../../lib/commander/staffSession';
@@ -73,6 +74,89 @@ export const JAQK_VENUE_ID = 1996;
 export const JAQK_DEMO_EMAIL = 'demo@clubjaqk.com';
 export const JAQK_OWNER_EMAIL = 'daniel@bekavactrading.com';
 export const COLLAPSED_STORAGE_KEY = 'jaqk_demo_bar_collapsed';
+export const OWNER_PROPOSAL_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export const OWNER_PROPOSAL_TOKEN_RE = /^ao_[0-9a-f]{20,40}$/i;
+
+export function normalizeOwnerProposalEmail(rawEmail) {
+  if (typeof rawEmail !== 'string') return null;
+  const trimmed = rawEmail.trim().toLowerCase();
+  if (!trimmed || trimmed.length > 254) return null;
+  if (/[<>\u0000-\u001F\u007F]/.test(trimmed)) return null;
+  if (trimmed === JAQK_DEMO_EMAIL) return null;
+  if (!OWNER_PROPOSAL_EMAIL_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+export function resolveOwnerProposalPrefill(prospectCtx = null) {
+  const active = sanitizeProspectContext(prospectCtx) || readTabProspectContext();
+  const org =
+    typeof active?.organizationName === 'string' && active.organizationName.trim()
+      ? active.organizationName.trim().slice(0, 120)
+      : '';
+  const rawTables = Number(active?.pokerTables);
+  const pokerTables =
+    Number.isFinite(rawTables) && rawTables >= 1
+      ? String(Math.min(200, Math.max(1, Math.round(rawTables))))
+      : '';
+  const ctxToken =
+    typeof active?.outreachToken === 'string' && OWNER_PROPOSAL_TOKEN_RE.test(active.outreachToken.trim())
+      ? active.outreachToken.trim()
+      : null;
+  const cookieToken = readOutreachCookieToken();
+  const fallbackToken =
+    cookieToken && OWNER_PROPOSAL_TOKEN_RE.test(cookieToken) ? cookieToken : null;
+
+  return {
+    organizationName: org,
+    pokerTables,
+    city: active?.city || null,
+    state: active?.state || null,
+    outreachToken: ctxToken || fallbackToken,
+  };
+}
+
+export function buildOwnerProposalRequestPayload({
+  ownerEmail,
+  organizationName = '',
+  pokerTables = '',
+  prospectCtx = null,
+} = {}) {
+  const cleanEmail = normalizeOwnerProposalEmail(ownerEmail);
+  if (!cleanEmail) {
+    return {
+      ok: false,
+      error: 'Valid Owner Email Required',
+    };
+  }
+
+  const prefill = resolveOwnerProposalPrefill(prospectCtx);
+  const rawOrg = typeof organizationName === 'string' ? organizationName.trim() : '';
+  const cleanOrg = (rawOrg || prefill.organizationName || '').slice(0, 120) || null;
+
+  const rawTablesStr =
+    pokerTables !== null && pokerTables !== undefined ? String(pokerTables).trim() : '';
+  const parsedInputTables = rawTablesStr !== '' ? Number(rawTablesStr) : NaN;
+  const parsedFallbackTables = prefill.pokerTables !== '' ? Number(prefill.pokerTables) : NaN;
+  const resolvedTables =
+    Number.isFinite(parsedInputTables) && parsedInputTables >= 1
+      ? Math.min(200, Math.max(1, Math.round(parsedInputTables)))
+      : Number.isFinite(parsedFallbackTables) && parsedFallbackTables >= 1
+        ? Math.min(200, Math.max(1, Math.round(parsedFallbackTables)))
+        : null;
+
+  return {
+    ok: true,
+    payload: {
+      sendOwnerProposal: true,
+      ownerEmail: cleanEmail,
+      organizationName: cleanOrg,
+      city: prefill.city,
+      state: prefill.state,
+      pokerTables: resolvedTables,
+      outreachToken: prefill.outreachToken,
+    },
+  };
+}
 
 /**
  * Builds the 1-click pre-filled World Hub onboarding URL for `"Use In My Room"`.
@@ -206,8 +290,16 @@ export default function ClubJaqkDemoSandboxBar() {
   }));
   const [showGmTour, setShowGmTour] = useState(false);
   const [copiedTrialLink, setCopiedTrialLink] = useState(false);
+  const [showOwnerProposal, setShowOwnerProposal] = useState(false);
+  const [proposalOrgName, setProposalOrgName] = useState('');
+  const [proposalTables, setProposalTables] = useState('');
+  const [proposalEmail, setProposalEmail] = useState('');
+  const [sendingOwnerProposal, setSendingOwnerProposal] = useState(false);
+  const [proposalError, setProposalError] = useState(null);
+  const [proposalSent, setProposalSent] = useState(false);
   const trackedSurfacesRef = useRef(new Set());
   const mirrorEmailInputRef = useRef(null);
+  const ownerProposalEmailInputRef = useRef(null);
   const copyTrialTimerRef = useRef(null);
 
   useEffect(() => {
@@ -292,10 +384,32 @@ export default function ClubJaqkDemoSandboxBar() {
   const toggleCollapsed = useCallback((nextValue) => {
     if (nextValue) {
       setShowGmTour(false);
+      setShowOwnerProposal(false);
     }
     setCollapsed(nextValue);
     persistCollapsedState(nextValue);
   }, []);
+
+  const openOwnerProposalPopover = useCallback(() => {
+    const prefill = resolveOwnerProposalPrefill(prospectCtx);
+    setProposalOrgName((prev) => prev || prefill.organizationName);
+    setProposalTables((prev) => prev || prefill.pokerTables);
+    setProposalError(null);
+    setShowGmTour(false);
+    setShowOwnerProposal(true);
+    setTimeout(() => {
+      ownerProposalEmailInputRef.current?.focus?.();
+    }, 30);
+  }, [prospectCtx]);
+
+  const toggleOwnerProposalPopover = useCallback(() => {
+    if (showOwnerProposal) {
+      setShowOwnerProposal(false);
+      setProposalError(null);
+      return;
+    }
+    openOwnerProposalPopover();
+  }, [showOwnerProposal, openOwnerProposalPopover]);
 
   // Allow pressing Escape to close popovers, inline email prompt, or collapse the dock
   useEffect(() => {
@@ -303,6 +417,11 @@ export default function ClubJaqkDemoSandboxBar() {
     const onKeyDown = (event) => {
       if (event.key !== 'Escape') return;
       if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]')) {
+        return;
+      }
+      if (showOwnerProposal) {
+        setShowOwnerProposal(false);
+        setProposalError(null);
         return;
       }
       if (showGmTour) {
@@ -317,7 +436,7 @@ export default function ClubJaqkDemoSandboxBar() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visible, collapsed, showGmTour, showInlineMirrorEmail, toggleCollapsed]);
+  }, [visible, collapsed, showOwnerProposal, showGmTour, showInlineMirrorEmail, toggleCollapsed]);
 
   const submitCustomMirrorRequest = useCallback(
     async (explicitEmail = null) => {
@@ -425,6 +544,89 @@ export default function ClubJaqkDemoSandboxBar() {
       setToastMsg('Could Not Copy Trial Link. Please Copy From Your Browser Address Bar.');
     }
   }, [prospectCtx]);
+
+  const handleOwnerProposalSubmit = useCallback(
+    async (event) => {
+      event.preventDefault();
+      if (sendingOwnerProposal) return;
+
+      const activeCtx = prospectCtx || readTabProspectContext();
+      const built = buildOwnerProposalRequestPayload({
+        ownerEmail: proposalEmail,
+        organizationName: proposalOrgName,
+        pokerTables: proposalTables,
+        prospectCtx: activeCtx,
+      });
+
+      if (!built.ok) {
+        setProposalError(built.error || 'Valid Owner Email Required');
+        return;
+      }
+
+      setSendingOwnerProposal(true);
+      setProposalError(null);
+      setToastMsg(null);
+
+      try {
+        const token = await currentAccessToken();
+        const staff = readStaffSession();
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        if (staff) headers['x-staff-session'] = JSON.stringify(staff);
+
+        const res = await fetch('/api/commander/demo/jaqk-heartbeat', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(built.payload),
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (!res.ok || !data?.ok || !data?.proposalSent) {
+          setProposalError(
+            data?.error || 'Could Not Send Owner Proposal. Please Try Again.',
+          );
+          setSendingOwnerProposal(false);
+          return;
+        }
+
+        if (built.payload.organizationName || built.payload.pokerTables || activeCtx) {
+          const updated = saveTabProspectContext({
+            ...(activeCtx || {}),
+            ...(built.payload.organizationName
+              ? { organizationName: built.payload.organizationName }
+              : {}),
+            ...(built.payload.pokerTables
+              ? { pokerTables: built.payload.pokerTables }
+              : {}),
+          });
+          if (updated) {
+            setProspectCtx(updated);
+          }
+        }
+
+        setProposalSent(true);
+        setProposalEmail('');
+        setShowOwnerProposal(false);
+        const modeledSavings = Number(data.modeledAnnualSavingsDollars);
+        setToastMsg(
+          Number.isFinite(modeledSavings) && modeledSavings > 0
+            ? `Owner Proposal Sent With $${Math.round(modeledSavings).toLocaleString()} Modeled Annual Savings`
+            : 'Owner Proposal Sent. Check Inbox For Pre-Filled Trial & ROI Breakdown.',
+        );
+      } catch {
+        setProposalError('Network Error Sending Owner Proposal. Please Try Again.');
+      } finally {
+        setSendingOwnerProposal(false);
+      }
+    },
+    [
+      sendingOwnerProposal,
+      prospectCtx,
+      proposalEmail,
+      proposalOrgName,
+      proposalTables,
+    ],
+  );
 
   const handleResetFloor = useCallback(async () => {
     if (resetting) return;
@@ -642,7 +844,10 @@ export default function ClubJaqkDemoSandboxBar() {
                 <button
                   type="button"
                   data-testid="jaqk-gm-tour-toggle"
-                  onClick={() => setShowGmTour((prev) => !prev)}
+                  onClick={() => {
+                    setShowOwnerProposal(false);
+                    setShowGmTour((prev) => !prev);
+                  }}
                   aria-expanded={showGmTour}
                   aria-label="Toggle 60-Second GM Tour Checklist"
                   title="60-Second GM Tour Checklist"
@@ -685,21 +890,36 @@ export default function ClubJaqkDemoSandboxBar() {
                       {JAQK_GM_TOUR_STEPS.map((step, idx) => {
                         if (step.isCta) {
                           return (
-                            <a
-                              key={step.key}
-                              href={selfServeTrialHref}
-                              onClick={() => setShowGmTour(false)}
-                              data-testid="jaqk-gm-tour-step-trial"
-                              className="mt-2 flex min-h-[36px] items-center justify-between gap-2 rounded-lg border border-blue-400/60 bg-blue-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-blue-500"
-                            >
-                              <span className="inline-flex items-center gap-1.5">
-                                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                <span>{step.label}</span>
-                              </span>
-                              <span className="rounded bg-slate-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-blue-100">
-                                14-Day Trial
-                              </span>
-                            </a>
+                            <div key={step.key} className="mt-2 space-y-1.5">
+                              <a
+                                href={selfServeTrialHref}
+                                onClick={() => setShowGmTour(false)}
+                                data-testid="jaqk-gm-tour-step-trial"
+                                className="flex min-h-[36px] items-center justify-between gap-2 rounded-lg border border-blue-400/60 bg-blue-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-blue-500"
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                  <span>{step.label}</span>
+                                </span>
+                                <span className="rounded bg-slate-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-blue-100">
+                                  14-Day Trial
+                                </span>
+                              </a>
+                              <button
+                                type="button"
+                                onClick={openOwnerProposalPopover}
+                                data-testid="jaqk-gm-tour-step-proposal"
+                                className="flex w-full min-h-[34px] items-center justify-between gap-2 rounded-lg border border-[#1054AE]/60 bg-[#1054AE]/20 px-3 py-1.5 text-xs font-bold text-[#F2F7FF] transition-colors hover:border-[#1054AE] hover:text-white"
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Send className="h-3.5 w-3.5 shrink-0 text-blue-300" aria-hidden="true" />
+                                  <span>Send Owner Proposal</span>
+                                </span>
+                                <span className="rounded bg-slate-950/50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-200">
+                                  ROI Email
+                                </span>
+                              </button>
+                            </div>
                           );
                         }
 
@@ -773,6 +993,158 @@ export default function ClubJaqkDemoSandboxBar() {
                 )}
                 <span>{copiedTrialLink ? 'Copied Trial Link' : 'Copy Trial Link'}</span>
               </button>
+
+              <div className="relative inline-flex shrink-0 items-center gap-1.5">
+                {proposalSent && (
+                  <span
+                    data-testid="jaqk-owner-proposal-sent-badge"
+                    className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-[#1054AE] bg-[#1054AE]/25 px-2.5 py-1 text-xs font-bold text-[#F2F7FF] whitespace-nowrap"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
+                    <span>Proposal Sent</span>
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={toggleOwnerProposalPopover}
+                  data-testid="jaqk-open-owner-proposal-btn"
+                  aria-expanded={showOwnerProposal}
+                  aria-label="Send Owner Proposal"
+                  title={
+                    prospectCtx?.organizationName
+                      ? `Send Owner Proposal For ${prospectCtx.organizationName}`
+                      : 'Send Owner Proposal'
+                  }
+                  className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold whitespace-nowrap transition-colors ${
+                    showOwnerProposal
+                      ? 'border-[#1054AE] bg-[#1054AE]/30 text-white'
+                      : 'border-[#1054AE]/60 bg-[#1054AE]/20 text-[#F2F7FF] hover:border-[#1054AE] hover:text-white'
+                  }`}
+                >
+                  <Send className="h-3.5 w-3.5 shrink-0 text-blue-300" aria-hidden="true" />
+                  <span>Send Owner Proposal</span>
+                </button>
+
+                {showOwnerProposal && (
+                  <div
+                    data-testid="jaqk-owner-proposal-popover"
+                    className="absolute bottom-full right-0 mb-2 w-72 sm:w-80 rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
+                  >
+                    <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                      <div>
+                        <p className="text-xs font-extrabold tracking-wide text-white">
+                          Send Owner Proposal
+                        </p>
+                        <p className="text-[11px] font-medium text-slate-400">
+                          Custom Room ROI & 14-Day Trial Link
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowOwnerProposal(false);
+                          setProposalError(null);
+                        }}
+                        aria-label="Close Owner Proposal Form"
+                        title="Close Owner Proposal"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <form onSubmit={handleOwnerProposalSubmit} className="space-y-2">
+                      <div>
+                        <label
+                          htmlFor="jaqk-owner-proposal-org"
+                          className="mb-1 block text-[11px] font-bold text-slate-300"
+                        >
+                          Room Name
+                        </label>
+                        <input
+                          id="jaqk-owner-proposal-org"
+                          type="text"
+                          maxLength={120}
+                          value={proposalOrgName}
+                          onChange={(e) => setProposalOrgName(e.target.value)}
+                          placeholder="Your Poker Room Name"
+                          aria-label="Room Name"
+                          data-testid="jaqk-owner-proposal-org-input"
+                          className="h-[34px] w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-medium text-white placeholder:text-slate-400 focus:border-blue-400 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="jaqk-owner-proposal-tables"
+                          className="mb-1 block text-[11px] font-bold text-slate-300"
+                        >
+                          Poker Tables
+                        </label>
+                        <input
+                          id="jaqk-owner-proposal-tables"
+                          type="number"
+                          min={1}
+                          max={200}
+                          value={proposalTables}
+                          onChange={(e) => setProposalTables(e.target.value)}
+                          placeholder="Table Count"
+                          aria-label="Poker Tables"
+                          data-testid="jaqk-owner-proposal-tables-input"
+                          className="h-[34px] w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-medium text-white placeholder:text-slate-400 focus:border-blue-400 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="jaqk-owner-proposal-email"
+                          className="mb-1 block text-[11px] font-bold text-slate-300"
+                        >
+                          Owner Or Partner Email
+                        </label>
+                        <input
+                          ref={ownerProposalEmailInputRef}
+                          id="jaqk-owner-proposal-email"
+                          type="email"
+                          required
+                          value={proposalEmail}
+                          onChange={(e) => {
+                            setProposalEmail(e.target.value);
+                            if (proposalError) setProposalError(null);
+                          }}
+                          placeholder="Owner Or Partner Email"
+                          aria-label="Owner Or Partner Email"
+                          data-testid="jaqk-owner-proposal-email-input"
+                          className="h-[34px] w-full rounded-lg border border-blue-400/60 bg-slate-900 px-2.5 text-xs font-medium text-white placeholder:text-slate-400 focus:border-blue-300 focus:outline-none"
+                        />
+                      </div>
+
+                      {proposalError && (
+                        <p
+                          role="alert"
+                          data-testid="jaqk-owner-proposal-error"
+                          className="rounded-lg border border-red-500/50 bg-red-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-red-200"
+                        >
+                          {proposalError}
+                        </p>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={sendingOwnerProposal}
+                        data-testid="jaqk-submit-owner-proposal-btn"
+                        className="flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg border border-blue-400/60 bg-blue-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-blue-500 disabled:opacity-60"
+                      >
+                        <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {sendingOwnerProposal ? 'Sending Proposal...' : 'Send Proposal & ROI'}
+                        </span>
+                      </button>
+                    </form>
+                  </div>
+                )}
+              </div>
             </div>
 
             <a
