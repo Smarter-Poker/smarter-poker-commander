@@ -1,15 +1,15 @@
 /**
- * BlindStructureEditor — Visual Tournament Structure Builder
+ * BlindStructureEditor - Visual Tournament Structure Builder
  * Supports Big Blind Ante (BBA) 1-tap apply, +5 Levels TDA Auto-Extend,
  * Bulk Duration Scaler, Editable Break Labels & Color-Up Chip Denomination tags,
  * Dinner & Day Breaks, Limit/Stud betting limits, Duration & Chipset Simulator,
- * Constraint-Driven Reverse Structure Builder, and TTD/CSV/JSON Import & Export.
+ * Constraint-Driven Reverse Structure Builder, and 15-Sec Paste Blind Sheet Importer.
  * UI: #SMARTERDESIGN dark steel & cyan theme, Title Case labels, zero emoji.
  */
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
     Plus, Trash2, Coffee, ChevronUp, ChevronDown, Sparkles, Clock, ShieldCheck,
-    Layers, Utensils, CalendarDays, Wand2, Upload, Download, Calculator
+    Layers, Utensils, CalendarDays, Wand2, Upload, Download, Calculator, ClipboardPaste
 } from 'lucide-react';
 import {
     applyBigBlindAnte,
@@ -21,10 +21,10 @@ import {
     simulateTournamentRun,
     calculateChipsetBreakdown,
     generateReverseStructure,
-    parseImportedStructure,
     validateStructurePreflight,
     computePlayabilityCurve,
 } from '../../../lib/commander/tournamentAnalytics';
+import { parseBlindStructureFlyer } from '../../../lib/commander/blindStructurePasteParser';
 
 const DURATION_PRESETS = [10, 12, 15, 20, 30, 40, 60, 90];
 const COLOR_UP_DENOMS = [
@@ -48,6 +48,8 @@ function formatMinutesShort(totalMinutes) {
 export default function BlindStructureEditor({
     structure = [],
     onChange,
+    onImportMetadata = null,
+    initialTool = null,
     readOnly = false,
     startingChips = 0,
     lateRegLevels = 0,
@@ -56,13 +58,24 @@ export default function BlindStructureEditor({
     dealerBonusChips = 0,
 }) {
     const [editingIndex, setEditingIndex] = useState(null);
-    const [activeTool, setActiveTool] = useState(null); // 'simulator' | 'reverse' | 'import' | null
+    const [activeTool, setActiveTool] = useState(initialTool); // 'simulator' | 'reverse' | 'import' | null
     const [simEntries, setSimEntries] = useState(expectedEntries || 50);
     const [revTargetMinutes, setRevTargetMinutes] = useState(300);
     const [revPace, setRevPace] = useState('regular');
     const [revDinner, setRevDinner] = useState(false);
     const [importText, setImportText] = useState('');
     const [importFeedback, setImportFeedback] = useState(null);
+
+    useEffect(() => {
+        if (initialTool) {
+            setActiveTool(initialTool === 'paste' ? 'import' : initialTool);
+        }
+    }, [initialTool]);
+
+    const pastePreview = useMemo(
+        () => (importText.trim() ? parseBlindStructureFlyer(importText, { defaultDuration: 20 }) : null),
+        [importText]
+    );
 
     const safeStructure = Array.isArray(structure) ? structure : [];
     const normalizedVariant = String(gameVariant || 'nlh').toLowerCase();
@@ -190,12 +203,20 @@ export default function BlindStructureEditor({
     }
 
     function handleRunImport() {
-        const res = parseImportedStructure(importText, { defaultDuration: 20 });
-        if (res.structure.length > 0) {
-            onChange(res.structure);
+        const res = parseBlindStructureFlyer(importText, { defaultDuration: 20 });
+        if (res.levels.length > 0) {
+            onChange(res.levels);
+            if (typeof onImportMetadata === 'function' && res.metadata) {
+                onImportMetadata(res.metadata);
+            }
+            const metaSummary = [];
+            if (res.metadata?.buyIn) metaSummary.push(`$${res.metadata.buyIn.toLocaleString()} Buy-In`);
+            if (res.metadata?.startingStack) metaSummary.push(`${res.metadata.startingStack.toLocaleString()} Stack`);
+            const levelWord = res.playLevelCount === 1 ? 'Level' : 'Levels';
+            const breakWord = res.breakCount === 1 ? 'Break' : 'Breaks';
             setImportFeedback({
                 type: 'success',
-                message: `Imported ${res.parsedCount} Rows.${res.warnings.length > 0 ? ` ${res.warnings.length} Skipped.` : ''}`,
+                message: `Built ${res.playLevelCount} ${levelWord} And ${res.breakCount} ${breakWord}${metaSummary.length > 0 ? ` (${metaSummary.join(', ')})` : ''}.`,
             });
             setImportText('');
         } else {
@@ -304,6 +325,16 @@ export default function BlindStructureEditor({
             {!readOnly && (
                 <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg">
                     <div className="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            data-testid="paste-blind-sheet-btn"
+                            onClick={() => { setActiveTool(activeTool === 'import' ? null : 'import'); setImportFeedback(null); }}
+                            className={`px-2.5 py-1.5 rounded-md text-xs font-bold border transition-colors flex items-center gap-1.5 ${activeTool === 'import' ? 'bg-[#1054AE] text-white border-[#1054AE]' : 'bg-[#1054AE]/25 text-[#F2F7FF] border-[#1054AE] hover:bg-[#1054AE]/40'}`}
+                            title="Paste Flyer, PokerAtlas Table, CSV, Or TDT Blind Sheet"
+                        >
+                            <ClipboardPaste className="w-3.5 h-3.5" />
+                            Paste Blind Sheet (15-Sec Import)
+                        </button>
                         <button
                             type="button"
                             onClick={handleApplyBba}
@@ -574,9 +605,19 @@ export default function BlindStructureEditor({
             )}
 
             {!readOnly && activeTool === 'import' && (
-                <div className="p-3 bg-[#0A1829] border border-[#1054AE]/50 rounded-lg space-y-2.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-white uppercase tracking-wider">Import From TTD / CSV / Text / JSON</span>
+                <div
+                    data-testid="paste-blind-sheet-drawer"
+                    className="p-3 bg-[#0A1829] border border-[#1054AE]/60 rounded-lg space-y-2.5 text-xs"
+                >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <span className="font-semibold text-white uppercase tracking-wider">
+                                Paste Blind Sheet (15-Sec Import)
+                            </span>
+                            <p className="text-[11px] text-[#9FB3C8]">
+                                Paste Tonight&apos;s Flyer, PokerAtlas Table, Tournament Director Text, CSV, Or JSON
+                            </p>
+                        </div>
                         <button
                             type="button"
                             onClick={handleExportJson}
@@ -587,26 +628,56 @@ export default function BlindStructureEditor({
                         </button>
                     </div>
                     <textarea
-                        rows={4}
+                        rows={5}
+                        data-testid="paste-blind-sheet-textarea"
                         value={importText}
-                        onChange={(e) => setImportText(e.target.value)}
-                        placeholder="Paste Levels (e.g., Level 1: 100/200 (200) 20m, CSV Rows, Or Exported JSON)"
-                        className="w-full bg-[#0D192E] border border-[#1E3A5F] rounded p-2 text-white font-mono text-xs"
+                        onChange={(e) => {
+                            setImportText(e.target.value);
+                            if (importFeedback) setImportFeedback(null);
+                        }}
+                        placeholder={'$150 Buy-In | 20,000 Starting Stack\nLevel 1: 100/200 (200) 20m\nLevel 2: 200/400 (400) 20m\nBreak 15 min\nLevel 3: 300/600 (600) 20m'}
+                        aria-label="Paste Flyer Or Blind Sheet Text"
+                        className="w-full bg-[#0D192E] border border-[#1E3A5F] rounded p-2.5 text-white font-mono text-xs focus:border-[#1054AE] focus:outline-none"
                     />
-                    <div className="flex items-center justify-between gap-2">
+                    {pastePreview && pastePreview.levels.length > 0 && (
+                        <div
+                            data-testid="paste-blind-sheet-preview"
+                            className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded bg-[#1054AE]/15 border border-[#1054AE]/40 text-[11px] font-semibold text-[#F2F7FF]"
+                        >
+                            <span>
+                                {`Detected ${pastePreview.playLevelCount} ${pastePreview.playLevelCount === 1 ? 'Level' : 'Levels'}, ${pastePreview.breakCount} ${pastePreview.breakCount === 1 ? 'Break' : 'Breaks'}`}
+                            </span>
+                            {pastePreview.metadata?.buyIn && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F]">
+                                    {`$${pastePreview.metadata.buyIn.toLocaleString()} Buy-In`}
+                                </span>
+                            )}
+                            {pastePreview.metadata?.startingStack && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F]">
+                                    {`${pastePreview.metadata.startingStack.toLocaleString()} Starting Stack`}
+                                </span>
+                            )}
+                        </div>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                         {importFeedback ? (
-                            <span className={importFeedback.type === 'error' ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}>
+                            <span
+                                role="status"
+                                data-testid="paste-blind-sheet-feedback"
+                                className={importFeedback.type === 'error' ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}
+                            >
                                 {importFeedback.message}
                             </span>
                         ) : (
-                            <span className="text-[#9FB3C8]">Supports The Tournament Director, Bravo, PokerAtlas, CSV, And JSON.</span>
+                            <span className="text-[#9FB3C8]">Supports Flyers, Tournament Director (TDT), PokerAtlas, CSV, And JSON.</span>
                         )}
                         <button
                             type="button"
+                            data-testid="apply-pasted-blind-sheet-btn"
                             onClick={handleRunImport}
-                            className="px-3 py-1.5 rounded-md bg-[#1054AE] text-white font-semibold hover:bg-[#0C55C0] transition-colors"
+                            className="px-3.5 py-1.5 rounded-md bg-[#1054AE] text-white font-semibold hover:bg-[#0C55C0] transition-colors"
                         >
-                            Import Schedule
+                            Auto-Build Structure
                         </button>
                     </div>
                 </div>

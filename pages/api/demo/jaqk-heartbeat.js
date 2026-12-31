@@ -607,16 +607,18 @@ export default async function handler(req, res) {
     let trackedSurface = null;
     let demoSurfacesExplored = null;
 
-    if (rawTrackSurface && JAQK_OUTREACH_TOKEN_RE.test(outreachToken)) {
+    if (rawTrackSurface) {
       const surfaceKey = resolveJaqkDemoSurfaceKey(rawTrackSurface, null);
       if (surfaceKey) {
         trackedSurface = surfaceKey;
-        const engagement = await recordJaqkOutreachDemoEngagement({
-          outreachToken,
-          surface: surfaceKey,
-        });
-        if (Array.isArray(engagement?.surfacesExplored)) {
-          demoSurfacesExplored = engagement.surfacesExplored;
+        if (JAQK_OUTREACH_TOKEN_RE.test(outreachToken)) {
+          const engagement = await recordJaqkOutreachDemoEngagement({
+            outreachToken,
+            surface: surfaceKey,
+          });
+          if (Array.isArray(engagement?.surfacesExplored)) {
+            demoSurfacesExplored = engagement.surfacesExplored;
+          }
         }
       }
     }

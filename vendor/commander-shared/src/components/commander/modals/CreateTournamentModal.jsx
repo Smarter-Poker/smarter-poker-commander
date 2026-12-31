@@ -1,5 +1,5 @@
 /**
- * CreateTournamentModal — Industry-Standard 50-Template Library + Full Configuration
+ * CreateTournamentModal - Industry-Standard 50-Template Library + Full Configuration
  * Step 1: Search & Filter By Tour (WSOP, WPT, MSPT, RunGood, Club), Category, Or Game Variant
  * Step 2: Customize Every Detail (Game Variant, Blinds, Breaks, Dinner, Multi-Day Flights & Receipts)
  * UI: #SMARTERDESIGN dark industrial gaming theme, Title Case labels, zero emoji, Inter font
@@ -8,7 +8,7 @@ import { memo, useState, useEffect, useMemo } from 'react';
 import {
   X, Trophy, Loader2, Search, Shield, Users, Shuffle, Utensils,
   ChevronLeft, Zap, Crown, Target, RefreshCw, Rocket, Crosshair,
-  Gift, Flame, Award, Check, Settings, Layers, CalendarDays
+  Gift, Flame, Award, Check, Settings, Layers, CalendarDays, ClipboardPaste
 } from 'lucide-react';
 import BlindStructureEditor from '../tournaments/BlindStructureEditor';
 import {
@@ -188,6 +188,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  const [openPasteTool, setOpenPasteTool] = useState(null);
 
   const filteredTemplates = useMemo(
     () => filterTournamentTemplates(TOURNAMENT_TEMPLATES, {
@@ -321,7 +322,34 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setRepeatWeeks(1);
     setTargetEventName('');
     setMilestoneChipTarget('');
+    setOpenPasteTool(null);
     setStep(2);
+  }
+
+  function startFromPasteSheet() {
+    startFromScratch();
+    setShowBlinds(true);
+    setOpenPasteTool('paste');
+  }
+
+  function handleImportedSheetMetadata(meta) {
+    if (!meta || typeof meta !== 'object') return;
+    if (Number.isFinite(meta.buyinAmount) && meta.buyinAmount > 0) {
+      setBuyinAmount(meta.buyinAmount);
+      setBuyinFee(Number.isFinite(meta.buyinFee) && meta.buyinFee >= 0 ? meta.buyinFee : 0);
+    } else if (Number.isFinite(meta.buyIn) && meta.buyIn > 0) {
+      setBuyinAmount(meta.buyIn);
+      setBuyinFee(0);
+    }
+    if (Number.isFinite(meta.startingStack) && meta.startingStack >= 100) {
+      setStartingChips(meta.startingStack);
+    }
+    if (Number.isFinite(meta.lateRegLevels) && meta.lateRegLevels >= 1) {
+      setLateRegLevels(meta.lateRegLevels);
+    }
+    if (Number.isFinite(meta.guarantee) && meta.guarantee > 0) {
+      setGuaranteedPool(String(meta.guarantee));
+    }
   }
 
   async function handleSubmit(e) {
@@ -581,20 +609,37 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
         {/* STEP 1: Template Picker */}
         {step === 1 && (
           <div className="p-4 space-y-3">
-            {/* Start from Scratch */}
-            <button
-              type="button"
-              onClick={startFromScratch}
-              className="w-full p-3 bg-[#0D192E] hover:bg-[#132240] border border-[#1E3A5F] rounded-lg transition-colors flex items-center gap-3 text-left"
-            >
-              <div className="w-10 h-10 bg-[#1E3A5F] rounded-lg flex items-center justify-center">
-                <Settings className="w-5 h-5 text-[#A9BDD1]" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-white">Start From Scratch</p>
-                <p className="text-xs text-[#9FB3C8]">Build A Custom Tournament With 20-Level BBA Defaults</p>
-              </div>
-            </button>
+            {/* Start from Scratch & 15-Sec Paste Blind Sheet */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={startFromScratch}
+                className="w-full p-3 bg-[#0D192E] hover:bg-[#132240] border border-[#1E3A5F] rounded-lg transition-colors flex items-center gap-3 text-left"
+              >
+                <div className="w-10 h-10 bg-[#1E3A5F] rounded-lg flex items-center justify-center shrink-0">
+                  <Settings className="w-5 h-5 text-[#A9BDD1]" />
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-white">Start From Scratch</p>
+                  <p className="text-xs text-[#9FB3C8]">Custom Event With 20-Level BBA Defaults</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                data-testid="create-tournament-paste-sheet-btn"
+                onClick={startFromPasteSheet}
+                className="w-full p-3 bg-[#1054AE]/20 hover:bg-[#1054AE]/30 border border-[#1054AE] rounded-lg transition-colors flex items-center gap-3 text-left"
+              >
+                <div className="w-10 h-10 bg-[#1054AE] rounded-lg flex items-center justify-center shrink-0">
+                  <ClipboardPaste className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-white">Paste Blind Sheet (15-Sec Import)</p>
+                  <p className="text-xs text-[#F2F7FF]">Auto-Build Structure From Any Flyer Or Table</p>
+                </div>
+              </button>
+            </div>
 
             {/* Search & Game Filter */}
             <div className="flex flex-col sm:flex-row gap-2 pt-1">
@@ -1336,23 +1381,39 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
             </div>
 
             {/* Blind Structure Toggle */}
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowBlinds(!showBlinds)}
-                className="w-full p-3 bg-[#0D192E] rounded-lg flex items-center justify-between hover:bg-[#132240] transition-colors border border-[#1E3A5F]"
-              >
-                <span className="text-sm font-medium text-white flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-[#F2F7FF]" />
-                  Blind Structure ({structurePreview.playLevels} Levels • {structurePreview.isBba ? 'BBA' : 'Custom'})
-                </span>
-                <span className="text-xs text-[#F2F7FF]">{estimateDuration(blindStructure)}</span>
-              </button>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBlinds(!showBlinds)}
+                  className="flex-1 min-w-[220px] p-3 bg-[#0D192E] rounded-lg flex items-center justify-between hover:bg-[#132240] transition-colors border border-[#1E3A5F]"
+                >
+                  <span className="text-sm font-medium text-white flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-[#F2F7FF]" />
+                    Blind Structure ({structurePreview.playLevels} Levels - {structurePreview.isBba ? 'BBA' : 'Custom'})
+                  </span>
+                  <span className="text-xs text-[#F2F7FF]">{estimateDuration(blindStructure)}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="step2-paste-blind-sheet-btn"
+                  onClick={() => {
+                    setShowBlinds(true);
+                    setOpenPasteTool('paste');
+                  }}
+                  className="px-3 py-3 bg-[#1054AE]/25 hover:bg-[#1054AE]/40 border border-[#1054AE] rounded-lg text-xs font-bold text-[#F2F7FF] transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <ClipboardPaste className="w-4 h-4" />
+                  Paste Blind Sheet (15-Sec Import)
+                </button>
+              </div>
               {showBlinds && (
                 <div className="mt-2 p-3 bg-[#0A1628] rounded-lg border border-[#1E3A5F]">
                   <BlindStructureEditor
                     structure={blindStructure}
                     onChange={setBlindStructure}
+                    onImportMetadata={handleImportedSheetMetadata}
+                    initialTool={openPasteTool}
                     readOnly={false}
                     startingChips={startingChips}
                     lateRegLevels={lateRegLevels}

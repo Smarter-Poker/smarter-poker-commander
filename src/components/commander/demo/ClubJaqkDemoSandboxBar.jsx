@@ -13,6 +13,7 @@
  * #SMARTERDESIGN Cobalt palette).
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import {
@@ -71,6 +72,11 @@ export {
   buildSelfServeTrialRegisterHref,
   normalizeProspectCallbackPhone,
 };
+
+const ClubJaqkShiftTryoutDrawer = dynamic(
+  () => import('./ClubJaqkShiftTryoutDrawer'),
+  { ssr: false },
+);
 
 export const JAQK_VENUE_ID = 1996;
 export const JAQK_DEMO_EMAIL = 'demo@clubjaqk.com';
@@ -991,6 +997,15 @@ export default function ClubJaqkDemoSandboxBar() {
               data-testid="jaqk-gm-guided-tour"
               className="inline-flex shrink-0 flex-nowrap items-center gap-1.5"
             >
+              <ClubJaqkShiftTryoutDrawer
+                pathname={router.pathname}
+                asPath={router.asPath}
+                prospectCtx={prospectCtx}
+                selfServeTrialHref={selfServeTrialHref}
+                useInMyRoomHref={buildUseInMyRoomHref(prospectCtx)}
+                onOpenSetupBooking={() => openOwnerProposalPopover('book')}
+              />
+
               <div className="relative inline-flex shrink-0 items-center">
                 <button
                   type="button"
