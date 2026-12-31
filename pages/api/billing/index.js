@@ -17,7 +17,7 @@ import { guardManager } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { callBilling } from '../../../src/lib/commander/billingRelay';
 import { applySubscription } from '../../../src/lib/commander/billingState';
-import { TIERS, normalizeTier, COMMANDER_FIRST_MONTH_PRICE } from '../../../src/lib/commander/tierConfig';
+import { TIERS, normalizeTier, COMMANDER_FIRST_MONTH_PRICE, tierIntroMonths } from '../../../src/lib/commander/tierConfig';
 
 const PLANS = ['home_game', 'charity', 'club'];
 
@@ -50,7 +50,7 @@ function describe(venue, sub) {
     tier,
     plan_name: TIERS[tier]?.name || tier,
     plan_price: TIERS[tier]?.price ?? null,
-    plans: PLANS.map((t) => ({ tier: t, name: TIERS[t].name, price: TIERS[t].price })),
+    plans: PLANS.map((t) => ({ tier: t, name: TIERS[t].name, price: TIERS[t].price, intro_months: tierIntroMonths(t) })),
     first_month_price: COMMANDER_FIRST_MONTH_PRICE,
     first_month_available: !paid,
     has_paid_plan: paid,

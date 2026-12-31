@@ -1,6 +1,6 @@
 /**
  * LAW: Club Commander billing. Prices are the owner's (2026-12-07): Home Game
- * $49, Charity $199, Club $299 a month, first month $1. Commander never takes
+ * $1 a month for 3 months then $29, Charity $199, Club $299 a month, first month $1. Commander never takes
  * a card or holds a Stripe key: Stripe is reached through the World Hub
  * (billingRelay.js), and Stripe's word comes back through billing-event.js.
  */
@@ -37,23 +37,24 @@ function fakeDb(rows = []) {
 
 describe('prices', () => {
   it('are the owner prices, with pricing switched on and a $1 first month', () => {
-    expect([TIERS.home_game.price, TIERS.charity.price, TIERS.club.price]).toEqual([49, 199, 299]);
+    expect([TIERS.home_game.price, TIERS.charity.price, TIERS.club.price]).toEqual([29, 199, 299]);
     expect(COMMANDER_FREE_MODE).toBe(false);
     expect(COMMANDER_FIRST_MONTH_PRICE).toBe(1);
     expect(displayTierTrialTagline()).toBe('First Month $1');
+    expect(displayTierTrialTagline('home_game')).toBe('First 3 Months $1 A Month');
+    expect(displayTierTrialTagline('club')).toBe('First Month $1');
   });
   it('the landing page and sign-up show them and no 14-day trial is promised', () => {
     const landing = read('pages/commander/index.js');
-    expect(landing).toMatch(/'\$49'/);
-    expect(landing).toMatch(/'\$199'/);
-    expect(landing).toMatch(/'\$299'/);
+    // One number each: a typed-in price is how the landing page and the charge drift apart.
+    for (const tier of ['home_game', 'charity', 'club']) expect(landing).toContain(`price: displayTierPrice('${tier}')`);
+    for (const f of ['pages/commander/index.js', 'pages/commander/register.js']) expect(read(f), f).not.toMatch(/\$(29|49|199|299)\b/);
     expect(landing).not.toMatch(/'\$99'|'\$399'/);
     for (const f of ['pages/commander/index.js', 'pages/commander/register.js']) {
       expect(read(f), f).not.toMatch(/14-Day|Start Free Trial/);
     }
     const create = read('pages/api/create-subscription.js');
-    expect(create).toMatch(/price: 49,/);
-    expect(create).toMatch(/price: 299,/);
+    for (const tier of ['home_game', 'charity', 'club']) expect(create).toContain(`price: TIERS.${tier}.price`);
   });
 });
 
@@ -61,7 +62,11 @@ describe('no card is ever taken by Commander', () => {
   it('sign-up always skips the old card path and opens Stripe Checkout instead', () => {
     const create = read('pages/api/create-subscription.js');
     expect(create).toMatch(/const skipPayment = true;/);
-    expect(create).toMatch(/callBilling\(\{ action: 'checkout', venue_id: venueId, tier, email, first_month: true \}\)/);
+    expect(create).toMatch(/callBilling\(\{ action: 'checkout', venue_id: venueId, tier, email, first_month: true, /);
+    // A host pays before listing: no button skips Stripe, and Stripe returns them to the listing.
+    expect(create).toMatch(/tier === 'home_game' && !invited \? HOME_GAME_RETURN/);
+    expect(create).toContain("success_url: 'https://smarter.poker/hub/commander/home-games/create?from=club_commander'");
+    expect(read('pages/commander/register.js')).toContain('{!(isHomeGameFlow && !invited && registrationResult?.checkoutUrl) && <SatinButton');
   });
   it('the relay signs its exact body for the billing purpose', async () => {
     let seen;

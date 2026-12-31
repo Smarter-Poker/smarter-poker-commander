@@ -3,7 +3,8 @@
  * (owners only; Settings carries the role gate and PIN lock). Stripe Checkout
  * and Stripe's billing page return to /commander/settings?billing=...
  * Payment is taken by Stripe; this panel never sees a card.
- * Prices: Home Game $49, Charity $199, Club $299 a month, first month $1.
+ * Prices come from tierConfig: Home Game $1 a month for 3 months then $29,
+ * Charity $199 and Club $299 a month, first month $1.
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
@@ -227,7 +228,7 @@ export default function PlanBillingPanel() {
                   <h3 className="text-base font-semibold text-[#F2F7FF]">Start Your Plan</h3>
                   <p className="text-sm text-[#BDD0E2] mt-1">
                     {state.first_month_available
-                      ? `Your First Month Is ${money(state.first_month_price)}. After That, The Monthly Price Below. Cancel Anytime.`
+                      ? `Start For ${money(state.first_month_price)}. After The Opening Offer, The Monthly Price Below. Cancel Anytime.`
                       : 'Choose A Plan. Billed Monthly. Cancel Anytime.'}
                   </p>
                 </div>
@@ -240,7 +241,7 @@ export default function PlanBillingPanel() {
                         {choice === p.tier && <Check className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />}
                       </div>
                       <div className="mt-2 text-xl font-bold text-[#F2F7FF]">{money(p.price)}<span className="text-xs text-[#9FB3C8]">/Month</span></div>
-                      {state.first_month_available && <div className="text-xs text-[#F2F7FF] mt-1">First Month {money(state.first_month_price)}</div>}
+                      {state.first_month_available && <div className="text-xs text-[#F2F7FF] mt-1">{p.intro_months > 1 ? `First ${p.intro_months} Months ${money(state.first_month_price)} A Month` : `First Month ${money(state.first_month_price)}`}</div>}
                     </button>
                   ))}
                 </div>
