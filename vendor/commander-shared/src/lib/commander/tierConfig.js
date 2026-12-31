@@ -6,9 +6,9 @@
  */
 
 // ─────────────────────────────────────────────────────────────────────
-// PRICING (owner decision, 2026-12-07)
-// Home Game $49/month, Charity $199/month, Club $299/month, and the first
-// month of any plan is $1. Payment is taken by Stripe Checkout (the World
+// PRICING (owner decision, 2026-12-30)
+// Home Game: $1 a month for the first 3 months, then $29/month. Charity
+// $199/month and Club $299/month, first month $1. Payment is taken by Stripe Checkout (the World
 // Hub's Stripe account) after sign-up; nothing here takes a card.
 // COMMANDER_FREE_MODE was the free beta switch. It is off: prices show.
 // ─────────────────────────────────────────────────────────────────────
@@ -39,10 +39,21 @@ export function displayTierPeriod(tier) {
 }
 
 /**
- * UI helper - the offer line shown under a price ('First Month $1').
+ * How many opening months a plan costs $1. The World Hub's Stripe coupon uses
+ * the same numbers (its src/lib/commanderPlans.mjs).
  */
-export function displayTierTrialTagline() {
-    return COMMANDER_FREE_MODE ? COMMANDER_FREE_TAGLINE : COMMANDER_FIRST_MONTH_TAGLINE;
+export function tierIntroMonths(tier) {
+    return TIERS[normalizeTier(tier)]?.introMonths || 1;
+}
+
+/**
+ * UI helper - the offer line shown under a price: 'First Month $1', or
+ * 'First 3 Months $1 A Month' for a plan with a longer opening offer.
+ */
+export function displayTierTrialTagline(tier) {
+    if (COMMANDER_FREE_MODE) return COMMANDER_FREE_TAGLINE;
+    const months = tier ? tierIntroMonths(tier) : 1;
+    return months > 1 ? `First ${months} Months $${COMMANDER_FIRST_MONTH_PRICE} A Month` : COMMANDER_FIRST_MONTH_TAGLINE;
 }
 
 export const TIER_NAMES = {
@@ -71,7 +82,8 @@ export function normalizeTier(tier) {
 export const TIERS = {
     [TIER_NAMES.HOME_GAME]: {
         name: 'Home Game',
-        price: 49,
+        price: 29,
+        introMonths: 3,
         description: 'Perfect For Home Games And Small Private Events',
         maxTables: 5,
         maxStaff: 3,
@@ -116,6 +128,7 @@ export const TIERS = {
     [TIER_NAMES.CHARITY]: {
         name: 'Charity',
         price: 199,
+        introMonths: 1,
         description: 'Full Operations Suite For Charity Poker Rooms',
         maxTables: 15,
         maxStaff: 10,
@@ -160,6 +173,7 @@ export const TIERS = {
     [TIER_NAMES.CLUB]: {
         name: 'Club',
         price: 299,
+        introMonths: 1,
         description: 'Full Texas-Style Card Room With Paid Memberships & Seat Billing',
         maxTables: 999,
         maxStaff: 999,

@@ -18,7 +18,7 @@ import {
   Users, Clock, Trophy, Monitor, Check, Play, ArrowRight, Zap, Shield,
   BarChart3, Bell, Gift, Home, X, DollarSign, Layout,
 } from 'lucide-react';
-import { COMMANDER_FREE_MODE, COMMANDER_FREE_TAGLINE } from '../../src/lib/commander/tierConfig';
+import { COMMANDER_FREE_MODE, COMMANDER_FREE_TAGLINE, displayTierPrice, displayTierTrialTagline } from '../../src/lib/commander/tierConfig';
 import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
 import entryStyles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
 import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
@@ -38,7 +38,7 @@ const PRICING = [
   {
     tier: 'home_game',
     name: 'Home Game',
-    price: COMMANDER_FREE_MODE ? 'Free' : '$49',
+    price: displayTierPrice('home_game'),
     period: COMMANDER_FREE_MODE ? '' : '/Month',
     description: 'Perfect For Home Games & Small Private Events',
     features: [
@@ -56,7 +56,7 @@ const PRICING = [
   {
     tier: 'charity',
     name: 'Charity',
-    price: COMMANDER_FREE_MODE ? 'Free' : '$199',
+    price: displayTierPrice('charity'),
     period: COMMANDER_FREE_MODE ? '' : '/Month',
     description: 'Full Operations Suite For Charity Poker Rooms',
     features: [
@@ -76,7 +76,7 @@ const PRICING = [
   {
     tier: 'club',
     name: 'Club',
-    price: COMMANDER_FREE_MODE ? 'Free' : '$299',
+    price: displayTierPrice('club'),
     period: COMMANDER_FREE_MODE ? '' : '/Month',
     description: 'Full Texas-Style Card Room With Revenue Tools',
     features: [
@@ -210,7 +210,7 @@ function PricingCard({ plan, highlighted, onAction }) {
       <div className="mt-2 mb-4">
         <span className="text-4xl font-bold text-white">{plan.price}</span>
         {plan.period && <span className="text-[#BDD0E2]">{plan.period}</span>}
-        {!COMMANDER_FREE_MODE && <div className="text-sm font-semibold text-[#F2F7FF] mt-1">First Month $1</div>}
+        {!COMMANDER_FREE_MODE && <div className="text-sm font-semibold text-[#F2F7FF] mt-1">{displayTierTrialTagline(plan.tier)}</div>}
       </div>
       <p className="text-[#BDD0E2] mb-6 text-sm">{plan.description}</p>
       <ul className="space-y-3 mb-6 flex-1">
@@ -443,7 +443,7 @@ export default function CommanderLanding() {
               <p className="text-xl text-[#BDD0E2] max-w-2xl mx-auto">
                 {COMMANDER_FREE_MODE
                   ? `${COMMANDER_FREE_TAGLINE}. Launch Self-Serve In Minutes With No Credit Card Required.`
-                  : 'Your First Month Is $1 On Any Plan. Then One Flat Monthly Price. No Hidden Fees. Cancel Anytime.'}
+                  : 'Your First Month Is $1 On Any Plan, And Home Game Is $1 A Month For 3 Months. Then One Flat Monthly Price. Cancel Anytime.'}
               </p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8 max-w-5xl mx-auto">

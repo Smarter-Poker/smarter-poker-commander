@@ -37,6 +37,8 @@ import {
   displayTierPrice,
   displayTierPeriod,
   displayTierTrialTagline,
+  tierIntroMonths,
+  COMMANDER_FIRST_MONTH_PRICE,
 } from '../../src/lib/commander/tierConfig';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
@@ -104,6 +106,8 @@ const SETUP_CHECKLIST = [
 /**
  * Only permit return URLs that start with an internal /hub/commander path.
  */
+const introSpan = (tier) => (tierIntroMonths(tier) > 1 ? `The First ${tierIntroMonths(tier)} Months` : 'The First Month');
+
 function sanitizeReturnPath(raw) {
   if (typeof raw !== 'string') return null;
   if (!raw.startsWith('/')) return null;
@@ -920,7 +924,7 @@ function Registration({ router }) {
       ? `Host Your Own Poker Home Game - ${COMMANDER_FREE_TAGLINE}`
       : `Set Up Your Poker Room In Minutes - ${COMMANDER_FREE_TAGLINE}`)
     : (isHomeGameFlow
-      ? 'Host Your Own Poker Home Game - First Month $1'
+      ? `Host Your Own Poker Home Game - ${displayTierTrialTagline('home_game')}`
       : 'Set Up Your Poker Room In Minutes - First Month $1');
 
   if (notice) return (
@@ -1729,7 +1733,7 @@ function Registration({ router }) {
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <div className="font-semibold mb-1">
-                          {TIERS[lockedTier].name} Tier - {COMMANDER_FREE_MODE ? COMMANDER_FREE_TAGLINE : 'First Month $1'}
+                          {TIERS[lockedTier].name} Tier - {displayTierTrialTagline(lockedTier)}
                         </div>
                         <div className="text-[#BDD0E2] text-xs">
                           {COMMANDER_FREE_MODE
@@ -1740,7 +1744,7 @@ function Registration({ router }) {
                       <div className="text-right whitespace-nowrap">
                         <span className="text-2xl font-bold">{displayTierPrice(lockedTier)}</span>
                         {!COMMANDER_FREE_MODE && (
-                          <span className="text-[#9FB3C8] text-xs"> /Mo After The First Month</span>
+                          <span className="text-[#9FB3C8] text-xs"> /Mo After {introSpan(lockedTier)}</span>
                         )}
                       </div>
                     </div>
@@ -1837,7 +1841,7 @@ function Registration({ router }) {
                 ))}
               </div>
               <div className="p-4 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl text-center text-[#F2F7FF] text-sm">
-                <span className="font-semibold">{displayTierTrialTagline()}</span> - {COMMANDER_FREE_SUBTEXT}
+                <span className="font-semibold">{displayTierTrialTagline(selectedTier)}</span> - {COMMANDER_FREE_MODE ? COMMANDER_FREE_SUBTEXT : 'Card Payment Through Stripe. Cancel Anytime.'}
               </div>
               <div className="flex items-start gap-3">
                 <input
@@ -1920,7 +1924,7 @@ function Registration({ router }) {
                     <span className="text-[#9FB3C8]">Plan</span>
                     <span className="text-[#F2F7FF]">
                       {TIERS[selectedTier]?.name || selectedTier}{' '}
-                      {COMMANDER_FREE_MODE ? `(${COMMANDER_FREE_TAGLINE})` : '(First Month $1)'}
+                      {`(${displayTierTrialTagline(selectedTier)})`}
                     </span>
                   </div>
                   <div className="flex justify-between gap-3">
@@ -1984,7 +1988,7 @@ function Registration({ router }) {
               )}
               {registrationResult?.checkoutUrl && (
                 <p className="text-xs text-[#9FB3C8]">
-                  Payment Is Taken Securely By Stripe. After The First Month, {displayTierPrice(selectedTier)}/Month. Cancel Anytime From Settings, Plan &amp; Billing.
+                  Payment Is Taken Securely By Stripe. {tierIntroMonths(selectedTier) > 1 && `$${COMMANDER_FIRST_MONTH_PRICE} A Month For ${tierIntroMonths(selectedTier)} Months. `}After {introSpan(selectedTier)}, {displayTierPrice(selectedTier)}/Month. Cancel Anytime From Settings, Plan &amp; Billing.
                 </p>
               )}
 

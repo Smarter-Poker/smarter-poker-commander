@@ -16,7 +16,7 @@ import {
 export function buildInitialVenueThemeConfig(rawTheme) {
   return normalizeVenueThemeConfig({ default_theme: normalizeThemeChoice(rawTheme) });
 }
-import { COMMANDER_FREE_MODE, evaluateSubscriptionLiveShiftAccess } from '../../src/lib/commander/tierConfig';
+import { COMMANDER_FREE_MODE, TIERS, evaluateSubscriptionLiveShiftAccess } from '../../src/lib/commander/tierConfig';
 export { evaluateSubscriptionLiveShiftAccess };
 
 export const OPERATOR_DPA_VERSION = '2026-12-25';
@@ -57,15 +57,15 @@ const TRIAL_DAYS = 14;
 
 const TIER_PRICES = {
   home_game: {
-    price: 49,
+    price: TIERS.home_game.price,
     priceId: process.env.STRIPE_HOME_GAME_PRICE_ID || 'price_home_game',
   },
   charity: {
-    price: 199,
+    price: TIERS.charity.price,
     priceId: process.env.STRIPE_CHARITY_PRICE_ID || 'price_charity',
   },
   club: {
-    price: 299,
+    price: TIERS.club.price,
     priceId: process.env.STRIPE_CLUB_PRICE_ID || 'price_club',
   },
 };
@@ -1252,7 +1252,7 @@ export default async function handler(req, res) {
         }
       }
 
-      // ─── 9. Stripe Checkout for the plan ($1 first month) ─────────────
+      // ─── 9. Stripe Checkout for the plan ($1 opening months) ─────────────
       // Best-effort: the room exists either way, and Plan & Billing in
       // Settings opens the same Checkout later.
       let checkoutUrl = null;
