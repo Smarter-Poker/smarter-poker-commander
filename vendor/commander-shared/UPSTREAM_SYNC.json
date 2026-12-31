@@ -9,7 +9,7 @@
     "components/commander/modals/AddBuyinModal.jsx": "42c871eac687ed02012cb4850e464d515ad81103",
     "components/commander/modals/CreateTournamentModal.jsx": "f76b0111cdfa8a85e6056e941f03d6b6b853ac39",
     "components/commander/shared/ConfirmModal.jsx": "ce0db9c299ce06a624ed8c03ef44fed8a20fd1fe",
-    "components/commander/tournaments/BlindStructureEditor.jsx": "f76b0111cdfa8a85e6056e941f03d6b6b853ac39",
+    "components/commander/tournaments/BlindStructureEditor.jsx": "79455806ab58b0986c8fb3124be0c4347fb36558",
     "lib/commander/blindStructurePasteParser.js": "f76b0111cdfa8a85e6056e941f03d6b6b853ac39",
     "lib/commander/cameraTorch.js": "673f910b75f0978accedf6ef7db63f51f045e565",
     "lib/commander/commanderFetch.js": "105bae53c4425296d4e140bfb29db352eeaf4568",

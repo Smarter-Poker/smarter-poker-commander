@@ -817,4 +817,14 @@ describe('5. Phase 19 Static Guardrails (Bundle Isolation, Same-Origin CORS Brid
       expect(/[\u2013\u2014]/.test(content), `Em/en-dash found in ${relPath}`).toBe(false);
     }
   });
+
+  it('preserves the Import From TTD heading and distinct Import Schedule CTA in BlindStructureEditor for tournament-setup E2E compatibility', () => {
+    const editorSrc = read(
+      'vendor/commander-shared/src/components/commander/tournaments/BlindStructureEditor.jsx',
+    );
+    expect(editorSrc).toMatch(/Import From TTD/i);
+    expect(editorSrc).toContain('Paste Blind Sheet (15-Sec Import)');
+    expect(editorSrc).toContain('Import Schedule');
+    expect(editorSrc).not.toContain('Auto-Build Structure');
+  });
 });

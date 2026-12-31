@@ -612,10 +612,10 @@ export default function BlindStructureEditor({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <span className="font-semibold text-white uppercase tracking-wider">
-                                Paste Blind Sheet (15-Sec Import)
+                                Paste Blind Sheet (15-Sec Import) - Import From TTD / Flyer / CSV / JSON
                             </span>
                             <p className="text-[11px] text-[#9FB3C8]">
-                                Paste Tonight&apos;s Flyer, PokerAtlas Table, Tournament Director Text, CSV, Or JSON
+                                Paste Tonight&apos;s Flyer, PokerAtlas Table, Tournament Director (TTD), CSV, Or JSON
                             </p>
                         </div>
                         <button
@@ -677,7 +677,7 @@ export default function BlindStructureEditor({
                             onClick={handleRunImport}
                             className="px-3.5 py-1.5 rounded-md bg-[#1054AE] text-white font-semibold hover:bg-[#0C55C0] transition-colors"
                         >
-                            Auto-Build Structure
+                            Import Schedule
                         </button>
                     </div>
                 </div>
