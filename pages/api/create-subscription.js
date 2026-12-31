@@ -55,6 +55,12 @@ const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SEC
 // 14-day trial but this file previously hardcoded 30 days in three places.
 const TRIAL_DAYS = 14;
 
+// A new home game host pays, then lands on the listing they came to make.
+const HOME_GAME_RETURN = {
+  success_url: 'https://smarter.poker/hub/commander/home-games/create?from=club_commander',
+  cancel_url: 'https://smarter.poker/hub/commander/home-games',
+};
+
 const TIER_PRICES = {
   home_game: {
     price: TIERS.home_game.price,
@@ -1257,7 +1263,7 @@ export default async function handler(req, res) {
       // Settings opens the same Checkout later.
       let checkoutUrl = null;
       try {
-        const checkout = await callBilling({ action: 'checkout', venue_id: venueId, tier, email, first_month: true });
+        const checkout = await callBilling({ action: 'checkout', venue_id: venueId, tier, email, first_month: true, ...(tier === 'home_game' && !invited ? HOME_GAME_RETURN : {}) });
         if (checkout.ok) checkoutUrl = checkout.url;
         else console.warn('[create-subscription] checkout not opened:', checkout.error);
       } catch (e) {

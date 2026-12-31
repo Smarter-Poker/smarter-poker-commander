@@ -1992,7 +1992,8 @@ function Registration({ router }) {
                 </p>
               )}
 
-              <SatinButton variant={registrationResult?.checkoutUrl ? 'secondary' : 'primary'}
+              {/* Listing a home game needs the plan, so there is no way past payment while Stripe is open. */}
+              {!(isHomeGameFlow && !invited && registrationResult?.checkoutUrl) && <SatinButton variant={registrationResult?.checkoutUrl ? 'secondary' : 'primary'}
                 type="button"
                 onClick={handleCompletionCta}
                 disabled={loading}
@@ -2001,7 +2002,7 @@ function Registration({ router }) {
                 {invited ? 'Open Club Commander' : queryReturn
                   ? (isHomeGameFlow ? 'Continue To Create Your Home Game' : 'Continue')
                   : 'Sign In To Dashboard'}
-              </SatinButton>
+              </SatinButton>}
             </div>
           )}
 

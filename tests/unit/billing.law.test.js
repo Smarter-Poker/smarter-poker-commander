@@ -62,7 +62,11 @@ describe('no card is ever taken by Commander', () => {
   it('sign-up always skips the old card path and opens Stripe Checkout instead', () => {
     const create = read('pages/api/create-subscription.js');
     expect(create).toMatch(/const skipPayment = true;/);
-    expect(create).toMatch(/callBilling\(\{ action: 'checkout', venue_id: venueId, tier, email, first_month: true \}\)/);
+    expect(create).toMatch(/callBilling\(\{ action: 'checkout', venue_id: venueId, tier, email, first_month: true, /);
+    // A host pays before listing: no button skips Stripe, and Stripe returns them to the listing.
+    expect(create).toMatch(/tier === 'home_game' && !invited \? HOME_GAME_RETURN/);
+    expect(create).toContain("success_url: 'https://smarter.poker/hub/commander/home-games/create?from=club_commander'");
+    expect(read('pages/commander/register.js')).toContain('{!(isHomeGameFlow && !invited && registrationResult?.checkoutUrl) && <SatinButton');
   });
   it('the relay signs its exact body for the billing purpose', async () => {
     let seen;
